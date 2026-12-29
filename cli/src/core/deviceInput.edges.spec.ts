@@ -141,10 +141,10 @@ describe('the pane writer lock, at its edges', () => {
     vi.useFakeTimers()
     const sendKey = vi.fn(async () => true)
     // The draft is still there as the worker reads it: the one evidence-backed Enter.
-    const pending = lock({ sendKey, submission: { ...inlineSubmission, read: async () => ({ draft: true, composer: true, nativeDraft: 'pending' }) } })
+    const pending = lock({ sendKey, submission: { ...inlineSubmission, read: async () => ({ draft: true, composer: true, nativeDraft: 'pending', box: 'own' }) } })
     pending.device.submit('agent', 'hello', 'd1')
     await vi.advanceTimersByTimeAsync(1_600)
-    expect(sendKey).toHaveBeenCalledWith('agent', 'Enter')
+    expect(sendKey).toHaveBeenCalledWith('agent', 'Enter', expect.any(Function))
     pending.device.forget('agent')
     for (const read of [async () => null, async () => { throw new Error('worker gone') }]) {
       sendKey.mockClear()
@@ -157,7 +157,7 @@ describe('the pane writer lock, at its edges', () => {
     }
     // The agent gone by the time the pane was read: nothing to read it for.
     let present = true
-    const read = vi.fn(async () => ({ draft: false, composer: true, nativeDraft: 'clear' as const }))
+    const read = vi.fn(async () => ({ draft: false, composer: true, nativeDraft: 'clear' as const, box: 'empty' as const }))
     const gone = lock({ sendKey, getSession: () => present ? claude : undefined, submission: { ...inlineSubmission, read }, capture: async () => { present = false; return '› ' } })
     gone.device.submit('agent', 'hello', 'd3')
     await vi.advanceTimersByTimeAsync(1_600)
@@ -166,13 +166,13 @@ describe('the pane writer lock, at its edges', () => {
   })
 
   it('drops a reading that comes back after the write was settled', async () => {
-    const reading = held<{ draft: boolean; composer: boolean; nativeDraft: 'pending' } | null>()
+    const reading = held<{ draft: boolean; composer: boolean; nativeDraft: 'pending'; box: 'own' } | null>()
     const sendKey = vi.fn(async () => true)
     const f = lock({ sendKey, submission: { ...inlineSubmission, read: () => reading.promise } })
     f.device.submit('agent', 'hello', 'd1')
     await vi.waitFor(() => expect(f.states('d1')).toEqual(['queued', 'delivered']))
     f.device.onTurnStarted('agent', 'hello')
-    reading.resolve({ draft: true, composer: true, nativeDraft: 'pending' })
+    reading.resolve({ draft: true, composer: true, nativeDraft: 'pending', box: 'own' })
     await vi.waitFor(() => expect(f.states('d1')).toEqual(['queued', 'delivered', 'started']))
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(sendKey).not.toHaveBeenCalled()
@@ -219,6 +219,33 @@ describe('the pane writer lock, at its edges', () => {
     typing.reject(new Error('gone'))
     await vi.advanceTimersByTimeAsync(0)
     expect(forgotten.states('d3')).toEqual(['queued', 'unknown:agent_gone'])
+  })
+
+  // The registry changes a row's process in place: by then the row names another, whose box holds none of it (core/leftInBox.ts).
+  it.each([['given up', (f: ReturnType<typeof lock>) => vi.advanceTimersByTimeAsync(20_000).then(() => f)], ['in another conversation since', async (f: ReturnType<typeof lock>) => { f.device.rebound('agent') }]])('keeps what was typed by the process it was typed into, %s', async (_when, ends) => {
+    vi.useFakeTimers()
+    const process = { pid: 1, executable: 'claude', startMarker: 'one' }, keep = vi.fn()
+    const f = lock({ capture: async () => null, inject: async (_id, _text, at) => { at('pasting', process); return executed },
+      left: { look: async () => ({ end: 'gone' }), keep, has: () => true, stopped: () => false, going: () => () => true } })
+    f.device.submit('agent', 'hello', 'd1')
+    await vi.advanceTimersByTimeAsync(0)
+    await ends(f)
+    expect(keep).toHaveBeenCalledExactlyOnceWith('agent', 'hello', process)
+    f.device.forget('agent')
+  })
+
+  it('goes on after one given up whose words are not kept, its agent in a new process', async () => {
+    vi.useFakeTimers()
+    const inject = vi.fn<DeviceInputDeps['inject']>(async () => executed)
+    const f = lock({ capture: async () => null, inject, left: { look: async () => ({ end: 'gone' }), keep: () => {}, has: () => false, stopped: () => false, going: () => () => true } })
+    f.device.submit('agent', 'hello', 'd1')
+    f.device.submit('agent', 'and then', 'd2')
+    const app = vi.fn(async () => true)
+    void f.device.legacyWrite('agent', app)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(inject.mock.calls.map((call) => call[1])).toEqual(['hello', 'and then'])
+    expect(app).toHaveBeenCalledOnce()
+    f.device.forget('agent')
   })
 
   it('keeps reading a pane that cannot be read, and gives up saying so', async () => {

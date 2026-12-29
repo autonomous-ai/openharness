@@ -1,20 +1,26 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PurgeDeps } from '../../lib/purgeAgentService.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { createResumeAgentService } from '../../lib/resumeAgentService.js'
 import { AgentStopError, createStopAgentService } from '../../lib/stopAgentService.js'
 import { createRetainExitedSession } from '../../lib/retainExitedSession.js'
-import { createAgentLifecycle, createPurgeRequest, createStopRequest, TOLD_NOT_ERASED, type LifecycleDeps } from './lifecycle.js'
+import { createAgentLifecycle, createPurgeRequest, createSavedHomeRequest, createStopRequest, TOLD_NOT_ERASED, type LifecycleDeps } from './lifecycle.js'
 import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
 import { GUEST_HARNESS_REFUSAL } from '../guestPolicy.js'
 import { WORKSPACES_OFF, type WorkspacesPort } from '../api.js'
 import { moveHeldLine } from '../../lib/hostMove/moveAgent.js'
+import { FOLDER_NOT_ANSWERING, folderNotAnswering } from '../../lib/workspaceCheck.js'
 
 vi.mock('../../lib/stopAgentService.js', async (real) => ({ ...await real<object>(), createStopAgentService: vi.fn(() => vi.fn(async () => {})) }))
 vi.mock('../../lib/resumeAgentService.js', async (real) => ({
   ...await real<object>(),
   createResumeAgentService: vi.fn(() => vi.fn(async () => ({ ok: true }))),
 }))
+// The real checks, but whether the folder's computer answers, which each test settles (folderCheck.spec.ts pins the check).
+vi.mock('../../lib/workspaceCheck.js', async (real) => ({ ...await real<object>(), folderNotAnswering: vi.fn(async () => null) }))
 // The real purge service, recording what it was built with so its callbacks can be driven directly.
 vi.mock('../../lib/purgeAgentService.js', async (real) => {
   const actual = await real<typeof import('../../lib/purgeAgentService.js')>()
@@ -38,6 +44,7 @@ function setup(over: Partial<LifecycleDeps> = {}) {
     restartJobs: { busy: vi.fn(() => false) } as unknown as LifecycleDeps['restartJobs'],
     createBackend: null,
     backendFor: vi.fn(() => undefined),
+    serverOf: vi.fn(async () => undefined),
     agentReconciler: {} as never,
     forgetSession: vi.fn(),
     markDeleted: vi.fn(),
@@ -71,7 +78,7 @@ describe('stopping, purging and resuming an agent', () => {
     const { deps, lifecycle } = setup()
     expect(createStopAgentService).toHaveBeenCalledWith({
       registry: deps.registry, stoppedAgents: deps.stoppedAgents, restartJobs: deps.restartJobs, stopJobs: lifecycle.stopJobs,
-      backendFor: deps.backendFor, agentReconciler: deps.agentReconciler, forgetSession: deps.forgetSession,
+      backendFor: deps.backendFor, serverOf: deps.serverOf, agentReconciler: deps.agentReconciler, forgetSession: deps.forgetSession,
       markDeleted: deps.markDeleted, clearDeleted: deps.clearDeleted, stopNative: deps.stopNative,
     })
     expect(createResumeAgentService).toHaveBeenCalledWith({
@@ -157,7 +164,7 @@ describe('stopping, purging and resuming an agent', () => {
       const { deps, purge } = setup({ purged })
       let saved!: () => void
       vi.mocked(deps.registry.deleteSavedNames).mockImplementation(() => new Promise<void>(resolve => { saved = resolve }))
-      const deletion = purge.deleted(row())
+      const deletion = purge.deleted(row(), ['s1'])
       expect(deps.mirror.deleteHistory).toHaveBeenCalledWith('s1')
       expect(purged).not.toHaveBeenCalled()
       expect(deps.registry.deleteSavedNames).toHaveBeenCalledWith(['a1', 's1'])
@@ -219,13 +226,15 @@ describe('stopping, purging and resuming an agent', () => {
       expect(deps.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'agent_deleted' }))
     })
 
-    it('with no session yet, forgets only what there is', async () => {
-      const { deps, purge } = setup()
-      await purge.deleted(row())
-      expect(deps.mirror.deleteHistory).toHaveBeenCalledWith('s1')
-      await purge.deleted(row({ sessionId: '' }))
-      expect(deps.mirror.deleteHistory).toHaveBeenCalledTimes(1)
-      expect(deps.registry.deleteSavedNames).toHaveBeenLastCalledWith(['a1'])
+    // The purge gives the keys no other harness has (purgeAgentService.ts `sharedKeys`): one another harness has keeps
+    // its recaps, names and search entries (#4901).
+    it('forgets only the keys it is given', async () => {
+      const purged = vi.fn()
+      const { deps, purge } = setup({ purged })
+      await purge.deleted(row({ earlierSessionIds: ['k1'] }), ['k1'])
+      expect(vi.mocked(deps.mirror.deleteHistory).mock.calls).toEqual([['k1']])
+      expect(deps.registry.deleteSavedNames).toHaveBeenCalledExactlyOnceWith(['a1', 'k1'])
+      expect(purged).toHaveBeenCalledExactlyOnceWith('a1', ['k1'])
     })
 
     // The agent browser's profile volume holds the agent's logins: only a purge deletes it, never a stop.
@@ -234,7 +243,7 @@ describe('stopping, purging and resuming an agent', () => {
       const { lifecycle, purge } = setup({ purged })
       await lifecycle.stopAgent('a1')
       expect(purged).not.toHaveBeenCalled()
-      await purge.deleted(row())
+      await purge.deleted(row(), ['s1'])
       expect(purged).toHaveBeenCalledWith('a1', ['s1'])
     })
   })
@@ -292,6 +301,33 @@ describe('stopping, purging and resuming an agent', () => {
       expect(blocks).toHaveBeenCalledWith('/work/tree')
       expect(vi.mocked(createResumeAgentService).mock.results[1].value).not.toHaveBeenCalled()
     })
+
+    it('a stopped harness whose folder\'s computer does not answer is refused before the worktree guard looks at it', async () => {
+      const refusal = { ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING } as const
+      vi.mocked(folderNotAnswering).mockResolvedValueOnce(refusal)
+      const dead = setup({ stoppedAgents: { list: () => [], get: vi.fn(() => row({ cwd: '\\\\nas\\share\\proj' })) } as never })
+      const blocks = vi.spyOn(dead.lifecycle.purgeAgentService, 'blocksFolder')
+      expect(await dead.lifecycle.resumeAgent('a1')).toEqual(refusal)
+      expect(folderNotAnswering).toHaveBeenCalledWith('\\\\nas\\share\\proj')
+      expect(blocks).not.toHaveBeenCalled()
+      expect(vi.mocked(createResumeAgentService).mock.results.at(-1)!.value).not.toHaveBeenCalled()
+
+      vi.mocked(folderNotAnswering).mockClear()
+      const busy = setup()
+      vi.spyOn(busy.lifecycle.purgeAgentService, 'busy').mockReturnValue(true)
+      expect(await busy.lifecycle.resumeAgent('a1')).toEqual({ ok: false, error: 'AGENT_BUSY' })
+      expect(folderNotAnswering).not.toHaveBeenCalled()
+    })
+
+    // The folder's ask can take 2 s, and resume joins no job until it runs: a delete started meanwhile passed its
+    // own check, so the second look is what keeps the two apart.
+    it('waits when a purge begins while the folder is asked', async () => {
+      const { lifecycle } = setup()
+      const busy = vi.spyOn(lifecycle.purgeAgentService, 'busy').mockReturnValue(false)
+      vi.mocked(folderNotAnswering).mockImplementationOnce(async () => { busy.mockReturnValue(true); return null })
+      expect(await lifecycle.resumeAgent('a1')).toEqual({ ok: false, error: 'AGENT_BUSY' })
+      expect(vi.mocked(createResumeAgentService).mock.results.at(-1)!.value).not.toHaveBeenCalled()
+    })
   })
 })
 
@@ -334,6 +370,164 @@ describe('agent_delete', () => {
     expect(await run({ agentId: 'a1' })).toStrictEqual({ error: error.code, detail: error.message, held: true, retryable: true })
     expect(await run({ agentId: 'a1' })).toStrictEqual({ deleted: true })
     expect(stop.mock.calls).toEqual([['a1'], ['a1']])
+  })
+})
+
+// An account taken off takes its stopped agents to System default (#5895): the accounts service asks for each record, and
+// the core says where its conversation is there.
+describe('agent_saved_home', () => {
+  let root = '', WORK = '', STD = '', CODEX = '', CODEX_STD = ''
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'saved-home-')))
+    WORK = join(root, 'harness', 'claude-profiles', 'work'); STD = join(root, '.claude')
+    CODEX = join(root, 'harness', 'codex-profiles', '2'); CODEX_STD = join(root, '.codex')
+    // An added account's projects are System default's, through a link (#5844).
+    mkdirSync(join(STD, 'projects', 'p'), { recursive: true }); mkdirSync(WORK, { recursive: true })
+    symlinkSync(join(STD, 'projects'), join(WORK, 'projects'))
+    writeFileSync(join(STD, 'projects', 'p', 's1.jsonl'), '{}\n')
+  })
+  afterEach(() => { if (root) rmSync(root, { recursive: true, force: true }) })
+  const saved = (over: Partial<RegisteredSession> = {}) => ({
+    agentId: 'a1', engine: 'claude', sessionId: 's1', claudeHome: WORK, transcriptPath: join(WORK, 'projects', 'p', 's1.jsonl'), ...over,
+  }) as RegisteredSession
+  const to = () => join(STD, 'projects', 'p', 's1.jsonl')
+  function setup(record: RegisteredSession | null, { running = false, resuming = false, standard = true } = {}) {
+    const records = new Map(record ? [[record.agentId, record]] : [])
+    const patched: object[] = []
+    const request = createSavedHomeRequest({
+      live: (id) => running && records.has(id) ? records.get(id) : undefined,
+      stopped: {
+        get: (id) => records.get(id) ?? null,
+        patch: (id, patch) => { patched.push(patch); records.set(id, { ...records.get(id)!, ...patch }); return true },
+        resumeReservedAt: () => resuming ? 1 : null,
+      },
+      standard: async (engine) => standard ? engine === 'codex' ? CODEX_STD : STD : null,
+    })
+    return { records, patched, request }
+  }
+  let logged: string[] = []
+  afterEach(() => { logged = [] })
+  const quiet = () => vi.spyOn(console, 'log').mockImplementation((...line) => { logged.push(line.join(' ')) })
+
+  it('puts a stopped record on System default in its own conversation there, and says so with no id or path', async () => {
+    quiet()
+    const { records, patched, request } = setup(saved())
+    expect(await request({ agentId: 'a1', home: WORK })).toStrictEqual({ ok: true })
+    expect(records.get('a1')).toMatchObject({ claudeHome: null, transcriptPath: to(), sessionId: 's1' })
+    expect(patched).toEqual([{ claudeHome: null, transcriptPath: to() }])
+    expect(logged).toEqual(['[agents] stopped claude · to System default'])
+  })
+
+  // Any client on this computer can ask, an agent's tool too: a path it names is never the record's.
+  it('refuses a request that names a path, and writes nothing', async () => {
+    const planted = join(root, 'planted', 'projects', 'p', 's1.jsonl')
+    mkdirSync(dirname(planted), { recursive: true }); writeFileSync(planted, '{}\n')
+    for (const transcriptPath of [planted, to(), null]) {
+      const { records, patched, request } = setup(saved())
+      expect(await request({ agentId: 'a1', home: WORK, transcriptPath })).toStrictEqual({ error: 'INVALID_REQUEST' })
+      expect([patched, records.get('a1')]).toEqual([[], saved()])
+    }
+  })
+
+  it("moves a Codex record's own home to the same place under System default's, and one started by hand that names none", async () => {
+    quiet()
+    const rollout = join('sessions', '2026', '12', '22', 'rollout-2026-12-22T10-00-00-r.jsonl')
+    for (const home of [CODEX, CODEX_STD]) { mkdirSync(dirname(join(home, rollout)), { recursive: true }); writeFileSync(join(home, rollout), '{}\n') }
+    const codex = setup(saved({ engine: 'codex', claudeHome: undefined, codexHome: CODEX, transcriptPath: join(CODEX, rollout) }))
+    expect(await codex.request({ agentId: 'a1', home: CODEX })).toStrictEqual({ ok: true })
+    expect(codex.patched).toEqual([{ codexHome: null, transcriptPath: join(CODEX_STD, rollout) }])
+    const byHand = setup(saved({ claudeHome: null }))
+    expect(await byHand.request({ agentId: 'a1', home: WORK })).toStrictEqual({ ok: true })
+    expect(byHand.patched).toEqual([{ claudeHome: null, transcriptPath: to() }])
+  })
+
+  it("refuses one whose conversation is not on System default, but takes one never written where it would be", async () => {
+    quiet()
+    const rollout = join('sessions', '2026', '12', '22', 'rollout-2026-12-22T10-00-00-r.jsonl')
+    mkdirSync(dirname(join(CODEX, rollout)), { recursive: true }); writeFileSync(join(CODEX, rollout), '{}\n')
+    const codex = saved({ engine: 'codex', claudeHome: undefined, codexHome: CODEX, transcriptPath: join(CODEX, rollout) })
+    // Not copied there.
+    const notCopied = setup(codex)
+    expect(await notCopied.request({ agentId: 'a1', home: CODEX })).toStrictEqual({ error: 'CONVERSATION_NOT_COPIED' })
+    expect(notCopied.patched).toEqual([])
+    // Not under its home's sessions: no place there.
+    const outside = setup({ ...codex, transcriptPath: join(CODEX, 'elsewhere.jsonl') })
+    expect(await outside.request({ agentId: 'a1', home: CODEX })).toStrictEqual({ error: 'CONVERSATION_NOT_COPIED' })
+    // System default's home can't be read.
+    expect(await setup(saved(), { standard: false }).request({ agentId: 'a1', home: WORK })).toStrictEqual({ error: 'CONVERSATION_NOT_COPIED' })
+    expect(logged).toContain('[agents] stopped codex · not to System default · no conversation')
+    rmSync(join(CODEX, rollout))
+    const never = setup(codex)
+    expect(await never.request({ agentId: 'a1', home: CODEX })).toStrictEqual({ ok: true })
+    expect(never.patched).toEqual([{ codexHome: null, transcriptPath: join(CODEX_STD, rollout) }])
+  })
+
+  // A command that arrives twice does its work once.
+  it('asked twice, writes once and answers the same', async () => {
+    quiet()
+    const { patched, request } = setup(saved())
+    const ask = { agentId: 'a1', home: WORK }
+    expect([await request(ask), await request(ask)]).toStrictEqual([{ ok: true }, { ok: true }])
+    expect(patched).toHaveLength(1)
+    expect(logged).toHaveLength(1)
+  })
+
+  it('refuses a record that runs, or is being resumed, one on another home, one that is none, and a request that is none', async () => {
+    const ask = { agentId: 'a1', home: WORK }
+    expect(await setup(saved(), { running: true }).request(ask)).toStrictEqual({ error: 'AGENT_BUSY' })
+    expect(await setup(saved(), { resuming: true }).request(ask)).toStrictEqual({ error: 'AGENT_BUSY' })
+    expect(await setup(saved({ claudeHome: '/elsewhere' })).request(ask)).toStrictEqual({ error: 'INVALID_HOME' })
+    expect(await setup(saved({ claudeHome: null, transcriptPath: '/elsewhere/projects/p/s1.jsonl' })).request(ask)).toStrictEqual({ error: 'INVALID_HOME' })
+    expect(await setup(saved({ engine: 'gemini' } as never)).request(ask)).toStrictEqual({ error: 'AGENT_NOT_FOUND' })
+    expect(await setup(null).request(ask)).toStrictEqual({ error: 'AGENT_NOT_FOUND' })
+    for (const bad of [{ ...ask, agentId: 1 }, { ...ask, home: 'relative' }, { ...ask, home: `/${'x'.repeat(4096)}` }]) {
+      expect(await setup(saved()).request(bad)).toStrictEqual({ error: 'INVALID_REQUEST' })
+    }
+    // One with no conversation keeps none.
+    quiet()
+    const none = setup(saved({ transcriptPath: null }))
+    expect(await none.request(ask)).toStrictEqual({ ok: true })
+    expect(none.patched).toEqual([{ claudeHome: null, transcriptPath: null }])
+  })
+
+  // Its conversation's place is looked for on disk, which takes a while: a resume may begin meanwhile.
+  it('refuses one resumed while its conversation is looked for, and writes nothing', async () => {
+    const records = new Map([['a1', saved()]]), patch = vi.fn(() => true)
+    const resumeReservedAt = vi.fn((): number | null => null)
+    const request = createSavedHomeRequest({
+      live: () => undefined,
+      stopped: { get: (id) => records.get(id) ?? null, patch, resumeReservedAt },
+      standard: async () => STD,
+    })
+    vi.mocked(folderNotAnswering).mockImplementationOnce(async () => { resumeReservedAt.mockReturnValue(1); return null })
+    expect(await request({ agentId: 'a1', home: WORK })).toStrictEqual({ error: 'AGENT_BUSY' })
+    expect(patch).not.toHaveBeenCalled()
+  })
+
+  it.for([['System default\'s folder', 0], ["the conversation's folder", 1]] as const)(
+    'refuses one whose place can\'t be told as %s does not answer, and writes nothing', async ([, which]) => {
+      quiet()
+      const { patched, request } = setup(saved())
+      const asked: string[] = []
+      vi.mocked(folderNotAnswering).mockImplementation(async (path) => {
+        asked.push(path!)
+        return asked.length - 1 === which ? { ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING } : null
+      })
+      try {
+        expect(await request({ agentId: 'a1', home: WORK })).toStrictEqual({ error: 'CONVERSATION_NOT_COPIED' })
+      } finally { vi.mocked(folderNotAnswering).mockImplementation(async () => null) }
+      expect(asked).toEqual([STD, join(WORK, 'projects', 'p')].slice(0, which + 1))
+      expect(patched).toEqual([])
+      expect(logged).toEqual(['[agents] stopped claude · not to System default · no conversation'])
+    })
+
+  it('says a record it could not read or write was not moved', async () => {
+    const request = createSavedHomeRequest({
+      live: () => undefined,
+      stopped: { get: () => { throw new Error('unreadable') }, patch: () => true, resumeReservedAt: () => null },
+      standard: async () => STD,
+    })
+    expect(await request({ agentId: 'a1', home: WORK })).toStrictEqual({ error: 'UNAVAILABLE' })
   })
 })
 

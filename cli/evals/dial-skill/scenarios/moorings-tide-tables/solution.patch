@@ -1,0 +1,61 @@
+diff --git a/data/calendar.json b/data/calendar.json
+index 59efbd5..d48e13b 100644
+--- a/data/calendar.json
++++ b/data/calendar.json
+@@ -6,6 +6,9 @@
+     { "date": "2026-12-06", "time": "11:00", "title": "Frostbite race 1", "kind": "race" },
+     { "date": "2026-12-13", "time": "19:00", "title": "Christmas social", "kind": "social" },
+     { "date": "2027-01-01", "time": "12:00", "title": "New Year sail-past", "kind": "social" },
+-    { "date": "2027-02-06", "time": "10:00", "title": "Dinghy park clear-up", "kind": "work-party" }
++    { "date": "2027-01-16", "time": "08:00", "title": "Winter haul-out, A buoys", "kind": "haul-out" },
++    { "date": "2027-01-17", "time": "08:00", "title": "Winter haul-out, B buoys", "kind": "haul-out" },
++    { "date": "2027-02-06", "time": "10:00", "title": "Dinghy park clear-up", "kind": "work-party" },
++    { "date": "2027-03-27", "time": "09:00", "title": "Launch day", "kind": "launch" }
+   ]
+ }
+diff --git a/data/moorings.json b/data/moorings.json
+index 3a6b698..6b4b362 100644
+--- a/data/moorings.json
++++ b/data/moorings.json
+@@ -41,13 +41,6 @@
+     "length_m": 9.1,
+     "updated": "2026-06-06"
+   },
+-  {
+-    "buoy": "A07",
+-    "holder": "Gregor Kerr",
+-    "boat": "Puffin",
+-    "length_m": 5.9,
+-    "updated": "2026-03-07"
+-  },
+   {
+     "buoy": "A08",
+     "holder": "Hamish Lyall",
+@@ -160,13 +153,6 @@
+     "length_m": 6.1,
+     "updated": "2026-10-22"
+   },
+-  {
+-    "buoy": "B03",
+-    "holder": "Blair Sinclair",
+-    "boat": "Ebb",
+-    "length_m": 7.2,
+-    "updated": "2026-03-23"
+-  },
+   {
+     "buoy": "B04",
+     "holder": "Catriona Rennie",
+@@ -251,13 +237,6 @@
+     "length_m": 8,
+     "updated": "2026-10-07"
+   },
+-  {
+-    "buoy": "B15",
+-    "holder": "Neil Jamieson",
+-    "boat": "Wren",
+-    "length_m": 6.6,
+-    "updated": "2026-03-08"
+-  },
+   {
+     "buoy": "B16",
+     "holder": "Rhona Moar",

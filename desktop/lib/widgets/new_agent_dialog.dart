@@ -11,6 +11,8 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../accounts/account_lines.dart';
+import '../accounts/accounts_controller.dart';
 import '../state/pane_arrangement.dart';
 import '../core/desktop_window.dart';
 import '../core/engine_availability.dart';
@@ -21,7 +23,7 @@ import '../core/first_task.dart';
 import '../core/launch_setup.dart';
 import '../core/permission_modes.dart';
 import '../core/project_folder.dart';
-import '../core/repository_clone.dart';
+import '../core/github_repository.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/widgets/app_icon_button.dart';
 import '../shared/widgets/app_choice_picker.dart';
@@ -29,15 +31,19 @@ import '../shared/widgets/app_dialog.dart';
 import '../shared/widgets/app_select_field.dart';
 import '../shortcuts/app_keymap.dart';
 import '../state/app_state.dart';
+import '../state/attached_task_delivery.dart';
+import '../state/clone_pane.dart';
+import '../state/harness_attachments.dart';
 import '../state/harness_placement.dart';
 import '../state/new_harness.dart';
 import '../store/store_editorial.dart';
 import 'engine_identity.dart';
-import 'codex_profile_field.dart';
+import 'codex_account_field.dart';
 import 'agent_picker.dart';
 import 'box_chrome.dart';
 import 'remote_folder_picker.dart';
 import 'new_agent_project_picker.dart';
+import 'new_harness_attachments.dart';
 import 'new_harness_help.dart';
 import 'dsh_install_panel.dart';
 
@@ -83,12 +89,22 @@ Future<NewAgentDialogResult?> showNewAgentDialog(
   /// The workspace's chrome, for a caller above its [WorkspaceChromeScope]
   /// (the workspace itself); others' is read from [context].
   WorkspaceChrome? chrome,
+
+  /// Open on Existing folder with none chosen yet: a clone tile's Choose
+  /// folder, for the folder that the clone could not make.
+  bool chooseFolder = false,
+
+  /// The files of the start [initialDraft] came from, sent with its task. The
+  /// dialog works on a copy: closed without a start, these are as they were.
+  HarnessAttachments? attachments,
 }) {
   if (initialDraft != null) {
     machineId = initialDraft.machineId;
     initialEngine = initialDraft.engine;
-    initialFolder = initialDraft.project.folder;
-    initialProjectFolder = initialDraft.projectFolderRequest;
+    if (!chooseFolder) {
+      initialFolder = initialDraft.project.folder;
+      initialProjectFolder = initialDraft.projectFolderRequest;
+    }
     initialPermissionMode = initialDraft.permissionMode;
     initialPrompt = initialDraft.task;
   }
@@ -132,6 +148,8 @@ Future<NewAgentDialogResult?> showNewAgentDialog(
         initialEngineProbe: initialEngineProbe,
         offerFindExisting: offerFindExisting,
         offerBackToSearch: offerBackToSearch,
+        chooseFolder: chooseFolder,
+        attachments: attachments,
       );
       final scoped = chrome == null
           ? dialog
@@ -179,7 +197,13 @@ class _NewAgentDialog extends StatefulWidget {
     required this.offerBackToSearch,
     this.initialEngine,
     this.initialPrompt,
+    this.chooseFolder = false,
+    this.attachments,
   });
+
+  /// Open on Existing folder with none chosen yet ([showNewAgentDialog]).
+  final bool chooseFolder;
+  final HarnessAttachments? attachments;
 
   /// An engine or harness to open on, chosen elsewhere (the store); null lets
   /// the remembered or first installed engine win.
@@ -199,6 +223,8 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
   late final _task = TextEditingController(
     text: widget.initialDraft?.task ?? widget.initialPrompt?.trim() ?? '',
   );
+  late final _attachments = widget.attachments?.copy();
+
   String? get _firstPrompt {
     final task = _task.text.trim();
     return task.isEmpty || !_takesTask || _taskTooLong ? null : task;
@@ -235,7 +261,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
   late _FolderSource _folderSource =
       widget.initialProjectFolder?.repository != null
       ? _FolderSource.remote
-      : widget.initialFolder == null
+      : widget.initialFolder == null && !widget.chooseFolder
       ? _FolderSource.newProject
       : _FolderSource.local;
   String? _preparedFolder;
@@ -243,6 +269,12 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
   bool _checkingCreation = false;
   bool get _confirmationPending => _creation?.awaitingConfirmation == true;
   bool get _choicesLocked => _submitting || _confirmationPending;
+
+  /// The window's state, and the computers' accounts, which decide whether the account picked can start.
+  late final _changes = Listenable.merge([
+    widget.notifier,
+    widget.notifier.accounts,
+  ]);
 
   Future<void> _cancelPending() async {
     if (_submitting || _creation?.canCancelPending != true) return;
@@ -296,6 +328,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
   @override
   void dispose() {
     _task.dispose();
+    _attachments?.dispose();
     _folderFocus.dispose();
     _agentSearchFocus.dispose();
     _harnessSearchFocus.dispose();
@@ -624,13 +657,27 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
   bool get _machineIsThisComputer =>
       widget.notifier.stateOf(_machineId)?.isLocalMachine ?? false;
 
-  /// Create waits while the Codex profile list is still loading on a machine
+  /// Create waits while the Codex accounts are still loading on a machine
   /// that can launch into one, so a click cannot land before the choice does.
   bool get _waitingForCodexProfile =>
       _baseEngine(_engine) == 'codex' &&
       widget.initialDraft?.model == null &&
-      _availability('codex')?.supportsCodexHome == true &&
+      _picksCodexAccount &&
       _codexProfilesBusy;
+
+  /// Why the account picked would start nothing now: Create waits on it, and the field says it.
+  String? get _codexPickProblem =>
+      _baseEngine(_engine) == 'codex' &&
+          widget.initialDraft?.model == null &&
+          _picksCodexAccount
+      ? codexPickProblem(widget.notifier.accounts, _machineId, _codexProfile)
+      : null;
+
+  /// The machine's CLI lists its Codex accounts and starts one in an account's folder: an account can be picked there.
+  bool get _picksCodexAccount =>
+      _availability('codex')?.supportsCodexHome == true &&
+      widget.notifier.accounts.statusOf(_machineId) !=
+          AccountsStatus.unsupported;
 
   /// [Machine.displayName], not `name` — the latter is nullable and a machine
   /// that never got one would title the dialog "Create Agent on null".
@@ -679,7 +726,8 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
         (_folderSource == _FolderSource.local ? _folder : null);
     if ((folder == null && project == null && !terminal) ||
         _submitting ||
-        (!_confirmationPending && _waitingForCodexProfile)) {
+        (!_confirmationPending &&
+            (_waitingForCodexProfile || _codexPickProblem != null))) {
       return;
     }
     final choice = _engine;
@@ -692,12 +740,35 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
     final permissionMode = hasModes ? _permissionModeFor(engine) : null;
     final bypassPermission =
         permissionMode != null && permissionModeApproves(permissionMode);
+    // Files go into the live terminal, and the task after them.
+    final firstPrompt = _firstPrompt;
+    final files = _takesTask
+        ? _attachments?.files ?? const <HarnessAttachment>[]
+        : const <HarnessAttachment>[];
+    if (files.isNotEmpty &&
+        !_confirmationPending &&
+        !canAttachFiles(widget.notifier, _machineId)) {
+      setState(() => _error = cannotAttachFiles(_machineName));
+      return;
+    }
     if (!_confirmationPending) _creation = AgentCreationAttempt();
     setState(() {
       _checkingCreation = _confirmationPending;
       _submitting = true;
       _error = null;
     });
+    // Another computer may have signed the account out or removed it since it was picked.
+    if (!_confirmationPending &&
+        engine == 'codex' &&
+        widget.initialDraft?.model == null &&
+        profile != null) {
+      await widget.notifier.accounts.refresh(_machineId);
+      if (!mounted) return;
+      if (_codexPickProblem != null) {
+        setState(() => _submitting = false);
+        return;
+      }
+    }
     // A harness the machine does not have yet is installed FIRST, as its own
     // step with its own words: minutes of clone and toolchain under a button
     // that said "Creating harness…" would read as a create that hung. The
@@ -757,6 +828,49 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
         return;
       }
     }
+    // The choices as they are now: a clone can end long after this form.
+    final notifier = widget.notifier;
+    final machineId = _machineId;
+    final model = terminal ? null : widget.initialDraft?.model;
+    final worktree =
+        _sameGitProject && widget.initialDraft?.worktreePreference != null
+        ? widget.initialDraft!.worktreePreference
+        : project?.gitSource != null
+        ? project!.createsWorktree
+        : null;
+    final report = _attachments?.onDeliveryProblem;
+    String? started(String agentId, String? folder) {
+      handOverFiles(
+        notifier,
+        machineId: machineId,
+        agentId: agentId,
+        files: files,
+        task: firstPrompt ?? '',
+        report: report,
+      );
+      unawaited(
+        notifier.agentPreference.remember(
+          choice,
+          harnessId: harness,
+          setup: LaunchSetup(
+            engine: engine,
+            harnessId: harness,
+            permissionMode: permissionMode ?? kDefaultPermissionMode,
+            model: model,
+          ),
+          worktree: worktree,
+        ),
+      );
+      return null;
+    }
+
+    final creation = _creation!
+      ..accountPicked = engine == 'codex' && _codexProfileChosen;
+    final form = creation.form = NewHarnessStart(
+      draft: _draft.forAnotherStart,
+      attachments: _attachments?.copy(),
+      onStarted: started,
+    );
     final error = await widget.notifier.createAgent(
       _machineId,
       engine: engine,
@@ -774,32 +888,15 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
           : null,
       model: terminal ? null : widget.initialDraft?.model,
       dsh: harness,
-      prompt: _firstPrompt,
-      attempt: _creation,
+      prompt: files.isEmpty ? firstPrompt : null,
+      attempt: creation,
     );
-    if (error == null && _creation?.agentId != null) {
-      unawaited(
-        widget.notifier.agentPreference.remember(
-          choice,
-          harnessId: harness,
-          setup: LaunchSetup(
-            engine: engine,
-            harnessId: harness,
-            permissionMode: permissionMode ?? kDefaultPermissionMode,
-            model: terminal ? null : widget.initialDraft?.model,
-            profile: engine == 'codex' && widget.initialDraft?.model == null
-                ? profile
-                : null,
-            profileMachineId: _machineId,
-          ),
-          worktree:
-              _sameGitProject && widget.initialDraft?.worktreePreference != null
-              ? widget.initialDraft!.worktreePreference
-              : project?.gitSource != null
-              ? project!.createsWorktree
-              : null,
-        ),
-      );
+    if (error == null) {
+      if (creation.agentId case final agentId?) {
+        form.run(agentId, null);
+      } else if (files.isNotEmpty && creation.form != null) {
+        report?.call(kStartedWithoutFiles);
+      }
     }
     if (!mounted) return;
     if (error != null) {
@@ -832,7 +929,9 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
     _FolderSource.newProject =>
       _generatedProject ?? ProjectFolderRequest.newProject(name: _projectName),
     _FolderSource.local =>
-      _sameGitProject ? widget.initialDraft?.projectFolderRequest : null,
+      _folder != null && _sameGitProject
+          ? widget.initialDraft?.projectFolderRequest
+          : null,
     _FolderSource.remote => switch (_repository) {
       final repository? => ProjectFolderRequest.remote(repository),
       null => null,
@@ -888,7 +987,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
     // opened with.
     grid.AppTheme.watch(context);
     return ListenableBuilder(
-      listenable: widget.notifier,
+      listenable: _changes,
       builder: (context, _) => PopScope<NewAgentDialogResult>(
         // The launch request cannot be cancelled after it is sent. Keep its
         // outcome visible instead of allowing an accidental second launch.
@@ -922,7 +1021,8 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
         !_picking &&
         !_submitting &&
         (_confirmationPending || !_taskTooLong) &&
-        (_confirmationPending || !_waitingForCodexProfile);
+        (_confirmationPending ||
+            !_waitingForCodexProfile && _codexPickProblem == null);
 
     return CallbackShortcuts(
       bindings: {
@@ -1017,6 +1117,13 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
                                 finger: _finger,
                               ),
                             ),
+                            if (_attachments case final attachments?) ...[
+                              const SizedBox(height: 8),
+                              NewHarnessAttachmentChips(
+                                attachments: attachments,
+                                enabled: !_choicesLocked,
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -1153,10 +1260,6 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
                                       overflow: TextOverflow.ellipsis,
                                       _checkingCreation
                                           ? 'Checking status…'
-                                          : _folderSource ==
-                                                    _FolderSource.remote &&
-                                                _preparedFolder == null
-                                          ? 'Cloning and starting…'
                                           : _installing
                                           ? 'Installing ${_labelOf(_harnessId ?? _engine)}…'
                                           : _engineIsTerminal
@@ -1182,7 +1285,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
                     (_advancedOpen || _confirmationPending) &&
                     constraints.maxWidth < 740 * math.min(1.4, scale);
                 // Keep the controls mounted when the footer wraps or hides.
-                // In particular, an explicit Default profile must stay chosen.
+                // In particular, an explicit System default must stay chosen.
                 final controls = Flex(
                   direction: stacked ? Axis.vertical : Axis.horizontal,
                   mainAxisSize: stacked ? MainAxisSize.min : MainAxisSize.max,
@@ -1528,6 +1631,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
               notifier: widget.notifier,
               machineId: _machineId,
               initialFolder: _folder,
+              chooseFolder: _folderSource == _FolderSource.local,
               initialProject: _repository != null
                   ? ProjectFolderRequest.remote(_repository!)
                   : _projectName != null
@@ -1570,13 +1674,12 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
     crossAxisAlignment: CrossAxisAlignment.start,
     mainAxisSize: MainAxisSize.min,
     children: [
-      if (_availability('codex')?.supportsCodexHome == true)
-        CodexProfileField(
+      if (_picksCodexAccount)
+        CodexAccountField(
           textStyle: boxMonoStyle(),
           valueChosen: _codexProfileChosen,
           notifier: widget.notifier,
           machineId: _machineId,
-          machineIsThisComputer: _machineIsThisComputer,
           value: _codexProfile,
           observedPaths: {
             for (final agent in widget.notifier.stateOf(_machineId)!.agents)
@@ -1601,9 +1704,9 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
         Text(
           _availability('codex') == null
               ? _engineCheckFailed && !_checkingEngines
-                    ? 'Retry the agent check above to load Codex profiles.'
-                    : 'Checking whether $_machineName supports Codex profiles…'
-              : 'Update Harness CLI on $_machineName to choose a Codex profile.',
+                    ? 'Retry the agent check above to load accounts.'
+                    : 'Checking whether $_machineName supports accounts…'
+              : pickUpdateLine(_machineName),
           style: Theme.of(context).textTheme.bodySmall,
         ),
     ],

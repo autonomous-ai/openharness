@@ -1,0 +1,20 @@
+[38;5;255m[48;5;238m                                                            
+[39m[49m                            
+[2m    ▸ Calling fake.publish                                  
+[0m[39m[49m 
+                                                            
+  [2mField 1/1[0m[39m[49m                                                 
+  Allow the fake MCP server to run tool "publish"?          
+ 
+  version: 1.2.0
+ 
+  [1;7m› 1. Allow                   [0;7m[39m[49mRun the tool and continue[1m  
+[0m[39m[49m    2. Allow for this session  [2mRun the tool and remember
+[0m[39m[49m                               [2mthis choice for this
+[0m[39m[49m                               [2msession
+[0m[39m[49m    3. Always allow            [2mRun the tool and remember[0m[39m[49m    
+                               [2mthis choice for future tool[0m[39m[49m  
+                               [2mcalls[0m[39m[49m                        
+    4. Cancel                  [2mCancel this tool call[0m[39m[49m        
+  [1menter[0m[39m[49m to submit[2m | [0;1m[39m[49mesc[0m[39m[49m to cancel                           
+                                                           

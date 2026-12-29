@@ -1,0 +1,6 @@
+{
+  "method": "standard",
+  "schedule": "daily",
+  "minimumCents": 1000,
+  "currency": "usd"
+}

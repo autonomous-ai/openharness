@@ -30,7 +30,9 @@ LEDS = Path('/sys/class/leds')
 # The computer's own status lights, one /sys/class/leds name a line; without it, Caps Lock's.
 STATUS_LEDS = Path('/etc/harness-os/status-leds')
 SETUP = Path(__file__).with_name('setup.py')
-USER = 'me'
+# The person's account, named as setup.py's account_name does.
+ACCOUNT = Path('/etc/harness-os/user')
+USER = ACCOUNT.read_text().strip() if ACCOUNT.is_file() else 'me'
 EV_KEY = 1
 KEY_POWER = 116
 KEY_MAX = 0x2ff

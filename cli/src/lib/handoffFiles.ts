@@ -3,7 +3,9 @@ import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs'
 import { NativeFiles } from '../engines/kit/nativeFiles.js'
 import { NativeEvidenceBudget } from '../engines/kit/nativeEvidence.js'
 import { nativeFileKey, verifyNativePathFacts } from '../engines/kit/nativePaths.js'
+import { hostPlatform } from '../engines/kit/windowsFiles.js'
 import { HandoffError, nativeContentVersion, type NativeHandoffRead } from './handoffAuthority.js'
+import { requireWindowsStateFile } from './secureState.js'
 
 /** Last native-content fence, after header, catalog and ancestor verification. No body is read here. */
 export function verifyHandoffVersion(read: NativeHandoffRead, version: string): void {
@@ -16,19 +18,34 @@ export function verifyHandoffVersion(read: NativeHandoffRead, version: string): 
   } finally { closeSync(fd) }
 }
 
-export function readHandoffFile(path: string, limit: number, privateMode = false) {
+/**
+ * Whose file a handoff reads: `state`, Harness's own (a receipt); `private`, one Harness wrote into the project;
+ * `project`, the project's own (git's `.git` pointer, `commondir`, `info/exclude`). On POSIX each is owned by this
+ * account, a project's own writable by no one else, the other two private to it. Windows gives Node no owner or mode
+ * bits (#4919): Harness's state is trusted there by where it is, as all of it is; a project's files by their type and a
+ * route with no link or junction, which `locate` refuses, as a repository may be anywhere (`D:\src\repo`).
+ */
+export type HandoffFileKind = 'state' | 'private' | 'project'
+
+export function readHandoffFile(path: string, limit: number, kind: HandoffFileKind = 'project',
+  platform: NodeJS.Platform = hostPlatform()) {
   const files = new NativeFiles(), location = files.locate(path, true)
   if (!location) return { path, text: null, key: null, version: null, route: files.paths.snapshot() }
   let fd: number | undefined
   const hold = (): never => { throw new HandoffError('HANDOFF_UNAVAILABLE') }
+  const windows = platform === 'win32'
   try {
     if (location.path !== path) return hold()
+    // Before the open, so the key test below ties the file opened to the one checked.
+    if (windows && kind === 'state') {
+      try { requireWindowsStateFile(path) } catch { return hold() }
+    }
     fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
     const before = fstatSync(fd, { bigint: true })
     if (!before.isFile() || nativeFileKey(before) !== nativeFileKey(location.info)
-      || typeof process.getuid === 'function' && before.uid !== BigInt(process.getuid())
       || before.size > BigInt(limit) || before.nlink < 1n
-      || (before.mode & (privateMode ? 0o077n : 0o022n)) !== 0n) return hold()
+      || !windows && (typeof process.getuid === 'function' && before.uid !== BigInt(process.getuid())
+        || (before.mode & (kind === 'project' ? 0o022n : 0o077n)) !== 0n)) return hold()
     const bytes = Buffer.alloc(Number(before.size)), budget = new NativeEvidenceBudget()
     for (let at = 0, calls = 0; at < bytes.length; calls++) {
       budget.step()

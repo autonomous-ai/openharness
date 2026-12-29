@@ -22,16 +22,18 @@ import type { WifiFeed } from '../wifi.js'
 import { errorKind, sid } from '../../lib/log.js'
 import { foldTranscript, TranscriptFold } from '../../engines/kit/transcriptFold.js'
 import type { LiveEvent } from '../../engines/kit/events.js'
+import { TranscriptRefused } from '../../engines/kit/transcriptOpen.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import type { RuntimeField, RuntimeProfileManager } from '../../lib/runtimeProfile.js'
 import type { ProfileHydration } from '../engines/runtimeProfiles.js'
 import { tailFileCapped, WHOLE_READ_CAP_BYTES } from '../../lib/transcriptTail.js'
-import type { TailHold, Watcher } from '../../watcher/watcher.js'
+import { HOLD_TIMEOUT_MS, sameTranscript, type TailHold, type Watcher } from '../../watcher/watcher.js'
 import type { SessionNormalizers } from './normalizers.js'
-import type { RelaunchMarks } from './relaunch.js'
+import { transcriptSize, type RelaunchMarks } from './relaunch.js'
 import { createSideReads } from './sideReads.js'
 import { paneReadIdentity } from './readIdentity.js'
 import type { LiveSessions, PreparedLive } from '../engines/liveSessions.js'
+import { EngineLiveError } from '../engines/liveTransport.js'
 import type { OtherStreams } from '../engines/otherStreams.js'
 import { createTurnReplacements } from './turnReplacement.js'
 
@@ -56,10 +58,10 @@ export interface AttachDeps {
   }
   captureTerminal: (target: string, historyLines?: number) => Promise<string | null>
   /** On to the turn hooks' pass (core/turns/turnHooks.ts), and from it to the funnel. */
-  emit: (sessionId: string, events: LiveEvent[], read?: { resumed?: true; over?: true }) => void
+  emit: (sessionId: string, events: LiveEvent[], read?: { resumed?: true; over?: true; replay?: true }) => void
   /** Tell the usage service when an attach has folded a transcript. */
   tokenUsage: { changed(session: RegisteredSession): void }
-  questionWatcher: Pick<QuestionWatcher, 'start'>
+  questionWatcher: Pick<QuestionWatcher, 'linger'>
   /** How a session's terminal is named in the log. */
   terminalLabel: (session: RegisteredSession) => string
   /** The store a database engine keeps the session's conversation in, or null for one in none (core/transcripts/stores.ts). */
@@ -72,16 +74,23 @@ export interface AttachDeps {
   wholeReadCapBytes?: number
   /** The session attached with its last turn already over (core/turns/recaps.ts `settled`). */
   settled?: (sessionId: string) => void
+  /** When the funnel opened the turn open in the session (its `turnStartedAt`), or undefined while none is. */
+  turnStarted?: (sessionId: string) => number | undefined
+  /** A read in this process was refused, or a turn control's boundary; the engine worker's link tells its own. Whether
+   *  the row is held now is the core's (core/transcripts/ingest.ts): while it is not, a recovery is tried again at its
+   *  usual second. */
+  refused?: (session: RegisteredSession) => void
 }
 
 export function createAttach({
   liveFor, resolve, remoteLive, terminalGone, normalizers, others, watcher, cursorDiscovery, device, runtimeProfiles, captureTerminal, emit,
   tokenUsage, questionWatcher, terminalLabel, storeOf, concurrency, relaunchMarks,
-  wholeReadCapBytes = WHOLE_READ_CAP_BYTES, settled, setInterpretationHold, announceSession,
+  wholeReadCapBytes = WHOLE_READ_CAP_BYTES, settled, turnStarted, setInterpretationHold, announceSession, refused,
 }: AttachDeps) {
   const { liveParsers } = normalizers
   const sideRead = createSideReads()
-  const turnReplacements = createTurnReplacements(normalizers)
+  const turnReplacements = createTurnReplacements(normalizers,
+    { hold: session => resolve(session.agentId)?.identityHold, refused: session => refused?.(session) })
   const recoveryRetries = new Map<string, ReturnType<typeof setTimeout>>()
   /**
    * Where an attach read a session's transcript to, when it then installed no tail for it: its hydration was
@@ -162,10 +171,19 @@ export function createAttach({
     supersededReads.delete(sessionId)
     forgetSupersededRetry(sessionId)
   }
+  // A held recovery retries each second, and announcing words that did not change sent about 52 agent_synced and
+  // agent_renamed a minute per held row to every window and, sealed, to the owner's devices. Only a change is told:
+  // a newcomer gets the row from agents_list and the reconnect's reconcile. The words are compared as the registry
+  // stored them, since it cuts them to 1024 characters.
+  const setHold = (session: RegisteredSession, reason: string | undefined, create = false): { taken: boolean; changed: boolean } => {
+    const before = resolve(session.agentId)?.interpretationHold
+    const taken = setInterpretationHold(session.agentId, session.evidenceRevision, reason, create)
+    return { taken, changed: taken && before !== resolve(session.agentId)?.interpretationHold }
+  }
   const explainRecovery = (session: RegisteredSession, reason?: string): boolean => {
-    if (!setInterpretationHold(session.agentId, session.evidenceRevision, reason)) return false
-    announceSession(resolve(session.agentId)!)
-    return true
+    const { taken, changed } = setHold(session, reason)
+    if (changed) announceSession(resolve(session.agentId)!)
+    return taken
   }
   const beforeCancel = (session: RegisteredSession): void => {
     admissionStops.delete(session.agentId)
@@ -177,11 +195,12 @@ export function createAttach({
   }
   const holdInterpretation = (session: RegisteredSession, reason: string): void => {
     turnReplacements.stage(session)
-    if (setInterpretationHold(session.agentId, session.evidenceRevision, reason, true)) {
+    const { taken, changed } = setHold(session, reason, true)
+    if (taken) {
       const latest = resolve(session.agentId)!
       // The control obligation already exists. A failed status notification must
       // never make its caller replay that Stop after a later explicit Cancel.
-      try { announceSession(latest) }
+      try { if (changed) announceSession(latest) }
       catch (error) { console.warn('[agent] interpretation hold notification failed', errorKind(error)) }
       void attachSession(latest, true).catch(error => console.warn(`[agent] recovery held: ${errorKind(error)}`))
     }
@@ -196,7 +215,7 @@ export function createAttach({
   const holdAdmissionStop = (session: RegisteredSession, unmatched: boolean): boolean => {
     // A catch hook can supply the first transcript path, or arrive before a
     // parser exists. Retain that completion before any recovered fold starts.
-    if (!unmatched && normalizers.sessionTurnState(session.sessionId) !== undefined
+    if (!unmatched && normalizers.hasState(session.sessionId)
       && !session.identityHold && !session.interpretationHold && !pendingAttaches.has(session.sessionId)
       && !relaunchMarks?.read(session.sessionId)) return false
     return holdStop(session, true)
@@ -256,6 +275,15 @@ export function createAttach({
     // attach before installing anything; the next attach must still know the old engine's turn died.
     const relaunch = relaunchMarks?.read(session.sessionId)
     const relaunchedAt = relaunch?.offset
+    // Harness started a new engine under a turn the core follows: a restart, a retarget or a move (agents/swap.ts).
+    // Only the other engines: Claude Code and Codex end that turn at the next prompt's record. A resume follows a stop
+    // and a restore a new core, so neither follows a running turn. The old engine was gone before the mark was taken,
+    // so a transcript grown past it holds the new engine's records, and those decide the turn: one stat, before the read.
+    // The turn is the one open now, by its start: the end below closes it, never one the new engine opened since.
+    const followed = other && relaunch?.engineStarted ? turnStarted?.(session.sessionId) : undefined
+    const replaced = followed !== undefined
+    const wroteOn = replaced && !!session.transcriptPath && (transcriptSize(session.transcriptPath) ?? 0) > relaunch!.offset
+    const abandons = !!relaunch?.engineStarted && !wroteOn
     const remote = remoteLive?.handles(session.engine) ? remoteLive : undefined
     if (!relaunch && !reset && normalizers.hasState(session.sessionId) && (!remote || remote.current(session))) {
       if (session.transcriptPath) {
@@ -265,7 +293,12 @@ export function createAttach({
         forgetSupersededRetry(session.sessionId)
         const fromStart = replayFromStart || unseen || (session.engine === 'cursor' && replayCursorFromStart)
         if (other) await others.tail(session.sessionId, session.transcriptPath, fromStart)
-        else await watcher.addSession({ ...session, transcriptPath: session.transcriptPath }, { fromStart })
+        else if (await watcher.addSession({ ...session, transcriptPath: session.transcriptPath }, { fromStart }) === false) {
+          // Refused, and not tailed: the next attach starts its tail where this one would have.
+          if (unseen) neverFoldedHistory.add(session.sessionId)
+          if (current()) retrySuperseded(session, session.transcriptPath, current, replayCursorFromStart, replayFromStart)
+          return true
+        }
       }
       console.log(`[agent] ${sid(session.agentId)} re-attached · engine=${session.engine} · terminal=${terminalLabel(session)} · session=${sid(session.sessionId)}`)
       return true
@@ -291,6 +324,8 @@ export function createAttach({
       || (session.engine === 'cursor' && replayCursorFromStart))
     const historyEvents: LiveEvent[] = []
     let historyTurnOpen = false
+    /** The turn the history left open, as the session's reader names it. */
+    let historyTurn: string | undefined
     let historyExplicitlyClosed = false
     let historySuperseded = false
     let historyCurrent: (() => boolean) | undefined
@@ -351,15 +386,17 @@ export function createAttach({
     }
     // A reset keeps the normalizer it meant to replace when its read failed, or outlasted the hold on the
     // tail — which then let go, and delivery went back to that normalizer: it has seen every record since,
-    // this one has not.
-    const keepLiveNormalizer = (why: string): boolean => {
-      console.warn(`[agent] ${sid(session.agentId)} ${session.interpretationHold ? 'transcript held' : 'kept its live normalizer'} · the re-read ${why}`)
-      if (session.interpretationHold && current()) explainRecovery(session, `Waiting for transcript interpretation: the re-read ${why}.`)
+    // this one has not. A read that was refused gives no `why`: its line and its words are its row's hold's (ingest.ts).
+    const keepLiveNormalizer = (why?: string): boolean => {
+      if (why) {
+        console.warn(`[agent] ${sid(session.agentId)} ${session.interpretationHold ? 'transcript held' : 'kept its live normalizer'} · the re-read ${why}`)
+        if (session.interpretationHold && current()) explainRecovery(session, `Waiting for transcript interpretation: the re-read ${why}.`)
+      }
       // No tail was left for this transcript. Inline, the next attach is asked for here; the engine worker's link
       // asks for its own, and a recovery has its own retry.
       if (leavesNoTail()) {
-        // Every current, unheld read reaches this path only after recording its completed boundary.
-        rememberRead(handover.next!)
+        // A read that was refused as it began completed nothing.
+        if (handover.next !== null) rememberRead(handover.next)
         if (!remote) retrySuperseded(session, session.transcriptPath!, current, replayCursorFromStart, replayFromStart)
       }
       handover.hold?.release()
@@ -368,15 +405,22 @@ export function createAttach({
       return true
     }
     // An earlier attach of this transcript read it to here and installed no tail (`supersededReads`): history ends
-    // there, and what was written since is the tail's. One kept for another file is a conversation that moved on.
+    // there, and what was written since is the tail's. One kept for another file is a conversation that moved on; the
+    // same file named another way is not (#6088). That look is not the attach's one look at the tail, which is its
+    // hold's (`Watcher.hold`): the remembered read is another spelling than the tail's, and taking it for the hold's let
+    // the hold make none, so the tail was started anew at the remembered read and what it had delivered since was
+    // delivered again.
     const remembered = supersededReads.get(session.sessionId)
-    if (remembered && remembered.transcriptPath !== session.transcriptPath) supersededReads.delete(session.sessionId)
+    if (remembered && remembered.transcriptPath !== session.transcriptPath && (!session.transcriptPath
+      || !await sameTranscript(remembered.transcriptPath, session.transcriptPath, line => console.warn(`[agent] ${sid(session.agentId)} ${line}`)))) {
+      supersededReads.delete(session.sessionId)
+    }
     const unreadFrom = supersededReads.get(session.sessionId)?.offset
     // A surviving shell can leave its old tail installed. Its cursor is the old engine's delivery
     // position; a newly started engine's history ends at the launch boundary instead.
     const historyEnd = () => closes ? undefined : relaunch?.engineStarted ? relaunch.offset : handover.hold?.offset ?? unreadFrom ?? relaunchedAt
     if (remote) {
-      if (session.transcriptPath) handover.hold = await watcher.hold(session.sessionId, session.transcriptPath)
+      if (session.transcriptPath) handover.hold = await watcher.hold(session.sessionId, session.transcriptPath, HOLD_TIMEOUT_MS, true)
       const live = replayLive && handover.hold === null
       try {
         const profile = runtimeProfiles.beginHydrate(session)
@@ -386,7 +430,7 @@ export function createAttach({
           if (frame.observe && observe) observe(frame.raw)
         }, profile.ingestFrames)
         if (current() && profile.config) await profile.config()
-      } catch {
+      } catch (error) {
         if (prepared) {
           // The worker read the transcript and the profile's config then could not be read: the candidate's cursor
           // is where that read ended. A worker that could not be reached read nothing known.
@@ -394,19 +438,21 @@ export function createAttach({
           remote.discard(prepared)
         }
         remote.retry(session)
-        return handover.hold ? keepLiveNormalizer('could not reach its engine worker') : true
+        const refusal = error instanceof EngineLiveError && error.code === 'ENGINE_TRANSCRIPT_REFUSED'
+        return handover.hold ? keepLiveNormalizer(refusal ? undefined : 'could not reach its engine worker') : true
       }
       if (handover.hold?.expired) { remote.discard(prepared); return keepLiveNormalizer('outlasted its hold on the tail') }
       fromEnd = { next: prepared.page.cursor.offset, records: prepared.records, content: prepared.content }
       handover.next = fromEnd.next
       historyTurnOpen = !live && prepared.state.handle.turnOpen
+      historyTurn = prepared.state.handle.snapshot().identity
       historyExplicitlyClosed = !!prepared.page.cursor.closed
       if (prepared.page.lastStarted) historyEvents.push(prepared.page.lastStarted)
     } else if (session.transcriptPath && fromEndFold) {
       // A session already being tailed — a reset — is re-read while its old normalizer is still the one
       // being fed: hold its tail, so the read stops exactly where delivery stopped and delivery resumes,
       // into the new normalizer, from where the read stopped (released by `attachSession`).
-      handover.hold = await watcher.hold(session.sessionId, session.transcriptPath)
+      handover.hold = await watcher.hold(session.sessionId, session.transcriptPath, HOLD_TIMEOUT_MS, true)
       // Lines a held tail already delivered were seen live; replaying them live again would repeat them.
       const live = replayLive && handover.hold === null
       const stream = new TranscriptFold(fromEndFold.ingest, fromEndFold.turnOpen, live)
@@ -420,8 +466,11 @@ export function createAttach({
         close: reason => { parser!.closeTurn(reason); historyExplicitlyClosed = true },
         observe,
       }, { fromStart: live, end: historyEnd(), closes })
-      if ((session.interpretationHold && read.failed) || (handover.hold && (read.failed || handover.hold.expired))) {
-        return keepLiveNormalizer(read.failed ? 'could not read the transcript' : 'outlasted its hold on the tail')
+      // A recovery took the tail away, and a first read had none yet: no tail is there to tell of it. None is started
+      // either, whether or not the row is held now: it would begin before all the transcript holds once it is one again.
+      if (read.refused && current()) refused?.(session)
+      if (read.refused || (session.interpretationHold && read.failed) || (handover.hold && (read.failed || handover.hold.expired))) {
+        return keepLiveNormalizer(read.refused ? undefined : read.failed ? 'could not read the transcript' : 'outlasted its hold on the tail')
       }
       if (!current()) return false
       // Set before the profile's config is read: a config that cannot be read leaves no tail either, and the read
@@ -431,6 +480,7 @@ export function createAttach({
       catch { return keepLiveNormalizer('could not read its runtime profile') }
       fromEnd = read
       historyTurnOpen = take(stream.finish())
+      historyTurn = parser!.snapshot().identity
       console.log(`[agent] ${sid(session.agentId)} read the transcript from its end · turn @${read.turnFrom} · profile @${read.profileFrom} · ${read.end} bytes${handover.hold ? ' · took over its tail' : ''}`)
     }
     // An engine without a reader from the end folds its transcript from the start, bounded: one huge
@@ -475,8 +525,10 @@ export function createAttach({
         console.warn(`[${session.engine}] ${sid(session.sessionId)} not a session its store holds · not read`)
         return true
       }
-      opened = await others.open(session, { live: replayLive, abandon: !closes && !!relaunch?.engineStarted,
-        held: !!session.interpretationHold, store })
+      // Its history ends where its new engine began, as Claude Code's and Codex's does (`historyEnd`). A core's own start
+      // started no engine, and its mark still folds to the file's end.
+      opened = await others.open(session, { live: replayLive, held: !!session.interpretationHold, store,
+        ...(relaunch?.engineStarted ? { end: relaunch.offset } : {}), ...(!closes && abandons ? { abandonAt: relaunch!.offset } : {}) })
       if (!current()) return movedOn()
       if (!opened) {
         console.warn(`[agent] ${sid(session.agentId)} transcript held · engine=${session.engine} · its live stream is unavailable`)
@@ -512,7 +564,10 @@ export function createAttach({
       if (replacement) recoveryInstall = () => replacement.commit(recoveryPlan!, prepared!.state.handle)
       else publish()
     } else if (parser) {
-      if (!fromEnd) historyTurnOpen = fold((line) => parser.ingest(line).events, () => parser.turnOpen)
+      if (!fromEnd) {
+        historyTurnOpen = fold((line) => parser.ingest(line).events, () => parser.turnOpen)
+        historyTurn = parser.snapshot().identity
+      }
       const install = () => { liveParsers.set(session.sessionId, parser); return true }
       if (replacement) recoveryInstall = () => replacement.commit(recoveryPlan!, parser)
       else if (profileHydration?.commitWith) {
@@ -520,6 +575,7 @@ export function createAttach({
       } else { install(); profileHydration?.commit() }
     } else if (opened) {
       historyTurnOpen = opened.historyTurnOpen && !opened.abandoned
+      historyTurn = opened.turn.identity
       if (opened.lastStarted) historyEvents.push(opened.lastStarted)
       if (opened.lastEnded) historyEvents.push({ type: 'turn_ended', payload: opened.lastEnded.aborted ? { aborted: true } : {} })
       for (const event of opened.initial) initialEvents.push(event)
@@ -541,7 +597,7 @@ export function createAttach({
         if (others.get(session.sessionId)?.turn.identity !== turn) historySuperseded = true
         else if (capture && agyPaneIdle(capture)) await closeHistory()
         // Closed as history only now: until its pane was read its fold could not say the turn was over.
-        if (historyTurnOpen && !historySuperseded && !closes && relaunch?.engineStarted && await closeHistory()) abandonedByCore = true
+        if (historyTurnOpen && !historySuperseded && !closes && abandons && await closeHistory()) abandonedByCore = true
         // What its tail delivered meanwhile is in before the history is said: a newer record supersedes it.
         const settledTurn = others.get(session.sessionId)?.turn.identity
         await others.drain(session.sessionId)
@@ -570,10 +626,15 @@ export function createAttach({
       // which folds nothing. A transcript read from its end hands the tail the exact byte it stopped at.
       // A held tail is already this session's, and resumes from there when the hold is released.
       if (!opened && (!handover.hold || !watcher.tails(session.sessionId, session.transcriptPath))) {
-        await watcher.addSession({ ...session, transcriptPath: session.transcriptPath }, {
+        const tailed = await watcher.addSession({ ...session, transcriptPath: session.transcriptPath }, {
           ...(fromEnd ? { fromOffset: fromEnd.next } : {}),
           ...(session.interpretationHold ? { deliveryAllowed: () => recoveryReady } : {}),
         })
+        if (tailed === false) {
+          // Refused since it was read: with nothing installed, the next attach reads to here, and tails from here.
+          if (!session.interpretationHold) liveParsers.delete(session.sessionId)
+          return keepLiveNormalizer()
+        }
       }
     } else if (session.engine !== 'cursor') {
       // No transcript to fold: whatever this session writes later is its FIRST content, so the re-attach
@@ -584,6 +645,7 @@ export function createAttach({
     if (session.interpretationHold) {
       if (closes && fromEnd!.next < closes.at(-1)!.offset) return keepLiveNormalizer('did not reach its cancellation boundary')
       replacement!.check(recoveryPlan!)
+      const untold = replacement!.untold()
       // Both parser and tail are installed. Reads held during watcher installation kept their cursors;
       // resume them only now, after clearing the obligation under the same evidence revision.
       if (profileHydration?.commitWith) {
@@ -595,6 +657,11 @@ export function createAttach({
       if (!explainRecovery(session)) return keepLiveNormalizer('lost its binding while clearing the hold')
       if (relaunch) relaunchMarks!.complete(session.sessionId, relaunch)
       recoveryReady = true
+      // It ended while its transcript was replaced: its recap waits for an end, which goes out as any history's does, and
+      // before its tail's first line.
+      if (untold && !historyTurnOpen && !historySuperseded) {
+        emit(session.sessionId, [{ type: 'turn_ended', payload: opened?.lastEnded?.aborted ? { aborted: true } : {} }], { replay: true })
+      }
       if (opened) others.release(session.sessionId)
       else void watcher.pollSession(session.sessionId).catch(error => console.warn(
         `[agent] ${sid(session.agentId)} recovered tail read failed: ${errorKind(error)}`))
@@ -615,6 +682,21 @@ export function createAttach({
       emit(session.sessionId, initialEvents, { over: true })
       console.log(`[agent] ${sid(session.agentId)} replayed the first turn its transcript already held · ${initialEvents.length} events`)
     }
+    // The turn the core followed died with the engine Harness replaced, and nothing else ends it. In the probe of
+    // 2026-12-02 (18 runs) the attach opened it again for grok, Command Code and pi, the input kept it for Cursor and
+    // Copilot, and a message sent then sat `[inject] queued · depth=1` for 60 s. So it ends here, once: told, it is no
+    // longer running for a later attach of the same mark, nor is one a Cancel ended meanwhile, and a turn the person began
+    // in the new engine meanwhile is not that one. A recovery's ends are its replacement's. A record the new engine wrote
+    // that reached agy's stream while its pane was read decides as well.
+    let told = false
+    if (!session.interpretationHold && replaced) {
+      if (wroteOn) console.log(`[agent] ${sid(session.agentId)} kept the turn open at attach · its new engine wrote after the restart`)
+      else if (!historySuperseded && turnStarted!(session.sessionId) === followed) {
+        console.log(`[agent] ${sid(session.agentId)} ended the turn its engine was replaced in · abandoned`)
+        emit(session.sessionId, [{ type: 'turn_ended', payload: { aborted: true } }])
+        told = true
+      }
+    }
     console.log(`[agent] ${sid(session.agentId)} attached · engine=${session.engine} · terminal=${terminalLabel(session)} · session=${sid(session.sessionId)} · lines=${fromEnd ? fromEnd.records : opened ? opened.lines : lines.length}`)
     // A first prompt that lands while this attach is running is already in the transcript we just
     // folded, so its turn_started was consumed as history and the live turn would end up untracked.
@@ -626,11 +708,15 @@ export function createAttach({
     // Nor for a turn left open before a new engine was started on the conversation (a resume, or a restore
     // that rebuilt the pane): that turn died with the engine before, and announcing it showed the
     // interrupted message starting anew (core/transcripts/relaunch.ts).
-    if (!session.interpretationHold && !historySuperseded && historyTurnOpen && !handover.hold && !abandonedHistory) {
-      const opened = historyEvents.findLast((event) => event.type === 'turn_started')
-      if (opened) {
+    // Nor once the reader of the session has moved past that turn while this attach ran: its end, or its end and the next
+    // prompt, already went out, and the start told after them showed a finished agent working (e2e/nodeFollowsPin.e2e.ts).
+    const now = opened ? others.get(session.sessionId)?.turn : liveParsers.get(session.sessionId)?.snapshot()
+    const stillThatTurn = !now || (now.turnOpen && now.identity === historyTurn)
+    if (!session.interpretationHold && !historySuperseded && historyTurnOpen && stillThatTurn && !handover.hold && !abandonedHistory) {
+      const start = historyEvents.findLast((event) => event.type === 'turn_started')
+      if (start) {
         console.log(`[agent] ${sid(session.agentId)} resumed the turn already open at attach`)
-        emit(session.sessionId, [opened], { resumed: true })
+        emit(session.sessionId, [start], { resumed: true })
       }
     }
     // Watch this pane for a question from ATTACH, not only from the next turn_started.
@@ -640,16 +726,21 @@ export function createAttach({
     // running by the time the daemon knows the agent — so its question opened and nothing announced it
     // (measured: the dialog sat on the pane, the device saw nothing). Command Code has the mirror problem,
     // asking AFTER the turn ends. The watcher is idempotent, no-ops without a device, and dies with the
-    // session, so starting it early costs nothing.
-    if (pollsQuestions(session.engine)) questionWatcher.start(session.sessionId)
+    // session. It reads for a while, not forever (#5326: an idle attached agent was read every 1.5 s): a dialog
+    // already open is read at its first poll, then slowly past the window, 30 minutes at most (QuestionWatcher
+    // slowRead), and a turn that starts is watched until it ends (funnel.ts), the turn this attach picked back up
+    // above among them.
+    if (pollsQuestions(session.engine)) questionWatcher.linger(session.sessionId, 'attach')
     // The last turn was over before this attach read it (it ended while the daemon was stopped: an update, a
     // restart, a dial being flashed): its end went into history, and nothing recapped it. On 2026-10-07 a
     // Codex answer landed nine seconds into a restart and the dial showed the agent blank. The recaps recap
     // such a turn as history, once; one they already hold is left alone.
     // A fold from the end keeps only the last turn's start as history (lib/normalize.ts TranscriptFold), so a turn
     // that is no longer open is one that ended; a fold from the start keeps its end too, and says if it was killed.
+    // Nor a turn this attach closed or told as abandoned: what its killed engine wrote of it is no answer to recap.
     const last = historyEvents.findLast((event) => event.type === 'turn_started' || event.type === 'turn_ended')
-    if (!historyExplicitlyClosed && !historySuperseded && !historyTurnOpen && last && !(last.type === 'turn_ended' && last.payload.aborted)) settled?.(session.sessionId)
+    if (!historyExplicitlyClosed && !historySuperseded && !historyTurnOpen && !abandonedHistory && !told && last
+      && !(last.type === 'turn_ended' && last.payload.aborted)) settled?.(session.sessionId)
     // What this attach folded was never delivered as a line, and the usage is read again only for a line delivered
     // live (ingest.ts): an agent listed before its first usage record was folded here kept no usage until its next
     // live line (e2e/usageProcess.e2e.ts, "explicit inline usage follows the same aggregate boundary", 6 runs of 6
@@ -720,7 +811,10 @@ export function createAttach({
         return attached || !!resolve(session.agentId)?.identityHold || !!resolve(session.agentId)?.interpretationHold
       } catch (error) {
         if (!session.interpretationHold) throw error
-        if (current()) explainRecovery(session, `Waiting for transcript interpretation: ${error instanceof Error ? error.message : error}`)
+        if (current()) {
+          if (error instanceof TranscriptRefused) refused?.(session)
+          else explainRecovery(session, `Waiting for transcript interpretation: ${error instanceof Error ? error.message : error}`)
+        }
         return true
       } finally {
         handover.hold?.release(handover.next)

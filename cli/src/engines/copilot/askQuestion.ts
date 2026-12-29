@@ -25,8 +25,8 @@
 
 import type { PaneView } from '../../lib/askQuestion.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
+import { stripAnsi } from '../kit/pane.js'
 
-const ESCAPES = /\u001b\[[0-9;:]*[A-Za-z]/g
 /** `Copilot is attempting to access the following URL:` / `… to run the following command:` etc. */
 const ATTEMPT = /Copilot is attempting to [^:]{0,60}:/i
 const MAX_SUBJECT = 120
@@ -42,7 +42,7 @@ const MAX_SUBJECT = 120
  * in scrollback was stapled to the question under it.
  */
 export function copilotPromptSubject(capture: string, below: number): string | null {
-  const lines = capture.replace(ESCAPES, '').split('\n').map((line) => line.trim())
+  const lines = stripAnsi(capture).split('\n').map((line) => line.trim())
   const floor = earlierDialogEnd(lines, below, below)
   let start = -1
   for (let i = Math.min(below, lines.length) - 1; i > floor; i--) {

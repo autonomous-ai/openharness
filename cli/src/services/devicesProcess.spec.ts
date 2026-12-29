@@ -5,8 +5,11 @@ import { MAX_TEXT } from '../cable/hosts/orca.js'
 import type { CoreApi, CorePorts, DevicesPort, ServiceRequests } from '../core/api.js'
 import { createDeviceHookCalls } from '../core/deviceHookCalls.js'
 import { createDevicesLink, type DevicesState } from '../core/devicesLink.js'
+import { createServiceLinks } from '../core/serviceLinks.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
+import * as processTable from '../lib/processTable.js'
 import type { RegisteredSession } from '../lib/registry.js'
+import { fakeCore } from '../testing/fakeCore.js'
 import type { DevicesDeps } from './devices.js'
 import type { DevicesListenerOptions, ListenerHandler } from './devicesListener.js'
 import { runDevicesService, type DevicesServiceOptions } from './devicesProcess.js'
@@ -43,6 +46,9 @@ function devicesPort() {
   } satisfies DevicesPort
   return { port, calls }
 }
+
+/** What a core with no window and no agent tells the devices. */
+const QUIET: DevicesState = { desk: [], foreground: true, swarms: null, unread: [], focus: { voice: null, form: null }, engines: [], commanders: false, questions: [] }
 
 function setup(over: { processEnv?: NodeJS.ProcessEnv; openListener?: DevicesServiceOptions['openListener']; platform?: NodeJS.Platform } = {}) {
   const { port, calls } = devicesPort()
@@ -96,6 +102,15 @@ describe('the devices in their own process', () => {
     expect(Object.keys(f.options().requests).sort()).toEqual(['harness_devices_list', 'inboxPoll', 'routeSend', 'routeTask', 'stepFocus'])
   })
 
+  it('read the process table with one command on macOS, and as the daemon does elsewhere', () => {
+    const install = vi.spyOn(processTable, 'setProcessTableSource').mockImplementation(() => {})
+    setup({ platform: 'linux' })
+    setup({ platform: 'win32' })
+    expect(install).not.toHaveBeenCalled()
+    setup({ platform: 'darwin' })
+    expect(install).toHaveBeenCalledOnce()
+  })
+
   it('read no serials, dial or faults without them', () => {
     const f = setup({ processEnv: {} })
     expect(f.deps().dialSerials).toBeUndefined()
@@ -124,6 +139,17 @@ describe('the devices in their own process', () => {
     f.connect()
     f.options().onDisconnected!()
     expect(gone).toHaveBeenCalledTimes(2)
+  })
+
+  it('run what the devices registered for a core that connects, each time one does (#5597)', () => {
+    const f = setup()
+    const connected = vi.fn()
+    f.deps().onCoreConnected!(connected)
+    expect(connected).not.toHaveBeenCalled()
+    f.connect()
+    f.options().onDisconnected!()
+    f.connect()
+    expect(connected).toHaveBeenCalledTimes(2)
   })
 
   it('run the devices and their link as the master starts them', () => {
@@ -163,11 +189,23 @@ describe('the devices in their own process', () => {
     expect(mac!.path).toBe(devicesListenerPath('/data', 'darwin'))
   })
 
-  it('stop their link, then the devices, serial ports first', async () => {
+  // The core's answer to the dial's last words comes over this link while the devices stop (#6058). It closed first once,
+  // and none could.
+  it('stopped: the link to the core outlives the devices\' own stop, and closes though that stop fails', async () => {
     const f = setup()
-    await f.service.stop()
-    expect(f.stop).toHaveBeenCalled()
-    expect(f.port.stop).toHaveBeenCalled()
+    let stopped!: () => void
+    f.port.stop.mockImplementationOnce(() => new Promise<void>((resolve) => { stopped = resolve }))
+    const stopping = f.service.stop()
+    expect(f.port.stop).toHaveBeenCalledOnce()
+    expect(f.stop).not.toHaveBeenCalled()
+    stopped()
+    await stopping
+    expect(f.stop).toHaveBeenCalledOnce()
+
+    const broken = setup()
+    broken.port.stop.mockRejectedValueOnce(new Error('the port'))
+    await expect(broken.service.stop()).rejects.toThrow('the port')
+    expect(broken.stop).toHaveBeenCalledOnce()
   })
 })
 
@@ -242,6 +280,34 @@ describe('the core\'s view, read in line by the dial', () => {
     await f.deps().refresh!()
     expect(f.deps().agentsRead!()).toBe(true)
   })
+
+  it('run what the devices registered as the first view lands, once', async () => {
+    const f = setup()
+    const runs: Array<{ signedIn: boolean; read: boolean }> = []
+    f.deps().onFirstView!(() => { runs.push({ signedIn: f.api().account.signedIn(), read: f.deps().agentsRead!() }) })
+    f.answer('view', new Error('the core went away'))
+    f.connect()
+    await f.deps().refresh!()
+    f.answer('view', { error: 'QUERY_FAILED' })
+    await f.deps().refresh!()
+    expect(runs).toEqual([])
+    // After the sign-in that view says is read.
+    f.answer('view', { agents: [], signedIn: true })
+    await f.deps().refresh!()
+    expect(runs).toEqual([{ signedIn: true, read: true }])
+    // Neither the next view nor one of the core's next connection is a first.
+    await f.deps().refresh!()
+    f.options().onDisconnected!()
+    f.connect()
+    await f.deps().refresh!()
+    expect(runs).toHaveLength(1)
+    // Devices that register nothing start, and their first view lands all the same.
+    const none = setup()
+    none.answer('view', { agents: [], signedIn: true })
+    none.connect()
+    await none.deps().refresh!()
+    expect(none.api().account.signedIn()).toBe(true)
+  })
 })
 
 describe('the core\'s doors, across the link', () => {
@@ -285,6 +351,19 @@ describe('the core\'s doors, across the link', () => {
     expect(await api.turns.asks('a1')).toEqual(['why?'])
     f.answer('answerReviewed', { ok: true })
     expect(await api.questions.answerReviewed({ agentId: 'a1' } as never)).toBe(true)
+    f.answer('openQuestion', { open: 'r1' })
+    expect(await api.questions.open('a1')).toBe('r1')
+    // None open, an older core, or a core that went: each reads as none.
+    for (const answer of [{ open: null }, { error: 'UNKNOWN_QUERY' }, { open: 7 }, new Error('the core went away')]) {
+      f.answer('openQuestion', answer)
+      expect(await api.questions.open('a1')).toBeNull()
+    }
+    // A Stop says whether it did what was asked: one the core did not answer, as its link broke, did not.
+    for (const [answer, ok] of [[{ ok: true }, true], [{ ok: false }, false], [{ error: 'QUERY_FAILED' }, false], [new Error('the core went away'), false]] as const) {
+      f.answer('stop', answer)
+      expect(await api.turns.stop('a1', 'device')).toBe(ok)
+      expect(f.queries.at(-1)).toEqual(['stop', { agentId: 'a1' }])
+    }
     // The account through the link every service in its own process uses (services/accountLink.ts).
     f.answer('access_token', { token: 'secret' })
     expect(await api.account.accessToken({ force: true })).toBe('secret')
@@ -298,7 +377,6 @@ describe('the core\'s doors, across the link', () => {
     expect(await api.account.machines()).toEqual({ status: 502, body: {} })
     api.agents.setRuntime('a1', 'opus', 'high')
     api.turns.send('a1', 'hello')
-    api.turns.stop('a1')
     api.questions.answer('a1', 'r1', { q: 'Coffee' })
     api.clients.sendLocal({ type: 'dial_focus', payload: {} })
     expect(api.clients.sendToWindow('w1', { type: 'dial_form', payload: {} })).toBe(true)
@@ -310,7 +388,6 @@ describe('the core\'s doors, across the link', () => {
     expect(f.notices).toEqual([
       ['setRuntime', { agentId: 'a1', model: 'opus', effort: 'high' }],
       ['turn', { agentId: 'a1', text: 'hello' }],
-      ['stop', { agentId: 'a1' }],
       ['answer', { agentId: 'a1', requestId: 'r1', answers: { q: 'Coffee' } }],
       ['sendLocal', { frame: { type: 'dial_focus', payload: {} } }],
       ['sendToWindow', { connId: 'w1', frame: { type: 'dial_form', payload: {} } }],
@@ -323,8 +400,9 @@ describe('the core\'s doors, across the link', () => {
     // Gone from the core: told nothing, and a bridge's ask says it did not go.
     f.options().onDisconnected!()
     api.turns.send('a1', 'lost')
+    expect(await api.turns.stop('a1', 'device')).toBe(false)
     expect(api.clients.sendToWindow('w1', { type: 'dial_form', payload: {} })).toBe(false)
-    expect(f.notices).toHaveLength(8)
+    expect(f.notices).toHaveLength(7)
   })
 
   // A dial says hello before its process is connected to a core that just started (2026-10-09, a user's
@@ -346,6 +424,105 @@ describe('the core\'s doors, across the link', () => {
     f.options().onDisconnected!()
     f.connect()
     expect(f.notices).toHaveLength(3)
+  })
+
+  // The core closes a link silent for 40 s and takes back the dial status that link told (#5205): the same
+  // process, reconnected, says its last status again, or the windows show no dial while one is plugged in.
+  it('tell a core that connects the dial status they last told the windows, and nothing else they told them', () => {
+    const f = setup()
+    const api = f.api()
+    const status = (attached: boolean) => ['sendLocal', { frame: { type: 'dial_status', payload: { attached } } }]
+    f.connect()
+    api.clients.sendLocal({ type: 'dial_focus', payload: {} })
+    f.options().onDisconnected!()
+    f.connect()
+    // No dial status told yet: nothing is said again.
+    expect(f.notices).toEqual([['sendLocal', { frame: { type: 'dial_focus', payload: {} } }]])
+    api.clients.sendLocal({ type: 'dial_status', payload: { attached: false } })
+    api.clients.sendLocal({ type: 'dial_status', payload: { attached: true } })
+    api.clients.sendLocal({ type: 'dial_focus', payload: {} })
+    f.notices.length = 0
+    f.options().onDisconnected!()
+    f.connect()
+    expect(f.notices).toEqual([status(true)])
+  })
+
+  // A dial that says hello before its process is connected (the 2026-10-09 log above) had its status told to no core:
+  // the first core it connects to hears it, after whether a dial watches.
+  it('tell a core that connects the dial status they told while no core was there, after the dial watching', () => {
+    const f = setup()
+    const api = f.api()
+    const attached = { type: 'dial_status' as const, payload: { attached: true, id: 'serial-1' } }
+    api.clients.dialWatching(true)
+    api.clients.sendLocal(attached)
+    expect(f.notices).toEqual([])
+    f.connect()
+    expect(f.notices).toEqual([['dialWatching', { watching: true }], ['sendLocal', { frame: attached }]])
+  })
+
+  // `harness eye` names its caller by its pane: the core holds the pane's own process to the command's parents.
+  it('ask the core whose agent a pane is, with its parents, and an answer that does not say whose is none', async () => {
+    const f = setup()
+    f.connect()
+    const api = f.api()
+    f.answer('agent_of_pane', { agentId: 'a1', guest: false })
+    expect(await api.agents.ofPane!('%7', [4242, 1])).toEqual({ agentId: 'a1', guest: false })
+    expect(f.queries.at(-1)).toEqual(['agent_of_pane', { pane: '%7', ancestors: [4242, 1] }])
+    f.answer('agent_of_pane', { agentId: 'kim', guest: true })
+    expect(await api.agents.ofPane!('%8', [4343])).toEqual({ agentId: 'kim', guest: true })
+    for (const shape of [{ agentId: null }, { agentId: 'a1' }, { error: 'UNKNOWN_QUERY' }, new Error('the core went away')]) {
+      f.answer('agent_of_pane', shape)
+      expect(await api.agents.ofPane!('%7', [4242]), String(shape instanceof Error ? shape.message : JSON.stringify(shape))).toBeNull()
+    }
+  })
+
+  // A command waits on this: a core that does not answer is no agent, never a command left hanging.
+  it('a core that never answers a pane\'s agent is no agent after 10 s', async () => {
+    vi.useFakeTimers()
+    try {
+      const f = setup()
+      f.options().onConnected!({ query: () => new Promise(() => {}) } as CoreConnection)
+      const asked = f.api().agents.ofPane!('%7', [4242])
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await asked).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+// A Needs you card's words to a Harness pane go by delivery, so the dial hears whether they reached it (#4829).
+describe('the turns the devices deliver, across the link', () => {
+  it('delivers a turn by asking the core, and hears what became of it', async () => {
+    const f = setup()
+    f.connect()
+    const api = f.api()
+    const heard = vi.fn()
+    api.turns.onDelivery(heard)
+    api.turns.deliver('a1', 'yes', 'dial:1')
+    expect(f.queries.at(-1)).toEqual(['deliver', { agentId: 'a1', text: 'yes', deliveryId: 'dial:1' }])
+    f.event({ kind: 'delivery', event: { deliveryId: 'dial:1', sessionId: 'a1', state: 'started' } })
+    expect(heard).toHaveBeenCalledWith({ deliveryId: 'dial:1', sessionId: 'a1', state: 'started' })
+  })
+
+  // Words that never left this process are not `unknown`, which reads as perhaps typed: the dial says Not sent.
+  it('a delivery with no core is heard rejected (no_core), and nothing is asked', async () => {
+    const f = setup()
+    const api = f.api()
+    const heard = vi.fn()
+    api.turns.onDelivery(heard)
+    api.turns.deliver('a1', 'yes', 'dial:1')
+    expect(heard).not.toHaveBeenCalled()
+    await Promise.resolve()
+    expect(heard).toHaveBeenCalledWith({ deliveryId: 'dial:1', sessionId: 'a1', state: 'rejected', reason: 'no_core' })
+    expect(f.queries).toEqual([])
+  })
+
+  it('takes a delivery back by asking the core, and says false at once', () => {
+    const f = setup()
+    f.connect()
+    expect(f.api().turns.cancelDelivery('dial:1')).toBe(false)
+    expect(f.queries.at(-1)).toEqual(['cancel_delivery', { deliveryId: 'dial:1' }])
   })
 })
 
@@ -455,6 +632,40 @@ describe('what the core tells the devices, reaching their port', () => {
     f.event({ kind: 'state', desk: [], swarms: null, unread: 'nonsense' })
     expect(f.calls.map(([name]) => name)).toEqual(['windowFocus', 'engines', 'commanders'])
   })
+
+  // Devices that start, or start again, while an agent asks: what they post to the account's dials names every row they
+  // hold, so a question told late closes there (#5683). The core's first view is the first thing they ask of it.
+  it('is what its agents still ask, on the core\'s own link, before the first view lands', async () => {
+    const f = setup()
+    const asked = { type: 'commander_question', agentId: 'a1', payload: { requestId: 'r1', questions: [{ key: 'go', q: 'Deploy?', options: ['Yes', 'No'] }] } }
+    const dialog = { type: 'commander_question', agentId: 'a2', payload: { requestId: 'd1', questions: [], dialog: 'trust' } }
+    f.deps().onFirstView!(() => { f.calls.push(['first view', []]) })
+    const token = 'a'.repeat(48)
+    const core = fakeCore()
+    const services = createServiceLinks({
+      token, owned: { devices: [] }, log: vi.fn(),
+      answer: (_service, query, payload) => link.answer(query, payload),
+      connected: () => link.connected(),
+    })
+    const link = createDevicesLink({ core, notify: (frame) => services.notify('devices', frame), call: vi.fn(), state: () => ({ ...QUIET, questions: [asked, dialog] }) })
+    // The process's end of the socket, as services/process.ts reads it: each side hears the other in a later turn, in order.
+    const answers = new Map<unknown, (answer: Record<string, unknown>) => void>()
+    const connection: CoreConnection = {
+      query: (query, payload) => new Promise((resolve) => {
+        const requestId = `q${answers.size}`
+        answers.set(requestId, resolve)
+        queueMicrotask(() => door.receive({ type: 'service_query', payload: { ...payload, query, requestId } }))
+      }),
+    }
+    const door = services.accept('devices', token, { sendFrame: ({ type, payload }) => {
+      if (type === 'service_query_result') answers.get(payload!.requestId)!(payload!)
+      else f.event(payload!)
+      return true
+    } }, vi.fn(), () => f.options().onConnected!(connection))!
+    await vi.waitFor(() => expect(f.calls.at(-1)).toEqual(['first view', []]))
+    expect(f.calls.map(([name]) => name)).toEqual(['windowFocus', 'engines', 'commanders', 'card', 'card', 'first view'])
+    expect(f.calls.filter(([name]) => name === 'card')).toEqual([['card', [asked]], ['card', [dialog]]])
+  })
 })
 
 describe('what the core asks of the devices', () => {
@@ -497,7 +708,7 @@ describe('what the core asks of the devices', () => {
       core: {} as CoreApi,
       notify: (frame) => { f.event(frame.payload ?? {}); return true },
       call: async (type, payload) => f.options().requests[type](payload, asker),
-      state: (): DevicesState => ({ desk: [], foreground: true, swarms: null, unread: [], focus: { voice: null, form: null }, engines: [], commanders: false }),
+      state: () => QUIET,
     })
     let n = 0
     const calls = createDeviceHookCalls({ ready: () => true, devices: () => link.port, newId: () => `p${++n}` })
@@ -521,7 +732,7 @@ describe('what the core asks of the devices', () => {
       core: {} as CoreApi,
       notify: () => true,
       call: async (type, payload) => f.options().requests[type](payload, asker),
-      state: (): DevicesState => ({ desk: [], foreground: true, swarms: null, unread: [], focus: { voice: null, form: null }, engines: [], commanders: false }),
+      state: () => QUIET,
     })
     const calls = createDeviceHookCalls({ ready: () => true, devices: () => link.port, newId: () => 'p1' })
     const longest = 'x'.repeat(MAX_TEXT)

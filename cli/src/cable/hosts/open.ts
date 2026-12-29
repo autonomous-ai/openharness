@@ -12,14 +12,15 @@
  */
 import { isAbsolute } from 'node:path'
 import type { HostAdapter, Pane } from './adapter.js'
-import { APP_BUNDLES, BUNDLE_APPS, HARNESS_BUNDLE, inCmux, inHerdr } from './hostDetect.js'
+import { frontAppId } from './frontApp.js'
+import { APP_BUNDLES, BUNDLE_APPS, HARNESS_BUNDLE, inCmux, inHerdr, WINDOWS_TERMINAL_BUNDLE } from './hostDetect.js'
 import type { LinuxRaise } from './linuxRaise.js'
 import { RUN_TIMEOUT_MS, type OrcaDeps } from './orca.js'
 import type { WindowsRaise } from './windowsRaise.js'
 
-/** Every app a tap brings forward. Alacritty is known by its bundle id alone: no other hint names it. Only one of these
- *  ever reaches `open`, never a hint's own value. */
-const BUNDLES: ReadonlySet<string> = new Set([...Object.values(APP_BUNDLES), 'org.alacritty'])
+/** Every app a tap brings forward. Alacritty and Windows Terminal are known by their bundle ids alone: no other hint names
+ *  them. Only one of these ever reaches `open`, never a hint's own value. */
+const BUNDLES: ReadonlySet<string> = new Set([...Object.values(APP_BUNDLES), 'org.alacritty', WINDOWS_TERMINAL_BUNDLE])
 /** `open`'s own path, so no `open` earlier on PATH runs instead. */
 const OPEN = '/usr/bin/open'
 
@@ -64,8 +65,9 @@ export interface OpenDeps {
   windowOf?(agentId: string): { pid?: number; app?: string; outer?: true } | undefined
   /** Called just before every `open -b`, Linux raise and Windows raise, and the focus of a pane that brings its app
    *  itself (tap 'instead'): the filter takes the next front report as the dial's, so the app it brought keeps tmux's
-   *  or herdr's page (docs/plans/2026-11-26-dial-mux-host-pages-design.md § 6). */
-  bringing?(): void
+   *  or herdr's page (docs/plans/2026-11-26-dial-mux-host-pages-design.md § 6). `app` is the one its front report names,
+   *  none for a window known by its process alone. */
+  bringing?(app?: string): void
 }
 
 export function createOpenActions(deps: OpenDeps): {
@@ -115,7 +117,7 @@ export function createOpenActions(deps: OpenDeps): {
   // Harness Desktop is started by its launcher on Windows, never raised: a running one takes the launch over and comes
   // forward itself (windowsRaise.ts).
   const forward = async (bundle: string): Promise<boolean> => {
-    deps.bringing?.()
+    deps.bringing?.(frontAppId(bundle))
     return windows
       ? bundle === HARNESS_BUNDLE ? windows.desktop() : windows.app(bundle)
       : (await deps.run(openBin, ['-b', bundle], RUN_TIMEOUT_MS)).code === 0
@@ -132,13 +134,15 @@ export function createOpenActions(deps: OpenDeps): {
   // a pick has no process. With neither, nothing runs and nothing is logged (herdr, whose agents have no window of their
   // own there, has no class).
   const pickOf = (app: string): (() => Promise<boolean>) | undefined => {
-    if (raise) return raise.ready({ agent: false, app }) ? () => { deps.bringing?.(); return raise.raise({ app }) } : undefined
+    if (raise) return raise.ready({ agent: false, app }) ? () => { deps.bringing?.(app); return raise.raise({ app }) } : undefined
     const bundle = bundleFor(app)
     return bundle ? () => forward(bundle) : undefined
   }
 
-  // On Windows the window of the process herdr's lookup found holding the agent's client, in a terminal no bundle names
+  // On Windows the window of the process herdr's lookup found holding the agent's client, in a terminal with no page
   // (Windows Terminal, Alacritty): only that answer's pid, never the agent's own, whose window is herdr's server's console.
+  // No bundle names that terminal: a pane's hints are herdr's first client's, so only the lookup's app gives one
+  // (observed.ts placeApp).
   const ownerWindow = (agentId: string): (() => Promise<boolean>) | undefined => {
     const window = windows && deps.windowOf?.(agentId)
     const pid = window?.outer ? window.pid : undefined
@@ -149,7 +153,7 @@ export function createOpenActions(deps: OpenDeps): {
   // named the process holding it (a multiplexer's client its focus switched), else of the agent's own process.
   const raiseWindow = (linux: LinuxRaise, agentId: string, target: OpenTarget, pid?: number): Promise<boolean> => {
     const window = windowFor(agentId, target)
-    deps.bringing?.()
+    deps.bringing?.(window?.app)
     return linux.raise({ pid: pid ?? window?.pid, app: window?.app })
   }
 
@@ -181,8 +185,12 @@ export function createOpenActions(deps: OpenDeps): {
     const own = paneOn(target)
     const bundle = byBundle ? target.bundle : undefined
     // A pane instead of its app brings the app itself (the Claude app's link, cursor-folder's `open -b`, Herdr.app's
-    // focus): the filter is told as before the opener's own.
-    if (own?.adapter.tap === 'instead') deps.bringing?.()
+    // focus): the filter is told as before the opener's own. A row its app's own source lists (Herdr Core's, cmux's)
+    // carries its pane alone, so its adapter names the app.
+    if (own?.adapter.tap === 'instead') {
+      const brought = bundle ?? own.adapter.bundle
+      deps.bringing?.(brought ? frontAppId(brought) : windowFor(agentId, target)?.app)
+    }
     const shown = own ? await own.adapter.focus(own.pane) : false
     if (own && shown === true) {
       // A pane that comes before its app still needs its app at the front; one instead of it (the Claude app's link)

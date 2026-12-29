@@ -1,4 +1,4 @@
-// Appended to production native source by check_swarm_titlebar.sh.
+// Appended to production native source by check_native_window.sh.
 // Focused checks remain independent of unrelated menu fixtures.
 private struct HistoryCheckFailure: Error { let message: String }
 private var historyCheckCount = 0
@@ -163,14 +163,14 @@ let historyCheckWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, h
   styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
 historyCheckWindow.isReleasedWhenClosed = false
 private let historyCheckMessenger = HistoryCheckMessenger()
-let historyCheckTitlebar = SwarmTitlebar(window: historyCheckWindow, messenger: historyCheckMessenger, installStatusItem: false)
+let historyCheckTitlebar = SwarmTitlebar(window: historyCheckWindow, messenger: historyCheckMessenger)
 do {
   if CommandLine.arguments.contains("--history-performance") {
     try historyCheckTitlebar.benchmarkHistoryUpdates()
   } else {
     try historyCheckTitlebar.checkHistoryLifecycle(historyCheckMessenger)
     try checkHistory(!historyCheckWindow.isVisible, "Checks never display a window")
-    print("History menu checks passed: \(historyCheckCount)")
+    print("History menu: \(historyCheckCount) checks passed")
   }
   historyCheckWindow.close()
 } catch {

@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { heldPaneArgv } from '../core/agents/heldLaunches.js'
 import { isolatedTmux, type IsolatedTmux } from '../testing/isolatedTmux.js'
 import { resolveBinaryOnPath } from './binaryOnPath.js'
 import { nativePaneHold, NATIVE_LAUNCH_MARKER } from './nativePaneHold.js'
 import { shellSingleQuote } from './shellQuote.js'
+import type { PaneStart } from './terminalTypes.js'
 import { TmuxBackend } from './tmuxBackend.js'
 import { resetTmuxVersionCache } from './tmuxVersion.js'
 import { paneOwnerFormat, paneOwnerOf } from './harnessSessionLabel.js'
@@ -42,7 +43,7 @@ describe.skipIf(!binary)('native guard publication on private tmux servers', () 
     const script = `while [ ! -f ${shellSingleQuote(release)} ]; do sleep 0.01; done\n` + hold(token, binary!, held(token))
     const pane = await start(token, script, sourced)
     expect(await backend.isHeld(pane, token)).toBe(false)
-    expect(await backend.respawn(pane, { command: ['/bin/false'], expectedHeldToken: token })).toMatchObject({ dispatch: 'not_started' })
+    expect(await backend.respawn(pane, { command: ['/bin/false'], expects: { is: 'waiting', token: token } })).toMatchObject({ dispatch: 'not_started' })
     expect(await backend.killHeld(pane, token, () => true)).toMatchObject({ dispatch: 'not_started' })
     writeFileSync(release, '')
     await vi.waitFor(async () => expect(await backend.isHeld(pane, token)).toBe(true))
@@ -51,6 +52,28 @@ describe.skipIf(!binary)('native guard publication on private tmux servers', () 
     await tmux.run('rename-session', '-t', session, 'foreign-' + randomUUID())
     expect(paneOwnerOf(await tmux.run('display-message', '-p', '-t', pane.paneId, paneOwnerFormat(false)))).toBe(owner)
     expect(await backend.killHeld(pane, token, () => true)).toMatchObject({ state: 'succeeded' })
+  })
+
+  it('replaces a launch by its own token, and a waiting shell with or without one, no server on record', async () => {
+    const token = randomUUID(), pane = await start(token, 'exec cat'), before = () => tmux.run('display-message', '-p', '-t', pane.paneId, '#{pane_pid} #{remain-on-exit}')
+    const into = (expects: PaneStart, command = ['/bin/cat']) => backend.respawn(pane, { command, expects })
+    const launch = await before()
+    for (const other of [{ is: 'launch', token: randomUUID() }, { is: 'launch', token: `${token.slice(0, -1)}*` }, { is: 'waiting' }, { is: 'waiting', token }] as const) {
+      expect(await into(other)).toMatchObject({ state: 'failed', dispatch: 'not_started' })
+    }
+    expect(await before()).toBe(launch)
+    expect(await into({ is: 'launch', token }, heldPaneArgv('No token.'))).toMatchObject({ state: 'succeeded' })
+    const waiting = await before()
+    for (const other of [{ is: 'launch', token }, { is: 'waiting', token }] as const) expect(await into(other)).toMatchObject({ dispatch: 'not_started' })
+    expect(await before()).toBe(waiting)
+    expect(await into({ is: 'waiting' }, heldPaneArgv('Its token.', token))).toMatchObject({ state: 'succeeded' })
+    expect(await into({ is: 'waiting' })).toMatchObject({ state: 'succeeded' })
+    // What a person starts there is neither.
+    const theirs = await before()
+    expect(await backend.killHeld(pane, `${token.slice(0, -1)}*`, () => true)).toMatchObject({ reason: 'invalid waiting pane identity' })
+    expect(await backend.killHeld(pane, undefined, () => true)).toMatchObject({ dispatch: 'not_started' })
+    expect(await into({ is: 'waiting' })).toMatchObject({ dispatch: 'not_started' })
+    expect(await before()).toBe(theirs)
   })
 
   it.each(['pane', 'socket'] as const)('does not replace a foreign pane when rc changes the %s', async changed => {
@@ -72,11 +95,18 @@ describe.skipIf(!binary)('native guard publication on private tmux servers', () 
 
   it('bounds a stalled transition and kills its client before falling back inert', async () => {
     const token = randomUUID(), pidFile = join(tmux.root, 'client-pid'), binary = join(tmux.root, 'stalled-tmux')
-    writeExecutable(binary, `#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);\n`)
+    // The pid is written aside and renamed in whole: the case reads the file once it exists, and a client off the CPU
+    // between creating it and writing it, as on a loaded Mac, left it empty, read as pid 0, the test's own process
+    // group, alive (#4961). The client is held off the CPU 200 ms there, so a write in place fails here too: four of
+    // the wait's 50 ms looks, and little of the 2 s its transition gives it, after its own Node start, before the kill.
+    writeExecutable(binary, `#!${process.execPath}\nconst fs = require('node:fs'); const part = ${JSON.stringify(`${pidFile}.part`)}; const fd = fs.openSync(part, 'w');
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200); fs.writeSync(fd, String(process.pid)); fs.closeSync(fd);
+fs.renameSync(part, ${JSON.stringify(pidFile)}); setInterval(() => {}, 1000);\n`)
     const pane = await start(token, hold(token, binary, held(token)))
-    onTestFailed(async () => console.log(await tmux.run('capture-pane', '-p', '-t', pane.paneId)))
     await vi.waitFor(() => expect(existsSync(pidFile)).toBe(true), { timeout: 3_000 })
     const pid = Number(readFileSync(pidFile, 'utf8'))
+    // The screen, if the hold never shows, is in this wait's own failure: an onTestFailed ran after afterEach had closed
+    // the server, and reported only its missing socket.
     await vi.waitFor(async () => expect(await tmux.run('capture-pane', '-p', '-t', pane.paneId)).toContain('Private native hold.'), { timeout: 5_000 })
     expect(() => process.kill(pid, 0)).toThrow()
     expect(await backend.isHeld(pane, token)).toBe(false)
@@ -94,7 +124,7 @@ describe.skipIf(!binary)('native guard publication on private tmux servers', () 
     const args = readFileSync(invocation, 'utf8').split('\0').slice(0, -1)
     // Preserve the old nonce in the new start command too: PID must independently fence it.
     const replacementCommand = heldPaneArgv(`Replacement ${NATIVE_LAUNCH_MARKER}=${token}`, replacement)
-    expect(await backend.respawn(pane, { command: replacementCommand })).toMatchObject({ state: 'succeeded' })
+    expect(await backend.respawn(pane, { command: replacementCommand, expects: { is: 'launch', token } })).toMatchObject({ state: 'succeeded' })
     const before = await tmux.run('display-message', '-p', '-t', pane.paneId, '#{pane_pid}')
     await tmux.run(...args)
     expect(await tmux.run('display-message', '-p', '-t', pane.paneId, '#{pane_pid}')).toBe(before)

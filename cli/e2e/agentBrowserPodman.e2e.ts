@@ -1,10 +1,11 @@
 /**
  * The agent browser on real Podman (Task 20 of docs/superpowers/plans/2026-11-10-agent-browser.md, driven as Task 18 of
  * docs/superpowers/plans/2026-11-11-browser-from-chat.md has it): the image built from the CLI's own files, a plain agent's
- * browser started by its person (`agent_browser_start`), its Chrome driven by `harness browser` run in the agent's pane as
- * its engine's shell tool runs it, its screen streamed as the Desktop opens it, Chrome's window sized to the panel, a page
- * that asks for a person, a page that cannot reach the host, its login kept across the person's Stop and the agent's own
- * stop, its restart after a crash, Device, a proxy that fails closed, and a delete that leaves nothing behind.
+ * browser started by its person (`agent_browser_start`), held off by their Stop, stopped and started again by the agent,
+ * its Chrome driven by `harness browser` run in the agent's pane as its engine's shell tool runs it, its screen streamed
+ * as the Desktop opens it, Chrome's window sized to the panel, a page that asks for a person, a page that cannot reach
+ * the host, its login kept across the person's Stop and the agent's own stop, its restart after a crash, Device, a proxy
+ * that fails closed, and a delete that leaves nothing behind.
  * agentBrowser.e2e.ts runs the same daemon against a fake `podman`.
  *
  * `harness browser` proves its pane from its parent processes (lib/callerPane.ts), so it must run below the pane's own
@@ -66,9 +67,10 @@ const DEVICE = { gpuVendor: 'Harness E2E Vendor', gpuRenderer: 'Harness E2E Rend
 const PROXY_LOGIN = { username: 'harness-e2e', password: 'e2e-proxy-password' }
 const CHAT_LINE = 'This page asks for a person. Tell your person in chat what to do in Browser, wait for their answer, and do not act on the challenge yourself.'
 // What `harness browser` prints (the spec's copy).
-const OFF_LINE = 'Your browser is off. Ask your person to start it: Browser in your chat.'
+const HELD_LINE = 'Your person stopped your browser. Ask them to start it: Browser in your chat.'
 const STOP_LINE = 'Your person stopped your browser.'
-const START_STOP_LINE = 'Only your person starts and stops your browser: Browser in your chat.'
+const AGENT_STOP_LINE = 'Browser stopped.'
+const START_USAGE = 'Any command starts your browser: harness browser --help'
 // Text no page here shows: a `wait` for it runs its whole 30 s unless something ends it.
 const NEVER_SHOWN = 'Text no page here shows'
 // The tool server in the image, as the daemon starts it (services/agentBrowser.ts TOOL_SERVER).
@@ -94,6 +96,18 @@ const DEVICE_READ = "import { chromium } from 'playwright-core';"
   + ' return { cores: String(navigator.hardwareConcurrency), memory: String(navigator.deviceMemory),'
   + ' vendor: gl ? String(gl.getParameter(0x9245)) : \'\', renderer: gl ? String(gl.getParameter(0x9246)) : \'\' } })));'
   + '}'
+  + 'process.exit(0)'
+/**
+ * Chrome's window, read in the container through CDP as the tool server reaches it (browser-tools.mjs `window`): its
+ * bounds as JSON. Run with `maximize` to maximize it first, as a person does with openbox's button on the stream.
+ */
+const WINDOW_CDP = "import { chromium } from 'playwright-core';"
+  + "const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');"
+  + 'const page = browser.contexts().flatMap((context) => context.pages())[0];'
+  + 'const session = await page.context().newCDPSession(page);'
+  + "const { windowId } = await session.send('Browser.getWindowForTarget');"
+  + "if (process.argv[1] === 'maximize') await session.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'maximized' } });"
+  + "console.log(JSON.stringify((await session.send('Browser.getWindowBounds', { windowId })).bounds));"
   + 'process.exit(0)'
 
 const realPodman = process.platform === 'linux' || process.platform === 'darwin'
@@ -459,7 +473,7 @@ describe('the agent browser on real Podman', () => {
       const shown = (await row())?.browser
       return shown && (shown.state === 'ready' || shown.state === 'failed') ? shown : null
     }, ms, 500)
-    expect(browser, JSON.stringify(browser)).toEqual({ state: 'ready' })
+    expect(browser, JSON.stringify(browser)).toEqual({ state: 'ready', screen: { width: 1080, height: 1920 } })
   }
 
   async function saveSettings(change: Record<string, unknown>): Promise<void> {
@@ -690,19 +704,6 @@ describe('the agent browser on real Podman', () => {
     expect(ports.stdout.trim()).toBe('')
   })
 
-  step('harness browser start and stop exit 2, and the browser runs on as it was', 2 * CALL_MS, async () => {
-    const before = await container()
-    expect(before).not.toBeNull()
-    for (const word of ['start', 'stop']) {
-      const answered = await browser([word])
-      expect(answered.code, `${word}: ${answered.stderr}`).toBe(2)
-      expect(answered.stderr.trim()).toBe(START_STOP_LINE)
-      expect(answered.stdout).toBe('')
-    }
-    expect(await container()).toEqual(before)
-    expect((await row())?.browser).toEqual({ state: 'ready' })
-  })
-
   step('the person\'s Stop during a wait ends that command with the stop line', CALL_MS + 60_000, async () => {
     // No command reached this browser since its Start, so a tool server in its container is the wait's own.
     expect(await toolServerRuns()).toBe(false)
@@ -716,20 +717,43 @@ describe('the agent browser on real Podman', () => {
     await until('the frame to drop its browser', async () => (await row())?.browser === undefined || null, 30_000, 250)
   })
 
-  step('a command while off exits 4 with the off line, until the person\'s Start', START_MS + 2 * CALL_MS, async () => {
+  step('a command while the person\'s Stop holds it exits 4 with the held line, until the person\'s Start', START_MS + 2 * CALL_MS, async () => {
     // The Stop drops the browser from the frame at once; its container goes once Chrome has closed and written the
     // profile (entrypoint.sh, inside Podman's 10 s), seconds later on a Podman machine.
     await until('the stopped browser\'s container to go', async () => (await container()) === null || null, 60_000, 500)
     const off = await browser(['snapshot'])
     expect(off.code, off.stderr).toBe(4)
-    expect(off.stderr.trim()).toBe(OFF_LINE)
+    expect(off.stderr.trim()).toBe(HELD_LINE)
     expect(off.stdout).toBe('')
-    // A command never starts a browser.
+    // The agent starts its own browser, but never one its person's Stop holds: only their Start lifts the hold.
     expect(await container()).toBeNull()
     expect(await client!.request('agent_browser_start', { agentId: agent!.id }, 60_000)).toMatchObject({ ok: true })
     await settled('the browser to be ready after the Start', START_MS, () => true)
     const on = await browser(['snapshot'])
     expect(on.code, on.stderr).toBe(0)
+  })
+
+  // After the person's Stop and Start, not before: the command that starts it again starts its tool server, and the
+  // wait's case needs one no command started.
+  step('harness browser start is usage; stop turns it off, and the next command starts it again', START_MS + 3 * CALL_MS, async () => {
+    const start = await browser(['start'])
+    expect(start.code, start.stderr).toBe(2)
+    expect(start.stderr.trim()).toBe(START_USAGE)
+    expect(start.stdout).toBe('')
+    const stop = await browser(['stop'])
+    expect(stop.code, stop.stderr).toBe(0)
+    expect(stop.stdout.trim()).toBe(AGENT_STOP_LINE)
+    await until('the agent\'s stopped browser\'s container to go', async () => (await container()) === null || null, 60_000, 500)
+    // As the person's Stop, the agent's keeps the volume, which holds the login.
+    expect(await exists('volume', name())).toBe(true)
+    // Its next command starts it: a line that ends with the readying words (exit 1) until it is ready. Any other line
+    // is the result, so a failure's own line is what the test shows.
+    const on = await until('the agent\'s snapshot to start its browser', async () => {
+      const ran = await browser(['snapshot'])
+      return ran.code === 1 && ran.stderr.trimEnd().endsWith('Run this command again.') ? null : ran
+    }, START_MS, 1000)
+    expect(on.code, on.stderr).toBe(0)
+    expect((await row())?.browser).toEqual({ state: 'ready', screen: { width: 1080, height: 1920 } })
   })
 
   step('the agent\'s commands drive it: navigate, snapshot, click by ref, type, screenshot to a file', 6 * CALL_MS, async () => {
@@ -865,6 +889,33 @@ describe('the agent browser on real Podman', () => {
       return now.innerWidth <= asked.width ? now : null
     }, 4 * CALL_MS, 500)
     expect(after.screen).toBe(screen)
+  })
+
+  step('a window request sizes a maximized window as asked', 2 * CALL_MS, async () => {
+    // Chrome given `normal` and a size together on a maximized window only restores its old size (#5308).
+    const asked = { width: 900, height: 1000 }
+    const bounds = async (act = 'read') => {
+      const shown = await inside(['sh', '-c', `cd /opt/harness-browser && timeout 20 node --input-type=module -e ${quote(WINDOW_CDP)} ${act}`])
+      expect(shown.code, shown.stderr).toBe(0)
+      return JSON.parse(shown.stdout.trim()) as { width: number; height: number; windowState: string }
+    }
+    await bounds('maximize')
+    const maximized = await until('the window to be maximized', async () => {
+      const now = await bounds()
+      return now.windowState === 'maximized' ? now : null
+    }, 10_000, 250)
+    expect(maximized.width, 'the maximized window').toBeGreaterThan(asked.width)
+    expect(maximized.height, 'the maximized window').toBeGreaterThan(asked.height)
+    expect(await client!.request('agent_browser_window', { agentId: agent!.id, ...asked }, 30_000)).toMatchObject(asked)
+    // Read back until two reads agree: the window manager may still be placing it.
+    let last = ''
+    const settledBounds = await until('the window to settle', async () => {
+      const now = await bounds()
+      const same = JSON.stringify(now) === last
+      last = JSON.stringify(now)
+      return same ? now : null
+    }, 10_000, 250)
+    expect(settledBounds).toMatchObject({ ...asked, windowState: 'normal' })
   })
 
   step('the daemon\'s loopback API refuses a request from inside the container', 60_000, async () => {

@@ -6,16 +6,27 @@ import 'package:harness/state/terminal_pane.dart';
 Swarm tab(String id, List<String> machines, {String? titleMachine}) {
   final swarm = Swarm(id: id, name: id)..titleMachineId = titleMachine;
   for (var i = 0; i < machines.length; i++) {
-    swarm.panes.add(TerminalPane(id: i, machineId: machines[i], agentId: 'a$i'));
+    swarm.panes.add(
+      TerminalPane(id: i, machineId: machines[i], agentId: 'a$i'),
+    );
   }
   return swarm;
 }
 
 void main() {
   test('no profile shows every tab', () {
-    final tabs = [tab('local', ['m1']), tab('remote', ['m2'])];
-    expect(swarmsForMachineProfile(tabs, null).map((s) => s.id), ['local', 'remote']);
-    expect(swarmsForMachineProfile(tabs, '').map((s) => s.id), ['local', 'remote']);
+    final tabs = [
+      tab('local', ['m1']),
+      tab('remote', ['m2']),
+    ];
+    expect(swarmsForMachineProfile(tabs, null).map((s) => s.id), [
+      'local',
+      'remote',
+    ]);
+    expect(swarmsForMachineProfile(tabs, '').map((s) => s.id), [
+      'local',
+      'remote',
+    ]);
   });
 
   test('a machine profile keeps that computer and drops the other', () {
@@ -24,7 +35,13 @@ void main() {
     final local = tab('local', ['m1']);
     final remote = tab('remote', ['m2'], titleMachine: 'm2');
     final mixed = tab('mixed', ['m1', 'm2']);
-    final shown = swarmsForMachineProfile([store, blank, local, remote, mixed], 'm1');
+    final shown = swarmsForMachineProfile([
+      store,
+      blank,
+      local,
+      remote,
+      mixed,
+    ], 'm1');
     expect(shown.map((s) => s.id), ['store', 'blank', 'local']);
   });
 
@@ -34,11 +51,14 @@ void main() {
     expect(swarmMatchesMachineProfile(named, 'm2'), isTrue);
   });
 
-  test('a stale title does not hide a tab whose agents are all on this computer', () {
-    final local = tab('local', ['m1'])..titleMachineId = 'm2';
-    expect(swarmMatchesMachineProfile(local, 'm1'), isTrue);
-    expect(swarmMatchesMachineProfile(local, 'm2'), isFalse);
-  });
+  test(
+    'a stale title does not hide a tab whose agents are all on this computer',
+    () {
+      final local = tab('local', ['m1'])..titleMachineId = 'm2';
+      expect(swarmMatchesMachineProfile(local, 'm1'), isTrue);
+      expect(swarmMatchesMachineProfile(local, 'm2'), isFalse);
+    },
+  );
 
   test('closing a visible tab does not land on a hidden one in between', () {
     final local = tab('local', ['m1']);

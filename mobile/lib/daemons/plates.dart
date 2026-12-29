@@ -87,19 +87,18 @@ class DaemonPlates {
   /// frames, `p1` to `p3` hold 1, opening `rock` 8, `burst` 6, `tumble` 8 and
   /// `open` 1; every stage of one kind and size shares one crop. Empty for a
   /// kind or stage not baked.
-  List<PlateFrame> egg(String kind, PlateSize size, String stage) =>
-      _eggLoops.putIfAbsent('$kind ${size.name} $stage', () {
-        final list =
-            ((_eggs[kind] as Map?)?[size.name] as Map?)?[stage] as List?;
-        if (list == null) return const [];
-        return List.unmodifiable([
-          for (final f in list)
-            PlateFrame.parse(
-              (f as Map)['rows'] as String,
-              f['mats'] as String?,
-            ),
-        ]);
-      });
+  List<PlateFrame> egg(
+    String kind,
+    PlateSize size,
+    String stage,
+  ) => _eggLoops.putIfAbsent('$kind ${size.name} $stage', () {
+    final list = ((_eggs[kind] as Map?)?[size.name] as Map?)?[stage] as List?;
+    if (list == null) return const [];
+    return List.unmodifiable([
+      for (final f in list)
+        PlateFrame.parse((f as Map)['rows'] as String, f['mats'] as String?),
+    ]);
+  });
 
   /// Whether [kind] has baked eggs.
   bool hasEgg(String kind) => _eggs.containsKey(kind);
@@ -248,7 +247,6 @@ class PlatePalette {
   /// The colour of [ch] on row [r]; null for a space.
   Color? at(int r, String ch) => r < _rows.length ? _rows[r][ch] : null;
 }
-
 
 /// One glyph of ink over a base colour (bake.mjs `inked`): at most 1 bright
 /// mixes from [ground] toward it, above 1 on toward white by the excess. Null

@@ -15,24 +15,52 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse as parseToml } from 'smol-toml'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DIAL_SKILL } from '../devices/dialSkill.js'
-import { readOrcaConnected, readPluginHomes, readRemoved, writeRemoved, writeSetup } from '../devices/dialSkillFiles.js'
+import { DIAL_SKILLS, DIAL_SKILL_NAMES } from '../devices/dialSkill.js'
+import { readOrcaConnected, readPluginHomes, readRemoved, writePluginHomes, writeRemoved, writeSetup, type DialEngine } from '../devices/dialSkillFiles.js'
+import { askDevices } from '../devices/listenerClient.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
 import { createDevicesProof, DEVICES_TOKEN_FILE, devicesPipe, devicesRecordPath, writeDevicesRecord } from '../devices/listenerPipe.js'
 import { writeDaemonRecord } from '../lib/daemonRecord.js'
+import { engineRunner, type EngineAnswer, type StartEngine } from '../lib/engineCommand.js'
+import type { EngineName } from '../lib/engineLines.js'
+import type { EngineRuns, EngineRunsDeps } from '../lib/engineRuns.js'
 import { listenLocalSocket, unixSocketPath } from '../lib/localSocket.js'
 import { socketIsPrivate } from '../lib/localTransport.js'
 import type { HostLiveness } from '../lib/processProof.js'
+import { StateFileUnreadable } from '../lib/secureState.js'
 import { daemonPipe } from '../lib/windows/daemonPipe.js'
 import { ensureDaemonToken } from '../lib/windows/pipeAuth.js'
 import { harnessPath } from '../config/harnessHome.js'
 import { DEVICE_USAGE, runDeviceCommand, takesConnect, type DeviceDeps } from './command.js'
 import { startOutput } from './start.js'
+import { DIAL_STOP_REASON, NUDGE_ANSWER_MS, stopOutput } from './stop.js'
 import type { ClaudePluginFiles, ClaudeRun } from '../devices/claudePlugin.js'
-import { carriedCodexHash, installedRoot } from '../devices/codexPlugin.js'
+import { carriedCodexHash, codexMarketplace, codexPluginState, installedRoot } from '../devices/codexPlugin.js'
 import { VSCODE_EXTENSION_ID, type VscodeEditor, type VscodeExtensionDeps } from '../devices/vscodeExtension.js'
 import { orcaPluginRun, type OrcaPluginFiles, type OrcaPluginRun } from '../devices/orcaPlugin.js'
+import { recordRunning } from '../testing/engineRunRecord.js'
 import { fakeOrcaCli, type FakeOrcaCli } from '../testing/fakeOrcaCli.js'
+
+// The real askDevices, watched: a stop's ask is bounded by what it hands askDevices, which a test with no listener
+// cannot see otherwise.
+vi.mock(import('../devices/listenerClient.js'), async (importOriginal) => {
+  const actual = await importOriginal()
+  return { ...actual, askDevices: vi.fn(actual.askDevices) }
+})
+
+/** The clock a wait for an engine's turn reads and sleeps on, and what reads what runs: the real ones, unless a test hands
+ *  its own. */
+const waits = vi.hoisted((): { clock: Partial<EngineRunsDeps>; reads: Partial<Pick<EngineRuns, 'running'>> } => ({ clock: {}, reads: {} }))
+vi.mock(import('../lib/engineRuns.js'), async (importOriginal) => {
+  const actual = await importOriginal()
+  return { ...actual, engineRuns: (dataDir, log, deps) => ({ ...actual.engineRuns(dataDir, log, { ...waits.clock, ...deps }), ...waits.reads }) }
+})
+
+// The real codexMarketplace and codexPluginState, watched: what they read of a home's file, nothing else shows.
+vi.mock(import('../devices/codexPlugin.js'), async (importOriginal) => {
+  const actual = await importOriginal()
+  return { ...actual, codexMarketplace: vi.fn(actual.codexMarketplace), codexPluginState: vi.fn(actual.codexPluginState) }
+})
 
 // @ts-expect-error — plain ESM with no declaration file
 const { readOrcaPluginBundle } = await import('../../scripts/lib/orcaPluginBundle.mjs') as {
@@ -219,13 +247,17 @@ const UNINSTALL = 'plugin uninstall harness-device@openharness --scope user'
 /** A person's own dial skill: no marker line. */
 const PERSONS = '---\nname: dial\ndescription: mine\n---\n\nMine.\n'
 
-const skillAt = (home: string) => join(home, 'skills', 'dial', 'SKILL.md')
+/** The skill's file in [home], under [engine]'s name. */
+const skillAt = (home: string, engine: DialEngine = 'claude') => join(home, 'skills', DIAL_SKILL_NAMES[engine], 'SKILL.md')
+/** No skill folder in [home] under either engine's name. */
+const skillGone = (home: string): boolean => !existsSync(dirname(skillAt(home, 'claude'))) && !existsSync(dirname(skillAt(home, 'codex')))
 const answers = (dataDir: string): unknown => JSON.parse(readFileSync(join(dataDir, 'dial-skill.json'), 'utf8'))
 
-/** [text] at the dial skill's path in [home]; returns the resolved skills folder, as the devices service lists it. */
-function skillIn(home: string, text = DIAL_SKILL): string {
-  mkdirSync(dirname(skillAt(home)), { recursive: true })
-  writeFileSync(skillAt(home), text)
+/** [text] at the dial skill's path in [home], under [engine]'s name; returns the resolved skills folder, as the devices
+ *  service lists it. */
+function skillIn(home: string, text = DIAL_SKILLS.claude, engine: DialEngine = 'claude'): string {
+  mkdirSync(dirname(skillAt(home, engine)), { recursive: true })
+  writeFileSync(skillAt(home, engine), text)
   return realpathSync(join(home, 'skills'))
 }
 
@@ -242,12 +274,44 @@ function readOnly(dir: string): void {
 }
 
 describe('harness device claude', () => {
+  it('status names a dial host this computer holds no pin for, Claude Code\'s and Codex\'s alike (#5597)', async () => {
+    // No device log here: Mac Studio is in no list this computer verified yet.
+    const LINE = 'no dial: Mac Studio is not trusted here yet; it will be once both are signed in and online'
+    const dataDir = folder()
+    const studio = { machineId: 'studio', name: 'Mac Studio', state: 'ready', authMode: 'remote', local: false, dial: true }
+    writeFileSync(join(dataDir, 'machines.json'), JSON.stringify({ machines: [studio] }))
+    for (const engine of ['claude', 'codex']) {
+      const said = JSON.parse((await device([engine, 'status', '--json'], { dataDir })).out[0])
+      expect(said.dial, engine).toBe(LINE)
+    }
+    // A dial here: no line.
+    writeFileSync(join(dataDir, 'machines.json'), JSON.stringify({ machines: [studio, { ...studio, machineId: 'here', name: 'here', local: true }] }))
+    for (const engine of ['claude', 'codex']) expect(JSON.parse((await device([engine, 'status', '--json'], { dataDir })).out[0]), engine).not.toHaveProperty('dial')
+  })
+
   it('status --json prints the four fields on one line', async () => {
     const status = await device(['claude', 'status', '--json'])
     expect(status).toEqual({
       code: 0, err: [],
-      out: ['{"supported":true,"installed":false,"enabled":false,"claudeVersion":"2.1.287"}'],
+      out: ['{"supported":true,"installed":true,"enabled":true,"claudeVersion":"2.1.287"}'],
     })
+  })
+
+  // A `claude plugin list` can renew the login, and the Harness Device app may end what `harness logs export` started.
+  it('status asks Claude Code its version alone: its settings say the rest', async () => {
+    const status = async (settingsText: string | null) => {
+      if (settingsText === null) rmSync(settings)
+      else writeFileSync(settings, settingsText)
+      const { calls, run } = watched(fakeClaude(INSTALLED))
+      const { code, out } = await device(['claude', 'status', '--json'], { claude: () => run })
+      expect({ code, calls }).toEqual({ code: 0, calls: ['--version'] })
+      return JSON.parse(out[0]) as unknown
+    }
+    const is = (state: object) => ({ supported: true, ...state, claudeVersion: '2.1.287' })
+    expect(await status('{"enabledPlugins":{"harness-device@openharness":false}}')).toEqual(is({ installed: true, enabled: false }))
+    expect(await status('{"enabledPlugins":{}}')).toEqual(is({ installed: false, enabled: false }))
+    expect(await status('{')).toEqual(is({ installed: null, enabled: null }))
+    expect(await status(null)).toEqual(is({ installed: false, enabled: false }))
   })
 
   it('enable prints its error on stderr and exits 1', async () => {
@@ -300,7 +364,7 @@ describe('harness device claude', () => {
       code: 1, out: [], err: ['Claude Code was not found, so its harness-device plugin is still on; /plugin in Claude Code removes it.'],
     })
     expect(answers(dataDir)).toEqual({ removed: { claude: true } })
-    expect(existsSync(skillAt(claudeHome))).toBe(false)
+    expect(skillGone(claudeHome)).toBe(true)
     // Off, or settings that say nothing of it: nothing is left on.
     pluginOn(false)
     expect(await device(['claude', 'disable'], { claude: () => null })).toEqual({ code: 0, out: [], err: [] })
@@ -596,7 +660,7 @@ describe('harness device claude start', () => {
   it('prints the line with Harness\'s skill in the session\'s home and the plugin on, and exits 0', async () => {
     skillIn(claudeHome)
     expect(await device(['claude', 'start'], { stdin: chunks(JSON.stringify(START_INPUT)), claude: noClaude }))
-      .toEqual({ code: 0, out: [startOutput()], err: [] })
+      .toEqual({ code: 0, out: [startOutput('claude')], err: [] })
   })
 
   it.each<[string, (dataDir: string, codexHome: string) => AsyncIterable<string> | void]>([
@@ -623,11 +687,75 @@ describe('harness device claude start', () => {
   })
 })
 
+/** Asked as the devices' listener: [answer] for each nudge, each one kept. */
+const nudges = (answer: Record<string, unknown> = { nudge: true }) => vi.fn<NonNullable<DeviceDeps['ask']>>(async () => answer)
+const ASKING = 'Which database should the export use?'
+
+// No listener anywhere: the devices' answer is injected, and the rest decided from the hook's input and three files.
+describe('harness device claude stop', () => {
+  const STOP_INPUT = {
+    session_id: 's-1', transcript_path: '/transcript.jsonl', cwd: '/repo', hook_event_name: 'Stop', stop_hook_active: false,
+    last_assistant_message: ASKING,
+  }
+  const noClaude = () => { throw new Error('stop never looks for claude') }
+  /** Claude Code's TUI (F1). */
+  const TUI = { CLAUDE_CODE_ENTRYPOINT: 'cli' }
+
+  it('claude stop prints the Stop hook\'s additional context with the plugin on and Harness\'s skill in the session\'s home, and exits 0', async () => {
+    skillIn(claudeHome)
+    const ask = nudges()
+    expect(await device(['claude', 'stop'], { stdin: chunks(JSON.stringify(STOP_INPUT)), env: TUI, ask, claude: noClaude }))
+      .toEqual({ code: 0, out: [stopOutput('claude', DIAL_STOP_REASON)], err: [] })
+    expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine: 'claude', sessionId: 's-1', ask: true, again: false }]])
+  })
+
+  // Only an `sdk-` entry point says headless: a Claude Code that sets none still has the person at it.
+  it('claude stop with CLAUDE_CODE_ENTRYPOINT unset still reports', async () => {
+    skillIn(claudeHome)
+    const ask = nudges()
+    expect(await device(['claude', 'stop'], { stdin: chunks(JSON.stringify(STOP_INPUT)), env: {}, ask, claude: noClaude }))
+      .toEqual({ code: 0, out: [stopOutput('claude', DIAL_STOP_REASON)], err: [] })
+    expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine: 'claude', sessionId: 's-1', ask: true, again: false }]])
+  })
+
+  // The turn's end waits on this answer: the devices get NUDGE_ANSWER_MS, not askDevices' own 2 s.
+  it('claude stop asks the devices\' listener of its data folder within NUDGE_ANSWER_MS', async () => {
+    skillIn(claudeHome)
+    const dataDir = folder()
+    const asked = vi.mocked(askDevices)
+    asked.mockClear()
+    asked.mockResolvedValueOnce({ nudge: true })
+    expect(await device(['claude', 'stop'], { dataDir, stdin: chunks(JSON.stringify(STOP_INPUT)), env: TUI, claude: noClaude }))
+      .toEqual({ code: 0, out: [stopOutput('claude', DIAL_STOP_REASON)], err: [] })
+    expect(asked.mock.calls)
+      .toStrictEqual([[dataDir, { type: 'nudge', engine: 'claude', sessionId: 's-1', ask: true, again: false }, { timeoutMs: NUDGE_ANSWER_MS }]])
+  })
+
+  it.each<[string, (dataDir: string) => { env?: NodeJS.ProcessEnv; answer?: Record<string, unknown> } | void, number]>([
+    ['the plugin off', () => { skillIn(claudeHome); pluginOn(false) }, 0],
+    ['Claude Code removed', (dataDir) => { skillIn(claudeHome); writeRemoved(dataDir, 'claude', true) }, 0],
+    ['no skill', () => {}, 0],
+    ['a claude -p run', () => { skillIn(claudeHome); return { env: { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' } } }, 0],
+    ['a no from the devices', () => { skillIn(claudeHome); return { answer: { nudge: false } } }, 1],
+  ])('claude stop prints nothing and exits 0: %s', async (_name, arrange, asked) => {
+    const dataDir = folder()
+    const { env = TUI, answer } = arrange(dataDir) ?? {}
+    const ask = nudges(answer)
+    expect(await device(['claude', 'stop'], { dataDir, env, ask, stdin: chunks(JSON.stringify(STOP_INPUT)), claude: noClaude }))
+      .toEqual({ code: 0, out: [], err: [] })
+    expect(ask).toHaveBeenCalledTimes(asked)
+  })
+
+  it('stop is not in DEVICE_USAGE', () => {
+    expect(DEVICE_USAGE).not.toMatch(/device (claude|codex) stop/)
+  })
+})
+
 describe('the dial skill', () => {
   it('claude enable writes the skill into the default home and records the folder it wrote', async () => {
     const dataDir = folder()
     expect(await device(['claude', 'enable'], { dataDir })).toEqual({ code: 0, out: [], err: [] })
-    expect(readFileSync(skillAt(claudeHome), 'utf8')).toBe(DIAL_SKILL)
+    expect(readFileSync(skillAt(claudeHome), 'utf8')).toBe(DIAL_SKILLS.claude)
     expect(answers(dataDir)).toEqual({ homes: { claude: [realpathSync(join(claudeHome, 'skills'))], codex: [] } })
   })
 
@@ -639,7 +767,7 @@ describe('the dial skill', () => {
     expect(await enabled()).toBe(true)
     expect((await device(['codex', 'disable'], { dataDir, codexHome })).code).toBe(0)
     expect(answers(dataDir)).toEqual({ removed: { codex: true } })
-    expect(existsSync(skillAt(codexHome))).toBe(false)
+    expect(skillGone(codexHome)).toBe(true)
     expect(await enabled()).toBe(false)
   })
 
@@ -658,7 +786,7 @@ describe('the dial skill', () => {
       expect(await device([engine, 'enable'], { dataDir, codexHome }), engine).toEqual({ code: 0, out: [], err: [] })
       const home = engine === 'claude' ? claudeHome : codexHome
       expect(answers(dataDir), engine).toEqual({ homes: { claude: [], codex: [], [engine]: [realpathSync(join(home, 'skills'))] } })
-      for (const skills of cleared) expect(readFileSync(join(skills, 'dial', 'SKILL.md'), 'utf8'), engine).toBe(DIAL_SKILL)
+      for (const skills of cleared) expect(readFileSync(join(skills, DIAL_SKILL_NAMES[engine], 'SKILL.md'), 'utf8'), engine).toBe(DIAL_SKILLS[engine])
       // Made as a skill's own folder is: this account's alone.
       expect(statSync(cleared[1]).mode & 0o777, engine).toBe(0o700)
       expect(existsSync(dirname(gone)), engine).toBe(false)
@@ -673,8 +801,8 @@ describe('the dial skill', () => {
     const old = folder()
     writeFileSync(join(dataDir, 'dial-skill-homes.json'), JSON.stringify({ claude: [], codex: [skillIn(old)] }))
     expect(await device(['codex', 'disable'], { dataDir })).toEqual({ code: 0, out: [], err: [] })
-    for (const home of homes) expect(existsSync(skillAt(home)), home).toBe(false)
-    expect(readFileSync(skillAt(old), 'utf8')).toBe(DIAL_SKILL)
+    for (const home of homes) expect(skillGone(home), home).toBe(true)
+    expect(readFileSync(skillAt(old), 'utf8')).toBe(DIAL_SKILLS.claude)
     // The service's record is only read: its one writer is the service.
     expect(readFileSync(join(dataDir, 'dial-setup.json'))).toEqual(setup)
   })
@@ -692,12 +820,12 @@ describe('the dial skill', () => {
       skillIn(home)
       const unread = { code: 1, out: [], err: ['Could not read the dial setup.'] }
       expect(await device([engine, 'disable'], { dataDir, codexHome, claude: () => fakeClaude() }), engine).toEqual(unread)
-      expect(existsSync(skillAt(home)), engine).toBe(false)
+      expect(skillGone(home), engine).toBe(true)
       expect(answers(dataDir), engine).toEqual({ removed: { [engine]: true } })
 
       rmSync(skillAt(listed))
       expect(await device([engine, 'enable'], { dataDir, codexHome }), engine).toEqual(unread)
-      expect(readFileSync(skillAt(home), 'utf8'), engine).toBe(DIAL_SKILL)
+      expect(readFileSync(skillAt(home, engine), 'utf8'), engine).toBe(DIAL_SKILLS[engine])
     }
   })
 
@@ -707,13 +835,13 @@ describe('the dial skill', () => {
     const [codexThen, codexNow] = [folder(), folder()]
     expect(await device(['codex', 'enable'], { dataDir, codexHome: codexThen })).toEqual({ code: 0, out: [], err: [] })
     expect(await device(['codex', 'disable'], { dataDir, codexHome: codexNow })).toEqual({ code: 0, out: [], err: [] })
-    expect(existsSync(join(codexThen, 'skills', 'dial'))).toBe(false)
+    expect(skillGone(codexThen)).toBe(true)
 
     const claudeThen = claudeHome
     expect(await device(['claude', 'enable'], { dataDir })).toEqual({ code: 0, out: [], err: [] })
     vi.stubEnv('CLAUDE_CONFIG_DIR', folder())
     expect(await device(['claude', 'disable'], { dataDir })).toEqual({ code: 0, out: [], err: [] })
-    expect(existsSync(join(claudeThen, 'skills', 'dial'))).toBe(false)
+    expect(skillGone(claudeThen)).toBe(true)
     // Nothing is left to find: the record holds no folder.
     expect(answers(dataDir)).toEqual({ removed: { claude: true, codex: true } })
   })
@@ -743,7 +871,7 @@ describe('the dial skill', () => {
     // U+0085 is a control character the record refuses: written, the skill would be one a disable never finds.
     const codexHome = join(folder(), 'co\u0085dex')
     expect(await device(['codex', 'enable'], { dataDir, codexHome })).toEqual({ code: 1, out: [], err: ['Could not write the Codex skill.'] })
-    expect(existsSync(join(codexHome, 'skills', 'dial'))).toBe(false)
+    expect(skillGone(codexHome)).toBe(true)
     expect(answers(dataDir)).toEqual({})
   })
 
@@ -766,15 +894,30 @@ describe('the dial skill', () => {
     }
   })
 
+  // Codex lists every skill folder: its dial skill under the old name and the new one would be two.
+  it('codex enable moves Codex\'s skill an older release wrote as dial to its own name, in each home it writes', async () => {
+    const dataDir = folder()
+    const codexHome = folder()
+    const listed = folder()
+    const older = DIAL_SKILLS.codex.replace(`name: ${DIAL_SKILL_NAMES.codex}`, 'name: dial').replace('a Harness dial.', 'a Harness dial on their desk.')
+    recorded(dataDir, { codex: [skillIn(listed, older)] })
+    skillIn(codexHome, older)
+    expect(await device(['codex', 'enable'], { dataDir, codexHome })).toEqual({ code: 0, out: [], err: [] })
+    for (const home of [codexHome, listed]) {
+      expect(readdirSync(join(home, 'skills')), home).toEqual([DIAL_SKILL_NAMES.codex])
+      expect(readFileSync(skillAt(home, 'codex'), 'utf8'), home).toBe(DIAL_SKILLS.codex)
+    }
+  })
+
   it('enable over a person\'s skill leaves it, records that folder and exits 0', async () => {
-    for (const [engine, name] of [['claude', 'Claude Code'], ['codex', 'Codex']]) {
+    for (const [engine, name] of [['claude', 'Claude Code'], ['codex', 'Codex']] as const) {
       const dataDir = folder()
       const codexHome = folder()
-      skillIn(engine === 'claude' ? claudeHome : codexHome, PERSONS)
-      const path = skillAt(engine === 'claude' ? claudeHome : codexHome)
+      skillIn(engine === 'claude' ? claudeHome : codexHome, PERSONS, engine)
+      const path = skillAt(engine === 'claude' ? claudeHome : codexHome, engine)
       const before = lstatSync(path)
       expect(await device([engine, 'enable'], { dataDir, codexHome }), engine)
-        .toEqual({ code: 0, out: [], err: [`${name} already has a skill named dial that Harness did not write; it stays.`] })
+        .toEqual({ code: 0, out: [], err: [`${name} already has a skill named ${DIAL_SKILL_NAMES[engine]} that Harness did not write; it stays.`] })
       const after = lstatSync(path)
       expect([after.ino, after.mode, after.mtimeMs], engine).toEqual([before.ino, before.mode, before.mtimeMs])
       expect(readFileSync(path, 'utf8'), engine).toBe(PERSONS)
@@ -820,10 +963,10 @@ describe('the dial skill', () => {
       const codexHome = folder()
       symlinkSync(claudeSkills, join(codexHome, 'skills'))
       expect(await device(['codex', 'disable'], { dataDir, codexHome })).toEqual(ok)
-      expect(readFileSync(skillAt(claudeHome), 'utf8')).toBe(DIAL_SKILL)
+      expect(readFileSync(skillAt(claudeHome), 'utf8')).toBe(DIAL_SKILLS.claude)
       // With Codex removed as well, the last disable takes it.
       expect(await device(['claude', 'disable'], { dataDir, codexHome })).toEqual(ok)
-      expect(existsSync(skillAt(claudeHome))).toBe(false)
+      expect(skillGone(claudeHome)).toBe(true)
     }
 
     // Neither: Claude Code's plugin is on, but Harness set nothing up for it here, so Codex's disable takes the skill.
@@ -831,7 +974,26 @@ describe('the dial skill', () => {
     const codexHome = folder()
     symlinkSync(claudeSkills, join(codexHome, 'skills'))
     expect(await device(['codex', 'disable'], { dataDir: folder(), codexHome })).toEqual(ok)
-    expect(existsSync(skillAt(claudeHome))).toBe(false)
+    expect(skillGone(claudeHome)).toBe(true)
+  })
+
+  it('codex enable leaves Claude Code\'s text in a folder Claude Code reads too, and gives Codex\'s own folders its text', async () => {
+    // As the devices write it (cable/dialHomeSetup.ts): Codex never writes over Claude Code's text, so the command and
+    // the devices' next pass never take turns at the file.
+    const dataDir = folder()
+    const claudeSkills = skillIn(claudeHome)
+    const [other, enabled, own] = [folder(), folder(), folder()]
+    const [otherSkills, enabledSkills] = [skillIn(other), skillIn(enabled)]
+    // Claude Code's folders as the devices recorded one and Claude Code's enable another.
+    recorded(dataDir, { claude: [otherSkills], codex: [otherSkills, enabledSkills, skillIn(own)] })
+    writeFileSync(join(dataDir, 'dial-skill.json'), JSON.stringify({ homes: { claude: [enabledSkills], codex: [] } }))
+    // Codex's skills linked to Claude Code's, as a person may link them.
+    const codexHome = folder()
+    symlinkSync(claudeSkills, join(codexHome, 'skills'))
+
+    expect(await device(['codex', 'enable'], { dataDir, codexHome })).toEqual({ code: 0, out: [], err: [] })
+    for (const home of [claudeHome, other, enabled]) expect(readFileSync(skillAt(home), 'utf8'), home).toBe(DIAL_SKILLS.claude)
+    expect(readFileSync(skillAt(own, 'codex'), 'utf8')).toBe(DIAL_SKILLS.codex)
   })
 
   it('disable keeps the skill in a folder Claude Code holds it in with its plugin not on, once a dial attached', async () => {
@@ -845,12 +1007,12 @@ describe('the dial skill', () => {
     symlinkSync(claudeSkills, join(codexHome, 'skills'))
 
     expect(await device(['codex', 'disable'], { dataDir, codexHome })).toEqual({ code: 0, out: [], err: [] })
-    expect(existsSync(skillAt(claudeHome)) && readFileSync(skillAt(claudeHome), 'utf8')).toBe(DIAL_SKILL)
+    expect(existsSync(skillAt(claudeHome)) && readFileSync(skillAt(claudeHome), 'utf8')).toBe(DIAL_SKILLS.claude)
 
     // The person turned the plugin off: Claude Code holds nothing, and Codex's disable takes it.
     writeFileSync(settings, JSON.stringify({ enabledPlugins: { 'harness-device@openharness': false } }))
     expect(await device(['codex', 'disable'], { dataDir, codexHome })).toEqual({ code: 0, out: [], err: [] })
-    expect(existsSync(skillAt(claudeHome))).toBe(false)
+    expect(skillGone(claudeHome)).toBe(true)
   })
 
   it('a failing step still runs the rest', async () => {
@@ -861,7 +1023,7 @@ describe('the dial skill', () => {
     const failing = fakeClaude({ ...INSTALLED, [UNINSTALL]: { code: 1, stderr: 'x' } })
     expect(await device(['claude', 'disable'], { dataDir, claude: () => failing })).toEqual({ code: 1, out: [], err: ['x'] })
     expect(answers(dataDir)).toEqual({ removed: { claude: true } })
-    for (const home of [claudeHome, other]) expect(existsSync(skillAt(home)), home).toBe(false)
+    for (const home of [claudeHome, other]) expect(skillGone(home), home).toBe(true)
 
     const locked = folder()
     skillIn(claudeHome)
@@ -877,7 +1039,7 @@ describe('the dial skill', () => {
     expect(await device(['claude', 'disable'], { dataDir: locked, claude: () => claude }))
       .toEqual({ code: 1, out: [], err: ['Could not save the dial setting.'] })
     expect(uninstalls).toEqual([UNINSTALL])
-    for (const home of [claudeHome, another]) expect(existsSync(skillAt(home)), home).toBe(false)
+    for (const home of [claudeHome, another]) expect(skillGone(home), home).toBe(true)
 
     // A skill that cannot be removed is the error, and the next folder is still cleared.
     const codexHome = folder()
@@ -886,8 +1048,8 @@ describe('the dial skill', () => {
     recorded(dataDir, { codex: [skillIn(stuck), skillIn(next)] })
     readOnly(join(stuck, 'skills', 'dial'))
     expect(await device(['codex', 'disable'], { dataDir, codexHome })).toEqual({ code: 1, out: [], err: ['Could not remove the Codex skill.'] })
-    expect(readFileSync(skillAt(stuck), 'utf8')).toBe(DIAL_SKILL)
-    expect(existsSync(skillAt(next))).toBe(false)
+    expect(readFileSync(skillAt(stuck), 'utf8')).toBe(DIAL_SKILLS.claude)
+    expect(skillGone(next)).toBe(true)
     expect(answers(dataDir)).toEqual({ removed: { claude: true, codex: true } })
   })
 
@@ -895,9 +1057,9 @@ describe('the dial skill', () => {
     const enabled = async (plugin: boolean, file: string | null) => {
       const dataDir = folder()
       if (file !== null) writeFileSync(join(dataDir, 'dial-skill.json'), file)
-      const list = JSON.stringify([{ id: 'harness-device@openharness', scope: 'user', enabled: plugin }])
-      const { out } = await device(['claude', 'status', '--json'], { dataDir, claude: () => fakeClaude({ 'plugin list --json': { code: 0, stdout: list } }) })
-      return (JSON.parse(out[0]) as { enabled: boolean }).enabled
+      pluginOn(plugin)
+      const { out } = await device(['claude', 'status', '--json'], { dataDir })
+      return (JSON.parse(out[0]) as { enabled: boolean | null }).enabled
     }
     expect(await enabled(true, null)).toBe(true)
     // The old menu's Off is not read.
@@ -905,6 +1067,11 @@ describe('the dial skill', () => {
     expect(await enabled(true, '{"removed":{"codex":true}}')).toBe(true)
     expect(await enabled(true, '{"removed":{"claude":true}}')).toBe(false)
     expect(await enabled(false, null)).toBe(false)
+    // Removed, it is off whatever its settings say: those that cannot be read too.
+    writeFileSync(settings, '{')
+    const dataDir = folder()
+    expect(writeRemoved(dataDir, 'claude', true)).toBeUndefined()
+    expect(JSON.parse((await device(['claude', 'status', '--json'], { dataDir })).out[0])).toMatchObject({ installed: null, enabled: false })
   })
 
   it('codex status: on once a dial attached or enable wrote; the old menu\'s false is not read', async () => {
@@ -924,6 +1091,19 @@ describe('the dial skill', () => {
     expect(await enabled({ 'dial-setup.json': dial, 'dial-skill.json': `{"removed":{"codex":true},${wrote}}` })).toBe(false)
   })
 
+  // #5597: the devices set Codex up here for the account's dial on another computer (dial-setup.json `accountDial`), and
+  // status said off.
+  it('codex status: on once the account\'s dial elsewhere set it up, and off once it was removed', async () => {
+    const enabled = async (setup: string, skill?: string) => {
+      const dataDir = folder()
+      writeFileSync(join(dataDir, 'dial-setup.json'), setup)
+      if (skill) writeFileSync(join(dataDir, 'dial-skill.json'), skill)
+      return (JSON.parse((await device(['codex', 'status', '--json'], { dataDir })).out[0]) as { enabled: boolean }).enabled
+    }
+    expect(await enabled('{"dial":false,"accountDial":true}')).toBe(true)
+    expect(await enabled('{"dial":false,"accountDial":true}', '{"removed":{"codex":true}}')).toBe(false)
+  })
+
   it('codex: enable writes the skill and status reads on; disable removes every copy and status reads off', async () => {
     const dataDir = folder()
     const status = (enabled: boolean) => ({ code: 0, err: [], out: [`{"supported":true,"installed":true,"enabled":${enabled}}`] })
@@ -934,7 +1114,7 @@ describe('the dial skill', () => {
 
     const codexHome = join(folder(), 'codex')
     expect(await device(['codex', 'enable'], { dataDir, codexHome })).toEqual({ code: 0, out: [], err: [] })
-    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILL)
+    expect(readFileSync(skillAt(codexHome, 'codex'), 'utf8')).toBe(DIAL_SKILLS.codex)
     expect(answers(dataDir)).toEqual({ homes: { claude: [], codex: [realpathSync(join(codexHome, 'skills'))] } })
     expect(await device(['codex', 'status', '--json'], { dataDir, codexHome })).toEqual(status(true))
 
@@ -942,7 +1122,7 @@ describe('the dial skill', () => {
     recorded(dataDir, { codex: others.map((home) => skillIn(home)) })
     expect(await device(['codex', 'disable'], { dataDir, codexHome })).toEqual({ code: 0, out: [], err: [] })
     expect(answers(dataDir)).toEqual({ removed: { codex: true } })
-    for (const home of [codexHome, ...others]) expect(existsSync(join(home, 'skills', 'dial')), home).toBe(false)
+    for (const home of [codexHome, ...others]) expect(skillGone(home), home).toBe(true)
     expect(await device(['codex', 'status', '--json'], { dataDir, codexHome })).toEqual(status(false))
   })
 
@@ -1170,7 +1350,7 @@ describe('Orca\'s Claude Code homes', () => {
       ...real.flatMap((home) => [{ home, args: 'plugin list --json' }, { home, args: DISABLE }]),
       { home: null, args: 'plugin list --json' }, { home: null, args: UNINSTALL },
     ])
-    expect(existsSync(skillAt(claudeHome))).toBe(false)
+    expect(skillGone(claudeHome)).toBe(true)
   })
 
   // The uninstall would take the shared files that home still names: a second disable could then never turn it off there.
@@ -1186,7 +1366,7 @@ describe('Orca\'s Claude Code homes', () => {
     expect(first.calls).toContainEqual({ home: realpathSync(next), args: DISABLE })
     expect(first.calls.filter((call) => call.home === null)).toEqual([])
     // The rest is done: the removal recorded, so the devices turn nothing on again, and the skill removed.
-    expect(existsSync(skillAt(claudeHome))).toBe(false)
+    expect(skillGone(claudeHome)).toBe(true)
     expect(answers(dataDir)).toEqual({ removed: { claude: true } })
 
     // That home turns off now, and the other is off already.
@@ -1311,7 +1491,7 @@ describe('harness device codex', () => {
     pluginRecorded(dataDir, [other])
     const codex = codexes()
     expect(await device(['codex', 'enable'], { dataDir, home, codexHome, codexIn: codex.codexIn })).toEqual({ code: 0, out: [], err: [] })
-    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILL)
+    expect(readFileSync(skillAt(codexHome, 'codex'), 'utf8')).toBe(DIAL_SKILLS.codex)
     const marketplace = harnessPath('claude-marketplace', home)
     const hash = carriedCodexHash(FILES, 'darwin')
     for (const at of [realpathSync(codexHome), other]) {
@@ -1328,7 +1508,7 @@ describe('harness device codex', () => {
     const codexIn = () => { throw new Error('a build that carries no plugin runs no codex') }
     expect(await device(['codex', 'enable'], { codexHome, claudeFiles: () => null, codexIn }))
       .toEqual({ code: 1, out: [], err: ['This Harness build carries no Codex plugin.'] })
-    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILL)
+    expect(readFileSync(skillAt(codexHome, 'codex'), 'utf8')).toBe(DIAL_SKILLS.codex)
   })
 
   it('codex enable over the person\'s own marketplace writes the skill, sets nothing up there and exits 0', async () => {
@@ -1341,7 +1521,7 @@ describe('harness device codex', () => {
     expect(codex.calls[realpathSync(codexHome)]).toEqual(['--version'])
     expect(readFileSync(config)).toEqual(before)
     expect(existsSync(join(codexHome, 'plugins'))).toBe(false)
-    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILL)
+    expect(readFileSync(skillAt(codexHome, 'codex'), 'utf8')).toBe(DIAL_SKILLS.codex)
   })
 
   it('codex enable with a Codex older than 0.172.0 writes the skill and says Codex 0.172.0 or later is needed.', async () => {
@@ -1352,7 +1532,7 @@ describe('harness device codex', () => {
       .toEqual({ code: 1, out: [], err: ['Codex 0.172.0 or later is needed.'] })
     expect(codex.calls[realpathSync(codexHome)]).toEqual(['--version'])
     expect(existsSync(harnessPath('claude-marketplace', home))).toBe(false)
-    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILL)
+    expect(readFileSync(skillAt(codexHome, 'codex'), 'utf8')).toBe(DIAL_SKILLS.codex)
   })
 
   it('codex disable leaves a home whose marketplace is the person\'s own alone', async () => {
@@ -1393,7 +1573,7 @@ describe('harness device codex', () => {
     expect(await device(['codex', 'disable'], { dataDir, home, codexHome, codexIn }))
       .toEqual({ code: 1, out: [], err: ['Could not remove the Codex plugin. (exit 1)'] })
     expect(readRemoved(dataDir).codex).toBe(true)
-    expect(existsSync(skillAt(codexHome))).toBe(false)
+    expect(skillGone(codexHome)).toBe(true)
   })
 
   it('with no codex, a plugin its config.toml reads on is said left on', async () => {
@@ -1406,7 +1586,7 @@ describe('harness device codex', () => {
       err: ['Codex was not found, so its harness-device plugin is still on; codex plugin remove harness-device@openharness removes it.'],
     })
     expect(readRemoved(dataDir).codex).toBe(true)
-    expect(existsSync(skillAt(codexHome))).toBe(false)
+    expect(skillGone(codexHome)).toBe(true)
   })
 
   it('on Windows, status says supported and enable writes the skill', async () => {
@@ -1416,7 +1596,7 @@ describe('harness device codex', () => {
     expect(await device(['codex', 'status', '--json'], windows))
       .toEqual({ code: 0, err: [], out: [JSON.stringify({ supported: true, installed: true, enabled: false })] })
     expect(await device(['codex', 'enable'], windows)).toEqual({ code: 0, out: [], err: [] })
-    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILL)
+    expect(readFileSync(skillAt(codexHome, 'codex'), 'utf8')).toBe(DIAL_SKILLS.codex)
   })
 
   /** Codex's SessionStart hook input as Codex 0.172.0 gives it. */
@@ -1430,13 +1610,23 @@ describe('harness device codex', () => {
   function codexHomeOn(): string {
     const codexHome = folder()
     writeFileSync(join(codexHome, 'config.toml'), CODEX_PLUGIN_ON)
-    skillIn(codexHome)
+    skillIn(codexHome, DIAL_SKILLS.codex, 'codex')
     return codexHome
   }
 
   it('codex start prints the line with Harness\'s skill in the Codex home and the plugin on there, and exits 0', async () => {
     expect(await device(['codex', 'start'], { codexHome: codexHomeOn(), stdin: chunks(JSON.stringify(CODEX_START_INPUT)), codex: noCodex }))
-      .toEqual({ code: 0, out: [startOutput()], err: [] })
+      .toEqual({ code: 0, out: [startOutput('codex')], err: [] })
+  })
+
+  // Each line names its engine's skill: Codex's skills linked to Claude Code's, as a person may link them, hold Harness's
+  // skill as dial, with Claude Code's text.
+  it('codex start in a Codex home whose skills are Claude Code\'s prints Claude Code\'s line, which names the skill there', async () => {
+    const codexHome = folder()
+    writeFileSync(join(codexHome, 'config.toml'), CODEX_PLUGIN_ON)
+    symlinkSync(skillIn(claudeHome), join(codexHome, 'skills'))
+    expect(await device(['codex', 'start'], { codexHome, stdin: chunks(JSON.stringify(CODEX_START_INPUT)), codex: noCodex }))
+      .toEqual({ code: 0, out: [startOutput('claude')], err: [] })
   })
 
   it.each<[string, (dataDir: string, codexHome: string) => AsyncIterable<string> | void]>([
@@ -1446,7 +1636,10 @@ describe('harness device codex', () => {
     ['no config.toml', (_dataDir, codexHome) => { rmSync(join(codexHome, 'config.toml')) }],
     ['a config.toml that does not parse', (_dataDir, codexHome) => { writeFileSync(join(codexHome, 'config.toml'), `${CODEX_PLUGIN_ON}[[[\n`) }],
     ['no skill', (_dataDir, codexHome) => { rmSync(join(codexHome, 'skills'), { recursive: true }) }],
-    ['the person\'s own dial skill', (_dataDir, codexHome) => { skillIn(codexHome, PERSONS) }],
+    ['the person\'s own skills under both names', (_dataDir, codexHome) => {
+      skillIn(codexHome, PERSONS, 'codex')
+      skillIn(codexHome, PERSONS)
+    }],
     ['Harness\'s skill in the Claude Code home only', (_dataDir, codexHome) => {
       rmSync(join(codexHome, 'skills'), { recursive: true })
       skillIn(claudeHome)
@@ -1459,10 +1652,457 @@ describe('harness device codex', () => {
     expect(await device(['codex', 'start'], { dataDir, codexHome, stdin, codex: noCodex })).toEqual({ code: 0, out: [], err: [] })
   })
 
+  /** Codex's Stop hook input as Codex 0.172.0 gives it, its rollout in [codexHome] a copy of the TUI's or exec's recorded
+   *  head (F8). */
+  function codexStopInput(codexHome: string, head: 'tui' | 'exec'): AsyncIterable<string> {
+    const transcript = join(codexHome, 'sessions', '2026', '11', '27', 'rollout-019abc00-0000-7000-8000-000000000001.jsonl')
+    mkdirSync(dirname(transcript), { recursive: true })
+    cpSync(fileURLToPath(new URL(`./__fixtures__/codex-rollout-head-${head}.jsonl`, import.meta.url)), transcript)
+    return chunks(JSON.stringify({
+      session_id: '019abc00-0000-7000-8000-000000000001', turn_id: USER_TURN, transcript_path: transcript, cwd: '/repo',
+      hook_event_name: 'Stop', model: 'gpt-5.5', permission_mode: 'default', stop_hook_active: false, last_assistant_message: ASKING,
+    }))
+  }
+
+  it('codex stop prints the block with the plugin on and Harness\'s skill in the Codex home, and exits 0', async () => {
+    const ask = nudges()
+    const codexHome = codexHomeOn()
+    expect(await device(['codex', 'stop'], { codexHome, stdin: codexStopInput(codexHome, 'tui'), ask, codex: noCodex }))
+      .toEqual({ code: 0, out: [stopOutput('codex', DIAL_STOP_REASON)], err: [] })
+    expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine: 'codex', sessionId: '019abc00-0000-7000-8000-000000000001', ask: true, again: false }]])
+  })
+
+  it.each<[string, (dataDir: string, codexHome: string) => { head?: 'exec'; answer?: Record<string, unknown> } | void, number]>([
+    ['the plugin off', (_dataDir, codexHome) => { writeFileSync(join(codexHome, 'config.toml'), `[plugins."${CODEX_PLUGIN}"]\nenabled = false\n`) }, 0],
+    ['Codex removed', (dataDir) => { writeRemoved(dataDir, 'codex', true) }, 0],
+    ['no skill', (_dataDir, codexHome) => { rmSync(join(codexHome, 'skills'), { recursive: true }) }, 0],
+    ['a codex exec run', () => ({ head: 'exec' }), 0],
+    ['a no from the devices', () => ({ answer: { nudge: false } }), 1],
+  ])('codex stop prints nothing and exits 0: %s', async (_name, arrange, asked) => {
+    const dataDir = folder()
+    const codexHome = codexHomeOn()
+    const { head = 'tui', answer } = arrange(dataDir, codexHome) ?? {}
+    const ask = nudges(answer)
+    expect(await device(['codex', 'stop'], { dataDir, codexHome, stdin: codexStopInput(codexHome, head), ask, codex: noCodex }))
+      .toEqual({ code: 0, out: [], err: [] })
+    expect(ask).toHaveBeenCalledTimes(asked)
+  })
+
   it('codex with no verb, another verb or an extra word prints the usage and exits 1', async () => {
     for (const argv of [['codex'], ['codex', 'install'], ['codex', 'status', 'extra']]) {
       expect(await device(argv), argv.join(' ')).toEqual({ code: 1, out: [], err: [DEVICE_USAGE] })
     }
+  })
+
+  // A changed plugin reaches a Codex home only once no Codex runs there, so an older Codex copy of its hooks can run
+  // against this CLI for weeks. Each set shipped is kept, under the CLI version that first shipped it, as a fixture:
+  // CI clones are shallow, so git's history cannot stand in.
+  describe('every Codex hook set shipped', () => {
+    const SETS = new URL('./__fixtures__/codex-hooks/', import.meta.url)
+    const SHIPPED = new URL('../../../plugins/harness-device/hooks/', import.meta.url)
+    // CRLF read as LF: a Windows checkout holds the same set.
+    const read = (dir: URL, name: string): string => readFileSync(new URL(name, dir), 'utf8').replace(/\r\n/g, '\n')
+    const codexFiles = (dir: URL): Record<string, string> => Object.fromEntries(readdirSync(dir)
+      .filter((name) => name === 'codex.json' || name.startsWith('codex-')).sort().map((name) => [name, read(dir, name)]))
+    const sets = existsSync(SETS) ? readdirSync(SETS).sort() : []
+
+    /** The `device codex` word a hook's shell runs, and the prefix of what it passes on, if any. */
+    type Runs = { words: string[]; prefix?: string }
+    const wordsIn = (text: string): string[] => [...new Set([...text.matchAll(/device codex (\w+)/g)].map((match) => match[1]))]
+
+    /** Each hook of [set]'s codex.json, read as each shell runs it: off Windows its script, on Windows the PowerShell
+     *  after `#>`. */
+    function hooksOf(set: string): Array<{ set: string; event: string; shell: Runs; powershell: Runs }> {
+      const dir = new URL(`${set}/`, SETS)
+      const { hooks } = JSON.parse(read(dir, 'codex.json')) as { hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>> }
+      return Object.entries(hooks).flatMap(([event, groups]) => groups.flatMap((group) => group.hooks.map(({ command }) => {
+        const [sh, ps] = command.split('#>')
+        const script = read(dir, /exec "\$PLUGIN_ROOT\/hooks\/([^"]+)"/.exec(sh)![1])
+        // The script's comments are prose, and may name a word they do not run.
+        const code = script.split('\n').filter((line) => !line.trimStart().startsWith('#')).join('\n')
+        return {
+          set, event,
+          shell: { words: wordsIn(code), prefix: /^prefix='([^']*)'$/m.exec(code)?.[1] },
+          powershell: { words: wordsIn(ps), prefix: /StartsWith\('([^']*)'\)/.exec(ps)?.[1] },
+        }
+      })))
+    }
+
+    /** What Codex hands each word's hook, in a home where the CLI prints what the hook passes on. */
+    const INPUTS: Record<string, () => Partial<DeviceDeps>> = {
+      asked: () => {
+        const { codexHome, transcript } = codexRollout()
+        return { codexHome, stdin: permissionRequest(transcript, USER_TURN) }
+      },
+      start: () => ({ codexHome: codexHomeOn(), stdin: chunks(JSON.stringify(CODEX_START_INPUT)) }),
+      stop: () => {
+        const codexHome = codexHomeOn()
+        return { codexHome, stdin: codexStopInput(codexHome, 'tui'), ask: nudges() }
+      },
+    }
+
+    /** [input], noting in [seen] once it was read to its end. */
+    async function* drained(input: DeviceDeps['stdin'], seen: { end: boolean }): DeviceDeps['stdin'] {
+      yield* input
+      seen.end = true
+    }
+
+    it('the shipped Codex hooks are one of the fixtures', () => {
+      const shipped = JSON.stringify(codexFiles(SHIPPED))
+      expect(
+        sets.filter((set) => JSON.stringify(codexFiles(new URL(`${set}/`, SETS))) === shipped),
+        'A changed Codex hook set needs a fixture under src/deviceClaude/__fixtures__/codex-hooks/<the CLI version that ships it>.',
+      ).toHaveLength(1)
+    })
+
+    it.each(sets.flatMap(hooksOf).map((hook) => [`${hook.set} ${hook.event}`, hook] as const))('the current CLI accepts %s\'s command, reads its input to the end, and prints what its script passes on', async (_name, { shell, powershell }) => {
+      expect(powershell).toEqual(shell)
+      expect(shell.words).toHaveLength(1)
+      const [word] = shell.words
+      const input = INPUTS[word]
+      if (!input) throw new Error(`No hook input for device codex ${word}.`)
+      const deps = input()
+      const seen = { end: false }
+      const { code, out, err } = await device(['codex', word], { codex: noCodex, ...deps, stdin: drained(deps.stdin!, seen) })
+      expect({ code, err, end: seen.end }).toEqual({ code: 0, err: [], end: true })
+      if (shell.prefix === undefined) expect(out).toEqual([])
+      else {
+        expect(out).toHaveLength(1)
+        expect(out[0].startsWith(shell.prefix), out[0]).toBe(true)
+      }
+    })
+  })
+})
+
+describe('a command of the engine that is not over, or could not be recorded', () => {
+  const NAMES = { claude: 'Claude Code', codex: 'Codex' }
+  const NONE: EngineAnswer = { code: null, stdout: '', stderr: '' }
+
+  afterEach(() => {
+    waits.clock = {}
+    waits.reads = {}
+  })
+
+  /** A command in [dataDir]'s record, which runs. */
+  function running(dataDir: string, of: Parameters<typeof recordRunning>[1]): void {
+    cleanup.push(recordRunning(dataDir, of))
+  }
+
+  /** The engine's real run beside [dataDir]'s record, which is to start nothing. */
+  function beside(engine: EngineName, dataDir: string): ClaudeRun {
+    const start: StartEngine = () => { throw new Error('nothing is started beside a command that runs') }
+    return engineRunner({ engine, bin: join(dataDir, 'none'), maxBytes: 1024, dataDir }, { start })
+  }
+
+  /** A run each of whose calls is left at its time. */
+  const left = (engine: EngineName): ClaudeRun => async () =>
+    ({ ...NONE, timedOut: true, running: { engine, words: 'plugin list', pid: 4242, began: Date.now(), left: true } })
+
+  /** [run], with [first] run before its first call. */
+  function firstly(run: ClaudeRun, first: () => void): ClaudeRun {
+    let ran = false
+    return (args, timeMs, waitMs) => {
+      if (!ran) first()
+      ran = true
+      return run(args, timeMs, waitMs)
+    }
+  }
+
+  /** The clock a wait sleeps on, which moves only as it does: every sleep, in ms. */
+  function slept(): number[] {
+    const sleeps: number[] = []
+    let now = Date.now()
+    waits.clock = { now: () => now, sleep: async (ms) => { sleeps.push(ms); now += ms } }
+    return sleeps
+  }
+
+  /** dial-setup.json as the devices service leaves it once it set Codex's plugin up in [homes]. */
+  function codexRecorded(dataDir: string, homes: string[]): void {
+    expect(writeSetup(dataDir, { dial: true, homes: { claude: [], codex: [] }, pluginHomes: [], codexPlugin: Object.fromEntries(homes.map((home) => [home, '0.6.90'])) })).toBeUndefined()
+  }
+
+  /** Each answer the engine's calls can have, what it takes of the record, and the line it is said in. */
+  const ANSWERS: Array<[string, (engine: EngineName, dataDir: string) => ClaudeRun, (name: string) => string]> = [
+    ['left', left, (name) => `${name} has been working (plugin list) for 1 minute. Try again in a minute.`],
+    ['busy', (engine, dataDir) => {
+      running(dataDir, { engine, words: 'plugin install', minutes: 3 })
+      return beside(engine, dataDir)
+    }, (name) => `${name} has been working (plugin install) for 3 minutes. Try again in a minute.`],
+    ['busy over 10 minutes', (engine, dataDir) => {
+      running(dataDir, { engine, words: 'plugin install', minutes: 185 })
+      return beside(engine, dataDir)
+    }, (name) => `${name} has been working (plugin install) for 3 hours. If it does not end, restart this computer.`],
+    ['unrecorded', () => async () => ({ ...NONE, unrecorded: 'ENOSPC' }),
+      (name) => `Harness could not write its data folder (ENOSPC), so it did not run ${name}.`],
+  ]
+
+  it.each(ANSWERS)('claude enable, %s: the line alone, exit 1, no skill written', async (_, runOf, line) => {
+    const dataDir = folder()
+    const run = runOf('claude', dataDir)
+    expect(await device(['claude', 'enable'], { dataDir, claude: () => run })).toEqual({ code: 1, out: [], err: [line(NAMES.claude)] })
+    expect(skillGone(claudeHome)).toBe(true)
+  })
+
+  it.each(ANSWERS)('claude disable, %s: the removal saved first, the line alone, exit 1, the skill removed', async (_, runOf, line) => {
+    const dataDir = folder()
+    skillIn(claudeHome)
+    let atFirst: unknown
+    const run = firstly(runOf('claude', dataDir), () => { atFirst = answers(dataDir) })
+    expect(await device(['claude', 'disable'], { dataDir, claude: () => run })).toEqual({ code: 1, out: [], err: [line(NAMES.claude)] })
+    // Beside a command that has its turn no call is made.
+    expect(atFirst ?? answers(dataDir)).toEqual({ removed: { claude: true } })
+    expect(skillGone(claudeHome)).toBe(true)
+  })
+
+  // Its install still runs, and would put the plugin back: nothing is done while it does, with or without a `claude`.
+  it.each<[string, (dataDir: string) => void, string]>([
+    ['held', (dataDir) => running(dataDir, { engine: 'claude', words: 'plugin install', minutes: 3 }), 'Claude Code has been working (plugin install) for 3 minutes. Try again in a minute.'],
+    ['its record unreadable', (dataDir) => mkdirSync(join(dataDir, 'engine-runs.json')), 'Harness could not write its data folder (EISDIR), so it did not run Claude Code.'],
+  ])('claude disable with no claude found and Claude Code %s: the line, exit 1, the removal saved, no home looked at', async (_, hold, line) => {
+    for (const on of [true, false]) {
+      const dataDir = folder()
+      hold(dataDir)
+      pluginOn(on)
+      const orcaHomes = async () => { throw new Error('no home is looked for beside a command that runs') }
+      expect(await device(['claude', 'disable'], { dataDir, claude: () => null, orcaHomes })).toEqual({ code: 1, out: [], err: [line] })
+      expect(readRemoved(dataDir).claude).toBe(true)
+    }
+  })
+
+  it('claude disable waits 15 s for an install that is in time, and goes on once it has ended', async () => {
+    const held = folder()
+    running(held, { engine: 'claude', words: 'plugin install', inTime: true })
+    const sleeps = slept()
+    expect(await device(['claude', 'disable'], { dataDir: held, claude: () => null }))
+      .toEqual({ code: 1, out: [], err: ['Claude Code has been working (plugin install) for 1 minute. Try again in a minute.'] })
+    expect(sleeps.reduce((sum, ms) => sum + ms, 0)).toBe(15_000)
+
+    const ending = folder()
+    const end = recordRunning(ending, { engine: 'claude', words: 'plugin install', inTime: true })
+    cleanup.push(end)
+    waits.clock = { sleep: async () => end() }
+    const { calls, run } = watched(fakeClaude(INSTALLED))
+    expect(await device(['claude', 'disable'], { dataDir: ending, claude: () => run })).toEqual({ code: 0, out: [], err: [] })
+    expect(writes(calls)).toEqual([UNINSTALL])
+  })
+
+  it('claude disable is not held by a command of Codex', async () => {
+    const dataDir = folder()
+    running(dataDir, { engine: 'codex', words: 'plugin add' })
+    expect(await device(['claude', 'disable'], { dataDir, claude: () => fakeClaude(INSTALLED) })).toEqual({ code: 0, out: [], err: [] })
+  })
+
+  it.each(ANSWERS)('codex enable, %s: the line alone, exit 1, the skill written', async (_, runOf, line) => {
+    const dataDir = folder()
+    const codexHome = folder()
+    const run = runOf('codex', dataDir)
+    expect(await device(['codex', 'enable'], { dataDir, codexHome, codexIn: () => run })).toEqual({ code: 1, out: [], err: [line(NAMES.codex)] })
+    expect(readFileSync(skillAt(codexHome, 'codex'), 'utf8')).toBe(DIAL_SKILLS.codex)
+  })
+
+  it.each(ANSWERS)('codex disable, %s: the removal saved, the line alone, exit 1, the skill removed', async (_, runOf, line) => {
+    const dataDir = folder()
+    const home = folder()
+    const codexHome = folder()
+    expect((await device(['codex', 'enable'], { dataDir, home, codexHome })).code).toBe(0)
+    const run = runOf('codex', dataDir)
+    expect(await device(['codex', 'disable'], { dataDir, home, codexHome, codexIn: () => run })).toEqual({ code: 1, out: [], err: [line(NAMES.codex)] })
+    expect(readRemoved(dataDir).codex).toBe(true)
+    expect(skillGone(codexHome)).toBe(true)
+  })
+
+  // It is every account's, and each would wait its turn again.
+  it.each(ANSWERS)('in one of the Orca accounts, %s: the line once, exit 1, no account asked after it and nothing uninstalled', async (_, runOf, line) => {
+    for (const verb of ['enable', 'disable']) {
+      const dataDir = folder()
+      const homes = [folder(), folder(), folder()].map((home) => realpathSync(home))
+      const run = runOf('claude', dataDir)
+      const asked: string[] = []
+      const claudeIn = (home: string): ClaudeRun => {
+        asked.push(home)
+        return home === homes[1] ? run : fakeClaude(INSTALLED)
+      }
+      const { calls, run: own } = watched(fakeClaude(INSTALLED))
+      expect(await device(['claude', verb], { dataDir, claude: () => own, claudeIn, orcaHomes: async () => homes }), verb)
+        .toEqual({ code: 1, out: [], err: [line(NAMES.claude)] })
+      // With its turn another's, a disable asks none.
+      expect(homes.slice(0, 2).slice(0, asked.length), verb).toEqual(asked)
+      expect(writes(calls), verb).toEqual([])
+      // The accounts it was turned on in before it are recorded.
+      if (verb === 'enable') expect({ asked, recorded: readPluginHomes(dataDir) }).toEqual({ asked: homes.slice(0, 2), recorded: { homes: [homes[0]] } })
+    }
+  })
+
+  // Out of the list, one the person turned off since would be turned on again, and the uninstall would not look there.
+  it.each(ANSWERS)('claude enable, %s in an Orca account: it and those not asked stay in the list as an earlier enable left them', async (_, runOf, line) => {
+    const dataDir = folder()
+    const homes = [folder(), folder(), folder(), folder()].map((home) => realpathSync(home))
+    const gone = realpathSync(folder())
+    expect(writePluginHomes(dataDir, [homes[1], homes[2], gone])).toBeUndefined()
+    const run = runOf('claude', dataDir)
+    const claudeIn = (home: string): ClaudeRun => home === homes[1] ? run : fakeClaude(INSTALLED)
+    expect(await device(['claude', 'enable'], { dataDir, claude: () => fakeClaude(INSTALLED), claudeIn, orcaHomes: async () => homes }))
+      .toEqual({ code: 1, out: [], err: [line(NAMES.claude)] })
+    expect(readPluginHomes(dataDir)).toEqual({ homes: [homes[0], homes[1], homes[2]] })
+  })
+
+  it('claude enable whose turning on was left in an Orca account records it: it ends by itself, and is on then', async () => {
+    const dataDir = folder()
+    const home = realpathSync(folder())
+    const answers = fakeClaude({})
+    const run: ClaudeRun = (args, timeMs, waitMs) => (args[1] === 'enable' ? left('claude') : answers)(args, timeMs, waitMs)
+    expect((await device(['claude', 'enable'], { dataDir, claude: () => fakeClaude(INSTALLED), claudeIn: () => run, orcaHomes: async () => [home] })).code).toBe(1)
+    expect(readPluginHomes(dataDir)).toEqual({ homes: [home] })
+  })
+
+  it.each(ANSWERS)('in the default home from an Orca terminal, %s: the line once, exit 1, no account asked after it', async (_, runOf, line) => {
+    const defaultClaudeHome = folder()
+    mkdirSync(join(defaultClaudeHome, 'plugins'))
+    symlinkSync(join(defaultClaudeHome, 'plugins'), join(claudeHome, 'plugins'))
+    for (const verb of ['enable', 'disable']) {
+      const dataDir = folder()
+      const run = runOf('claude', dataDir)
+      const claudeIn = (home: string): ClaudeRun => {
+        if (home !== defaultClaudeHome) throw new Error('no account is asked after it')
+        return run
+      }
+      const terminal = { dataDir, defaultClaudeHome, claudeIn, orcaHomes: async () => [folder()], claude: () => fakeClaude(INSTALLED) }
+      expect(await device(['claude', verb], terminal), verb).toEqual({ code: 1, out: [], err: [line(NAMES.claude)] })
+    }
+  })
+
+  it('codex enable with several homes says the line once, and asks no other home after it', async () => {
+    const dataDir = folder()
+    const codexHome = folder()
+    const others = [folder(), folder()].map((home) => realpathSync(home))
+    codexRecorded(dataDir, others)
+    const codex = codexes()
+    const codexIn = (home: string) => home === others[0] ? left('codex') : codex.codexIn(home)
+    expect(await device(['codex', 'enable'], { dataDir, codexHome, codexIn }))
+      .toEqual({ code: 1, out: [], err: ['Codex has been working (plugin list) for 1 minute. Try again in a minute.'] })
+    expect(Object.keys(codex.calls)).toEqual([realpathSync(codexHome)])
+  })
+
+  it('codex disable with several homes says the line once, over another home\'s failure, and asks no other home after it', async () => {
+    const dataDir = folder()
+    const codexHome = folder()
+    const others = [folder(), folder()].map((home) => realpathSync(home))
+    for (const home of [codexHome, ...others]) writeFileSync(join(home, 'config.toml'), CODEX_PLUGIN_ON)
+    codexRecorded(dataDir, [realpathSync(codexHome), ...others])
+    const codex = codexes(undefined, { [CODEX_REMOVE]: { code: 1 } })
+    const codexIn = (home: string) => home === others[0] ? left('codex') : codex.codexIn(home)
+    expect(await device(['codex', 'disable'], { dataDir, codexHome, codexIn }))
+      .toEqual({ code: 1, out: [], err: ['Codex has been working (plugin list) for 1 minute. Try again in a minute.'] })
+    expect(Object.keys(codex.calls)).toEqual([realpathSync(codexHome)])
+  })
+
+  // What a home's file says while a command of Codex still writes is no answer.
+  it.each<[string, (dataDir: string) => void, string]>([
+    ['held', (dataDir) => running(dataDir, { engine: 'codex', words: 'plugin add', minutes: 3 }), 'Codex has been working (plugin add) for 3 minutes. Try again in a minute.'],
+    ['its record unreadable', (dataDir) => mkdirSync(join(dataDir, 'engine-runs.json')), 'Harness could not write its data folder (EISDIR), so it did not run Codex.'],
+  ])('codex disable with Codex %s and nothing of Harness\'s in any home: the line, exit 1, no home\'s file read', async (_, hold, line) => {
+    const dataDir = folder()
+    const codexHome = folder()
+    const other = realpathSync(folder())
+    codexRecorded(dataDir, [other])
+    hold(dataDir)
+    vi.mocked(codexMarketplace).mockClear()
+    vi.mocked(codexPluginState).mockClear()
+    const codexIn = () => { throw new Error('no codex is run beside one that is not over') }
+    expect(await device(['codex', 'disable'], { dataDir, codexHome, codexIn })).toEqual({ code: 1, out: [], err: [line] })
+    expect(codexMarketplace).not.toHaveBeenCalled()
+    expect(codexPluginState).not.toHaveBeenCalled()
+    expect(readRemoved(dataDir).codex).toBe(true)
+  })
+
+  it.each(['enable', 'disable'])('codex %s waits 15 s for a list that is in time, then says the line, and starts nothing', async (verb) => {
+    const dataDir = folder()
+    running(dataDir, { engine: 'codex', words: 'plugin list', inTime: true })
+    const sleeps = slept()
+    const codexIn = () => beside('codex', dataDir)
+    expect(await device(['codex', verb], { dataDir, codexIn }))
+      .toEqual({ code: 1, out: [], err: ['Codex has been working (plugin list) for 1 minute. Try again in a minute.'] })
+    expect(sleeps.reduce((sum, ms) => sum + ms, 0)).toBe(15_000)
+  })
+
+  it('codex disable is not held by a command of Claude Code', async () => {
+    const dataDir = folder()
+    running(dataDir, { engine: 'claude', words: 'plugin list' })
+    expect(await device(['codex', 'disable'], { dataDir })).toEqual({ code: 0, out: [], err: [] })
+  })
+
+  const runs = (words: string, minutes: number) => ({ command: words, pid: process.pid, minutes })
+
+  it('claude status lists what runs of Claude Code, which is not asked nor waited for', async () => {
+    const dataDir = folder()
+    running(dataDir, { engine: 'claude', words: 'plugin list', minutes: 3, inTime: true })
+    running(dataDir, { engine: 'codex', words: 'plugin add', minutes: 4 })
+    const sleeps = slept()
+    const claude = () => async () => { throw new Error('Claude Code is not asked beside one of its own') }
+    const status = async () => await device(['claude', 'status', '--json'], { dataDir, claude })
+    const is = (installed: boolean | null, enabled: boolean | null) => ({
+      code: 0, err: [], out: [JSON.stringify({ supported: null, installed, enabled, claudeVersion: null, running: [runs('plugin list', 3)] })],
+    })
+    expect(await status()).toEqual(is(true, true))
+    expect(writeRemoved(dataDir, 'claude', true)).toBeUndefined()
+    expect(await status()).toEqual(is(true, false))
+    pluginOn(false)
+    expect(await status()).toEqual(is(false, false))
+    expect(writeRemoved(dataDir, 'claude', false)).toBeUndefined()
+    writeFileSync(settings, '{')
+    expect(await status()).toEqual(is(null, null))
+    expect(sleeps).toEqual([])
+  })
+
+  it('claude status with none of Claude Code\'s running asks it, waits for no turn and lists nothing', async () => {
+    const dataDir = folder()
+    running(dataDir, { engine: 'codex', words: 'plugin add' })
+    const turns: Array<number | undefined> = []
+    const run = fakeClaude(INSTALLED)
+    const claude = () => (async (args, timeMs, waitMs) => { turns.push(waitMs); return run(args, timeMs, waitMs) }) as ClaudeRun
+    expect(await device(['claude', 'status', '--json'], { dataDir, claude }))
+      .toEqual({ code: 0, err: [], out: ['{"supported":true,"installed":true,"enabled":true,"claudeVersion":"2.1.287"}'] })
+    expect(turns).toEqual([0])
+  })
+
+  it('claude status whose own call is left reads its settings and lists it', async () => {
+    const { code, out } = await device(['claude', 'status', '--json'], { claude: () => left('claude') })
+    expect(code).toBe(0)
+    expect(JSON.parse(out[0])).toEqual({
+      supported: null, installed: true, enabled: true, claudeVersion: null, running: [{ command: 'plugin list', pid: 4242, minutes: 1 }],
+    })
+  })
+
+  it('claude status whose own call could not be recorded says so, and the rest', async () => {
+    expect(await device(['claude', 'status', '--json'], { claude: () => async () => ({ ...NONE, unrecorded: 'ENOSPC' }) })).toEqual({
+      code: 0, err: ['Harness could not write its data folder (ENOSPC), so it did not run Claude Code.'],
+      out: ['{"supported":null,"installed":true,"enabled":true,"claudeVersion":null}'],
+    })
+  })
+
+  it.each<[string, unknown, string]>([
+    ['cannot be read', new StateFileUnreadable('engine-runs.json', 'EACCES', true), 'EACCES'],
+    ['is in a folder that cannot be read', Object.assign(new Error('EIO: i/o error'), { code: 'EIO' }), 'EIO'],
+  ])('either status, where the record %s, says so once, and the rest; Claude Code is not asked beside what it may hold', async (_, error, code) => {
+    waits.reads = { running: async () => { throw error } }
+    const line = (name: string) => `Harness could not write its data folder (${code}), so it did not run ${name}.`
+    const claude = () => async () => { throw new Error('Claude Code is not asked') }
+    expect(await device(['claude', 'status', '--json'], { claude }))
+      .toEqual({ code: 0, err: [line('Claude Code')], out: ['{"supported":null,"installed":true,"enabled":true,"claudeVersion":null}'] })
+    expect(await device(['codex', 'status', '--json']))
+      .toEqual({ code: 0, err: [line('Codex')], out: ['{"supported":true,"installed":true,"enabled":false}'] })
+  })
+
+  it('codex status lists what runs of Codex and waits for nothing; none running is left out', async () => {
+    const dataDir = folder()
+    running(dataDir, { engine: 'claude', words: 'plugin list' })
+    const status = { supported: true, installed: true, enabled: false }
+    expect(await device(['codex', 'status', '--json'], { dataDir })).toEqual({ code: 0, err: [], out: [JSON.stringify(status)] })
+    running(dataDir, { engine: 'codex', words: 'plugin add', minutes: 4, inTime: true })
+    const sleeps = slept()
+    expect(await device(['codex', 'status', '--json'], { dataDir }))
+      .toEqual({ code: 0, err: [], out: [JSON.stringify({ ...status, running: [runs('plugin add', 4)] })] })
+    expect(sleeps).toEqual([])
   })
 })
 
@@ -1489,12 +2129,21 @@ describe('harness device notify', () => {
       .toEqual([{ type: 'notice', text: 'Connect the VPN', engine: 'codex', sessionId: 't-1', folder: 'api' }])
   })
 
+  it("device notify prints the card's id", async () => {
+    const dataDir = folder()
+    await devicesAnswering(dataDir, '{"result":"shown","id":"3f9a1c2e"}')
+    expect(await device(['notify', 'Connect the VPN'], { dataDir, env: { CODEX_THREAD_ID: 't-1' }, cwd: '/code/api' }))
+      .toEqual({ code: 0, out: ['shown 3f9a1c2e'], err: [] })
+  })
+
   it('with no listener it prints no dial, exit 0', async () => {
     expect(await device(['notify', 'Connect the VPN'])).toEqual({ code: 0, out: ['no dial'], err: [] })
   })
 
   it('the usage names notify', () => {
     expect(DEVICE_USAGE).toContain('harness device notify "<question>" [--suggest "<recommendation>"] [--waiting|--proceeding] [--json]')
+    expect(DEVICE_USAGE).toContain('--list [--json]')
+    expect(DEVICE_USAGE).toContain('--done <id>|all')
   })
 })
 

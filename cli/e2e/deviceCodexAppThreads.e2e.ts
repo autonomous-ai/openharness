@@ -118,7 +118,7 @@ describe.skipIf(process.platform === 'win32')("the ChatGPT app's threads on the 
     ])
     const local = { projectKind: 'local', projectId: 'P' }
     fixture.state({ projectOrder: ['P'], assignments: { [p1]: local, [p2]: local } })
-    fixture.name(p1, 'Fixture Named')
+    fixture.names([[p1, 'Fixture Named']])
     const agent = (thread: string) => observedAgentId('codex', thread)
 
     const file = join(d.root, 'dials.json')

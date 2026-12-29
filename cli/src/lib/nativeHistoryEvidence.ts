@@ -7,9 +7,10 @@ import { NativeFiles } from '../engines/kit/nativeFiles.js'
 import { nativeUnavailable } from '../engines/kit/nativeEvidence.js'
 import { nativeFileKey } from '../engines/kit/nativePaths.js'
 import type { AgentEngine } from '../engines/types.js'
+import type { FileId } from './transcriptBoundary.js'
 
 export type NativeHistoryFile = { path: string; dev: bigint; ino: bigint; bytes: number; verify(): void }
-type RemovedWorktree = { path: string; dev: number; ino: number }
+type RemovedWorktree = { path: string; dev: FileId; ino: FileId }
 export interface NativeHistoryProof {
   path: string
   verify(openedFileKey?: string): void

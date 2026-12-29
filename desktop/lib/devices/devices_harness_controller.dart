@@ -137,6 +137,7 @@ class DevicesHarnessController extends ChangeNotifier {
           // not a Store install or a raw INVALID_DSH message in the dashboard.
           error = switch (_creation!.refusal) {
             'INVALID_DSH' || 'UNSUPPORTED' || 'UNSUPPORTED_ON_REMOTE' => 'Update Harness on this computer to use Devices chat, then try again.',
+            AgentCreationAttempt.accountHeld => failure,
             _ when _creation!.awaitingConfirmation => 'Still waiting for your chat to start. Check again to reconnect to the same conversation.',
             _ => 'Couldn’t start Devices chat. Try again in a moment.',
           };

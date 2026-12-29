@@ -71,7 +71,16 @@ void main() {
     (tester) async {
       await pumpAbout(tester);
 
-      expect(find.text('Harness'), findsOneWidget);
+      // The app is Tim (#5407); the machines it reaches stay Harness's.
+      expect(find.text('Tim'), findsOneWidget);
+      expect(find.text('Harness'), findsNothing);
+      expect(
+        find.text(
+          'Tim checks for a newer build when it starts, and every six hours '
+          'after that.',
+        ),
+        findsOneWidget,
+      );
       expect(find.text('1.0.0'), findsOneWidget);
       expect(find.text('Not checked'), findsOneWidget);
       expect(find.text('Up to date'), findsNothing);

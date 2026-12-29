@@ -21,6 +21,7 @@ import type { CoreApi, CorePorts, RecapSession, RecapsPort, RecapWatchers, TurnC
 import { AgentNotifications } from '../lib/agentNotifications.js'
 import { CommanderMirror, SUBAGENT_IDLE_MS } from '../lib/commander.js'
 import { deriveTurnSummary } from '../lib/deviceRecap.js'
+import { windowsShape } from '../engines/kit/transcriptOpen.js'
 import { createTierDecider, type TierDecision, type TierInput } from '../lib/notifyTier.js'
 
 export interface RecapsOptions {
@@ -33,6 +34,8 @@ export interface RecapsOptions {
   recapWithoutDevice?: () => boolean
   /** How loudly a finished turn tells. Defaults to the fixed rules (lib/notifyTier.ts). */
   decideTier?: (input: TierInput) => Promise<TierDecision>
+  /** The platform whose paths a session's transcript has. */
+  platform?: NodeJS.Platform
 }
 
 /** The service: its port, and the mirror itself for its process's own reads (services/recapsProcess.ts). */
@@ -90,8 +93,11 @@ export function createRecaps(core: CoreApi, options: RecapsOptions = {}): Recaps
     subagentActive: (sessionId, agentId) => {
       const transcriptPath = sessions.get(sessionId)?.transcriptPath
       if (!transcriptPath) return false
+      // Asked in the core's process on Windows, where only a path on a drive is asked for: its id can make it none.
+      const file = `${transcriptPath.replace(/\.jsonl$/, '')}/subagents/agent-${agentId}.jsonl`
+      if (windowsShape(file, options.platform ?? process.platform)) return false
       try {
-        const at = statSync(join(transcriptPath.replace(/\.jsonl$/, ''), 'subagents', `agent-${agentId}.jsonl`)).mtimeMs
+        const at = statSync(join(file)).mtimeMs
         return Date.now() - at < SUBAGENT_IDLE_MS
       } catch { return false }
     },

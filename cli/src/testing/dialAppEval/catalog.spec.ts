@@ -1,13 +1,79 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { HELD_OUT, MAIN, titleOf } from './catalog.js'
+import { HELD_OUT, MAIN, scenario, scenariosFor, titleOf } from './catalog.js'
 import { evaluate } from './checks.js'
 import { runScenario } from './runner.js'
-import { agentIdOf, hookHandle, orcaTerminalHandle, pageId, sessionPages, STEP_KINDS, THRESHOLDS, type Check, type CheckKind, type EvalDriver, type Scenario, type Seen,
-  type SessionKey, type Step, type StepKind } from './types.js'
+import { agentIdOf, DEVICES, DIMENSIONS_OF, hookHandle, orcaTerminalHandle, pageId, sessionPages, STEP_KINDS, THRESHOLDS, type Check, type CheckKind,
+  type EvalDriver, type Platform, type Scenario, type Seen, type SessionKey, type Step, type StepKind } from './types.js'
 
 const ALL = [...MAIN, ...HELD_OUT]
 const byId = (id: string): Scenario => ALL.find((s) => s.id === id)!
+const PLATFORMS: Platform[] = ['darwin', 'win32', 'linux']
+
+/** The lines of `text` that make a scenario round-only with no `//` comment on them or on the line above: parity is the
+ *  rule, so each exception says why. */
+function unexplainedRoundOnly(text: string): number[] {
+  const lines = text.split('\n')
+  return lines.flatMap((line, i) => (/devices:\s*\[\s*['"]round['"]\s*\]/.test(line)
+    && !line.includes('//') && !(lines[i - 1] ?? '').trimStart().startsWith('//') ? [i + 1] : []))
+}
+
+describe('the catalog by device', () => {
+  it('scenario() passes devices through, and leaves them unset by default', () => {
+    const plain = scenario({ id: 'T1', app: 'claude', title: 'Eval', dims: ['D1'], sessions: [], steps: [], checks: [], probes: [] })
+    expect('devices' in plain).toBe(false)
+    expect(scenario({ ...plain, devices: ['pro'] }).devices).toEqual(['pro'])
+  })
+
+  it('on the round, each platform\'s tier A list is the tier and platform\'s, as before the Pro', () => {
+    for (const p of PLATFORMS) {
+      const today = ALL.filter((s) => s.tiers.includes('a') && s.platforms.includes(p) && (s.devices ?? DEVICES).includes('round'))
+      expect(scenariosFor('a', p).map((s) => s.id), p).toEqual(today.map((s) => s.id))
+      expect(scenariosFor('a', p, 'round').map((s) => s.id), p).toEqual(today.map((s) => s.id))
+    }
+  })
+
+  it('on the Pro, tier A holds every scenario of the tier and platform whose devices are unset or name the Pro', () => {
+    for (const p of PLATFORMS) {
+      const pro = ALL.filter((s) => s.tiers.includes('a') && s.platforms.includes(p) && (s.devices ?? DEVICES).includes('pro'))
+      expect(scenariosFor('a', p, 'pro').map((s) => s.id), p).toEqual(pro.map((s) => s.id))
+      expect(pro.filter((s) => s.devices === undefined).length, p).toBeGreaterThan(0)
+    }
+  })
+
+  it('the Pro has no tier B scenario', () => {
+    // Ids alone, so a failure never prints a held-out scenario.
+    for (const p of PLATFORMS) expect(scenariosFor('b', p, 'pro').map((s) => s.id), p).toEqual([])
+  })
+
+  it('every public scenario\'s devices, when set, are known devices, at least one', () => {
+    for (const s of MAIN) {
+      if (s.devices === undefined) continue
+      expect(s.devices.length, s.id).toBeGreaterThan(0)
+      for (const d of s.devices) expect(DEVICES.includes(d), `${s.id} ${d}`).toBe(true)
+    }
+  })
+
+  it('every scenario that runs on the round costs a D dimension first: its waits and errors score that one there', () => {
+    const offP = (s: Scenario): boolean => (s.devices ?? DEVICES).includes('round') && !DIMENSIONS_OF.round.includes(s.dims[0]!)
+    expect(MAIN.filter(offP).map((s) => s.id)).toEqual([])
+    // Counted, never named: a failure prints no held-out scenario.
+    expect(HELD_OUT.filter(offP).length).toBe(0)
+  })
+
+  it('a round-only line with no comment on it or above it is caught', () => {
+    expect(unexplainedRoundOnly("  // The Pro has no carousel.\n  devices: ['round'],\n  devices: ['round'], // no carousel\n  x,\n  devices: [\"round\"],"))
+      .toEqual([5])
+  })
+
+  it('each round-only scenario in the catalog and the apps\' files says why in a comment', () => {
+    // The file names alone pick the files: heldOut.ts matches neither, and is never opened here.
+    const files = readdirSync(new URL('.', import.meta.url)).filter((name) => name === 'catalog.ts' || /^[a-z]+Scenarios\.ts$/.test(name))
+    expect(files).toContain('catalog.ts')
+    expect(files).toContain('orcaScenarios.ts')
+    for (const name of files) expect(unexplainedRoundOnly(readFileSync(new URL(`./${name}`, import.meta.url), 'utf8')), name).toEqual([])
+  })
+})
 
 /** The session keys a step names. */
 function stepKeys(step: Step): SessionKey[] {
@@ -33,20 +99,20 @@ function checkKeys(check: Check): SessionKey[] {
 }
 
 describe('the catalog', () => {
-  it('the main ids are C1-C12, X1-X12, V1-V16, U1-U14, O1-O23 and I1-I24', () => {
+  it('the main ids are C1-C12, X1-X12, V1-V16, U1-U14, O1-O26, I1-I24 and the regressions PR1-PR9', () => {
     const range = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `${prefix}${i + 1}`)
     expect(MAIN.map((s) => s.id)).toEqual([...range('C', 12), ...range('X', 12), ...range('V', 16), ...range('U', 14),
-      ...range('O', 23), ...range('I', 24)])
+      ...range('O', 26), ...range('I', 24), 'PR1', 'PR1b', 'PR1c', 'PR5', 'PR5b', 'PR5c', 'PR3', 'PR4', 'PR6', 'PR7', 'PR8', 'PR8b', 'PR9'])
     expect(MAIN.every((s) => !s.heldOut)).toBe(true)
   })
 
-  it('the held out are CH1-CH3, XH1-XH3, VH1-VH4, UH1-UH3, OH1-OH4 and IH1-IH5: 22 of 123, VS Code 4 of 20, Cursor 3 of 17, Orca 4 of 27, iTerm2 5 of 29', () => {
+  it('the held out are CH1-CH3, XH1-XH3, VH1-VH4, UH1-UH3, OH1-OH4 and IH1-IH5: 22 of 139, VS Code 4 of 20, Cursor 3 of 17, Orca 4 of 35, iTerm2 5 of 29', () => {
     expect(HELD_OUT.map((s) => s.id)).toEqual(['CH1', 'CH2', 'CH3', 'XH1', 'XH2', 'XH3', 'VH1', 'VH2', 'VH3', 'VH4', 'UH1', 'UH2', 'UH3',
       'OH1', 'OH2', 'OH3', 'OH4', 'IH1', 'IH2', 'IH3', 'IH4', 'IH5'])
     expect(HELD_OUT.every((s) => s.heldOut)).toBe(true)
-    expect(ALL).toHaveLength(123)
+    expect(ALL).toHaveLength(139)
     const of = (app: string) => [HELD_OUT.filter((s) => s.app === app).length, ALL.filter((s) => s.app === app).length]
-    expect([of('vscode'), of('cursor'), of('orca'), of('iterm')]).toEqual([[4, 20], [3, 17], [4, 27], [5, 29]])
+    expect([of('vscode'), of('cursor'), of('orca'), of('iterm')]).toEqual([[4, 20], [3, 17], [4, 35], [5, 29]])
   })
 
   it('IH1 is D5 alone; IH3 tier A only', () => {
@@ -192,11 +258,11 @@ describe('the catalog', () => {
     expect(x10.probes).toContainEqual(expect.objectContaining({ id: 'apart', kind: 'ring', expect: ['t1'], apart: ['c1', 'z'] }))
   })
 
-  it('X3, V11, UH1 and every iTerm2 scenario are macOS only, O11 and V16 macOS and Linux', () => {
+  it('X3, V11, UH1 and every iTerm2 scenario are macOS only, O11, O24, O25, O26 and V16 macOS and Linux', () => {
     const mac = ['X3', 'V11', 'UH1']
     for (const s of ALL) {
       const platforms = mac.includes(s.id) || s.app === 'iterm' ? ['darwin']
-        : ['O11', 'V16'].includes(s.id) ? ['darwin', 'linux'] : ['darwin', 'win32', 'linux']
+        : ['O11', 'O24', 'O25', 'O26', 'V16'].includes(s.id) ? ['darwin', 'linux'] : ['darwin', 'win32', 'linux']
       expect(s.platforms, s.id).toEqual(platforms)
     }
   })
@@ -327,8 +393,9 @@ describe('the catalog', () => {
     expect(byId('C8').steps.filter((s) => s.kind === 'tap' || s.kind === 'swipe')).toEqual([])
   })
 
-  it('C3, CH1, CH2, XH1, X12, V2, O11, O16, O18-O23 and IH3 are tier A only, V12 and V16 tier B only, every other scenario (C10, C11, X7, C8, X9, CH3 and XH3 among them) runs in both', () => {
-    const onlyA = ['C3', 'CH1', 'CH2', 'XH1', 'X12', 'V2', 'O11', 'O16', 'O18', 'O19', 'O20', 'O21', 'O22', 'O23', 'IH3']
+  it('C3, CH1, CH2, XH1, X12, V2, O11, O16, O18-O26, IH3 and the regressions PR1-PR9 are tier A only, V12 and V16 tier B only, every other scenario (C10, C11, X7, C8, X9, CH3 and XH3 among them) runs in both', () => {
+    const onlyA = ['C3', 'CH1', 'CH2', 'XH1', 'X12', 'V2', 'O11', 'O16', 'O18', 'O19', 'O20', 'O21', 'O22', 'O23', 'O24', 'O25', 'O26', 'IH3',
+      'PR1', 'PR1b', 'PR1c', 'PR5', 'PR5b', 'PR5c', 'PR3', 'PR4', 'PR6', 'PR7', 'PR8', 'PR8b', 'PR9']
     const onlyB = ['V12', 'V16']
     for (const s of ALL) expect(s.tiers, s.id).toEqual(onlyA.includes(s.id) ? ['a'] : onlyB.includes(s.id) ? ['b'] : ['a', 'b'])
   })
@@ -375,7 +442,9 @@ describe('the catalog', () => {
       for (const step of s.steps) {
         if (step.kind === 'codex.write') for (const name of Object.values(step.names ?? {})) expect(name.startsWith('Eval '), s.id).toBe(true)
         if (step.kind === 'voice') expect(step.transcript.startsWith('Eval '), s.id).toBe(true)
-        if (step.kind === 'hook' && step.lastAnswer !== undefined) expect(step.lastAnswer.startsWith('Eval '), s.id).toBe(true)
+        if ((step.kind === 'hook' || step.kind === 'harness.turn') && step.lastAnswer !== undefined) {
+          expect(step.lastAnswer.startsWith('Eval '), s.id).toBe(true)
+        }
       }
     }
   })
@@ -394,6 +463,8 @@ describe('the catalog', () => {
       'iterm.tab': ['ring', 'open'], 'iterm.split': ['ring', 'open'], 'iterm.closeTab': ['ring'], 'iterm.select': ['focus'],
       'iterm.relaunch': ['ring', 'open'], 'tmux.detach': ['ring', 'open'], 'tmux.attach': ['ring', 'open'],
       'tmux.selectPane': ['focus'], 'herdr.focus': ['focus'], 'herdr.restart': ['ring'], 'devices.restart': ['ring', 'open'],
+      'devices.stop': ['ring'], 'devices.start': ['ring'], look: ['ring', 'focus'], home: ['ring', 'focus'],
+      'harness.turn': ['state', 'recap'], lose: ['recap'],
     }
     for (const s of ALL) expect(s.probes.length, s.id).toBeGreaterThan(0)
     // A stroke is left out: V11 and V13 alone stroke, and neither has a scroll probe that is caught. V11's row is filed
@@ -420,16 +491,24 @@ describe('the catalog', () => {
     // gap between quit and relaunch; O4's rests after the focus, the tap and the swipe, O7's after the tap and the
     // swipe, O8's two turns and the pause between them, O10's rest on b, O11's rests after the tap and the swipe, O12's
     // time quit, its time past the devices' next look after the relaunch and its rest after the focus, O16's agents a
-    // second apart, O17's rest and its time unplugged, and O20's after the tap and the swipe; iTerm2's agents a second
+    // second apart, O17's rest and its time unplugged, O20's after the tap and the swipe, O24's rests after the first two focuses and
+    // its return 200 ms after the third, O25's rest after the tab's focus, and O26's rests after each focus; iTerm2's agents a second
     // apart (started), I2's rest after the select, I3's and I15's turns (turned), I3's rests after each pick, I4's pause before and after the split
     // and its rest after the first tap, I6's rests after the pick and the swipe, I7's rest after the first tap, I9's rests on b and on a and its wait
     // after the echo, I10's rest after the move to a's pane, I10's and I11's rests after the select, I13's rests after
     // the detach and the attach, I14's time past the devices' next look after herdr starts again, I15's time after the
     // relaunch and its rest after the first tap, I16's long turn, I17's turn, I19's rest after the select, I20's rest on c,
     // I21's rest and its time unplugged, I22's and I23's rests before and after the front, I23's rests after the pick and
-    // on c, and I24's rest after the pick; VH1's rest on a, UH3's voice 200 ms after the prompt, OH1's rest on a and OH2's voice 200 ms
-    // after the focus; IH1's voice 200 ms after the select, IH2's rests after the attach and each select, its two turns
-    // and the pause between them, IH3's agents a second apart, IH4's turn (turned) and IH5's turn.
+    // on c, and I24's rest after the pick; PR1's time stopped past the hint and its pause before the start, PR1b's quiet
+    // Home, PR1c's wait past the hello's 2 s after the restart, PR5's and PR5b's quiet before the front and settle after it, PR5c's rest before the swipe, its front
+    // 500 ms after it and its look 2 s later, PR3's rest on a, its time past a turn's tab read and its rest after the
+    // turn, PR4's rests after each swipe, PR6's turn, its rests after the stop and each front, and after each swipe,
+    // PR7's turn, its wait past the library sent again and its rest after the look, PR8's the same, PR8b's turn, its time
+    // unplugged before and after the error, its wait past the library the Pro asks for again and its rest after the look,
+    // PR9's turn, its wait after the stop, its wait past the Pro's resync after b's turn, and its rests after each swipe;
+    // VH1's rest on a, UH3's voice 200 ms after the prompt, OH1's rest on a and OH2's voice 200 ms after the focus;
+    // IH1's voice 200 ms after the select, IH2's rests after the attach and each select, its two turns and the pause
+    // between them, IH3's agents a second apart, IH4's turn (turned) and IH5's turn.
     const starts = (id: string, n: number): string[] => Array<string>(n - 1).fill(`${id} 1000`)
     expect(waits('own')).toEqual(['C6 5000', 'C9 1000', 'C9 3500', 'C10 2000', 'C11 1000', 'C11 3000', 'X3 5000', 'X8 2000',
       'X11 300', 'X11 300', ...starts('V1', 4), ...starts('V2', 20), ...starts('V3', 2), ...starts('V4', 2), ...starts('V5', 2),
@@ -437,9 +516,10 @@ describe('the catalog', () => {
       ...starts('V14', 3), 'V14 45000', ...starts('V15', 2), 'V15 1000', 'V15 3000', ...starts('V16', 2),
       ...starts('U1', 4), ...starts('U2', 2), ...starts('U3', 2), ...starts('U4', 2), 'U8 2000', 'U12 2000', ...starts('U13', 3),
       'U13 45000', ...starts('U14', 2),
-      'O4 2000', 'O4 1000', 'O4 3000', 'O7 4000', 'O7 2000', 'O8 2000', 'O8 2000', 'O8 6000', 'O8 2000', 'O10 1000', 'O11 4000', 'O11 1000',
+      'O4 2000', 'O4 1000', 'O4 3000', 'O7 4000', 'O7 2000', 'O8 2000', 'O8 2000', 'O8 6000', 'O8 2000', 'O8 1000', 'O8 2000', 'O10 1000', 'O11 4000', 'O11 1000',
       'O12 2000', 'O12 35000', 'O12 2000',
       ...starts('O16', 40), 'O17 1000', 'O17 3000', 'O20 4000', 'O20 2000',
+      'O24 2000', 'O24 2000', 'O24 200', 'O25 2000', 'O26 2000', 'O26 3000',
       ...starts('I2', 4), 'I2 2000', ...starts('I3', 4), 'I3 2000', 'I3 2000', 'I3 2000', 'I3 2000', 'I3 2000', 'I3 2000',
       'I4 1000', 'I4 1000', 'I4 4000', ...starts('I5', 2), ...starts('I6', 3), 'I6 2000', 'I6 2000', ...starts('I7', 3), 'I7 4000',
       ...starts('I8', 2), ...starts('I9', 2), 'I9 1000', 'I9 500', 'I9 3000', ...starts('I10', 2), 'I10 1000', 'I10 2000', ...starts('I11', 2), 'I11 2000',
@@ -448,6 +528,11 @@ describe('the catalog', () => {
       ...starts('I18', 2), ...starts('I19', 2), 'I19 3000', ...starts('I20', 2), 'I20 1000', ...starts('I21', 4), 'I21 1000', 'I21 3000',
       ...starts('I22', 2), 'I22 1500', 'I22 2000', ...starts('I23', 3), 'I23 2000', 'I23 1500', 'I23 3000', 'I23 2000',
       ...starts('I24', 2), 'I24 2000',
+      'PR1 21000', 'PR1 2000', 'PR1b 2000', 'PR1c 3000', 'PR5 4000', 'PR5 2000', 'PR5b 4000', 'PR5b 2000', 'PR5c 2000', 'PR5c 500', 'PR5c 2000',
+      'PR3 1000', 'PR3 31000', 'PR3 2000', 'PR4 4000', 'PR4 2000', 'PR6 2000', 'PR6 2000', 'PR6 3000', 'PR6 3000', 'PR6 1000', 'PR6 2000',
+      'PR7 2000', 'PR7 3000', 'PR7 1000', 'PR8 2000', 'PR8 3000', 'PR8 1000',
+      'PR8b 2000', 'PR8b 1000', 'PR8b 2000', 'PR8b 5000', 'PR8b 1000',
+      'PR9 2000', 'PR9 2000', 'PR9 3000', 'PR9 1000', 'PR9 2000',
       'CH3 1000', 'XH3 200',
       ...starts('VH1', 2), 'VH1 1000', ...starts('VH3', 3), ...starts('UH3', 2), 'UH3 200',
       'OH1 1000', 'OH2 200',
@@ -462,13 +547,15 @@ describe('the catalog', () => {
   it('an input on the dial or the app comes at least 1 s after its listing, and any step at least 1 s after an input', () => {
     // Faster, it lands in the same instant the list arrives, inside the devices' echo window after a push, or inside a
     // swipe's rest, whose open makes the devices drop the next title as its echo: no person does either. X11's switches
-    // 300 ms apart, XH3's voice 200 ms after the follow, OH2's 200 ms after the focus, IH1's 200 ms after the select and
-    // I9's tab report 500 ms after the rest are those scenarios' point: only the input right after one of their own short
-    // waits is let through. The person's tab selection and pane moves in iTerm2 are inputs
-    // (docs/plans/2026-11-22-dial-eval-iterm2-plan.md, Decision 11).
-    const inputs = new Set<Step['kind']>(['tap', 'swipe', 'voice', 'attach', 'thread', 'stroke', 'pick', 'editor.focus',
+    // 300 ms apart, XH3's voice 200 ms after the follow, OH2's 200 ms after the focus, O24's return 200 ms after the
+    // focus away (within one tmux pane poll read), IH1's 200 ms after the select and I9's tab report 500 ms after the
+    // rest and PR5c's front 500 ms after the swipe, within the touch's quiet, are those scenarios' point: only the
+    // input right after one of their own short waits is let through. The person's tab selection and pane moves in
+    // iTerm2 are inputs (docs/plans/2026-11-22-dial-eval-iterm2-plan.md, Decision 11), and so are the Pro's swipes up
+    // to Home.
+    const inputs = new Set<Step['kind']>(['tap', 'swipe', 'voice', 'attach', 'thread', 'stroke', 'pick', 'home', 'editor.focus',
       'orca.focus', 'iterm.select', 'tmux.selectPane', 'herdr.focus'])
-    const quick = new Set(['X11', 'XH3', 'OH2', 'I9', 'IH1'])
+    const quick = new Set(['X11', 'XH3', 'OH2', 'O24', 'I9', 'PR5c', 'IH1'])
     for (const s of ALL) {
       // Since the last listing, or the last input once there is one. A condition wait may end at once: it counts 0.
       let since: number | null = null

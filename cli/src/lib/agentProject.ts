@@ -1,13 +1,14 @@
 import { validProjectPath } from './projectPath.js'
 import { execFile } from 'node:child_process'
 import { readFile, realpath, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import platformPath, { basename, dirname, join, resolve, type PlatformPath } from 'node:path'
 import { promisify } from 'node:util'
+import { checkFolder, type FolderAnswer } from './folderCheck.js'
 import { isGitHubHost, safeSshAlias } from './githubRepository.js'
 import { insideGitCheckout } from './gitProject.js'
 import { gitPath } from './gitOnPath.js'
 import { resolveHost } from './sshHosts.js'
+import { accountHome } from './accountHome.js'
 
 const exec = promisify(execFile)
 export type AgentProject = {
@@ -123,7 +124,7 @@ async function projectConfig(cwd: string, branch: string | null) {
 
 /** Read paths and a resolved branch in one process. Absolute output preserves
  * linked worktree names even when cwd is a subdirectory or a symlink. */
-async function repositoryPaths(cwd: string): Promise<{ root: string; common: string | null; branch?: string | null } | null> {
+async function repositoryPaths(cwd: string, path: PlatformPath): Promise<{ root: string; common: string | null; branch?: string | null } | null> {
   try {
     if (!(await stat(cwd)).isDirectory()) return null
   } catch (error) {
@@ -143,29 +144,41 @@ async function repositoryPaths(cwd: string): Promise<{ root: string; common: str
     resolved = false
   }
   if (!output) return null
+  // Git for Windows prints `C:/repo` where Node's own paths are `C:\repo`, and the two are compared as text, here and in
+  // the apps, with the agent's folder: every main checkout read as a worktree (Windows 11, #4938). Git's paths elsewhere
+  // are already in their one form.
+  const own = (found: string) => path.sep === '\\' ? path.normalize(found) : found
   const paths = output.split('\n')
   // Ambiguous HEAD names can omit the ref while still exiting successfully.
-  if (resolved && paths.length === 2 && paths.every(isAbsolute)) return { root: paths[0], common: paths[1] }
-  if (paths.length === 3 && paths.slice(0, 2).every(isAbsolute) && (resolved || paths[2] === 'HEAD')) {
+  if (resolved && paths.length === 2 && paths.every(path.isAbsolute)) return { root: own(paths[0]), common: own(paths[1]) }
+  if (paths.length === 3 && paths.slice(0, 2).every(path.isAbsolute) && (resolved || paths[2] === 'HEAD')) {
     // A resolved literal HEAD is detached; undefined means symbolic-ref is
     // still needed (unborn, ambiguous, or the compatibility path below).
-    return { root: paths[0], common: paths[1], ...(resolved ? { branch: paths[2] === 'HEAD' ? null : paths[2] } : {}) }
+    return { root: own(paths[0]), common: own(paths[1]), ...(resolved ? { branch: paths[2] === 'HEAD' ? null : paths[2] } : {}) }
   }
   // Older Git prints an unrecognised --path-format flag literally. Ambiguous
   // output (including a newline in a physical path) retains the separate reads.
   const root = await git(cwd, ['rev-parse', '--show-toplevel'])
-  return root ? { root, common: await git(root, ['rev-parse', '--git-common-dir']) } : null
+  if (!root) return null
+  const common = await git(root, ['rev-parse', '--git-common-dir'])
+  return { root: own(root), common: common && own(common) }
 }
+
+/** A folder with no Git facts: none there, or none that can be read now. */
+const plainFolder = (cwd: string): AgentProject => ({ name: basename(cwd) || cwd, cwd, root: null, remote: null, branch: null })
 
 // Only four folders run Git at once, including cache refreshes.
 let running = 0
 const waiting: Array<() => void> = []
-async function inspect(cwd: string): Promise<AgentProject> {
+/** What Git says of `cwd`, its paths in `path`'s form: the host's, or Windows' in a test on any computer. The reader's
+ *  lookup: callers read through [agentProject], which asks the folder first (a share whose computer does not answer
+ *  holds a pool thread for 43 s) and keeps the answer. */
+export async function inspectAgentProject(cwd: string, path: PlatformPath = platformPath): Promise<AgentProject> {
   if (running >= 4) await new Promise<void>(resolve => waiting.push(resolve))
   else running++
   try {
-    const paths = await repositoryPaths(cwd)
-    if (!paths) return { name: basename(cwd) || cwd, cwd, root: null, remote: null, branch: null }
+    const paths = await repositoryPaths(cwd, path)
+    if (!paths) return plainFolder(cwd)
     const { root, common } = paths
     // A checkout on no branch still says where it is, as the desktop's own reader does.
     const branch = (paths.branch === undefined
@@ -173,10 +186,10 @@ async function inspect(cwd: string): Promise<AgentProject> {
       ?? await git(cwd, ['rev-parse', '--short', 'HEAD']).then(sha => sha && `Detached ${sha}`)
     const { remote, pending } = await projectConfig(cwd, branch)
     // A linked worktree is named for its repository, not its folder.
-    const main = common && basename(common) === '.git' ? dirname(resolve(root, common)) : root
+    const main = common && path.basename(common) === '.git' ? path.dirname(path.resolve(root, common)) : root
     const repository = await aliasRepository(remote)
     return {
-      name: basename(main), cwd, root, remote: canonicalRepository(remote), ...(repository ? { repository } : {}), branch,
+      name: path.basename(main), cwd, root, remote: canonicalRepository(remote), ...(repository ? { repository } : {}), branch,
       ...(main !== root ? { worktree: true as const } : {}), ...(pending ? { branchPending: true as const } : {}),
     }
   } finally {
@@ -190,7 +203,7 @@ async function inspect(cwd: string): Promise<AgentProject> {
  * nested repositories created under a previously inspected directory. Git still
  * resolves all values; these stamps only avoid repeating it when nothing moved.
  * Untracked config includes are covered by the bounded full-refresh interval. */
-async function metadataStamp(cwd: string, project: AgentProject): Promise<string | null> {
+async function metadataStamp(cwd: string, project: AgentProject, check: (path: string) => Promise<FolderAnswer>): Promise<string | null> {
   try {
     if (project.root && !project.branch) return null
     const physical = await realpath(cwd)
@@ -220,15 +233,22 @@ async function metadataStamp(cwd: string, project: AgentProject): Promise<string
         const markerText = await smallFile(marker)
         if (!markerText?.startsWith('gitdir: ')) return null
         gitDir = resolve(project.root, markerText.slice(8))
+        // A worktree on the local drive may name its repository on a share: asked first, as the agent's folder is, or
+        // each refresh's stamp holds a pool thread there for 43 s when that computer does not answer (Windows).
+        if (await check(gitDir) === 'not-answering') return null
       }
       paths.add(join(gitDir, 'HEAD'))
       paths.add(join(gitDir, 'config'))
       paths.add(join(gitDir, 'config.worktree'))
       const common = await smallFile(join(gitDir, 'commondir'))
-      if (common) paths.add(join(resolve(gitDir, common), 'config'))
+      if (common) {
+        const commonDir = resolve(gitDir, common)
+        if (await check(commonDir) === 'not-answering') return null
+        paths.add(join(commonDir, 'config'))
+      }
     }
-    paths.add(process.env.GIT_CONFIG_GLOBAL || join(homedir(), '.gitconfig'))
-    paths.add(join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'git', 'config'))
+    paths.add(process.env.GIT_CONFIG_GLOBAL || join(accountHome(), '.gitconfig'))
+    paths.add(join(process.env.XDG_CONFIG_HOME || join(accountHome(), '.config'), 'git', 'config'))
     paths.add(process.env.GIT_CONFIG_SYSTEM || '/etc/gitconfig')
     const stamps = await Promise.all([...paths].map(async path => {
       const info = await stat(path).catch(error => {
@@ -242,13 +262,15 @@ async function metadataStamp(cwd: string, project: AgentProject): Promise<string
         : [info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs]]
     }))
     // A visible .git marker with no resolved repository can mean an unavailable
-    // checkout or a failed Git process, not a stable non-repository folder.
-    if (!project.root && stamps.some(([path, stamp]) => typeof path === 'string' && path.endsWith('/.git') && stamp !== null)) return null
+    // checkout or a failed Git process, not a stable non-repository folder. By its
+    // name: Windows' is `C:\repo\.git`, never `…/.git` (#4938).
+    if (!project.root && stamps.some(([path, stamp]) => typeof path === 'string' && basename(path) === '.git' && stamp !== null)) return null
     return JSON.stringify([physical, directory.dev, directory.ino, stamps])
   } catch { return null }
 }
 
-export function createAgentProjectReader(lookup: (cwd: string) => Promise<AgentProject> = inspect) {
+export function createAgentProjectReader(lookup: (cwd: string) => Promise<AgentProject> = inspectAgentProject,
+  check: (cwd: string) => Promise<FolderAnswer> = checkFolder) {
   type Entry = { at: number; gitAt: number; pending: boolean; stamp: string | null; value: Promise<AgentProject> }
   const cache = new Map<string, Entry>()
   const trim = () => {
@@ -271,13 +293,18 @@ export function createAgentProjectReader(lookup: (cwd: string) => Promise<AgentP
     const entry: Entry = { at: now, gitAt: found?.gitAt ?? now, pending: true, stamp: null, value: null! }
     entry.value = (async () => {
       const previous = found ? await found.value : null
-      const before = previous ? await metadataStamp(cwd, previous) : null
+      // Asked before any call on the folder: on Windows the services read every agent's folder in the core's process,
+      // and a stat of a share whose computer does not answer holds one of libuv's four pool threads for 43 s
+      // (lib/folderCheck.ts). Three such agents and the start's look filled the pool, and the registry's writes timed
+      // out (Windows VM, 2026-12-02). Nothing can be read there now: what was read last stands.
+      if (await check(cwd) === 'not-answering') return previous ?? plainFolder(cwd)
+      const before = previous ? await metadataStamp(cwd, previous, check) : null
       if (found?.stamp && before === found.stamp && now - found.gitAt < 60_000) {
         entry.stamp = before
         return previous!
       }
       const value = await lookup(cwd)
-      const after = await metadataStamp(cwd, value)
+      const after = await metadataStamp(cwd, value, check)
       // Only reuse a snapshot if its inputs stayed stable across the Git read.
       // A first lookup has no resolved Git directory yet and warms this on the
       // next refresh; a checkout racing a lookup never becomes a cached fact.

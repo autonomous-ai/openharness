@@ -1,0 +1,10 @@
+{
+  "status": 404,
+  "headers": {
+    "content-type": "application/json",
+    "x-request-id": "cat-7f2a95e1"
+  },
+  "body": {
+    "error": "product not found"
+  }
+}

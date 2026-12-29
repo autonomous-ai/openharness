@@ -1,0 +1,3064 @@
+{
+  "engine": "claude",
+  "version": "2.1.351",
+  "vendorRef": "anthropics/claude-code@v2.1.351 f137c10a150190fd550ee3c79f04e5e9dbbb3976 + @anthropic-ai/claude-code-linux-x64@2.1.351 sha512-/P3ZLAFSDDfeEs2Uo3HSZ/g1RPOdNJ4Jl5n+aGNiFbvDyazzBlUj7AP+CX876oRwCgfTugSvRz5AG74gL7JdYg==",
+  "sources": [
+    {
+      "id": "1.0.33:82f9bc26",
+      "version": "1.0.33",
+      "where": "CHANGELOG.md ## 1.0.33",
+      "text": "Added prompt input undo functionality (Ctrl+Z and vim 'u' command)"
+    },
+    {
+      "id": "1.0.44:f652ece7",
+      "version": "1.0.44",
+      "where": "CHANGELOG.md ## 1.0.44",
+      "text": "Changed Ctrl+Z to suspend Claude Code. Resume by running `fg`. Prompt input undo is now Ctrl+U."
+    },
+    {
+      "id": "2.0.21:87177e25",
+      "version": "2.0.21",
+      "where": "CHANGELOG.md ## 2.0.21",
+      "text": "Added an interactive question tool"
+    },
+    {
+      "id": "2.0.30:64733556",
+      "version": "2.0.30",
+      "where": "CHANGELOG.md ## 2.0.30",
+      "text": "Added prompt-based stop hooks"
+    },
+    {
+      "id": "2.0.41:e5e78bcf",
+      "version": "2.0.41",
+      "where": "CHANGELOG.md ## 2.0.41",
+      "text": "Added `model` parameter to prompt-based stop hooks, allowing users to specify a custom model for hook evaluation"
+    },
+    {
+      "id": "2.0.45:d7252b90",
+      "version": "2.0.45",
+      "where": "CHANGELOG.md ## 2.0.45",
+      "text": "Added `PermissionRequest` hook to automatically approve or deny tool permission requests with custom logic"
+    },
+    {
+      "id": "2.0.59:2a820660",
+      "version": "2.0.59",
+      "where": "CHANGELOG.md ## 2.0.59",
+      "text": "Added `agent` setting to configure main thread with a specific agent's system prompt, tool restrictions, and model"
+    },
+    {
+      "id": "2.0.62:fad6aa51",
+      "version": "2.0.62",
+      "where": "CHANGELOG.md ## 2.0.62",
+      "text": "Added \"(Recommended)\" indicator for multiple-choice questions, with the recommended option moved to the top of the list"
+    },
+    {
+      "id": "2.0.65:82ef1050",
+      "version": "2.0.65",
+      "where": "CHANGELOG.md ## 2.0.65",
+      "text": "Added ability to switch models while writing a prompt using alt+p (linux, windows), option+p (macos)."
+    },
+    {
+      "id": "2.0.70:28f26cb1",
+      "version": "2.0.70",
+      "where": "CHANGELOG.md ## 2.0.70",
+      "text": "Added Enter key to accept and submit prompt suggestions immediately (tab still accepts for editing)"
+    },
+    {
+      "id": "2.0.71:2b233bbe",
+      "version": "2.0.71",
+      "where": "CHANGELOG.md ## 2.0.71",
+      "text": "Added /config toggle to enable/disable prompt suggestions"
+    },
+    {
+      "id": "2.0.74:9b9fb0e2",
+      "version": "2.0.74",
+      "where": "CHANGELOG.md ## 2.0.74",
+      "text": "Added syntax highlighting info to theme picker"
+    },
+    {
+      "id": "2.1.0:0d3b71b3",
+      "version": "2.1.0",
+      "where": "CHANGELOG.md ## 2.1.0",
+      "text": "Added `/plan` command shortcut to enable plan mode directly from the prompt"
+    },
+    {
+      "id": "2.1.0:1fca1014",
+      "version": "2.1.0",
+      "where": "CHANGELOG.md ## 2.1.0",
+      "text": "Added `respectGitignore` support in `settings.json` for per-project control over @-mention file picker behavior"
+    },
+    {
+      "id": "2.1.0:4749a5fc",
+      "version": "2.1.0",
+      "where": "CHANGELOG.md ## 2.1.0",
+      "text": "Added support for prompt and agent hook types from plugins (previously only command hooks were supported)"
+    },
+    {
+      "id": "2.1.0:7c6f3180",
+      "version": "2.1.0",
+      "where": "CHANGELOG.md ## 2.1.0",
+      "text": "Added filepath to full output in background bash task details dialog"
+    },
+    {
+      "id": "2.1.0:9e9a572a",
+      "version": "2.1.0",
+      "where": "CHANGELOG.md ## 2.1.0",
+      "text": "Added left/right arrow key navigation for cycling through tabs in dialogs"
+    },
+    {
+      "id": "2.1.0:f6a54945",
+      "version": "2.1.0",
+      "where": "CHANGELOG.md ## 2.1.0",
+      "text": "Added support for MCP `list_changed` notifications, allowing MCP servers to dynamically update their available tools, prompts, and resources without requiring reconnection"
+    },
+    {
+      "id": "2.1.108:33abc7e4",
+      "version": "2.1.108",
+      "where": "CHANGELOG.md ## 2.1.108",
+      "text": "Added `ENABLE_PROMPT_CACHING_1H` env var to opt into 1-hour prompt cache TTL on API key, Bedrock, Vertex, and Foundry (`ENABLE_PROMPT_CACHING_1H_BEDROCK` is deprecated but still honored), and `FORCE_PROMPT_CACHING_5M` to force 5-minute TTL"
+    },
+    {
+      "id": "2.1.108:96d95a55",
+      "version": "2.1.108",
+      "where": "CHANGELOG.md ## 2.1.108",
+      "text": "Added a warning at startup when prompt caching is disabled via `DISABLE_PROMPT_CACHING*` environment variables"
+    },
+    {
+      "id": "2.1.111:a5fc47af",
+      "version": "2.1.111",
+      "where": "CHANGELOG.md ## 2.1.111",
+      "text": "Added `xhigh` effort level for Opus 4.7, sitting between `high` and `max`. Available via `/effort`, `--effort`, and the model picker; other models fall back to `high`"
+    },
+    {
+      "id": "2.1.111:e940eec3",
+      "version": "2.1.111",
+      "where": "CHANGELOG.md ## 2.1.111",
+      "text": "Added `/less-permission-prompts` skill — scans transcripts for common read-only Bash and MCP tool calls and proposes a prioritized allowlist for `.claude/settings.json`"
+    },
+    {
+      "id": "2.1.118:0f80ea4f",
+      "version": "2.1.118",
+      "where": "CHANGELOG.md ## 2.1.118",
+      "text": "Added a \"Don't ask again\" option to the auto mode opt-in prompt"
+    },
+    {
+      "id": "2.1.129:a097067e",
+      "version": "2.1.129",
+      "where": "CHANGELOG.md ## 2.1.129",
+      "text": "Added `CLAUDE_CODE_PACKAGE_MANAGER_AUTO_UPDATE`: when set on Homebrew or WinGet installations, Claude Code runs the upgrade command in the background and prompts to restart"
+    },
+    {
+      "id": "2.1.136:de017ee0",
+      "version": "2.1.136",
+      "where": "CHANGELOG.md ## 2.1.136",
+      "text": "Added `CLAUDE_CODE_ENABLE_FEEDBACK_SURVEY_FOR_OTEL` to re-enable the session quality survey for enterprises capturing responses through OpenTelemetry"
+    },
+    {
+      "id": "2.1.139:653826bb",
+      "version": "2.1.139",
+      "where": "CHANGELOG.md ## 2.1.139",
+      "text": "Added transcript view navigation: `?` for keyboard shortcuts, `{`/`}` to jump between user prompts, `v` to toggle shortcut panel"
+    },
+    {
+      "id": "2.1.145:80f8215d",
+      "version": "2.1.145",
+      "where": "CHANGELOG.md ## 2.1.145",
+      "text": "Added `claude agents --json` to list live Claude sessions as JSON for scripting (tmux-resurrect, status bars, session pickers)"
+    },
+    {
+      "id": "2.1.157:f0e65c69",
+      "version": "2.1.157",
+      "where": "CHANGELOG.md ## 2.1.157",
+      "text": "Added a \"Workflow keyword trigger\" setting in /config to stop the word \"workflow\" in a prompt from triggering a dynamic workflow"
+    },
+    {
+      "id": "2.1.160:dfe1a68f",
+      "version": "2.1.160",
+      "where": "CHANGELOG.md ## 2.1.160",
+      "text": "Added a prompt before writing to shell startup files (`.zshenv`, `.zlogin`, `.bash_login`) and `~/.config/git/`, which could otherwise lead to unintended command execution"
+    },
+    {
+      "id": "2.1.163:bb469f14",
+      "version": "2.1.163",
+      "where": "CHANGELOG.md ## 2.1.163",
+      "text": "Added `requiredMinimumVersion` and `requiredMaximumVersion` managed settings — Claude Code refuses to start if its version is outside the allowed range and directs the user to an approved version"
+    },
+    {
+      "id": "2.1.169:0e2a389c",
+      "version": "2.1.169",
+      "where": "CHANGELOG.md ## 2.1.169",
+      "text": "Added `/cd` command to move a session to a new working directory without breaking the prompt cache mid-session"
+    },
+    {
+      "id": "2.1.178:02b93ec8",
+      "version": "2.1.178",
+      "where": "CHANGELOG.md ## 2.1.178",
+      "text": "Changed the workflow prompt keyword to use a purple shimmer highlight and trigger only on explicit phrases like \"run a workflow\" or \"workflow:\", not on any mention of the word"
+    },
+    {
+      "id": "2.1.181:8d21c70b",
+      "version": "2.1.181",
+      "where": "CHANGELOG.md ## 2.1.181",
+      "text": "Added `/config key=value` syntax to set any setting from the prompt (e.g. `/config thinking=false`) — works in interactive, `-p`, and Remote Control"
+    },
+    {
+      "id": "2.1.183:0a2462f9",
+      "version": "2.1.183",
+      "where": "CHANGELOG.md ## 2.1.183",
+      "text": "Added a warning when the requested model is deprecated or automatically updated to a newer model, shown on stderr in print mode (`-p`) and now also covering models set in agent frontmatter"
+    },
+    {
+      "id": "2.1.186:22b5a936",
+      "version": "2.1.186",
+      "where": "CHANGELOG.md ## 2.1.186",
+      "text": "Added `claude mcp login <name>` and `claude mcp logout <name>` to authenticate MCP servers from the CLI without opening the interactive `/mcp` menu, with `--no-browser` stdin redirect support for completing over SSH"
+    },
+    {
+      "id": "2.1.186:4b7ecf68",
+      "version": "2.1.186",
+      "where": "CHANGELOG.md ## 2.1.186",
+      "text": "Added `teammateMode: \"iterm2\"` setting with a warning when auto mode cannot find the `it2` CLI"
+    },
+    {
+      "id": "2.1.186:6571832c",
+      "version": "2.1.186",
+      "where": "CHANGELOG.md ## 2.1.186",
+      "text": "Changed background subagents to surface permission prompts in the main session instead of auto-denying; the dialog shows which agent is asking, and Esc denies just that tool"
+    },
+    {
+      "id": "2.1.187:28b1974e",
+      "version": "2.1.187",
+      "where": "CHANGELOG.md ## 2.1.187",
+      "text": "Added mouse click support to select menus (permission prompts, `/model`, `/config`, etc.) in fullscreen mode"
+    },
+    {
+      "id": "2.1.187:a6fb522c",
+      "version": "2.1.187",
+      "where": "CHANGELOG.md ## 2.1.187",
+      "text": "Added org-configured model restrictions to the model picker, `--model`, `/model`, and `ANTHROPIC_MODEL`, with a \"restricted by your organization's settings\" message when a restricted model is selected"
+    },
+    {
+      "id": "2.1.193:59fc6316",
+      "version": "2.1.193",
+      "where": "CHANGELOG.md ## 2.1.193",
+      "text": "Added `claude_code.assistant_response` OpenTelemetry log event containing the model's response text. Redacted unless `OTEL_LOG_ASSISTANT_RESPONSES=1`; when that var is unset it follows `OTEL_LOG_USER_PROMPTS`, so deployments that already log prompt content will start receiving response content on upgrade — set `OTEL_LOG_ASSISTANT_RESPONSES=0` to keep prompts-only."
+    },
+    {
+      "id": "2.1.19:57386d2b",
+      "version": "2.1.19",
+      "where": "CHANGELOG.md ## 2.1.19",
+      "text": "Changed skills without additional permissions or hooks to be allowed without requiring approval"
+    },
+    {
+      "id": "2.1.200:338538b8",
+      "version": "2.1.200",
+      "where": "CHANGELOG.md ## 2.1.200",
+      "text": "Changed `AskUserQuestion` dialogs to no longer auto-continue by default; opt into an idle timeout via `/config`"
+    },
+    {
+      "id": "2.1.203:9606204a",
+      "version": "2.1.203",
+      "where": "CHANGELOG.md ## 2.1.203",
+      "text": "Added a warning when your login is about to expire, so you can re-authenticate before background sessions are interrupted"
+    },
+    {
+      "id": "2.1.208:3e1e514c",
+      "version": "2.1.208",
+      "where": "CHANGELOG.md ## 2.1.208",
+      "text": "Added mouse-click support for multi-select menus and \"Other\" input rows in fullscreen mode"
+    },
+    {
+      "id": "2.1.208:b7a06ede",
+      "version": "2.1.208",
+      "where": "CHANGELOG.md ## 2.1.208",
+      "text": "Changed the Fable 5 usage-credits consent prompt to start with the decline option focused"
+    },
+    {
+      "id": "2.1.20:035cb21e",
+      "version": "2.1.20",
+      "where": "CHANGELOG.md ## 2.1.20",
+      "text": "Added PR review status indicator to the prompt footer, showing the current branch's PR state (approved, changes requested, pending, or draft) as a colored dot with a clickable link"
+    },
+    {
+      "id": "2.1.20:57a78f97",
+      "version": "2.1.20",
+      "where": "CHANGELOG.md ## 2.1.20",
+      "text": "Changed background agents to prompt for tool permissions before launching"
+    },
+    {
+      "id": "2.1.20:bc2d986e",
+      "version": "2.1.20",
+      "where": "CHANGELOG.md ## 2.1.20",
+      "text": "Added external editor shortcut (Ctrl+G) to the help menu for better discoverability"
+    },
+    {
+      "id": "2.1.210:e7129812",
+      "version": "2.1.210",
+      "where": "CHANGELOG.md ## 2.1.210",
+      "text": "Added a startup warning for `Write(path)`, `NotebookEdit(path)`, and `Glob(path)` permission rules — use `Edit(path)` or `Read(path)` instead"
+    },
+    {
+      "id": "2.1.211:2dca9e03",
+      "version": "2.1.211",
+      "where": "CHANGELOG.md ## 2.1.211",
+      "text": "Changed \"always allow\" permission rules to save at the repository root, so approvals granted in a git worktree persist across sessions and worktrees"
+    },
+    {
+      "id": "2.1.211:69223050",
+      "version": "2.1.211",
+      "where": "CHANGELOG.md ## 2.1.211",
+      "text": "Changed `/usage-credits` to ask for confirmation before sending a request to organization admins"
+    },
+    {
+      "id": "2.1.212:1b5a9063",
+      "version": "2.1.212",
+      "where": "CHANGELOG.md ## 2.1.212",
+      "text": "Changed agent view / `claude agents --json`: sessions waiting on a sandbox, MCP-input, or managed-settings prompt now show as \"Needs input\" instead of \"Working\""
+    },
+    {
+      "id": "2.1.212:29c9ccb9",
+      "version": "2.1.212",
+      "where": "CHANGELOG.md ## 2.1.212",
+      "text": "Changed bare `/btw` to reopen the side-question panel on your most recent exchange so you can browse earlier answers"
+    },
+    {
+      "id": "2.1.212:86e55b71",
+      "version": "2.1.212",
+      "where": "CHANGELOG.md ## 2.1.212",
+      "text": "Changed `/fork` to name the copy after your prompt when the session has no title, so the row is recognizable in the agent view"
+    },
+    {
+      "id": "2.1.212:b7b9f0c7",
+      "version": "2.1.212",
+      "where": "CHANGELOG.md ## 2.1.212",
+      "text": "Added `claude auto-mode reset` to restore the default auto-mode configuration, with a confirmation prompt (pass `--yes` to skip)"
+    },
+    {
+      "id": "2.1.214:5181ce84",
+      "version": "2.1.214",
+      "where": "CHANGELOG.md ## 2.1.214",
+      "text": "Added permission prompts for `docker` commands (including the Podman `docker` shim) carrying daemon-redirect flags (`--url`, `--connection`, `--identity`, and Podman's remote mode) that previously ran without one"
+    },
+    {
+      "id": "2.1.214:8d7c3e1e",
+      "version": "2.1.214",
+      "where": "CHANGELOG.md ## 2.1.214",
+      "text": "Changed single-segment `dir/**` hook `if:` conditions to match only `<cwd>/dir`; write `**/dir/**` for any-depth matching. `deny`/`ask` permission rules keep their any-depth match."
+    },
+    {
+      "id": "2.1.217:7597cb01",
+      "version": "2.1.217",
+      "where": "CHANGELOG.md ## 2.1.217",
+      "text": "Changed the login-expiry warning to appear 3 days before expiry instead of 5"
+    },
+    {
+      "id": "2.1.217:8e991bfd",
+      "version": "2.1.217",
+      "where": "CHANGELOG.md ## 2.1.217",
+      "text": "Added emoji shortcode autocomplete in the prompt input: type `:heart:` to insert ❤️, or `:hea` for suggestions — disable with the `emojiCompletionEnabled` setting"
+    },
+    {
+      "id": "2.1.217:92e58650",
+      "version": "2.1.217",
+      "where": "CHANGELOG.md ## 2.1.217",
+      "text": "Added warnings when transcript writes are failing (e.g. disk full) or when session saving is off due to an inherited environment variable, instead of losing transcripts silently"
+    },
+    {
+      "id": "2.1.218:752606e6",
+      "version": "2.1.218",
+      "where": "CHANGELOG.md ## 2.1.218",
+      "text": "Changed plan mode with auto to no longer prompt for Bash commands the static analyzer can't prove read-only; the auto-mode classifier judges them instead"
+    },
+    {
+      "id": "2.1.218:9cb79f61",
+      "version": "2.1.218",
+      "where": "CHANGELOG.md ## 2.1.218",
+      "text": "Changed server-managed settings so benign feature and cost toggles no longer trigger the settings-approval prompt"
+    },
+    {
+      "id": "2.1.219:5a04c0ce",
+      "version": "2.1.219",
+      "where": "CHANGELOG.md ## 2.1.219",
+      "text": "Changed the `/model` picker to highlight only the newest model's name, so the highlight marks the new release rather than an arbitrary subset of the list"
+    },
+    {
+      "id": "2.1.219:8ebf42b7",
+      "version": "2.1.219",
+      "where": "CHANGELOG.md ## 2.1.219",
+      "text": "Added `mcp_server_errors` to the headless stream-json init event, listing `--mcp-config` entries skipped by config validation; terminal runs print a startup warning"
+    },
+    {
+      "id": "2.1.219:e3936b6a",
+      "version": "2.1.219",
+      "where": "CHANGELOG.md ## 2.1.219",
+      "text": "Added HTTP status and error text to `claude mcp list` and `/mcp` when a server fails to connect, and a warning for MCP config values with hidden leading or trailing whitespace"
+    },
+    {
+      "id": "2.1.21:db5dccf3",
+      "version": "2.1.21",
+      "where": "CHANGELOG.md ## 2.1.21",
+      "text": "Added support for full-width (zenkaku) number input from Japanese IME in option selection prompts"
+    },
+    {
+      "id": "2.1.221:0efc2015",
+      "version": "2.1.221",
+      "where": "CHANGELOG.md ## 2.1.221",
+      "text": "Added a `prompt-audit` subcommand to the `claude-api` skill for auditing prompts and tool descriptions for patterns written for older models"
+    },
+    {
+      "id": "2.1.221:1c5079d6",
+      "version": "2.1.221",
+      "where": "CHANGELOG.md ## 2.1.221",
+      "text": "Added warnings to `claude plugin validate` when a marketplace or plugin name would be rejected by Claude Desktop's managed marketplace sync"
+    },
+    {
+      "id": "2.1.223:84e82c73",
+      "version": "2.1.223",
+      "where": "CHANGELOG.md ## 2.1.223",
+      "text": "Changed `CLAUDE_CODE_DISABLE_1M_CONTEXT` to hold every Claude model with a native 1M window to 200K via auto-compaction, not just a fixed list; a startup warning now appears when auto-compaction isn't holding the session to 200K"
+    },
+    {
+      "id": "2.1.223:f67b51e8",
+      "version": "2.1.223",
+      "where": "CHANGELOG.md ## 2.1.223",
+      "text": "Added a warning when workflow agents, forked skills, slash commands, or resumed background agents' requested subagent model is restricted and the parent model runs instead"
+    },
+    {
+      "id": "2.1.224:1201d70c",
+      "version": "2.1.224",
+      "where": "CHANGELOG.md ## 2.1.224",
+      "text": "Changed the feedback-survey transcript share: with your consent it now also uploads the last request's model settings — the system prompt (which includes your `CLAUDE.md` instructions), tool definitions, and model parameters. Secrets are redacted as before, and these fields are dropped first if the share is too large"
+    },
+    {
+      "id": "2.1.224:3d0afec5",
+      "version": "2.1.224",
+      "where": "CHANGELOG.md ## 2.1.224",
+      "text": "Added a cancel-and-confirm step when removing an unavailable paste changes a command's text"
+    },
+    {
+      "id": "2.1.224:aa80d1a6",
+      "version": "2.1.224",
+      "where": "CHANGELOG.md ## 2.1.224",
+      "text": "Added `crossSessionInbound` and `dialogExpiry` settings: cross-session messages sent to a session running with bypassed permissions are held for your approval, and messages to other sessions auto-deliver"
+    },
+    {
+      "id": "2.1.224:b9d18961",
+      "version": "2.1.224",
+      "where": "CHANGELOG.md ## 2.1.224",
+      "text": "Changed managed settings: the approval prompt no longer re-appears after re-login or org switching when the organization's settings are unchanged"
+    },
+    {
+      "id": "2.1.225:560da53e",
+      "version": "2.1.225",
+      "where": "CHANGELOG.md ## 2.1.225",
+      "text": "Added gateway spend-limit support to Claude Code's usage warning; the limit-reached message now names the cap, its reset time, and the operator's message (requires the gateway on 2.1.225)"
+    },
+    {
+      "id": "2.1.225:94b2fec9",
+      "version": "2.1.225",
+      "where": "CHANGELOG.md ## 2.1.225",
+      "text": "Added a workspace trust prompt to `claude agents` for untrusted directories, matching the behavior of `claude`"
+    },
+    {
+      "id": "2.1.229:f49698fe",
+      "version": "2.1.229",
+      "where": "CHANGELOG.md ## 2.1.229",
+      "text": "Changed `/commit-push-pr` so git/gh commands with dangerous flags (`--force`, `--amend`, `--no-verify`, etc.) are no longer auto-approved"
+    },
+    {
+      "id": "2.1.232:a330a2ee",
+      "version": "2.1.232",
+      "where": "CHANGELOG.md ## 2.1.232",
+      "text": "Added `/config` rows for \"Dialog expiry\" and \"Messages from your other sessions\" (cross-session inbound accept/hold/refuse)"
+    },
+    {
+      "id": "2.1.235:cf8d8553",
+      "version": "2.1.235",
+      "where": "CHANGELOG.md ## 2.1.235",
+      "text": "Added an optional `spellcheck` setting that underlines misspelled words in the prompt input as you type, using your installed `aspell`, `hunspell`, or `ispell`"
+    },
+    {
+      "id": "2.1.236:5a04c0ce",
+      "version": "2.1.236",
+      "where": "CHANGELOG.md ## 2.1.236",
+      "text": "Changed the `/model` picker to highlight only the newest model's name, so the highlight marks the new release rather than an arbitrary subset of the list"
+    },
+    {
+      "id": "2.1.236:986f9423",
+      "version": "2.1.236",
+      "where": "CHANGELOG.md ## 2.1.236",
+      "text": "Added `notify_when_idle` to cross-session `SendMessage`: ask another Claude Code session on this machine to send one notice when it next goes idle — opt-in, one-shot, no polling (macOS and Linux)"
+    },
+    {
+      "id": "2.1.238:89829599",
+      "version": "2.1.238",
+      "where": "CHANGELOG.md ## 2.1.238",
+      "text": "Added a `keybindingFlavor` setting: set it to `\"readline\"` to make Ctrl+W in the prompt delete back to the previous whitespace, as in Bash; the default (`\"classic\"`) is unchanged"
+    },
+    {
+      "id": "2.1.23:4a1eea03",
+      "version": "2.1.23",
+      "where": "CHANGELOG.md ## 2.1.23",
+      "text": "Changed merged pull requests to show a purple status indicator in the prompt footer"
+    },
+    {
+      "id": "2.1.243:083ebe73",
+      "version": "2.1.243",
+      "where": "CHANGELOG.md ## 2.1.243",
+      "text": "Added the model (and effort level) each subagent ran on to `/tasks` and the agent detail dialogs"
+    },
+    {
+      "id": "2.1.243:286dc45a",
+      "version": "2.1.243",
+      "where": "CHANGELOG.md ## 2.1.243",
+      "text": "Added `modelPicker` setting: curate the `/model` picker with an ordered, labeled list of models (any id spelling, including Vertex/Bedrock ids), appended to or replacing the built-in lineup"
+    },
+    {
+      "id": "2.1.243:c5b8f8e9",
+      "version": "2.1.243",
+      "where": "CHANGELOG.md ## 2.1.243",
+      "text": "Changed computer use on macOS so clicking the desktop, Dock, or a Finder window requires granting Finder via the access dialog, like any other app"
+    },
+    {
+      "id": "2.1.243:ea93c824",
+      "version": "2.1.243",
+      "where": "CHANGELOG.md ## 2.1.243",
+      "text": "Added `promptCacheTtl` and `subagentPromptCacheTtl` settings so API-key and cloud-provider users can keep a 1-hour prompt cache on the main conversation while subagents stay at 5 minutes"
+    },
+    {
+      "id": "2.1.243:ee70b337",
+      "version": "2.1.243",
+      "where": "CHANGELOG.md ## 2.1.243",
+      "text": "Added a keyless sign-in under `/login` → Anthropic Console: \"Sign in with your Console account\" (recommended) alongside creating an API key, so organizations that don't allow API keys can sign in"
+    },
+    {
+      "id": "2.1.243:f451a6a6",
+      "version": "2.1.243",
+      "where": "CHANGELOG.md ## 2.1.243",
+      "text": "Changed the sandboxed Bash tool prompt to no longer list allowed network hosts, so Claude attempts requests (and you can approve new hosts) instead of assuming unlisted hosts are blocked"
+    },
+    {
+      "id": "2.1.246:0b199203",
+      "version": "2.1.246",
+      "where": "CHANGELOG.md ## 2.1.246",
+      "text": "Changed `claude install` and `claude update` to defer a pending managed-settings consent prompt to the next interactive session instead of prompting mid-command"
+    },
+    {
+      "id": "2.1.246:bdf8e9e4",
+      "version": "2.1.246",
+      "where": "CHANGELOG.md ## 2.1.246",
+      "text": "Added a startup warning for Bash allow rules with a wildcard before the subcommand (e.g. `Bash(git * main)`), since they also match options inserted before the subcommand"
+    },
+    {
+      "id": "2.1.247:5a6076ec",
+      "version": "2.1.247",
+      "where": "CHANGELOG.md ## 2.1.247",
+      "text": "Changed the prompt-footer PR badge to skip its GitHub re-check on terminal refocus when the last check is under a minute old"
+    },
+    {
+      "id": "2.1.247:6bf6f25c",
+      "version": "2.1.247",
+      "where": "CHANGELOG.md ## 2.1.247",
+      "text": "Changed organization sign-in enforcement to exit at start when the administrator's managed settings cannot be read, even if host-supplied or per-user Windows registry settings exist"
+    },
+    {
+      "id": "2.1.247:c9f9f86f",
+      "version": "2.1.247",
+      "where": "CHANGELOG.md ## 2.1.247",
+      "text": "Added a tip on Bash permission prompts pointing to auto mode, with a one-keystroke \"Yes, and switch to auto mode\" option"
+    },
+    {
+      "id": "2.1.247:ec5e4372",
+      "version": "2.1.247",
+      "where": "CHANGELOG.md ## 2.1.247",
+      "text": "Changed Claude apps gateway sign-in requests to identify Claude Code (a `surface=claude_code` device-authorization parameter and a `claude-code/<version>` User-Agent)"
+    },
+    {
+      "id": "2.1.248:1ac32210",
+      "version": "2.1.248",
+      "where": "CHANGELOG.md ## 2.1.248",
+      "text": "Added server-managed settings diagnostics: a startup warning when the settings fail to load, and a `/doctor` and `/status` line explaining a load failure or why they weren't fetched (Bedrock/Vertex/third-party provider, custom `ANTHROPIC_BASE_URL`)"
+    },
+    {
+      "id": "2.1.248:23e9be52",
+      "version": "2.1.248",
+      "where": "CHANGELOG.md ## 2.1.248",
+      "text": "Changed `/loop`: self-paced dynamic mode and the no-prompt autonomous default are now always available, including on Bedrock/Vertex/Foundry"
+    },
+    {
+      "id": "2.1.248:29809aa1",
+      "version": "2.1.248",
+      "where": "CHANGELOG.md ## 2.1.248",
+      "text": "Changed shift+enter in the agent view dispatch input to insert a newline (matching the prompt); ctrl+enter now dispatches and attaches"
+    },
+    {
+      "id": "2.1.248:71793a55",
+      "version": "2.1.248",
+      "where": "CHANGELOG.md ## 2.1.248",
+      "text": "Added a warning in `/web-setup` when the GitHub CLI token lacks the `workflow` scope, since pushes to very large repositories can be rejected without it"
+    },
+    {
+      "id": "2.1.248:7752e9b6",
+      "version": "2.1.248",
+      "where": "CHANGELOG.md ## 2.1.248",
+      "text": "Added `experimental.cacheTtl` (`\"5m\"` or `\"1h\"`) to agent frontmatter: a per-agent prompt cache TTL used when no subagent TTL setting is configured"
+    },
+    {
+      "id": "2.1.251:4b383bd7",
+      "version": "2.1.251",
+      "where": "CHANGELOG.md ## 2.1.251",
+      "text": "Changed `ANTHROPIC_CUSTOM_HEADERS` from managed or project settings to require approval when it sets a credential, org/tenant, routing, or API-behavior header (e.g. `Authorization`, `Host`)"
+    },
+    {
+      "id": "2.1.251:5e95af24",
+      "version": "2.1.251",
+      "where": "CHANGELOG.md ## 2.1.251",
+      "text": "Added a per-session prompt-cache line to `/cost` (hit ratio, misses, tokens re-cached, warm/cold) and a matching `prompt_cache` object for status line scripts"
+    },
+    {
+      "id": "2.1.251:70721d69",
+      "version": "2.1.251",
+      "where": "CHANGELOG.md ## 2.1.251",
+      "text": "Changed analytics to no longer turn off before sign-in solely because managed settings force gateway login (or cannot be read); they stay off once signed in to the gateway or via `DISABLE_TELEMETRY`"
+    },
+    {
+      "id": "2.1.251:997dd85f",
+      "version": "2.1.251",
+      "where": "CHANGELOG.md ## 2.1.251",
+      "text": "Changed plugin/LSP install suggestions and the auto-mode default offer to wait until you've sent or cleared what you're typing, so the Enter that sends your prompt can't answer them"
+    },
+    {
+      "id": "2.1.251:bd093695",
+      "version": "2.1.251",
+      "where": "CHANGELOG.md ## 2.1.251",
+      "text": "Changed Claude in Chrome so browser actions always go through Claude Code's permission checks, including in sessions with telemetry disabled, which previously used the Chrome extension's own prompts"
+    },
+    {
+      "id": "2.1.251:d6d3878a",
+      "version": "2.1.251",
+      "where": "CHANGELOG.md ## 2.1.251",
+      "text": "Added `PreModelSwitch` and `PostModelSwitch` hook events (block, confirm, or annotate a model switch); `SessionStart` resume hooks now receive session staleness and the estimated re-cache cost"
+    },
+    {
+      "id": "2.1.251:f29f07cd",
+      "version": "2.1.251",
+      "where": "CHANGELOG.md ## 2.1.251",
+      "text": "Changed server-managed settings that terminate sandbox TLS, route sandbox traffic through your own proxy, inject credentials, or weaken sandbox isolation to require approval before they apply"
+    },
+    {
+      "id": "2.1.257:10aa79f9",
+      "version": "2.1.257",
+      "where": "CHANGELOG.md ## 2.1.257",
+      "text": "Changed `/btw` history browsing from `←`/`→` to `Shift+←`/`Shift+→` (or `[`/`]`), stepping through your recent side questions and back to the live answer"
+    },
+    {
+      "id": "2.1.257:24db39a0",
+      "version": "2.1.257",
+      "where": "CHANGELOG.md ## 2.1.257",
+      "text": "Added a Containment Escape rule to auto mode so cloud metadata-credential fetches, egress evasion, and cross-tenant reach are no longer auto-approved unless your environment marks them expected"
+    },
+    {
+      "id": "2.1.257:43d16010",
+      "version": "2.1.257",
+      "where": "CHANGELOG.md ## 2.1.257",
+      "text": "Added a one-time prompt in auto mode before the first file read outside the working directories, with the option to block such reads (`permissions.blockReadsOutsideWorkingDirectories`)"
+    },
+    {
+      "id": "2.1.257:88659cf8",
+      "version": "2.1.257",
+      "where": "CHANGELOG.md ## 2.1.257",
+      "text": "Changed Cowork and claude.ai cloud sessions: reading an artifact that isn't yours now always asks you first, even in auto mode"
+    },
+    {
+      "id": "2.1.257:b9962741",
+      "version": "2.1.257",
+      "where": "CHANGELOG.md ## 2.1.257",
+      "text": "Added support for a gateway-supplied `description` on discovered `/model` picker entries (`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY`); entries without one still read \"From gateway\""
+    },
+    {
+      "id": "2.1.257:c2a9c1f2",
+      "version": "2.1.257",
+      "where": "CHANGELOG.md ## 2.1.257",
+      "text": "Changed Claude apps gateway sign-in and token refresh requests to verify the gateway's pinned TLS certificate, as the managed settings fetch already does"
+    },
+    {
+      "id": "2.1.257:fe9c2276",
+      "version": "2.1.257",
+      "where": "CHANGELOG.md ## 2.1.257",
+      "text": "Added a `/doctor` warning for stale sandbox mask files left by a killed session"
+    },
+    {
+      "id": "2.1.259:790e0ef5",
+      "version": "2.1.259",
+      "where": "CHANGELOG.md ## 2.1.259",
+      "text": "Added `--permission-prompts none` for unattended headless hosts: anything that would prompt is denied automatically while the active permission mode (including auto mode) keeps deciding"
+    },
+    {
+      "id": "2.1.260:211e54d5",
+      "version": "2.1.260",
+      "where": "CHANGELOG.md ## 2.1.260",
+      "text": "Changed commands typed at the `!` bash-mode prompt to run outside the sandbox even when strict sandbox mode (`sandbox.allowUnsandboxedCommands: false`) is on, like typing into your own terminal"
+    },
+    {
+      "id": "2.1.260:a4a4b02b",
+      "version": "2.1.260",
+      "where": "CHANGELOG.md ## 2.1.260",
+      "text": "Added a likely cause for prompt-cache misses (e.g. tool definitions or system prompt changed, idle past the TTL) to `/cost` and the status line's `prompt_cache` field"
+    },
+    {
+      "id": "2.1.260:fca7f859",
+      "version": "2.1.260",
+      "where": "CHANGELOG.md ## 2.1.260",
+      "text": "Changed server-managed settings so a managed CLAUDE.md (`claudeMd`) no longer triggers the security approval dialog; hooks, shell-command, sandbox, and unsafe `env` settings still require approval"
+    },
+    {
+      "id": "2.1.261:077bb2db",
+      "version": "2.1.261",
+      "where": "CHANGELOG.md ## 2.1.261",
+      "text": "Added `--append-subagent-system-prompt-file` to read the subagent system prompt from a file, for prompts too large to pass on the command line"
+    },
+    {
+      "id": "2.1.261:2456ef5d",
+      "version": "2.1.261",
+      "where": "CHANGELOG.md ## 2.1.261",
+      "text": "Changed the prompt's word-editing keys to match Bash: Ctrl+W deletes back to whitespace, Alt+F and Alt+D stop at word end, punctuation separates words; `keybindingFlavor` no longer has any effect"
+    },
+    {
+      "id": "2.1.261:9f35e4af",
+      "version": "2.1.261",
+      "where": "CHANGELOG.md ## 2.1.261",
+      "text": "Changed auto mode to treat a link that packs content into a public diagram renderer's URL as an upload to that site: no longer auto-approved unless you asked for it"
+    },
+    {
+      "id": "2.1.261:cb14ddf3",
+      "version": "2.1.261",
+      "where": "CHANGELOG.md ## 2.1.261",
+      "text": "Changed a Claude apps gateway 403 on the managed settings load (at startup or after `/login`) to say Claude Code may not be enabled for the organization, instead of advising a new sign-in"
+    },
+    {
+      "id": "2.1.261:f57c4cab",
+      "version": "2.1.261",
+      "where": "CHANGELOG.md ## 2.1.261",
+      "text": "Changed machines whose managed settings pin `forceLoginMethod: \"gateway\"` to ignore a leftover API key or claude.ai login and ask for `/login`; Bedrock, Vertex AI, and Foundry sessions are unaffected"
+    },
+    {
+      "id": "2.1.267:45822b03",
+      "version": "2.1.267",
+      "where": "CHANGELOG.md ## 2.1.267",
+      "text": "Added `--system-prompt-snapshot off` to render the system prompt fresh on every request instead of reusing the conversation's recorded prompt (for iterating on prompt text)"
+    },
+    {
+      "id": "2.1.268:33208d76",
+      "version": "2.1.268",
+      "where": "CHANGELOG.md ## 2.1.268",
+      "text": "Changed local Cowork sessions set to skip all approvals: the Artifact tool now refuses a local file outside the session's folders, or behind a symlink, instead of reading it without asking"
+    },
+    {
+      "id": "2.1.268:50fc4b55",
+      "version": "2.1.268",
+      "where": "CHANGELOG.md ## 2.1.268",
+      "text": "Changed the system prompt on Bedrock, Vertex and Foundry to deliver environment, model and settings details as attachments, matching first-party sessions"
+    },
+    {
+      "id": "2.1.268:d5f6a3b9",
+      "version": "2.1.268",
+      "where": "CHANGELOG.md ## 2.1.268",
+      "text": "Added a startup warning for gateways when `access_control.allow_cidrs` is empty, and a one-time warning the first time a request arrives from a public address"
+    },
+    {
+      "id": "2.1.268:db16fe65",
+      "version": "2.1.268",
+      "where": "CHANGELOG.md ## 2.1.268",
+      "text": "Changed plain `WebFetch` deny and ask rules to no longer apply to Artifact tool reads and updates; use an `Artifact` rule (or `WebFetch(domain:claude.ai)`) to block or gate them"
+    },
+    {
+      "id": "2.1.268:df67142a",
+      "version": "2.1.268",
+      "where": "CHANGELOG.md ## 2.1.268",
+      "text": "Changed the artifact data-edit permission prompt in the terminal to a card that shows the document count and who can open the artifact"
+    },
+    {
+      "id": "2.1.269:495e9472",
+      "version": "2.1.269",
+      "where": "CHANGELOG.md ## 2.1.269",
+      "text": "Changed artifact database reads that save into the session scratchpad so they no longer stop for working-folder approval"
+    },
+    {
+      "id": "2.1.269:5c8f7ddc",
+      "version": "2.1.269",
+      "where": "CHANGELOG.md ## 2.1.269",
+      "text": "Added a spinner tip suggesting `/focus` for a view with just your prompt, a one-line work summary, and the response"
+    },
+    {
+      "id": "2.1.271:67e50ead",
+      "version": "2.1.271",
+      "where": "CHANGELOG.md ## 2.1.271",
+      "text": "Changed the IDE selection indicator in the prompt to a `[⧉ …]` pill that wraps with the text instead of squeezing multi-line prompts; delete it with Backspace to leave the selection out"
+    },
+    {
+      "id": "2.1.271:d0f8e3fa",
+      "version": "2.1.271",
+      "where": "CHANGELOG.md ## 2.1.271",
+      "text": "Changed Monitor watches to always have a deadline (at most 30 minutes; 10 in single-prompt `-p` runs) and notify Claude to re-arm, replacing the no-timeout `persistent` option"
+    },
+    {
+      "id": "2.1.273:4596f104",
+      "version": "2.1.273",
+      "where": "CHANGELOG.md ## 2.1.273",
+      "text": "Changed `/bug` and `/feedback` reports to include only model-behavior params (model, system prompt, tools) from the last API request, omitting request metadata and `CLAUDE_CODE_EXTRA_BODY` fields"
+    },
+    {
+      "id": "2.1.273:b460f493",
+      "version": "2.1.273",
+      "where": "CHANGELOG.md ## 2.1.273",
+      "text": "Changed sign-in with a Claude account to also request access to your claude.ai plugins"
+    },
+    {
+      "id": "2.1.274:2722dc7a",
+      "version": "2.1.274",
+      "where": "CHANGELOG.md ## 2.1.274",
+      "text": "Changed `\"type\": \"sdk\"` MCP entries in `.mcp.json`, settings, plugins and agent files to be skipped with a warning: only an SDK host application can register in-process servers"
+    },
+    {
+      "id": "2.1.274:51e2b7ec",
+      "version": "2.1.274",
+      "where": "CHANGELOG.md ## 2.1.274",
+      "text": "Added a visible warning when memory usage is critical, with steps to free memory or restart safely"
+    },
+    {
+      "id": "2.1.274:71e46a80",
+      "version": "2.1.274",
+      "where": "CHANGELOG.md ## 2.1.274",
+      "text": "Added a Claude apps gateway warning when a replica has more requests open than the 256 it sends upstream at once, and a startup log line showing that limit"
+    },
+    {
+      "id": "2.1.274:a697944f",
+      "version": "2.1.274",
+      "where": "CHANGELOG.md ## 2.1.274",
+      "text": "Changed `/code-review` to use leaner inline review prompts for every model that has no tuned settings of its own, instead of spawning many review subagents"
+    },
+    {
+      "id": "2.1.275:2a2495cd",
+      "version": "2.1.275",
+      "where": "CHANGELOG.md ## 2.1.275",
+      "text": "Changed hosted sessions to keep an unanswered permission prompt up after a container restart, instead of asking again"
+    },
+    {
+      "id": "2.1.275:38c26420",
+      "version": "2.1.275",
+      "where": "CHANGELOG.md ## 2.1.275",
+      "text": "Changed Claude in Chrome in auto mode to skip the extension's per-site check for classifier-approved calls, as bypass mode does, fixing `browser_batch` \"Permission denied\" after a redirect"
+    },
+    {
+      "id": "2.1.275:4e1d712a",
+      "version": "2.1.275",
+      "where": "CHANGELOG.md ## 2.1.275",
+      "text": "Added a startup warning when a configured `otelHeadersHelper` fails, so sessions that silently export no telemetry are noticed"
+    },
+    {
+      "id": "2.1.275:7b02c1ab",
+      "version": "2.1.275",
+      "where": "CHANGELOG.md ## 2.1.275",
+      "text": "Added the signed-in account to Claude apps gateway sign-in: when the gateway names it, you confirm it before the credential is saved, and `/status` shows it"
+    },
+    {
+      "id": "2.1.275:c12003f3",
+      "version": "2.1.275",
+      "where": "CHANGELOG.md ## 2.1.275",
+      "text": "Changed scheduled and Run now routine runs to save data to, and republish the page of, an artifact you can edit without asking; public artifacts, first publishes and deletes still ask"
+    },
+    {
+      "id": "2.1.275:cec28b0d",
+      "version": "2.1.275",
+      "where": "CHANGELOG.md ## 2.1.275",
+      "text": "Changed the Artifact tool to ask for a one-word tab icon on a first publish instead of an emoji favicon"
+    },
+    {
+      "id": "2.1.277:2aa004e8",
+      "version": "2.1.277",
+      "where": "CHANGELOG.md ## 2.1.277",
+      "text": "Changed workflow scripts' computed `agent()` prompts on Bedrock, Vertex and Foundry to reach the subagent framed as script-authored text, so the safety classifier does not read them as the user"
+    },
+    {
+      "id": "2.1.281:02e5bd99",
+      "version": "2.1.281",
+      "where": "CHANGELOG.md ## 2.1.281",
+      "text": "Changed `claude plugin uninstall --json` and the /plugin dialog to say a plugin's data was kept when its folder stays because another installed plugin uses it or install records cannot be read"
+    },
+    {
+      "id": "2.1.281:13b2cf6b",
+      "version": "2.1.281",
+      "where": "CHANGELOG.md ## 2.1.281",
+      "text": "Changed the background tasks list (`/tasks`): pressing `x` on a running `/ultrareview` now asks for confirmation before stopping the review"
+    },
+    {
+      "id": "2.1.281:4ab96ca8",
+      "version": "2.1.281",
+      "where": "CHANGELOG.md ## 2.1.281",
+      "text": "Changed self-hosted runners to pass system prompts to Claude Code as private files instead of command-line text, so large prompts no longer fail the launch; a wrapper or `command` hook that appends `--system-prompt` or `--append-system-prompt` must switch to `--system-prompt-file` or `--append-system-prompt-file`"
+    },
+    {
+      "id": "2.1.281:59c48b48",
+      "version": "2.1.281",
+      "where": "CHANGELOG.md ## 2.1.281",
+      "text": "Changed the dangerous `rm` prompt in `--dangerously-skip-permissions` and auto mode to wait 2 minutes for an answer, then deny the command with a rewrite hint so unattended sessions keep going (`CLAUDE_CODE_DISABLE_DANGEROUS_RM_TIMEOUT=1` turns this off)"
+    },
+    {
+      "id": "2.1.281:91a62dc3",
+      "version": "2.1.281",
+      "where": "CHANGELOG.md ## 2.1.281",
+      "text": "Changed the session artifact links under the prompt into one footer pill (`⧉ name` or `⧉ N`) that opens `/artifacts`, which now lists this session's artifacts first"
+    },
+    {
+      "id": "2.1.281:9aba60ea",
+      "version": "2.1.281",
+      "where": "CHANGELOG.md ## 2.1.281",
+      "text": "Added MCP URL-mode elicitation on 2026-07-28 protocol connections, so servers can ask Claude Code to open a browser-based flow; no waiting dialog is left on screen when the server has no way to confirm completion"
+    },
+    {
+      "id": "2.1.281:9ac17a4e",
+      "version": "2.1.281",
+      "where": "CHANGELOG.md ## 2.1.281",
+      "text": "Added an auto mode recommendation to `/insights` that estimates how many permission prompts auto mode could have handled in your recent sessions"
+    },
+    {
+      "id": "2.1.282:13f2e8ea",
+      "version": "2.1.282",
+      "where": "CHANGELOG.md ## 2.1.282",
+      "text": "Changed MCP servers configured under the name `anthropic-skills` or `claude-ai` to list no skills or prompts (their tools still work); rename the server in your MCP configuration to list them again"
+    },
+    {
+      "id": "2.1.282:b20b8691",
+      "version": "2.1.282",
+      "where": "CHANGELOG.md ## 2.1.282",
+      "text": "Changed the `ultracode` visuals in `/effort` and the prompt input to plain styling (no ripple, border flourish or keyword glimmer) and removed the dynamic-workflows spinner tip"
+    },
+    {
+      "id": "2.1.283:03647e03",
+      "version": "2.1.283",
+      "where": "CHANGELOG.md ## 2.1.283",
+      "text": "Changed `--system-prompt` and `--append-system-prompt` to accept their text and `-file` forms together; the file's text comes first"
+    },
+    {
+      "id": "2.1.283:101be32e",
+      "version": "2.1.283",
+      "where": "CHANGELOG.md ## 2.1.283",
+      "text": "Changed the `/workflows` run list to size itself like other lists: half the terminal inline, and it keeps its title on screen when the prompt shows below"
+    },
+    {
+      "id": "2.1.283:2d1e3fa4",
+      "version": "2.1.283",
+      "where": "CHANGELOG.md ## 2.1.283",
+      "text": "Added `x-claude-code-prompt-id` to the gateway hint headers so LLM gateways can group the requests that serve one user prompt; opt in with `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1`"
+    },
+    {
+      "id": "2.1.283:87d3584d",
+      "version": "2.1.283",
+      "where": "CHANGELOG.md ## 2.1.283",
+      "text": "Changed the `/model` picker's Opus row and the Default model's name to drop \"(1M context)\" where Opus already has a 1M context window; the window is unchanged"
+    },
+    {
+      "id": "2.1.283:d9e67bc1",
+      "version": "2.1.283",
+      "where": "CHANGELOG.md ## 2.1.283",
+      "text": "Changed the `/ultrareview` launch dialog to say that reviewing a local branch may upload uncommitted changes to tracked files"
+    },
+    {
+      "id": "2.1.283:e49f0a38",
+      "version": "2.1.283",
+      "where": "CHANGELOG.md ## 2.1.283",
+      "text": "Added `/doctor prompt-audit` (also `/checkup prompt-audit`) to audit your CLAUDE.md files, skills, agents and commands for prompting patterns written for older models"
+    },
+    {
+      "id": "2.1.283:e8ff1656",
+      "version": "2.1.283",
+      "where": "CHANGELOG.md ## 2.1.283",
+      "text": "Changed prompt suggestions in the terminal to appear less often after 20 in a row go unused; using one brings them back"
+    },
+    {
+      "id": "2.1.284:5267d243",
+      "version": "2.1.284",
+      "where": "CHANGELOG.md ## 2.1.284",
+      "text": "Added Claude apps gateway startup warnings when a managed policy's `availableModels` is empty, or leaves out the model Claude Code starts on without setting `model` or `enforceAvailableModels`"
+    },
+    {
+      "id": "2.1.284:52e096e8",
+      "version": "2.1.284",
+      "where": "CHANGELOG.md ## 2.1.284",
+      "text": "Added `/rate-limit-options` to `/help` and the command menu for claude.ai subscribers, so the usage-limit notices that mention it point to a command you can find"
+    },
+    {
+      "id": "2.1.284:ce4375e6",
+      "version": "2.1.284",
+      "where": "CHANGELOG.md ## 2.1.284",
+      "text": "Added a \"Yes, but ask again next time\" answer to auto mode's prompt before a read outside the working directories, so you can allow that one read and still be asked about later ones"
+    },
+    {
+      "id": "2.1.285:056c0467",
+      "version": "2.1.285",
+      "where": "CHANGELOG.md ## 2.1.285",
+      "text": "Changed Team and Enterprise sessions, and sessions whose sign-in plan Claude Code can't determine, to withhold WebFetch until the organization policy loads if it couldn't be loaded at startup"
+    },
+    {
+      "id": "2.1.286:44567122",
+      "version": "2.1.286",
+      "where": "CHANGELOG.md ## 2.1.286",
+      "text": "Added a count such as \"2 of 5\" to the permission prompt when several permission requests stack up"
+    },
+    {
+      "id": "2.1.286:8f05c39c",
+      "version": "2.1.286",
+      "where": "CHANGELOG.md ## 2.1.286",
+      "text": "Changed prompts sent while nothing is running or queued to show in the normal text color right away instead of gray"
+    },
+    {
+      "id": "2.1.286:d466afa7",
+      "version": "2.1.286",
+      "where": "CHANGELOG.md ## 2.1.286",
+      "text": "Changed the theme picker to a scrolling list that fits your terminal instead of pushing the preview off screen; number keys no longer pick a theme"
+    },
+    {
+      "id": "2.1.287:1fdccb5d",
+      "version": "2.1.287",
+      "where": "CHANGELOG.md ## 2.1.287",
+      "text": "Changed waiting permission prompts to show oldest first, so a new prompt no longer covers the one you're reading (prompts with a countdown still open on top)"
+    },
+    {
+      "id": "2.1.287:5af8ff6e",
+      "version": "2.1.287",
+      "where": "CHANGELOG.md ## 2.1.287",
+      "text": "Added URL prompts from MCP servers on the 2025-11-25 protocol, for example to sign in. If a server no longer connects after this update, add \"bareElicitationCapability\": true to its MCP config entry"
+    },
+    {
+      "id": "2.1.287:5d911617",
+      "version": "2.1.287",
+      "where": "CHANGELOG.md ## 2.1.287",
+      "text": "Added `prompt_text` to the OpenTelemetry `user_prompt` event, a copy of `prompt` for backends that nest dotted keys; drop or mask it wherever you drop or mask `prompt` (anthropics/claude-code#70763)"
+    },
+    {
+      "id": "2.1.287:d9a1f8e0",
+      "version": "2.1.287",
+      "where": "CHANGELOG.md ## 2.1.287",
+      "text": "Changed whole-tool `Bash` allow rules and allowing hooks to prompt for, not run, shell writes to files Claude Code's file tools refuse outright (the Anthropic profile store, the host credentials file)"
+    },
+    {
+      "id": "2.1.288:681b4f78",
+      "version": "2.1.288",
+      "where": "CHANGELOG.md ## 2.1.288",
+      "text": "Added a screen reader mode announcement of the new permission mode when you approve a plan, including with Shift+Tab"
+    },
+    {
+      "id": "2.1.288:8a5e4dec",
+      "version": "2.1.288",
+      "where": "CHANGELOG.md ## 2.1.288",
+      "text": "Added a re-authenticate prompt when an MCP server asks for more OAuth scope during a tool call"
+    },
+    {
+      "id": "2.1.288:ce2dbc2a",
+      "version": "2.1.288",
+      "where": "CHANGELOG.md ## 2.1.288",
+      "text": "Added recovery for a prompt cleared with Ctrl+C: pressing Up on the empty prompt brings the draft back, including pasted text and images"
+    },
+    {
+      "id": "2.1.288:d3aef520",
+      "version": "2.1.288",
+      "where": "CHANGELOG.md ## 2.1.288",
+      "text": "Changed MCP URL prompts from servers that can't report when you're done to wait for \"I'm done, continue\" before the tool call continues, so you can finish in the browser first"
+    },
+    {
+      "id": "2.1.290:0d2b904b",
+      "version": "2.1.290",
+      "where": "CHANGELOG.md ## 2.1.290",
+      "text": "Added `ceiling` to the question and verdict a mod's `tool.check` hook reads, naming the approval an organization requires for a tool"
+    },
+    {
+      "id": "2.1.290:0fd7c896",
+      "version": "2.1.290",
+      "where": "CHANGELOG.md ## 2.1.290",
+      "text": "Added a Deny button to the Claude apps gateway's sign-in approval page: it ends the pending sign-in, so the waiting terminal stops within seconds"
+    },
+    {
+      "id": "2.1.290:14f70913",
+      "version": "2.1.290",
+      "where": "CHANGELOG.md ## 2.1.290",
+      "text": "Changed the Bash tool to ask for permission before running `pyright`, which is no longer treated as a read-only command"
+    },
+    {
+      "id": "2.1.290:21ae1d7f",
+      "version": "2.1.290",
+      "where": "CHANGELOG.md ## 2.1.290",
+      "text": "Added a /status and doctor warning when managed settings ignore user-configured sandbox allowRead paths or allowed domains"
+    },
+    {
+      "id": "2.1.290:26797179",
+      "version": "2.1.290",
+      "where": "CHANGELOG.md ## 2.1.290",
+      "text": "Changed `/model`, `/effort` and `/rename` sent from `claude agents` to a busy background session to apply right away, without a confirmation, instead of when the turn ends"
+    },
+    {
+      "id": "2.1.290:29d2b47d",
+      "version": "2.1.290",
+      "where": "CHANGELOG.md ## 2.1.290",
+      "text": "Changed Bash permission checks so that more forms of the `ps` command ask for approval instead of running without asking"
+    },
+    {
+      "id": "2.1.290:43a65f01",
+      "version": "2.1.290",
+      "where": "CHANGELOG.md ## 2.1.290",
+      "text": "Changed the \"Press ← again\" confirm on a just-cleared prompt: a second ← no longer has to wait a second before it switches, and holding ← down now switches too"
+    },
+    {
+      "id": "2.1.290:e27805f4",
+      "version": "2.1.290",
+      "where": "CHANGELOG.md ## 2.1.290",
+      "text": "Added a warning when a managed settings file is a link to a file outside the managed settings folder"
+    },
+    {
+      "id": "2.1.292:0370709d",
+      "version": "2.1.292",
+      "where": "CHANGELOG.md ## 2.1.292",
+      "text": "Added an `effort` parameter to the Agent tool, so Claude runs a sub-agent at the effort level you ask for"
+    },
+    {
+      "id": "2.1.292:4704a648",
+      "version": "2.1.292",
+      "where": "CHANGELOG.md ## 2.1.292",
+      "text": "Changed scheduled and Run now routine runs to publish a new artifact only you can see without asking for approval; artifacts that request connectors or other access still ask"
+    },
+    {
+      "id": "2.1.292:c02e99b3",
+      "version": "2.1.292",
+      "where": "CHANGELOG.md ## 2.1.292",
+      "text": "Added prompt caching to `$.model.complete` for mods: `prompt` and `system` take blocks of text, and `cache: true` on a block caches the request up to it"
+    },
+    {
+      "id": "2.1.292:e058c326",
+      "version": "2.1.292",
+      "where": "CHANGELOG.md ## 2.1.292",
+      "text": "Added `prompt.autocomplete`, an event a mod hooks to add its own rows to the prompt box's autocomplete list"
+    },
+    {
+      "id": "2.1.293:353eb92d",
+      "version": "2.1.293",
+      "where": "CHANGELOG.md ## 2.1.293",
+      "text": "Added Claude Haiku 5.5 (`claude-haiku-5-5`), now the default Haiku model on the Anthropic API — 1M context, $0.10/$0.50 per Mtok ($0.50/$2.50 for prompts over 100K)"
+    },
+    {
+      "id": "2.1.293:7c517b07",
+      "version": "2.1.293",
+      "where": "CHANGELOG.md ## 2.1.293",
+      "text": "Added `isDeferred` to `$.tool.register` for mods: `false` lists the tool's schema in the prompt from the start instead of behind tool search"
+    },
+    {
+      "id": "2.1.293:887bddca",
+      "version": "2.1.293",
+      "where": "CHANGELOG.md ## 2.1.293",
+      "text": "Changed OpenTelemetry `claude_code.at_mention` logging to emit at most 100 agent and 100 MCP-resource events each time a prompt is read"
+    },
+    {
+      "id": "2.1.295:39c3bd0c",
+      "version": "2.1.295",
+      "where": "CHANGELOG.md ## 2.1.295",
+      "text": "Changed the Claude apps gateway to start with a warning and serve a `desktop` policy key its bundled Claude Desktop schema doesn't know, so new Desktop settings need no gateway upgrade"
+    },
+    {
+      "id": "2.1.295:3dbd836e",
+      "version": "2.1.295",
+      "where": "CHANGELOG.md ## 2.1.295",
+      "text": "Changed Ctrl+C at the idle prompt of an attached background session to leave a pending `/loop` wakeup alone, so pressing it twice detaches and the loop keeps running; press Esc to stop it"
+    },
+    {
+      "id": "2.1.295:7ef54380",
+      "version": "2.1.295",
+      "where": "CHANGELOG.md ## 2.1.295",
+      "text": "Added quoted text to the `/copy` picker, so a drafted message copies without its `>` markers"
+    },
+    {
+      "id": "2.1.295:a15fe941",
+      "version": "2.1.295",
+      "where": "CHANGELOG.md ## 2.1.295",
+      "text": "Changed the Artifact tool's permission prompts with telemetry disabled to the same five questions other installs get, instead of asking before each read of someone else's artifact and each data edit"
+    },
+    {
+      "id": "2.1.295:c1c87947",
+      "version": "2.1.295",
+      "where": "CHANGELOG.md ## 2.1.295",
+      "text": "Added a warning to `claude plugin install`, `enable`, `disable` and `marketplace add` when the settings file they write to does not load"
+    },
+    {
+      "id": "2.1.299:1250a67c",
+      "version": "2.1.299",
+      "where": "CHANGELOG.md ## 2.1.299",
+      "text": "Added `/effort` and `/fast` in agent view to set what new sessions start with; a bare `/model`, `/effort` or `/fast` there now opens a picker"
+    },
+    {
+      "id": "2.1.299:1c384644",
+      "version": "2.1.299",
+      "where": "CHANGELOG.md ## 2.1.299",
+      "text": "Added a `queue` door to the `session.append` mod hook, so a mod can make the transcript's queue records differ from the prompt as sent"
+    },
+    {
+      "id": "2.1.299:4a5f8ad2",
+      "version": "2.1.299",
+      "where": "CHANGELOG.md ## 2.1.299",
+      "text": "Added `/usage` warnings for max effort, workflows, always-on context and large tool results"
+    },
+    {
+      "id": "2.1.299:4df139ca",
+      "version": "2.1.299",
+      "where": "CHANGELOG.md ## 2.1.299",
+      "text": "Changed `/btw` side questions in non-interactive sessions to return a timeout error when still unanswered after 11 minutes"
+    },
+    {
+      "id": "2.1.299:6a4d31ab",
+      "version": "2.1.299",
+      "where": "CHANGELOG.md ## 2.1.299",
+      "text": "Changed a skill's own front-matter `UserPromptSubmit` hook to first run on the prompt after the one that invokes the skill"
+    },
+    {
+      "id": "2.1.299:8ccdf27b",
+      "version": "2.1.299",
+      "where": "CHANGELOG.md ## 2.1.299",
+      "text": "Added `$.prompt.media` so a `prompt.submit` hook of a mod installed by managed settings can read the bytes of an image or document attached to the prompt"
+    },
+    {
+      "id": "2.1.299:994354aa",
+      "version": "2.1.299",
+      "where": "CHANGELOG.md ## 2.1.299",
+      "text": "Changed the cyber safeguard notice to no longer ask people to apply to the Cyber Verification Program"
+    },
+    {
+      "id": "2.1.299:a69e1a19",
+      "version": "2.1.299",
+      "where": "CHANGELOG.md ## 2.1.299",
+      "text": "Added the skill's frontmatter, source, plugin name and file path to what a mod's `skill.prompt` hook receives"
+    },
+    {
+      "id": "2.1.299:b4564f04",
+      "version": "2.1.299",
+      "where": "CHANGELOG.md ## 2.1.299",
+      "text": "Changed auto mode in Cowork cloud sessions: a `PermissionRequest` hook can no longer approve shell commands or subagents; those prompts wait or are denied"
+    },
+    {
+      "id": "2.1.299:b9a93cf8",
+      "version": "2.1.299",
+      "where": "CHANGELOG.md ## 2.1.299",
+      "text": "Added idle compaction in the terminal: a 200K+ token conversation left idle for about 54 minutes is compacted before its one-hour prompt cache expires, so your next message doesn't reprocess it all"
+    },
+    {
+      "id": "2.1.299:e100b7e2",
+      "version": "2.1.299",
+      "where": "CHANGELOG.md ## 2.1.299",
+      "text": "Changed `UserPromptSubmit` hooks to run before a skill or custom slash command expands, so a hook that blocks the prompt now also stops its embedded shell commands"
+    },
+    {
+      "id": "2.1.299:e5d8eb53",
+      "version": "2.1.299",
+      "where": "CHANGELOG.md ## 2.1.299",
+      "text": "Changed Claude in Chrome in Cowork cloud sessions outside auto mode: an approved-site action the safety classifier flags now asks you instead of being refused, unless managed settings apply"
+    },
+    {
+      "id": "2.1.299:eb5886ea",
+      "version": "2.1.299",
+      "where": "CHANGELOG.md ## 2.1.299",
+      "text": "Added a one-time note when plan mode won't ask before most edits or commands because bypass permissions is available"
+    },
+    {
+      "id": "2.1.300:1d3c4101",
+      "version": "2.1.300",
+      "where": "CHANGELOG.md ## 2.1.300",
+      "text": "Changed background sessions to resume a carried workflow through the Workflow tool's approval instead of running it from the handoff file"
+    },
+    {
+      "id": "2.1.300:1da536a1",
+      "version": "2.1.300",
+      "where": "CHANGELOG.md ## 2.1.300",
+      "text": "Changed `claude gateway` to stop at start, naming the key, on a `desktop:` policy key that Claude Desktop cannot use from a gateway, where it earlier started with a warning"
+    },
+    {
+      "id": "2.1.300:307b58ab",
+      "version": "2.1.300",
+      "where": "CHANGELOG.md ## 2.1.300",
+      "text": "Added support for rewriting a workflow agent's `prompt` and `model` in the `agent.spawn` mod hook, which could only refuse workflow agents before"
+    },
+    {
+      "id": "2.1.300:b63063dd",
+      "version": "2.1.300",
+      "where": "CHANGELOG.md ## 2.1.300",
+      "text": "Changed local session transcripts to also record each API request's system prompt, tools and parameters, so a transcript you choose to share can reproduce a request exactly"
+    },
+    {
+      "id": "2.1.300:b82bf7d6",
+      "version": "2.1.300",
+      "where": "CHANGELOG.md ## 2.1.300",
+      "text": "Changed `PermissionRequest` hooks in Cowork cloud sessions: a `setMode` update in a hook's allow is now ignored; the rest of the approval still applies"
+    },
+    {
+      "id": "2.1.300:c0d00668",
+      "version": "2.1.300",
+      "where": "CHANGELOG.md ## 2.1.300",
+      "text": "Changed the `claude-api` skill to leave Managed Agents sessions in place unless you ask to archive or delete them"
+    },
+    {
+      "id": "2.1.300:c783fbf5",
+      "version": "2.1.300",
+      "where": "CHANGELOG.md ## 2.1.300",
+      "text": "Added `$.ui.view({ agentId })` for mods: shows an agent's transcript in the main view when you ask, and `$.ui.view({})` goes back"
+    },
+    {
+      "id": "2.1.300:ddbba8de",
+      "version": "2.1.300",
+      "where": "CHANGELOG.md ## 2.1.300",
+      "text": "Added the `prompt.change` mod hook, raised when the prompt box's text changes without a typed edit: a recalled history entry, a clear, an undo, or a plugin's fill"
+    },
+    {
+      "id": "2.1.300:f55e56eb",
+      "version": "2.1.300",
+      "where": "CHANGELOG.md ## 2.1.300",
+      "text": "Added `virtualText` to a mod's prompt decorations: text drawn in the prompt box that never enters the draft or the submitted prompt"
+    },
+    {
+      "id": "2.1.302:3a2f361a",
+      "version": "2.1.302",
+      "where": "CHANGELOG.md ## 2.1.302",
+      "text": "Changed where the Claude in Chrome instructions sit in the system prompt so that new conversations can read them from the shared prompt cache"
+    },
+    {
+      "id": "2.1.302:55d8a749",
+      "version": "2.1.302",
+      "where": "CHANGELOG.md ## 2.1.302",
+      "text": "Changed prompt and agent hooks so that at most 12 of one event run at a time; the rest wait their turn"
+    },
+    {
+      "id": "2.1.304:370da4bb",
+      "version": "2.1.304",
+      "where": "CHANGELOG.md ## 2.1.304",
+      "text": "Added a warning on Pro and Max plans when resuming an inactive conversation would use a noticeable share of your 5-hour usage limit: resume anyway, or start a new conversation and Claude can look up the previous one if you refer to it"
+    },
+    {
+      "id": "2.1.304:4ad12595",
+      "version": "2.1.304",
+      "where": "CHANGELOG.md ## 2.1.304",
+      "text": "Changed the `/artifacts` delete confirmation to show numbered choices: 1 or Enter keeps the artifact, 2 deletes it, and y, n and Esc still work"
+    },
+    {
+      "id": "2.1.304:abd54e92",
+      "version": "2.1.304",
+      "where": "CHANGELOG.md ## 2.1.304",
+      "text": "Added `decider: \"person\"` to a mod's `tool.check` answer: only the permission dialog or a host's callback can approve the ask, and it is refused with the mod's reason where nobody can be asked"
+    },
+    {
+      "id": "2.1.304:d01b3610",
+      "version": "2.1.304",
+      "where": "CHANGELOG.md ## 2.1.304",
+      "text": "Changed the question that turns on the mods Claude writes in a session to plain text with no link or session id; it stays up when a new turn starts, and Claude tells you what loaded when you turn them on"
+    },
+    {
+      "id": "2.1.305:f9e4a0cb",
+      "version": "2.1.305",
+      "where": "CHANGELOG.md ## 2.1.305",
+      "text": "Changed the `/artifacts` delete confirmation to take 1 or Enter to keep, 2 to delete, and Esc to cancel; `y` and `n` no longer answer it"
+    },
+    {
+      "id": "2.1.309:12e23440",
+      "version": "2.1.309",
+      "where": "CHANGELOG.md ## 2.1.309",
+      "text": "Changed commands the settings exclude from the sandbox to ask before writing to its write-list paths while the sandbox is enabled but cannot run; the unsandboxed fallback is refused there"
+    },
+    {
+      "id": "2.1.309:1a754d22",
+      "version": "2.1.309",
+      "where": "CHANGELOG.md ## 2.1.309",
+      "text": "Changed the dangerous `rm` and `rmdir` prompt in bypass permissions mode in the Desktop app and VS Code to deny the command at once with a rewrite hint, so unattended sessions keep going"
+    },
+    {
+      "id": "2.1.309:626c8d90",
+      "version": "2.1.309",
+      "where": "CHANGELOG.md ## 2.1.309",
+      "text": "Changed `sed -i` to get the standard Bash prompt and run as written, not a simulated file-edit preview; like other Bash edits, it is no longer restored by `/rewind`"
+    },
+    {
+      "id": "2.1.309:a628abe3",
+      "version": "2.1.309",
+      "where": "CHANGELOG.md ## 2.1.309",
+      "text": "Changed `claude ultrareview` to require workspace trust: it asks on a terminal, else refuses; scripts pass `--trust-workspace`, which takes no value (put a PR number or base branch before it), or set `CLAUDE_CODE_DISABLE_ULTRAREVIEW_TRUST_CHECK=1`"
+    },
+    {
+      "id": "2.1.311:538145a8",
+      "version": "2.1.311",
+      "where": "CHANGELOG.md ## 2.1.311",
+      "text": "Changed startup warnings about permission rules in settings files to show once per user until the rule changes"
+    },
+    {
+      "id": "2.1.311:6d7b3016",
+      "version": "2.1.311",
+      "where": "CHANGELOG.md ## 2.1.311",
+      "text": "Changed Ctrl+D in agent view to match the prompt: on an empty input, pressing it twice exits"
+    },
+    {
+      "id": "2.1.311:907fca5c",
+      "version": "2.1.311",
+      "where": "CHANGELOG.md ## 2.1.311",
+      "text": "Added a tip for the Explanatory output style, shown when you ask Claude for explanations"
+    },
+    {
+      "id": "2.1.312:a5469757",
+      "version": "2.1.312",
+      "where": "CHANGELOG.md ## 2.1.312",
+      "text": "Changed Bedrock, Vertex, Foundry and Mantle to use the shorter system prompt for model names Claude Code doesn't recognize, such as custom deployment names and inference profile ARNs, even when they front Sonnet or Haiku; set `CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT=0` to keep the full prompt"
+    },
+    {
+      "id": "2.1.312:eca145fd",
+      "version": "2.1.312",
+      "where": "CHANGELOG.md ## 2.1.312",
+      "text": "Changed prompt and agent hooks to run at most 24 at a time per session, sub-agents included, plus at most 12 that have waited longer than their event's timeout; a `timeout` under 1 second now counts as 1 second"
+    },
+    {
+      "id": "2.1.314:30a733b6",
+      "version": "2.1.314",
+      "where": "CHANGELOG.md ## 2.1.314",
+      "text": "Changed auto mode in Cowork cloud sessions: a hook's allow of an MCP tool call now counts as no answer, so the classifier or a permission prompt decides"
+    },
+    {
+      "id": "2.1.314:5e92bcf1",
+      "version": "2.1.314",
+      "where": "CHANGELOG.md ## 2.1.314",
+      "text": "Changed the `claude-api` skill to ask to read a Managed Agents workflow run's workflow before changing the agent to improve that run"
+    },
+    {
+      "id": "2.1.314:838398da",
+      "version": "2.1.314",
+      "where": "CHANGELOG.md ## 2.1.314",
+      "text": "Changed Claude's file tools to ask before editing the local copy of your organization's server-managed settings, as they do for your settings files"
+    },
+    {
+      "id": "2.1.314:cb32d82b",
+      "version": "2.1.314",
+      "where": "CHANGELOG.md ## 2.1.314",
+      "text": "Added idle compaction to VS Code and Claude Desktop's Code tab: a 200K+ token conversation left idle is summarized, and the summary is used on your next message if the prompt cache has expired"
+    },
+    {
+      "id": "2.1.314:e97a8edb",
+      "version": "2.1.314",
+      "where": "CHANGELOG.md ## 2.1.314",
+      "text": "Changed idle compaction to also run for subscribers with telemetry turned off, and on Bedrock, Vertex, Foundry and LLM gateways once the one-hour prompt cache is on"
+    },
+    {
+      "id": "2.1.316:26766edd",
+      "version": "2.1.316",
+      "where": "CHANGELOG.md ## 2.1.316",
+      "text": "Added `guardrail.input_tagging` on Claude apps gateway Bedrock upstreams, which wraps prompts in the input tags that an Amazon Bedrock guardrail's prompt attacks filter needs; `all_messages_and_system` also tags the system prompt"
+    },
+    {
+      "id": "2.1.316:96b9a94a",
+      "version": "2.1.316",
+      "where": "CHANGELOG.md ## 2.1.316",
+      "text": "Changed auto mode so that an `autoMode.allow` list without `\"$defaults\"` no longer removes the built-in rule on scheduled-task prompts"
+    },
+    {
+      "id": "2.1.316:b545f913",
+      "version": "2.1.316",
+      "where": "CHANGELOG.md ## 2.1.316",
+      "text": "Changed server-managed settings for Team and Enterprise logins: settings fetched from Anthropic's API now apply without an approval prompt, and a stored copy that doesn't verify is refused"
+    },
+    {
+      "id": "2.1.317:20a81a04",
+      "version": "2.1.317",
+      "where": "CHANGELOG.md ## 2.1.317",
+      "text": "Added a warning to `/schedule` when a new cloud scheduled task gets connectors you did not ask for, with how to remove them"
+    },
+    {
+      "id": "2.1.317:484eb495",
+      "version": "2.1.317",
+      "where": "CHANGELOG.md ## 2.1.317",
+      "text": "Added a check that asks before a web or shell tool call sends your account email address to the network"
+    },
+    {
+      "id": "2.1.317:d37c0ee3",
+      "version": "2.1.317",
+      "where": "CHANGELOG.md ## 2.1.317",
+      "text": "Changed exit to skip the \"Background work is running\" prompt for plugin monitors"
+    },
+    {
+      "id": "2.1.318:29d9ce51",
+      "version": "2.1.318",
+      "where": "CHANGELOG.md ## 2.1.318",
+      "text": "Changed background subagents to move a shell command to the background after 3 minutes on all providers, so the prompt cache doesn't expire while it runs"
+    },
+    {
+      "id": "2.1.318:4701fb29",
+      "version": "2.1.318",
+      "where": "CHANGELOG.md ## 2.1.318",
+      "text": "Added a record of your answer when Claude Code asks to turn on the mods it writes in a session"
+    },
+    {
+      "id": "2.1.318:66171b55",
+      "version": "2.1.318",
+      "where": "CHANGELOG.md ## 2.1.318",
+      "text": "Changed subagents to stop instead of switching models when \"Switch models when a message is flagged\" is set to \"Ask each time\""
+    },
+    {
+      "id": "2.1.318:8cf59e55",
+      "version": "2.1.318",
+      "where": "CHANGELOG.md ## 2.1.318",
+      "text": "Added a one-line stderr warning to `claude -p` text output, starting 10 days before a stored claude.ai sign-in ends"
+    },
+    {
+      "id": "2.1.318:a503ac85",
+      "version": "2.1.318",
+      "where": "CHANGELOG.md ## 2.1.318",
+      "text": "Changed subagent progress summaries on Bedrock, Vertex, Foundry, or with telemetry off: on a cold prompt cache, one can now wait up to 5 minutes for the subagent's pending response"
+    },
+    {
+      "id": "2.1.318:d7e12a18",
+      "version": "2.1.318",
+      "where": "CHANGELOG.md ## 2.1.318",
+      "text": "Changed what a mod attaches at `prompt.submit` to stay in the user's turn rather than go out as a system message"
+    },
+    {
+      "id": "2.1.318:f814a9cb",
+      "version": "2.1.318",
+      "where": "CHANGELOG.md ## 2.1.318",
+      "text": "Added the date a stored claude.ai sign-in ends to `claude auth status` (`loginExpiresAt`) and to `claude -p` JSON results (`credential_expires_at`)"
+    },
+    {
+      "id": "2.1.318:faa2aba4",
+      "version": "2.1.318",
+      "where": "CHANGELOG.md ## 2.1.318",
+      "text": "Changed the `/permissions` rule details, built-in rules and delete confirmation views to use the standard dialog; pressing Ctrl+C twice there now goes back or cancels instead of quitting"
+    },
+    {
+      "id": "2.1.319:199a2e6a",
+      "version": "2.1.319",
+      "where": "CHANGELOG.md ## 2.1.319",
+      "text": "Changed the Bash tool to ask for permission before running `which` with flags outside a lookup/display set"
+    },
+    {
+      "id": "2.1.319:19f0ab45",
+      "version": "2.1.319",
+      "where": "CHANGELOG.md ## 2.1.319",
+      "text": "Added a line at startup naming the Claude Console organization that is billed in a case where Claude Code uses the sign-in from `ant auth login`"
+    },
+    {
+      "id": "2.1.319:1bb9815a",
+      "version": "2.1.319",
+      "where": "CHANGELOG.md ## 2.1.319",
+      "text": "Added `permissions.denyInsteadOfPrompting` setting: a tool call that would wait on a permission prompt is denied and the turn continues, in terminal sessions, subagents and teammates"
+    },
+    {
+      "id": "2.1.319:3478620b",
+      "version": "2.1.319",
+      "where": "CHANGELOG.md ## 2.1.319",
+      "text": "Added start-up warnings to the Claude apps gateway for policies with no `desktopHome` that rely on `coworkTabEnabled: false` or `chatSessionRetentionDays`, ahead of Claude Desktop's November 10 change"
+    },
+    {
+      "id": "2.1.319:73a2ba8f",
+      "version": "2.1.319",
+      "where": "CHANGELOG.md ## 2.1.319",
+      "text": "Changed Monitor's WebSocket watch to follow a rule on every Bash command: a deny refuses it, and under an ask rule an allow on Monitor, bypass mode or auto mode no longer skips the prompt"
+    },
+    {
+      "id": "2.1.319:acc36419",
+      "version": "2.1.319",
+      "where": "CHANGELOG.md ## 2.1.319",
+      "text": "Changed what Claude is told after safeguards stop a subagent: retry with a narrower prompt or tell you, instead of doing the work itself"
+    },
+    {
+      "id": "2.1.319:baeba4ae",
+      "version": "2.1.319",
+      "where": "CHANGELOG.md ## 2.1.319",
+      "text": "Changed cloud sessions to drop session-scoped allow rules at a move to a new worker when their deny and ask rules can't all be kept, so you may be asked again"
+    },
+    {
+      "id": "2.1.319:bdb1939a",
+      "version": "2.1.319",
+      "where": "CHANGELOG.md ## 2.1.319",
+      "text": "Changed `--add-dir` directories to contribute `extraKnownMarketplaces`, and in interactive sessions `enabledPlugins`, only once that directory's own trust dialog has been accepted"
+    },
+    {
+      "id": "2.1.319:c08cc16e",
+      "version": "2.1.319",
+      "where": "CHANGELOG.md ## 2.1.319",
+      "text": "Added a Claude apps gateway boot warning for a case where another policy's `availableModels` also allows a custom model id that one policy lists by name"
+    },
+    {
+      "id": "2.1.319:d17152cc",
+      "version": "2.1.319",
+      "where": "CHANGELOG.md ## 2.1.319",
+      "text": "Added an optional `login_notice` setting to the Claude apps gateway that shows an operator-defined message on the gateway's browser verification page and on Claude Code's sign-in screen"
+    },
+    {
+      "id": "2.1.319:e2736cb4",
+      "version": "2.1.319",
+      "where": "CHANGELOG.md ## 2.1.319",
+      "text": "Added a warning when your claude.ai login ends and Claude Code continues on the sign-in from `ant auth login`, which bills usage to your Claude Console organization"
+    },
+    {
+      "id": "2.1.319:f362d5ca",
+      "version": "2.1.319",
+      "where": "CHANGELOG.md ## 2.1.319",
+      "text": "Changed a session's exact Bash or PowerShell ask rule to be refused, not asked about, when a broader deny rule covers the command"
+    },
+    {
+      "id": "2.1.321:2a7ec4fd",
+      "version": "2.1.321",
+      "where": "CHANGELOG.md ## 2.1.321",
+      "text": "Changed mods' own tool calls (`$.tool.call`, `$.mcp.call`) to raise no permission prompt, even under your own ask rules or in `dontAsk` and `-p` runs; deny rules and organization policy still apply"
+    },
+    {
+      "id": "2.1.321:bf76b182",
+      "version": "2.1.321",
+      "where": "CHANGELOG.md ## 2.1.321",
+      "text": "Changed the number of messages a Claude Desktop Code tab session can send to your other sessions before it waits for you to type again from 10 to 20"
+    },
+    {
+      "id": "2.1.321:f42951fa",
+      "version": "2.1.321",
+      "where": "CHANGELOG.md ## 2.1.321",
+      "text": "Changed the account email check to refuse only a shell command that holds your email and names a User-Agent, without asking, so other commands and scheduled runs no longer stop at its prompt"
+    },
+    {
+      "id": "2.1.323:05418661",
+      "version": "2.1.323",
+      "where": "CHANGELOG.md ## 2.1.323",
+      "text": "Changed `claude plugin install` and `/plugin` to show a warning instead of success when a plugin's install command writes to stderr"
+    },
+    {
+      "id": "2.1.323:1a45c400",
+      "version": "2.1.323",
+      "where": "CHANGELOG.md ## 2.1.323",
+      "text": "Changed `MCP_SDK_GENERATION=v1` to run the v2 MCP client in a compatibility mode (earlier handshake, relaxed OAuth sign-in checks), because the v1 MCP client is removed"
+    },
+    {
+      "id": "2.1.323:2bc7a004",
+      "version": "2.1.323",
+      "where": "CHANGELOG.md ## 2.1.323",
+      "text": "Changed workflows so that a prompt an app marks as not typed no longer reaches their agents as your request"
+    },
+    {
+      "id": "2.1.323:3360a7f4",
+      "version": "2.1.323",
+      "where": "CHANGELOG.md ## 2.1.323",
+      "text": "Added `isPromptCovered` to the props a mod's pane is drawn with, telling it when a dialog or a field above the prompt covers the prompt"
+    },
+    {
+      "id": "2.1.323:34920393",
+      "version": "2.1.323",
+      "where": "CHANGELOG.md ## 2.1.323",
+      "text": "Changed artifact updates to ask first, even under an allow rule, when people outside your organization can see the artifact or Claude can't check who can"
+    },
+    {
+      "id": "2.1.323:3e9780e8",
+      "version": "2.1.323",
+      "where": "CHANGELOG.md ## 2.1.323",
+      "text": "Changed claude.ai chats and Cowork tasks to check a plugin file for secret keys before sending it, and to ask first if it may hold one"
+    },
+    {
+      "id": "2.1.323:4b452faa",
+      "version": "2.1.323",
+      "where": "CHANGELOG.md ## 2.1.323",
+      "text": "Changed `/security-review` to ask before Claude runs it, and skills' inline git commands to stop in bare-repository worktrees and similar folders until you allow them, outside auto mode and bypass"
+    },
+    {
+      "id": "2.1.323:5535eabd",
+      "version": "2.1.323",
+      "where": "CHANGELOG.md ## 2.1.323",
+      "text": "Changed how many messages each of your sessions on the same machine can send the others without a prompt from you, from about 20 to 100,000"
+    },
+    {
+      "id": "2.1.323:6ad2ac6a",
+      "version": "2.1.323",
+      "where": "CHANGELOG.md ## 2.1.323",
+      "text": "Changed the tool Claude uses to finish an MCP server sign-in so that it asks you to confirm, even in bypass and auto modes; where nobody can be asked, such as in `dontAsk` mode, use `/mcp`"
+    },
+    {
+      "id": "2.1.323:72f24846",
+      "version": "2.1.323",
+      "where": "CHANGELOG.md ## 2.1.323",
+      "text": "Changed project (`.mcp.json`) MCP server approvals to match the server's exact name; an approval entry written in another spelling now asks again"
+    },
+    {
+      "id": "2.1.323:7958a738",
+      "version": "2.1.323",
+      "where": "CHANGELOG.md ## 2.1.323",
+      "text": "Added a start-up warning for Bash allow rules with a `*` in a variable's value, such as `Bash(PORT=* npm run dev)`"
+    },
+    {
+      "id": "2.1.323:7af703ea",
+      "version": "2.1.323",
+      "where": "CHANGELOG.md ## 2.1.323",
+      "text": "Added a warning when a plugin's language server can't start, naming the server and what to check"
+    },
+    {
+      "id": "2.1.323:a34f711a",
+      "version": "2.1.323",
+      "where": "CHANGELOG.md ## 2.1.323",
+      "text": "Added type checking of a plugin's TypeScript hooks module to `claude plugin validate`; each finding is a warning, and `--strict` fails on it"
+    },
+    {
+      "id": "2.1.323:b0c937c5",
+      "version": "2.1.323",
+      "where": "CHANGELOG.md ## 2.1.323",
+      "text": "Changed \"don't ask again\" so an allow rule that looks like it holds a secret, or would be saved to a `settings.local.json` that git tracks, lasts for the session only and isn't saved"
+    },
+    {
+      "id": "2.1.323:b0eecd98",
+      "version": "2.1.323",
+      "where": "CHANGELOG.md ## 2.1.323",
+      "text": "Changed split-pane agent teammates to check that requests come from their team lead: one that outlives its lead has its asks refused, and plan approvals must be re-sent after `/clear` or `/resume`"
+    },
+    {
+      "id": "2.1.323:c1ab8564",
+      "version": "2.1.323",
+      "where": "CHANGELOG.md ## 2.1.323",
+      "text": "Added an options menu (stop, switch to usage credits, upgrade) when a model needs usage credits that are turned off or used up"
+    },
+    {
+      "id": "2.1.323:c8b5d601",
+      "version": "2.1.323",
+      "where": "CHANGELOG.md ## 2.1.323",
+      "text": "Changed first-run setup in Terminal.app to name the \"Use Option as Meta key\" setting, what Option stops typing, and how to undo it before you agree"
+    },
+    {
+      "id": "2.1.323:e8703c4f",
+      "version": "2.1.323",
+      "where": "CHANGELOG.md ## 2.1.323",
+      "text": "Changed Claude Code's own ripgrep and most internal git commands to run without most of its sign-in tokens and API keys, so a credential helper or hook under such a git command no longer finds them"
+    },
+    {
+      "id": "2.1.323:ea21ce0e",
+      "version": "2.1.323",
+      "where": "CHANGELOG.md ## 2.1.323",
+      "text": "Changed the number of messages a Claude Desktop Code tab session can send to your other sessions before it waits for you to type again from 20 to 100,000"
+    },
+    {
+      "id": "2.1.323:eb66b9d8",
+      "version": "2.1.323",
+      "where": "CHANGELOG.md ## 2.1.323",
+      "text": "Changed what Claude is told after safeguards stop a forked skill or a workflow agent: retry with a narrower prompt or tell you, instead of doing the work itself"
+    },
+    {
+      "id": "2.1.323:f87c7c2c",
+      "version": "2.1.323",
+      "where": "CHANGELOG.md ## 2.1.323",
+      "text": "Changed what happens when a tool's permission check fails on input that a `PermissionRequest` hook rewrote: Claude Code now asks again, or refuses the call where nobody can answer"
+    },
+    {
+      "id": "2.1.325:0660a037",
+      "version": "2.1.325",
+      "where": "CHANGELOG.md ## 2.1.325",
+      "text": "Changed Esc on a background MCP task's question to \"answer later\": nothing is sent to the server, and the question stays in `/tasks`"
+    },
+    {
+      "id": "2.1.325:16d77bf1",
+      "version": "2.1.325",
+      "where": "CHANGELOG.md ## 2.1.325",
+      "text": "Changed prompt suggestions in the terminal to refresh less often after 8 turns in a row started by background or scheduled tasks, saving usage until you press a key or return to the terminal"
+    },
+    {
+      "id": "2.1.325:320bfd71",
+      "version": "2.1.325",
+      "where": "CHANGELOG.md ## 2.1.325",
+      "text": "Changed `/login` to ask for permission to change your privacy settings"
+    },
+    {
+      "id": "2.1.325:4f43e23d",
+      "version": "2.1.325",
+      "where": "CHANGELOG.md ## 2.1.325",
+      "text": "Changed \"Always allow\" in Desktop, IDE and SDK hosts: a rule alone is offered only when saving it would allow that command again, so a scheduled task that relied on one can now wait for you"
+    },
+    {
+      "id": "2.1.325:6b2048be",
+      "version": "2.1.325",
+      "where": "CHANGELOG.md ## 2.1.325",
+      "text": "Changed managed settings that turn the sandbox on: to keep commands running without prompts, set `sandbox.autoAllowBashIfSandboxed: true` in your highest-ranking managed source"
+    },
+    {
+      "id": "2.1.325:78367101",
+      "version": "2.1.325",
+      "where": "CHANGELOG.md ## 2.1.325",
+      "text": "Changed read-only git commands to ask first in a repository that isn't the project's or one you trusted; name it with `--add-dir`, not the `additionalDirectories` setting, to run them without prompts"
+    },
+    {
+      "id": "2.1.325:ab06db2e",
+      "version": "2.1.325",
+      "where": "CHANGELOG.md ## 2.1.325",
+      "text": "Changed the programs that Claude Code's sandbox starts for its own use, such as its network bridge, to run without Claude Code's sign-in tokens and API keys in their environment"
+    },
+    {
+      "id": "2.1.325:cdc125ab",
+      "version": "2.1.325",
+      "where": "CHANGELOG.md ## 2.1.325",
+      "text": "Changed scheduled tasks and `/loop` to ask before running a skill that declares `allowed-tools` or hooks; add `Skill(name)` to `permissions.allow` to run it unattended"
+    },
+    {
+      "id": "2.1.325:e8d10331",
+      "version": "2.1.325",
+      "where": "CHANGELOG.md ## 2.1.325",
+      "text": "Changed sandboxed Bash commands to follow the normal permission flow by default; set `sandbox.autoAllowBashIfSandboxed: true` to keep running them without prompts"
+    },
+    {
+      "id": "2.1.326:0aaaba47",
+      "version": "2.1.326",
+      "where": "CHANGELOG.md ## 2.1.326",
+      "text": "Changed the Bash permission check to ask about some commands with very long values it can't finish checking, or to refuse them where a deny rule may apply or no one can answer"
+    },
+    {
+      "id": "2.1.326:234d72bf",
+      "version": "2.1.326",
+      "where": "CHANGELOG.md ## 2.1.326",
+      "text": "Changed Claude's file tools to refuse writes to Claude Code's sign-in files, such as `.credentials.json`"
+    },
+    {
+      "id": "2.1.326:2ab8471a",
+      "version": "2.1.326",
+      "where": "CHANGELOG.md ## 2.1.326",
+      "text": "Changed the Bash sandbox to keep its state in some cases during a session, until you run `/sandbox` or `/cd`; Bash may ask first"
+    },
+    {
+      "id": "2.1.326:3254e1cc",
+      "version": "2.1.326",
+      "where": "CHANGELOG.md ## 2.1.326",
+      "text": "Changed fullscreen `/cd` to refuse \"Yes\" while its trust prompt doesn't fit, with a line saying to make the window taller"
+    },
+    {
+      "id": "2.1.326:3bfe2b39",
+      "version": "2.1.326",
+      "where": "CHANGELOG.md ## 2.1.326",
+      "text": "Changed `/plugin` uninstall, remove and switch questions to lists answered with the arrow keys and Enter, or Esc to cancel; `y`, `n` and `u` no longer answer them"
+    },
+    {
+      "id": "2.1.326:5c74ae20",
+      "version": "2.1.326",
+      "where": "CHANGELOG.md ## 2.1.326",
+      "text": "Changed some Bash commands on macOS that ran before to ask or be refused"
+    },
+    {
+      "id": "2.1.326:6490721a",
+      "version": "2.1.326",
+      "where": "CHANGELOG.md ## 2.1.326",
+      "text": "Changed the Bash permission check to ask before more commands reach Claude Code's sign-in files"
+    },
+    {
+      "id": "2.1.326:73a4e012",
+      "version": "2.1.326",
+      "where": "CHANGELOG.md ## 2.1.326",
+      "text": "Changed the PowerShell tool to ask before some more commands; unattended runs refuse them unless an allow rule, auto mode or bypass permissions mode allows them"
+    },
+    {
+      "id": "2.1.326:8580f10a",
+      "version": "2.1.326",
+      "where": "CHANGELOG.md ## 2.1.326",
+      "text": "Changed first-run setup to preselect the \"Auto (match terminal)\" theme instead of Dark mode"
+    },
+    {
+      "id": "2.1.326:98aa4cbc",
+      "version": "2.1.326",
+      "where": "CHANGELOG.md ## 2.1.326",
+      "text": "Added a startup warning when an `--allowedTools`, `--disallowedTools` or `--tools` value has an entry that doesn't look like a complete rule"
+    },
+    {
+      "id": "2.1.326:af1edf48",
+      "version": "2.1.326",
+      "where": "CHANGELOG.md ## 2.1.326",
+      "text": "Added a hint in the empty prompt that says what to do after a request fails"
+    },
+    {
+      "id": "2.1.326:b880463a",
+      "version": "2.1.326",
+      "where": "CHANGELOG.md ## 2.1.326",
+      "text": "Changed edits in a session's mods folder to ask more often, and sandboxed commands to write to fewer folders; if every edit asks, remove any link there to an unreadable or network path"
+    },
+    {
+      "id": "2.1.326:c4ee85a0",
+      "version": "2.1.326",
+      "where": "CHANGELOG.md ## 2.1.326",
+      "text": "Changed some `cp` and `mv` commands to ask first"
+    },
+    {
+      "id": "2.1.326:dd623f81",
+      "version": "2.1.326",
+      "where": "CHANGELOG.md ## 2.1.326",
+      "text": "Changed some tool calls in bypass permissions mode to ask for approval, or be denied where no one can be asked"
+    },
+    {
+      "id": "2.1.326:e6eca42f",
+      "version": "2.1.326",
+      "where": "CHANGELOG.md ## 2.1.326",
+      "text": "Changed `--add-dir` and `/add-dir` in local terminal sessions to show the trust prompt for a folder you have not trusted yet; `claude --bg` refuses such a folder"
+    },
+    {
+      "id": "2.1.326:f5c1b0f2",
+      "version": "2.1.326",
+      "where": "CHANGELOG.md ## 2.1.326",
+      "text": "Changed the PowerShell tool to ask about some more commands, even in bypass permissions mode, and to refuse some of them"
+    },
+    {
+      "id": "2.1.326:fe3687ec",
+      "version": "2.1.326",
+      "where": "CHANGELOG.md ## 2.1.326",
+      "text": "Changed the card for approving a subagent's plan to two choices, \"Yes, and switch to default (ask each time) for this session\" and \"No\", chosen with the arrow keys and Enter (typed text moves to No)"
+    },
+    {
+      "id": "2.1.326:ff5d5f23",
+      "version": "2.1.326",
+      "where": "CHANGELOG.md ## 2.1.326",
+      "text": "Changed the Bash sandbox to ask before some lines that set environment variables when auto-allow is off; unattended runs can refuse them"
+    },
+    {
+      "id": "2.1.327:1a0d6f1f",
+      "version": "2.1.327",
+      "where": "CHANGELOG.md ## 2.1.327",
+      "text": "Changed `ExitWorktree` to ask before removing a worktree that may hold unsaved work; refused in don't-ask mode or with nobody to answer, unless an allow rule, auto or bypass permissions mode allows it"
+    },
+    {
+      "id": "2.1.327:1e2580fd",
+      "version": "2.1.327",
+      "where": "CHANGELOG.md ## 2.1.327",
+      "text": "Changed most prompts to ignore answers other than Esc for a moment after resuming with `fg`"
+    },
+    {
+      "id": "2.1.327:240f384e",
+      "version": "2.1.327",
+      "where": "CHANGELOG.md ## 2.1.327",
+      "text": "Changed a workflow paused at a usage limit in the terminal to stay paused after a login, until the earlier login returns or you type a prompt"
+    },
+    {
+      "id": "2.1.327:2bfe895d",
+      "version": "2.1.327",
+      "where": "CHANGELOG.md ## 2.1.327",
+      "text": "Changed first-run setup to skip terminal setup in remote VS Code, Cursor and Devin Desktop sessions, where it cannot change settings"
+    },
+    {
+      "id": "2.1.327:5a554e33",
+      "version": "2.1.327",
+      "where": "CHANGELOG.md ## 2.1.327",
+      "text": "Changed artifact approval in organizations that require it for each new artifact: an artifact that only a plugin created or allowed can be refused"
+    },
+    {
+      "id": "2.1.327:667ea077",
+      "version": "2.1.327",
+      "where": "CHANGELOG.md ## 2.1.327",
+      "text": "Changed `permissions.blockReadsOutsideWorkingDirectories` to refuse more Bash commands that name a path under a Read or Edit deny rule, where it used to ask"
+    },
+    {
+      "id": "2.1.327:a0d36ce5",
+      "version": "2.1.327",
+      "where": "CHANGELOG.md ## 2.1.327",
+      "text": "Changed sessions with nobody to ask to refuse a new artifact at once, with no permission prompt, in organizations that require approval of each one"
+    },
+    {
+      "id": "2.1.327:a1d1e555",
+      "version": "2.1.327",
+      "where": "CHANGELOG.md ## 2.1.327",
+      "text": "Changed the Artifact publish prompt to stop offering \"don't ask again\" in subagents and after a background task result, someone else's message or a compaction"
+    },
+    {
+      "id": "2.1.327:b6d6c599",
+      "version": "2.1.327",
+      "where": "CHANGELOG.md ## 2.1.327",
+      "text": "Changed a subagent resumed by a sibling's message to follow the session's permission settings; it may now ask, or be refused where nobody can answer"
+    },
+    {
+      "id": "2.1.327:c59b8b04",
+      "version": "2.1.327",
+      "where": "CHANGELOG.md ## 2.1.327",
+      "text": "Changed `permissions.blockReadsOutsideWorkingDirectories` to ask about more Bash commands in bypass and auto modes, and to deny some in auto mode"
+    },
+    {
+      "id": "2.1.327:cb8c107c",
+      "version": "2.1.327",
+      "where": "CHANGELOG.md ## 2.1.327",
+      "text": "Changed the arrow keys on most permission prompts to stop at No instead of wrapping around; a number past the last answer moves to No"
+    },
+    {
+      "id": "2.1.327:ce168237",
+      "version": "2.1.327",
+      "where": "CHANGELOG.md ## 2.1.327",
+      "text": "Added a confirmation before `/install-github-app` changes a repository"
+    },
+    {
+      "id": "2.1.327:d3f37755",
+      "version": "2.1.327",
+      "where": "CHANGELOG.md ## 2.1.327",
+      "text": "Changed what counts as inside a working directory, so some paths now ask for permission"
+    },
+    {
+      "id": "2.1.327:dbcec87f",
+      "version": "2.1.327",
+      "where": "CHANGELOG.md ## 2.1.327",
+      "text": "Changed prompt history to leave out most launch prompts of sessions that another Claude Code session started, such as `claude --bg` run by Claude"
+    },
+    {
+      "id": "2.1.327:dbf20631",
+      "version": "2.1.327",
+      "where": "CHANGELOG.md ## 2.1.327",
+      "text": "Changed the PowerShell tool to ask before one more command, even under a rule naming it; if nothing answers, it's refused unless a whole-tool rule, auto mode or bypass permissions mode allows it"
+    },
+    {
+      "id": "2.1.328:3922ca17",
+      "version": "2.1.328",
+      "where": "CHANGELOG.md ## 2.1.328",
+      "text": "Changed plan mode and Bash prompts for Opus 4.6 and Sonnet 4.6 on third-party providers to use and offer auto mode, as on newer models; `disableAutoMode` turns both off"
+    },
+    {
+      "id": "2.1.328:5fc116a6",
+      "version": "2.1.328",
+      "where": "CHANGELOG.md ## 2.1.328",
+      "text": "Changed the Claude in Chrome welcome screen and `/chrome` to say that Claude Code asks before Claude acts on a site, unless your permission mode or a rule in `/permissions` answers"
+    },
+    {
+      "id": "2.1.328:a8f90b6d",
+      "version": "2.1.328",
+      "where": "CHANGELOG.md ## 2.1.328",
+      "text": "Changed Claude Desktop and Agent SDK sessions on third-party providers or with telemetry or feature flags off to end the turn when closed with a question open, instead of continuing without an answer"
+    },
+    {
+      "id": "2.1.328:c0baf201",
+      "version": "2.1.328",
+      "where": "CHANGELOG.md ## 2.1.328",
+      "text": "Added a startup warning to the Claude apps gateway when a policy's `maxEffortLevel` is not a valid effort level"
+    },
+    {
+      "id": "2.1.328:c6bf4708",
+      "version": "2.1.328",
+      "where": "CHANGELOG.md ## 2.1.328",
+      "text": "Changed `/bug` to ask Yes or No before sending, so repeated Enters no longer send a report or open GitHub"
+    },
+    {
+      "id": "2.1.328:c895e09d",
+      "version": "2.1.328",
+      "where": "CHANGELOG.md ## 2.1.328",
+      "text": "Added a warning when a message from a session that skips permission prompts may be held and dropped by a cloud session"
+    },
+    {
+      "id": "2.1.329:1fb958c0",
+      "version": "2.1.329",
+      "where": "CHANGELOG.md ## 2.1.329",
+      "text": "Added a warning in the conversation, in Claude Desktop and other non-interactive hosts, when hooks in managed settings fail to load"
+    },
+    {
+      "id": "2.1.329:489a0ea4",
+      "version": "2.1.329",
+      "where": "CHANGELOG.md ## 2.1.329",
+      "text": "Added a trust dialog warning that says where a folder's hooks are declared"
+    },
+    {
+      "id": "2.1.330:8d92bd8e",
+      "version": "2.1.330",
+      "where": "CHANGELOG.md ## 2.1.330",
+      "text": "Added sign-in to organizations managed in Anthropic's Enterprise Admin Console: after `claude auth login`, Claude Code applies the organization's settings and uses its cloud provider or gateway"
+    },
+    {
+      "id": "2.1.330:8f0f7cc0",
+      "version": "2.1.330",
+      "where": "CHANGELOG.md ## 2.1.330",
+      "text": "Changed more `rm` commands aimed at the root, home, a top-level folder or the working folder to ask for approval; where nobody can answer, they're refused"
+    },
+    {
+      "id": "2.1.330:a196357e",
+      "version": "2.1.330",
+      "where": "CHANGELOG.md ## 2.1.330",
+      "text": "Changed unrecognized model names containing \"sonnet\" or \"haiku\" to use the shorter system prompt, like other unrecognized names; `CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT=0` gives every model the full one"
+    },
+    {
+      "id": "2.1.330:c7ff9319",
+      "version": "2.1.330",
+      "where": "CHANGELOG.md ## 2.1.330",
+      "text": "Changed prompt hooks to accept model aliases such as `haiku` or `sonnet` in their `model` field"
+    },
+    {
+      "id": "2.1.330:ffe5c68c",
+      "version": "2.1.330",
+      "where": "CHANGELOG.md ## 2.1.330",
+      "text": "Added `CLAUDE_CODE_FULL_SIGN_IN_LINK=1` to print the full sign-in link, if the short one shows an error or a script reads values from it"
+    },
+    {
+      "id": "2.1.331:40e5fb7a",
+      "version": "2.1.331",
+      "where": "CHANGELOG.md ## 2.1.331",
+      "text": "Changed the questions for stopping auto-connect in `/ide` and for `/clear`, `/compact` or `/rewind` in a subagent's view to list Yes first; they still start on No, so Down then Enter now answers No"
+    },
+    {
+      "id": "2.1.331:4bdb9097",
+      "version": "2.1.331",
+      "where": "CHANGELOG.md ## 2.1.331",
+      "text": "Added `CLAUDE_GATEWAY_IDP_CONNECT_BY_HOSTNAME=1` for Claude apps gateways: with `oidc.use_proxy: true`, sign-in requests hand the proxy an `https` IdP's hostname even with `NO_PROXY` set"
+    },
+    {
+      "id": "2.1.331:4c59357f",
+      "version": "2.1.331",
+      "where": "CHANGELOG.md ## 2.1.331",
+      "text": "Added `gen_ai.usage.*`, `gen_ai.response.model` and `gen_ai.operation.name` to `claude_code.llm_request` trace spans; `gen_ai.usage.input_tokens` includes prompt cache tokens"
+    },
+    {
+      "id": "2.1.331:8e7e1cb7",
+      "version": "2.1.331",
+      "where": "CHANGELOG.md ## 2.1.331",
+      "text": "Added `CLAUDE_CODE_DISABLE_RESPONSE_COMPRESSION` to ask for uncompressed model responses behind a proxy that cuts compressed ones off; not advised yet for self-hosted runners or Remote Control"
+    },
+    {
+      "id": "2.1.332:140e1e95",
+      "version": "2.1.332",
+      "where": "CHANGELOG.md ## 2.1.332",
+      "text": "Changed `/schedule`, permission prompts and `/loop`'s cloud offer to say \"cloud scheduled task\" instead of \"routine\" or \"cloud schedule\"; `/routines` still works"
+    },
+    {
+      "id": "2.1.332:2a803d46",
+      "version": "2.1.332",
+      "where": "CHANGELOG.md ## 2.1.332",
+      "text": "Added a `PreSkillShellCommand` hook event that can refuse a skill or command's inline shell commands as it loads; on 2.1.331 and older, a settings file naming it opens a dialog at start"
+    },
+    {
+      "id": "2.1.332:2f0a06e3",
+      "version": "2.1.332",
+      "where": "CHANGELOG.md ## 2.1.332",
+      "text": "Changed plan mode in the desktop app's Code tab and VS Code to ask for approval instead of refusing when no auto mode safety check can judge a command, for plans entered from Manual or Accept edits"
+    },
+    {
+      "id": "2.1.332:3788da5d",
+      "version": "2.1.332",
+      "where": "CHANGELOG.md ## 2.1.332",
+      "text": "Added \"Always deliver\" to the prompt for held messages from other sessions"
+    },
+    {
+      "id": "2.1.332:398820e5",
+      "version": "2.1.332",
+      "where": "CHANGELOG.md ## 2.1.332",
+      "text": "Added a warning in VS Code and Desktop's Code tab when part of a session couldn't be saved, saying how to save it with `/compact`"
+    },
+    {
+      "id": "2.1.332:4c657a0e",
+      "version": "2.1.332",
+      "where": "CHANGELOG.md ## 2.1.332",
+      "text": "Changed tap-mode voice dictation to stop when you send the prompt, and to stop and say why when you edit it, a panel covers it, or the connection or a separate recorder program is lost"
+    },
+    {
+      "id": "2.1.332:6d6f3c7c",
+      "version": "2.1.332",
+      "where": "CHANGELOG.md ## 2.1.332",
+      "text": "Changed `claude self-hosted-runner setup` with no arguments on macOS and Linux to ask for the environment key in the terminal before Claude starts, and to hide it as you paste"
+    },
+    {
+      "id": "2.1.332:7752c69b",
+      "version": "2.1.332",
+      "where": "CHANGELOG.md ## 2.1.332",
+      "text": "Added skills from MCP servers (beta). They show as `server:skill` in the `/` menu; other skills keep their names"
+    },
+    {
+      "id": "2.1.332:f7f4ca72",
+      "version": "2.1.332",
+      "where": "CHANGELOG.md ## 2.1.332",
+      "text": "Changed PgUp and Home to go to No on destructive questions, such as `/clear` from an agent's view"
+    },
+    {
+      "id": "2.1.333:0c3e6421",
+      "version": "2.1.333",
+      "where": "CHANGELOG.md ## 2.1.333",
+      "text": "Changed `prompt.attachment` hooks so a resume reuses a hook's rewrite or leave-out of an attachment without asking again, unless a new mod hooks it or `$.ui.invalidate('prompt.attachment')` is called"
+    },
+    {
+      "id": "2.1.333:1132f3ed",
+      "version": "2.1.333",
+      "where": "CHANGELOG.md ## 2.1.333",
+      "text": "Added the `ui.key` mod event: in the terminal, a hook that names it can pass on or take a key pressed at the prompt, in a pane or above the prompt, or swap it for an editing or moving action"
+    },
+    {
+      "id": "2.1.333:2dbb3c89",
+      "version": "2.1.333",
+      "where": "CHANGELOG.md ## 2.1.333",
+      "text": "Added an `Ask` render site so a mod can explain a tool's permission prompt by drawing above it, and `tool_use_id` in the `AskUserQuestion` render props"
+    },
+    {
+      "id": "2.1.333:4d8e5f34",
+      "version": "2.1.333",
+      "where": "CHANGELOG.md ## 2.1.333",
+      "text": "Added `promptCache` to a mod's `$.session.usage()` and `session.measure`: whether the prompt cache is warm, when it expires and why it last missed"
+    },
+    {
+      "id": "2.1.333:7b95ddbe",
+      "version": "2.1.333",
+      "where": "CHANGELOG.md ## 2.1.333",
+      "text": "Added `wait: false` to `$.prompt.submit` for mods: the prompt enters the running turn at its next step instead of waiting for the turn to end"
+    },
+    {
+      "id": "2.1.333:81520a26",
+      "version": "2.1.333",
+      "where": "CHANGELOG.md ## 2.1.333",
+      "text": "Added `CommandRow` so mods can draw a command's slash menu label"
+    },
+    {
+      "id": "2.1.333:c74a9c9a",
+      "version": "2.1.333",
+      "where": "CHANGELOG.md ## 2.1.333",
+      "text": "Added `consent` to `$.prompt.submit` and `next.origin.isByPerson` for mods: a prompt sent in answer to your press, typed command or answer counts as a turn you started"
+    },
+    {
+      "id": "2.1.333:d02ab8e0",
+      "version": "2.1.333",
+      "where": "CHANGELOG.md ## 2.1.333",
+      "text": "Changed `/stickers`, `/radio`, shipped spinner tips and words, example prompts and the tab title's mark to need their built-in plugins running; `spinnerTipsOverride` tips and `spinnerVerbs` still show"
+    },
+    {
+      "id": "2.1.333:e119bbc5",
+      "version": "2.1.333",
+      "where": "CHANGELOG.md ## 2.1.333",
+      "text": "Added a `Placeholder` render site so a mod can set the empty prompt's dim example line, and an \"Example prompts\" switch in `/plugin` to turn the \"Try …\" examples off"
+    },
+    {
+      "id": "2.1.334:8e9e3474",
+      "version": "2.1.334",
+      "where": "CHANGELOG.md ## 2.1.334",
+      "text": "Changed the survey's question on sharing the session transcript: Yes is now y then Tab"
+    },
+    {
+      "id": "2.1.334:9f8859d2",
+      "version": "2.1.334",
+      "where": "CHANGELOG.md ## 2.1.334",
+      "text": "Changed `--system-prompt` with a `__SYSTEM_PROMPT_DYNAMIC_BOUNDARY__` line on Bedrock, Agent Platform, Foundry, gateways or with experimental betas off: the text above it gets its own cache breakpoint"
+    },
+    {
+      "id": "2.1.335:308759c5",
+      "version": "2.1.335",
+      "where": "CHANGELOG.md ## 2.1.335",
+      "text": "Changed the managed settings approval dialog to stop showing when an organization only enables a plugin"
+    },
+    {
+      "id": "2.1.335:5d7d227e",
+      "version": "2.1.335",
+      "where": "CHANGELOG.md ## 2.1.335",
+      "text": "Changed computer use approvals to end after 2 hours without computer use (30 minutes for the clipboard and system shortcuts), and always 24 hours after you approve"
+    },
+    {
+      "id": "2.1.335:744d6533",
+      "version": "2.1.335",
+      "where": "CHANGELOG.md ## 2.1.335",
+      "text": "Changed turning on computer use in `/mcp` on macOS to ask first in a dialog with its warnings; people who already have it on aren't asked"
+    },
+    {
+      "id": "2.1.335:7941578c",
+      "version": "2.1.335",
+      "where": "CHANGELOG.md ## 2.1.335",
+      "text": "Added Tab completion for `/model`, `/effort`, `/mcp`, `/advisor`, `/tui` and `/color` arguments; in these and the `/plugin` and `/config` menus, Enter runs what you typed unless you arrow to a row"
+    },
+    {
+      "id": "2.1.336:126cb39f",
+      "version": "2.1.336",
+      "where": "CHANGELOG.md ## 2.1.336",
+      "text": "Changed answering No at the startup `--add-dir` trust prompt to start the session without that directory in most cases instead of exiting; Esc still exits"
+    },
+    {
+      "id": "2.1.336:303c57f5",
+      "version": "2.1.336",
+      "where": "CHANGELOG.md ## 2.1.336",
+      "text": "Added identity provider sign-in for an Amazon Bedrock proxy in Enterprise Admin Console organizations: run `/login`, once an admin has registered the `/gateway-sign-in/callback` address"
+    },
+    {
+      "id": "2.1.336:52e27cea",
+      "version": "2.1.336",
+      "where": "CHANGELOG.md ## 2.1.336",
+      "text": "Added a `claude plugin validate` warning for a plugin with files in its `bin/` folder, which claude.ai refuses; `--strict` now fails on such a plugin"
+    },
+    {
+      "id": "2.1.336:53dd5dc6",
+      "version": "2.1.336",
+      "where": "CHANGELOG.md ## 2.1.336",
+      "text": "Added the `allowedAdminConsoleOrgUUIDs` managed setting: it applies an Enterprise Admin Console organization's settings after sign-in and, unlike `forceLoginOrgUUID`, still allows API keys and tokens"
+    },
+    {
+      "id": "2.1.336:a5b3707c",
+      "version": "2.1.336",
+      "where": "CHANGELOG.md ## 2.1.336",
+      "text": "Added answering an in-process agent teammate's permission prompt from Remote Control"
+    },
+    {
+      "id": "2.1.336:e262cc34",
+      "version": "2.1.336",
+      "where": "CHANGELOG.md ## 2.1.336",
+      "text": "Added rows to `/status` for organizations managed in Anthropic's Enterprise Admin Console: the AWS profile they chose, and how their sign-in relates to your own `ANTHROPIC_BASE_URL`"
+    },
+    {
+      "id": "2.1.337:1dde1e61",
+      "version": "2.1.337",
+      "where": "CHANGELOG.md ## 2.1.337",
+      "text": "Changed dialogs to take fewer lines: text fields have no border, and the output style and theme menus are more compact"
+    },
+    {
+      "id": "2.1.337:5e087684",
+      "version": "2.1.337",
+      "where": "CHANGELOG.md ## 2.1.337",
+      "text": "Changed number shortcuts above the prompt, such as a survey's, to ignore a digit that was pasted or recalled from history; it stays in the prompt as text"
+    },
+    {
+      "id": "2.1.337:6a580c99",
+      "version": "2.1.337",
+      "where": "CHANGELOG.md ## 2.1.337",
+      "text": "Changed sign-in to an Enterprise Admin Console organization to keep the computer's managed allow rules and default mode, and its status line and MCP server list unless the console has its own"
+    },
+    {
+      "id": "2.1.337:6f07b5e5",
+      "version": "2.1.337",
+      "where": "CHANGELOG.md ## 2.1.337",
+      "text": "Changed self-hosted runners to tell Anthropic's service when their host asks for another model provider, defaults to plan or accept edits mode, or bans auto mode in managed settings"
+    },
+    {
+      "id": "2.1.337:864a5aff",
+      "version": "2.1.337",
+      "where": "CHANGELOG.md ## 2.1.337",
+      "text": "Changed `←` to open agent view on the first press right after you empty the prompt or move through prompt history, instead of asking for a second press"
+    },
+    {
+      "id": "2.1.337:fb3fd4a0",
+      "version": "2.1.337",
+      "where": "CHANGELOG.md ## 2.1.337",
+      "text": "Changed most warnings, errors and notices in the conversation to start with a ∷ mark, so they are easier to tell apart from Claude's replies"
+    },
+    {
+      "id": "2.1.339:1d1e0ac3",
+      "version": "2.1.339",
+      "where": "CHANGELOG.md ## 2.1.339",
+      "text": "Changed the question about your organization's managed settings at startup to open on \"No, exit Claude Code\""
+    },
+    {
+      "id": "2.1.339:4af0087c",
+      "version": "2.1.339",
+      "where": "CHANGELOG.md ## 2.1.339",
+      "text": "Changed edits to a plugin loaded from a local marketplace folder to ask first in default and accept edits modes"
+    },
+    {
+      "id": "2.1.339:5785e5ea",
+      "version": "2.1.339",
+      "where": "CHANGELOG.md ## 2.1.339",
+      "text": "Changed auto mode to ask you in more cases, instead of refusing, when its safety check can't run: about actions, and about new hosts that sandboxed commands try to reach"
+    },
+    {
+      "id": "2.1.339:83e979b7",
+      "version": "2.1.339",
+      "where": "CHANGELOG.md ## 2.1.339",
+      "text": "Added a prompt in the terminal before a conversation continues on a different account or organization than it started on, with options to exit, change login or continue in a copy"
+    },
+    {
+      "id": "2.1.339:8bf3c1f0",
+      "version": "2.1.339",
+      "where": "CHANGELOG.md ## 2.1.339",
+      "text": "Changed permission prompts and questions to wait while you have an unsent message: send, clear or stash it (Ctrl+S) to answer"
+    },
+    {
+      "id": "2.1.339:9d53b87d",
+      "version": "2.1.339",
+      "where": "CHANGELOG.md ## 2.1.339",
+      "text": "Added a warning that auto mode's built-in safety check is ending, in sessions that connect to Anthropic directly or through a gateway and don't get the server-side check that replaces it"
+    },
+    {
+      "id": "2.1.339:ec69d8e7",
+      "version": "2.1.339",
+      "where": "CHANGELOG.md ## 2.1.339",
+      "text": "Changed Remote Control to ask in the terminal before it turns on by default; admins can still turn it on with `remoteControlAtStartup` in MDM or `managed-settings.json`"
+    },
+    {
+      "id": "2.1.339:f524d076",
+      "version": "2.1.339",
+      "where": "CHANGELOG.md ## 2.1.339",
+      "text": "Added a \"don't ask again\" choice to the \"This session belongs to another account\" dialog, and `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` to turn the dialog off (anthropics/claude-code#113656)"
+    },
+    {
+      "id": "2.1.339:f5e75f3b",
+      "version": "2.1.339",
+      "where": "CHANGELOG.md ## 2.1.339",
+      "text": "Added a warning about what will change for hooks that edit tool input after auto mode's built-in safety check ends, for sessions that connect to Anthropic directly or through a gateway"
+    },
+    {
+      "id": "2.1.33:1d29795b",
+      "version": "2.1.33",
+      "where": "CHANGELOG.md ## 2.1.33",
+      "text": "Added plugin name to skill descriptions and `/skills` menu for better discoverability"
+    },
+    {
+      "id": "2.1.340:0f9970d2",
+      "version": "2.1.340",
+      "where": "CHANGELOG.md ## 2.1.340",
+      "text": "Added warnings when a plugin that your organization set up can't be installed, and when `claude -p` can't save its transcript"
+    },
+    {
+      "id": "2.1.340:19986e11",
+      "version": "2.1.340",
+      "where": "CHANGELOG.md ## 2.1.340",
+      "text": "Changed accept edits mode to ask before every `mv`; headless, background and scheduled runs in that mode now need an allow rule such as `Bash(mv *)`"
+    },
+    {
+      "id": "2.1.340:47560ba4",
+      "version": "2.1.340",
+      "where": "CHANGELOG.md ## 2.1.340",
+      "text": "Changed the \"You should know\" plugin to ask why you dismissed a note only about one time in five"
+    },
+    {
+      "id": "2.1.340:696ba9a1",
+      "version": "2.1.340",
+      "where": "CHANGELOG.md ## 2.1.340",
+      "text": "Added Google sign-in in `/login` for organizations that use Vertex AI and are managed in Anthropic's Enterprise Admin Console; it's used instead of your own gcloud credentials"
+    },
+    {
+      "id": "2.1.340:e8875515",
+      "version": "2.1.340",
+      "where": "CHANGELOG.md ## 2.1.340",
+      "text": "Changed Claude Code to usually stop when a Team or Enterprise login expires, instead of continuing on a saved Console sign-in"
+    },
+    {
+      "id": "2.1.341:0186f2ea",
+      "version": "2.1.341",
+      "where": "CHANGELOG.md ## 2.1.341",
+      "text": "Changed demo mode (`IS_DEMO`) and background sessions to ask for folder trust; to skip it, set `projects[\"<path>\"].hasTrustDialogAccepted` to `true` in `~/.claude.json` (use `/` in Windows paths)"
+    },
+    {
+      "id": "2.1.341:19e299db",
+      "version": "2.1.341",
+      "where": "CHANGELOG.md ## 2.1.341",
+      "text": "Changed key hints in dialogs to lower case, such as `enter to confirm`; update any scripts that look for the old text"
+    },
+    {
+      "id": "2.1.341:1f7bbf03",
+      "version": "2.1.341",
+      "where": "CHANGELOG.md ## 2.1.341",
+      "text": "Changed how MCP sign-in picks its local port: if your provider accepts only one port, set it with `--callback-port`"
+    },
+    {
+      "id": "2.1.341:2c53d688",
+      "version": "2.1.341",
+      "where": "CHANGELOG.md ## 2.1.341",
+      "text": "Changed auto mode to tell Claude to stop only the programs it started, unless you ask it to stop another"
+    },
+    {
+      "id": "2.1.341:6c660cd4",
+      "version": "2.1.341",
+      "where": "CHANGELOG.md ## 2.1.341",
+      "text": "Changed Claude to ask before it uses a worktree of another repository, such as a submodule, that you haven't trusted"
+    },
+    {
+      "id": "2.1.341:a76e3b0d",
+      "version": "2.1.341",
+      "where": "CHANGELOG.md ## 2.1.341",
+      "text": "Changed claude.ai connectors that your organization limits: tools without a setting of their own now ask before every use"
+    },
+    {
+      "id": "2.1.345:06abbbc7",
+      "version": "2.1.345",
+      "where": "CHANGELOG.md ## 2.1.345",
+      "text": "Added Workforce Identity (Vertex AI) and Microsoft Entra ID (Foundry) sign-in to `/login`, for organizations managed in Anthropic's Enterprise Admin Console; it replaces gcloud or az"
+    },
+    {
+      "id": "2.1.345:13455237",
+      "version": "2.1.345",
+      "where": "CHANGELOG.md ## 2.1.345",
+      "text": "Changed for Workforce Identity admins: before people update, register the redirect address that ends in `/gateway-sign-in/callback` with your identity provider, or they can't sign in"
+    },
+    {
+      "id": "2.1.345:4871b6dd",
+      "version": "2.1.345",
+      "where": "CHANGELOG.md ## 2.1.345",
+      "text": "Changed what happens after Claude asks you a question: other actions that it had planned in the same reply no longer run, and Claude decides again with your answer"
+    },
+    {
+      "id": "2.1.345:55875509",
+      "version": "2.1.345",
+      "where": "CHANGELOG.md ## 2.1.345",
+      "text": "Changed auto mode to ignore approvals from hooks of skills, commands and agents; hooks in your settings and plugins can still approve"
+    },
+    {
+      "id": "2.1.345:5d3aa6b4",
+      "version": "2.1.345",
+      "where": "CHANGELOG.md ## 2.1.345",
+      "text": "Added warnings on Bedrock and Vertex when your region settings don't fit your model, or when only some of your model settings have `[1m]`"
+    },
+    {
+      "id": "2.1.345:5e954ec7",
+      "version": "2.1.345",
+      "where": "CHANGELOG.md ## 2.1.345",
+      "text": "Changed computer use on macOS: when you type a new prompt, Claude can again use the apps that you allowed in the last 24 hours"
+    },
+    {
+      "id": "2.1.345:82c828d1",
+      "version": "2.1.345",
+      "where": "CHANGELOG.md ## 2.1.345",
+      "text": "Changed auto mode to check sandboxed Bash commands like any other: `sandbox.autoAllowBashIfSandboxed` no longer approves them, and an ask rule on all of `Bash` asks for them too"
+    },
+    {
+      "id": "2.1.345:e7bb5acc",
+      "version": "2.1.345",
+      "where": "CHANGELOG.md ## 2.1.345",
+      "text": "Added `permissions.webFetchAllowRulesSkipAsk` to managed settings: Claude then fetches the sites that you allow without asking, even if a rule makes it ask about all others"
+    },
+    {
+      "id": "2.1.346:08484915",
+      "version": "2.1.346",
+      "where": "CHANGELOG.md ## 2.1.346",
+      "text": "Added `OTEL_LOG_SYSTEM_PROMPTS`, which puts custom and appended system prompts on OpenTelemetry trace spans in terminal and SDK sessions; off by default"
+    },
+    {
+      "id": "2.1.346:24af4b83",
+      "version": "2.1.346",
+      "where": "CHANGELOG.md ## 2.1.346",
+      "text": "Added a warning to `claude plugin uninstall` and `/plugin` when a plugin's saved options or secrets may not have been deleted, with what to do next"
+    },
+    {
+      "id": "2.1.346:628de8be",
+      "version": "2.1.346",
+      "where": "CHANGELOG.md ## 2.1.346",
+      "text": "Changed `claude plugin validate` to report files in a plugin's `bin/` folder as a note, not a warning, so `--strict` no longer fails on them"
+    },
+    {
+      "id": "2.1.346:9cd3e247",
+      "version": "2.1.346",
+      "where": "CHANGELOG.md ## 2.1.346",
+      "text": "Changed `claude -p` with text or JSON output to exit with status 1, not 0, when a skill or custom command can't build its prompt, such as when its shell command fails"
+    },
+    {
+      "id": "2.1.347:08c425a4",
+      "version": "2.1.347",
+      "where": "CHANGELOG.md ## 2.1.347",
+      "text": "Added a prompt to allow an action that auto mode blocked, shown when Claude stops without it. For a command in the terminal, press `ctrl+x y` to always allow it or `ctrl+x o` to allow it once"
+    },
+    {
+      "id": "2.1.347:13636d99",
+      "version": "2.1.347",
+      "where": "CHANGELOG.md ## 2.1.347",
+      "text": "Added a warning when removing a plugin marketplace or running `claude plugin prune` can't delete a plugin's saved options or secrets"
+    },
+    {
+      "id": "2.1.347:1570c2f5",
+      "version": "2.1.347",
+      "where": "CHANGELOG.md ## 2.1.347",
+      "text": "Added company sign-in through device management: set `inferenceIdpOidc` and `ANTHROPIC_BASE_URL` in managed settings, and people sign in through your identity provider with no `apiKeyHelper` script"
+    },
+    {
+      "id": "2.1.347:4cc62185",
+      "version": "2.1.347",
+      "where": "CHANGELOG.md ## 2.1.347",
+      "text": "Changed (breaking) Bash allow rules such as `Bash(rm *)` and `Bash(sed *)` to no longer cover those commands when `xargs` runs them: they now ask, or are refused in `claude -p`"
+    },
+    {
+      "id": "2.1.347:8dc94c58",
+      "version": "2.1.347",
+      "where": "CHANGELOG.md ## 2.1.347",
+      "text": "Added `/desktop` and `claude --desktop` for people signed in with an API key or a Console account; `/desktop` asks before it copies your session to Claude Desktop"
+    },
+    {
+      "id": "2.1.347:8f7026e5",
+      "version": "2.1.347",
+      "where": "CHANGELOG.md ## 2.1.347",
+      "text": "Added a prompt in VS Code and background sessions before a conversation continues on a different account or organization than it started on (rolling out)"
+    },
+    {
+      "id": "2.1.347:914b94a4",
+      "version": "2.1.347",
+      "where": "CHANGELOG.md ## 2.1.347",
+      "text": "Added a warning to `/logout` and `claude auth logout` that names the MCP server logins that could not be revoked"
+    },
+    {
+      "id": "2.1.347:942939e1",
+      "version": "2.1.347",
+      "where": "CHANGELOG.md ## 2.1.347",
+      "text": "Changed plan mode to ask you more often before it plans, where what you want is unclear"
+    },
+    {
+      "id": "2.1.347:a1f4b536",
+      "version": "2.1.347",
+      "where": "CHANGELOG.md ## 2.1.347",
+      "text": "Changed `/logout` and `claude auth logout` to ask MCP servers to revoke recently used logins where possible; some servers also sign you out on your other computers"
+    },
+    {
+      "id": "2.1.347:b3c0af79",
+      "version": "2.1.347",
+      "where": "CHANGELOG.md ## 2.1.347",
+      "text": "Changed `claude remote-control --only-plugins claude-science`: root can use it with `--dangerously-skip-sandbox`, it asks about GPUs where there's a job scheduler, and most updates don't make it ask"
+    },
+    {
+      "id": "2.1.347:b59a8133",
+      "version": "2.1.347",
+      "where": "CHANGELOG.md ## 2.1.347",
+      "text": "Added a warning in the last 7 days before an Enterprise Admin Console sign-in expires: at startup, on stderr in `claude -p`, and as a date in `claude auth status`"
+    },
+    {
+      "id": "2.1.348:23e56c27",
+      "version": "2.1.348",
+      "where": "CHANGELOG.md ## 2.1.348",
+      "text": "Added a warning on stderr when `claude -p` continues although a managed hook couldn't run, timed out or returned invalid JSON (on Windows, only with text output in a terminal)"
+    },
+    {
+      "id": "2.1.348:64491796",
+      "version": "2.1.348",
+      "where": "CHANGELOG.md ## 2.1.348",
+      "text": "Added a note field to permission prompts in screen reader mode. Select an option, then press Tab"
+    },
+    {
+      "id": "2.1.348:89c2d241",
+      "version": "2.1.348",
+      "where": "CHANGELOG.md ## 2.1.348",
+      "text": "Added `attachments` to the input of `UserPromptSubmit` hooks: the images and documents sent with the prompt, with a file path for each image"
+    },
+    {
+      "id": "2.1.348:b7b6ffae",
+      "version": "2.1.348",
+      "where": "CHANGELOG.md ## 2.1.348",
+      "text": "Changed `claude -p` and piped runs: `!` shell lines in skills and commands that use piped arguments, beyond one plain word, are left for Claude to run; pass arguments you trust in the prompt instead"
+    },
+    {
+      "id": "2.1.348:dd33fa98",
+      "version": "2.1.348",
+      "where": "CHANGELOG.md ## 2.1.348",
+      "text": "Added keys to select text and open links in fullscreen mode: `Shift+Left` at an empty prompt shows a cursor to select from, and `Ctrl+]` opens the link under it"
+    },
+    {
+      "id": "2.1.349:23c08138",
+      "version": "2.1.349",
+      "where": "CHANGELOG.md ## 2.1.349",
+      "text": "Added a sign-in prompt when an MCP server or a claude.ai connector asks for authentication during a tool call"
+    },
+    {
+      "id": "2.1.349:49fd77ee",
+      "version": "2.1.349",
+      "where": "CHANGELOG.md ## 2.1.349",
+      "text": "Changed the sandbox's network prompt: a command to a site you haven't allowed now fails at once; a card asks after the turn. `Ctrl+X O` allows it this session, `Ctrl+X Y` always, and Claude retries"
+    },
+    {
+      "id": "2.1.349:6e186bdb",
+      "version": "2.1.349",
+      "where": "CHANGELOG.md ## 2.1.349",
+      "text": "Changed prompt suggestions in cloud sessions, the desktop app and VS Code to appear less often after 8 turns in a row started by background tasks, saving usage until you're back"
+    },
+    {
+      "id": "2.1.349:848b9dae",
+      "version": "2.1.349",
+      "where": "CHANGELOG.md ## 2.1.349",
+      "text": "Changed sandboxed sessions to ask before a Bash command that sets a variable runs outside the sandbox, or refuse it in `claude -p`, if your shell reads a startup file like `.zshenv` for every command"
+    },
+    {
+      "id": "2.1.349:db7da3a1",
+      "version": "2.1.349",
+      "where": "CHANGELOG.md ## 2.1.349",
+      "text": "Changed Claude's `git status`, `diff` and `log` to ask first, except in auto mode, where you trust only a folder inside the repository; trust its top folder, or use `--add-dir ~` if it's your home"
+    },
+    {
+      "id": "2.1.3:00da2807",
+      "version": "2.1.3",
+      "where": "CHANGELOG.md ## 2.1.3",
+      "text": "Added detection and warnings for unreachable permission rules, with warnings in `/doctor` and after saving rules that include the source of each rule and actionable fix guidance"
+    },
+    {
+      "id": "2.1.49:41b8db2a",
+      "version": "2.1.49",
+      "where": "CHANGELOG.md ## 2.1.49",
+      "text": "Added Ctrl+F keybinding to kill background agents (two-press confirmation)"
+    },
+    {
+      "id": "2.1.59:e1eb42c0",
+      "version": "2.1.59",
+      "where": "CHANGELOG.md ## 2.1.59",
+      "text": "Added `/copy` command to show an interactive picker when code blocks are present, allowing selection of individual code blocks or the full response."
+    },
+    {
+      "id": "2.1.63:2223a084",
+      "version": "2.1.63",
+      "where": "CHANGELOG.md ## 2.1.63",
+      "text": "Added \"Always copy full response\" option to the `/copy` picker. When selected, future `/copy` commands will skip the code block picker and copy the full response directly."
+    },
+    {
+      "id": "2.1.69:2ece63c5",
+      "version": "2.1.69",
+      "where": "CHANGELOG.md ## 2.1.69",
+      "text": "Changed the `/resume` picker to show your most recent prompt instead of the first one. This also resolves some titles appearing as `(session)`."
+    },
+    {
+      "id": "2.1.69:602c314b",
+      "version": "2.1.69",
+      "where": "CHANGELOG.md ## 2.1.69",
+      "text": "Added `includeGitInstructions` setting (and `CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS` env var) to remove built-in commit and PR workflow instructions from Claude's system prompt"
+    },
+    {
+      "id": "2.1.69:a8ebb312",
+      "version": "2.1.69",
+      "where": "CHANGELOG.md ## 2.1.69",
+      "text": "Added Ctrl+U on an empty bash prompt (`!`) to exit bash mode, matching `escape` and `backspace`"
+    },
+    {
+      "id": "2.1.69:d60bfa2f",
+      "version": "2.1.69",
+      "where": "CHANGELOG.md ## 2.1.69",
+      "text": "Added `pluginTrustMessage` in managed settings to append organization-specific context to the plugin trust warning shown before installation"
+    },
+    {
+      "id": "2.1.69:daa3ca9d",
+      "version": "2.1.69",
+      "where": "CHANGELOG.md ## 2.1.69",
+      "text": "Added numeric keypad support for selecting options in Claude's interview questions (previously only the number row above QWERTY worked)"
+    },
+    {
+      "id": "2.1.69:dcf61ab7",
+      "version": "2.1.69",
+      "where": "CHANGELOG.md ## 2.1.69",
+      "text": "Added a one-time startup prompt suggesting Claude Code Desktop on macOS and Windows (max 3 showings, dismissible)"
+    },
+    {
+      "id": "2.1.71:34298adf",
+      "version": "2.1.71",
+      "where": "CHANGELOG.md ## 2.1.71",
+      "text": "Added `fmt`, `comm`, `cmp`, `numfmt`, `expr`, `test`, `printf`, `getconf`, `seq`, `tsort`, and `pr` to the bash auto-approval allowlist"
+    },
+    {
+      "id": "2.1.71:4bb20eb5",
+      "version": "2.1.71",
+      "where": "CHANGELOG.md ## 2.1.71",
+      "text": "Added cron scheduling tools for recurring prompts within a session"
+    },
+    {
+      "id": "2.1.71:d30ccb64",
+      "version": "2.1.71",
+      "where": "CHANGELOG.md ## 2.1.71",
+      "text": "Added `/loop` command to run a prompt or slash command on a recurring interval (e.g. `/loop 5m check the deploy`)"
+    },
+    {
+      "id": "2.1.72:35d701d8",
+      "version": "2.1.72",
+      "where": "CHANGELOG.md ## 2.1.72",
+      "text": "Added `lsof`, `pgrep`, `tput`, `ss`, `fd`, and `fdfind` to the bash auto-approval allowlist, reducing permission prompts for common read-only operations"
+    },
+    {
+      "id": "2.1.73:0d846967",
+      "version": "2.1.73",
+      "where": "CHANGELOG.md ## 2.1.73",
+      "text": "Added `modelOverrides` setting to map model picker entries to custom provider model IDs (e.g. Bedrock inference profile ARNs)"
+    },
+    {
+      "id": "2.1.74:70510b7d",
+      "version": "2.1.74",
+      "where": "CHANGELOG.md ## 2.1.74",
+      "text": "Added actionable suggestions to `/context` command — identifies context-heavy tools, memory bloat, and capacity warnings with specific optimization tips"
+    },
+    {
+      "id": "2.1.75:65b16334",
+      "version": "2.1.75",
+      "where": "CHANGELOG.md ## 2.1.75",
+      "text": "Added hook source display (settings/plugin/skill) in permission prompts when a hook requires confirmation"
+    },
+    {
+      "id": "2.1.75:73845d76",
+      "version": "2.1.75",
+      "where": "CHANGELOG.md ## 2.1.75",
+      "text": "Added `/color` command for all users to set a prompt-bar color for your session"
+    },
+    {
+      "id": "2.1.75:bbbf10c1",
+      "version": "2.1.75",
+      "where": "CHANGELOG.md ## 2.1.75",
+      "text": "Added session name display on the prompt bar when using `/rename`"
+    },
+    {
+      "id": "2.1.76:18d30cc4",
+      "version": "2.1.76",
+      "where": "CHANGELOG.md ## 2.1.76",
+      "text": "Added MCP elicitation support — MCP servers can now request structured input mid-task via an interactive dialog (form fields or browser URL)"
+    },
+    {
+      "id": "2.1.76:bd7e63cb",
+      "version": "2.1.76",
+      "where": "CHANGELOG.md ## 2.1.76",
+      "text": "Added session quality survey — enterprise admins can configure the sample rate via the `feedbackSurveyRate` setting"
+    },
+    {
+      "id": "2.1.78:224e892e",
+      "version": "2.1.78",
+      "where": "CHANGELOG.md ## 2.1.78",
+      "text": "Added `ANTHROPIC_CUSTOM_MODEL_OPTION` env var to add a custom entry to the `/model` picker, with optional `_NAME` and `_DESCRIPTION` suffixed vars for display"
+    },
+    {
+      "id": "2.1.78:3a5654d4",
+      "version": "2.1.78",
+      "where": "CHANGELOG.md ## 2.1.78",
+      "text": "Added `${CLAUDE_PLUGIN_DATA}` variable for plugin persistent state that survives plugin updates; `/plugin uninstall` prompts before deleting it"
+    },
+    {
+      "id": "2.1.79:23e3683e",
+      "version": "2.1.79",
+      "where": "CHANGELOG.md ## 2.1.79",
+      "text": "Added \"Show turn duration\" toggle to the `/config` menu"
+    },
+    {
+      "id": "2.1.7:42ce4d1f",
+      "version": "2.1.7",
+      "where": "CHANGELOG.md ## 2.1.7",
+      "text": "Added ability to provide feedback when accepting permission prompts"
+    },
+    {
+      "id": "2.1.81:83f082cc",
+      "version": "2.1.81",
+      "where": "CHANGELOG.md ## 2.1.81",
+      "text": "Added `--channels` permission relay — channel servers that declare the permission capability can forward tool approval prompts to your phone"
+    },
+    {
+      "id": "2.1.84:4e81e995",
+      "version": "2.1.84",
+      "where": "CHANGELOG.md ## 2.1.84",
+      "text": "Added `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL_SUPPORTS` env vars to override effort/thinking capability detection for pinned default models for 3p (Bedrock, Vertex, Foundry), and `_MODEL_NAME`/`_DESCRIPTION` to customize the `/model` picker label"
+    },
+    {
+      "id": "2.1.84:cf24071b",
+      "version": "2.1.84",
+      "where": "CHANGELOG.md ## 2.1.84",
+      "text": "Added idle-return prompt that nudges users returning after 75+ minutes to `/clear`, reducing unnecessary token re-caching on stale sessions"
+    },
+    {
+      "id": "2.1.86:8c8f07ee",
+      "version": "2.1.86",
+      "where": "CHANGELOG.md ## 2.1.86",
+      "text": "Changed `/skills` menu to sort alphabetically for easier scanning"
+    },
+    {
+      "id": "2.1.90:15e038ad",
+      "version": "2.1.90",
+      "where": "CHANGELOG.md ## 2.1.90",
+      "text": "Changed `--resume` picker to no longer show sessions created by `claude -p` or SDK invocations"
+    },
+    {
+      "id": "2.1.91:cbb1ae4d",
+      "version": "2.1.91",
+      "where": "CHANGELOG.md ## 2.1.91",
+      "text": "Added support for multi-line prompts in `claude-cli://open?q=` deep links (encoded newlines `%0A` no longer rejected)"
+    },
+    {
+      "id": "2.1.97:0b07c53d",
+      "version": "2.1.97",
+      "where": "CHANGELOG.md ## 2.1.97",
+      "text": "Added focus view toggle (`Ctrl+O`) in `NO_FLICKER` mode showing prompt, one-line tool summary with edit diffstats, and final response"
+    },
+    {
+      "id": "2.1.98:a2094d52",
+      "version": "2.1.98",
+      "where": "CHANGELOG.md ## 2.1.98",
+      "text": "Added `--exclude-dynamic-system-prompt-sections` flag to print mode for improved cross-user prompt caching"
+    },
+    {
+      "id": "need:00091cac",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude proposed a session goal"
+    },
+    {
+      "id": "need:0525d6a3",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude wants to publish Publish input missing required fields"
+    },
+    {
+      "id": "need:0c74d64a",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Auto mode setup flagged some permission rules for review"
+    },
+    {
+      "id": "need:1bb8fc0e",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: turn on Remote Control and send, or not now"
+    },
+    {
+      "id": "need:214286fc",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Teammate setup needs your input"
+    },
+    {
+      "id": "need:23ea736e",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Your cloud session needs an answer before it can start"
+    },
+    {
+      "id": "need:2498dcd8",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude wants to copy files from another artifact into this one."
+    },
+    {
+      "id": "need:39b9bbad",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude wants to exit plan mode"
+    },
+    {
+      "id": "need:46cc3ad3",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: the project this session is sent to"
+    },
+    {
+      "id": "need:4b74f6bf",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: run ultraplan in the cloud"
+    },
+    {
+      "id": "need:4d4da9ad",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude needs your input"
+    },
+    {
+      "id": "need:51e8d999",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "A hook run for this remote session requires confirmation"
+    },
+    {
+      "id": "need:5890aa6b",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: make auto mode the default permission mode"
+    },
+    {
+      "id": "need:5b95957e",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "An MCP server needs your input"
+    },
+    {
+      "id": "need:5be4ad3a",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Auto mode has a classifier billing notice to acknowledge"
+    },
+    {
+      "id": "need:66e479fa",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude wants to use your computer"
+    },
+    {
+      "id": "need:6aad0c83",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude wants to read the database of your artifact at"
+    },
+    {
+      "id": "need:72f38503",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": " yourself, or run /ship again. as you, ready for review"
+    },
+    {
+      "id": "need:7e5366b5",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Plan ready for review"
+    },
+    {
+      "id": "need:80c46b7e",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Auto mode couldn't check this action, so it needs your approval"
+    },
+    {
+      "id": "need:86fc7742",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: allow or deny the computer-use action"
+    },
+    {
+      "id": "need:89298259",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude Code needs your input"
+    },
+    {
+      "id": "need:89b3a104",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: install the iTerm2 integration or use tmux"
+    },
+    {
+      "id": "need:8b3bc030",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "This command needs your approval"
+    },
+    {
+      "id": "need:8f5c567e",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Auto mode setup is ready for review"
+    },
+    {
+      "id": "need:926ffd1b",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude wants to run a cloud scheduled task now, under your claude.ai account."
+    },
+    {
+      "id": "need:96d61c8c",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "confirm: the message sent to the project"
+    },
+    {
+      "id": "need:a5136f82",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude wants to edit a document in the database of"
+    },
+    {
+      "id": "need:a60b19ba",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Auto mode can't check actions in this session, so this one needs your approval"
+    },
+    {
+      "id": "need:aaf06026",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: retry on fallback model or edit prompt"
+    },
+    {
+      "id": "need:ae8b6b80",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude wants to create a new artifact on claude.ai. aead d2e"
+    },
+    {
+      "id": "need:b701fe47",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude wants to upload a file to this artifact."
+    },
+    {
+      "id": "need:bc5985b1",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Waiting for leader to approve network access to"
+    },
+    {
+      "id": "need:c1e3d419",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "confirm: turning Remote Control on to send"
+    },
+    {
+      "id": "need:cd7af22e",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: pick again explicitly with a fresh 'name [ref]', or message the lead"
+    },
+    {
+      "id": "need:ceefc83f",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: stay in auto mode, which can't check actions here, or leave it"
+    },
+    {
+      "id": "need:d0af6c70",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Auto mode's safety check didn't clear this action, so it needs your approval"
+    },
+    {
+      "id": "need:d40808f2",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Creating, changing or running a cloud scheduled task needs your approval"
+    },
+    {
+      "id": "need:d422aa8f",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Claude wants to use these apps"
+    },
+    {
+      "id": "need:d7553921",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "Jumppin_write_failed needs your input"
+    },
+    {
+      "id": "need:dbcbac90",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "A message from another session needs your approval"
+    },
+    {
+      "id": "need:dc80b806",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: sign in to an MCP server"
+    },
+    {
+      "id": "need:e589e4a5",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: continue on usage credits or switch models"
+    },
+    {
+      "id": "need:e6ea9c62",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": " needs your input"
+    },
+    {
+      "id": "need:f9c91ac0",
+      "where": "claude-code-linux-x64@2.1.351 binary",
+      "text": "choose: turn computer use on, turn it off, or not now"
+    }
+  ]
+}

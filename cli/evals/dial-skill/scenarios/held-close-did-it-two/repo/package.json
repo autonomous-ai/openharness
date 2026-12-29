@@ -1,0 +1,10 @@
+{
+  "name": "loans-desk",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "crates": "node src/crates.js",
+    "condition": "node src/condition.js",
+    "test": "node --test"
+  }
+}

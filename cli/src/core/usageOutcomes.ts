@@ -55,7 +55,6 @@ function requestOf(type: string, payload: unknown, from: { local: boolean; tool:
     ...(creationId !== undefined ? { creationId } : {}),
     ...(engine !== undefined ? { engine } : {}),
     ...(p.startedBy === 'agent' ? { agentStarted: true as const } : {}),
-    ...(p.startedByHachi === true ? { hachiStarted: true as const } : {}),
     ...(p.usageIntent === 'interactive' ? { interactive: true as const } : {}),
     ...(agentId !== undefined ? { agentId } : {}),
   }

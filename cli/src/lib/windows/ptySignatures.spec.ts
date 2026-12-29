@@ -22,12 +22,12 @@ describe('signatureProblems', () => {
       .map((row) => (row.name === 'harness-launch.exe' ? { ...row, status: 'NotSigned', signer: '' } : row))
       .map((row) => (row.name === 'harness.exe' ? { ...row, status: 'HashMismatch' } : row))
       .map((row) => (row.name === 'conpty.dll' ? { ...row, signer: 'AUTONOMOUS INC.' } : row))
-      .filter((row) => row.name !== 'harness-tui.exe')
+      .filter((row) => row.name !== 'harness-serial.exe')
     expect(signatureProblems(PTY_PAYLOAD_FILES, rows)).toEqual([
       'harness-launch.exe is NotSigned',
       'harness.exe is HashMismatch',
       "conpty.dll is signed by 'AUTONOMOUS INC.', not 'Microsoft Corporation'",
-      'harness-tui.exe was not read',
+      'harness-serial.exe was not read',
     ])
   })
 })

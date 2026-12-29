@@ -12,7 +12,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseObservedHook } from '../core/observedHook.js'
 import { hookTokenPath } from '../lib/hookAuth.js'
 import { unixSocketPath } from '../lib/localSocket.js'
-import { askedSummary, daemonPost, runAsked, type AskedBody } from './asked.js'
+import { askedSummary } from '../lib/askedSummary.js'
+import { daemonPost, runAsked, type AskedBody } from './asked.js'
 
 /** Names the daemon's socket only: every daemon here listens on a socket in a throwaway folder, or on a port of its own. */
 const PORT = 4997
@@ -90,6 +91,11 @@ const FORM = {
   }],
 }
 
+/** Fake keys, joined at run time: GitHub's push protection refuses a token-shaped literal on one line. */
+const fake = (...parts: string[]) => parts.join('')
+const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+const LONG_KEY = fake('sk-', 'F4keKey0'.repeat(5))
+
 describe('askedSummary', () => {
   it.each([
     ['Bash', { command: 'npm test', description: 'Run the tests' }, 'npm test'],
@@ -131,6 +137,25 @@ describe('askedSummary', () => {
     expect(askedSummary(tool, input)).toBe(summary)
   })
 
+  it.each([
+    ['a Bearer token', 'Bash', { command: 'curl -H "Authorization: Bearer F4keT0kenF4keT0ken" https://api.example.dev/v1' },
+      'curl -H "Authorization: Bearer [secret]" https://api.example.dev/v1'],
+    ['an exported key', 'Bash', { command: `export OPENAI_API_KEY=${KEY} && npm test` }, 'export OPENAI_API_KEY=[secret] && npm test'],
+    // The first line alone is kept, so the key runs to the text's end.
+    ['a command opening a private key', 'Bash',
+      { command: fake("echo '-----BEGIN OPENSSH ", "PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH ", "PRIVATE KEY-----'") },
+      "echo '[secret]"],
+    ['a question', 'AskUserQuestion', { questions: [{ question: `Rotate ${KEY} now?`, header: 'Key' }] }, 'Rotate [secret] now?'],
+    ['a file path', 'Edit', { file_path: `/tmp/${KEY}.json` }, '/tmp/[secret].json'],
+  ])('masks a key in %s', (_case, tool, input, summary) => {
+    expect(askedSummary(tool, input)).toBe(summary)
+  })
+
+  // The key spans bytes 186 to 229: cut first, a piece of it would be sent.
+  it('masks a key the 200-byte cut would split, whole', () => {
+    expect(askedSummary('Bash', { command: `echo ${'a'.repeat(180)} ${LONG_KEY}` })).toBe(`echo ${'a'.repeat(180)} [secret]`)
+  })
+
   it('cuts 300 bytes of multi-byte text to at most 200 on a character', () => {
     expect(askedSummary('Bash', { command: '日'.repeat(100) })).toBe('日'.repeat(66))
     // 2 + 49 × 4 = 198: the 50th emoji would make 202.
@@ -168,6 +193,17 @@ describe('runAsked', () => {
     expect(daemon.bodies).toStrictEqual([{ ...BODY, tool: 'AskUserQuestion', summary: 'Which database should the export use?' }])
   })
 
+  // A hook's output is the agent's, so the mask is never told on stderr.
+  it('sends a key in the command as [secret], never the key, and prints nothing', async () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    cleanup.push(() => stderr.mockRestore())
+    const daemon = recording()
+    await runAsked({ stdin: chunks(hookInput({ tool_input: { command: `export OPENAI_API_KEY=${KEY} && npm test` } })), post: daemon.post })
+    expect(daemon.bodies.map((body) => body.summary)).toEqual(['export OPENAI_API_KEY=[secret] && npm test'])
+    expect(JSON.stringify(daemon.bodies)).not.toContain(KEY)
+    expect(stderr).not.toHaveBeenCalled()
+  })
+
   it('sends a plan approval with fixed words, and never its plan', async () => {
     const daemon = recording()
     const stdin = hookInput({ tool_name: 'ExitPlanMode', permission_mode: 'plan', tool_input: { plan: '# Plan\n\n1. Secret plan text.' } })
@@ -189,6 +225,19 @@ describe('runAsked', () => {
     const whole = recording()
     expect(await runAsked({ stdin: padded(256 * 1024), post: whole.post })).toBe(0)
     expect(whole.bodies).toEqual([BODY])
+  })
+
+  // An input left unread past the bound would fail the engine's write of it, and the hook with it.
+  it('reads stdin over 256 KB to its end, and sends nothing', async () => {
+    const text = Buffer.from(hookInput({ pad: 'x'.repeat(300 * 1024) }))
+    let ended = false
+    async function* stdin(): AsyncIterable<Buffer> {
+      for (let at = 0; at < text.length; at += 64 * 1024) yield text.subarray(at, at + 64 * 1024)
+      ended = true
+    }
+    const daemon = recording()
+    expect(await runAsked({ stdin: stdin(), post: daemon.post })).toBe(0)
+    expect({ ended, bodies: daemon.bodies }).toEqual({ ended: true, bodies: [] })
   })
 
   it.each([

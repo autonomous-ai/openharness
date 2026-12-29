@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
-import { join, relative, resolve, sep } from 'node:path'
+import { join, posix, relative, sep, win32 } from 'node:path'
 import { buildLogBundle, bundleFileName } from './logBundle.js'
 import type { BundleFacts } from './logBundleFacts.js'
 import { redactSecretsInText } from './redactSecrets.js'
+import { pathFlag, refusedPath } from '../config/localPath.js'
 
 export interface LogsExportDeps {
   /** What followed `harness logs`: `export`, `--to <dir>`, `--days <n>`, `--json`. */
@@ -17,6 +18,8 @@ export interface LogsExportDeps {
   machineId: string | undefined
   facts: () => Promise<BundleFacts>
   out: (line: string) => void
+  /** This computer's, unless a spec names another. */
+  platform?: NodeJS.Platform
 }
 
 /**
@@ -34,8 +37,13 @@ export async function logsExportCommand(deps: LogsExportDeps): Promise<void> {
   }
   const days = Math.max(1, Number(flagValue('--days') ?? 7) || 7)
   const desktop = join(deps.home, 'Desktop')
-  // Resolved, so a relative --to still answers an absolute path: the apps reveal the file by it.
-  const to = resolve(deps.cwd, flagValue('--to') ?? (existsSync(desktop) ? desktop : deps.cwd))
+  const platform = deps.platform ?? process.platform
+  // Resolved, so a relative --to still answers an absolute path: the apps reveal the file by it. Checked resolved: a
+  // relative one in a folder on another computer is one too (config/localPath.ts). Without --to, the Desktop, else the
+  // working folder, else, when that is on another computer, the home.
+  const given = flagValue('--to')
+  const to = given !== undefined ? pathFlag('--to', (platform === 'win32' ? win32 : posix).resolve(deps.cwd, given), platform)
+    : existsSync(desktop) ? desktop : refusedPath(deps.cwd, platform) ? deps.home : deps.cwd
   const facts = await deps.facts()
   const { zip, included } = buildLogBundle({
     logsDir: deps.logsDir, dataDir: deps.dataDir, days, now: deps.now, version: deps.version,

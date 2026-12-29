@@ -1,10 +1,10 @@
 /**
  * herdr's agents on the dial, hook or no hook (docs/specs/2026-11-16-device-herdr.md): listed and followed over herdr's
- * socket while a dial is attached, pushed and never polled, but for one case: a row listed with no session is listed
- * again 1, 2 and 4 s after it first was, at most three times. herdr's integration reports a session apart from the
- * list, often after it, and herdr tells no event when it does (herdr 0.9.5, measured 2026-11-26); a row left with no
- * session joins its hooked copy by its pane alone, and shows as one more agent when that copy holds another pane. An
- * agent with no integration reports none, and costs those three lists and nothing more.
+ * socket while a dial is there for them, here or elsewhere, pushed and never polled, but for one case: a row listed with
+ * no session is listed again 1, 2 and 4 s after it first was, at most three times. herdr's integration reports a session
+ * apart from the list, often after it, and herdr tells no event when it does (herdr 0.9.5, measured 2026-11-26); a row
+ * left with no session joins its hooked copy by its pane alone, and shows as one more agent when that copy holds another
+ * pane. An agent with no integration reports none, and costs those three lists and nothing more.
  *
  * The list follows the subscription, never the other way round: once a subscription has started every change is told
  * on it, so one made while `agent.list` is in flight still arrives, and wins over that list, which herdr may have made
@@ -27,13 +27,15 @@
  * answers name people's folders and agents.
  */
 import { basename } from 'node:path'
+import { maskSecrets } from '../../lib/secretMask.js'
+import { cutMasked } from '../../lib/secretMaskCut.js'
 import {
-  HERDR_KIND, HERDR_PANE, herdrPaneKey,
+  HERDR_KIND, HERDR_PANE, herdrPaneKey, herdrSessionOf,
   type HerdrAnswer, type HerdrClient, type HerdrEntry, type HerdrPrompt, type HerdrSubscriber,
 } from './herdrClient.js'
 import { CONTROL, MAX_TEXT } from './orca.js'
 import { SocketAttempts } from './socketAttempts.js'
-import type { Caps, HostAgent, HostAgentState, HostSource, SendResult } from './types.js'
+import type { Caps, HostAgent, HostAgentState, HostSource, SendKind, SendResult } from './types.js'
 import type { SocketFault } from './unixSocket.js'
 
 /** The most agents listed, and the most panes one subscription names. */
@@ -44,8 +46,6 @@ export const MAX_CWD = 4096
 const SUBSCRIBE_EVERY_MS = 1000
 /** When a row listed with no session is listed again, from when it first was. */
 const RELIST_MS = [1000, 2000, 4000]
-/** A session id as herdr's own integrations report one; anything else is not taken for one. */
-const SESSION_ID = /^[A-Za-z0-9._:-]{1,128}$/
 const KINDS: readonly HerdrEntry[] = [{ type: 'pane.agent_detected' }, { type: 'pane.closed' }, { type: 'pane.exited' }]
 /** The focus subscription's one kind, and its event's name (herdr 0.9.5: fakeHerdr.ts RECORDED.focused). */
 const FOCUS: readonly HerdrEntry[] = [{ type: 'pane.focused' }]
@@ -54,24 +54,23 @@ const FOCUSED = 'pane_focused'
 type HerdrStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown'
 const STATES: Record<HerdrStatus, HostAgentState> = { idle: 'idle', working: 'working', blocked: 'needs-you', done: 'done', unknown: 'idle' }
 const isStatus = (value: unknown): value is HerdrStatus => typeof value === 'string' && Object.hasOwn(STATES, value)
+/** The statuses whose words `send` refuses as busy: unknown among them, though the dial shows it idle. */
+const busyAt = (status: HerdrStatus | undefined): boolean => status === 'working' || status === 'unknown'
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-/** A name to show: its control characters removed, cut to 64 characters, never half of one. */
-export const shown = (value: unknown): string => typeof value === 'string' ? [...value.replace(CONTROL, '')].slice(0, MAX_NAME).join('') : ''
-
-/** herdr's session id of the agent: only an id, of the pane's own agent, in its form. */
-const sessionOf = (session: unknown, kind: string): string | undefined =>
-  isObject(session) && session.kind === 'id' && session.agent === kind && typeof session.value === 'string'
-    && SESSION_ID.test(session.value) ? session.value : undefined
+/** A name to show: its control characters removed, a key in it masked, cut to 64 characters, never half of one nor of a
+ *  mask. Masked before the cut: a key the cut ends inside matches no shape any more, and its first characters would show. */
+export const shown = (value: unknown): string =>
+  typeof value === 'string' ? cutMasked(maskSecrets(value.replace(CONTROL, '')).text, MAX_NAME) : ''
 
 export interface HerdrSourceDeps {
   client: Pick<HerdrClient, 'request' | 'subscribe' | 'socketStamp'>
   /** Tells of each change where herdr's socket lives (unixSocket.ts watchSocket), until its stop is called. */
   watch(changed: () => void): () => void
   /** The dial's words: the herdr adapter's prompt, which keeps the pane's turn with a tap (herdr.ts). */
-  prompt(paneId: string, kind: string, text: string): Promise<HerdrPrompt>
+  prompt(...call: Parameters<HerdrClient['prompt']>): Promise<HerdrPrompt>
   /** Whether a hooked agent only holds the pane herdr keys [paneKey] and the asker's row folds into it (observed.ts
    *  holds): a terminal or an editor started in that pane keeps its id, and herdr's row takes no words there either. */
   held(paneKey: string, asker: { engine: string; sessionId?: string }): boolean
@@ -193,6 +192,24 @@ export class HerdrSource implements HostSource {
     return { status: true, voice: true, focus: true, answer: false }
   }
 
+  takesCard(agent: HostAgent): boolean {
+    const row = this.find(agent.id)
+    return row !== undefined && this.pinned(row.agent) !== undefined
+  }
+
+  /** The session a row's card is for, which herdr's read of the pane names right before the words (herdrClient.ts): the row
+   *  keeps the one it was listed with, as no status names any. None for a row with none, nor for Codex: herdr has a session
+   *  from its integration's hooks, and Codex sends none after `/new` before the new thread's first turn. */
+  private pinned({ engine, sessionId }: HostAgent): string | undefined {
+    return engine === 'claude' ? sessionId : undefined
+  }
+
+  /** Whether that pane's row has a session: which one, the read before the words says. The herdr adapter asks it for a
+   *  hooked agent's pane (herdr.ts `pins`). */
+  names(paneId: string): boolean {
+    return this.rows.get(paneId)?.agent.sessionId !== undefined
+  }
+
   markSeen(agentId: string): void {
     const row = this.find(agentId)
     if (!row?.agent.unseenDone) return
@@ -202,24 +219,27 @@ export class HerdrSource implements HostSource {
 
   /** The dial's words, as the observed source says them. Its own state refuses first; the client reads the pane again
    *  before it types (herdrClient.ts). */
-  async send(agent: HostAgent, text: string): Promise<SendResult> {
+  async send(agent: HostAgent, text: string, what: SendKind = 'plain'): Promise<SendResult> {
     const row = this.find(agent.id)
     const name = (row?.agent ?? agent).name
     const refuse = (what: 'busy' | 'waiting' | 'too-long' | 'no-answer', reason: string): SendResult => {
       this.deps.count(what)
-      return { ok: false, reason }
+      // Busy alone may wait for its prompt (#5177).
+      return what === 'busy' ? { ok: false, reason, busy: true } : { ok: false, reason }
     }
     const busy = `${name} is busy. Say it when it is done.`
     if (text.length > MAX_TEXT) return refuse('too-long', 'Too long. Say it shorter.')
     if (!row) return refuse('no-answer', `${name} did not answer.`)
     if (row.agent.state === 'needs-you') return refuse('waiting', `${name} is waiting for your answer in herdr.`)
     // herdr's own status, not the dial's: a turn that ended idle shows done, and is at its prompt.
-    if (row.status === 'working' || row.status === 'unknown') return refuse('busy', busy)
+    if (busyAt(row.status)) return refuse('busy', busy)
     const { engine, sessionId } = row.agent
+    const session = this.pinned(row.agent)
+    if (what !== 'plain' && session === undefined) return refuse('no-answer', `${name} did not answer.`)
     // Words already under way to the pane are the adapter's busy (herdr.ts), which holds the pane's turn with a tap.
     const answer: HerdrPrompt = this.deps.held(herdrPaneKey(row.pane), { engine, sessionId })
       ? { outcome: 'failed', fault: 'not_that_agent' }
-      : await this.deps.prompt(row.pane, engine, text)
+      : await this.deps.prompt(row.pane, engine, text, ...(what === 'plain' ? [] : [session]))
     if (answer.outcome === 'sent') {
       this.deps.count('herdr')
       return { ok: true }
@@ -437,6 +457,7 @@ export class HerdrSource implements HostSource {
   private read(entries: unknown[], heard: Heard | undefined): void {
     const before = JSON.stringify(this.list())
     const rows = new Map<string, Row>()
+    let told = false
     let over = 0
     let outOfForm = 0
     for (const entry of entries) {
@@ -464,8 +485,8 @@ export class HerdrSource implements HostSource {
       row.agent.cwd = cwd
       // herdr's title is what the agent's terminal says it does, not a name.
       row.agent.name = shown(entry.name) || shown(cwd && basename(cwd)) || kind
-      row.agent.sessionId = sessionOf(entry.agent_session, kind)
-      this.status(row, heard?.statuses.get(`${pane}/${kind}`) ?? status)
+      row.agent.sessionId = herdrSessionOf(entry.agent_session, kind)
+      if (this.status(row, heard?.statuses.get(`${pane}/${kind}`) ?? status)) told = true
       rows.set(pane, row)
       // Listed, it is named as a row: an ask kept would outlive a pane that closes unheard, and take one of the 64.
       this.asked.delete(`${pane}/${kind}`)
@@ -491,10 +512,11 @@ export class HerdrSource implements HostSource {
       this.deps.log(`[herdr] skipped · ${outOfForm} pane-id`)
     }
     if (over) this.deps.log(`[herdr] over · ${over} left out`)
-    if (JSON.stringify(this.list()) !== before) this.emit()
+    if (told || JSON.stringify(this.list()) !== before) this.emit()
   }
 
-  /** Sets a row's state from herdr's status and the one before it; true when what the row shows changed. */
+  /** Sets a row's state from herdr's status and the one before it; true when what the row shows changed, or whether
+   *  words are taken did: unknown and idle both show idle, and words held behind unknown wait for that change (#5177). */
   private status(row: Row, next: HerdrStatus): boolean {
     const before = row.status
     const { state: was, unseenDone: unseen } = row.agent
@@ -504,6 +526,6 @@ export class HerdrSource implements HostSource {
     row.agent.state = state
     row.agent.unseenDone = next === 'done' && (before !== 'done' || unseen)
     if (state !== was) row.agent.lastActivityAt = this.deps.now()
-    return state !== was || row.agent.unseenDone !== unseen
+    return state !== was || row.agent.unseenDone !== unseen || busyAt(before) !== busyAt(next)
   }
 }

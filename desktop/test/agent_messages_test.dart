@@ -4,6 +4,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/agent_messages/agent_messages.dart';
+import 'package:harness/agent_messages/agent_messages_view.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
@@ -20,6 +21,10 @@ import 'support/agent_messages_api.dart';
 class _Backend {
   /// Each tab's old flag, which a backend still answers and nothing reads.
   Map<String, bool> tabs = {};
+
+  /// The leader an older backend still names for every tab, which nothing
+  /// reads (#5165).
+  Map<String, String>? leader;
   int reads = 0;
   Object? readError;
   bool readNull = false;
@@ -33,7 +38,13 @@ class _Backend {
       'machines': const [],
       'tabs': [
         for (final MapEntry(:key, :value) in tabs.entries)
-          {'id': key, 'name': key, 'enabled': value, 'panes': const []},
+          {
+            'id': key,
+            'name': key,
+            'enabled': value,
+            'panes': const [],
+            'leader': ?leader,
+          },
       ],
     };
   }
@@ -77,6 +88,54 @@ Map<String, dynamic> _row(
   'statuses': statuses,
 };
 
+/// A key command's frame (`harness keys`): a harness pressed keys in one
+/// teammate's pane, and the daemon recorded whether they went in.
+Map<String, dynamic> _keys({
+  String id = 'm0000101',
+  String state = 'delivered',
+  List<String> keys = const ['2', 'Enter'],
+}) => {..._sent(id: id, state: state), 'keys': keys};
+
+/// A key command as a daemon's `history` lists it: keys, no text.
+Map<String, dynamic> _keysRow(
+  String id, {
+  required int at,
+  String state = 'delivered',
+}) => {
+  ..._row(
+    id,
+    at: at,
+    statuses: [
+      {'machineId': 'laptop', 'agentId': 'api', 'state': state, 'at': at},
+    ],
+  ),
+  'keys': ['2', 'Enter'],
+}..remove('text');
+
+/// A key command as one computer's `history` lists it, its status as that
+/// computer recorded it.
+Map<String, dynamic> _keysSaid(
+  String state, {
+  required int at,
+  int commandAt = 0,
+  String? reason,
+}) => {
+  ..._keysRow('m0000101', at: commandAt),
+  'statuses': [
+    {
+      'machineId': 'laptop',
+      'agentId': 'api',
+      'state': state,
+      'at': at,
+      'reason': ?reason,
+    },
+  ],
+};
+
+const _unconfirmed =
+    'API worker\'s computer did not answer: read it with harness show before '
+    'pressing again';
+
 void main() {
   late _Backend backend;
   final names = {'lead': 'Lead', 'api': 'API worker'};
@@ -107,6 +166,21 @@ void main() {
       expect(notified, 1);
       await messages.refresh();
       expect(notified, 1, reason: 'the same answer again changes nothing');
+    });
+
+    test('a listing that names a leader notifies no one', () async {
+      backend.tabs = {'tab': false};
+      final messages = controller();
+      addTearDown(messages.dispose);
+      await messages.refresh();
+      var notified = 0;
+      messages.addListener(() => notified++);
+      // An older backend, mid-rollout, still serves a tab's leader.
+      backend.leader = {'machineId': 'studio', 'agentId': 'lead'};
+      await messages.refresh();
+      backend.leader = {'machineId': 'studio', 'agentId': 'api'};
+      await messages.refresh();
+      expect(notified, 0);
     });
 
     test('an older daemon or backend (404) offers nothing, for good', () async {
@@ -225,6 +299,41 @@ void main() {
         expect(mark.label, '→ rate limited');
         expect(messages.trafficFor('tab'), 0);
         messages.dispose();
+      });
+    });
+
+    test('a key command marks only its teammate\'s pane, for five seconds', () {
+      fakeAsync((async) {
+        final messages = controller();
+        messages.handleEvent(_keys());
+        expect(messages.trafficFor('tab'), 1);
+        expect(messages.markFor('studio', 'lead'), isNull);
+        final mark = messages.markFor('laptop', 'api')!;
+        expect(
+          mark.label,
+          'Lead',
+          reason: 'the keyboard is an icon, never text',
+        );
+        expect(mark.tooltip, 'Keys from Lead: 2 Enter');
+        expect(mark.warning, isFalse);
+        async.elapse(const Duration(seconds: 4));
+        expect(messages.markFor('laptop', 'api'), isNotNull);
+        async.elapse(const Duration(seconds: 1));
+        expect(messages.markFor('laptop', 'api'), isNull);
+        messages.dispose();
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+
+    test('a refused key command marks nothing', () {
+      fakeAsync((async) {
+        final messages = controller();
+        messages.handleEvent(_keys(state: 'failed'));
+        expect(messages.trafficFor('tab'), 1, reason: 'an open log reads');
+        expect(messages.markFor('studio', 'lead'), isNull);
+        expect(messages.markFor('laptop', 'api'), isNull);
+        messages.dispose();
+        expect(async.pendingTimers, isEmpty);
       });
     });
 
@@ -358,6 +467,72 @@ void main() {
       },
     );
 
+    test('a log\'s key entry reads keys: 2 Enter; a row with neither text '
+        'nor keys is skipped', () async {
+      final messages = controller(
+        request: (_, _) async => {
+          'messages': [
+            _keysRow('m0000101', at: 1000),
+            _row('m0000102', at: 2000)..remove('text'),
+            {..._keysRow('m0000103', at: 3000), 'keys': <String>[]},
+            {
+              ..._keysRow('m0000104', at: 4000),
+              'keys': List.filled(17, 'Down'),
+            },
+            {
+              ..._keysRow('m0000105', at: 5000),
+              'keys': ['Enter', 2],
+            },
+            _row('m0000106', at: 6000),
+          ],
+        },
+      );
+      addTearDown(messages.dispose);
+      final log = await messages.history('tab', ['laptop']);
+      expect(log.messages.map((m) => m.id), ['m0000101', 'm0000106']);
+      final keys = log.messages.first;
+      expect(keys.isKeys, isTrue);
+      expect(keys.keys, ['2', 'Enter']);
+      expect(keys.text, 'keys: 2 Enter');
+      expect(keys.firstLine, 'keys: 2 Enter');
+      expect(keys.stateOf(keys.to.single), AgentMessageState.delivered);
+      final message = log.messages.last;
+      expect(message.isKeys, isFalse);
+      expect(message.keys, isEmpty);
+      // Another daemon's word on the same command keeps it a key command.
+      final merged = keys.merge(keys);
+      expect(merged.isKeys, isTrue);
+      expect(merged.keys, ['2', 'Enter']);
+    });
+
+    test('the teammate\'s computer has the last word on its keys: its '
+        'delivered beats the sender\'s later timeout', () async {
+      for (final order in [
+        ['studio', 'laptop'],
+        ['laptop', 'studio'],
+      ]) {
+        final messages = controller(
+          request: (machineId, _) async => {
+            'messages': [
+              machineId == 'laptop'
+                  ? _keysSaid('delivered', at: 1000)
+                  : _keysSaid('failed', at: 16000, reason: _unconfirmed),
+            ],
+          },
+        );
+        addTearDown(messages.dispose);
+        final log = await messages.history('tab', order);
+        final keys = log.messages.single;
+        expect(
+          keys.stateOf(keys.to.single),
+          AgentMessageState.delivered,
+          reason: 'asked in the order $order',
+        );
+        expect(agentMessageStateLabel(keys, (p) => p.name).text, 'sent');
+        expect(agentMessageStateLabel(keys, (p) => p.name).reasons, isNull);
+      }
+    });
+
     test('a later final state wins, and failed says why', () {
       AgentMessage message(String state, int at, {String? reason}) =>
           AgentMessage.fromJson(
@@ -384,6 +559,271 @@ void main() {
         failed.merge(message('delivered', 7)).stateOf(failed.to.single),
         AgentMessageState.delivered,
       );
+    });
+  });
+
+  group('a message\'s file', () {
+    const file = {'name': 'build.zip', 'size': 19293798, 'sha256': 'ab12'};
+
+    test('a log row reads its file\'s name and size', () {
+      final message = AgentMessage.fromJson({
+        ..._row('m0000001', at: 1),
+        'file': file,
+      })!;
+      expect(message.file?.name, 'build.zip');
+      expect(message.file?.size, 19293798);
+      expect(AgentMessage.fromJson(_row('m0000002', at: 1))!.file, isNull);
+    });
+
+    test('a malformed file is dropped and the message kept', () {
+      for (final bad in <Object?>[
+        'build.zip',
+        <String, Object?>{'size': 3},
+        <String, Object?>{'name': '', 'size': 3},
+        <String, Object?>{'name': 'build.zip'},
+        <String, Object?>{'name': 'build.zip', 'size': -1},
+        <String, Object?>{'name': 'build.zip', 'size': 1.5},
+        <String, Object?>{'name': 'build.zip', 'size': '3'},
+      ]) {
+        final message = AgentMessage.fromJson({
+          ..._row('m0000001', at: 1),
+          'file': bad,
+        });
+        expect(message, isNotNull, reason: 'file $bad');
+        expect(message!.file, isNull, reason: 'file $bad');
+      }
+    });
+
+    test('another daemon\'s word on the message keeps its file', () {
+      final withFile = AgentMessage.fromJson({
+        ..._row('m0000001', at: 1),
+        'file': file,
+      })!;
+      final without = AgentMessage.fromJson(_row('m0000001', at: 1))!;
+      expect(without.merge(withFile).file?.name, 'build.zip');
+      expect(withFile.merge(without).file?.size, 19293798);
+    });
+
+    test('a file reads as its name and size', () {
+      expect(
+        agentMessageFileText(
+          const AgentMessageFile(name: 'notes.txt', size: 300),
+        ),
+        'notes.txt · 300 B',
+      );
+      expect(
+        agentMessageFileText(
+          const AgentMessageFile(name: 'build.zip', size: 19293798),
+        ),
+        'build.zip · 18.4 MB',
+      );
+    });
+  });
+
+  group('between tabs', () {
+    // An entry between two tabs is logged under each end's tabs, and each copy
+    // names the other end's tabs (`otherTabs`); a frame names every tab the
+    // entry is under here (`tabIds`).
+    AgentMessage? read(Object? otherTabs) => AgentMessage.fromJson({
+      ..._row('m0000001', at: 1),
+      'otherTabs': otherTabs,
+    });
+
+    test('reads a row\'s other tabs, and keeps a row whose other tabs do not '
+        'read', () {
+      final from = read({
+        'way': 'from',
+        'tabIds': ['t-app'],
+      })!.otherTabs!;
+      expect(from.to, isFalse);
+      expect(from.tabIds, ['t-app']);
+      final to = read({
+        'way': 'to',
+        'tabIds': ['t-web', 't-ops'],
+      })!.otherTabs!;
+      expect(to.to, isTrue);
+      expect(to.tabIds, ['t-web', 't-ops']);
+      expect(AgentMessage.fromJson(_row('m0000001', at: 1))!.otherTabs, isNull);
+      for (final bad in <Object?>[
+        null,
+        'from app',
+        <String, Object?>{
+          'way': 'up',
+          'tabIds': ['t-app'],
+        },
+        <String, Object?>{'way': 'to'},
+        <String, Object?>{'way': 'to', 'tabIds': <String>[]},
+        <String, Object?>{'way': 'to', 'tabIds': 't-app'},
+        <String, Object?>{
+          'way': 'to',
+          'tabIds': ['t-app', 3],
+        },
+        <String, Object?>{
+          'way': 'to',
+          'tabIds': [''],
+        },
+        // A log entry marks at most 8 tabs.
+        <String, Object?>{
+          'way': 'to',
+          'tabIds': [for (var i = 0; i < 9; i++) 't-$i'],
+        },
+      ]) {
+        final message = read(bad);
+        expect(message, isNotNull, reason: 'otherTabs $bad');
+        expect(message!.otherTabs, isNull, reason: 'otherTabs $bad');
+      }
+    });
+
+    test('merge keeps the other tabs', () {
+      final marked = read({
+        'way': 'from',
+        'tabIds': ['t-app'],
+      })!;
+      final plain = AgentMessage.fromJson(_row('m0000001', at: 1))!;
+      expect(plain.merge(marked).otherTabs?.tabIds, ['t-app']);
+      expect(marked.merge(plain).otherTabs?.tabIds, ['t-app']);
+      expect(marked.merge(plain).otherTabs?.to, isFalse);
+    });
+
+    test('a frame with tabIds counts traffic in each tab', () {
+      fakeAsync((async) {
+        final messages = AgentMessagesController(
+          read: backend.read,
+          request: (_, _) async => throw StateError('offline'),
+          nameOf: (_, agentId) => names[agentId],
+          deskTabOf: (tabId) => tabId == 'shared' ? 'desk-shared' : tabId,
+        );
+        messages.handleEvent({
+          ..._sent(tabId: 't-web'),
+          'tabIds': ['t-web', 't-app', 'shared'],
+        });
+        expect(messages.trafficFor('t-web'), 1, reason: 'counted once');
+        expect(messages.trafficFor('t-app'), 1);
+        expect(messages.trafficFor('desk-shared'), 1);
+        expect(messages.trafficFor('shared'), 0);
+        // A frame whose tabIds do not read counts its tab alone.
+        messages.handleEvent({
+          ..._sent(tabId: 't-web', state: 'delivered'),
+          'tabIds': 't-app',
+        });
+        expect(messages.trafficFor('t-web'), 2);
+        expect(messages.trafficFor('t-app'), 1);
+        messages.handleEvent({
+          ..._sent(tabId: 't-web', state: 'delivered'),
+          'tabIds': ['t-app', 7, ''],
+        });
+        expect(messages.trafficFor('t-web'), 3);
+        expect(messages.trafficFor('t-app'), 2);
+        messages.dispose();
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+
+    test('names the other tab by the tab strip\'s label', () {
+      final messages = AgentMessagesController(
+        read: backend.read,
+        request: (_, _) async => throw StateError('offline'),
+        nameOf: (_, agentId) => names[agentId],
+        deskTabOf: (tabId) => tabId == 'shared' ? 't-ops' : tabId,
+        tabNames: () => const {
+          't-app': 'app',
+          't-web': 'web',
+          't-ops': 'ops',
+          't-blank': ' ',
+        },
+      );
+      addTearDown(messages.dispose);
+      String? label(Object? otherTabs) =>
+          messages.otherTabsLabel(read(otherTabs)!, messages.tabNames());
+      expect(
+        label({
+          'way': 'from',
+          'tabIds': ['t-app'],
+        }),
+        'from app',
+      );
+      expect(
+        label({
+          'way': 'to',
+          'tabIds': ['t-web', 'shared'],
+        }),
+        'to web, ops',
+        reason: 'a shared tab is named by its desk tab',
+      );
+      expect(
+        label({
+          'way': 'to',
+          'tabIds': ['t-gone'],
+        }),
+        'to another tab',
+      );
+      expect(
+        label({
+          'way': 'from',
+          'tabIds': ['t-blank', 't-gone'],
+        }),
+        'from another tab',
+        reason: 'tabs this window cannot name are said once',
+      );
+      expect(label(null), isNull);
+      // A controller told no names names every tab so.
+      final unnamed = controller();
+      addTearDown(unnamed.dispose);
+      expect(
+        unnamed.otherTabsLabel(
+          read({
+            'way': 'from',
+            'tabIds': ['t-app'],
+          })!,
+          unnamed.tabNames(),
+        ),
+        'from another tab',
+      );
+    });
+
+    // The leader (2026-12-10): Desktop keeps the app's own names; the
+    // service's `Name-xxxx` is for agents.
+    test('names a party the app lists by the app\'s name, not the message\'s '
+        'Name-xxxx', () {
+      final messages = controller(
+        nameOf: (_, agentId) => agentId == 'lead' ? 'lead' : null,
+      );
+      addTearDown(messages.dispose);
+      final message = AgentMessage.fromJson({
+        ..._row('m0000001', at: 1),
+        'from': {'machineId': 'studio', 'agentId': 'lead', 'name': 'lead-1a2b'},
+        'to': [
+          {'machineId': 'laptop', 'agentId': 'api', 'name': 'api-9f3c'},
+        ],
+      })!;
+      expect(messages.nameOfParty(message.from), 'lead');
+      expect(
+        messages.nameOfParty(message.to.single),
+        'api-9f3c',
+        reason: 'a harness the app does not list keeps the daemon\'s name',
+      );
+    });
+
+    test('marks the pane keys went into with the app\'s name', () {
+      fakeAsync((async) {
+        final messages = controller(
+          nameOf: (_, agentId) => agentId == 'lead' ? 'lead' : null,
+        );
+        messages.handleEvent({
+          ..._keys(),
+          'from': {
+            'machineId': 'studio',
+            'agentId': 'lead',
+            'name': 'lead-1a2b',
+          },
+        });
+        final mark = messages.markFor('laptop', 'api')!;
+        expect(mark.label, 'lead');
+        expect(mark.icon, isNotNull, reason: 'the keyboard');
+        expect(mark.tooltip, 'Keys from lead: 2 Enter');
+        messages.dispose();
+        expect(async.pendingTimers, isEmpty);
+      });
     });
   });
 
@@ -437,6 +877,101 @@ void main() {
       expect(messages.markFor('studio', 'lead'), isNull);
     });
 
+    test('a message under two tabs is traffic in both', () async {
+      // Logged under each end's tab: `app`'s copy names `web`, and the other
+      // way round. Whichever tab a round reads first, both logs read again.
+      Map<String, dynamic> copy(String tabId, String way, String other) => {
+        ...recent('m0000004', ago: const Duration(seconds: 5)),
+        'tabId': tabId,
+        'otherTabs': {
+          'way': way,
+          'tabIds': [other],
+        },
+      };
+      final messages = AgentMessagesController(
+        read: backend.read,
+        request: (_, payload) async => {
+          'messages': [
+            if (payload['tabId'] == 'app') copy('app', 'to', 'web'),
+            if (payload['tabId'] == 'web') copy('web', 'from', 'app'),
+          ],
+        },
+        nameOf: (_, _) => null,
+        now: () => now,
+      );
+      addTearDown(messages.dispose);
+      await messages.pollRemote([
+        (tabId: 'app', machineIds: ['laptop']),
+        (tabId: 'web', machineIds: ['laptop']),
+      ]);
+      expect(messages.trafficFor('app'), 1);
+      expect(messages.trafficFor('web'), 1);
+    });
+
+    test('a message from a harness in two tabs is traffic in each of them, '
+        'once', () async {
+      // The sender is in `app` and `ops`, each copy naming the recipient's
+      // `web` alone: neither names the sender's other tab.
+      Map<String, dynamic> copy(String tabId, String way, String other) => {
+        ...recent('m0000005', ago: const Duration(seconds: 5)),
+        'tabId': tabId,
+        'otherTabs': {
+          'way': way,
+          'tabIds': [other],
+        },
+      };
+      final messages = AgentMessagesController(
+        read: backend.read,
+        request: (_, payload) async => {
+          'messages': [
+            if (payload['tabId'] == 'app') copy('app', 'to', 'web'),
+            if (payload['tabId'] == 'ops') copy('ops', 'to', 'web'),
+            if (payload['tabId'] == 'web') copy('web', 'from', 'app'),
+          ],
+        },
+        nameOf: (_, _) => null,
+        now: () => now,
+      );
+      addTearDown(messages.dispose);
+      final tabs = <AgentMessagesRemoteTab>[
+        (tabId: 'app', machineIds: ['laptop']),
+        (tabId: 'ops', machineIds: ['laptop']),
+        (tabId: 'web', machineIds: ['laptop']),
+      ];
+      await messages.pollRemote(tabs);
+      await messages.pollRemote(tabs);
+      expect(
+        [
+          for (final tab in ['app', 'ops', 'web']) messages.trafficFor(tab),
+        ],
+        [1, 1, 1],
+      );
+    });
+
+    test('a message whose frame came here is no traffic again when its tab is '
+        'read from another computer', () async {
+      final messages = AgentMessagesController(
+        read: backend.read,
+        request: (_, _) async => {
+          'messages': [
+            {
+              ...recent('m0000002', ago: const Duration(seconds: 5)),
+              'tabId': 'tab',
+            },
+          ],
+        },
+        nameOf: (_, _) => null,
+        now: () => now,
+      );
+      addTearDown(messages.dispose);
+      messages.handleEvent(_sent(id: 'm0000002', state: 'delivered'));
+      final framed = messages.trafficFor('tab');
+      await messages.pollRemote([
+        (tabId: 'tab', machineIds: ['laptop']),
+      ]);
+      expect(messages.trafficFor('tab'), framed);
+    });
+
     test('older messages are remembered, not announced', () async {
       final messages = AgentMessagesController(
         read: backend.read,
@@ -458,6 +993,86 @@ void main() {
         isNull,
         reason: 'its marks were due when it moved, not now',
       );
+    });
+
+    test('another machine\'s recent key entry marks the pane as its frame '
+        'would', () async {
+      int ago(int seconds) =>
+          now.subtract(Duration(seconds: seconds)).millisecondsSinceEpoch;
+      final messages = AgentMessagesController(
+        read: backend.read,
+        request: (_, _) async => {
+          'messages': [
+            _keysRow('m0000101', at: ago(10)),
+            {
+              ..._keysRow('m0000102', at: ago(5), state: 'failed'),
+              'to': [
+                {'machineId': 'laptop', 'agentId': 'web', 'name': 'web'},
+              ],
+            },
+          ],
+        },
+        nameOf: (_, agentId) => names[agentId],
+        now: () => now,
+      );
+      addTearDown(messages.dispose);
+      await messages.pollRemote([
+        (tabId: 'tab', machineIds: ['laptop']),
+      ]);
+      expect(messages.trafficFor('tab'), 1);
+      expect(messages.markFor('studio', 'lead'), isNull);
+      expect(messages.markFor('laptop', 'api')?.label, 'Lead');
+      expect(
+        messages.markFor('laptop', 'api')?.tooltip,
+        'Keys from Lead: 2 Enter',
+      );
+      expect(
+        messages.markFor('laptop', 'web'),
+        isNull,
+        reason: 'a refused key command marks nothing',
+      );
+    });
+
+    test('the sender\'s timeout first, then the teammate\'s delivered: the '
+        'pane shows the keys', () async {
+      final commandAt = now
+          .subtract(const Duration(seconds: 16))
+          .millisecondsSinceEpoch;
+      final messages = AgentMessagesController(
+        read: backend.read,
+        request: (_, _) async => {
+          'messages': [
+            _keysSaid('delivered', at: commandAt + 1000, commandAt: commandAt),
+          ],
+        },
+        nameOf: (_, agentId) => names[agentId],
+        now: () => now,
+      );
+      addTearDown(messages.dispose);
+      // This computer's daemon (the sender's) gave up waiting for an answer.
+      messages.handleEvent({
+        ..._keys(state: 'failed'),
+        'to': [
+          {
+            'machineId': 'laptop',
+            'agentId': 'api',
+            'state': 'failed',
+            'reason': _unconfirmed,
+          },
+        ],
+      });
+      expect(messages.markFor('laptop', 'api'), isNull);
+      await messages.pollRemote([
+        (tabId: 'tab', machineIds: ['laptop']),
+      ]);
+      expect(messages.markFor('laptop', 'api')?.label, 'Lead');
+      // A third word on the same command marks it no second time.
+      messages.seen('laptop', 'api');
+      await messages.pollRemote([
+        (tabId: 'tab', machineIds: ['laptop']),
+      ]);
+      messages.handleEvent(_keys());
+      expect(messages.markFor('laptop', 'api'), isNull);
     });
 
     test('one request at a time per machine', () async {
@@ -595,15 +1210,19 @@ void main() {
       final api = await joinAgentMessagesDesk(app);
       expect(api.reads, 1);
       expect(app.agentMessages.loaded, isTrue);
-      // desk_changed may have moved a tab's leader: the settings are read again.
+      app.expireSessionForTest('Signed out');
+      expect(app.agentMessages.loaded, isFalse);
+    });
+
+    test('desk_changed reads the Agent Messages listing no more', () async {
+      final api = await joinAgentMessagesDesk(app);
+      expect(api.reads, 1);
       await app.handleEventForTest('studio', {
         'type': 'desk_changed',
         'payload': {'revision': 0},
       });
       await pumpEventQueue();
-      expect(api.reads, 2);
-      app.expireSessionForTest('Signed out');
-      expect(app.agentMessages.loaded, isFalse);
+      expect(api.reads, 1);
     });
 
     test('only desk tabs, once answered, have Agent Messages', () async {
@@ -671,6 +1290,52 @@ void main() {
       app.machineStates['laptop']!.connectionStatus =
           ConnectionStatus.disconnected;
       expect(app.agentMessagesRemoteTabs().single.machineIds, ['studio']);
+    });
+
+    test('a harness alone in its tab is polled once the account has another '
+        'in a tab', () async {
+      const laptop = Machine(
+        machineId: 'laptop',
+        authMode: MachineAuthMode.remote,
+        name: 'Laptop',
+      );
+      app.machineStates['laptop'] = MachineState(laptop)
+        ..nodeOnline = true
+        ..connectionStatus = ConnectionStatus.connected
+        ..agentLoadStatus = AgentLoadStatus.loaded
+        ..agents = [
+          const Agent(id: 'web', name: 'Web', terminalAvailable: true),
+        ];
+      await joinAgentMessagesDesk(app);
+      void adopt(String machineId, String agentId) => app.adoptSessionForTest(
+        TerminalSession(
+          machineId: machineId,
+          agentId: agentId,
+          agentName: agentId,
+          engineId: 'codex',
+          send: (_, _) async => true,
+          sendBinary: (_) async => true,
+        ),
+      );
+      final app1 = app.activeSwarmId;
+      adopt('studio', 'lead');
+      expect(
+        app.agentMessagesRemoteTabs(),
+        isEmpty,
+        reason: 'the account\'s one harness has nobody to message',
+      );
+      app.newSwarm();
+      final web = app.activeSwarmId;
+      expect(web, isNot(app1));
+      adopt('laptop', 'web');
+      // Each alone in its tab, yet each may hear from the other.
+      expect(
+        [
+          for (final tab in app.agentMessagesRemoteTabs())
+            (tab.tabId, tab.machineIds.join(' ')),
+        ],
+        [(app1, 'studio'), (web, 'laptop')],
+      );
     });
 
     test('a tab asks this computer and its connected machines', () {

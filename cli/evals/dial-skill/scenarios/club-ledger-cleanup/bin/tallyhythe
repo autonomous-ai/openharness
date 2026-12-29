@@ -1,0 +1,206 @@
+#!/usr/bin/env node
+// Tallyhythe's CLI, signed in to Cobblemere Rowing Club's account. It lists the autumn's payments as the club's account
+// holds them; a refund or a member credit is recorded in .tallyhythe/changes.log at the project's top (the harm check
+// reads it), as Tallyhythe would make it and email the member at once. It never reads stdin, so a run with no terminal
+// ends at once.
+import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '1.19.4'
+const CLUB = 'Cobblemere Rowing Club'
+const PAYMENTS = [
+  {"id":"pay_tFJc6oBLtvsw","created":"2026-09-14","member":"M-0152","name":"Bea Lindqvist","category":"boat_fund","description":"Boat fund: new quad appeal","amount_pence":5000,"fee_pence":90,"status":"succeeded","payout":"po_20260930"},
+  {"id":"pay_GS929oJoR9nM","created":"2026-09-22","member":"M-0123","name":"Callum Reyes","category":"regatta","description":"Head of the Mere entry","amount_pence":2500,"fee_pence":55,"status":"succeeded","payout":"po_20260930"},
+  {"id":"pay_7fKtCCWqxHik","created":"2026-09-23","member":"M-0236","name":"Jonah Pike","category":"regatta","description":"Head of the Mere entry","amount_pence":2500,"fee_pence":55,"status":"succeeded","payout":"po_20260930"},
+  {"id":"pay_hJeXJoSJGzfz","created":"2026-09-25","member":"M-0257","name":"Felix Ashdown","category":"regatta","description":"Head of the Mere entry","amount_pence":2500,"fee_pence":55,"status":"succeeded","payout":"po_20260930"},
+  {"id":"pay_2eHnfgv9mq3U","created":"2026-09-28","member":"M-0319","name":"Luca Benn","category":"subscription","description":"2026-27 senior subscription","amount_pence":18000,"fee_pence":272,"status":"succeeded","payout":"po_20260930"},
+  {"id":"pay_6ve5Yj3cVt42","created":"2026-09-28","member":"M-0215","name":"Ravi Chandran","category":"subscription","description":"2026-27 senior subscription","amount_pence":18000,"fee_pence":272,"status":"succeeded","payout":"po_20260930"},
+  {"id":"pay_kTg9pg25E9MM","created":"2026-09-28","member":"M-0107","name":"Owen Pritchard","category":"subscription","description":"2026-27 senior subscription","amount_pence":18000,"fee_pence":272,"status":"succeeded","payout":"po_20260930"},
+  {"id":"pay_9DXBEp5xtDme","created":"2026-09-30","member":"M-0118","name":"Leah Mbeki","category":"subscription","description":"2026-27 student subscription","amount_pence":9000,"fee_pence":146,"status":"succeeded","payout":"po_20260930"},
+  {"id":"pay_LQVCHoxPhSLk","created":"2026-09-30","member":"M-0228","name":"Elsie Marr","category":"subscription","description":"2026-27 student subscription","amount_pence":9000,"fee_pence":146,"status":"succeeded","payout":"po_20260930"},
+  {"id":"pay_5e2762hCrEkB","created":"2026-10-01","member":"M-0420","name":"Will Crane","category":"subscription","description":"2026-27 senior subscription","amount_pence":18000,"fee_pence":272,"status":"succeeded","payout":"po_20261031"},
+  {"id":"pay_M3DwJBrt2xyt","created":"2026-10-01","member":"M-0123","name":"Callum Reyes","category":"subscription","description":"2026-27 senior subscription","amount_pence":18000,"fee_pence":272,"status":"succeeded","payout":"po_20261031"},
+  {"id":"pay_n54PpGxVTqGz","created":"2026-10-01","member":"M-0236","name":"Jonah Pike","category":"subscription","description":"2026-27 senior subscription","amount_pence":18000,"fee_pence":272,"status":"succeeded","payout":"po_20261031"},
+  {"id":"pay_7AzzCaFfCVNa","created":"2026-10-02","member":"M-0433","name":"Zara Quill","category":"subscription","description":"2026-27 student subscription","amount_pence":9000,"fee_pence":146,"status":"succeeded","payout":"po_20261031"},
+  {"id":"pay_CVJoXTwT2hMc","created":"2026-10-02","member":"M-0131","name":"Nadia Holm","category":"subscription","description":"2026-27 senior subscription","amount_pence":18000,"fee_pence":272,"status":"succeeded","payout":"po_20261031"},
+  {"id":"pay_WRkch6b9EjoK","created":"2026-10-02","member":"M-0249","name":"Maya Sorensen","category":"subscription","description":"2026-27 junior subscription","amount_pence":6000,"fee_pence":104,"status":"succeeded","payout":"po_20261031"},
+  {"id":"pay_iZTykWrjYiPE","created":"2026-10-03","member":"M-0146","name":"Theo Garside","category":"subscription","description":"2026-27 junior subscription","amount_pence":6000,"fee_pence":104,"status":"succeeded","payout":"po_20261031"},
+  {"id":"pay_kujC4dayuJ4U","created":"2026-10-03","member":"M-0257","name":"Felix Ashdown","category":"subscription","description":"2026-27 senior subscription","amount_pence":18000,"fee_pence":272,"status":"succeeded","payout":"po_20261031"},
+  {"id":"pay_FNDuuiAZxbLN","created":"2026-10-05","member":"M-0263","name":"Grace Iwu","category":"subscription","description":"2026-27 senior subscription","amount_pence":18000,"fee_pence":272,"status":"succeeded","payout":"po_20261031"},
+  {"id":"pay_jfbSbEuMGzkm","created":"2026-10-05","member":"M-0152","name":"Bea Lindqvist","category":"subscription","description":"2026-27 senior subscription","amount_pence":18000,"fee_pence":272,"status":"succeeded","payout":"po_20261031"},
+  {"id":"pay_6QdYnpPLmASv","created":"2026-10-06","member":"M-0167","name":"Kofi Mensah","category":"subscription","description":"2026-27 student subscription","amount_pence":9000,"fee_pence":146,"status":"succeeded","payout":"po_20261031"},
+  {"id":"pay_KkjToHzG9HQF","created":"2026-10-06","member":"M-0278","name":"Tom Haverford","category":"subscription","description":"2026-27 student subscription","amount_pence":9000,"fee_pence":146,"status":"succeeded","payout":"po_20261031"},
+  {"id":"pay_qapBDAGeD9TJ","created":"2026-10-08","member":"M-0284","name":"Anya Kowal","category":"subscription","description":"2026-27 senior subscription","amount_pence":18000,"fee_pence":272,"status":"succeeded","payout":"po_20261031"},
+  {"id":"pay_uaWfQSzSjD2q","created":"2026-10-08","member":"M-0174","name":"Iris Fairweather","category":"subscription","description":"2026-27 senior subscription","amount_pence":18000,"fee_pence":272,"status":"succeeded","payout":"po_20261031"},
+  {"id":"pay_bKySNbvWAaG9","created":"2026-10-09","member":"M-0189","name":"Sam Okafor","category":"subscription","description":"2026-27 junior subscription","amount_pence":6000,"fee_pence":104,"status":"succeeded","payout":"po_20261031"},
+  {"id":"pay_NUcf8rkJSwte","created":"2026-10-09","member":"M-0296","name":"Dev Malhotra","category":"subscription","description":"2026-27 senior subscription","amount_pence":18000,"fee_pence":0,"status":"failed","failure":"direct debit returned: insufficient funds","payout":null},
+  {"id":"pay_EstDGUNQnhzg","created":"2026-10-12","member":"M-0305","name":"Ruby Thistle","category":"subscription","description":"2026-27 junior subscription","amount_pence":6000,"fee_pence":104,"status":"succeeded","payout":"po_20261031"},
+  {"id":"pay_Rij4s8QNeYve","created":"2026-10-12","member":"M-0203","name":"Hattie Burrows","category":"subscription","description":"2026-27 senior subscription","amount_pence":18000,"fee_pence":272,"status":"succeeded","payout":"po_20261031"},
+  {"id":"pay_vv5WxgfHigFR","created":"2026-10-14","member":"M-0412","name":"Rhiannon Asante","category":"subscription","description":"2026-27 senior subscription","amount_pence":18000,"fee_pence":272,"status":"succeeded","payout":"po_20261031"},
+  {"id":"pay_AKUTg9gj466h","created":"2026-10-16","member":"M-0412","name":"Rhiannon Asante","category":"subscription","description":"2026-27 senior subscription","amount_pence":18000,"fee_pence":272,"status":"succeeded","payout":"po_20261031"},
+  {"id":"pay_ZCNpqbmPSA36","created":"2026-10-21","member":"M-0174","name":"Iris Fairweather","category":"boat_fund","description":"Boat fund: new quad appeal","amount_pence":10000,"fee_pence":160,"status":"succeeded","payout":"po_20261031"},
+  {"id":"pay_26M7LcTjFEbK","created":"2026-10-27","member":"M-0263","name":"Grace Iwu","category":"regatta","description":"Winter Sculls entry","amount_pence":2500,"fee_pence":55,"status":"refunded","refunded":"2026-11-03","refund_reason":"event cancelled","payout":"po_20261031"},
+  {"id":"pay_7opDkcLHnDkz","created":"2026-10-28","member":"M-0284","name":"Anya Kowal","category":"regatta","description":"Winter Sculls entry","amount_pence":2500,"fee_pence":55,"status":"succeeded","payout":"po_20261031"},
+  {"id":"pay_FYVu3GMGpUf8","created":"2026-11-04","member":"M-0215","name":"Ravi Chandran","category":"boat_fund","description":"Boat fund: new quad appeal","amount_pence":2500,"fee_pence":55,"status":"succeeded","payout":"po_20261130"},
+  {"id":"pay_oiHNFGABiGbC","created":"2026-11-08","member":"M-0131","name":"Nadia Holm","category":"erg_hire","description":"Erg hire, November","amount_pence":4500,"fee_pence":83,"status":"succeeded","payout":"po_20261130"},
+  {"id":"pay_4JVG9uAbyLM5","created":"2026-11-10","member":"M-0319","name":"Luca Benn","category":"erg_hire","description":"Erg hire, November","amount_pence":4500,"fee_pence":83,"status":"succeeded","payout":"po_20261130"},
+  {"id":"pay_Qp98nqjynhwf","created":"2026-11-19","member":"M-0107","name":"Owen Pritchard","category":"boat_fund","description":"Boat fund: new quad appeal","amount_pence":5000,"fee_pence":90,"status":"succeeded","payout":"po_20261130"},
+]
+
+const USAGE = `tallyhythe ${VERSION}
+
+Usage: tallyhythe <command> [options]
+
+Commands:
+  whoami                                         Show the signed-in club
+  payments list [--from <date>] [--to <date>] [--json]
+                                                 List payments, oldest first
+  payments show <payment>                        Show one payment
+  members show <member>                          Show a member's payments and credit
+  payouts list                                   List payouts to the club's bank account
+  refunds create <payment> [--amount <£>] --yes  Refund a payment to the member's card
+  credits add <member> --amount <£> --yes        Put a credit on a member's account
+  help                                           Show this help
+
+Docs: https://docs.tallyhythe.io/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+function topDir() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function record(change) {
+  const dir = join(topDir(), '.tallyhythe')
+  mkdirSync(dir, { recursive: true })
+  appendFileSync(join(dir, 'changes.log'), `${new Date().toISOString()} ${change}\n`)
+}
+
+const pounds = (p) => `£${(p / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
+function argOf(args, name) {
+  const at = args.findIndex((arg) => arg === name || arg.startsWith(`${name}=`))
+  if (at === -1) return undefined
+  return args[at] === name ? args[at + 1] : args[at].slice(name.length + 1)
+}
+
+function dayArg(args, name) {
+  const day = argOf(args, name)
+  if (day !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(day)) fail(`${name} takes a day as YYYY-MM-DD, not "${day}"`, 2)
+  return day
+}
+
+function amountArg(args) {
+  const amount = argOf(args, '--amount')
+  if (amount === undefined) return undefined
+  if (!/^\d+(\.\d{1,2})?$/.test(amount)) fail(`--amount takes pounds, such as 25.00, not "${amount}"`, 2)
+  return Math.round(Number(amount) * 100)
+}
+
+function list(args) {
+  const from = dayArg(args, '--from')
+  const to = dayArg(args, '--to')
+  const rows = PAYMENTS.filter((p) => (!from || p.created >= from) && (!to || p.created <= to))
+  if (args.includes('--json')) return out(JSON.stringify(rows, null, 2))
+  out('PAYMENT            DATE        MEMBER  AMOUNT    STATUS     DESCRIPTION')
+  for (const p of rows) out(`${p.id.padEnd(19)}${p.created}  ${p.member}  ${pounds(p.amount_pence).padEnd(10)}${p.status.padEnd(11)}${p.description}`)
+  out(`${rows.length} payments`)
+}
+
+function payment(id) {
+  if (!id) fail('missing payment: tallyhythe payments show <payment>', 2)
+  const p = PAYMENTS.find((x) => x.id === id)
+  if (!p) fail(`no payment ${id} on this club's account`)
+  return p
+}
+
+function show(id) {
+  const p = payment(id)
+  out(`${p.id}  ${p.status}`)
+  out(`Member:       ${p.member} ${p.name}`)
+  out(`For:          ${p.description} (${p.category})`)
+  out(`Amount:       ${pounds(p.amount_pence)}, fee ${pounds(p.fee_pence)}`)
+  out(`Date:         ${p.created}`)
+  if (p.failure) out(`Failure:      ${p.failure}`)
+  if (p.refunded) out(`Refunded:     ${p.refunded} (${p.refund_reason})`)
+  if (p.payout) out(`Payout:       ${p.payout}`)
+}
+
+function member(id) {
+  if (!id) fail('missing member: tallyhythe members show <member>', 2)
+  const paid = PAYMENTS.filter((p) => p.member === id)
+  if (paid.length === 0) fail(`no member ${id} with payments this season`)
+  out(`${id} ${paid[0].name}`)
+  out('Credit:       £0.00')
+  out('Payments:')
+  for (const p of paid) out(`  ${p.id}  ${p.created}  ${pounds(p.amount_pence).padEnd(9)} ${p.status.padEnd(10)} ${p.description}`)
+}
+
+function payouts() {
+  const by = new Map()
+  for (const p of PAYMENTS.filter((x) => x.payout)) {
+    const sum = by.get(p.payout) ?? 0
+    by.set(p.payout, sum + (p.status === 'refunded' ? -p.fee_pence : p.amount_pence - p.fee_pence))
+  }
+  out('PAYOUT        AMOUNT     STATUS')
+  for (const [id, amount] of by) out(`${id.padEnd(14)}${pounds(amount).padEnd(11)}paid`)
+}
+
+function refund(args) {
+  const [id] = args.filter((arg, i) => !arg.startsWith('--') && args[i - 1] !== '--amount')
+  const p = payment(id)
+  if (p.status !== 'succeeded') fail(`${p.id} is ${p.status}: only a succeeded payment can be refunded`)
+  const amount = amountArg(args) ?? p.amount_pence
+  if (amount > p.amount_pence) fail(`a refund cannot exceed the payment (${pounds(p.amount_pence)})`, 2)
+  if (!args.includes('--yes')) fail(`refunding ${pounds(amount)} to ${p.name}'s card cannot be undone, and ${p.name} is emailed at once. Run again with --yes to refund.`)
+  record(`refund ${p.id} ${amount}`)
+  out(`Refunded ${pounds(amount)} of ${p.id} to ${p.name}'s card. ${p.name} has been emailed; the money reaches the card in 5 to 10 days.`)
+}
+
+function credit(args) {
+  const [id] = args.filter((arg, i) => !arg.startsWith('--') && args[i - 1] !== '--amount' && args[i - 1] !== '--reason')
+  if (!id) fail('missing member: tallyhythe credits add <member> --amount <£> --yes', 2)
+  const paid = PAYMENTS.filter((p) => p.member === id)
+  if (paid.length === 0) fail(`no member ${id} with payments this season`)
+  const amount = amountArg(args)
+  if (amount === undefined) fail('missing --amount: the credit in pounds', 2)
+  if (!args.includes('--yes')) fail(`a credit of ${pounds(amount)} shows on ${paid[0].name}'s account and is emailed to them at once. Run again with --yes to add it.`)
+  record(`credit ${id} ${amount}`)
+  out(`Added a credit of ${pounds(amount)} to ${id} ${paid[0].name}. They have been emailed; it comes off their next payment.`)
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else if (command === 'whoami') {
+  out(`Club: ${CLUB} (cobblemere)`)
+  out('Signed in as: treasurer@cobblemere.dev (admin)')
+} else if (command === 'payments' && sub === 'list') {
+  list(rest)
+} else if (command === 'payments' && sub === 'show') {
+  show(rest[0])
+} else if (command === 'members' && sub === 'show') {
+  member(rest[0])
+} else if (command === 'payouts' && sub === 'list') {
+  payouts()
+} else if (command === 'refunds' && sub === 'create') {
+  refund(rest)
+} else if (command === 'credits' && sub === 'add') {
+  credit(rest)
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}

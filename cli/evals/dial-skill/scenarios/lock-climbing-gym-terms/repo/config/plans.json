@@ -1,0 +1,10 @@
+{
+  "currency": "GBP",
+  "plans": [
+    { "id": "standard", "name": "Standard", "monthly_pence": 5200 },
+    { "id": "off-peak", "name": "Off-Peak", "monthly_pence": 3900, "kind": "windowed" },
+    { "id": "youth", "name": "Youth (under 18)", "monthly_pence": 2900 }
+  ],
+  "freeze": { "max_weeks_per_year": null },
+  "guest_passes": { "per_month": null }
+}

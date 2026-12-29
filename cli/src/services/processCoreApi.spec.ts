@@ -1,30 +1,90 @@
+import { EventEmitter } from 'node:events'
+import { readdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
+import WebSocket from 'ws'
 import { TAB_KEY_OFF, TAB_RELAY_OFF } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
+import { runServiceProcess } from './process.js'
 import { agentsIn, daemonIn, isSession, processCoreApi, UNASKED, type ShownAgent } from './processCoreApi.js'
 import { turnsLink } from './turnsLink.js'
 
-it('asks the core to count Hachi\'s counters, never waiting on it nor throwing when it cannot', async () => {
+it('asks the core to count a service\'s counters, never waiting on it nor throwing when it cannot', async () => {
   const ask = vi.fn(async (): Promise<Record<string, unknown>> => ({ ok: true }))
   const api = processCoreApi('/data', 'messages', { ask })
-  api.count!('hachi_wake_done')
-  expect(ask).toHaveBeenCalledWith('count', { metric: 'hachi_wake_done' })
+  api.count!('agent_keys_sent')
+  expect(ask).toHaveBeenCalledWith('count', { metric: 'agent_keys_sent' })
   ask.mockRejectedValueOnce(new Error('Disconnected'))
-  expect(() => api.count!('hachi_turns_wake')).not.toThrow()
+  expect(() => api.count!('agent_messages_sent_across_tabs')).not.toThrow()
   await Promise.resolve()
-  expect(() => processCoreApi('/data', 'messages').count!('hachi_turns_wake')).not.toThrow()
 })
 
-it('asks the core to tell the windows a goal Hachi closed, never waiting on it nor throwing when it cannot', async () => {
-  const ask = vi.fn(async (): Promise<Record<string, unknown>> => ({ ok: true }))
-  const api = processCoreApi('/data', 'goals', { ask })
-  const done = { agentId: 'hachi', goalId: 'g1', title: 'flaky login test' }
-  api.clients.hachiGoalDone!(done)
-  expect(ask).toHaveBeenCalledWith('hachi_goal_done', done)
-  ask.mockRejectedValueOnce(new Error('Disconnected'))
-  expect(() => api.clients.hachiGoalDone!(done)).not.toThrow()
+/** The core's end of a service's link: what the service sent, and the core's word that it took the link. */
+class LinkSocket extends EventEmitter {
+  readyState: number = WebSocket.CONNECTING
+  readonly sent: Array<{ type: string; payload: Record<string, unknown> }> = []
+  send(data: string): void { this.sent.push(JSON.parse(data)) }
+  close(): void {}
+  open(): void { this.readyState = WebSocket.OPEN; this.emit('open') }
+  say(frame: unknown): void { this.emit('message', Buffer.from(JSON.stringify(frame))) }
+  drop(): void { this.readyState = WebSocket.CLOSED; this.emit('close', 1006) }
+  counts(): unknown[] { return this.sent.filter((frame) => frame.type === 'service_query' && frame.payload.query === 'count').map((frame) => frame.payload.metric) }
+}
+
+it('counts over the service\'s own link while the core holds it, from any copy of its API, and drops a count before and after (#5944)', async () => {
+  const socket = new LinkSocket()
+  const service = runServiceProcess({
+    name: 'accounts', socketPath: '/s', machineId: 'm', token: 't', requests: {}, env: {}, log: () => {},
+    connect: () => socket as unknown as WebSocket,
+  })
+  // A copy, as a service's handlers get it (framePublisher.ts `scope`): counts are looked up as they are made.
+  const api = { ...processCoreApi('/data', 'accounts') }
+  expect(() => api.count!('account_add_claude_ok')).not.toThrow()
+  socket.open()
+  api.count!('account_add_codex_ok')
+  socket.say({ type: 'connected' })
+  api.count!('account_switch_claude_tap_done')
+  expect(socket.counts()).toEqual(['account_switch_claude_tap_done'])
+  socket.drop()
+  expect(() => api.count!('account_remove_codex_in_use')).not.toThrow()
+  expect(socket.counts()).toEqual(['account_switch_claude_tap_done'])
+  service.stop()
   await Promise.resolve()
-  expect(() => processCoreApi('/data', 'goals').clients.hachiGoalDone!(done)).not.toThrow()
+})
+
+it('counts over the new link once the core takes the service back, and an older link closing leaves a newer one (#5944)', async () => {
+  const link = { name: 'accounts', socketPath: '/s', machineId: 'm', token: 't', requests: {}, env: {}, log: () => {}, initialBackoffMs: 0 }
+  const first = new LinkSocket(), back = new LinkSocket(), other = new LinkSocket()
+  let redialled!: () => void
+  const dialledAgain = new Promise<void>((resolve) => { redialled = resolve })
+  const sockets = [first, back]
+  const service = runServiceProcess({ ...link, connect: () => { const socket = sockets.shift()!; if (socket === back) redialled(); return socket as unknown as WebSocket } })
+  const api = processCoreApi('/data', 'accounts')
+  first.open(); first.say({ type: 'connected' })
+  first.drop()
+  await dialledAgain
+  back.open(); back.say({ type: 'connected' })
+  api.count!('account_add_claude_ok')
+  expect(back.counts()).toEqual(['account_add_claude_ok'])
+  // A second link under the same name (a test's, or a host's mistake): whichever closes, the one still open counts.
+  const second = runServiceProcess({ ...link, connect: () => other as unknown as WebSocket })
+  other.open(); other.say({ type: 'connected' })
+  service.stop(); back.drop()
+  api.count!('account_remove_codex_in_use')
+  expect(other.counts()).toEqual(['account_remove_codex_in_use'])
+  expect(back.counts()).toEqual(['account_add_claude_ok'])
+  second.stop(); other.drop()
+})
+
+it('builds each service\'s core API under the name it runs as, so its counts go over its own link', () => {
+  const dir = dirname(fileURLToPath(import.meta.url))
+  const built = readdirSync(dir).filter((file) => file.endsWith('Process.ts')).map((file) => {
+    const source = readFileSync(join(dir, file), 'utf8')
+    return { file, api: [...new Set([...source.matchAll(/processCoreApi\([^,]+,\s*'(\w+)'/g)].map((m) => m[1]))], runs: [...source.matchAll(/\bname: '(\w+)'/g)].map((m) => m[1]) }
+  }).filter((service) => service.api.length > 0)
+  expect(built.length).toBeGreaterThan(20)
+  for (const service of built) expect(service.api, service.file).toEqual(service.runs)
 })
 
 import { usageTarget } from '../lib/agentUsageWire.js'
@@ -80,11 +140,12 @@ describe('the core API a light service runs on in its own process', () => {
     api.agents.setRuntime('a1', 'opus')
     await expect(api.agents.fork('a1')).resolves.toEqual({ ok: false, error: 'UNSUPPORTED' })
     api.turns.send('a1', 'text')
-    api.turns.stop('a1')
+    api.turns.stop('a1', 'program')
     expect(await api.turns.recent('a1', 3)).toEqual([])
     expect(await api.turns.asks('a1')).toEqual([])
     api.questions.answer('a1', 'q', {})
     await expect(api.questions.answerReviewed({} as never)).resolves.toBe(false)
+    await expect(api.questions.open('a1')).resolves.toBeNull()
     expect(api.transcripts.databaseHistory(agent('a1'))).toBeUndefined()
     expect(await api.transcripts.lastTurn('s1')).toBeNull()
     await expect(api.account.mintGridName()).resolves.toBeNull()
@@ -95,7 +156,6 @@ describe('the core API a light service runs on in its own process', () => {
     api.clients.viewerChanged('a1')
     expect(api.clients.viewerFrame('c1', 'viewer_data', {})).toBe(false)
     api.clients.gridNamed('grid')
-    api.clients.gridModelsChanged()
     api.clients.dshInstallStatus({ phase: 'clone' })
     // What only the devices ask (services/devices.ts): nothing, from every other service.
     expect([api.machine.id(), api.machine.computerId(), api.machine.name()]).toEqual(['', '', ''])
@@ -107,12 +167,16 @@ describe('the core API a light service runs on in its own process', () => {
     const linked = processCoreApi('/data', 'messages', { ask })
     await expect(linked.agents.activity(['a1', 'a2'])).resolves.toEqual({ a1: 'working', a2: 'idle', a3: 'unknown' })
     expect(ask).toHaveBeenCalledWith('activity', { agentIds: ['a1', 'a2'] })
+    // A core that could not say is a failure, never an answer that names no agent (which is one not live): Agent Messages
+    // logs it (messages/mailbox.ts `turnClosed`, #5747). By the core's code, or NO_ACTIVITY.
     for (const answer of [{}, { activity: 'x' }, { activity: null }]) {
       ask.mockResolvedValueOnce(answer)
-      await expect(linked.agents.activity(['a1'])).resolves.toEqual({})
+      await expect(linked.agents.activity(['a1'])).rejects.toMatchObject({ code: 'NO_ACTIVITY' })
     }
+    ask.mockResolvedValueOnce({ error: 'SERVICE_UNAVAILABLE' })
+    await expect(linked.agents.activity(['a1'])).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' })
     ask.mockRejectedValueOnce(new Error('offline'))
-    await expect(linked.agents.activity(['a1'])).resolves.toEqual({})
+    await expect(linked.agents.activity(['a1'])).rejects.toThrow('offline')
     // The one-line summaries: none without a link; with one, the core's strings under the agents asked about. An older core
     // answers `activity` without `summaries`, and that reads as none.
     await expect(UNASKED.summaries()).resolves.toEqual({})
@@ -201,7 +265,7 @@ describe('the core API a light service runs on in its own process', () => {
 
   it('acts on the core for an experiment: agents made, turns stopped and delivered, windows told, each asked', async () => {
     const answers: Record<string, Record<string, unknown> | Error> = {
-      create: { ok: true, agentId: 'made' }, stop_turn: {}, windows: {}, deliver: {}, cancel_delivery: { cancelled: true },
+      create: { ok: true, agentId: 'made' }, stop_turn: { ok: true }, windows: {}, deliver: {}, cancel_delivery: { cancelled: true },
     }
     const ask = vi.fn(async (query: string) => {
       const answer = answers[query]
@@ -226,11 +290,11 @@ describe('the core API a light service runs on in its own process', () => {
     expect(api.agents.terminalAvailable('a1')).toBe(true)
     expect(api.agents.terminalAvailable('a2')).toBe(false)
     expect(api.agents.dsh(shown)).toEqual({ viewerUrl: 'http://127.0.0.1:1/', viewerName: 'CAD' })
-    api.turns.stop('a1')
+    expect(await api.turns.stop('a1', 'program')).toBe(true)
     api.clients.windows({ type: 'orchestrator_changed', payload: { id: 'p' } })
     answers.stop_turn = new Error('gone')
     answers.windows = new Error('gone')
-    api.turns.stop('a1')
+    expect(await api.turns.stop('a1', 'program')).toBe(false)
     api.clients.windows({ type: 'orchestrator_changed', payload: { id: 'p' } })
     api.turns.deliver('a1', 'go', 'd1')
     await new Promise((settle) => setTimeout(settle, 0))

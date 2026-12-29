@@ -417,9 +417,10 @@ class _ConnectorTile extends StatelessWidget {
                         ),
                       ),
                     ],
-                    if (card.state == 'reconnect') ...[
+                    // A custom server has no Reconnect button: the badge says it. Elsewhere the button does.
+                    if (card.state == 'reconnect' && card.custom) ...[
                       const SizedBox(width: 8),
-                      badge('Reconnect', Colors.amber),
+                      Flexible(child: badge('Reconnect', Colors.amber)),
                     ],
                   ],
                 ),

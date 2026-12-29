@@ -1,9 +1,12 @@
 import { unbindRegistrySession } from '../testing/registryFixtures.js'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { TRANSCRIPT_REPLACED } from '../engines/kit/identityScan.js'
+import { notAFile } from '../testing/notAFile.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
+import { TRANSCRIPT_BACK } from './transcriptControls.js'
 
 vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
 vi.mock('./bootId.js', async original => ({ ...await original<object>(), currentBootId: () => 'fixture-boot', bootChanged: () => false }))
@@ -55,6 +58,45 @@ it.each(['', '{', 'wrong-id'])('holds a saved unreadable identity (%s), preserve
   expect((await registry.revalidateBinding('fixture-0'))).toMatchObject({ sessionId: '', transcriptPath: null })
   expect(registry.bySession(ids[0]!)).toBeUndefined()
   expect(registry.bySession(ids[1]!)).toBeDefined()
+})
+
+it.skipIf(process.platform === 'win32')('a row whose transcript is not a regular file says the same words at load, at each pass and at a hook, until it is one', async () => {
+  const before = readFileSync(file, 'utf8')
+  notAFile(transcript(0)); registry.load()
+  expect(registry.byAgent('fixture-0')).toMatchObject({ sessionId: ids[0], transcriptPath: transcript(0), identityHold: TRANSCRIPT_REPLACED })
+  expect(registry.byAgent('fixture-1')).not.toHaveProperty('identityHold')
+  await expect(registry.revalidateBinding('fixture-0')).rejects.toMatchObject({ message: TRANSCRIPT_REPLACED })
+  await expect(registry.register({ engine: 'codex', sessionId: ids[0]!, transcriptPath: transcript(0), tmuxPane: '%1', cwd: root }))
+    .rejects.toMatchObject({ message: TRANSCRIPT_REPLACED })
+  expect(registry.byAgent('fixture-0')?.identityHold).toBe(TRANSCRIPT_REPLACED)
+  expect(readFileSync(file, 'utf8')).toBe(before)
+  rmSync(transcript(0)); writeFileSync(transcript(0), header(ids[0]!))
+  expect(await registry.revalidateBinding('fixture-0')).not.toHaveProperty('identityHold')
+})
+
+it.skipIf(process.platform === 'win32')('a row held so keeps its conversation while nothing is at its path, in the same words, and goes on once its transcript is back', async () => {
+  const before = readFileSync(file, 'utf8')
+  notAFile(transcript(0)); registry.load()
+  rmSync(transcript(0))
+  for (let pass = 0; pass < 2; pass++) {
+    await expect(registry.revalidateBinding('fixture-0')).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE', message: TRANSCRIPT_REPLACED })
+    expect(registry.byAgent('fixture-0')).toMatchObject({ sessionId: ids[0], transcriptPath: transcript(0), identityHold: TRANSCRIPT_REPLACED })
+  }
+  expect(readFileSync(file, 'utf8')).toBe(before)
+  writeFileSync(transcript(0), header(ids[0]!))
+  const back = await registry.revalidateBinding('fixture-0')
+  expect(back).toMatchObject({ sessionId: ids[0], transcriptPath: transcript(0), interpretationHold: TRANSCRIPT_BACK })
+  expect(back).not.toHaveProperty('identityHold')
+  registry.setIdentityHold('fixture-0', 'the binding file could not be read')
+  expect(await registry.revalidateBinding('fixture-0')).toMatchObject({ interpretationHold: 'Waiting for transcript interpretation to recover.' })
+})
+
+it.each(['held for another cause, nothing at its path', 'held so, another conversation\'s sub-agent at its path'] as const)('a row is released as before: %s', async kind => {
+  registry.setIdentityHold('fixture-0', kind.startsWith('held so') ? TRANSCRIPT_REPLACED : 'the binding file could not be read')
+  if (!kind.startsWith('held so')) rmSync(transcript(0))
+  else writeFileSync(transcript(0), JSON.stringify({ type: 'session_meta', payload: { id: ids[0], cwd: root,
+    source: { subagent: { thread_spawn: { parent_thread_id: ids[1] } } } } }) + '\n')
+  expect(await registry.revalidateBinding('fixture-0')).toMatchObject({ sessionId: '', transcriptPath: null })
 })
 
 it('restores every affected staged row when the shared root changes after file verification', async () => {
@@ -223,3 +265,53 @@ it.each(['identity', 'interpretation', 'unbound'] as const)('does not transfer t
   await binding.handleRegistered(result.entry, { ...result, hookEvent: 'UserPromptSubmit' })
   expect(attachSession).toHaveBeenCalledWith(result.entry, true, false, hold === 'unbound')
 })
+
+// CLI 0.7.3 and 0.7.4 bound a Claude session before its transcript existed, and saved that row.
+const claudeId = 'cccccccc-3333-4333-8333-cccccccccccc'
+const claudeFile = () => join(root, 'claude', 'projects', '-work', `${claudeId}.jsonl`)
+const claudeOpening = () => JSON.stringify({ type: 'user', sessionId: claudeId, cwd: root, isSidechain: false }) + '\n'
+const claudePlaces = {
+  'missing': () => mkdirSync(dirname(claudeFile()), { recursive: true }),
+  'missing with its folder': () => mkdirSync(dirname(dirname(claudeFile())), { recursive: true }),
+  'missing with its root': () => {},
+  'a link': () => {
+    mkdirSync(dirname(claudeFile()), { recursive: true })
+    writeFileSync(join(root, 'outside.jsonl'), claudeOpening()); symlinkSync(join(root, 'outside.jsonl'), claudeFile())
+  },
+  'a dangling link': () => { mkdirSync(dirname(claudeFile()), { recursive: true }); symlinkSync(join(root, 'absent.jsonl'), claudeFile()) },
+  'under a link': () => {
+    mkdirSync(dirname(dirname(claudeFile())), { recursive: true }); mkdirSync(join(root, 'outside'))
+    writeFileSync(join(root, 'outside', `${claudeId}.jsonl`), claudeOpening()); symlinkSync(join(root, 'outside'), dirname(claudeFile()))
+  },
+}
+it.each(Object.keys(claudePlaces) as Array<keyof typeof claudePlaces>)(
+  'keeps a saved Claude row whose transcript is %s, unbound and not held, until a hook names its written transcript', async place => {
+    claudePlaces[place]()
+    const rows = JSON.parse(readFileSync(file, 'utf8'))
+    const processIdentity = { pid: 5103, startMarker: 'fixture-start', executable: '<claude>' }
+    const runtimes = [{ backend: 'tmux', paneId: '%3' }]
+    rows.push({ ...rows[0], agentId: 'fixture-claude', engine: 'claude', sessionId: claudeId, transcriptPath: claudeFile(), boundAt: 1,
+      source: 'hook', projectDir: '-work', codexHome: null, runtimes, primaryRuntimeKey: rows[0].primaryRuntimeKey.replace('%1', '%3'), tmuxPane: '%3', processIdentity })
+    writeFileSync(file, JSON.stringify(rows), { mode: 0o600 })
+    vi.stubEnv('CLAUDE_PROJECTS_DIR', join(root, 'claude', 'projects'))
+    vi.resetModules(); ({ registry } = await import('./registry.js'))
+    registry.load(); await registry.flush()
+    const kept = { agentId: 'fixture-claude', engine: 'claude', active: true, cwd: root, tmuxPane: '%3', runtimes, processIdentity, sessionId: '', transcriptPath: null, boundAt: null }
+    expect(registry.byAgent('fixture-claude')).toMatchObject(kept)
+    expect(registry.byAgent('fixture-claude')).not.toHaveProperty('identityHold')
+    expect(registry.bySession(claudeId)).toBeUndefined()
+    expect(registry.bySession(ids[0]!)).toBeDefined()
+    // Saved that way: a second start reads the same row back.
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toContainEqual(expect.objectContaining(kept))
+    registry.load()
+    expect(registry.byAgent('fixture-claude')).toMatchObject(kept)
+    const hook = { engine: 'claude' as const, sessionId: claudeId, transcriptPath: claudeFile(), tmuxPane: '%3', cwd: root, processIdentity }
+    const early = (async () => await registry.register(hook))()
+    if (place === 'a link' || place === 'under a link') expect(await early).toBeNull()
+    else await expect(early).rejects.toThrow('the announced transcript is not yet available')
+    expect(registry.byAgent('fixture-claude')).toMatchObject(kept)
+    if (place.includes('link')) unlinkSync(place === 'under a link' ? dirname(claudeFile()) : claudeFile())
+    mkdirSync(dirname(claudeFile()), { recursive: true }); writeFileSync(claudeFile(), claudeOpening())
+    expect((await registry.register(hook))?.entry).toMatchObject({ agentId: 'fixture-claude', sessionId: claudeId, transcriptPath: claudeFile() })
+    expect(registry.byAgent('fixture-claude')).not.toHaveProperty('identityHold')
+  })

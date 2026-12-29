@@ -1,3 +1,4 @@
+import 'support/no_accounts.dart';
 import 'support/open_harness.dart';
 import 'support/new_agent_project.dart';
 
@@ -73,6 +74,7 @@ class _Connection extends WsConn {
   }) {
     if (type == 'engines_probe') return Future.value({'engines': []});
     if (type == 'dsh_list') return Future.value({'dsh': []});
+    if (type == 'accounts_list') noAccounts();
     if (type == 'codex_profiles_list') return Future.value({'profiles': []});
     final request = _Request(type, Map.of(payload));
     calls.add(request);
@@ -91,6 +93,7 @@ Future<void> _timeOut(
     folder: '/work',
     attempt: attempt,
   );
+  await pumpEventQueue();
   connection.calls.last.reply.completeError(
     const WsRequestTimeout('agent_create'),
   );
@@ -201,6 +204,7 @@ void main() {
     );
 
     final creating = app.createAgent('m', engine: 'codex', folder: '/work');
+    await pumpEventQueue();
     final request = connection.calls.single;
     request.reply.complete({
       'creationId': request.creationId,
@@ -470,6 +474,7 @@ void main() {
       folder: '/work',
       attempt: attempt,
     );
+    await pumpEventQueue();
     expect(connection.calls, hasLength(1));
     connection.calls.single.created();
     expect(await first, isNull);
@@ -480,6 +485,7 @@ void main() {
       folder: '/work',
       attempt: AgentCreationAttempt(),
     );
+    await pumpEventQueue();
     expect(
       connection.calls.last.creationId,
       isNot(connection.calls.first.creationId),
@@ -501,6 +507,7 @@ void main() {
         folder: '/work',
         attempt: attempt,
       );
+      await pumpEventQueue();
       connection.calls.single.held();
       expect(
         await create,
@@ -550,6 +557,7 @@ void main() {
       folder: '/work',
       attempt: attempt,
     );
+    await pumpEventQueue();
     connection.calls.single.held();
     await creating;
     expect(app.isDraftSwarm(target), isFalse);
@@ -580,6 +588,7 @@ void main() {
           folder: '/work',
           attempt: attempt,
         );
+        await pumpEventQueue();
         connection.calls.single.held();
         await create;
         final cancel = app.cancelAgentCreation(attempt);
@@ -770,7 +779,9 @@ void main() {
         expect(
           await recover,
           contains(
-            state == 'failed' ? 'Choose another folder' : 'no longer available',
+            state == 'failed'
+                ? 'Choose another project'
+                : 'no longer available',
           ),
         );
         expect(attempt.awaitingConfirmation, isFalse);
@@ -899,6 +910,7 @@ void main() {
         folder: '/work',
         attempt: attempt,
       );
+      await pumpEventQueue();
       connection.calls.last.reply.completeError(
         WsRequestFailure(
           responseType: 'agent_create_result',

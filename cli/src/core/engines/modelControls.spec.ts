@@ -4,6 +4,8 @@ import { encodeRuntimeProfile } from '../../engines/kit/runtime.js'
 import { RuntimeProfileControlError, type EngineModelControl, type ModelControlHost } from '../../engines/facets/modelControl.js'
 import { engineModelControlRequests } from '../../engines/worker/modelControlRequests.js'
 import { MODEL_CONTROL_APPLY, MODEL_CONTROL_CAPABILITIES, MODEL_CONTROL_HOST, MODEL_CONTROL_WAIT_MS, MODEL_CONTROL_CHECK_MS } from '../../engines/worker/modelControlProtocol.js'
+import { RuntimeProfileController, type RuntimeProfileControllerDeps } from '../../lib/runtimeControl.js'
+import { createEngineLinks } from './engineLinks.js'
 import { createModelControls } from './modelControls.js'
 
 const state = { model: null, effort: null, cliVersion: null, observedAt: null, mode: 'default' as const }
@@ -284,5 +286,59 @@ describe('model-control authority', () => {
     })
     await expect(s.port().apply(s.input)).rejects.toMatchObject({ code: 'BUSY' })
     expect(s.deps.key).not.toHaveBeenCalled()
+  })
+})
+
+describe('a model change across its worker\'s restart (#6061)', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+
+  it('a retry sent while the worker is down makes the change once, and the interrupted one sends nothing more', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const s = setup('claude'), links = createEngineLinks()
+    links.connected(s.service)
+    const down = () => { links.disconnected(s.service); s.controls.disconnected(s.service) }
+    const up = () => { links.connected(s.service); s.controls.connected(s.service) }
+    let controlled = false
+    const controller = new RuntimeProfileController({
+      engineLinks: links, modelControlFor: s.controls.forSession, getSession: () => s.session(),
+      readScreen: async () => ({ pane: { idle: true, draft: false, dialog: false, plan: false } }) as never,
+      manager: { getState: () => state, selectedModel: () => null, supportsControl: () => true, modelsForSession: async () => s.input.options,
+        beginControl: () => !controlled && (controlled = true), finishControl: () => { controlled = false }, cancelControl: () => { controlled = false },
+      } as unknown as RuntimeProfileControllerDeps['manager'],
+      validateRuntime: async () => true, capture: async () => 'screen', sendText: s.deps.text as never, sendLiteral: s.deps.text as never,
+      sendKey: s.deps.key as never, acquireInput: () => () => {},
+    })
+    const typed = () => s.deps.text.mock.calls.map(call => call[1])
+
+    // The first change typed its model, and its worker went before the effort.
+    const stopped = deferred<void>()
+    let late: Promise<boolean> | undefined
+    s.native.apply = vi.fn(async (_input, host) => {
+      await host.text('/model next')
+      down()
+      await stopped.promise
+      late = host.text('/effort late')
+      await late
+    })
+    const interrupted = controller.setProfile('agent', s.target.id).catch((error: { code?: string }) => error.code)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(typed()).toEqual(['/model next'])
+
+    s.native.apply = vi.fn(async (_input, host) => { await host.text('/model next'); await host.text('/effort high') })
+    let settled = false
+    const retry = controller.setProfile('agent', s.target.id).finally(() => { settled = true })
+    // What was left of the first one tries to go on, with the worker down: refused, and the retry still waits.
+    stopped.resolve()
+    expect(await interrupted).toBe('ENGINE_RESTARTING')
+    await expect(late).rejects.toMatchObject({ code: 'BUSY' })
+    await vi.advanceTimersByTimeAsync(2_500)
+    expect(settled).toBe(false)
+    expect(typed()).toEqual(['/model next'])
+
+    up()
+    await retry
+    expect(s.native.apply).toHaveBeenCalledOnce()
+    expect(typed()).toEqual(['/model next', '/model next', '/effort high'])
   })
 })

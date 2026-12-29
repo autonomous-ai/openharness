@@ -14,12 +14,12 @@ const output = new URL('../../assets/browser/browser_viewer.html', import.meta.u
 // hold. The flag is a live binding read only when encodings are sent, after
 // the handshake, so the probe resolves into it instead. Xvnc sends no H.264.
 const probe = 'supportsWebCodecsH264Decode = await _checkWebCodecsH264DecodeSupport();';
-// viewer.js reads noVNC's internals: RFB's _updateScale and _display to clip
-// to Chrome's window, and its Websock's queue to ack what was drawn. A noVNC
-// that renames any fails here, not as a page that silently stops clipping or
-// stalls its stream.
+// viewer.js reads noVNC's internals: RFB's _updateScale, _display and
+// _fixScrollbars to clip to Chrome's window, and its Websock's queue to ack
+// what was drawn. A noVNC that renames any fails here, not as a page that
+// silently stops clipping or stalls its stream.
 const internals = {
-  'rfb.js': ['    _updateScale() {', 'this._display = new Display(', 'this._sock = new Websock('],
+  'rfb.js': ['    _updateScale() {', 'this._display = new Display(', '    _fixScrollbars() {', 'this._sock = new Websock('],
   'websock.js': ['    rQlen() {'],
 };
 const noVnc = {

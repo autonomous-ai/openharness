@@ -6,6 +6,7 @@ import type { RegisteredSession } from '../../lib/registry.js'
 import type { ScreenReading } from '../../engines/facets/screen.js'
 import { controlTranscriptEvidence } from '../../engines/transcriptBindings.js'
 import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
+import { onPaneServer } from '../../lib/paneServers.js'
 import { createStopAgentService, type StopAgentServiceDeps } from '../../lib/stopAgentService.js'
 import { AgentRestartCoordinator } from '../../lib/restartAgent.js'
 import { TmuxBackend } from '../../lib/tmuxBackend.js'
@@ -28,7 +29,7 @@ vi.mock('../../engines/transcriptBindings.js', async original => ({ ...await ori
 const dispose: Array<() => void> = []
 afterEach(() => { for (const stop of dispose.splice(0)) stop(); vi.restoreAllMocks(); resetTmuxVersionCache() })
 const idleScreen = (): ScreenReading => ({ busy: false, activity: null, stoppedGoal: false,
-  pane: { idle: true, plan: false, dialog: false, draft: false }, question: null, messageHold: null, teamHold: null })
+  pane: { idle: true, plan: false, dialog: false, draft: false }, question: null, messageHold: null, teamHold: null, dialog: null })
 
 // The first group exercises each close await; the physical group additionally
 // installs the real Stop service and tmux queue before reaching the OS stub.
@@ -57,15 +58,16 @@ function setup(physical = false) {
   const beforeSignal = vi.fn(async () => {})
   native.execFile.mockReset().mockImplementation((file: string, args: string[], _options: unknown, done: (error: null, out: string, err: string) => void) => {
     expect(file).toBe('tmux')
-    expect(args).toEqual(['kill-pane', '-t', '%1'])
+    expect(args).toEqual(onPaneServer('1:1', 'kill-pane -t %1'))
     queueMicrotask(() => done(null, '', ''))
     return { kill: vi.fn() }
   })
   native.spawn.mockReset().mockImplementation(() => { throw Error('No fixture may spawn a host process') })
   const stopDeps: StopAgentServiceDeps = {
-    registry: { resolve: () => session },
+    registry: { resolve: () => session, list: () => session ? [session] : [] },
     stoppedAgents: { save: vi.fn(), finishResume: vi.fn() } as unknown as StopAgentServiceDeps['stoppedAgents'],
     restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(), backendFor: (() => { const tmux = new TmuxBackend(); return () => tmux })(),
+    serverOf: async () => '1:1',
     agentReconciler: { suppress: vi.fn(), holdRoute: vi.fn(), releaseRoute: vi.fn(), nudge: vi.fn() },
     forgetSession: vi.fn(async () => { stopped(); session = undefined }), markDeleted: vi.fn(), clearDeleted: vi.fn(), stopNative: vi.fn(async () => {}),
   }
@@ -103,9 +105,11 @@ function setup(physical = false) {
   }
 }
 
-it.each(['admissionHold', 'interpretationHold', 'identityHold', 'recovery'] as const)(
-  'automatic cleanup keeps old idle work while %s is unresolved; explicit now still closes', async hold => {
+it.each((['admissionHold', 'interpretationHold', 'identityHold', 'recovery'] as const)
+  .flatMap(hold => [['cursor', hold], ['claude', hold]] as const))(
+  'automatic cleanup keeps old idle %s work while %s is unresolved; explicit now still closes', async (engine, hold) => {
     const t = setup()
+    t.row().engine = engine
     if (hold === 'recovery') t.ready(false)
     else t.row()[hold] = 'Waiting for original native evidence.'
     await t.clean()

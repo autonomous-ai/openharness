@@ -1,8 +1,13 @@
-import { describe, expect, it, vi } from 'vitest'
-import type { Place } from './adapter.js'
-import type { HerdrPrompt } from './herdrClient.js'
+import { dirname } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { screenFor } from '../../engines/screens.js'
+import { fakeHerdr, type FakeHerdr } from '../../testing/fakeHerdr.js'
+import { RECORDED_HERDR } from '../../testing/recordedHerdr.js'
+import type { Pane, Place } from './adapter.js'
+import { createHerdrClient, type HerdrAnswer, type HerdrPrompt } from './herdrClient.js'
 import { createHerdrAdapter, herdrPaneParts, type HerdrAdapterDeps } from './herdr.js'
 import { ptyMaker } from './scannedApp.js'
+import { cutScreen, SCREEN_BOUNDS } from './screenRead.js'
 
 const FAKE_PATH_HERDR = '/fake/bin/herdr'
 
@@ -14,10 +19,11 @@ interface Call { file: string; args: string[]; timeoutMs: number }
  *  says otherwise. */
 function recorder(over: Partial<HerdrAdapterDeps> = {}, codes: Array<number | null> = []) {
   const calls: Call[] = []
-  const prompt = vi.fn(async (_paneId: string, _kind: string, _text: string): Promise<HerdrPrompt> => ({ outcome: 'sent' }))
+  const prompt = vi.fn(async (_paneId: string, _kind: string, _text: string, _session?: string): Promise<HerdrPrompt> => ({ outcome: 'sent' }))
   const socketStamp = vi.fn((): string | undefined => '1:1')
+  const request = vi.fn(async (_method: string, _params: Record<string, unknown>): Promise<HerdrAnswer> => ({ ok: false, fault: 'no_socket' }))
   // No herdr found running: herdr is on PATH or nowhere.
-  const client = { prompt, socketStamp, binary: (): string | undefined => undefined }
+  const client = { prompt, socketStamp, request, binary: (): string | undefined => undefined }
   const deps: HerdrAdapterDeps = {
     run: async (file, args, timeoutMs) => {
       calls.push({ file, args, timeoutMs })
@@ -28,10 +34,11 @@ function recorder(over: Partial<HerdrAdapterDeps> = {}, codes: Array<number | nu
     platform: 'darwin',
     client,
     front: () => 'terminal-app',
+    names: () => true,
     log: () => {},
     ...over,
   }
-  return { calls, prompt, socketStamp, adapter: createHerdrAdapter(deps) }
+  return { calls, prompt, socketStamp, request, adapter: createHerdrAdapter(deps) }
 }
 
 /** An agent at these hints, on a terminal herdr made. */
@@ -100,10 +107,10 @@ describe('the herdr adapter', () => {
   // herdr's zip on Windows puts it on no PATH: the herdr that wrote the marker is the one the client saw running.
   it('with no herdr on PATH a tap runs the herdr the client found running, and herdr on PATH first', async () => {
     const found = 'C:\\herdr\\herdr.exe'
-    const { calls, adapter } = recorder({ onPath: () => null, platform: 'win32', client: { prompt: vi.fn(), socketStamp: () => '1:1', binary: () => found } })
+    const { calls, adapter } = recorder({ onPath: () => null, platform: 'win32', client: { prompt: vi.fn(), request: vi.fn(), socketStamp: () => '1:1', binary: () => found } })
     expect(await adapter.focus(pane('w1:p2'))).toBe(true)
     expect(calls).toEqual([{ file: found, args: ['agent', 'focus', 'w1:p2'], timeoutMs: 10_000 }])
-    const onPath = recorder({ platform: 'win32', client: { prompt: vi.fn(), socketStamp: () => '1:1', binary: () => found } })
+    const onPath = recorder({ platform: 'win32', client: { prompt: vi.fn(), request: vi.fn(), socketStamp: () => '1:1', binary: () => found } })
     expect(await onPath.adapter.focus(pane('w1:p2'))).toBe(true)
     expect(onPath.calls).toEqual([focusCall('w1:p2')])
   })
@@ -149,6 +156,23 @@ describe('the herdr adapter', () => {
       expect(await adapter.prompt('w1:p2', 'codex', 'run the tests')).toEqual(answer)
       expect(prompt.mock.calls).toEqual([['w1:p2', 'codex', 'run the tests']])
     }
+  })
+
+  // A card's words are for the session that rang it, which the client's read of the pane must name.
+  it('the session a card\'s words are for goes to the client, by the prompt and by type', async () => {
+    const { adapter, prompt } = recorder()
+    expect(await adapter.prompt('w1:p2', 'claude', 'yes', 'S1')).toEqual({ outcome: 'sent' })
+    expect(await adapter.type!(pane('w1:p2:terminal-app'), 'and this', 'claude', () => true, 'S1')).toBe(true)
+    expect(prompt.mock.calls).toEqual([['w1:p2', 'claude', 'yes', 'S1'], ['w1:p2', 'claude', 'and this', 'S1']])
+  })
+
+  // Its read names a session only where herdr's Claude Code integration is in: without it, every card's words would be
+  // refused, however often they are said.
+  it('it holds a card\'s words to their session only in a pane whose session herdr\'s list names', () => {
+    const { adapter } = recorder({ names: (paneId) => paneId === 'w1:p2' })
+    const pins = (id: string) => (adapter.pins as (at: Pane) => boolean)(pane(id))
+    expect(['w1:p2', 'w1:p2:terminal-app', 'w1:p3', 'w1:p3:terminal-app', 'held:w1:p2', 'w1'].map(pins))
+      .toEqual([true, true, false, false, false, false])
   })
 
   it('paneKey is herdr:<pane id>', () => {
@@ -381,6 +405,73 @@ describe('the herdr adapter', () => {
       expect(await adapter.focus(pane('w1:p2'))).toBe(true)
       expect(prompt).toHaveBeenCalledTimes(4)
       expect(calls).toEqual([focusCall('w1:p2'), focusCall('w1:p2')])
+    })
+  })
+
+  // A startup dialog of an agent outside a pane, read from herdr's own screen of the pane (#5624, Task 5).
+  describe.skipIf(process.platform === 'win32')('a pane\'s screen', () => {
+    let server: FakeHerdr
+    beforeEach(async () => { server = await fakeHerdr() })
+    afterEach(async () => {
+      vi.useRealTimers()
+      await server.stop()
+    })
+    /** The adapter over the real client, on the fake herdr, which answers `pane.read` as herdr 0.9.5 was recorded to. */
+    const onFake = () => recorder({
+      client: createHerdrClient({
+        socketPath: server.path, endpoint: server.path, home: dirname(server.path), uid: process.getuid!(), platform: process.platform,
+        rows: async () => null,
+      }),
+    }).adapter
+    const readOf = (n: number) => server.requests.filter(({ request }) => (request as { method?: string }).method === 'pane.read')[n]
+
+    it('readScreen asks herdr for the pane\'s visible text', async () => {
+      const recorded = JSON.parse(RECORDED_HERDR.paneRead.answer).result.read.text as string
+      const text = await onFake().readScreen!(pane('w1:p1:terminal-app'), SCREEN_BOUNDS)
+      const { id: _id, ...asked } = JSON.parse(RECORDED_HERDR.paneRead.request)
+      expect(readOf(0).request).toEqual({ id: expect.any(String), ...asked })
+      expect(asked).toEqual({ method: 'pane.read', params: { pane_id: 'w1:p1', source: 'visible' } })
+      expect(text).toBe(cutScreen(recorded, SCREEN_BOUNDS))
+      expect(screenFor('claude').inspect(text!).dialog).toBe('trust')
+    })
+
+    it('a refused request or a failed socket reads null', async () => {
+      const adapter = onFake()
+      // herdr's recorded answer for a pane id no pane has: pane_not_found.
+      expect(await adapter.readScreen!(pane('w1:p9'), SCREEN_BOUNDS)).toBeNull()
+      server.answer('pane.read', 'close')
+      expect(await adapter.readScreen!(pane('w1:p1'), SCREEN_BOUNDS)).toBeNull()
+      await server.stop()
+      expect(await adapter.readScreen!(pane('w1:p1'), SCREEN_BOUNDS)).toBeNull()
+    })
+
+    it('an answer past 2 s reads null', async () => {
+      vi.useFakeTimers()
+      const { adapter, request } = recorder()
+      request.mockImplementation(() => new Promise<HerdrAnswer>(() => {}))
+      let read: string | null | undefined
+      void adapter.readScreen!(pane('w1:p1'), SCREEN_BOUNDS).then((text) => { read = text })
+      await vi.advanceTimersByTimeAsync(SCREEN_BOUNDS.timeoutMs - 1)
+      expect(read).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(read).toBeNull()
+      expect(request).toHaveBeenCalledOnce()
+    })
+
+    it('an answer whose text is no string reads null', async () => {
+      const adapter = onFake()
+      for (const result of [{ type: 'pane_read', read: { text: 7 } }, { type: 'pane_read', read: 'text' }, { type: 'pane_read' }]) {
+        server.answer('pane.read', { line: { result } })
+        expect(await adapter.readScreen!(pane('w1:p1'), SCREEN_BOUNDS), JSON.stringify(result)).toBeNull()
+      }
+    })
+
+    it('a pane id out of form is never asked', async () => {
+      const adapter = onFake()
+      for (const id of ['w1:p1; rm -rf /', 'w1', 'w1:p1:not-an-app']) {
+        expect(await adapter.readScreen!(pane(id), SCREEN_BOUNDS), id).toBeNull()
+      }
+      expect(readOf(0)).toBeUndefined()
     })
   })
 })

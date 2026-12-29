@@ -3,8 +3,9 @@ import type { AppPick, Nest, SwitchCause } from './types.js'
 /** How long an app stays in front before the dial follows it: a Cmd-Tab across apps moves nothing. */
 export const FRONT_SETTLE_MS = 1_000
 
-/** How long after the dial brings an app forward the next front report is taken for the dial's (spec §6,
- *  docs/plans/2026-11-26-dial-mux-host-pages-design.md). */
+/** How long after the dial's last bring the next front report, and those of the apps it brought, are taken for the
+ *  dial's (spec §6, docs/plans/2026-11-26-dial-mux-host-pages-design.md; §7,
+ *  docs/plans/2026-11-30-pro-app-swipe-design.md). */
 export const DIAL_BRINGS_MS = 2_000
 
 /** The multiplexers' pages: no app comes to the front as one of them, so the app the dial brings from there would turn
@@ -76,7 +77,11 @@ export class AppFilter {
   private cancelSettle: (() => void) | undefined
   /** Cancels the window `dialBrings` opened, while it is open. */
   private cancelDialBrings: (() => void) | undefined
-  /** The app reported in front inside that window, until its settle or the next front report. */
+  /** The apps brought in that window and not yet come, in the order of each one's last bring. */
+  private brought: string[] = []
+  /** No front report since the last bring, inside that window. */
+  private unreported = false
+  /** The app last reported in front, when that report was the dial's, until its settle. */
   private dialApp: string | undefined
 
   constructor(private readonly deps: AppFilterDeps) {}
@@ -107,23 +112,29 @@ export class AppFilter {
     return this.current
   }
 
-  /** The dial is bringing an app forward: the first front report within DIAL_BRINGS_MS is that app's. A timer through
-   *  `after`, as the filter's time comes in through `deps`; a bring whose app is in front already reports nothing, and
-   *  the window then closes on its own so the person's next switch turns the page. */
-  dialBrings(): void {
+  /** The dial is bringing an app forward (`app`, when the opener knows what its front report names): the first front
+   *  report within DIAL_BRINGS_MS is the dial's, and so is a later one of an app brought after the one just reported: two
+   *  quick swipes across two apps bring both before either came (2026-11-30). A report drops its app and those brought
+   *  before it, and one of an app not brought, or a settle, drops all: a bring whose app is in front already reports
+   *  nothing, and must leave no turn for the person's switch. A timer through `after`, as the filter's time comes in
+   *  through `deps`; the window then closes on its own so the person's next switch turns the page. */
+  dialBrings(app?: string): void {
     this.cancelDialBrings?.()
-    this.cancelDialBrings = this.deps.after(DIAL_BRINGS_MS, () => {
-      this.cancelDialBrings = undefined
-    })
+    this.cancelDialBrings = this.deps.after(DIAL_BRINGS_MS, () => this.endDialBrings())
+    this.unreported = true
+    if (app !== undefined) this.brought = [...this.brought.filter((other) => other !== app), app]
   }
 
   front(app: string): void {
     if (app === this.lastFront) return
     this.lastFront = app
     // Any app is the dial's: a Windows Terminal raised has no page, so the app cannot be named before it comes (spec §6).
-    this.dialApp = this.cancelDialBrings ? app : undefined
-    this.cancelDialBrings?.()
-    this.cancelDialBrings = undefined
+    // Only the first report since the last bring; a later one is the dial's by its name.
+    const at = this.brought.indexOf(app)
+    this.dialApp = this.unreported || at >= 0 ? app : undefined
+    this.brought = at < 0 ? [] : this.brought.slice(at + 1)
+    this.unreported = false
+    if (!this.brought.length) this.endDialBrings()
     this.cancelSettle?.()
     this.cancelSettle = this.deps.after(FRONT_SETTLE_MS, () => this.settle(app))
   }
@@ -163,6 +174,7 @@ export class AppFilter {
     this.cancelSettle = undefined
     const dials = app === this.dialApp
     this.dialApp = undefined
+    if (!this.unreported) this.endDialBrings()
     if (app !== this.settledFront) {
       this.pickedOnDial = false
       this.settledFront = app
@@ -181,6 +193,13 @@ export class AppFilter {
       }
     }
     this.deps.settled(app)
+  }
+
+  private endDialBrings(): void {
+    this.cancelDialBrings?.()
+    this.cancelDialBrings = undefined
+    this.brought = []
+    this.unreported = false
   }
 
   /** A page the default chose, none of whose agents is known to be there, once an app has a known agent. */

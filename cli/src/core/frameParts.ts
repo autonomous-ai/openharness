@@ -10,7 +10,7 @@ const UNSAFE = new Set(['__proto__', 'prototype', 'constructor', 'toJSON'])
 // These fields are session authority, never a service's display projection.
 const RESERVED = new Set(['id', 'agentId', 'sessionId', 'userId', 'name', 'nameChosen', 'title', 'status', 'activity',
   'closePlan', 'closeSupported', 'launch', 'identityHold', 'namedState', 'createdAt', 'updatedAt', 'lastOpenedAt',
-  'tokenUsage', 'outputStats', 'tmuxPane', 'terminal', 'engine', 'selectedModel', 'workspace', 'grid', 'codexHome',
+  'tokenUsage', 'outputStats', 'tmuxPane', 'terminal', 'engine', 'selectedModel', 'modelId', 'modelEffort', 'workspace', 'grid', 'codexHome',
   'claudeHome', 'launchArgs', 'forkedFrom', 'parentAgentId', 'startedBy', 'forkable', 'resumeMode', 'permissionMode',
   'bypassPermission', 'namedAgent', 'waitingFor', 'starting', 'gridLaunch', 'frameEpoch'])
 

@@ -1,0 +1,12 @@
+{
+  "id": "pbs_H3nQ8sDz5YcP",
+  "object": "shipment",
+  "reference": "TC-2041",
+  "service": "standard",
+  "status": "in_transit",
+  "tracking_number": "PB4185509214",
+  "estimated_delivery": "2026-12-09",
+  "label": { "url": "https://files.parcelbrae.com/labels/pbs_H3nQ8sDz5YcP.pdf", "format": "pdf" },
+  "parcel": { "weight_g": 410 },
+  "created": "2026-11-26T15:02:11Z"
+}

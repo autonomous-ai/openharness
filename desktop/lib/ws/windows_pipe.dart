@@ -85,6 +85,13 @@ final class PipeProtocolError extends PipeFailure {
   const PipeProtocolError(super.message);
 }
 
+/// No answer within the request's time ([PipeProtocolError]'s "too late"),
+/// told apart for a log line that names it.
+final class PipeTimedOut extends PipeProtocolError {
+  const PipeTimedOut()
+    : super('The Harness daemon did not answer on its private pipe in time.');
+}
+
 // The Windows errors the pipe can report (winerror.h).
 const errorFileNotFound = 2;
 const errorBrokenPipe = 109;

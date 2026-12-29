@@ -5,6 +5,7 @@ import type { AgentBrowserOptions } from './agentBrowser.js'
 import { agentBrowserCoreApi, runAgentBrowserService } from './agentBrowserProcess.js'
 import { encodeTerminalLocal, TerminalBinaryKind } from '../lib/terminalBinary.js'
 import { runServiceProcess, type CoreConnection, type ServiceProcessOptions } from './process.js'
+import { coreLinks } from './coreLinks.js'
 import { turnsLink } from './turnsLink.js'
 
 // The real default reaches a real socket: never in a test.
@@ -499,14 +500,17 @@ describe('the agent browser in its own process', () => {
     expect(heard).toHaveBeenLastCalledWith(expect.objectContaining({ deliveryId: 'agent-browser:a1:ready:2', state: 'unknown' }))
   })
 
-  it('counts through the core, and loses a count it cannot hand over', async () => {
+  it('counts over its own link, and loses a count it cannot hand over', async () => {
     const { options, api } = setup()
     api.count!('agent_browser_enabled')
-    const query = vi.fn(async () => { throw new Error('gone') })
-    options.onConnected!({ query } as CoreConnection)
-    api.count!('agent_browser_start_ok')
-    expect(query).toHaveBeenCalledWith('count', { metric: 'agent_browser_start_ok' })
-    await Promise.resolve()
+    const query = vi.fn(async (): Promise<Record<string, unknown>> => { throw new Error('gone') })
+    // As the service's process holds it while connected (services/process.ts), under the name it runs as.
+    coreLinks.set(options.name, { query })
+    try {
+      api.count!('agent_browser_start_ok')
+      expect(query.mock.calls).toEqual([['count', { metric: 'agent_browser_start_ok' }]])
+      await Promise.resolve()
+    } finally { coreLinks.delete(options.name) }
   })
 
   it('stops the browsers\' watch with the process', () => {

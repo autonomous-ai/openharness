@@ -3,7 +3,7 @@ import { consentKey } from './consentStore.js'
 import { MessageDirectory, type DirectoryTab } from './directory.js'
 import { header, parseMessage, type Message } from './model.js'
 import type { Roster } from './roster.js'
-import { accountLabel, accountsIn, markerLabel, markerName, markerNameWithId, sharedTabsFor } from './sharedDirectory.js'
+import { accountLabel, accountsIn, markerLabel, markerName, markerNameWithId, memberDeskTabId, sharedTabsFor } from './sharedDirectory.js'
 
 /* The directory's side of shared tabs (sharedDirectory.ts): the rosters this computer holds, merged into the account's
  * desk tabs, and the words other accounts are named by. */
@@ -33,7 +33,8 @@ const desk = (): DirectoryTab[] => [
   { id: 'notes', name: 'New Tab', named: false, panes: [{ machineId: 'm1', agentId: 'lead' }] },
 ]
 /** Alice's account on m1, with its machines as its directory lists them, and her lead in Dave's tab, which m1 asked for. */
-const ALICE = { accountId: 'u-alice', machineId: 'm1', machineIds: new Set(['m1', 'm2']), consent: new Set([consentKey(THEIRS, 'm1', 'lead')]) }
+const ALICE = { accountId: 'u-alice', machineId: 'm1', machineIds: new Set(['m1', 'm2']), consent: new Set([consentKey(THEIRS, 'm1', 'lead')]),
+  memberTabs: new Set<string>() }
 
 describe('shared tabs in the directory', () => {
   it('the owner\'s desk tab gains the other accounts\' harnesses, each with its account, name and engine; its own are not repeated', () => {
@@ -81,6 +82,33 @@ describe('shared tabs in the directory', () => {
     expect(sharedTabsFor([owned], asked([]), () => 'app', desk())[0].panes).toContainEqual({ machineId: 'm1', agentId: 'lead' })
   })
 
+  it('names the desk tab a member\'s Desktop shows another account\'s tab in as the Desktop does', () => {
+    // The pair the Desktop's own test pins (shared_tab_placement_test.dart): the first 32 hex of
+    // sha256('harness-member-tab' + sharedTabId).
+    expect(memberDeskTabId('a'.repeat(24))).toBe('cd442ba11c62db807e48f4021695be72')
+  })
+
+  it('a harness of the account working in another account\'s tab, in the desk tab its Desktop shows that tab in, is not the account\'s', async () => {
+    // Dave's tab, as Alice's Desktop shows it (memberDeskTabId(THEIRS)): her lead works there; ops is in her own `app`.
+    const lead = { machineId: 'm1', agentId: 'lead' }, ops = { machineId: 'm1', agentId: 'ops' }
+    const directory = new MessageDirectory({ self: () => 'm1', extra: (tabs) => sharedTabsFor([member], ALICE, () => null, tabs),
+      read: async () => ({ revision: 1, machines: [], tabs: [{ id: 'app', name: 'app', panes: [ops] },
+        { id: '6b254f710b5fea86c299aa2f174000c8', name: 'ops', panes: [lead, { machineId: 'md', agentId: 'ops-lead' }] }] }) })
+    await directory.refresh(true)
+    expect(directory.account().members).toEqual([ops])
+    expect(directory.account().tabs.map((t) => t.id)).toEqual(['app'])
+    // In Dave's tab it is a teammate as before.
+    expect(directory.shared(lead, { machineId: 'md', agentId: 'ops-lead' })).toMatchObject({ id: THEIRS })
+  })
+
+  it('the desk tab a member\'s Desktop shows another account\'s tab in is that tab\'s, its owner\'s key pinned here or not', () => {
+    // Dave's tab as the shares read lists it, with no roster of it held here: its owner's key not pinned yet, or not
+    // trusted again.
+    const shown: DirectoryTab = { id: memberDeskTabId(THEIRS), name: 'ops', named: true, panes: [{ machineId: 'm1', agentId: 'lead' }] }
+    const tabs = sharedTabsFor([], { ...ALICE, memberTabs: new Set([THEIRS]) }, () => null, [...desk(), shown])
+    expect(tabs).toEqual([...desk(), { ...shown, theirs: THEIRS }])
+  })
+
   it('shows no character that could redraw a terminal or pass one name for another', () => {
     const sly: Roster = { ...member, name: 'o‮ps\u0007', harnesses: [harness('u-dave', 'md', 'x', 'a​pi\u001b[2J', 'co\u0000dex')] }
     expect(sharedTabsFor([sly], ALICE, () => null, [])[0]).toMatchObject({ name: 'ops', panes: [{ name: 'api[2J', engine: 'codex' }] })
@@ -106,8 +134,8 @@ describe('another account\'s harness is that account\'s only as a roster says', 
   it('a desk pane alone never makes another account\'s harness a teammate; with an account, only a roster\'s entry under it counts', async () => {
     let deskTab: string | null = null
     const lead = { machineId: 'm1', agentId: 'lead' }, bob = { machineId: 'mb', agentId: 'api' }
-    const directory = new MessageDirectory({ extra: (tabs) => sharedTabsFor([owned], ALICE, () => deskTab, tabs),
-      read: async () => ({ revision: 1, machines: [], tabs: carried() }) })
+    const directory = new MessageDirectory({ extra: (tabs) => sharedTabsFor([owned], ALICE, () => deskTab, tabs), self: () => 'm1',
+      read: async () => ({ revision: 1, machines: [{ machineId: 'm2', name: null }], tabs: carried() }) })
     await directory.refresh(true)
     // The shares not read yet: the roster adds nothing, and the desk's word for Bob's harness counts for nothing either.
     expect(directory.peers(lead)).toEqual([{ machineId: 'm2', agentId: 'phone' }])
@@ -138,7 +166,7 @@ describe('this account\'s machines are its own, whatever a roster says', () => {
   it('the directory gives the machines it read with the desk, this computer\'s besides', async () => {
     const lead = { machineId: 'm1', agentId: 'lead' }
     const directory = new MessageDirectory({
-      extra: (tabs, machines) => sharedTabsFor(lying, { ...ALICE, machineIds: new Set(['m1', ...machines.keys()]) }, () => 'app', tabs),
+      extra: (tabs, machines) => sharedTabsFor(lying, { ...ALICE, machineIds: new Set(['m1', ...machines.keys()]) }, () => 'app', tabs), self: () => 'm1',
       read: async () => ({ revision: 1, machines: [{ machineId: 'm2', name: 'laptop' }], tabs: desk() }) })
     await directory.refresh(true)
     expect(directory.shared({ machineId: 'm2', agentId: 'phone' }, lead)).toMatchObject({ id: 'app' })
@@ -205,7 +233,7 @@ describe('the directory with shared tabs merged in', () => {
     let rosters: Roster[] = []
     const changed = vi.fn()
     const lead = { machineId: 'm1', agentId: 'lead' }
-    const directory = new MessageDirectory({ changed, extra: (tabs) => sharedTabsFor(rosters, ALICE, () => 'app', tabs),
+    const directory = new MessageDirectory({ changed, extra: (tabs) => sharedTabsFor(rosters, ALICE, () => 'app', tabs), self: () => 'm1',
       read: async () => ({ revision: 1, machines: [], tabs: [{ id: 'app', name: 'app', panes: [lead] }] }) })
     // Nothing read yet: nothing to merge into.
     directory.rebuild()

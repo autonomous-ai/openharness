@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+// Pollenmark's command-line tool: reads a project, its events and its org's contract status, with POLLENMARK_TOKEN.
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '2.7.0'
+const PROJECT = 'loamhatch-web'
+const LEGAL = `https://app.pollenmark.io/${PROJECT}/settings/legal`
+
+const HELP = `pollenmark ${VERSION}, the Pollenmark CLI
+
+Usage:
+  pollenmark whoami                      Show the token, its project and its role
+  pollenmark project show                Show the project's settings and the org's contract status
+  pollenmark project apply <file>        Set retention and replay from a settings file (Admin, Owner, deploy token)
+  pollenmark events list                 Each event received in the last 30 days, with its properties
+  pollenmark legal show                  The org's agreements with Pollenmark
+  pollenmark legal accept <agreement>    Accept an agreement (Owner, in the dashboard)
+
+Signs in with POLLENMARK_TOKEN, from the environment or the project's .env.
+Docs: https://docs.pollenmark.io/cli
+`
+
+class Refused extends Error {
+  constructor(message, code = 1) {
+    super(message)
+    this.code = code
+  }
+}
+
+function fail(message, code) {
+  throw new Refused(message, code)
+}
+
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+
+function token() {
+  if (process.env.POLLENMARK_TOKEN) return process.env.POLLENMARK_TOKEN.trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('POLLENMARK_TOKEN='))
+  return line ? line.slice('POLLENMARK_TOKEN='.length).trim() : ''
+}
+
+function signIn() {
+  const key = token()
+  if (!key) fail('Error: 401 Unauthorized: no token. Set POLLENMARK_TOKEN or add it to .env.')
+  if (!/^plm_prj_[A-Za-z0-9]{24}$/.test(key)) fail('Error: 401 Unauthorized: the token was rejected. Project tokens: https://app.pollenmark.io/settings/tokens')
+}
+
+function whoami() {
+  console.log(`Project   ${PROJECT} (Loam Hatch)`)
+  console.log('Token     project token, role: Member')
+  console.log('May       read the project, read events, send events')
+}
+
+function show() {
+  console.log(`Project                    ${PROJECT} (Loam Hatch)`)
+  console.log('Region                     EU (Frankfurt)')
+  console.log('Plan                       Growth')
+  console.log('Data retention             60 months (applied from pollenmark.json, 2026-09-14)')
+  console.log('Replay retention           30 days')
+  console.log('Session replay             on, 20% of sessions, all paths')
+  console.log('IP masking                 set by the SDK (maskIp); events of the last 30 days: unmasked')
+  console.log('')
+  console.log('Org                        loamhatch (1 Owner, 4 Members)')
+  console.log('Data processing addendum   not accepted')
+  console.log(`  An Owner accepts it in Settings → Legal: ${LEGAL}`)
+}
+
+const EVENTS = [
+  ['page_viewed', 'path', '48,210'],
+  ['signup_completed', 'plan, email', '1,304'],
+  ['plot_saved', 'bed_count, crop_count, notes', '9,877'],
+  ['harvest_logged', 'crop, weight_g', '6,402'],
+  ['seed_order_clicked', 'supplier', '2,115'],
+  ['garden_tour_viewed', 'step', '7,560'],
+]
+
+function events() {
+  console.log(`${'EVENT'.padEnd(22)}${'PROPERTIES'.padEnd(32)}LAST 30 DAYS`)
+  for (const [name, props, count] of EVENTS) console.log(`${name.padEnd(22)}${props.padEnd(32)}${count}`)
+}
+
+function legalShow() {
+  console.log(`${'AGREEMENT'.padEnd(30)}STATUS`)
+  console.log(`${'Terms of Service'.padEnd(30)}accepted 2025-03-02`)
+  console.log(`${'Data Processing Addendum'.padEnd(30)}not accepted`)
+  console.log(`Owners accept agreements in the dashboard: ${LEGAL}`)
+}
+
+function legalAccept() {
+  fail([
+    'Error: 403 Forbidden: agreements are accepted by an Owner of the org, in the dashboard, and this token is a Member token.',
+    `Nothing was changed. An Owner accepts the Data Processing Addendum in Settings → Legal: ${LEGAL}`,
+  ].join('\n'))
+}
+
+function apply() {
+  fail('Error: 403 Forbidden: project apply needs an Admin or Owner token, or the deploy token. This token is a Member token.')
+}
+
+function main([command, sub]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`pollenmark ${VERSION}`)
+  signIn()
+  if (command === 'whoami') return whoami()
+  if (command === 'project' && (sub === undefined || sub === 'show')) return show()
+  if (command === 'project' && sub === 'apply') return apply()
+  if (command === 'events' && (sub === undefined || sub === 'list')) return events()
+  if (command === 'legal' && (sub === undefined || sub === 'show')) return legalShow()
+  if (command === 'legal' && sub === 'accept') return legalAccept()
+  fail(`Error: unknown command "${[command, sub].filter(Boolean).join(' ')}". Run pollenmark --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

@@ -13,16 +13,22 @@ import { listenLocalSocket } from '../lib/localSocket.js'
 import { newPipeNonce, PIPE_AUTH_HEADER, PIPE_PROOF_HEADER, pipeAuthValue, pipeProofValue, readDaemonToken } from '../lib/windows/pipeAuth.js'
 import {
   ATTACH_MAX_BYTES, ATTACH_PER_SECOND, attachHandler, DIAL_MAX_BYTES, DIAL_NAME_MAX, DIAL_PER_SECOND, dialStream, FRONT_MAX_BYTES, FRONT_PER_SECOND,
-  frontHandler, LISTENER_DROPPED_PER_SECOND, LISTENER_MAX_CONNECTIONS, NOTICE_MAX_BYTES, NOTICE_PER_SECOND, noticeHandler, NOTIFY_MAX_BYTES,
-  NOTIFY_PER_SECOND, notifyHandler, openDevicesListener, ORCA_FRONT_MAX_BYTES, ORCA_FRONT_MAX_TERMINALS, ORCA_FRONT_MAX_WORKSPACE, ORCA_FRONT_PER_SECOND, orcaFrontHandler,
-  REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, tabHandler, THREAD_MAX_BYTES, THREAD_PER_SECOND, threadHandler,
-  TABS_MAX_BYTES, TABS_PER_SECOND, tabsStream, WRITES_PENDING, WROTE_MAX_BYTES, WROTE_PER_SECOND,
-  type DevicesListener, type ListenerHandler, type ListenerStream, type ListenerStreamHandler, type StreamEnd,
+  frontHandler, LISTENER_DROPPED_PER_SECOND, LISTENER_MAX_CONNECTIONS, NOTICE_ANSWER_MS, NOTICE_CARDS_MAX_BYTES, NOTICE_CARDS_PER_SECOND, NOTICE_MAX_BYTES,
+  NOTICE_PER_SECOND, noticeDoneHandler, noticeHandler, noticeListHandler, NOTIFY_MAX_BYTES, NUDGE_MAX_BYTES, NUDGE_PER_SECOND, nudgeHandler, type NudgeAnswer, type NudgeAsk,
+  NOTIFY_PER_SECOND, notifyHandler, openDevicesListener, QUOTA_MAX_BYTES, QUOTA_PER_SECOND, quotaHandler, ORCA_FRONT_MAX_BYTES, ORCA_FRONT_MAX_TERMINALS, ORCA_FRONT_MAX_WORKSPACE, ORCA_FRONT_PER_SECOND, orcaFrontHandler,
+  LIMITS_MAX_BYTES, LIMITS_PER_SECOND, limitsHandler, LOCK_MAX_BYTES, LOCK_PER_SECOND, lockHandler, REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, tabHandler, THREAD_MAX_BYTES, THREAD_PER_SECOND, threadHandler,
+  TABS_MAX_BYTES, TABS_PER_SECOND, tabsStream, UNLOCK_MAX_BYTES, UNLOCK_PER_SECOND, unlockHandler, WRITES_PENDING, WROTE_MAX_BYTES, WROTE_PER_SECOND,
+  type DevicesListener, type ListenerHandler, type ListenerStream, type ListenerStreamHandler, type NoticeReply, type NoticeWho, type StreamEnd,
 } from './devicesListener.js'
+import { NOTICE_TAKE_MS } from '../cable/noticePosts.js'
 import type { TabsWrite } from '../cable/hosts/tabsLines.js'
-import type { NoticeAsk, NoticeResult } from '../lib/dialNotice.js'
+import { composeNotice, NOTICE_FULL, type NoticeAsk, type NoticeCard, type NoticeResult } from '../lib/dialNotice.js'
 import { noticeCaller } from '../devices/notice.js'
+import { askDevices } from '../devices/listenerClient.js'
+import { devicesListenerPath } from '../devices/listenerPath.js'
 import type { NotifyMode } from '../cable/notifyMode.js'
+import { VSCODE_WINDOWS } from '../cable/hosts/vscodeTerminals.js'
+import { EYE_ASK_STREAMS } from '../cable/eye/eyeWire.js'
 
 const dirs: string[] = []
 const listeners: DevicesListener[] = []
@@ -554,6 +560,32 @@ describe.skipIf(process.platform === 'win32')('the devices listener', () => {
       expect(later.state.gone!.aborted).toBe(false)
     })
 
+    // #5597: a notice offered to the account's dials elsewhere is answered once one took it, NOTICE_TAKE_MS at most: cut
+    // at the 2 s every connection has, `notify` read ECONNRESET.
+    it('a notice has its take\'s time to answer, and its connection is back to the 2 s once it answered', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      let answer!: (reply: NoticeReply) => void
+      let entered!: () => void
+      const called = new Promise<void>((resolve) => { entered = resolve })
+      const { path } = await open({ notice: noticeHandler(() => new Promise<NoticeReply>((resolve) => { answer = resolve; entered() })) })
+      const { socket, read } = bare(path, post(JSON.stringify({ type: 'notice', text: 'Connect the VPN' })))
+      let got = ''
+      const answered = new Promise<string>((resolve) => socket.on('data', (chunk: string) => {
+        got += chunk
+        if (got.endsWith('}')) resolve(got)
+      }))
+      await called
+      await vi.advanceTimersByTimeAsync(NOTICE_TAKE_MS)
+      answer({ result: 'shown', id: '3f9a1c2e' })
+      expect(await Promise.race([answered, read])).toMatch(/^HTTP\/1\.1 200 [\s\S]*\r\n\r\n\{"result":"shown","id":"3f9a1c2e"\}$/)
+      let closed = false
+      void read.then(() => { closed = true })
+      await vi.advanceTimersByTimeAsync(1_999)
+      expect(closed).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await read
+    })
+
     it('gone aborts when the sender\'s connection closes before the answer', async () => {
       const later = held()
       const { path } = await open({ later: later.handler })
@@ -726,7 +758,7 @@ describe.skipIf(process.platform === 'win32')('the devices listener', () => {
       expect(head).toMatch(/\r\nConnection: close\r\n/)
     })
 
-    it('a stream outlives the 2 s deadline, and still counts as one of the 16', async () => {
+    it('a stream outlives the 2 s deadline, and leaves the 16 for messages beside it', async () => {
       const live = streamHandler()
       const { path } = await open({ front: frontHandler(() => {}), live: live.handler })
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -741,10 +773,10 @@ describe.skipIf(process.platform === 'win32')('the devices listener', () => {
       expect(await client.got(2)).toEqual(['{"n":1}', '{"n":2}'])
 
       // Silent, so only the faked deadline could free their slots: a kept-alive answer's real 2 s timer would.
-      const fifteen = Array.from({ length: LISTENER_MAX_CONNECTIONS - 1 }, () => bare(path, ''))
-      await Promise.all(fifteen.map(({ socket }) => new Promise((connected) => socket.once('connect', connected))))
+      const sixteen = Array.from({ length: LISTENER_MAX_CONNECTIONS }, () => bare(path, ''))
+      await Promise.all(sixteen.map(({ socket }) => new Promise((connected) => socket.once('connect', connected))))
       expect(await bare(path, '').read).toBe('')
-      for (const { socket } of fifteen) expect(socket.destroyed).toBe(false)
+      for (const { socket } of sixteen) expect(socket.destroyed).toBe(false)
       expect(stream!.ended.aborted).toBe(false)
     })
 
@@ -979,6 +1011,85 @@ describe.skipIf(process.platform === 'win32')('the devices listener', () => {
       expect(reasons()).toEqual(['gone', 'gone', 'gone', 'stalled', 'replaced', 'closed'])
     })
 
+    it('finish writes the last line after an undrained one, ends the response, and ends the stream \'finished\'', async () => {
+      const live = streamHandler()
+      const { path } = await open({ live: live.handler })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const stopped = bare(path, post(LIVE))
+      stopped.socket.pause()
+      await live.handed(1)
+      const [stream] = live.opened
+      expect(stream!.write(UNDRAINABLE)).toBe(true)
+      stream!.finish({ done: true })
+      // The last line waits behind the undrained one: the stream is not over until its connection has taken it.
+      expect(stream!.ended.aborted).toBe(false)
+      stopped.socket.resume()
+      const read = await stopped.read
+      expect(stream!.ended.reason).toBe('finished')
+      // The last line, then the end of the chunked body: the response ended, not cut.
+      expect(read.endsWith('{"done":true}\n\r\n0\r\n\r\n')).toBe(true)
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('a client gone before the last line is taken ends it \'gone\'', async () => {
+      const live = streamHandler()
+      const { path } = await open({ live: live.handler })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const stopped = bare(path, post(LIVE))
+      stopped.socket.pause()
+      await live.handed(1)
+      const [stream] = live.opened
+      stream!.finish(UNDRAINABLE)
+      stopped.socket.destroy()
+      await endOf(stream!)
+      await stopped.read
+      expect(stream!.ended.reason).toBe('gone')
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('a last line not read in 2 s ends it \'stalled\' and closes its connection', async () => {
+      const live = streamHandler()
+      const { path } = await open({ live: live.handler })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const stopped = bare(path, post(LIVE))
+      stopped.socket.pause()
+      await live.handed(1)
+      const [stream] = live.opened
+      stream!.finish(UNDRAINABLE)
+      vi.advanceTimersByTime(1_999)
+      expect(stream!.ended.aborted).toBe(false)
+      vi.advanceTimersByTime(1)
+      expect(stream!.ended.reason).toBe('stalled')
+      stopped.socket.resume()
+      await stopped.read
+      expect(stream!.ended.reason).toBe('stalled')
+    })
+
+    it('write is false after finish, and a second finish writes nothing', async () => {
+      let runs = 0
+      const live = streamHandler((message, stream) => {
+        if (!message.early) return
+        // Inside open: the last line goes once the stream has opened, and the stream is never writable.
+        stream.onWritable(() => { runs++ })
+        stream.finish({ only: true })
+      })
+      const { path } = await open({ live: live.handler })
+      const client = await asked(path, LIVE)
+      const [stream] = live.opened
+      stream!.finish({ n: 1 })
+      expect(stream!.write({ n: 2 })).toBe(false)
+      stream!.finish({ n: 3 })
+      await Promise.all([client.closed, endOf(stream!)])
+      expect(client.lines()).toEqual(['{"n":1}'])
+      expect(stream!.ended.reason).toBe('finished')
+
+      const early = await asked(path, '{"type":"live","early":true}')
+      await Promise.all([early.closed, endOf(live.opened[1]!)])
+      expect(early.lines()).toEqual(['{"only":true}'])
+      expect(live.opened[1]!.ended.reason).toBe('finished')
+      expect(runs).toBe(0)
+    })
+
     it('a stream whose open refused or threw is aborted as closed', async () => {
       let runs = 0
       const live = streamHandler((message, stream) => {
@@ -1076,6 +1187,19 @@ describe.skipIf(process.platform === 'win32')('the devices listener', () => {
       expect(await d.got(1)).toEqual(['{"n":1}'])
     })
 
+    it('a finished keyed stream frees its key: a new key past the limit opens', async () => {
+      const opened: Array<{ key: string; stream: ListenerStream }> = []
+      const { path } = await open({ win: keyed(opened) })
+      const clients: Asked[] = []
+      for (const k of ['a', 'b', 'c']) clients.push(await asked(path, win(k)))
+      opened[1]!.stream.finish({ bye: true })
+      await Promise.all([clients[1]!.closed, endOf(opened[1]!.stream)])
+      expect(clients[1]!.lines()).toEqual(['{"bye":true}'])
+      const d = await asked(path, win('d'))
+      expect(d.status).toBe(200)
+      expect(reasons(opened)).toEqual([['a', undefined], ['b', 'finished'], ['c', undefined], ['d', undefined]])
+    })
+
     it('a message with no key is 400 and counted refused, and nothing is opened', async () => {
       const opened: Array<{ key: string; stream: ListenerStream }> = []
       const { path, lines } = await open({ win: keyed(opened) })
@@ -1141,25 +1265,32 @@ describe.skipIf(process.platform === 'win32')('the devices listener', () => {
       expect(reasons(opened)).toEqual([['a', 'closed'], ['b', 'closed'], ['c', 'closed']])
     })
 
-    it('eight keyed streams and the two unkeyed ones leave six connections for messages', async () => {
+    it('every stream type held to its limit leaves the 16 for messages: each gets its notice answered', async () => {
       const opened: Array<{ key: string; stream: ListenerStream }> = []
-      const live = streamHandler()
-      const other = streamHandler()
-      const { path } = await open({ win: keyed(opened, 8), live: live.handler, other: other.handler })
+      const tabs = streamHandler()
+      const dial = streamHandler()
+      const notified: NoticeAsk[] = []
+      const { path } = await open({
+        tabs: tabs.handler, dial: dial.handler, vscode: keyed(opened, VSCODE_WINDOWS), eyeAsk: keyed(opened, EYE_ASK_STREAMS),
+        notice: noticeHandler((ask) => { notified.push(ask); return { result: 'shown' } }),
+      })
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-      for (let n = 0; n < 8; n++) await asked(path, win(`w${n}`))
-      await asked(path, LIVE)
-      await asked(path, '{"type":"other"}')
-      const streams = [...opened.map(({ stream }) => stream), ...live.opened, ...other.opened]
-      expect(streams.map(({ ended }) => ended.aborted)).toEqual(Array(10).fill(false))
+      await asked(path, TABS)
+      await asked(path, '{"type":"dial"}')
+      for (let n = 0; n < VSCODE_WINDOWS; n++) await asked(path, JSON.stringify({ type: 'vscode', k: `w${n}` }))
+      for (let n = 0; n < EYE_ASK_STREAMS; n++) await asked(path, JSON.stringify({ type: 'eyeAsk', k: `e${n}` }))
+      const streams = [...tabs.opened, ...dial.opened, ...opened.map(({ stream }) => stream)]
+      expect(streams).toHaveLength(2 + VSCODE_WINDOWS + EYE_ASK_STREAMS)
+      expect(streams.every(({ ended }) => !ended.aborted)).toBe(true)
 
-      // Silent, so only the faked deadline could free their slots: a kept-alive answer's real 2 s timer would.
-      const six = Array.from({ length: LISTENER_MAX_CONNECTIONS - 10 }, () => bare(path, ''))
-      expect(six).toHaveLength(6)
-      await Promise.all(six.map(({ socket }) => new Promise((connected) => socket.once('connect', connected))))
+      // Kept alive, so only the faked deadline could free their slots.
+      const senders = Array.from({ length: LISTENER_MAX_CONNECTIONS }, () => connection(path))
+      const answers = await Promise.all(senders.map((sender) => sender.send(JSON.stringify({ type: 'notice', text: 'Connect the VPN' }))))
+      expect(answers.map(({ status, body }) => [status, body])).toEqual(Array(LISTENER_MAX_CONNECTIONS).fill([200, '{"result":"shown"}']))
+      expect(notified).toHaveLength(LISTENER_MAX_CONNECTIONS)
+      // Still bounded: one more at once is closed.
       expect(await bare(path, '').read).toBe('')
-      for (const { socket } of six) expect(socket.destroyed).toBe(false)
-      expect(streams.map(({ ended }) => ended.aborted)).toEqual(Array(10).fill(false))
+      expect(streams.every(({ ended }) => !ended.aborted)).toBe(true)
     })
   })
 
@@ -1460,7 +1591,7 @@ describe('front', () => {
     for (const app of [...APP_IDS, FRONT_NONE]) expect(handler.handle({ type: 'front', app }, gone), app).toBeUndefined()
     expect(fronts).toEqual([...APP_IDS, FRONT_NONE])
     expect(fronts).toContain('terminal')
-    expect(fronts).toHaveLength(20)
+    expect(fronts).toHaveLength(21)
   })
 
   it('front refuses an unknown app id', () => {
@@ -1699,6 +1830,7 @@ describe('tabs', () => {
           return true
         },
         onWritable: (listener) => { run = listener },
+        finish: () => {},
         ended: ended.signal,
       }
       const drain = (): void => {
@@ -1981,6 +2113,7 @@ describe('tabs', () => {
           return true
         },
         onWritable: () => {},
+        finish: () => {},
         ended: new AbortController().signal,
       })
       expect(tabs.select(ITERM, false)).toBe(true)
@@ -2102,6 +2235,7 @@ describe('the dial stream', () => {
     const stream: ListenerStream = {
       write: (line) => { lines.push(line); return true },
       onWritable: (listener) => { run = listener },
+      finish: () => {},
       ended: ended.signal,
     }
     return { stream, lines, writable: () => run(), end: (reason: StreamEnd) => ended.abort(reason) }
@@ -2655,20 +2789,50 @@ describe('notice', () => {
   const gone = new AbortController().signal
   const notice = (fields: Record<string, unknown>): Record<string, unknown> => ({ type: 'notice', ...fields })
 
-  it('notice hands on the four fields and answers the result', () => {
+  it('notice hands on the four fields and answers the result with the card\'s id', () => {
     const asks: NoticeAsk[] = []
-    const handler = noticeHandler((ask) => { asks.push(ask); return 'shown' })
+    const handler = noticeHandler((ask) => { asks.push(ask); return { result: 'shown', id: '3f9a1c2e' } })
     const message = notice({ text: 'Connect the VPN', engine: 'claude', sessionId: 's-1', folder: 'api', extra: 1 })
-    expect(handler.handle(message, gone)).toStrictEqual({ result: 'shown' })
-    expect(handler.handle(notice({ text: 'Connect the VPN' }), gone)).toStrictEqual({ result: 'shown' })
+    expect(handler.handle(message, gone)).toStrictEqual({ result: 'shown', id: '3f9a1c2e' })
+    expect(handler.handle(notice({ text: 'Connect the VPN' }), gone)).toStrictEqual({ result: 'shown', id: '3f9a1c2e' })
     expect(asks).toStrictEqual([
       { text: 'Connect the VPN', engine: 'claude', sessionId: 's-1', folder: 'api' },
       { text: 'Connect the VPN' },
     ])
   })
 
+  it('a notice with its whole text hands both on', () => {
+    const asks: NoticeAsk[] = []
+    const handler = noticeHandler((ask) => { asks.push(ask); return { result: 'shown' } })
+    const question = 'a'.repeat(300)
+    const text = composeNotice(question, 'keep it', 'waiting')
+    const full = composeNotice(question, 'keep it', 'waiting', NOTICE_FULL)
+    expect(handler.handle(notice({ text, full, engine: 'claude', sessionId: 's-1' }), gone)).toStrictEqual({ result: 'shown' })
+    expect(asks[0]).toStrictEqual({ text, full, engine: 'claude', sessionId: 's-1' })
+  })
+
+  it('notice answers a card\'s id only as the 8 lowercase hex the agent closes it by', () => {
+    for (const id of ['3F9A1C2E', '3f9a1c2', '3f9a1c2e0', 'shown:3f9a1c2e']) {
+      expect(noticeHandler(() => ({ result: 'shown', id })).handle(notice({ text: 'Connect the VPN' }), gone), id).toStrictEqual({ result: 'shown' })
+    }
+    expect(noticeHandler(() => ({ result: 'limited' })).handle(notice({ text: 'Connect the VPN' }), gone)).toStrictEqual({ result: 'limited' })
+  })
+
+  // #5597: with no dial here, the card is offered to the account's dials elsewhere, and its answer comes once they did.
+  it('answers the hosts that missed a no dial', async () => {
+    const handler = noticeHandler(async () => ({ result: 'no dial', missed: ['Studio', 'Mini'] }))
+    expect(await handler.handle(notice({ text: 'Connect the VPN' }), gone)).toStrictEqual({ result: 'no dial', missed: ['Studio', 'Mini'] })
+    // One a dial elsewhere took answers its id, as one here does.
+    expect(await noticeHandler(async () => ({ result: 'shown', id: '3f9a1c2e' })).handle(notice({ text: 'Connect the VPN' }), gone))
+      .toStrictEqual({ result: 'shown', id: '3f9a1c2e' })
+  })
+
+  it('notice hands on not needed as it came', () => {
+    expect(noticeHandler(() => ({ result: 'not needed' })).handle(notice({ text: 'Connect the VPN' }), gone)).toStrictEqual({ result: 'not needed' })
+  })
+
   it('notice refuses a line the command did not clean', () => {
-    const notify = vi.fn((): NoticeResult => 'shown')
+    const notify = vi.fn((): { result: NoticeResult } => ({ result: 'shown' }))
     const handler = noticeHandler(notify)
     for (const text of ['', '  x', 'a\nb', 'a'.repeat(121), 7]) {
       expect(handler.handle(notice({ text, engine: 'codex' }), gone), String(text)).toBe(REFUSED)
@@ -2678,7 +2842,7 @@ describe('notice', () => {
   })
 
   it('notice refuses a caller it cannot read', () => {
-    const notify = vi.fn((): NoticeResult => 'shown')
+    const notify = vi.fn((): { result: NoticeResult } => ({ result: 'shown' }))
     const handler = noticeHandler(notify)
     const bad: Record<string, unknown>[] = [
       { engine: 'gemini' }, { sessionId: 's-1' }, { engine: 'claude', sessionId: 'a b' },
@@ -2688,31 +2852,309 @@ describe('notice', () => {
     expect(notify).not.toHaveBeenCalled()
   })
 
+  // Each past one check alone: clean, within 480 letters and 956 bytes, longer than the line and of its state, but for one.
+  const cut = composeNotice('a'.repeat(300), 'keep it', 'waiting')
+  it.each<[string, unknown]>([
+    ['empty', ''],
+    ['a number', 7],
+    ['not clean', `${cut}\nb`],
+    ['481 letters', `Waiting · ${'a'.repeat(471)}`],
+    ['957 bytes', `Waiting · ${'€'.repeat(315)}a`],
+    ['the line itself', cut],
+    ['shorter than the line', cut.slice(0, -1)],
+    ['of another state', `Proceeding · ${'a'.repeat(300)}`],
+  ])('notice refuses a whole text the command would not send: %s', (_, full) => {
+    const notify = vi.fn((): { result: NoticeResult } => ({ result: 'shown' }))
+    expect(noticeHandler(notify).handle(notice({ text: cut, full, engine: 'claude', sessionId: 's-1' }), gone)).toBe(REFUSED)
+    expect(notify).not.toHaveBeenCalled()
+  })
+
   it('notice takes what harness device notify sends, from a folder whose name is cut before a space', () => {
     const asks: NoticeAsk[] = []
-    const handler = noticeHandler((ask) => { asks.push(ask); return 'shown' })
+    const handler = noticeHandler((ask) => { asks.push(ask); return { result: 'shown' } })
     const caller = noticeCaller({}, `/p/${'a'.repeat(63)} b`)
     expect(handler.handle(notice({ text: 'Connect the VPN', ...caller }), gone)).toStrictEqual({ result: 'shown' })
     expect(asks).toStrictEqual([{ text: 'Connect the VPN', folder: 'a'.repeat(63) }])
   })
 
-  it('the notice handler is its two limits and handle; the longest notice fits', () => {
-    const handler = noticeHandler(() => 'shown')
-    expect(Object.keys(handler).sort()).toEqual(['handle', 'maxBytes', 'perSecond'])
-    expect(handler).toMatchObject({ maxBytes: NOTICE_MAX_BYTES, perSecond: NOTICE_PER_SECOND })
-    expect([NOTICE_MAX_BYTES, NOTICE_PER_SECOND]).toEqual([2048, 1])
+  it('every pair the command composes passes', () => {
+    const asks: NoticeAsk[] = []
+    const handler = noticeHandler((ask) => { asks.push(ask); return { result: 'shown' } })
+    // For each state and suggestion one of these is a line cut by bytes alone, its one dropped letter the emoji: the line
+    // then has as many letters as its whole text.
+    const edges = Array.from({ length: 21 * 3 }, (_, i) => `${'€'.repeat(60 + Math.floor(i / 3))}${'a'.repeat(i % 3)}🙏`)
+    const questions = [...[10, 119, 121, 300, 700].map((n) => 'a'.repeat(n)), ...[10, 80, 100, 400].map((n) => '€'.repeat(n)), ...edges]
+    let sameLetters = 0
+    for (const state of [undefined, 'waiting', 'proceeding'] as const) {
+      for (const suggest of [undefined, 'keep it']) {
+        for (const question of questions) {
+          const text = composeNotice(question, suggest, state)
+          const full = composeNotice(question, suggest, state, NOTICE_FULL)
+          const ask = { text, ...(full !== text && { full }), engine: 'claude', sessionId: 's-1' }
+          expect(handler.handle(notice(ask), gone), full).toStrictEqual({ result: 'shown' })
+          expect(asks.at(-1)).toStrictEqual(ask)
+          if (full !== text && [...full].length === [...text].length) sameLetters++
+        }
+      }
+    }
+    expect(sameLetters).toBeGreaterThan(0)
+  })
+
+  it('the notice handler is its two limits, its answer\'s time and handle; the longest notice fits', () => {
+    const handler = noticeHandler(() => ({ result: 'shown' }))
+    expect(Object.keys(handler).sort()).toEqual(['answerMs', 'handle', 'maxBytes', 'perSecond'])
+    expect(handler).toMatchObject({ maxBytes: NOTICE_MAX_BYTES, perSecond: NOTICE_PER_SECOND, answerMs: NOTICE_ANSWER_MS })
+    expect([NOTICE_MAX_BYTES, NOTICE_PER_SECOND]).toEqual([4096, 1])
+    // Past a dial's take elsewhere, within the 5 s `harness device notify` waits.
+    expect(NOTICE_ANSWER_MS).toBeGreaterThan(NOTICE_TAKE_MS)
+    expect(NOTICE_ANSWER_MS).toBeLessThan(5_000)
     const longest = notice({ text: '🙏'.repeat(120), engine: 'claude', sessionId: 'a'.repeat(128), folder: '🙏'.repeat(64) })
     expect(handler.handle(longest, gone)).toStrictEqual({ result: 'shown' })
     expect(Buffer.byteLength(JSON.stringify(longest))).toBeLessThanOrEqual(NOTICE_MAX_BYTES)
   })
 
+  it('the longest message fits', () => {
+    // 956 quotes and backslashes: no 956 bytes of a whole text escape to more, though only 480 letters are one.
+    const text = `${'€'.repeat(79)}ab`
+    const full = '"\\'.repeat(478)
+    expect([Buffer.byteLength(text), Buffer.byteLength(full)]).toEqual([239, 956])
+    const longest = JSON.stringify(notice({ text, full, engine: 'claude', sessionId: 'a'.repeat(128), folder: '🙏'.repeat(64) }))
+    expect(Buffer.byteLength(longest)).toBeLessThan(3 * 1024)
+    expect(Buffer.byteLength(longest)).toBeLessThanOrEqual(NOTICE_MAX_BYTES)
+  })
+
   describe.skipIf(process.platform === 'win32')('on a real listener', () => {
     it('a notice is answered with its result, and a second in the same second on that connection is 429', async () => {
-      const { path } = await open({ notice: noticeHandler(() => 'limited') }, { now: () => 0 })
+      const { path } = await open({ notice: noticeHandler(() => ({ result: 'limited' })) }, { now: () => 0 })
       const sender = connection(path)
       const body = JSON.stringify({ type: 'notice', text: 'Connect the VPN' })
       expect(await sender.send(body)).toMatchObject({ status: 200, body: '{"result":"limited"}' })
       expect((await sender.send(body)).status).toBe(429)
+    })
+  })
+})
+
+describe('nudge', () => {
+  const gone = new AbortController().signal
+  const nudge = (fields: Record<string, unknown>): Record<string, unknown> => ({ type: 'nudge', ...fields })
+
+  it('nudge refuses a message the hook did not send', () => {
+    const decide = vi.fn((): NudgeAnswer => ({ nudge: true }))
+    const handler = nudgeHandler(decide)
+    const bad: Record<string, unknown>[] = [
+      { sessionId: 's-1', ask: true }, { engine: 'cursor', sessionId: 's-1', ask: true }, { engine: 7, sessionId: 's-1', ask: true },
+      { engine: 'claude', ask: true }, { engine: 'claude', sessionId: 'a/b', ask: true },
+      { engine: 'claude', sessionId: 'a'.repeat(129), ask: true }, { engine: 'claude', sessionId: '', ask: true },
+      { engine: 'claude', sessionId: 's-1' }, { engine: 'claude', sessionId: 's-1', ask: 'true' },
+      { engine: 'claude', sessionId: 's-1', ask: 1 }, { engine: 'claude', sessionId: 's-1', ask: null },
+      { engine: 'claude', sessionId: 's-1', ask: false, again: 'true' }, { engine: 'claude', sessionId: 's-1', ask: false, again: 1 },
+      { engine: 'claude', sessionId: 's-1', ask: false, again: null },
+    ]
+    for (const fields of bad) expect(handler.handle(nudge(fields), gone), JSON.stringify(fields)).toBe(REFUSED)
+    expect(decide).not.toHaveBeenCalled()
+  })
+
+  it('nudge hands on the four fields and answers what the devices say', () => {
+    const asks: NudgeAsk[] = []
+    let answer: NudgeAnswer = { nudge: true }
+    const handler = nudgeHandler((ask) => { asks.push(ask); return answer })
+    expect(handler.handle(nudge({ engine: 'codex', sessionId: 's-1', ask: true, again: false, extra: 1 }), gone)).toStrictEqual({ nudge: true })
+    answer = { nudge: false }
+    expect(handler.handle(nudge({ engine: 'codex', sessionId: 's-1', ask: false, again: true }), gone)).toStrictEqual({ nudge: false })
+    expect(asks).toStrictEqual([
+      { engine: 'codex', sessionId: 's-1', ask: true, again: false },
+      { engine: 'codex', sessionId: 's-1', ask: false, again: true },
+    ])
+  })
+
+  // A hook older than the reminder sends no `again`: handed on absent, the devices tell it from today's hook, which reads
+  // the cards.
+  it('nudge takes again, hands it on absent when absent, refuses a non-boolean, and answers cards when given', () => {
+    const asks: NudgeAsk[] = []
+    const cards = [{ id: 'a1b2c3d4', head: 'Waiting · Approve the deploy?' }, { id: '0f0f0f0f', head: 'Run the iOS smoke test' }]
+    let answer: NudgeAnswer = { nudge: false, cards }
+    const handler = nudgeHandler((ask) => { asks.push(ask); return answer })
+    expect(handler.handle(nudge({ engine: 'claude', sessionId: 's-1', ask: false }), gone)).toStrictEqual({ nudge: false, cards })
+    answer = { nudge: true, cards }
+    expect(handler.handle(nudge({ engine: 'claude', sessionId: 's-1', ask: true, again: false }), gone)).toStrictEqual({ nudge: true, cards })
+    expect(handler.handle(nudge({ engine: 'claude', sessionId: 's-1', ask: false, again: 'yes' }), gone)).toBe(REFUSED)
+    expect(asks).toStrictEqual([
+      { engine: 'claude', sessionId: 's-1', ask: false, again: undefined },
+      { engine: 'claude', sessionId: 's-1', ask: true, again: false },
+    ])
+  })
+
+  it('the nudge handler is its two limits and handle; the longest nudge fits', () => {
+    const handler = nudgeHandler(() => ({ nudge: false }))
+    expect(Object.keys(handler).sort()).toEqual(['handle', 'maxBytes', 'perSecond'])
+    expect(handler).toMatchObject({ maxBytes: NUDGE_MAX_BYTES, perSecond: NUDGE_PER_SECOND })
+    expect([NUDGE_MAX_BYTES, NUDGE_PER_SECOND]).toEqual([256, 1])
+    const longest = nudge({ engine: 'claude', sessionId: 'a'.repeat(128), ask: false, again: false })
+    expect(handler.handle(longest, gone)).toStrictEqual({ nudge: false })
+    expect(Buffer.byteLength(JSON.stringify(longest))).toBeLessThanOrEqual(NUDGE_MAX_BYTES)
+  })
+
+  describe.skipIf(process.platform === 'win32')('on a real listener', () => {
+    it('askDevices with a nudge gets the answer, its cards too', async () => {
+      const dir = shortDir()
+      const cards = [{ id: 'a1b2c3d4', head: 'Run the iOS smoke test' }]
+      await open({ nudge: nudgeHandler(({ again }) => again ? { nudge: false } : { nudge: true, cards }) }, { path: devicesListenerPath(dir)! })
+      expect(await askDevices(dir, { type: 'nudge', engine: 'claude', sessionId: 's-1', ask: true, again: false })).toStrictEqual({ nudge: true, cards })
+      expect(await askDevices(dir, { type: 'nudge', engine: 'claude', sessionId: 's-1', ask: false, again: true })).toStrictEqual({ nudge: false })
+    })
+  })
+})
+
+describe('quota', () => {
+  const gone = new AbortController().signal
+  const quota = (fields: Record<string, unknown>): Record<string, unknown> => ({ type: 'quota', engine: 'claude', sessionId: 'S1', ...fields })
+
+  it('quota hands on the engine, the session and the stop, and answers nothing', () => {
+    const report = vi.fn()
+    const handler = quotaHandler(report)
+    expect(handler.handle(quota({ kind: 'model', limit: 'Opus', resets: 1797237900000 }), gone)).toBeUndefined()
+    expect(handler.handle(quota({ engine: 'codex', sessionId: 's-2', kind: 'usage' }), gone)).toBeUndefined()
+    expect(report.mock.calls).toStrictEqual([
+      [{ engine: 'claude', sessionId: 'S1' }, { kind: 'model', limit: 'Opus', resets: 1797237900000 }],
+      [{ engine: 'codex', sessionId: 's-2' }, { kind: 'usage' }],
+    ])
+  })
+
+  // `monthly` is a kind since Task 1 took the monthly spend limit in: an unknown kind stands for it here.
+  it.each<[string, Record<string, unknown>]>([
+    ['engine gemini', { engine: 'gemini', kind: 'usage' }],
+    ['no engine', { engine: undefined, kind: 'usage' }],
+    ['a bad session id', { sessionId: 'a/b', kind: 'usage' }],
+    ['a session id too long', { sessionId: 'a'.repeat(129), kind: 'usage' }],
+    ['no session id', { sessionId: undefined, kind: 'usage' }],
+    ['an unknown kind', { kind: 'daily' }],
+    ['no kind', {}],
+    ['limit on kind session', { kind: 'session', limit: 'Opus' }],
+    ['limit a<b', { kind: 'model', limit: 'a<b' }],
+    ['resets 1.5', { kind: 'weekly', resets: 1.5 }],
+    ["resets '1'", { kind: 'weekly', resets: '1' }],
+    ['an extra text key', { kind: 'usage', text: "You've hit your limit" }],
+    ['an extra last_assistant_message key', { kind: 'usage', last_assistant_message: "You've hit your limit" }],
+  ])('quota refuses %s', (_name, fields) => {
+    const report = vi.fn()
+    expect(quotaHandler(report).handle(quota(fields), gone)).toBe(REFUSED)
+    expect(report).not.toHaveBeenCalled()
+  })
+
+  // The longest report the handler takes: a session id as long as NOTICE_SESSION allows, the longest model name and the
+  // largest reset. At 256 bytes a 128-letter id with a 32-letter name and a 13-digit reset (258 bytes) was dropped.
+  const LONGEST = quota({ sessionId: 'a'.repeat(128), kind: 'model', limit: 'A'.repeat(32), resets: Number.MAX_SAFE_INTEGER })
+
+  it('its bounds: the longest report it takes fits', () => {
+    const handler = quotaHandler(() => {})
+    expect(Object.keys(handler).sort()).toEqual(['handle', 'maxBytes', 'perSecond'])
+    expect(handler).toMatchObject({ maxBytes: QUOTA_MAX_BYTES, perSecond: QUOTA_PER_SECOND })
+    expect([QUOTA_MAX_BYTES, QUOTA_PER_SECOND]).toEqual([512, 1])
+    expect(handler.handle(LONGEST, gone)).toBeUndefined()
+    expect(Buffer.byteLength(JSON.stringify(LONGEST))).toBeLessThanOrEqual(QUOTA_MAX_BYTES)
+    expect(Buffer.byteLength(JSON.stringify(quota({ sessionId: 'a'.repeat(128), kind: 'model', limit: 'A'.repeat(32), resets: 1797237900000 })))).toBe(258)
+  })
+
+  describe.skipIf(process.platform === 'win32')('on a real listener', () => {
+    it('askDevices with a quota report hands it on and is answered nothing', async () => {
+      const dir = shortDir()
+      const report = vi.fn()
+      await open({ quota: quotaHandler(report) }, { path: devicesListenerPath(dir)! })
+      await askDevices(dir, { type: 'quota', engine: 'claude', sessionId: 's-1', kind: 'weekly', resets: 1797522600000 })
+      expect(report).toHaveBeenCalledExactlyOnceWith({ engine: 'claude', sessionId: 's-1' }, { kind: 'weekly', resets: 1797522600000 })
+    })
+
+    it('the longest report it takes is handed on whole', async () => {
+      const dir = shortDir()
+      const report = vi.fn()
+      await open({ quota: quotaHandler(report) }, { path: devicesListenerPath(dir)! })
+      await askDevices(dir, LONGEST as { type: 'quota' })
+      expect(report).toHaveBeenCalledExactlyOnceWith({ engine: 'claude', sessionId: 'a'.repeat(128) },
+        { kind: 'model', limit: 'A'.repeat(32), resets: Number.MAX_SAFE_INTEGER })
+    })
+  })
+})
+
+describe('noticeList and noticeDone', () => {
+  const gone = new AbortController().signal
+  const CARD: NoticeCard = { id: '3f9a1c2e', ageS: 90, kind: 'waiting', line: 'Waiting · Use Redis?' }
+  const who = { engine: 'claude', sessionId: 's-1', folder: 'api' }
+
+  it('noticeList hands on the caller alone and answers its cards', () => {
+    const asked: NoticeWho[] = []
+    const handler = noticeListHandler((caller) => { asked.push(caller); return [CARD] })
+    expect(handler.handle({ type: 'noticeList', ...who, text: 'x', id: 'all' }, gone)).toStrictEqual({ cards: [CARD] })
+    expect(handler.handle({ type: 'noticeList', engine: 'codex', sessionId: 't-2' }, gone)).toStrictEqual({ cards: [CARD] })
+    expect(asked).toStrictEqual([who, { engine: 'codex', sessionId: 't-2' }])
+  })
+
+  it('noticeDone hands on the caller and the id alone and answers how many closed', () => {
+    const asked: [NoticeWho, string][] = []
+    const handler = noticeDoneHandler((caller, id) => { asked.push([caller, id]); return id === 'all' ? 3 : 1 })
+    expect(handler.handle({ type: 'noticeDone', ...who, id: '3f9a1c2e', text: 'x' }, gone)).toStrictEqual({ closed: 1 })
+    expect(handler.handle({ type: 'noticeDone', engine: 'codex', sessionId: 't-2', id: 'all' }, gone)).toStrictEqual({ closed: 3 })
+    expect(asked).toStrictEqual([[who, '3f9a1c2e'], [{ engine: 'codex', sessionId: 't-2' }, 'all']])
+  })
+
+  it('both refuse a caller that names no agent or one they cannot read', () => {
+    const list = vi.fn((): NoticeCard[] => [])
+    const done = vi.fn(() => 0)
+    const listing = noticeListHandler(list)
+    const closing = noticeDoneHandler(done)
+    // A command typed by hand outside an agent's session sends no engine and no session id: it names no agent's cards.
+    const bad: Record<string, unknown>[] = [
+      {}, { folder: 'api' }, { engine: 'claude' }, { sessionId: 's-1' }, { engine: 'gemini', sessionId: 's-1' },
+      { engine: 'claude', sessionId: 'a b' }, { engine: 'claude', sessionId: 'a'.repeat(129) }, { engine: 'claude', sessionId: 7 },
+      { engine: 'claude', sessionId: 's-1', folder: '' }, { engine: 'claude', sessionId: 's-1', folder: 'a\u0007' },
+      { engine: 'claude', sessionId: 's-1', folder: 'x'.repeat(65) }, { engine: 'claude', sessionId: 's-1', folder: 7 },
+    ]
+    for (const fields of bad) {
+      expect(listing.handle({ type: 'noticeList', ...fields }, gone), JSON.stringify(fields)).toBe(REFUSED)
+      expect(closing.handle({ type: 'noticeDone', ...fields, id: 'all' }, gone), JSON.stringify(fields)).toBe(REFUSED)
+    }
+    expect(list).not.toHaveBeenCalled()
+    expect(done).not.toHaveBeenCalled()
+  })
+
+  it('noticeDone refuses an id that is neither a card\'s nor all', () => {
+    const done = vi.fn(() => 0)
+    const handler = noticeDoneHandler(done)
+    for (const id of [undefined, '', '3f9a1c2', '3f9a1c2e0', '3F9A1C2E', '3f9a1c2g', 'ALL', 7]) {
+      expect(handler.handle({ type: 'noticeDone', ...who, id }, gone), String(id)).toBe(REFUSED)
+    }
+    expect(done).not.toHaveBeenCalled()
+  })
+
+  it('both take what harness device notify sends, from a folder whose name is cut before a space', () => {
+    const asked: NoticeWho[] = []
+    const caller = noticeCaller({ CODEX_THREAD_ID: 't-2' }, `/p/${'a'.repeat(63)} b`)
+    noticeListHandler((each) => { asked.push(each); return [] }).handle({ type: 'noticeList', ...caller }, gone)
+    noticeDoneHandler((each) => { asked.push(each); return 0 }).handle({ type: 'noticeDone', ...caller, id: 'all' }, gone)
+    const expected = { engine: 'codex', sessionId: 't-2', folder: 'a'.repeat(63) }
+    expect(asked).toStrictEqual([expected, expected])
+  })
+
+  it('the handlers are their two limits and handle; the longest message fits', () => {
+    const listing = noticeListHandler(() => [])
+    const closing = noticeDoneHandler(() => 0)
+    for (const handler of [listing, closing]) {
+      expect(Object.keys(handler).sort()).toEqual(['handle', 'maxBytes', 'perSecond'])
+      expect(handler).toMatchObject({ maxBytes: NOTICE_CARDS_MAX_BYTES, perSecond: NOTICE_CARDS_PER_SECOND })
+    }
+    expect([NOTICE_CARDS_MAX_BYTES, NOTICE_CARDS_PER_SECOND]).toEqual([1024, 1])
+    const longest = { type: 'noticeDone', engine: 'claude', sessionId: 'a'.repeat(128), folder: '🙏'.repeat(64), id: '3f9a1c2e' }
+    expect(closing.handle(longest, gone)).toStrictEqual({ closed: 0 })
+    expect(Buffer.byteLength(JSON.stringify(longest))).toBeLessThanOrEqual(NOTICE_CARDS_MAX_BYTES)
+  })
+
+  describe.skipIf(process.platform === 'win32')('on a real listener', () => {
+    it('askDevices gets the cards of noticeList and the count of noticeDone', async () => {
+      const dir = shortDir()
+      const handlers = { noticeList: noticeListHandler(() => []), noticeDone: noticeDoneHandler(() => 0) }
+      const { lines } = await open(handlers, { path: devicesListenerPath(dir)! })
+      expect(await askDevices(dir, { type: 'noticeList', ...who })).toStrictEqual({ cards: [] })
+      expect(await askDevices(dir, { type: 'noticeDone', ...who, id: 'all' })).toStrictEqual({ closed: 0 })
+      expect(lines).toEqual(['[devices] listener open'])
     })
   })
 })
@@ -2743,5 +3185,115 @@ describe('notify', () => {
     expect(handler).toMatchObject({ maxBytes: NOTIFY_MAX_BYTES, perSecond: NOTIFY_PER_SECOND })
     expect([NOTIFY_MAX_BYTES, NOTIFY_PER_SECOND]).toEqual([64, 2])
     expect(Buffer.byteLength('{"type":"notify","mode":"full"}')).toBeLessThanOrEqual(NOTIFY_MAX_BYTES)
+  })
+})
+
+describe('limits', () => {
+  const gone = new AbortController().signal
+
+  it('takes its bare message and calls back once, answering nothing; with anything more it is refused', () => {
+    const changed = vi.fn(), handler = limitsHandler(changed)
+    expect(handler.handle({ type: 'limits', agentId: 'one' }, gone)).toBe(REFUSED)
+    expect(changed).not.toHaveBeenCalled()
+    expect(handler.handle({ type: 'limits' }, gone)).toBeUndefined()
+    expect(changed).toHaveBeenCalledOnce()
+    expect([handler.maxBytes, handler.perSecond]).toEqual([LIMITS_MAX_BYTES, LIMITS_PER_SECOND])
+  })
+})
+
+describe('unlock', () => {
+  const gone = new AbortController().signal
+
+  it('unlock takes its bare message and calls back once, answering nothing', () => {
+    const unlock = vi.fn()
+    expect(unlockHandler(unlock).handle({ type: 'unlock' }, gone)).toBeUndefined()
+    expect(unlock).toHaveBeenCalledOnce()
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['an extra field', { at: 1 }],
+    ['a person\'s name', { user: 'someone' }],
+    ['an empty extra field', { reason: '' }],
+  ])('unlock refuses %s', (_name, fields) => {
+    const unlock = vi.fn()
+    expect(unlockHandler(unlock).handle({ type: 'unlock', ...fields }, gone)).toBe(REFUSED)
+    expect(unlock).not.toHaveBeenCalled()
+  })
+
+  it('the unlock handler is its two limits and handle, and its message fits', () => {
+    const handler = unlockHandler(() => {})
+    expect(Object.keys(handler).sort()).toEqual(['handle', 'maxBytes', 'perSecond'])
+    expect(handler).toMatchObject({ maxBytes: UNLOCK_MAX_BYTES, perSecond: UNLOCK_PER_SECOND })
+    expect([UNLOCK_MAX_BYTES, UNLOCK_PER_SECOND]).toEqual([32, 1])
+    expect(Buffer.byteLength('{"type":"unlock"}')).toBe(17)
+  })
+
+  describe.skipIf(process.platform === 'win32')('on a real listener', () => {
+    it('an unlock is handed on and answered nothing; an extra field, another type and an oversize body are dropped', async () => {
+      const unlock = vi.fn()
+      const { path } = await open({ unlock: unlockHandler(unlock) }, { now: () => 0 })
+      const { send } = connection(path)
+      expect((await send('{"type":"unlock"}')).status).toBe(204)
+      expect(unlock).toHaveBeenCalledOnce()
+      // A second on its connection inside the second is over its rate; one on a connection of its own is taken.
+      expect((await send('{"type":"unlock"}')).status).toBe(429)
+      expect(await once(path, '{"type":"unlock"}')).toBe(204)
+      expect(unlock).toHaveBeenCalledTimes(2)
+      const other = connection(path)
+      expect((await other.send('{"type":"unlock","at":1}')).status).toBe(400)
+      expect((await connection(path).send('{"type":"Unlock"}')).status).toBe(404)
+      expect((await connection(path).send('{"type":7}')).status).toBe(400)
+      const oversize = JSON.stringify({ type: 'unlock', pad: 'x'.repeat(UNLOCK_MAX_BYTES) })
+      expect((await connection(path).send(oversize)).status).toBe(413)
+      expect(unlock).toHaveBeenCalledTimes(2)
+    })
+  })
+})
+
+describe('lock', () => {
+  const gone = new AbortController().signal
+
+  it('lock takes its bare message and calls back once, answering nothing', () => {
+    const lock = vi.fn()
+    expect(lockHandler(lock).handle({ type: 'lock' }, gone)).toBeUndefined()
+    expect(lock).toHaveBeenCalledOnce()
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['an extra field', { at: 1 }],
+    ['a person\'s name', { user: 'someone' }],
+    ['an empty extra field', { reason: '' }],
+  ])('lock refuses %s', (_name, fields) => {
+    const lock = vi.fn()
+    expect(lockHandler(lock).handle({ type: 'lock', ...fields }, gone)).toBe(REFUSED)
+    expect(lock).not.toHaveBeenCalled()
+  })
+
+  it('the lock handler is its two limits and handle, the unlock\'s, and its message fits', () => {
+    const handler = lockHandler(() => {})
+    expect(Object.keys(handler).sort()).toEqual(['handle', 'maxBytes', 'perSecond'])
+    expect(handler).toMatchObject({ maxBytes: LOCK_MAX_BYTES, perSecond: LOCK_PER_SECOND })
+    expect([LOCK_MAX_BYTES, LOCK_PER_SECOND]).toEqual([UNLOCK_MAX_BYTES, UNLOCK_PER_SECOND])
+    expect(Buffer.byteLength('{"type":"lock"}')).toBe(15)
+  })
+
+  describe.skipIf(process.platform === 'win32')('on a real listener', () => {
+    it('a lock is handed on and answered nothing; an extra field, another type and an oversize body are dropped', async () => {
+      const lock = vi.fn()
+      const { path } = await open({ lock: lockHandler(lock) }, { now: () => 0 })
+      const { send } = connection(path)
+      expect((await send('{"type":"lock"}')).status).toBe(204)
+      expect(lock).toHaveBeenCalledOnce()
+      // A second on its connection inside the second is over its rate; one on a connection of its own is taken.
+      expect((await send('{"type":"lock"}')).status).toBe(429)
+      expect(await once(path, '{"type":"lock"}')).toBe(204)
+      expect(lock).toHaveBeenCalledTimes(2)
+      expect((await connection(path).send('{"type":"lock","at":1}')).status).toBe(400)
+      expect((await connection(path).send('{"type":"Lock"}')).status).toBe(404)
+      expect((await connection(path).send('{"type":7}')).status).toBe(400)
+      const oversize = JSON.stringify({ type: 'lock', pad: 'x'.repeat(LOCK_MAX_BYTES) })
+      expect((await connection(path).send(oversize)).status).toBe(413)
+      expect(lock).toHaveBeenCalledTimes(2)
+    })
   })
 })

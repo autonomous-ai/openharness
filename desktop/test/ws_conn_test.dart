@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:harness/core/models.dart' show Agent, ConnectionStatus;
+import 'package:harness/ws/relay_codec.dart';
 import 'package:harness/ws/ws_conn.dart';
 import 'package:harness/ws/ws_pool.dart';
 import 'package:harness/logging/app_log.dart';
@@ -162,6 +164,37 @@ class FakeHub {
   Future<void> close() => server.close(force: true);
 }
 
+/// A seal that opens: what is under `__e2e` is what the machine said, and a frame without it passes as it came, as
+/// `RelaySessionCrypto` does it.
+class _OpenSeal implements RelayCodec {
+  @override
+  Map<String, dynamic> helloFrame() => {'type': 'e2e_hello', 'payload': {}};
+
+  @override
+  Future<bool> handleWelcome(Map<String, dynamic> payload) async => true;
+
+  @override
+  bool handleRekey(Map<String, dynamic> payload) => true;
+
+  @override
+  int get terminalP2pVersion => 1;
+
+  @override
+  Map<String, dynamic>? encodeFrame(Map<String, dynamic> frame) => frame;
+
+  @override
+  Map<String, dynamic>? decodeFrame(Map<String, dynamic> frame) {
+    final sealed = (frame['payload'] as Map?)?['__e2e'];
+    return sealed == null ? frame : {...frame, 'payload': sealed};
+  }
+
+  @override
+  Uint8List? encodeBinary(Uint8List localFrame) => localFrame;
+
+  @override
+  Uint8List? decodeBinary(Uint8List wireFrame) => wireFrame;
+}
+
 void main() {
   late FakeHub hub;
   WsConn? conn;
@@ -295,66 +328,124 @@ void main() {
 
   // The daemon's detail can quote a prompt or a name: the UI shows it, the
   // logs keep only the frame and the code.
-  test('a refusal is logged by its code, in the file and the Debug pane', () async {
-    final dir = Directory.systemTemp.createTempSync('harness-ws-refusal-');
-    final file = DailyLogFile(dir, 'app');
+  test(
+    'a refusal is logged by its code, in the file and the Debug pane',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('harness-ws-refusal-');
+      final file = DailyLogFile(dir, 'app');
+      final previousLog = appLog;
+      final stream = LogStream();
+      appLog = FanoutAppLog([FileAppLog(file), StreamAppLog(stream)]);
+      addTearDown(() {
+        file.flush();
+        appLog = previousLog;
+        dir.deleteSync(recursive: true);
+      });
+      hub = await FakeHub.start();
+      conn = WsConn(
+        wsBaseUrl: 'ws://127.0.0.1:${hub.port}',
+        autonomousEnv: 'test',
+        machineId: 'fixture',
+        accessTokenProvider: (_, _) async => 'fixture-token',
+        onAuthFailure: (_) {},
+        onEvent: (_) {},
+        onStatus: (_) {},
+      );
+      await conn!.connect();
+      Future<WsRequestFailure> refused(Map<String, dynamic> payload) async {
+        try {
+          await conn!.request('agent_messages', payload: payload);
+        } on WsRequestFailure catch (failure) {
+          return failure;
+        }
+        fail('agent_messages was not refused');
+      }
+
+      final shown = await refused({
+        'action': 'shares',
+        'refuseWith': 'NOT_ALLOWED',
+        'refuseDetail': 'tab zebra-orchard is shared',
+      });
+      expect(shown.toString(), contains('zebra-orchard'));
+      await refused({
+        'action': 'shares',
+        'refuseWith': 'no such zebra-orchard',
+      });
+      // The logging listener runs after the caller's own error handler.
+      await pumpEventQueue();
+      file.flush();
+
+      final failures = [
+        for (final e in stream.entries.reversed)
+          if (e.message == '← agent_messages failed') e.error,
+      ];
+      expect(failures, [
+        'agent_messages_result: NOT_ALLOWED',
+        'agent_messages_result: <21 chars>',
+      ]);
+      for (final e in stream.entries) {
+        expect(e.message, isNot(contains('zebra-orchard')));
+        expect(e.error ?? '', isNot(contains('zebra-orchard')));
+      }
+      final text = file.currentFile.readAsStringSync();
+      expect(text, contains('err=agent_messages_result: NOT_ALLOWED'));
+      expect(text, isNot(contains('zebra-orchard')));
+    },
+  );
+
+  test('a message_outcome in the clear over the relay is dropped, and no line names more than its type', () async {
     final previousLog = appLog;
     final stream = LogStream();
-    appLog = FanoutAppLog([FileAppLog(file), StreamAppLog(stream)]);
-    addTearDown(() {
-      file.flush();
-      appLog = previousLog;
-      dir.deleteSync(recursive: true);
-    });
+    appLog = StreamAppLog(stream);
+    addTearDown(() => appLog = previousLog);
     hub = await FakeHub.start();
+    final ready = Completer<void>(), last = Completer<void>();
+    final heard = <Map<String, dynamic>>[];
     conn = WsConn(
       wsBaseUrl: 'ws://127.0.0.1:${hub.port}',
       autonomousEnv: 'test',
       machineId: 'fixture',
       accessTokenProvider: (_, _) async => 'fixture-token',
       onAuthFailure: (_) {},
-      onEvent: (_) {},
-      onStatus: (_) {},
+      onStatus: (status) {
+        if (status == ConnectionStatus.connected && !ready.isCompleted) {
+          ready.complete();
+        }
+      },
+      onEvent: (frame) {
+        if (frame['type'] == 'message_outcome') heard.add(frame['payload']);
+        if (frame['type'] == 'node_status') last.complete();
+      },
+      relayCodecs: (_) async => _OpenSeal(),
     );
     await conn!.connect();
-    Future<WsRequestFailure> refused(Map<String, dynamic> payload) async {
-      try {
-        await conn!.request('agent_messages', payload: payload);
-      } on WsRequestFailure catch (failure) {
-        return failure;
-      }
-      fail('agent_messages was not refused');
+    void push(String type, Map<String, dynamic> payload) =>
+        hub.clients.single.add(jsonEncode({'type': type, 'payload': payload}));
+    while (hub.machineSelected.isEmpty) {
+      await pumpEventQueue();
     }
+    push('e2e_welcome', const {});
+    await ready.future.timeout(const Duration(seconds: 5));
 
-    final shown = await refused({
-      'action': 'shares',
-      'refuseWith': 'NOT_ALLOWED',
-      'refuseDetail': 'tab zebra-orchard is shared',
-    });
-    expect(shown.toString(), contains('zebra-orchard'));
-    await refused({
-      'action': 'shares',
-      'refuseWith': 'no such zebra-orchard',
-    });
-    // The logging listener runs after the caller's own error handler.
-    await pumpEventQueue();
-    file.flush();
+    const forged = {'messageId': 'zebra-1', 'state': 'sent'};
+    const real = {
+      'messageId': 'zebra-2',
+      'state': 'refused',
+      'message': 'zebra words',
+    };
+    push('message_outcome', forged);
+    push('message_outcome', {'__e2e': real});
+    push('node_status', const {'online': true});
+    await last.future.timeout(const Duration(seconds: 5));
 
-    final failures = [
-      for (final e in stream.entries.reversed)
-        if (e.message == '← agent_messages failed') e.error,
-    ];
-    expect(failures, [
-      'agent_messages_result: NOT_ALLOWED',
-      'agent_messages_result: <21 chars>',
-    ]);
-    for (final e in stream.entries) {
-      expect(e.message, isNot(contains('zebra-orchard')));
-      expect(e.error ?? '', isNot(contains('zebra-orchard')));
+    expect(heard, [real]);
+    final lines = stream.entries.where(
+      (e) => '${e.message}${e.error}'.contains('message_outcome'),
+    );
+    expect(lines.single.level, AppLogLevel.warn);
+    for (final entry in stream.entries) {
+      expect('${entry.message}${entry.error}', isNot(contains('zebra')));
     }
-    final text = file.currentFile.readAsStringSync();
-    expect(text, contains('err=agent_messages_result: NOT_ALLOWED'));
-    expect(text, isNot(contains('zebra-orchard')));
   });
 
   // Browser settings carry a proxy's host, its login and its exit address.
@@ -494,42 +585,48 @@ void main() {
     {'error': 'SESSION_NOT_IDLE', 'activity': 'working'},
     {'error': 'HISTORY_NOT_SAVED', 'detail': 'Not enough free disk space.'},
   ]) {
-    test('close preserves ${failure['error']} across the real WebSocket', () async {
-      hub = await FakeHub.start();
-      hub.closeResponse = failure;
-      conn = WsConn(
-        wsBaseUrl: 'ws://127.0.0.1:${hub.port}',
-        autonomousEnv: 'test',
-        machineId: 'm',
-        accessTokenProvider: (_, _) async => '',
-        onAuthFailure: (_) {},
-        onEvent: (_) {},
-        onStatus: (_) {},
-        transportKind: WsTransportKind.localPlaintext,
-        allowLocalTcpFixture: true,
-        localWsUri: Uri.parse('ws://127.0.0.1:${hub.port}/api/local-ws'),
-      );
-      final app = createApp(connected: true, connectionForTest: (_) => conn!);
-      addTearDown(app.dispose);
-      final agent = Agent(
-        id: 'a0',
-        engine: 'codex',
-        name: 'Work',
-        sessionId: 'conversation-a0',
-        createdAt: DateTime.utc(2026, 10, 1),
-        closeSupported: true,
-        terminalAvailable: true,
-      );
-      app.stateOf('m')!.agents = [agent];
-      await conn!.connect();
-      final result = await app.prepareSessionClose('m', agent)('idle');
-      for (final entry in failure.entries) {
-        expect(result[entry.key], entry.value);
-      }
-      expect(app.stateOf('m')!.agents.single.isStopped, isFalse);
-      expect(hub.frames.where((f) => f['type'] == 'agent_close'), hasLength(1));
-      expect(hub.frames.where((f) => f['type'] == 'agents_list'), isEmpty);
-    });
+    test(
+      'close preserves ${failure['error']} across the real WebSocket',
+      () async {
+        hub = await FakeHub.start();
+        hub.closeResponse = failure;
+        conn = WsConn(
+          wsBaseUrl: 'ws://127.0.0.1:${hub.port}',
+          autonomousEnv: 'test',
+          machineId: 'm',
+          accessTokenProvider: (_, _) async => '',
+          onAuthFailure: (_) {},
+          onEvent: (_) {},
+          onStatus: (_) {},
+          transportKind: WsTransportKind.localPlaintext,
+          allowLocalTcpFixture: true,
+          localWsUri: Uri.parse('ws://127.0.0.1:${hub.port}/api/local-ws'),
+        );
+        final app = createApp(connected: true, connectionForTest: (_) => conn!);
+        addTearDown(app.dispose);
+        final agent = Agent(
+          id: 'a0',
+          engine: 'codex',
+          name: 'Work',
+          sessionId: 'conversation-a0',
+          createdAt: DateTime.utc(2026, 10, 1),
+          closeSupported: true,
+          terminalAvailable: true,
+        );
+        app.stateOf('m')!.agents = [agent];
+        await conn!.connect();
+        final result = await app.prepareSessionClose('m', agent)('idle');
+        for (final entry in failure.entries) {
+          expect(result[entry.key], entry.value);
+        }
+        expect(app.stateOf('m')!.agents.single.isStopped, isFalse);
+        expect(
+          hub.frames.where((f) => f['type'] == 'agent_close'),
+          hasLength(1),
+        );
+        expect(hub.frames.where((f) => f['type'] == 'agents_list'), isEmpty);
+      },
+    );
   }
 
   test('forceReconnect() sends forceReconnect:true on the next machine_select, only for local transport', () async {
@@ -646,74 +743,89 @@ void main() {
 
   // The browser reads its version from the host's release file at start-up; a socket dialled while that read is out
   // waits for it a moment, so the web build's first sockets carry it too (the e2e harness counts them per kind).
-  test('a socket waits up to a second for the version read, then dials with it', () async {
-    hub = await FakeHub.start();
-    final read = Completer<void>();
-    appVersionRead = read.future;
-    addTearDown(() {
-      appVersionRead = null;
-      declaredAppVersion = null;
-    });
-    conn = WsConn(
-      wsBaseUrl: 'ws://127.0.0.1:${hub.port}',
-      autonomousEnv: 'prod',
-      machineId: 'm1',
-      accessTokenProvider: (_, _) async => 'access-token',
-      onAuthFailure: (_) {},
-      onEvent: (_) {},
-      onStatus: (_) {},
-    );
-    unawaited(conn!.connect());
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-    declaredAppVersion = '1.3.58';
-    read.complete();
-    await conn!.request('agents_list');
-    expect(hub.declaredVersions, ['1.3.58']);
-  });
+  test(
+    'a socket waits up to a second for the version read, then dials with it',
+    () async {
+      hub = await FakeHub.start();
+      final read = Completer<void>();
+      appVersionRead = read.future;
+      addTearDown(() {
+        appVersionRead = null;
+        declaredAppVersion = null;
+      });
+      conn = WsConn(
+        wsBaseUrl: 'ws://127.0.0.1:${hub.port}',
+        autonomousEnv: 'prod',
+        machineId: 'm1',
+        accessTokenProvider: (_, _) async => 'access-token',
+        onAuthFailure: (_) {},
+        onEvent: (_) {},
+        onStatus: (_) {},
+      );
+      unawaited(conn!.connect());
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      declaredAppVersion = '1.3.58';
+      read.complete();
+      await conn!.request('agents_list');
+      expect(hub.declaredVersions, ['1.3.58']);
+    },
+  );
 
-  test('a version read that never ends holds a dial for a second at most', () async {
-    hub = await FakeHub.start();
-    appVersionRead = Completer<void>().future;
-    addTearDown(() => appVersionRead = null);
-    conn = WsConn(
-      wsBaseUrl: 'ws://127.0.0.1:${hub.port}',
-      autonomousEnv: 'prod',
-      machineId: 'm1',
-      accessTokenProvider: (_, _) async => 'access-token',
-      onAuthFailure: (_) {},
-      onEvent: (_) {},
-      onStatus: (_) {},
-    );
-    final started = DateTime.now();
-    await conn!.connect();
-    await conn!.request('agents_list');
-    expect(DateTime.now().difference(started), lessThan(const Duration(seconds: 2)));
-    expect(hub.declaredVersions, [null]);
-  });
+  test(
+    'a version read that never ends holds a dial for a second at most',
+    () async {
+      hub = await FakeHub.start();
+      appVersionRead = Completer<void>().future;
+      addTearDown(() => appVersionRead = null);
+      conn = WsConn(
+        wsBaseUrl: 'ws://127.0.0.1:${hub.port}',
+        autonomousEnv: 'prod',
+        machineId: 'm1',
+        accessTokenProvider: (_, _) async => 'access-token',
+        onAuthFailure: (_) {},
+        onEvent: (_) {},
+        onStatus: (_) {},
+      );
+      final started = DateTime.now();
+      await conn!.connect();
+      await conn!.request('agents_list');
+      expect(
+        DateTime.now().difference(started),
+        lessThan(const Duration(seconds: 2)),
+      );
+      expect(hub.declaredVersions, [null]);
+    },
+  );
 
   // Review of #2044: a read that never ends costs the first dial its second, not every dial after it.
-  test('after a version read times out once, later dials do not wait', () async {
-    hub = await FakeHub.start();
-    appVersionRead = Completer<void>().future;
-    addTearDown(() => appVersionRead = null);
-    WsConn dialer() => WsConn(
-      wsBaseUrl: 'ws://127.0.0.1:${hub.port}',
-      autonomousEnv: 'prod',
-      machineId: 'm1',
-      accessTokenProvider: (_, _) async => 'access-token',
-      onAuthFailure: (_) {},
-      onEvent: (_) {},
-      onStatus: (_) {},
-    );
-    final first = dialer();
-    addTearDown(first.close);
-    await first.connect();
-    conn = dialer();
-    final started = DateTime.now();
-    await conn!.connect();
-    await conn!.request('agents_list');
-    expect(DateTime.now().difference(started), lessThan(const Duration(milliseconds: 500)));
-  });
+  test(
+    'after a version read times out once, later dials do not wait',
+    () async {
+      hub = await FakeHub.start();
+      appVersionRead = Completer<void>().future;
+      addTearDown(() => appVersionRead = null);
+      WsConn dialer() => WsConn(
+        wsBaseUrl: 'ws://127.0.0.1:${hub.port}',
+        autonomousEnv: 'prod',
+        machineId: 'm1',
+        accessTokenProvider: (_, _) async => 'access-token',
+        onAuthFailure: (_) {},
+        onEvent: (_) {},
+        onStatus: (_) {},
+      );
+      final first = dialer();
+      addTearDown(first.close);
+      await first.connect();
+      conn = dialer();
+      final started = DateTime.now();
+      await conn!.connect();
+      await conn!.request('agents_list');
+      expect(
+        DateTime.now().difference(started),
+        lessThan(const Duration(milliseconds: 500)),
+      );
+    },
+  );
 
   // Prod, 2026-10-28: a laptop removed from the account in September was still selected every few
   // seconds. Through this computer's daemon the refusal arrives as the relay's close, with the
@@ -759,33 +871,36 @@ void main() {
   // A relayed machine that is off was redialled on the 15–30 s backoff for as long as the app ran,
   // each dial refused at once: about 2.7 a minute for every machine that was off. It now waits for
   // word that the machine is back, and rechecks on its own only every 1, 2, 4, 8, then 15 minutes.
-  test('a relayed machine that is off waits to be woken instead of redialling', () async {
-    // The reason is what counts: a current daemon closes with 1013, an older one with 1011 (a
-    // dart:io server cannot send 1013, a reserved code).
-    hub = await FakeHub.start(closeCodeOnSelect: 1011);
-    hub.closeReasonOnSelect = 'MACHINE_OFFLINE';
-    conn = WsConn(
-      wsBaseUrl: 'wss://unused.example',
-      autonomousEnv: 'prod',
-      machineId: 'm1',
-      accessTokenProvider: (_, _) async => 'sso-token',
-      onAuthFailure: (_) {},
-      onEvent: (_) {},
-      onStatus: (_) {},
-      transportKind: WsTransportKind.localPlaintext,
-      allowLocalTcpFixture: true,
-      localWsUri: Uri.parse('ws://127.0.0.1:${hub.port}/api/local-ws'),
-    );
-    await conn!.connect();
-    await Future<void>.delayed(const Duration(milliseconds: 3200));
-    expect(hub.protocols, hasLength(1));
-    expect(conn!.isParked, isTrue);
-    expect(conn!.isClosed, isFalse);
+  test(
+    'a relayed machine that is off waits to be woken instead of redialling',
+    () async {
+      // The reason is what counts: a current daemon closes with 1013, an older one with 1011 (a
+      // dart:io server cannot send 1013, a reserved code).
+      hub = await FakeHub.start(closeCodeOnSelect: 1011);
+      hub.closeReasonOnSelect = 'MACHINE_OFFLINE';
+      conn = WsConn(
+        wsBaseUrl: 'wss://unused.example',
+        autonomousEnv: 'prod',
+        machineId: 'm1',
+        accessTokenProvider: (_, _) async => 'sso-token',
+        onAuthFailure: (_) {},
+        onEvent: (_) {},
+        onStatus: (_) {},
+        transportKind: WsTransportKind.localPlaintext,
+        allowLocalTcpFixture: true,
+        localWsUri: Uri.parse('ws://127.0.0.1:${hub.port}/api/local-ws'),
+      );
+      await conn!.connect();
+      await Future<void>.delayed(const Duration(milliseconds: 3200));
+      expect(hub.protocols, hasLength(1));
+      expect(conn!.isParked, isTrue);
+      expect(conn!.isClosed, isFalse);
 
-    conn!.wake('machine online');
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-    expect(hub.protocols, hasLength(2));
-  });
+      conn!.wake('machine online');
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      expect(hub.protocols, hasLength(2));
+    },
+  );
 
   // The first recheck is the relay's own retry-after (30 s): a machine back online that a wake reached while the relay
   // still answered from its refusal parks again, and must not wait a minute more (review of #2027).
@@ -829,11 +944,7 @@ void main() {
       );
       await conn!.connect();
       await Future<void>.delayed(const Duration(milliseconds: 650));
-      expect(
-        dials,
-        greaterThanOrEqualTo(4),
-        reason: 'backoff would allow one',
-      );
+      expect(dials, greaterThanOrEqualTo(4), reason: 'backoff would allow one');
     },
   );
 
@@ -854,7 +965,7 @@ void main() {
       onEvent: (_) {},
       onStatus: statuses.add,
       transportKind: WsTransportKind.localPlaintext,
-        allowLocalTcpFixture: true,
+      allowLocalTcpFixture: true,
       localWsUri: Uri.parse('ws://127.0.0.1:${hub.port}/api/local-ws'),
     );
     await conn!.connect();
@@ -1191,6 +1302,35 @@ void main() {
           (e) =>
               e.message.contains('route_decide') ||
               e.message.contains(sentinel),
+        ),
+        isEmpty,
+      );
+    });
+
+    test('engine_sign_in is never logged', () async {
+      // A code is a short token, which the summary shows under `code`.
+      await connect();
+      hub.replies['engine_sign_in'] = {
+        'state': 'page',
+        'url': 'https://example.invalid/?state=zebra-orchard',
+        'userCode': 'ZEBRA-ORCHARD',
+      };
+
+      await conn!.request(
+        'engine_sign_in',
+        payload: {
+          'operationId': 'desktop-1',
+          'account': 'a1',
+          'code': 'zebra-orchard',
+        },
+      );
+      await pumpEventQueue();
+
+      expect(
+        stream.entries.where(
+          (e) =>
+              e.message.contains('engine_sign_in') ||
+              e.message.contains('zebra-orchard'),
         ),
         isEmpty,
       );

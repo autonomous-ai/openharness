@@ -29,12 +29,14 @@
  *    request authority between durable publication steps and retains interrupted work for retry.
  */
 
-import { HANDOFF_DEADLINE_MS, HandoffError, handoffBaseName, handoffExcludeText, handoffSessionFact, type HandoffPermit, type PreparedHandoff, type NativeHandoffRead } from './handoffAuthority.js'
+import type { TranscriptHome } from './sessionRepair.js'
+import { HANDOFF_DEADLINE_MS, HandoffError, forkHolders, handoffBaseName, handoffExcludeText, handoffSessionFact, type HandoffPermit, type PreparedHandoff, type NativeHandoffRead } from './handoffAuthority.js'
 import { readNativeHandoff, type SummaryRead } from './nativeHandoffRead.js'
 import { NativeFiles } from '../engines/kit/nativeFiles.js'
 import { REPLACED_PROGRAM } from '../engines/kit/identityScan.js'
 import { nativeFileKey } from '../engines/kit/nativePaths.js'
-import { handoffGitRoute } from './handoffGit.js'
+import { checkFolderAgain } from './folderCheck.js'
+import { askedHandoffGitRoute } from './handoffGit.js'
 import { readHandoffFile } from './handoffFiles.js'
 export { HandoffError, handoffBaseName } from './handoffAuthority.js'
 import { execFile } from 'node:child_process'
@@ -48,7 +50,7 @@ import { redactSecretsInText } from './redactSecrets.js'
 import type { AgentEngine } from '../engines/types.js'
 import type { LiveEvent } from './normalize.js'
 import type { RegisteredSession } from './registry.js'
-import { SQLITE_BACKED_ENGINES } from './sqliteRead.js'
+import { STORE_ENGINES } from '../engines/otherEngines.js'
 import { omitLongRuns, readSessionTurns, SessionTurnsError, type TurnSource } from './sessionSearch/sessionTurns.js'
 import type { IndexedTurn } from './sessionSearch/turns.js'
 import { isSubagentTranscript } from './subagentTranscript.js'
@@ -82,7 +84,7 @@ export const MAX_FORK_HOPS = 5
 /** How long finding an unbound agent's session may take (and never past the deadline). */
 const DISCOVER_MS = 1_500
 /** Engines that keep their history in a database: never read for an ancestor, never discovered. */
-const DATABASE_ENGINES: ReadonlySet<string> = new Set<string>(SQLITE_BACKED_ENGINES)
+const DATABASE_ENGINES: ReadonlySet<string> = new Set<string>(STORE_ENGINES)
 
 // ── names ────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -576,7 +578,7 @@ export interface HandoffDeps {
   /** Budget for `discoverSession`: 1.5 s by default, and never past the deadline. */
   discoverMs?: number
   /** A transcript by session id (claude and codex only). Absent: none is found. */
-  findTranscript?(engine: AgentEngine, sessionId: string, opts: { codexHome?: string }): Promise<string | null>
+  findTranscript?(engine: AgentEngine, sessionId: string, opts: TranscriptHome): Promise<string | null>
   /** May this path be read as `engine`'s transcript? Default: an absolute path to a plain file. */
   transcriptOk?(engine: AgentEngine, path: string, codexHome: string | null): Read<boolean>
   /** The git binary. Default: gitPath()'s. */
@@ -613,7 +615,11 @@ export function prepareAgentHandoff(deps: HandoffDeps, req: HandoffRequest): Pro
       throw new HandoffError('IDENTITY_UNAVAILABLE', session.identityHold === REPLACED_PROGRAM ? 'PROGRAM_REPLACED' : undefined)
     }
     const cwd = session.cwd
-    if (!cwd || !isAbsolute(cwd) || !isDirectory(cwd)) throw new HandoffError('NO_PROJECT')
+    // Its folder asked with a call before the stat, git and writes there (lib/folderCheck.ts): on Windows in the core's
+    // process, where a stat of a share whose computer does not answer holds the whole core for 43 s. That call shares
+    // the deadline, as the core's answer does: past it, the work holds no place in flight.
+    if (!cwd || !isAbsolute(cwd) || await checkFolderAgain(cwd) === 'not-answering' || !isDirectory(cwd)) throw new HandoffError('NO_PROJECT')
+    if (expired()) throw new HandoffError('TIMEOUT')
     const running = inFlight.get(session.agentId)
     if (running) {
       if (running.changeId !== req.changeId) throw new HandoffError('BUSY')
@@ -653,7 +659,7 @@ async function prepare(deps: HandoffDeps, session: RegisteredSession, cwd: strin
   // One clock for the whole preparation: once it is over, nothing more is spawned, read or written.
   const tick = (): void => { if (expired() || now() > deadline || deps.permit && !deps.permit.current(req)) throw new HandoffError('TIMEOUT') }
   const projectFiles = new NativeFiles(), project = projectFiles.locate(cwd)!
-  const facts: PreparedHandoff = { git: handoffGitRoute(project.path), request: { ...req }, sessions: [handoffSessionFact(session)], reads: [],
+  const facts: PreparedHandoff = { git: await askedHandoffGitRoute(project.path, checkFolderAgain), request: { ...req }, sessions: [handoffSessionFact(session)], reads: [],
     project: { cwd, path: project.path, fileKey: nativeFileKey(project.info), route: projectFiles.paths.snapshot() },
     result: { file: null, gitRepo: false, cwd, degraded: [] }, documents: null, exclude: null }
   const originalDeps = deps
@@ -767,8 +773,11 @@ async function safeResolve(deps: HandoffDeps, agentId: string): Promise<Register
   } catch { throw new HandoffError('IDENTITY_UNAVAILABLE') }
 }
 
-function sameFolder(a: unknown, b: unknown): boolean {
-  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false
+/** `a` (a fork parent's folder) and `b` (the agent's, already asked) are one folder. `a` is asked first, as `b` was:
+ *  on Windows a realpath of a share whose computer does not answer holds the whole core for 43 s. */
+async function sameFolder(a: unknown, b: string): Promise<boolean> {
+  if (typeof a !== 'string' || !a || !b) return false
+  if (await checkFolderAgain(a) === 'not-answering') return false
   try { return realpathSync(a) === realpathSync(b) } catch { return false }
 }
 
@@ -904,30 +913,38 @@ async function inheritHistory(
     seen.add(link.agentId)
     const parent = await safeResolve(deps, link.agentId)
     tick()
-    if (!parent || !sameFolder(parent.cwd, cwd)) throw new HandoffError('IDENTITY_UNAVAILABLE')
+    if (!parent || !await sameFolder(parent.cwd, cwd)) throw new HandoffError('IDENTITY_UNAVAILABLE')
     if (!link.sessionId && !parent.sessionId) { node = parent; continue }
     if (DATABASE_ENGINES.has(parent.engine)) throw new HandoffError('IDENTITY_UNAVAILABLE')
-    const home = parent.codexHome ?? null
     let sessionId: string
-    let path: string | null = null
+    let held: { path: string; codexHome: string | null } | null = null
+    /** [path], with the home of the first of [rows] it is vouched for in. */
+    const vouched = async (path: string | null | undefined, rows: RegisteredSession[]): Promise<typeof held> => {
+      for (const { codexHome = null } of path ? rows : []) if (await gate(deps, parent.engine, path!, codexHome)) return { path: path!, codexHome }
+      return null
+    }
     if (link.sessionId) {
       sessionId = link.sessionId
-      for (const candidate of [link.transcriptPath?.includes(sessionId) ? link.transcriptPath : null, parent.sessionId === sessionId ? parent.transcriptPath : null]) {
-        if (candidate && await gate(deps, parent.engine, candidate, home)) { path = candidate; break }
-      }
-      if (!path && deps.findTranscript) {
-        let found: string | null = null
-        try { found = await deps.findTranscript(parent.engine, sessionId, { codexHome: home ?? undefined }) } catch { throw new HandoffError('IDENTITY_UNAVAILABLE') }
+      const rows = forkHolders(sessionId, parent, node), still = parent.sessionId === sessionId
+      held = await vouched(link.transcriptPath?.includes(sessionId) ? link.transcriptPath : null, rows)
+        ?? await vouched(still ? parent.transcriptPath : null, rows)
+      for (const row of held ? [] : rows) {
+        let found: string | null | undefined
+        try {
+          found = await deps.findTranscript?.(parent.engine, sessionId, { codexHome: row.codexHome ?? undefined, claudeHome: row.claudeHome,
+            transcriptPath: still ? parent.transcriptPath : link.transcriptPath })
+        } catch { throw new HandoffError('IDENTITY_UNAVAILABLE') }
         tick()
-        if (found && await gate(deps, parent.engine, found, home)) path = found
+        held = await vouched(found, [row])
+        if (held) break
       }
     } else {
       sessionId = parent.sessionId
       const boundAt = parent.boundAt
-      if (typeof boundAt === 'number' && Number.isFinite(boundAt) && boundAt <= cut && parent.transcriptPath && await gate(deps, parent.engine, parent.transcriptPath, home)) path = parent.transcriptPath
+      if (typeof boundAt === 'number' && Number.isFinite(boundAt) && boundAt <= cut) held = await vouched(parent.transcriptPath, [parent])
     }
-    if (!path) throw new HandoffError('IDENTITY_UNAVAILABLE')
-    const all = await read({ engine: parent.engine, sessionId, transcriptPath: path }, parent)
+    if (!held) throw new HandoffError('IDENTITY_UNAVAILABLE')
+    const all = await read({ engine: parent.engine, sessionId, transcriptPath: held.path }, { ...parent, codexHome: held.codexHome })
     const turns = all && cutTurnsAt(all, cut)
     if (!turns) throw new HandoffError('IDENTITY_UNAVAILABLE')
     if (!hasContent(turns)) return null

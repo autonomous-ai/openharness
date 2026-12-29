@@ -1,0 +1,13 @@
+{
+  "name": "hedgerowby-site",
+  "version": "1.6.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "forms:check": "formcurlew validate forms/volunteer.json"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

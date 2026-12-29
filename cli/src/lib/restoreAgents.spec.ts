@@ -1,18 +1,28 @@
 import { removeRegistryAgent } from '../testing/registryFixtures.js'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { createRestoreLaunch } from '../core/agents/restoreLaunch.js'
 import { WindowsBatchLaunchRefused } from './windows/launch.js'
 import { registry as realRegistry, RegistryOwnershipChanged, type AgentLaunch, type ProcessIdentity, type RegisteredSession } from './registry.js'
-import type { TerminalRuntimeRef, TmuxRuntimeRef } from './terminalTypes.js'
+import { PANE_CHANGED, type PaneStart, type TerminalRuntimeRef, type TmuxRuntimeRef } from './terminalTypes.js'
 import { STARTING_AGAIN } from './engineLaunch.js'
-import { DID_NOT_START, GRID_CREDENTIAL_REQUIRED, guardHold, heldLaunch, restoreAgents, terminalSurvey, type RestoreAgentsDeps, type RestoreLaunch, type RestoreLaunchResult } from './restoreAgents.js'
+import { DID_NOT_START, GRID_CREDENTIAL_REQUIRED, guardHold, heldLaunch, restoreAgents, restoredFolders, terminalSurvey, type RestoreAgentsDeps, type RestoreLaunch, type RestoreLaunchResult } from './restoreAgents.js'
 import type { GridLaunchOverride } from './gridLaunch.js'
+import type { FolderAnswer } from './folderCheck.js'
+import { FOLDER_HELD } from './workspaceCheck.js'
 import { createStopAgentService, type StopAgentServiceDeps } from './stopAgentService.js'
 import { AgentRestartCoordinator } from './restartAgent.js'
 import { createHeldLaunches } from '../core/agents/heldLaunches.js'
 import { createPaneSwap } from '../core/agents/swap.js'
 import { createPaneOperations } from '../core/agents/paneOperations.js'
 import { createAgentRestarter, type RestartDeps } from '../core/agents/restart.js'
+import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
+
+// A registry write the disk stalls past its deadline fails by design (the product's 5 s bound); no case here means it
+// to. A loaded runner expired one (#5240): the deadline, and the clock a write checks it on, are held off the host's.
+vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
+const deadline = await vi.hoisted(() => import('../testing/registryDeadline.js'))
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original))
+beforeEach(() => { deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS) })
 
 vi.mock('./captureResumeIdentity.js', () => ({ captureResumeIdentity: async (entry: RegisteredSession) => entry }))
 
@@ -155,6 +165,17 @@ it.each([false, true])('does not abandon a resume when its fresh fallback proof 
   expect(h.respawns).toBe(1) // The original resume only; no fresh fallback.
 })
 
+it('takes no engine a look finds in the pane of its number that is not this agent\'s', async () => {
+  const h = harness([row()])
+  h.states.set('%0', [{ dead: true }, { dead: true }])
+  // The pane runs an engine that is not this agent's.
+  h.deps.probeProcess = async (_runtime, _engine, agentId) => agentId === 'agent-a' ? null : identity(900)
+  await restoreAgents(h.deps)
+  await vi.waitFor(() => expect(h.rows.get('agent-a')!.launch!.state).not.toBe('starting'))
+  expect(h.rows.get('agent-a')).toMatchObject({ processIdentity: null, launch: { state: 'failed', error: 'ENGINE_DID_NOT_START' } })
+  await settled(h, 1)
+})
+
 it('publishes the fresh fallback token before dispatch and recognizes its own guard hold', async () => {
   const h = harness([row()])
   h.states.set('%0', [{ dead: true }, { dead: false }])
@@ -162,12 +183,12 @@ it('publishes the fresh fallback token before dispatch and recognizes its own gu
   h.deps.buildLaunch = async (entry, options) => options.resumeSessionId ? build(entry, options)
     : { argv: ['fixture-fresh'], current: () => true, nativeToken: 'fresh-fallback' }
   const respawn = h.deps.respawn
-  h.deps.respawn = async (runtime, launch, control) => {
-    if (!launch.nativeToken) return respawn(runtime, launch, control)
+  h.deps.respawn = async (runtime, launch, control, agentId) => {
+    if (!launch.nativeToken) return respawn(runtime, launch, control, agentId)
     await control!.onDispatch!()
     expect(h.rows.get('agent-a')!.launch).toEqual({ state: 'starting', nativeToken: 'fresh-fallback' })
     expect(control!.current!()).toBe(true)
-    return respawn(runtime, launch, { ...control!, onDispatch: undefined })
+    return respawn(runtime, launch, { ...control!, onDispatch: undefined }, agentId)
   }
   h.deps.waitingPane = vi.fn(async (_runtime, token) => token === 'fresh-fallback')
   await restoreAgents(h.deps)
@@ -223,6 +244,7 @@ function harness(rows: RegisteredSession[], opts: { livePanes?: string[]; aliveP
         try { return await apply() } finally { h.transactionDepth-- }
       },
       clearProcessIdentity: (id) => { note(`clearIdentity:${id}`); const r = h.rows.get(id); if (r) r.processIdentity = null; return !!r },
+      setActive: (id, active) => { const r = h.rows.get(id); if (r) r.active = active; return !!r },
       updateRuntimes: (id, runtimes: readonly TerminalRuntimeRef[], key) => {
         note(`updateRuntimes:${id}:${(runtimes[0] as TmuxRuntimeRef).paneId}`)
         const r = h.rows.get(id); if (!r) return false
@@ -315,7 +337,7 @@ describe('restore ownership across asynchronous work', () => {
     h.deps.cancelled = id => stopJobs.has(id)
     const stop = createStopAgentService({
       registry: { resolve: (id: string) => h.rows.get(id) }, stopJobs,
-      restartJobs: new AgentRestartCoordinator(), stoppedAgents: { save: vi.fn() },
+      restartJobs: new AgentRestartCoordinator(), stoppedAgents: { save: vi.fn() }, serverOf: async () => '1:1',
     } as unknown as StopAgentServiceDeps)
     const restoring = restoreAgents(h.deps)
     await vi.waitFor(() => expect(build).toHaveBeenCalledOnce())
@@ -339,7 +361,7 @@ describe('restore ownership across asynchronous work', () => {
     h.deps.probeProcess = () => probe.promise
     await restoreAgents(h.deps)
     const swap = createPaneSwap({ restartJobs, byAgent: h.deps.registry.byAgent,
-      prepareSessionResume: async () => {}, keepAbandonedConversation: () => {}, stopNative: async () => {} })
+      prepareSessionResume: async () => {}, keepAbandonedConversation: () => {}, serverOf: async () => '41:9', stopNative: async () => {}, askRunning: async () => null })
     expect(swap.restartJobs).toBe(restartJobs)
     probe.resolve(identity(8))
     await settled(h, 1, 1)
@@ -417,7 +439,7 @@ describe('restore ownership across asynchronous work', () => {
     }
     const stop = createStopAgentService({
       registry: { resolve: (id: string) => h.rows.get(id) }, stopJobs, settlePane: operations.settle,
-      restartJobs: new AgentRestartCoordinator(), stoppedAgents: { save: vi.fn() },
+      restartJobs: new AgentRestartCoordinator(), stoppedAgents: { save: vi.fn() }, serverOf: async () => '1:1',
     } as unknown as StopAgentServiceDeps)
     const restoring = restoreAgents(h.deps)
     await vi.waitFor(() => expect(dispatched).toHaveBeenCalledOnce())
@@ -631,6 +653,23 @@ describe('restoreAgents — which agents get a pane back', () => {
     expect(h.rows.get('agent-a')?.launch).toEqual({ state: 'ready' })
   })
 
+  // Discovery keeps an agent whose engine still ran as its terminal server ended for a second look, in memory alone
+  // (#5708, core/agents/discovery.ts): the row stays dormant on its old pane id, with the process it had. A daemon that
+  // restarts before that look has forgotten it, and finds what any start finds after a server ended with the daemon
+  // down: the pane gone and its engine with it. The agent comes back under its own id, resuming its conversation.
+  it('brings back an agent kept for a second look when the daemon restarts before that look, never retiring it', async () => {
+    const h = harness([row({ active: false, processIdentity: identity(42) })])
+    h.probes.set('%0', [null, identity(500)])
+
+    const summary = await restoreAgents(h.deps)
+
+    expect(summary).toEqual({ restored: ['agent-a'], skipped: [], failed: [], held: [], unsurveyed: [] })
+    expect(h.launches).toEqual([{ agentId: 'agent-a', resumeSessionId: 'session-a' }])
+    await settled(h, 1, 1)
+    expect(h.rows.get('agent-a')).toMatchObject({ active: true, launch: { state: 'ready' }, processIdentity: identity(500),
+      runtimes: [{ backend: 'tmux', paneId: '%0' }] })
+  })
+
   it('launches fresh when the row has no session to resume', async () => {
     const h = harness([row({ sessionId: '', boundAt: null })])
     h.probes.set('%0', [identity(1)])
@@ -693,7 +732,7 @@ describe('restoreAgents — which agents get a pane back', () => {
     }
     const respawned: TerminalRuntimeRef[] = []
     const respawn = h.deps.respawn
-    h.deps.respawn = async (runtime, launch, control) => { respawned.push(runtime); return respawn(runtime, launch, control) }
+    h.deps.respawn = async (runtime, launch, control, agentId) => { respawned.push(runtime); return respawn(runtime, launch, control, agentId) }
     h.probes.set('%11', [identity(11)])
     const summary = await restoreAgents(h.deps)
     expect(summary).toEqual({ restored: ['agent-a'], skipped: [], failed: [], held: [], unsurveyed: [] })
@@ -712,7 +751,7 @@ describe('restoreAgents — which agents get a pane back', () => {
     h.deps.waitingPane = vi.fn(async () => true as const)
     const controls: Array<{ runtime: TerminalRuntimeRef; token?: string }> = []
     const respawn = h.deps.respawn
-    h.deps.respawn = async (runtime, launch, control) => { controls.push({ runtime, token: control?.expectedHeldToken }); return respawn(runtime, launch, control) }
+    h.deps.respawn = async (runtime, launch, control, agentId) => { controls.push({ runtime, token: control.expects?.token }); return respawn(runtime, launch, control, agentId) }
     h.probes.set('%3', [identity(3)])
     const summary = await restoreAgents(h.deps)
     expect(summary.restored).toEqual(['agent-a'])
@@ -847,10 +886,10 @@ describe('restoreAgents — which agents get a pane back', () => {
     // The core's restore launch (core/agents/restoreLaunch.ts) over a launch that throws for agent-a, as
     // buildEngineLaunchArgv does for a batch-file engine cmd.exe would misread. Thrown, it skipped the whole pass.
     h.deps.buildLaunch = createRestoreLaunch({
-      workspaceMissing: () => null,
+      checkFolder: async () => 'folder',
       relaunchOverrides: async () => ({ ok: true, overrides: { env: {}, extraArgs: [], clearEnv: [] } }),
       downgradedPermission: async () => ({ bypassPermission: false }),
-      prepareSessionResume: async () => {}, refreshGridWebSearch: () => {},
+      prepareSessionResume: async () => {}, refreshGridWebSearch: () => {}, askRunning: async () => null,
       receipts: { firstLaunchTask: () => null },
       launch: (entry) => {
         if (entry.agentId === 'agent-a') throw new WindowsBatchLaunchRefused('claude', 'C:\\tools\\claude.cmd')
@@ -862,6 +901,63 @@ describe('restoreAgents — which agents get a pane back', () => {
     expect(summary.failed).toEqual([{ agentId: 'agent-a', code: 'ENGINE_LAUNCH_REFUSED', reason: expect.stringContaining('claude.cmd is a batch file') }])
     expect(h.calls).toContain('setLaunch:agent-a:failed:ENGINE_LAUNCH_REFUSED')
     await settled(h, 1, 1)
+  })
+
+  describe('a row whose folder\'s computer does not answer', () => {
+    const SHARE = '\\\\192.0.2.1\\x\\proj'
+    // The core's restore launch over a check that answers for the share only.
+    const restoreLaunch = () => createRestoreLaunch({
+      checkFolder: async (path): Promise<FolderAnswer> => path === SHARE ? 'not-answering' : 'folder',
+      relaunchOverrides: async () => ({ ok: true, overrides: { env: {}, extraArgs: [], clearEnv: [] } }),
+      downgradedPermission: async () => ({ bypassPermission: false }),
+      prepareSessionResume: async () => {}, refreshGridWebSearch: () => {}, askRunning: async () => null,
+      receipts: { firstLaunchTask: () => null },
+      launch: (entry) => ({ argv: [entry.engine, '--resume', entry.sessionId] }),
+    })
+    const folderLines = (log: ReturnType<typeof vi.fn>) => log.mock.calls.map(call => String(call[0])).filter(line => line.includes('waiting for folder'))
+
+    it('is held for its folder and holds no other row of the pass', async () => {
+      const h = harness([row({ cwd: SHARE }), row({ agentId: 'agent-b', sessionId: 'session-b', tmuxPane: '%1' })])
+      h.probes.set('%1', [identity(501)])
+      h.deps.buildLaunch = restoreLaunch()
+      const summary = await restoreAgents(h.deps)
+      expect(summary.held).toEqual(['agent-a'])
+      expect(summary.restored).toEqual(['agent-b'])
+      expect(h.rows.get('agent-a')?.launch).toEqual({ state: 'held', service: 'folder', detail: FOLDER_HELD })
+      await settled(h, 1, 1)
+    })
+
+    it('a held pass logs nothing for a row held again for the same reason', async () => {
+      const h = harness([row({ cwd: SHARE })], { alivePanes: ['%0'] })
+      h.deps.buildLaunch = restoreLaunch()
+      const log = h.deps.log = vi.fn()
+      expect((await restoreAgents(h.deps)).held).toEqual(['agent-a'])
+      expect((await restoreAgents({ ...h.deps, only: new Set(['agent-a']) })).held).toEqual(['agent-a'])
+      expect(folderLines(log)).toEqual(['[restore] claude · agent agent-a · held in pane %0 · waiting for folder'])
+    })
+
+    // A share down for hours: a pass every 30 s rewrote registry.json with the same row each time.
+    it('a held pass writes nothing for a row held again for the same reason', async () => {
+      const h = harness([row({ cwd: SHARE })], { alivePanes: ['%0'] })
+      h.deps.buildLaunch = restoreLaunch()
+      await restoreAgents(h.deps)
+      const written = h.calls.length
+      expect((await restoreAgents({ ...h.deps, only: new Set(['agent-a']) })).held).toEqual(['agent-a'])
+      expect(h.calls.slice(written).filter(call => call.startsWith('setLaunch'))).toEqual([])
+      expect(h.rows.get('agent-a')?.launch).toEqual({ state: 'held', service: 'folder', detail: FOLDER_HELD })
+    })
+
+    it.each([
+      ['another service', heldLaunch('store')],
+      ['other words', { state: 'held', service: 'folder', detail: 'Waiting for folder.' } as const],
+    ])('a held pass logs a row whose reason changed: %s', async (_label, launch) => {
+      const h = harness([row({ cwd: SHARE, launch })], { alivePanes: ['%3'] })
+      h.deps.buildLaunch = restoreLaunch()
+      const log = h.deps.log = vi.fn()
+      expect((await restoreAgents({ ...h.deps, only: new Set(['agent-a']) })).held).toEqual(['agent-a'])
+      expect(folderLines(log)).toEqual(['[restore] claude · agent agent-a · held in pane %3 · waiting for folder'])
+      expect(h.rows.get('agent-a')?.launch).toEqual({ state: 'held', service: 'folder', detail: FOLDER_HELD })
+    })
   })
 
   it('a Codex profile agent comes back under its own CODEX_HOME', async () => {
@@ -1114,8 +1210,8 @@ describe('restoreAgents — held until the service a launch asks is ready', () =
     h.deps.buildLaunch = async (entry, o) => (++asks === 2 ? { held: 'models' } : build(entry, o))
     const respawn = h.deps.respawn
     // A terminal host's refusal can quote the folder of the pane it was asked to show.
-    h.deps.respawn = async (runtime, launch, control) => launch.argv[0] === 'wait'
-      ? { ok: false, reason: 'the pane at /Users/sentinel/x is gone' } : respawn(runtime, launch, control)
+    h.deps.respawn = async (runtime, launch, control, agentId) => launch.argv[0] === 'wait'
+      ? { ok: false, reason: 'the pane at /Users/sentinel/x is gone' } : respawn(runtime, launch, control, agentId)
     const log = vi.fn()
     h.deps.log = log
     h.probes.set('%0', [null, null])
@@ -1671,7 +1767,7 @@ describe('external adoption crash boundaries', () => {
       dispatch(h)
       h.deps.waitingPane = vi.fn(async () => true)
       h.deps.respawn = vi.fn(async (_pane, launch, control) => {
-        expect(control?.expectedHeldToken).toBe(h.rows.get('agent-a')?.externalResume?.token)
+        expect(control.expects).toEqual({ is: 'waiting', token: h.rows.get('agent-a')?.externalResume?.token })
         await control?.onDispatch?.()
         expect(h.rows.get('agent-a')).toMatchObject({ launch: { state: 'starting' }, externalResume: { dispatched: true } })
         expect(control?.current?.()).toBe(true)
@@ -1885,7 +1981,7 @@ describe('the guard\'s hold: a launch it held starts again, first launch or conv
     h.deps.buildLaunch = async (e, o) => { built.push(structuredClone(e.launch)); return build(e, o) }
     const tokens: Array<string | undefined> = []
     const respawn = h.deps.respawn
-    h.deps.respawn = async (runtime, launch, control) => { tokens.push(control?.expectedHeldToken); return respawn(runtime, launch, control) }
+    h.deps.respawn = async (runtime, launch, control, agentId) => { tokens.push(control.expects?.token); return respawn(runtime, launch, control, agentId) }
     h.probes.set('%3', [identity(3)])
     expect((await restoreAgents(h.deps)).restored).toEqual(['agent-a'])
     // "Waiting to confirm the engine executable and native hooks." is gone.
@@ -1926,17 +2022,17 @@ describe('the guard\'s hold: a launch it held starts again, first launch or conv
     h.deps.waitingPane = vi.fn(async (_runtime, token) => token === 'original')
     const build = h.deps.buildLaunch
     h.deps.buildLaunch = async (e, o) => ({ ...await build(e, o) as RestoreLaunch, nativeToken: 'relaunch' })
-    const dispatched: Array<{ paneId: string; argv: string[]; expectedHeldToken?: string; journaled?: AgentLaunch }> = []
+    const dispatched: Array<{ paneId: string; argv: string[]; expects?: PaneStart; journaled?: AgentLaunch }> = []
     h.deps.respawn = async (runtime, launch, control) => {
       await control?.onDispatch?.()
-      dispatched.push({ paneId: runtime.paneId, argv: launch.argv, expectedHeldToken: control?.expectedHeldToken, journaled: structuredClone(h.rows.get(entry.agentId)!.launch) })
+      dispatched.push({ paneId: runtime.paneId, argv: launch.argv, expects: control.expects, journaled: structuredClone(h.rows.get(entry.agentId)!.launch) })
       return { ok: true }
     }
     // The relaunched engine shows, so the watch publishes it and ends.
     h.probes.set('%3', [identity(3)])
     return { h, startAgain, dispatched }
   }
-  const intoItsPane = { paneId: '%3', argv: ['codex'], expectedHeldToken: 'original', journaled: { state: 'starting', nativeToken: 'relaunch' } }
+  const intoItsPane = { paneId: '%3', argv: ['codex'], expects: { is: 'waiting', token: 'original' }, journaled: { state: 'starting', nativeToken: 'relaunch' } }
 
   it('relaunches a held first launch into its held pane only: respawn with the row\'s token, the new token journaled first', async () => {
     const entry = first({ launch: startsAgain('original') })
@@ -2008,7 +2104,7 @@ describe('the guard\'s hold: a launch it held starts again, first launch or conv
     h.deps.buildLaunch = async (e, o) => { built.push(structuredClone(h.rows.get(e.agentId)!.launch)); return build(e, o) }
     const tokens: Array<string | undefined> = []
     const respawn = h.deps.respawn
-    h.deps.respawn = async (runtime, launch, control) => { tokens.push(control?.expectedHeldToken); return respawn(runtime, launch, control) }
+    h.deps.respawn = async (runtime, launch, control, agentId) => { tokens.push(control.expects?.token); return respawn(runtime, launch, control, agentId) }
     h.probes.set('%0', [identity(10)])
     expect((await restoreAgents(h.deps)).restored).toEqual(['agent-a'])
     // Its new pane is the held shell under its token, and the resume goes into that pane only.
@@ -2056,6 +2152,40 @@ describe('the guard\'s hold: a launch it held starts again, first launch or conv
     expect(entry.launch).toEqual(startsAgain('original'))
   })
 
+  it('an agent whose waiting pane is another\'s by its dispatch goes back to its hold, and into a new pane at the next pass', async () => {
+    const HELD: AgentLaunch = { state: 'held', service: 'models', detail: 'Waiting for models.' }
+    const entry = row({ launch: HELD }), alivePanes = ['%3'], h = harness([entry], { alivePanes, budgetMs: 0 })
+    h.deps.registry.beginNativeDispatch = async (id, nativeToken) => h.deps.registry.setLaunch(id, { state: 'starting', nativeToken })
+    h.deps.buildLaunch = async () => ({ argv: ['codex'], nativeToken: 'relaunch' })
+    const asked = vi.fn()
+    h.deps.respawn = async (_runtime, _launch, control, agentId) => {
+      asked(control.expects, agentId)
+      await control.onDispatch!()
+      return { ok: false, reason: PANE_CHANGED }
+    }
+    expect(await restoreAgents(h.deps)).toMatchObject({ restored: [], held: ['agent-a'] })
+    expect(asked.mock.calls).toEqual([[{ is: 'waiting', token: undefined }, 'agent-a']])
+    expect(entry).toMatchObject({ launch: HELD, runtimes: [{ paneId: '%3' }] })
+    // The next look says that it is no waiting shell.
+    const looked = vi.fn(async (_runtime: TerminalRuntimeRef, waiting?: string) => !waiting)
+    h.deps.livePane = looked
+    h.deps.respawn = async () => ({ ok: true })
+    expect(await restoreAgents({ ...h.deps, only: new Set(['agent-a']) })).toMatchObject({ restored: ['agent-a'] })
+    expect(entry.runtimes).not.toEqual([{ backend: 'tmux', paneId: '%3' }])
+  })
+
+  it('watches and says any other refused start of an agent that waited without a token', async () => {
+    const entry = row({ launch: { state: 'held', service: 'models', detail: 'Waiting for models.' } }), h = harness([entry], { alivePanes: ['%3'], budgetMs: 0 })
+    h.deps.registry.beginNativeDispatch = async (id, nativeToken) => h.deps.registry.setLaunch(id, { state: 'starting', nativeToken })
+    h.deps.buildLaunch = async () => ({ argv: ['codex'], nativeToken: 'relaunch' })
+    const reason = 'tmux could not respawn the pane: command too long', log = h.deps.log = vi.fn((_line: string) => {})
+    h.deps.respawn = async (_runtime, _launch, control) => { await control.onDispatch!(); return { ok: false, reason } }
+    expect(await restoreAgents(h.deps)).toMatchObject({ restored: [], held: [], failed: [{ agentId: 'agent-a', code: 'PANE_FAILED', reason }] })
+    expect(log.mock.calls.flat().filter((line) => line.includes('could not open a pane'))).toHaveLength(1)
+    // Its watch ended with no engine seen: never back in the hold it had.
+    await vi.waitFor(() => expect(entry.launch).toMatchObject({ state: 'held', service: 'native', nativeToken: 'relaunch' }))
+  })
+
   it('fails a held first launch whose request cannot be read, and keeps its pane', async () => {
     for (const entry of [first({ launch: startsAgain('original') }), row({ launch: startsAgain('original') })]) {
       const h = harness([entry], { alivePanes: ['%3'] })
@@ -2065,12 +2195,12 @@ describe('the guard\'s hold: a launch it held starts again, first launch or conv
       expect((await restoreAgents(h.deps)).failed).toEqual([{ agentId: 'agent-a', code: 'ENGINE_DID_NOT_START', reason: DID_NOT_START.detail }])
       expect(entry.launch).toEqual(didNotStart)
       // A held conversation's failure still closes its pane, as today.
-      expect(killPane.mock.calls).toEqual(entry.sessionId ? [[{ backend: 'tmux', paneId: '%3' }]] : [])
+      expect(killPane.mock.calls).toEqual(entry.sessionId ? [[{ backend: 'tmux', paneId: '%3' }, 'agent-a', expect.any(Function), 'original']] : [])
     }
   })
 
   it.each([
-    ['tmux turned away', 'The waiting pane changed', false],
+    ['tmux turned away', PANE_CHANGED, false],
     ['found its evidence changed after the journal', 'The harness changed before pane dispatch', true],
   ] as const)('watches a journaled recovery whose respawn %s with its pane no longer the held shell, as boot watches one', async (_name, reason, evidenceChanged) => {
     for (const entry of [row({ launch: startsAgain('original') }), first({ launch: startsAgain('original') })]) {
@@ -2124,10 +2254,10 @@ describe('the guard\'s hold: a launch it held starts again, first launch or conv
     h.deps.waitingPane = vi.fn(async (_runtime, token) => token === 'original')
     // The core's restore launch, whose first-launch rule reads the row it is handed (core/agents/restoreLaunch.ts).
     h.deps.buildLaunch = createRestoreLaunch({
-      workspaceMissing: () => null,
+      checkFolder: async () => 'folder',
       relaunchOverrides: async () => ({ ok: true, overrides: { env: {}, extraArgs: [], clearEnv: [] } }),
       downgradedPermission: async () => ({ bypassPermission: false }),
-      prepareSessionResume: async () => {}, refreshGridWebSearch: () => {},
+      prepareSessionResume: async () => {}, refreshGridWebSearch: () => {}, askRunning: async () => null,
       receipts: { firstLaunchTask: () => null },
       launch: (e, o) => ({ argv: [e.engine, ...(o.resumeSessionId ? ['--resume', o.resumeSessionId] : [])] }),
     })
@@ -2288,5 +2418,20 @@ describe('the guard\'s hold: a launch it held starts again, first launch or conv
       expect(startAgain).not.toHaveBeenCalled()
       expect(h.launches.length + h.paneCreates + h.respawns).toBe(0)
     })
+  })
+})
+
+describe('restoredFolders: the start\'s look asks only the folders the restore checks', () => {
+  it('leaves the rows the restore leaves or holds without checking: a guest\'s, a failed one, a pending adoption', () => {
+    const adoption = (phase: 'waiting' | 'admitted' | 'cancelled') => ({ token: '12345678-1234-1234-1234-123456789012', phase,
+      request: { engine: 'claude' as const, sessionId: 'imported-session' } }) as unknown as RegisteredSession['externalResume']
+    expect(restoredFolders([
+      row({ cwd: '/kept' }),
+      row({ cwd: '/guest', guest: 'guest@example.com' }),
+      row({ cwd: '/failed', launch: { state: 'failed', error: 'X', detail: 'x' } }),
+      row({ cwd: '/waiting', externalResume: adoption('waiting') }),
+      row({ cwd: '/cancelled', externalResume: adoption('cancelled') }),
+      row({ cwd: '/admitted', externalResume: adoption('admitted') }),
+    ])).toEqual(['/kept', '/admitted'])
   })
 })

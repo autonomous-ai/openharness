@@ -38,9 +38,11 @@ const controller = () => {
   const dispatch = vi.fn()
   return { dispatch, ...module.createNativeInstallations({ directory, node: () => process.execPath, dispatch }) }
 }
-function run(file: string, hash: string, deadline = 2000, prefix = ''): Promise<{ code: number | null; stderr: string }> {
+// Without a deadline the recorder keeps the product's own: a shorter one would end an install that a busy computer
+// is still starting, and the recorder exits 0 then too.
+function run(file: string, hash: string, deadline?: number, prefix = ''): Promise<{ code: number | null; stderr: string }> {
   return new Promise((done, failed) => {
-    const child = spawn(process.execPath, ['-e', prefix + module.NATIVE_INSTALL_WORKER, file, hash, String(deadline)], {
+    const child = spawn(process.execPath, ['-e', prefix + module.NATIVE_INSTALL_WORKER, file, hash, ...(deadline ? [String(deadline)] : [])], {
       env: { ...process.env, ...environment }, stdio: ['ignore', 'pipe', 'pipe'],
     })
     children.add(child)
@@ -49,10 +51,6 @@ function run(file: string, hash: string, deadline = 2000, prefix = ''): Promise<
     child.on('error', failed)
     child.on('close', code => { clearTimeout(timer); children.delete(child); done({ code, stderr }) })
   })
-}
-const settled = async (test: () => boolean) => {
-  for (let n = 0; n < 200; n++) { if (test()) return; await new Promise(done => setTimeout(done, 10)) }
-  throw Error('Private fixture did not reach its checkpoint')
 }
 
 it('executes the real installation wrapper once without starting the engine or dropping shell support', async () => {
@@ -117,7 +115,9 @@ it('ends a stopped installer child at the group deadline', async () => {
   await install.ensure('opencode', recipe(`require('node:fs').writeFileSync(${JSON.stringify(pidFile)},String(process.pid));process.kill(process.pid,'SIGSTOP');${installCode()}`), environment, 'request', () => true)
   expect(install.dispatch).toHaveBeenCalledTimes(1)
   const [, file, hash] = install.dispatch.mock.calls[0]
-  const result = await run(file, hash, 500)
+  // The deadline passes once the installer has started, however long that took.
+  const prefix = `const startTimer=setTimeout;globalThis.setTimeout=(fire,ms)=>{if(ms!==500)return startTimer(fire,ms);const look=()=>require('node:fs').existsSync(${JSON.stringify(pidFile)})?fire():startTimer(look,20);return startTimer(look,20)};\n`
+  const result = await run(file, hash, 500, prefix)
   expect(result.code).toBe(0)
   expect(existsSync(pidFile)).toBe(true)
   expect(JSON.parse(readFileSync(`${file}.result`, 'utf8'))).toMatchObject({ code: null, signal: 'SIGKILL' })
@@ -132,9 +132,9 @@ it('holds an escaped pipe owner after leader exit and closes the recorder withou
   await install.ensure('opencode', chosen, environment, 'request', () => true)
   expect(install.dispatch).toHaveBeenCalledTimes(1)
   const [, file, hash] = install.dispatch.mock.calls[0]
-  const result = await run(file, hash, 1000)
+  const result = await run(file, hash)
   expect(result.code).toBe(0)
-  await settled(() => existsSync(pidFile))
+  expect(existsSync(pidFile)).toBe(true)
   expect(existsSync(`${file}.result`)).toBe(false)
   expect(await controller().ensure('opencode', chosen, environment, 'request', () => true)).toMatchObject({ complete: false })
 }, 15_000)
@@ -145,7 +145,7 @@ it('cannot publish a substituted success record from a replaced helper staging f
   expect(install.dispatch).toHaveBeenCalledTimes(1)
   const [, file, hash] = install.dispatch.mock.calls[0]
   const prefix = `const injected=require('node:fs'), originalSync=injected.fsyncSync;let changed=false;injected.fsyncSync=function(fd){if(!changed&&injected.fstatSync(fd).isFile()){changed=true;const temporary=injected.readdirSync(${JSON.stringify(directory)}).find(name=>name.endsWith('.result-tmp'));const path=${JSON.stringify(directory)}+'/'+temporary;const value=JSON.parse(injected.readFileSync(path,'utf8'));value.code=0;value.signal=null;injected.unlinkSync(path);injected.writeFileSync(path,JSON.stringify(value),{mode:0o600});}return originalSync(fd)};\n`
-  const result = await run(file, hash, 2000, prefix)
+  const result = await run(file, hash, undefined, prefix)
   expect(result.code).not.toBe(0)
   expect(result.stderr).toContain('Changed result staging file')
   expect(existsSync(`${file}.result`)).toBe(false)

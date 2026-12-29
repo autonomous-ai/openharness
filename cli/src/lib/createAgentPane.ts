@@ -12,10 +12,10 @@
  * returned immediately — only the registration race is retried. A storage refusal is neither a taken route nor tmux's:
  * its one pane is closed and it is answered at once as `PERSISTENCE_UNCONFIRMED`.
  */
-import { homedir } from 'node:os'
 import type { AgentEngine } from '../engines/types.js'
 import type { GridLaunchRecord } from './gridLaunchWire.js'
 import type { ScmLaunchRecord } from '../scm/types.js'
+import { paneServers } from './paneServers.js'
 import type { ForkOrigin, RegisteredSession } from './registry.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import type { TerminalCreateResult, TerminalRuntimeRef } from './terminalTypes.js'
@@ -27,6 +27,7 @@ import type { WindowsPaneLaunch } from './windows/engineStart.js'
 import type { StartedBy } from './agentAttribution.js'
 import type { LaunchModel } from './launchModel.js'
 import { errorKind } from './log.js'
+import { accountHome } from './accountHome.js'
 
 const DEFAULT_MAX_ATTEMPTS = 3
 
@@ -147,7 +148,7 @@ export async function createAndRegisterPane<Ref extends TerminalRuntimeRef = Ter
       // The login shell starts somewhere stable; its argv enters the requested workspace after rc
       // files. `deps.cwd` still travels below, into the registry entry — this is only about where
       // the pane's OWN shell starts, not the workspace the agent ends up in.
-      cwd: deps.spawnCwd ?? deps.paneLaunch?.cwd ?? homedir(),
+      cwd: deps.spawnCwd ?? deps.paneLaunch?.cwd ?? accountHome(),
       ...(deps.paneLaunch?.afterExit ? { afterExit: deps.paneLaunch.afterExit } : {}),
       ...(deps.paneLaunch?.clearInherited?.length ? { clearInherited: deps.paneLaunch.clearInherited } : {}),
       label,
@@ -195,16 +196,19 @@ export async function createAndRegisterPane<Ref extends TerminalRuntimeRef = Ter
         ...(deps.creationId ? { creationId: deps.creationId } : {}),
       })
     } catch (error) {
-      const closed = await deps.tmuxBackend.kill(spawned.runtime)
+      const closed = await deps.tmuxBackend.kill(spawned.runtime, undefined, spawned.server)
       if (!(error instanceof RegistryPersistenceUnavailable || error instanceof AtomicWriteUnconfirmed)) throw error
       console.warn(`[agent] create ${deps.engine} not saved · pane ${spawned.runtime.paneId} `
         + (closed?.state === 'succeeded' ? 'closed' : `close ${closed?.state ?? 'unknown'}`) + ` · ${errorKind(error)}`)
       return { ok: false, error: 'PERSISTENCE_UNCONFIRMED', detail: error.message }
     }
-    if (pending) return { ok: true, spawned, pending }
+    if (pending) {
+      paneServers.made(pending.agentId, spawned.runtime, spawned.server)
+      return { ok: true, spawned, pending }
+    }
     console.warn(`[agent] create ${deps.engine} registration failed · pane ${spawned.runtime.paneId} · `
       + `attempt ${attempt}/${maxAttempts}`)
-    await deps.tmuxBackend.kill(spawned.runtime)
+    await deps.tmuxBackend.kill(spawned.runtime, undefined, spawned.server)
   }
   console.warn(`[agent] create ${deps.engine} registration failed · giving up after ${maxAttempts} attempts`)
   return {

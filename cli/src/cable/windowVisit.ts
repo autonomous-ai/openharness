@@ -37,7 +37,7 @@ export class WindowVisit {
     const focus = this.wiring.focus()
     const opening = command.op === 'open' || command.op === 'latest'
     if (opening) {
-      if (!focus || !command.agentId || !command.machineId) return fail('Select a terminal pane in Harness first.')
+      if (!focus || !command.agentId || !command.machineId) return fail('Select a terminal pane in Tim first.')
       if (command.op === 'latest' && (command.agentId !== focus.agentId || command.machineId !== focus.machineId)) {
         const active = this.visit?.id === command.visitId && !!this.visit.label
         return { ok: false, active, ...(active ? { label: this.visit!.label } : {}), error: 'The pane changed. Choose Latest output again.' }
@@ -54,7 +54,7 @@ export class WindowVisit {
     return new Promise(resolve => {
       const timer = setTimeout(() => {
         if (this.pending?.requestId !== requestId) return
-        this.finish(fail('The app did not answer. Reopen Harness.'))
+        this.finish(fail('The app did not answer. Reopen Tim.'))
         this.cancel()
       }, timeout)
       this.pending = { visit, requestId, timer, resolve, agentId: opening ? command.agentId! : visit.agentId }
@@ -65,7 +65,7 @@ export class WindowVisit {
           machineId: command.machineId, agentId: command.agentId,
         } : {}),
       })) {
-        this.finish(fail('Open Harness on this computer.'))
+        this.finish(fail('Open Tim on this computer.'))
         this.cancel()
       }
     })

@@ -14,16 +14,22 @@
  * A tap, a rest and the words take turns per pane, as Orca's switch and send do (orca.ts). The turn is held here, as
  * this file alone holds both the command and the client, and the herdr source's words come through it too: its bare
  * id and the id with its app share one turn.
+ *
+ * A pane's visible screen is read over the socket (`pane.read`) for a startup dialog of an agent no hook has told of
+ * (#5624). A read takes no turn: it moves nothing in the pane.
  */
 import { type HostAdapter, oncePerCaller, type Pane, type Place } from './adapter.js'
 import { HERDR_PANE, HERDR_PANE_FORM, herdrPaneKey, type HerdrClient, type HerdrPrompt } from './herdrClient.js'
 import { APP_IDS } from './hostDetect.js'
 import { RUN_TIMEOUT_MS, type OrcaDeps } from './orca.js'
+import { cutScreen } from './screenRead.js'
 
 export interface HerdrAdapterDeps extends OrcaDeps {
-  client: Pick<HerdrClient, 'prompt' | 'socketStamp' | 'binary'>
+  client: Pick<HerdrClient, 'prompt' | 'socketStamp' | 'binary' | 'request'>
   /** The app in front, which a rest asks for. */
   front(): string | undefined
+  /** Whether herdr's list names a session in that pane (herdrSource.ts). */
+  names(paneId: string): boolean
   log(line: string): void
 }
 
@@ -49,7 +55,7 @@ export function herdrPaneParts(pane: Pane): { id: string; app?: string; held?: t
 export interface HerdrAdapter extends HostAdapter {
   paneKey(pane: Pane): string
   /** The dial's words for that pane, in the pane's turn with a focus: the herdr source's door too (herdrSource.ts). */
-  prompt(paneId: string, kind: string, text: string): Promise<HerdrPrompt>
+  prompt(...call: Parameters<HerdrClient['prompt']>): Promise<HerdrPrompt>
 }
 
 export function createHerdrAdapter(deps: HerdrAdapterDeps): HerdrAdapter {
@@ -74,11 +80,12 @@ export function createHerdrAdapter(deps: HerdrAdapterDeps): HerdrAdapter {
     return run
   }
 
-  const prompt = (paneId: string, kind: string, text: string): Promise<HerdrPrompt> => {
+  const prompt = (...call: Parameters<HerdrClient['prompt']>): Promise<HerdrPrompt> => {
+    const [paneId] = call
     // Busy queues nothing: the dial asks again, never stacked behind.
     if (prompting.has(paneId)) return Promise.resolve({ outcome: 'busy' })
     const shown = focusing.get(paneId)
-    const send = () => deps.client.prompt(paneId, kind, text)
+    const send = () => deps.client.prompt(...call)
     const run = (shown ? shown.then(send) : send()).finally(() => prompting.delete(paneId))
     prompting.set(paneId, run)
     return run
@@ -113,14 +120,34 @@ export function createHerdrAdapter(deps: HerdrAdapterDeps): HerdrAdapter {
       const parts = herdrPaneParts(pane)
       return parts && !parts.held && (await turn(parts.id)) ? 'ok' : 'failed'
     },
-    async type(pane, text, engine) {
+    async type(pane, text, engine, _atPrompt, session) {
       const parts = herdrPaneParts(pane)
-      return !!parts && !parts.held && (await prompt(parts.id, engine, text)).outcome === 'sent'
+      return !!parts && !parts.held && (await prompt(parts.id, engine, text, ...(session === undefined ? [] : [session]))).outcome === 'sent'
+    },
+    // herdr's read of the pane names its session, right before the words: only where its Claude Code integration is in, or
+    // every card's words would be refused there.
+    pins: (pane) => {
+      const parts = herdrPaneParts(pane)
+      return !!parts && !parts.held && deps.names(parts.id)
     },
     // A daemon started by launchd or systemd may not have the shell's XDG_CONFIG_HOME, and so no socket where herdr
     // listens: the words then skip herdr, and no other app types into a multiplexer's pane (orca.ts), so the agent's
     // voice is its mod's or the Codex queue's alone.
     canType: () => deps.client.socketStamp() !== undefined,
+    async readScreen(pane, bounds) {
+      const parts = herdrPaneParts(pane)
+      if (!parts) return null
+      // The client's own deadline is the commands' 10 s: a screen read holds the look's next read up for 2 s at most.
+      let late: ReturnType<typeof setTimeout> | undefined
+      const answer = await Promise.race([
+        deps.client.request('pane.read', { pane_id: parts.id, source: 'visible' }),
+        new Promise<null>((resolve) => { late = setTimeout(() => resolve(null), bounds.timeoutMs) }),
+      ]).finally(() => clearTimeout(late))
+      // herdr 0.9.5 answers `{ type: 'pane_read', read: { text, … } }`, its colours stripped (recordedHerdr.ts paneRead).
+      const read = answer?.ok ? answer.result.read : undefined
+      const text = typeof read === 'object' && read !== null ? (read as Record<string, unknown>).text : undefined
+      return typeof text === 'string' ? cutScreen(text, bounds) : null
+    },
     paneKey: (pane) => herdrPaneKey(herdrPaneParts(pane)?.id ?? pane.id),
     prompt,
   }

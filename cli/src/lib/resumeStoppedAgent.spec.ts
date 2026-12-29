@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { resumeStoppedAgent, waitForResumedAgent } from './resumeStoppedAgent.js'
+import { holdsLaunch, resumeStoppedAgent, waitForResumedAgent } from './resumeStoppedAgent.js'
 import { AgentRestartCoordinator } from './restartAgent.js'
 import { ENGINE_SETTLE_MS, type RuntimeCheck } from './paneEngineProcess.js'
 import type { RegisteredSession } from './registry.js'
@@ -17,6 +17,39 @@ function fixture() {
     launch: vi.fn(async () => ({ ok: true as const, session: saved, resumed: true })),
   }
 }
+
+describe('a launch once published, held still by its row', () => {
+  const published = { ...saved, registeredAt: 1, active: true, launch: { state: 'ready' }, transcriptPath: '/profile/one', evidenceRevision: 1,
+    processIdentity: { pid: 7, startMarker: 'seven' } } as RegisteredSession
+  const moved = { sessionId: 'next', transcriptPath: '/profile/two', evidenceRevision: 2, earlierSessionIds: [saved.sessionId] }
+  const pending = { ...published, launch: { state: 'ready', home: { home: '/other', transcriptPath: '/other/one' } } } as RegisteredSession
+
+  it.each([
+    ['unchanged', published, {}],
+    ['moved onto another conversation by its own hook', published, moved],
+    ['bound to its first conversation', { ...published, sessionId: '' } as RegisteredSession, { sessionId: 'first', transcriptPath: '/profile/first', evidenceRevision: 2 }],
+    ['settled in the home its launch left pending', pending, { codexHome: '/other', transcriptPath: '/other/one', evidenceRevision: 2, launch: { state: 'ready' } }],
+  ])('%s', (_what, receipt, change) => {
+    expect(holdsLaunch({ ...receipt, ...change } as RegisteredSession, receipt)).toBe(true)
+  })
+
+  it.each([
+    ['on another process', { processIdentity: { pid: 8, startMarker: 'eight' } }],
+    ['with no process', { processIdentity: undefined }],
+    ['never in the conversation it left', { earlierSessionIds: undefined }],
+    ['in another home', { codexHome: '/other' }],
+    ['registered again', { registeredAt: 2 }],
+    ['launched again', { launch: { state: 'starting' } }],
+    ['stopped', { active: false }],
+  ])('no more: another conversation, %s', (_what, change) => {
+    expect(holdsLaunch({ ...published, ...moved, ...change } as RegisteredSession, published)).toBe(false)
+  })
+
+  it('no more: the row is gone, or its evidence changed in the same conversation', () => {
+    expect(holdsLaunch(undefined, published)).toBe(false)
+    expect(holdsLaunch({ ...published, evidenceRevision: 2 }, published)).toBe(false)
+  })
+})
 
 describe('Enter resumes stopped work', () => {
   it('attaches an already live harness without launching or stopping it', async () => {

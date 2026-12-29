@@ -136,7 +136,8 @@ OpenCode, Kilo, Hermes and Devin) and turns lines into a normalized event stream
 tool call, sub-agent, question, turn ended. Hooks it installs into the vendor CLI tell it about
 session start, prompt submit and stop. Every five minutes it re-reads engine configs and pane
 footers to keep model and effort right. On start it restores panes that died with the tmux server,
-and it self-updates from a signed manifest, swapping the bundle atomically.
+and it self-updates: each file must match the SHA-256 in the published manifest, the new build is
+test-run, the bundle is swapped atomically, and a build that fails to come up is rolled back.
 
 **The session model.** The registry (`~/.harness/cli/data/registry.json`, mode 0600) is the source of
 truth for agents: engine, working directory, tmux pane, bound transcript, process identity. Layouts

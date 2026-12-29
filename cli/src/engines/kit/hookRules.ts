@@ -3,9 +3,10 @@
  * `HookContract`). Both run synchronously on the hook server's path, with no engine code and no worker: a
  * hook is how a session binds, and session control never waits on an engine's process.
  */
-import { closeSync, existsSync, openSync, readSync } from 'node:fs'
+import { closeSync, existsSync, readSync } from 'node:fs'
 import { basename } from 'node:path'
 import type { HookChildRule, HookSession } from '../facets/hooks.js'
+import { openTranscriptSync, windowsShape } from './transcriptOpen.js'
 
 /** The most of a transcript read for its first record: the bound of Codex's own rollout reader (codex/rollout.ts). */
 const FIRST_RECORD_BYTES = 128 * 1024
@@ -19,10 +20,10 @@ const object = (value: unknown): JsonObject | null =>
  * its child field. Anything unreadable, or a record not of that type, is not a child: the session is
  * admitted as before, and the registry's own checks still apply. Reads one bounded block from the start.
  */
-export function isChildSession(file: string, rule: HookChildRule): boolean {
+export function isChildSession(file: string, rule: HookChildRule, platform: NodeJS.Platform = process.platform): boolean {
   let fd: number | null = null
   try {
-    fd = openSync(file, 'r')
+    fd = openTranscriptSync(file, { platform })
     const buffer = Buffer.alloc(FIRST_RECORD_BYTES)
     const bytes = readSync(fd, buffer, 0, buffer.length, 0)
     const firstLine = buffer.subarray(0, bytes).toString('utf8').split('\n').find((line) => line.trim())
@@ -52,12 +53,15 @@ export function isChildSession(file: string, rule: HookChildRule): boolean {
  * in `…-openharness/73f090ca.jsonl`). The announced file never appears, the hook is dropped, and the
  * resume is never confirmed — "Start failed" over a pane that is working. The row being resumed already
  * knows the real file; take it when it names this very conversation, by the engine's declared naming.
+ * On Windows only a path on a drive is asked for: a device, a stream or a share is as one that is not there.
  */
-export function knownTranscript(body: HookSession, agent: HookSession | undefined, sessionFile: { suffix: string }): string | undefined {
+export function knownTranscript(body: HookSession, agent: HookSession | undefined, sessionFile: { suffix: string },
+  platform: NodeJS.Platform = process.platform): string | undefined {
+  const there = (path: string): boolean => !windowsShape(path, platform) && existsSync(path)
   const announced = body.transcriptPath ?? undefined
-  if (!announced || existsSync(announced)) return announced
+  if (!announced || there(announced)) return announced
   const known = agent?.transcriptPath
   if (!known || !body.sessionId || agent.sessionId !== body.sessionId) return announced
-  if (basename(known) !== `${body.sessionId}${sessionFile.suffix}` || !existsSync(known)) return announced
+  if (basename(known) !== `${body.sessionId}${sessionFile.suffix}` || !there(known)) return announced
   return known
 }

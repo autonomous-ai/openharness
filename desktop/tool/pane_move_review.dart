@@ -142,9 +142,9 @@ Future<void> main() async {
                   .contains('${pane.agentId} — original session'),
             },
         ],
-      'controls': controls,
-      'inputs': inputs,
-      'keys': keys,
+        'controls': controls,
+        'inputs': inputs,
+        'keys': keys,
       }),
     );
   }

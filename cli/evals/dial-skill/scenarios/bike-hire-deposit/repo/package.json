@@ -1,0 +1,13 @@
+{
+  "name": "saddlewharf-hire",
+  "version": "2.0.3",
+  "private": true,
+  "description": "Saddlewharf Cycles' hire desk: the bikes we hire out, what a hire costs, and its receipt",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

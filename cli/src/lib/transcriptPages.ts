@@ -17,8 +17,9 @@
  * The rules are the engine's, handed in by its reader (`ThreadPages`): this file knows no engine, so the pager
  * the core keeps for line counts loads none of their code.
  */
-import { open, stat } from 'node:fs/promises'
+import type { FileHandle as Handle } from 'node:fs/promises'
 import { StringDecoder } from 'node:string_decoder'
+import { openTranscript, rethrowRefused, transcriptStat } from '../engines/kit/transcriptOpen.js'
 import { scanRecordsBackward, streamRecords } from './transcriptTail.js'
 
 /** The most a page holds. A page used to be however long its turn was, and a turn can be gigabytes. */
@@ -34,10 +35,9 @@ const HEAD_BYTES = 64
 const NOT_WHITESPACE = /\S/
 const EMPTY = Buffer.alloc(0)
 
-type Handle = Awaited<ReturnType<typeof open>>
 /** How a file is opened for reading — swapped in tests for one that is cut short as it is read. */
 export type OpenFile = (filePath: string) => Promise<Handle>
-const openForReading: OpenFile = (filePath) => open(filePath, 'r')
+const openForReading: OpenFile = (filePath) => openTranscript(filePath)
 /** How a page is walked — swapped in tests for a walk the file shrinks under. */
 export type Walk = typeof scanRecordsBackward
 
@@ -273,7 +273,7 @@ export interface Page {
  * start that fits, short of `limit`, so a turn is still never split. Only a turn too long to fit at all
  * is cut at a line inside it (`clipped`), its older part left for the next page. A single line over
  * `maxBytes` is never held: it is counted where it stands and left out. A file that cannot be read is an
- * empty one, as it was to the whole-file reader.
+ * empty one, as it was to the whole-file reader; one that is not a regular file is refused.
  */
 export async function pageBefore(
   filePath: string,
@@ -317,7 +317,7 @@ export async function pageBefore(
     count++
     start = offset
   })
-  const whole = await walking.catch(() => 'unreadable' as const)
+  const whole = await walking.catch((error) => { rethrowRefused(error); return 'unreadable' as const })
   if (whole === 'unreadable') return { lines: [], count: 0, start: 0, hasMore: false, clipped: false }
   if (!whole) return null
   lines.reverse()
@@ -387,9 +387,10 @@ export class TranscriptPager {
   }
 
   /** A file that cannot be read is an empty one, as it was to the whole-file reader: its only cursor is the
-   *  start, `<prefix>:0`, and any other is stale. */
+   *  start, `<prefix>:0`, and any other is stale. One that is not a regular file is refused. */
   private async byLine(filePath: string, rules: Extract<ThreadPages, { cursor: 'line' }>, opts: { limit?: number; before?: string }): Promise<HistoryPage> {
-    try { return await this.linePage(filePath, rules, opts) } catch {
+    try { return await this.linePage(filePath, rules, opts) } catch (error) {
+      rethrowRefused(error)
       const at = opts.before === undefined ? 0 : lineCursor(rules.prefix, opts.before)
       return at === 0 ? { lines: [], hasMore: false, oldestCursor: `${rules.prefix}:0`, clipped: false } : STALE
     }
@@ -448,13 +449,13 @@ export class TranscriptPager {
       if (!names(record.toString('utf8'))) return false
       found = offset
       return true
-    }, this.maxBytes).catch(() => false)
+    }, this.maxBytes).catch((error) => { rethrowRefused(error); return false })
     return whole ? found : null
   }
 }
 
 async function length(filePath: string): Promise<number> {
-  try { return (await stat(filePath)).size } catch { return 0 }
+  try { return (await transcriptStat(filePath)).size } catch (error) { rethrowRefused(error); return 0 }
 }
 
 /** The line a `<prefix>:<n>` cursor names, or null for one that names none. */

@@ -1,14 +1,54 @@
 import { describe, expect, it, vi } from 'vitest'
 import { CABLE_MAX_PAYLOAD } from './cableFrame.js'
-import { QuestionInbox, type ReviewedAnswer } from './questionInbox.js'
+import { QuestionInbox, SHOWN_ONLY_PREFIX, type AnswerReceipt, type ReviewedAnswer } from './questionInbox.js'
 
 const question = () => [{ key: 'scope', q: 'Which scope?', options: ['This file', 'Whole project'], multi: false }]
+const summaryOnly = (q: string) => [{ key: '', q, options: [], multi: false }]
 function read(inbox: QuestionInbox, id = 'a') {
   const state = inbox.read(id)
   expect(state.ok).toBe(true)
   if (!state.ok) throw new Error(state.error)
   return state
 }
+// #6367: an update waits for a spoken answer nobody has submitted yet.
+describe('the spoken answer that waits', () => {
+  const spoken = () => [{ ...question()[0], canText: true }]
+  function inboxWith() {
+    const changed = vi.fn(), inbox = new QuestionInbox(changed)
+    inbox.set('a', 'qa', spoken())
+    const { token } = read(inbox), draft = inbox.draft({ agentId: 'a', token, index: 0 }, 'Only the parser.')
+    if (!draft.ok) throw new Error(draft.error)
+    return { inbox, changed, token, draftId: draft.draftId }
+  }
+  it('counts from its recording, and goes with its question', () => {
+    const { inbox, changed } = inboxWith()
+    expect(inbox.waitingSince()).toBeGreaterThan(0)
+    changed.mockClear()
+    inbox.close('a', 'qa')
+    expect(changed).toHaveBeenCalled()
+    expect(inbox.waitingSince()).toBeUndefined()
+  })
+  it('goes when another question takes its place', () => {
+    const { inbox } = inboxWith()
+    inbox.set('a', 'qb', spoken())
+    expect(inbox.waitingSince()).toBeUndefined()
+  })
+  it('counts again when its send was refused before anything was handed on', async () => {
+    const { inbox, token, draftId } = inboxWith()
+    expect(await inbox.submit('a', token, [0], async () => ({ ok: false, error: 'Offline.', unsent: true }), [draftId])).toMatchObject({ ok: false })
+    expect(inbox.waitingSince()).toBeGreaterThan(0)
+    expect(await inbox.submit('a', token, [0], async () => ({ ok: true }), [draftId])).toEqual({ ok: true })
+    expect(inbox.waitingSince()).toBeUndefined()
+  })
+  it('an answer picked and not spoken never counts', async () => {
+    const inbox = new QuestionInbox()
+    inbox.set('a', 'qa', spoken())
+    expect(inbox.waitingSince()).toBeUndefined()
+    const sent = inbox.submit('a', read(inbox).token, [1], async () => ({ ok: true }))
+    expect(inbox.waitingSince()).toBeUndefined()
+    await sent
+  })
+})
 describe('QuestionInbox', () => {
   it('retains separate agents and immutable contents without resetting on reannounce', () => {
     const inbox = new QuestionInbox(), source = question()
@@ -63,6 +103,30 @@ describe('QuestionInbox', () => {
     expect((await queued).ok).toBe(false)
     expect(send).toHaveBeenCalledTimes(1)
   })
+  // #5598: refused before anything was sent (its machine could not be reached), the answer was kept as the receipt, and
+  // the dial could not answer that question again once the machine was back. One refused after sending is kept.
+  it('a refusal before sending is no answer, and is answered again; one after sending is kept', async () => {
+    const inbox = new QuestionInbox()
+    inbox.set('a', 'q', question()); const { token } = read(inbox)
+    const unavailable = 'That machine is unavailable. Check its connection.'
+    const send = vi.fn(async (_answer: ReviewedAnswer): Promise<AnswerReceipt> =>
+      ({ ok: false, error: unavailable, unsent: true }))
+    // The dial is told the refusal in its words alone.
+    expect(await inbox.submit('a', token, [1], send)).toEqual({ ok: false, error: unavailable })
+    expect(read(inbox).submitted).toBe(false)
+    send.mockResolvedValueOnce({ ok: true, pending: true })
+    expect(await inbox.submit('a', token, [2], send)).toEqual({ ok: true, pending: true })
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send.mock.calls[1][0]).toMatchObject({ selections: { scope: ['Whole project'] } })
+    expect(read(inbox).submitted).toBe(true)
+    // After sending: the agent had it and said no, so it is kept and never sent again.
+    inbox.set('b', 'q', question()); const b = read(inbox, 'b').token
+    const after = vi.fn(async (): Promise<AnswerReceipt> =>
+      ({ ok: false, error: 'Could not confirm the answer. Check the terminal.' }))
+    const first = await inbox.submit('b', b, [1], after)
+    expect(await inbox.submit('b', b, [1], after)).toEqual(first)
+    expect(after).toHaveBeenCalledTimes(1)
+  })
   it('bounds the pending set', () => {
     const inbox = new QuestionInbox()
     for (let i = 0; i < 65; i++) inbox.set(`agent-${i}`, 'q', question())
@@ -111,8 +175,8 @@ describe('QuestionInbox', () => {
     expect(inbox.ask('a', 'shown:n1')).toBe(false)
     inbox.set('a', 'shown:n1', notice)
     expect(inbox.ask('a', 'shown:n1')).toBe(false)
-    expect(inbox.open()).toEqual([{ agentId: 'a', id: 'shown:n1',
-      questions: [expect.objectContaining({ q: 'Tests pass.' })], held: true }])
+    const shown = [expect.objectContaining({ q: 'Tests pass.' })]
+    expect(inbox.open()).toEqual([{ agentId: 'a', id: 'shown:n1', questions: shown, original: shown, held: true }])
   })
   it('a later question of the agent replaces a held one and is asked; a close under the held id removes it', () => {
     const inbox = new QuestionInbox()
@@ -159,9 +223,36 @@ describe('QuestionInbox', () => {
   })
 })
 
+describe('rehold', () => {
+  const notice = [{ key: 'notice', q: 'Tests pass.', options: ['In Terminal'] }]
+  it('holds a question the dial was told, once, as a row it holds: never asked again, though the dial loses it', () => {
+    const inbox = new QuestionInbox()
+    inbox.set('a', 'shown:n1', notice)
+    expect(inbox.ask('a', 'shown:n1')).toBe(true)
+    expect(inbox.rehold('a', 'shown:n1')).toBe(true)
+    expect(inbox.held('a', 'shown:n1')).toBe(true)
+    expect(inbox.told('a', 'shown:n1')).toBe(true)
+    expect(inbox.refile('a', 'shown:n1')).toBe(false)   // asked: the drawer that follows carries it
+    expect(inbox.rehold('a', 'shown:n1')).toBe(false)
+    inbox.forget()
+    expect(inbox.ask('a', 'shown:n1')).toBe(false)
+  })
+  it('holds nothing the dial was never told, another id, nor a question already held', () => {
+    const inbox = new QuestionInbox()
+    expect(inbox.rehold('a', 'shown:n1')).toBe(false)   // no entry
+    inbox.set('a', 'shown:n1', notice)
+    expect(inbox.rehold('a', 'shown:n1')).toBe(false)   // never told: it is rung
+    expect(inbox.held('a', 'shown:n1')).toBe(false)
+    expect(inbox.ask('a', 'shown:n1')).toBe(true)
+    expect(inbox.rehold('a', 'shown:n2')).toBe(false)   // not the open one
+    expect(inbox.held('a', 'shown:n1')).toBe(false)
+    inbox.set('b', 'shown:n3', notice, true)            // restored: held from the start
+    expect(inbox.rehold('b', 'shown:n3')).toBe(false)
+  })
+})
+
 describe('a question the dial cannot answer', () => {
   const one = question()[0]
-  const summaryOnly = (q: string) => [{ key: '', q, options: [], multi: false }]
 
   it('is kept as its summary, whatever made the inbox refuse it', () => {
     const refused: Array<[string, unknown, string]> = [
@@ -183,7 +274,8 @@ describe('a question the dial cannot answer', () => {
       const inbox = new QuestionInbox()
       inbox.set('a', 'q', raw)
       expect(read(inbox).questions, why).toEqual(summaryOnly(words))
-      expect(inbox.open(), why).toEqual([{ agentId: 'a', id: 'q', questions: summaryOnly(words) }])
+      expect(inbox.open(), why)
+        .toEqual([{ agentId: 'a', id: 'q', questions: summaryOnly(words), original: summaryOnly(words) }])
     }
   })
 
@@ -256,6 +348,93 @@ describe('a question the dial cannot answer', () => {
   })
 })
 
+describe('a pane question holding a key', () => {
+  // Fake secrets are joined at run time, so no line of source holds a whole token for a secret scanner to flag.
+  const fake = (...parts: string[]) => parts.join('')
+  const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+  const KEY2 = fake('sk-', 'S3condK3y'.repeat(3))
+  const asking = (key: string) => [{ key: `k ${key}`, q: `Use ${key}?`, options: [`use ${key}`, 'skip'], multi: false }]
+  const Q = asking(KEY)
+  const M = [{ key: 'k [secret]', q: 'Use [secret]?', options: ['use [secret]', 'skip'], multi: false }]
+  const sender = () => vi.fn(async (_answer: ReviewedAnswer) => ({ ok: true as const }))
+
+  it('is read and opened masked, and opened in its original words too', () => {
+    const inbox = new QuestionInbox()
+    inbox.set('a', 'q', Q)
+    expect(read(inbox).questions).toEqual(M)
+    expect(inbox.open()).toEqual([{ agentId: 'a', id: 'q', questions: M, original: Q }])
+  })
+
+  it('a reviewed answer goes back in the original words', async () => {
+    const inbox = new QuestionInbox(), send = sender()
+    inbox.set('a', 'q', Q)
+    expect(await inbox.submit('a', read(inbox).token, [1], send)).toEqual({ ok: true })
+    expect(send.mock.calls[0][0]).toEqual({ agentId: 'a', requestId: 'q', questions: Q,
+      answers: { [`k ${KEY}`]: `use ${KEY}` }, selections: { [`k ${KEY}`]: [`use ${KEY}`] } })
+  })
+
+  it('a spoken draft is sent as typed, under the original key', async () => {
+    const inbox = new QuestionInbox(), send = sender()
+    inbox.set('a', 'q', [{ ...Q[0], canText: true }])
+    const { token } = read(inbox)
+    const draft = inbox.draft({ agentId: 'a', token, index: 0 }, 'my words')
+    if (!draft.ok) throw new Error(draft.error)
+    expect(await inbox.submit('a', token, [0], send, [draft.draftId])).toEqual({ ok: true })
+    expect(send.mock.calls[0][0]).toMatchObject({ answers: { [`k ${KEY}`]: 'my words' }, freeTextKeys: [`k ${KEY}`] })
+  })
+
+  it('two questions whose keys mask the same are answered by position, each under its own key', async () => {
+    const inbox = new QuestionInbox(), send = sender()
+    inbox.set('a', 'q', [KEY, KEY2].map((key) => ({ key, q: 'Which?', options: ['a', 'b'], multi: false })))
+    expect(read(inbox).questions.map(({ key }) => key)).toEqual(['[secret]', '[secret]'])
+    expect(await inbox.submit('a', read(inbox).token, [1, 2], send)).toEqual({ ok: true })
+    expect(send.mock.calls[0][0].selections).toEqual({ [KEY]: ['a'], [KEY2]: ['b'] })
+  })
+
+  it('the same id asked again with another key is a new entry, answered in the new words', async () => {
+    const inbox = new QuestionInbox(), send = sender()
+    inbox.set('a', 'q', Q)
+    const first = read(inbox)
+    inbox.set('a', 'q', asking(KEY2))
+    const again = read(inbox)
+    expect(again.token).not.toBe(first.token)
+    expect(again.questions).toEqual(first.questions)
+    inbox.set('a', 'q', asking(KEY2))                          // unchanged: the same entry
+    expect(read(inbox).token).toBe(again.token)
+    expect(await inbox.submit('a', again.token, [1], send)).toEqual({ ok: true })
+    expect(send.mock.calls[0][0].selections).toEqual({ [`k ${KEY2}`]: [`use ${KEY2}`] })
+  })
+
+  it('a question too large is the summary of its masked words, with no key in either form', () => {
+    // The key runs from byte 220 to 263 of the folded words, across the summary's 239-byte cut.
+    const LONG_KEY = fake('sk-', 'F4keKey0'.repeat(5))
+    const inbox = new QuestionInbox(), q = `${'x '.repeat(110)}${LONG_KEY} ${'y'.repeat(7000)}`
+    inbox.set('a', 'q', [{ key: 'k', q, options: ['yes'], multi: false }])
+    expect(read(inbox).questions[0].q).toContain('[secret]')
+    expect(JSON.stringify(inbox.open())).not.toContain('sk-')
+    expect(inbox.open()[0].original).toEqual(inbox.open()[0].questions)
+  })
+
+  it('a question past the bound as asked is its summary, though it would fit masked', async () => {
+    const pem = fake('-----BEGIN ', 'PRIVATE KEY-----\n', 'F4ke'.repeat(1750), '\n-----END ', 'PRIVATE KEY-----')
+    const inbox = new QuestionInbox(), send = sender()
+    inbox.set('a', 'q', [{ key: 'k', q: 'Use this key?', options: [pem, 'skip'], multi: false }])
+    expect(read(inbox).questions).toEqual(summaryOnly('Use this key?'))
+    expect((await inbox.submit('a', read(inbox).token, [2], send)).ok).toBe(false)
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('a shown-only question is kept in its own words', () => {
+    // As random as a token of its length gets: in a pane question it is masked.
+    const TOKEN = 'Zq8vR2xK9mP4tL7wB3nY6cF1hJ5gD0sA'
+    const inbox = new QuestionInbox()
+    inbox.set('a', `${SHOWN_ONLY_PREFIX}n1`, [{ key: 'notice', q: TOKEN, options: ['In Terminal'], multi: false }])
+    inbox.set('b', 'q', [{ key: 'k', q: TOKEN, options: ['Yes'], multi: false }])
+    expect(read(inbox).questions[0].q).toBe(TOKEN)
+    expect(read(inbox, 'b').questions[0].q).toBe('[secret]')
+  })
+})
+
 describe('spoken answer drafts', () => {
   const spoken = () => [{ ...question()[0], canText: true }]
   it('keeps a full draft inert until its exact id is explicitly submitted', async () => {
@@ -289,5 +468,29 @@ describe('spoken answer drafts', () => {
       expect(inbox.canSpeak({ ...pin, token: read(inbox).token })).toBe(false)
     }
     expect(send).not.toHaveBeenCalled()
+  })
+})
+
+describe('a question that rang before the restart (#6157)', () => {
+  it('is told, refiled and never asked', () => {
+    const inbox = new QuestionInbox()
+    inbox.set('h1', 'req-1', question())
+    // Another id, or another agent: nothing changes.
+    inbox.rang('h1', 'req-2')
+    inbox.rang('h2', 'req-1')
+    expect(inbox.told('h1', 'req-1')).toBe(false)
+    inbox.rang('h1', 'req-1')
+    expect(inbox.told('h1', 'req-1')).toBe(true)
+    // giveQuestion's rule: told, it is refiled, and so never asked.
+    expect(inbox.refile('h1', 'req-1')).toBe(true)
+    expect(inbox.ask('h1', 'req-1')).toBe(false)
+  })
+
+  it('changes nothing once it was asked', () => {
+    const inbox = new QuestionInbox()
+    inbox.set('h1', 'req-1', question())
+    expect(inbox.ask('h1', 'req-1')).toBe(true)
+    inbox.rang('h1', 'req-1')
+    expect(inbox.refile('h1', 'req-1')).toBe(false)
   })
 })

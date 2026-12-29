@@ -2,7 +2,7 @@
 import type { RuntimeProfileState } from '../../lib/runtimeProfileState.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import type { LiveFrame } from '../../engines/worker/liveProtocol.js'
-import type { ProfileEvidence, RuntimeProfile, RuntimeRecord } from '../../engines/facets/runtime.js'
+import type { ProfileEvidence, RuntimeNames, RuntimeProfile, RuntimeRecord } from '../../engines/facets/runtime.js'
 import { EngineReadError } from '../../engines/worker/protocol.js'
 import { createRuntimeSessions } from './runtimeSessions.js'
 import type { RuntimeTransport } from './runtimeTransport.js'
@@ -20,6 +20,8 @@ export interface RuntimeProfilesDeps {
   handles(engine: string): boolean
   resolve(id: string): RegisteredSession | undefined
   transport: RuntimeTransport
+  /** Stores a version just written on its row (`Registry.saveVersion`). */
+  saveVersion(): void
 }
 
 function evidence(frames: readonly LiveFrame[]): RuntimeRecord[] {
@@ -32,10 +34,11 @@ function evidence(frames: readonly LiveFrame[]): RuntimeRecord[] {
   return records
 }
 
-export function createRuntimeProfiles({ local, handles, resolve, transport }: RuntimeProfilesDeps) {
+export function createRuntimeProfiles({ local, handles, resolve, transport, saveVersion }: RuntimeProfilesDeps) {
   let changed: ((id: string) => void) | null = null
-  const remote = createRuntimeSessions({ resolve, transport, changed: id => changed?.(id) })
+  const remote = createRuntimeSessions({ resolve, transport, changed: id => changed?.(id), saveVersion })
   local.onChanged = id => changed?.(id)
+  local.onVersion = saveVersion
   const forId = (id: string) => handles(resolve(id)?.engine ?? '') ? remote : local
   const forSession = (session: RegisteredSession) => handles(session.engine) ? remote : local
   const rawUnavailable = (): never => { throw new EngineReadError('ENGINE_INVALID_REQUEST') }
@@ -49,6 +52,8 @@ export function createRuntimeProfiles({ local, handles, resolve, transport }: Ru
     get onChanged() { return changed },
     set onChanged(value: ((id: string) => void) | null) { changed = value },
     selectedModel: (session: RegisteredSession) => forSession(session).selectedModel(session),
+    // Only a worker's engine names them; an inline one's model is whole in `selectedModel`.
+    modelNames: (session: RegisteredSession): RuntimeNames => handles(session.engine) ? remote.modelNames(session) : {},
     // Only an inline reader knows one (OpenClaw's); a worker's engine has none.
     workspace: (session: RegisteredSession): string | null => handles(session.engine) ? null : local.workspace(session),
     getState: (id: string) => forId(id).getState(id),

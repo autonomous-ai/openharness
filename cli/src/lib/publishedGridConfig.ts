@@ -2,20 +2,46 @@
  * edits the directory still used by the live process it may later replace. */
 import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, symlinkSync } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
+import platformPath, { dirname, isAbsolute, join, type PlatformPath } from 'node:path'
 import { env } from '../config/env.js'
 import { NativeEvidenceBudget } from '../engines/kit/nativeEvidence.js'
 import { NativePaths, verifyNativePathFacts, type NativePathFact } from '../engines/kit/nativePaths.js'
+import { hostPlatform } from '../engines/kit/windowsFiles.js'
 import { HookPreparationHeld, directoryChanged, flushDirectory, hookPreparationRoutes, inspectHookFile, runHookPreparation, type HookPreparationAttempt, type HookPreparationProof } from '../engines/kit/nativeHookFiles.js'
 import type { GridConfigFile, GridConfigLink } from './gridLaunchWire.js'
+import { requireWindowsStateDirectory } from './secureState.js'
+import { WindowsLaunchRefused } from './windows/launch.js'
 
 const identity = (info: NonNullable<ReturnType<typeof lstatSync>>) => `${info.dev}:${info.ino}:${info.mode}:${info.uid}`
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
-function privateDirectory(path: string, create = true): void {
+/**
+ * [path] is a real folder only this account can change. NTFS reports no POSIX mode or owner (every folder reads 0o40666
+ * with uid 0, docs/windows-rules.md §3), so the mode test refused this folder on the Dell (#4919): on Windows it is
+ * trusted by where it is, in the profile or the data folder, whose ACLs guard it. The lstat still refuses a folder that
+ * is itself a link or junction.
+ */
+export function privateDirectory(path: string, create = true, platform: NodeJS.Platform = hostPlatform()): void {
   if (create) mkdirSync(path, { recursive: true, mode: 0o700 })
   const info = lstatSync(path)
-  if (!info.isDirectory() || (info.mode & 0o777) !== 0o700 || (process.getuid && info.uid !== process.getuid())) {
+  if (!info.isDirectory()) throw new HookPreparationHeld('the generated configuration directory is not private')
+  if (platform === 'win32') {
+    // The location rule's own message names the path and the profile: a hold says only its fixed words.
+    try { requireWindowsStateDirectory(path) } catch { throw new HookPreparationHeld('the generated configuration directory is not private') }
+    return
+  }
+  if ((info.mode & 0o777) !== 0o700 || (process.getuid && info.uid !== process.getuid())) {
     throw new HookPreparationHeld('the generated configuration directory is not private')
+  }
+}
+/** [path] and each folder above it, up to the root: `/`, or a drive's `C:\` on Windows, which is its own dirname there and
+ *  never `/`: a climb that waited for `/` met the depth limit, and Grok on a grid model failed at every start (the Dell,
+ *  #4938). */
+export function foldersToRoot(path: string, p: PlatformPath = platformPath): string[] {
+  const folders: string[] = []
+  for (let parent = path; ; parent = p.dirname(parent)) {
+    if (folders.length > 256) throw new HookPreparationHeld('the borrowed location exceeds its depth limit')
+    folders.push(parent)
+    if (p.dirname(parent) === parent) return folders
   }
 }
 async function syncDirectory(path: string, attempt: HookPreparationAttempt): Promise<void> {
@@ -29,7 +55,7 @@ async function syncDirectory(path: string, attempt: HookPreparationAttempt): Pro
   } finally { closeSync(fd) }
 }
 
-export async function publishGridConfigDir(key: string, inputFiles: readonly GridConfigFile[], inputLinks: readonly GridConfigLink[] = [], current = () => true): Promise<{ directory: string; proof: HookPreparationProof }> {
+export async function publishGridConfigDir(key: string, inputFiles: readonly GridConfigFile[], inputLinks: readonly GridConfigLink[] = [], current = () => true, platform: NodeJS.Platform = hostPlatform()): Promise<{ directory: string; proof: HookPreparationProof }> {
   const files = inputFiles.map(file => ({ ...file })), links = inputLinks.map(link => ({ ...link }))
   const names = [...files, ...links].map(item => item.name)
   if (!current() || !key || key.length > 4096 || !files.length || files.length > 16 || links.length > 8
@@ -38,6 +64,10 @@ export async function publishGridConfigDir(key: string, inputFiles: readonly Gri
     || links.some(link => !isAbsolute(link.target) || link.target.includes('\0') || link.target.length > 4096)) {
     throw new HookPreparationHeld('the generated configuration request is invalid')
   }
+  // Windows cannot hold a borrowed link: a standard user's symlink fails with EPERM, and an administrator's is a reparse
+  // point NativePaths refuses, so the launch is refused here, before anything is written (the Dell, #4938; #4945). A
+  // refusal, not a hold: it never runs, so the person reads that, not "Hook preparation is waiting".
+  if (platform === 'win32' && links.length) throw new WindowsLaunchRefused('Grok on a grid model does not run on Windows.')
   const content = JSON.stringify({ version: 1, key, files, links })
   if (Buffer.byteLength(content) > 1024 * 1024) throw new HookPreparationHeld('the generated configuration exceeds its limit')
   const digest = createHash('sha256').update(content).digest('hex')
@@ -50,7 +80,7 @@ export async function publishGridConfigDir(key: string, inputFiles: readonly Gri
   const rootRoute = hookPreparationRoutes([manifest])
   const targetRoutes = links.length ? hookPreparationRoutes(links.map(link => join(link.target, '.harness-route'))) : undefined
   rootRoute.verify(); if (!current()) throw new HookPreparationHeld('the launch request changed')
-  privateDirectory(root); rootRoute.verify()
+  privateDirectory(root, true, platform); rootRoute.verify()
   let proof: HookPreparationProof | undefined
   let linkFacts: NativePathFact[] = []
   await runHookPreparation(destinations, async attempt => {
@@ -71,7 +101,7 @@ export async function publishGridConfigDir(key: string, inputFiles: readonly Gri
       mkdirSync(directory, { mode: 0o700 })
       directoryChanged(attempt, root)
     }
-    privateDirectory(directory, false)
+    privateDirectory(directory, false, platform)
     const directoryPaths = new NativePaths(new NativeEvidenceBudget()), selectedDirectory = directoryPaths.resolveSync(directory)!
     const directoryFacts = directoryPaths.snapshot()
     attempt.observe(directory, () => verifyNativePathFacts(directoryFacts))
@@ -113,10 +143,8 @@ export async function publishGridConfigDir(key: string, inputFiles: readonly Gri
       if (remembered.content !== null && remembered.content !== authorityBytes) throw new HookPreparationHeld('the borrowed native location changed')
       attempt.observe(link.target, () => verifyNativePathFacts(retained))
       await remembered.replace(authorityBytes, attempt, remembered.content === null)
-      for (let parent = target.path, depth = 0; ; parent = dirname(parent)) {
-        if (depth++ > 256) throw new HookPreparationHeld('the borrowed location exceeds its depth limit')
+      for (const parent of foldersToRoot(target.path)) {
         verifyNativePathFacts(retained); route.verify(); await syncDirectory(parent, attempt)
-        if (parent === '/') break
       }
       attempt.verify(); route.verify(); verifyNativePathFacts(retained)
       try {

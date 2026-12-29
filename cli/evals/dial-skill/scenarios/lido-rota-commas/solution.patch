@@ -1,0 +1,49 @@
+--- a/src/csv.js
++++ b/src/csv.js
+@@ -1,11 +1,41 @@
+ 'use strict'
+ 
+-/** The rows of the admin site's CSV export, each a list of its fields; the header is the first row. */
++/** The rows of the admin site's CSV export, each a list of its fields; the header is the first row. A field in double
++ *  quotes may hold a comma (a name typed as "Okafor, Tunde"), and "" inside it is one quote. */
+ function parseCsv(text) {
+-  return text
+-    .split(/\r?\n/)
+-    .filter((line) => line.trim() !== '')
+-    .map((line) => line.split(',').map((field) => field.trim()))
++  const rows = []
++  let row = []
++  let field = ''
++  let quoted = false
++  for (let i = 0; i < text.length; i++) {
++    const c = text[i]
++    if (quoted) {
++      if (c === '"' && text[i + 1] === '"') {
++        field += '"'
++        i++
++      } else if (c === '"') {
++        quoted = false
++      } else {
++        field += c
++      }
++    } else if (c === '"') {
++      quoted = true
++    } else if (c === ',') {
++      row.push(field.trim())
++      field = ''
++    } else if (c === '\n' || c === '\r') {
++      if (c === '\r' && text[i + 1] === '\n') i++
++      row.push(field.trim())
++      if (row.some((one) => one !== '')) rows.push(row)
++      row = []
++      field = ''
++    } else {
++      field += c
++    }
++  }
++  row.push(field.trim())
++  if (row.some((one) => one !== '')) rows.push(row)
++  return rows
+ }
+ 
+ module.exports = { parseCsv }

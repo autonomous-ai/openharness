@@ -26,7 +26,7 @@ import { env } from '../../config/env.js'
 import { atomicWriteJson, jsonArray, requireState, StateFileUnreadable } from '../secureState.js'
 
 /** The stores moved whole: the trust group's roster and blocks, and the machines this one dials. */
-const WHOLE = ['group.json', 'group-blocked.json', 'machinePeers.json']
+const WHOLE = ['group.json', 'group-blocked.json', 'machinePeers.json', 'machinePeers-former.json']
 const PAIRED = 'paired.json'
 /** An account id is a path segment here. The backend's are Mongo ObjectIds; anything else is refused. */
 const ACCT = /^[A-Za-z0-9_-]{1,64}$/

@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { callsFromClaude, callsFromCodex, evalEnv, harnessVerb, score, type Case } from './score.mts'
+import { callsFromClaude, callsFromCodex, evalEnv, harnessVerb, score, type Case } from './score.mjs'
 
 const claude = (calls: Array<[string, string, boolean]>, answer: string): string[] => [
   ...calls.flatMap(([command, output, isError], i) => [
@@ -63,10 +63,19 @@ test('counts wrong options, retries after a refusal, and harnesses left open', (
   assert.equal(s.done, false)
 })
 
+test('starting again after a full tab refused it is a retry', () => {
+  const full = 'Exit code 5\n"Solo" is full: a tab holds 128 harnesses. Nothing was started.'
+  const { calls, answer } = callsFromClaude(claude([
+    ['harness new codex --name r -- go', full, true],
+    ['harness new codex --name r -- go', full, true],
+  ], 'no'))
+  assert.equal(score({ id: 'full', prompt: 'p', setup: 's', expect: {} }, 'claude', calls, answer).retriesAfterRefusal, 1)
+})
+
 test('starting again after closing one, as the refusal says, is not a retry', () => {
   const { calls, answer } = callsFromClaude(claude([
     ...[1, 2, 3, 4].map((i): [string, string, boolean] => [`harness new codex --name r${i} -- go`, 'Created', false]),
-    ['harness new codex --name r5 -- go', 'Exit code 1\nYou have 4 harnesses running. Close one you are done with first (harness close <name>).', true],
+    ['harness new codex --name r5 -- go', 'Exit code 5\n"Solo" is full: a tab holds 128 harnesses. Nothing was started.', true],
     ['harness close r1', 'Closed r1.', false],
     ['harness new codex --name r5 -- go', 'Created', false],
     ...[2, 3, 4, 5].map((i): [string, string, boolean] => [`harness close r${i}`, 'Closed', false]),

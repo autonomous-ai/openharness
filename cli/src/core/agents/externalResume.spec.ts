@@ -11,13 +11,26 @@ import { createExternalSessions } from '../../services/externalSessions.js'
 import { createExternalResumes, type ExternalResumeDeps } from './externalResume.js'
 import { stopExternalOwner } from './externalOwner.js'
 import { moveHeldLine } from '../../lib/hostMove/moveAgent.js'
+import { checkFolder, checkFolderAgain } from '../../lib/folderCheck.js'
+import { FOLDER_HELD, FOLDER_NOT_ANSWERING } from '../../lib/workspaceCheck.js'
 vi.mock('./externalOwner.js', () => ({ stopExternalOwner: vi.fn(async () => false) }))
+vi.mock('../../lib/folderCheck.js', async (real) => {
+  const actual = await real<typeof import('../../lib/folderCheck.js')>()
+  return { ...actual, checkFolder: vi.fn(actual.checkFolder), checkFolderAgain: vi.fn(actual.checkFolderAgain) }
+})
 
 const cwd = mkdtempSync(join(tmpdir(), 'external-resume-'))
 afterAll(() => rmSync(cwd, { recursive: true, force: true }))
 const controllers: ReturnType<typeof createExternalResumes>[] = []
-beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(1000); vi.spyOn(console, 'warn').mockImplementation(() => {}) })
-afterEach(() => { for (const controller of controllers.splice(0)) controller.stop(); vi.restoreAllMocks(); vi.useRealTimers() })
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+  vi.useFakeTimers(); vi.setSystemTime(1000); vi.spyOn(console, 'warn').mockImplementation(() => {})
+})
+afterEach(() => {
+  vi.unstubAllEnvs()
+  for (const controller of controllers.splice(0)) controller.stop(); vi.restoreAllMocks(); vi.useRealTimers()
+})
 const fact = { sessionId: 'conversation', engine: 'claude' as const, cwd, title: 'Named conversation', origin: 'terminal' as const, mtime: 1, transcriptPath: join(cwd, 'conversation.jsonl') }
 const processOwner = { pid: 7, engine: 'claude' as const, tty: '/dev/fixture-terminal', record: '/fixture/record' }
 const free = (request: ExternalSessionRequest): ExternalSessionAnswer => ({ ok: true, request, session: { ...fact, sessionId: request.sessionId }, owner: null, generation: null, busy: false })
@@ -414,19 +427,19 @@ it('reserves stopped conversations before any pane exists and cleans up an alloc
   expect(test.deps.launch).not.toHaveBeenCalled()
 })
 
-it('opens and cancels an adoption on a ptyhost pane through that pane\'s own backend', async () => {
+it('opens and cancels an adoption on a ptyhost pane through that pane\'s own backend, given the server it was made on', async () => {
   const test = setup(); test.inspect.mockResolvedValue(externalUnavailable())
   const pty = { backend: 'ptyhost' as const, instance: 'p1', paneId: '%3' }
   test.create.mockImplementationOnce(async request => {
     test.panes.set(pty.paneId, request.command!.at(-1)!)
-    return { state: 'succeeded', dispatch: 'executed', runtime: pty }
+    return { state: 'succeeded', dispatch: 'executed', runtime: pty, server: '41:9' }
   })
   const id = await test.stage(); await test.controller.settled()
   expect(test.rows.get(id)!.runtimes).toEqual([pty])
   const ptyKill = vi.fn(async (..._args: unknown[]) => ({ state: 'succeeded' as const, dispatch: 'executed' as const }))
   vi.mocked(test.deps.backendFor).mockImplementation(runtime => runtime.backend === 'ptyhost' ? { killHeld: ptyKill } : undefined)
   expect(await test.controller.cancel(test.rows.get(id)!)).toBe(true)
-  expect(ptyKill).toHaveBeenCalledExactlyOnceWith(pty, test.rows.get(id)?.externalResume?.token ?? expect.any(String), expect.any(Function))
+  expect(ptyKill).toHaveBeenCalledExactlyOnceWith(pty, test.rows.get(id)?.externalResume?.token ?? expect.any(String), expect.any(Function), '41:9')
   expect(test.killHeld).not.toHaveBeenCalled()
   expect(test.deps.forget).toHaveBeenCalledWith(id)
 })
@@ -612,4 +625,63 @@ it('launches a conversation held behind a record-less Claude in its folder once 
     await vi.advanceTimersByTimeAsync(4000)
     expect(test.deps.launch).toHaveBeenCalledOnce()
   } finally { rmSync(home, { recursive: true, force: true }) }
+})
+
+// A folder whose computer does not answer is asked again at every pass, so its adoption starts by itself when it does:
+// held for `folder` in the restore's words, and counted with the start's rows held for a folder (heldLaunches.ts).
+it.each(['first read', 'preflight', 'final read'] as const)('holds an adoption for its folder when its computer does not answer at the %s', async (at) => {
+  const test = setup()
+  // The request and the pass it starts are the person's: each read asks the folder with a call.
+  const asked = vi.mocked(checkFolderAgain)
+  if (at === 'first read') asked.mockResolvedValueOnce('folder').mockResolvedValue('not-answering')
+  if (at === 'preflight') vi.mocked(test.deps.preflight).mockResolvedValue({ ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING } as never)
+  if (at === 'final read') asked.mockResolvedValueOnce('folder').mockResolvedValueOnce('folder').mockResolvedValue('not-answering')
+  try {
+    const id = await test.stage(); await test.controller.settled()
+    expect(test.rows.get(id)).toMatchObject({ launch: { state: 'held', service: 'folder', detail: FOLDER_HELD }, externalResume: { phase: 'waiting' } })
+    expect(test.deps.launch).not.toHaveBeenCalled()
+  } finally { asked.mockReset() }
+})
+
+// The folder can take its 2 s bound: asked after the final read, the owner and turn it admitted on were that old.
+it('asks the folder before the final read, of the folder the conversation was read in', async () => {
+  vi.mocked(checkFolderAgain).mockClear()
+  const test = setup()
+  const id = await test.stage(); await test.controller.settled()
+  expect(test.rows.get(id)?.externalResume?.phase).toBe('admitted')
+  // The request's read, the first pass's read, then the final read: its folder is asked before it.
+  const asked = vi.mocked(checkFolderAgain).mock, read = test.inspect.mock
+  expect(asked.calls[2]).toEqual([cwd])
+  expect(asked.invocationCallOrder[2]).toBeLessThan(read.invocationCallOrder[2]!)
+})
+
+// A person's adoption means now: its folder's computer may answer again within the 1-15 minutes it is remembered not to.
+// The retry loop's passes, every 2 s, ask from that memory.
+it("a person's adoption asks its folder with a call, in its request and the pass it starts; the retry loop from memory", async () => {
+  const again = vi.mocked(checkFolderAgain), remembered = vi.mocked(checkFolder)
+  again.mockClear(); remembered.mockClear()
+  const test = setup()
+  // Found in its request; the pass it starts finds its computer not answering, and holds it.
+  again.mockResolvedValueOnce('folder').mockResolvedValueOnce('not-answering')
+  try {
+    const id = await test.stage(); await test.controller.settled()
+    expect(test.rows.get(id)).toMatchObject({ launch: { state: 'held', service: 'folder', detail: FOLDER_HELD } })
+    expect(again.mock.calls).toEqual([[cwd], [cwd]])
+    expect(remembered).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(2000); await test.controller.settled()
+    expect(test.rows.get(id)?.externalResume?.phase).toBe('admitted')
+    expect(again).toHaveBeenCalledTimes(2)
+    expect(remembered).toHaveBeenCalledWith(cwd)
+    expect(vi.mocked(test.deps.preflight).mock.calls.map((call) => call[3])).toEqual([false])
+  } finally { again.mockReset(); remembered.mockReset() }
+})
+
+it("the pass a person's adoption starts asks its preflight with a call; the retry loop's from memory", async () => {
+  const test = setup()
+  vi.mocked(test.deps.preflight).mockResolvedValueOnce({ detail: 'Waiting for the workspace operation to finish.' })
+  const id = await test.stage(); await test.controller.settled()
+  expect(test.rows.get(id)).toMatchObject({ launch: { state: 'held', detail: 'Waiting for the workspace operation to finish.' } })
+  await vi.advanceTimersByTimeAsync(2000); await test.controller.settled()
+  expect(test.rows.get(id)?.externalResume?.phase).toBe('admitted')
+  expect(vi.mocked(test.deps.preflight).mock.calls.map((call) => call[3])).toEqual([true, false])
 })

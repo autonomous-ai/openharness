@@ -8,6 +8,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { removeRootSync } from '../../testing/removeRoot.js'
 import { findGitBash } from './gitBash.js'
 
 const RUNTIMES = fileURLToPath(new URL('../../../../store/tools/runtimes.sh', import.meta.url))
@@ -175,7 +176,9 @@ describe.runIf(gitBash !== null)('a Windows current-node, in the real Git Bash',
         timeout: 60_000,
       })
     } finally {
-      rmSync(profile, { recursive: true, force: true })
+      // bash has ended, and the node.exe it waited for. Asked again while it fails: the removal failed once with EPERM
+      // (windows-latest, 2026-12-01).
+      removeRootSync(profile)
     }
   }
 

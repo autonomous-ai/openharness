@@ -4,8 +4,8 @@ import '../shared/theme/app_theme.dart' as grid;
 import '../shared/theme/workspace_bar_style.dart';
 import 'agent_messages.dart';
 
-/// A message's mark in a pane header, right after the activity mark: `→ api`
-/// on the sender's pane and `← lead` on each recipient's, for a few seconds
+/// A message's mark in a pane header, right after the activity mark: `→ web`
+/// on the sender's pane and `← api` on each recipient's, for a few seconds
 /// or until the pane is focused. It listens to [controller] itself, as
 /// `HarnessActivityMark` listens to activity, so the cached header never
 /// rebuilds for traffic.
@@ -34,23 +34,33 @@ class PaneMessageMarkView extends StatelessWidget {
     builder: (context, _) {
       final mark = controller.markFor(machineId, agentId);
       if (mark == null) return const SizedBox.shrink();
-      final ink = style.color ?? grid.AppPalette.textPrimary;
+      final base = style.color ?? grid.AppPalette.textPrimary;
+      final ink = mark.warning
+          ? grid.AppPalette.warn
+          : base.withValues(alpha: .7);
+      final text = Text(
+        mark.label,
+        key: const ValueKey('pane-message-mark'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style.copyWith(color: ink),
+      );
       return Flexible(
         child: Padding(
           padding: EdgeInsets.only(left: workspaceBarCellSizeOf(context).width),
           child: Tooltip(
             message: mark.tooltip ?? mark.label,
-            child: Text(
-              mark.label,
-              key: const ValueKey('pane-message-mark'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: style.copyWith(
-                color: mark.warning
-                    ? grid.AppPalette.warn
-                    : ink.withValues(alpha: .7),
+            child: switch (mark.icon) {
+              null => text,
+              final icon => Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 14, color: ink),
+                  const SizedBox(width: 4),
+                  Flexible(child: text),
+                ],
               ),
-            ),
+            },
           ),
         ),
       );

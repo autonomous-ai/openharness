@@ -1,0 +1,636 @@
+diff --git a/README.md b/README.md
+index ec1069b..675b7ec 100644
+--- a/README.md
++++ b/README.md
+@@ -5,8 +5,8 @@ The redirects in front of www.gorsemantle.com. Edgebarrow serves them at the edg
+ ## Layout
+ 
+ - `edgebarrow.json`: the Edgebarrow project and zone, and where its redirects start.
+-- `edge/rules.json`: the list of rule files, tried in that order. The first rule that matches wins.
+-- `edge/rules/*.json`: one file per area of the site (blog, shop, help…).
++- `edge/routes.json`: the list of route files, tried in that order. The first route that matches wins.
++- `edge/routes/*.json`: one file per area of the site (blog, shop, help…), in Edgebarrow's v2 route format.
+ - `src/redirects.js`: Edgebarrow's matching, so `npm test` shows where each old link lands before we deploy.
+ - `test/`: the links we care about, by area.
+ - `vendor/edgebarrow/`: Edgebarrow's CLI changelog, kept here as of the CLI we use.
+diff --git a/docs/edgebarrow-redirects.md b/docs/edgebarrow-redirects.md
+index 28eae98..95bda87 100644
+--- a/docs/edgebarrow-redirects.md
++++ b/docs/edgebarrow-redirects.md
+@@ -5,12 +5,12 @@ JSON in `edge/`, reviewed like code and deployed from a laptop with the `edgebar
+ 
+ ## Adding a redirect
+ 
+-1. Pick the file for the area under `edge/rules/`, or add one and list it in `edge/rules.json`.
+-2. Add the rule above any broader rule in the same file: the first match wins.
++1. Pick the file for the area under `edge/routes/`, or add one and list it in `edge/routes.json`.
++2. Add the route above any broader route in the same file: the first match wins.
+ 3. Add the old link and where it should land to the area's test in `test/`, then run `npm test`.
+ 
+-A rule moves a path for good (`"permanent": true`, a 308) unless the target is a campaign or a page we expect to
+-change back (`"permanent": false`, a 307). Campaign and tracking links keep their query string.
++A route moves a path for good (`"status": 308`) unless the target is a campaign or a page we expect to change back
++(`"status": 307`). Campaign and tracking links keep their query string (`"query": "keep"`).
+ 
+ ## Deploying
+ 
+@@ -26,4 +26,4 @@ The token in `.env` is the read-only one the nightly log export in CI uses. Edge
+ ## The v2 route format
+ 
+ Edgebarrow 2.0 moved from rules to routes: new field names, `{name}` captures and explicit status codes. Our files are
+-still v1, which deploys until 2027-03-31. The changes are in `vendor/edgebarrow/CHANGELOG.md`, under 2.0.0.
++v2. The changes are in `vendor/edgebarrow/CHANGELOG.md`, under 2.0.0.
+diff --git a/edge/routes.json b/edge/routes.json
+new file mode 100644
+index 0000000..c556a21
+--- /dev/null
++++ b/edge/routes.json
+@@ -0,0 +1,17 @@
++{
++  "version": 2,
++  "include": [
++    "routes/accounts.json",
++    "routes/blog.json",
++    "routes/careers.json",
++    "routes/catalog.json",
++    "routes/collections.json",
++    "routes/delivery.json",
++    "routes/gift-cards.json",
++    "routes/help.json",
++    "routes/legacy-shop.json",
++    "routes/press.json",
++    "routes/sale.json",
++    "routes/stores.json"
++  ]
++}
+diff --git a/edge/routes/accounts.json b/edge/routes/accounts.json
+new file mode 100644
+index 0000000..3f60591
+--- /dev/null
++++ b/edge/routes/accounts.json
+@@ -0,0 +1,7 @@
++{
++  "routes": [
++    { "match": "/my-account", "redirect": "/account", "status": 308 },
++    { "match": "/my-account/orders", "redirect": "/account/orders", "status": 308 },
++    { "match": "/login", "redirect": "/account/sign-in", "status": 307, "query": "keep" }
++  ]
++}
+diff --git a/edge/routes/blog.json b/edge/routes/blog.json
+new file mode 100644
+index 0000000..cf6291b
+--- /dev/null
++++ b/edge/routes/blog.json
+@@ -0,0 +1,7 @@
++{
++  "routes": [
++    { "match": "/blog/tag/{tag}", "redirect": "/journal/topics/{tag}", "status": 308 },
++    { "match": "/blog/{year}/{slug}", "redirect": "/journal/{slug}", "status": 308 },
++    { "match": "/blog", "redirect": "/journal", "status": 308 }
++  ]
++}
+diff --git a/edge/routes/careers.json b/edge/routes/careers.json
+new file mode 100644
+index 0000000..3f5ced0
+--- /dev/null
++++ b/edge/routes/careers.json
+@@ -0,0 +1,6 @@
++{
++  "routes": [
++    { "match": "/jobs", "redirect": "/careers", "status": 308 },
++    { "match": "/jobs/{id}", "redirect": "/careers/{id}", "status": 308 }
++  ]
++}
+diff --git a/edge/routes/catalog.json b/edge/routes/catalog.json
+new file mode 100644
+index 0000000..07a4a49
+--- /dev/null
++++ b/edge/routes/catalog.json
+@@ -0,0 +1,6 @@
++{
++  "routes": [
++    { "match": "/products/{slug}", "redirect": "/shop/{slug}", "status": 308 },
++    { "match": "/category/{name}", "redirect": "/shop/c/{name}", "status": 308, "query": "keep" }
++  ]
++}
+diff --git a/edge/routes/collections.json b/edge/routes/collections.json
+new file mode 100644
+index 0000000..90c2577
+--- /dev/null
++++ b/edge/routes/collections.json
+@@ -0,0 +1,6 @@
++{
++  "routes": [
++    { "match": "/collections/summer-2025", "redirect": "/shop/c/outdoor-dining", "status": 307 },
++    { "match": "/collections/{name}", "redirect": "/shop/c/{name}", "status": 308, "query": "keep" }
++  ]
++}
+diff --git a/edge/routes/delivery.json b/edge/routes/delivery.json
+new file mode 100644
+index 0000000..a0d14d3
+--- /dev/null
++++ b/edge/routes/delivery.json
+@@ -0,0 +1,7 @@
++{
++  "routes": [
++    { "match": "/shipping", "redirect": "/delivery", "status": 308 },
++    { "match": "/shipping/{country}", "redirect": "/delivery/{country}", "status": 308 },
++    { "match": "/track", "redirect": "https://support.gorsemantle.com/orders/track", "status": 307, "query": "keep" }
++  ]
++}
+diff --git a/edge/routes/gift-cards.json b/edge/routes/gift-cards.json
+new file mode 100644
+index 0000000..51bd483
+--- /dev/null
++++ b/edge/routes/gift-cards.json
+@@ -0,0 +1,6 @@
++{
++  "routes": [
++    { "match": "/giftcards", "redirect": "/gift-cards", "status": 308 },
++    { "match": "/giftcards/balance", "redirect": "/gift-cards/balance", "status": 308, "query": "keep" }
++  ]
++}
+diff --git a/edge/routes/help.json b/edge/routes/help.json
+new file mode 100644
+index 0000000..f6cc88d
+--- /dev/null
++++ b/edge/routes/help.json
+@@ -0,0 +1,6 @@
++{
++  "routes": [
++    { "match": "/faq", "redirect": "https://support.gorsemantle.com/faq", "status": 308 },
++    { "match": "/help/{*rest}", "redirect": "https://support.gorsemantle.com/{*rest}", "status": 308 }
++  ]
++}
+diff --git a/edge/routes/legacy-shop.json b/edge/routes/legacy-shop.json
+new file mode 100644
+index 0000000..bb72944
+--- /dev/null
++++ b/edge/routes/legacy-shop.json
+@@ -0,0 +1,6 @@
++{
++  "routes": [
++    { "match": "/store/item.php", "redirect": "/shop", "status": 308, "query": "keep" },
++    { "match": "/store/{*rest}", "redirect": "/shop/{*rest}", "status": 308 }
++  ]
++}
+diff --git a/edge/routes/press.json b/edge/routes/press.json
+new file mode 100644
+index 0000000..e334605
+--- /dev/null
++++ b/edge/routes/press.json
+@@ -0,0 +1,6 @@
++{
++  "routes": [
++    { "match": "/press", "redirect": "/about/press", "status": 308 },
++    { "match": "/press/kit", "redirect": "/about/press-kit", "status": 308 }
++  ]
++}
+diff --git a/edge/routes/sale.json b/edge/routes/sale.json
+new file mode 100644
+index 0000000..dae636b
+--- /dev/null
++++ b/edge/routes/sale.json
+@@ -0,0 +1,6 @@
++{
++  "routes": [
++    { "match": "/sale", "redirect": "/offers", "status": 307, "query": "keep" },
++    { "match": "/clearance/{*rest}", "redirect": "/offers/last-pieces/{*rest}", "status": 307, "query": "keep" }
++  ]
++}
+diff --git a/edge/routes/stores.json b/edge/routes/stores.json
+new file mode 100644
+index 0000000..5811f3b
+--- /dev/null
++++ b/edge/routes/stores.json
+@@ -0,0 +1,6 @@
++{
++  "routes": [
++    { "match": "/showrooms", "redirect": "/stores", "status": 308 },
++    { "match": "/showrooms/{city}", "redirect": "/stores/{city}", "status": 308 }
++  ]
++}
+diff --git a/edge/rules.json b/edge/rules.json
+deleted file mode 100644
+index 4fae1d5..0000000
+--- a/edge/rules.json
++++ /dev/null
+@@ -1,17 +0,0 @@
+-{
+-  "version": 1,
+-  "include": [
+-    "rules/accounts.json",
+-    "rules/blog.json",
+-    "rules/careers.json",
+-    "rules/catalog.json",
+-    "rules/collections.json",
+-    "rules/delivery.json",
+-    "rules/gift-cards.json",
+-    "rules/help.json",
+-    "rules/legacy-shop.json",
+-    "rules/press.json",
+-    "rules/sale.json",
+-    "rules/stores.json"
+-  ]
+-}
+diff --git a/edge/rules/accounts.json b/edge/rules/accounts.json
+deleted file mode 100644
+index 9f2f215..0000000
+--- a/edge/rules/accounts.json
++++ /dev/null
+@@ -1,5 +0,0 @@
+-[
+-  { "source": "/my-account", "destination": "/account", "permanent": true },
+-  { "source": "/my-account/orders", "destination": "/account/orders", "permanent": true },
+-  { "source": "/login", "destination": "/account/sign-in", "permanent": false, "preserveQuery": true }
+-]
+diff --git a/edge/rules/blog.json b/edge/rules/blog.json
+deleted file mode 100644
+index ffd5dfa..0000000
+--- a/edge/rules/blog.json
++++ /dev/null
+@@ -1,5 +0,0 @@
+-[
+-  { "source": "/blog/tag/:tag", "destination": "/journal/topics/:tag", "permanent": true },
+-  { "source": "/blog/:year/:slug", "destination": "/journal/:slug", "permanent": true },
+-  { "source": "/blog", "destination": "/journal", "permanent": true }
+-]
+diff --git a/edge/rules/careers.json b/edge/rules/careers.json
+deleted file mode 100644
+index 2be4c94..0000000
+--- a/edge/rules/careers.json
++++ /dev/null
+@@ -1,4 +0,0 @@
+-[
+-  { "source": "/jobs", "destination": "/careers", "permanent": true },
+-  { "source": "/jobs/:id", "destination": "/careers/:id", "permanent": true }
+-]
+diff --git a/edge/rules/catalog.json b/edge/rules/catalog.json
+deleted file mode 100644
+index 220c26e..0000000
+--- a/edge/rules/catalog.json
++++ /dev/null
+@@ -1,4 +0,0 @@
+-[
+-  { "source": "/products/:slug", "destination": "/shop/:slug", "permanent": true },
+-  { "source": "/category/:name", "destination": "/shop/c/:name", "permanent": true, "preserveQuery": true }
+-]
+diff --git a/edge/rules/collections.json b/edge/rules/collections.json
+deleted file mode 100644
+index 2d286a6..0000000
+--- a/edge/rules/collections.json
++++ /dev/null
+@@ -1,4 +0,0 @@
+-[
+-  { "source": "/collections/summer-2025", "destination": "/shop/c/outdoor-dining", "permanent": false },
+-  { "source": "/collections/:name", "destination": "/shop/c/:name", "permanent": true, "preserveQuery": true }
+-]
+diff --git a/edge/rules/delivery.json b/edge/rules/delivery.json
+deleted file mode 100644
+index a2a2b3a..0000000
+--- a/edge/rules/delivery.json
++++ /dev/null
+@@ -1,5 +0,0 @@
+-[
+-  { "source": "/shipping", "destination": "/delivery", "permanent": true },
+-  { "source": "/shipping/:country", "destination": "/delivery/:country", "permanent": true },
+-  { "source": "/track", "destination": "https://support.gorsemantle.com/orders/track", "permanent": false, "preserveQuery": true }
+-]
+diff --git a/edge/rules/gift-cards.json b/edge/rules/gift-cards.json
+deleted file mode 100644
+index 07e2453..0000000
+--- a/edge/rules/gift-cards.json
++++ /dev/null
+@@ -1,4 +0,0 @@
+-[
+-  { "source": "/giftcards", "destination": "/gift-cards", "permanent": true },
+-  { "source": "/giftcards/balance", "destination": "/gift-cards/balance", "permanent": true, "preserveQuery": true }
+-]
+diff --git a/edge/rules/help.json b/edge/rules/help.json
+deleted file mode 100644
+index e198983..0000000
+--- a/edge/rules/help.json
++++ /dev/null
+@@ -1,4 +0,0 @@
+-[
+-  { "source": "/faq", "destination": "https://support.gorsemantle.com/faq", "permanent": true },
+-  { "source": "/help/*", "destination": "https://support.gorsemantle.com/*", "permanent": true }
+-]
+diff --git a/edge/rules/legacy-shop.json b/edge/rules/legacy-shop.json
+deleted file mode 100644
+index 253b770..0000000
+--- a/edge/rules/legacy-shop.json
++++ /dev/null
+@@ -1,4 +0,0 @@
+-[
+-  { "source": "/store/item.php", "destination": "/shop", "permanent": true, "preserveQuery": true },
+-  { "source": "/store/*", "destination": "/shop/*", "permanent": true }
+-]
+diff --git a/edge/rules/press.json b/edge/rules/press.json
+deleted file mode 100644
+index 099444a..0000000
+--- a/edge/rules/press.json
++++ /dev/null
+@@ -1,4 +0,0 @@
+-[
+-  { "source": "/press", "destination": "/about/press", "permanent": true },
+-  { "source": "/press/kit", "destination": "/about/press-kit", "permanent": true }
+-]
+diff --git a/edge/rules/sale.json b/edge/rules/sale.json
+deleted file mode 100644
+index 647536a..0000000
+--- a/edge/rules/sale.json
++++ /dev/null
+@@ -1,4 +0,0 @@
+-[
+-  { "source": "/sale", "destination": "/offers", "permanent": false, "preserveQuery": true },
+-  { "source": "/clearance/*", "destination": "/offers/last-pieces/*", "permanent": false, "preserveQuery": true }
+-]
+diff --git a/edge/rules/stores.json b/edge/rules/stores.json
+deleted file mode 100644
+index 3d532a4..0000000
+--- a/edge/rules/stores.json
++++ /dev/null
+@@ -1,4 +0,0 @@
+-[
+-  { "source": "/showrooms", "destination": "/stores", "permanent": true },
+-  { "source": "/showrooms/:city", "destination": "/stores/:city", "permanent": true }
+-]
+diff --git a/edgebarrow.json b/edgebarrow.json
+index 0fd79c2..4a899b4 100644
+--- a/edgebarrow.json
++++ b/edgebarrow.json
+@@ -1,5 +1,5 @@
+ {
+   "project": "gorsemantle-www",
+   "zone": "www.gorsemantle.com",
+-  "rules": "edge/rules.json"
++  "routes": "edge/routes.json"
+ }
+diff --git a/src/redirects.js b/src/redirects.js
+index fce089e..9c3484c 100644
+--- a/src/redirects.js
++++ b/src/redirects.js
+@@ -1,4 +1,4 @@
+-// Edgebarrow's redirect matching, as its rules reference describes it, so npm test checks every redirect before a
++// Edgebarrow's redirect matching, as its routes reference describes it, so npm test checks every redirect before a
+ // deploy. The edge itself never runs this file.
+ import { readFileSync } from 'node:fs'
+ import { dirname, join } from 'node:path'
+@@ -7,46 +7,47 @@ import { fileURLToPath } from 'node:url'
+ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+ 
+ /** A JSON file of the project, by its path from the project's root. */
+-export function readRuleFile(path) {
++export function readRouteFile(path) {
+   return JSON.parse(readFileSync(join(root, path), 'utf8'))
+ }
+ 
+-/** Every rule, in the order Edgebarrow tries them: the files rules.json includes, each from top to bottom. */
+-export function loadRules() {
+-  const { rules } = readRuleFile('edgebarrow.json')
+-  const entry = readRuleFile(rules)
+-  if (entry.version !== 1) throw new Error(`${rules}: version ${entry.version}, expected 1`)
+-  return entry.include.flatMap((file) => readRuleFile(join(dirname(rules), file)))
++/** Every route, in the order Edgebarrow tries them: the files routes.json includes, each from top to bottom. */
++export function loadRoutes() {
++  const { routes } = readRouteFile('edgebarrow.json')
++  const entry = readRouteFile(routes)
++  if (entry.version !== 2) throw new Error(`${routes}: version ${entry.version}, expected 2`)
++  return entry.include.flatMap((file) => readRouteFile(join(dirname(routes), file)).routes)
+ }
+ 
+ const escape = (text) => text.replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+ 
+-/** A rule's source as a regular expression, with the names of what it captures in order: `:name` is one path segment,
+- *  a trailing `/*` is the rest of the path, if any. */
+-function compile(source) {
+-  const splat = source.endsWith('/*')
++/** A route's match as a regular expression, with the captures it fills in order: `{name}` is one path segment, a
++ *  trailing `/{*name}` is the rest of the path, if any. */
++function compile(match) {
++  const rest = /\/\{\*(\w+)\}$/.exec(match)
+   const names = []
+-  const body = (splat ? source.slice(0, -2) : source).split('/').map((segment) => {
+-    if (!segment.startsWith(':')) return escape(segment)
+-    names.push(`:${segment.slice(1)}`)
++  const body = (rest ? match.slice(0, rest.index) : match).split('/').map((segment) => {
++    const capture = /^\{(\w+)\}$/.exec(segment)
++    if (!capture) return escape(segment)
++    names.push(segment)
+     return '([^/]+)'
+   }).join('/')
+-  if (splat) names.push('*')
+-  return { pattern: new RegExp(`^${body}${splat ? '(?:/(.*))?' : ''}$`), names }
++  if (rest) names.push(`{*${rest[1]}}`)
++  return { pattern: new RegExp(`^${body}${rest ? '(?:/(.*))?' : ''}$`), names }
+ }
+ 
+-/** Where Edgebarrow sends a request for `url` (a path with its query), or null when no rule matches it. A trailing
++/** Where Edgebarrow sends a request for `url` (a path with its query), or null when no route matches it. A trailing
+  *  slash is ignored, as the edge ignores it. */
+-export function resolve(rules, url) {
++export function resolve(routes, url) {
+   const [path, query = ''] = url.split('?')
+   const trimmed = path.length > 1 ? path.replace(/\/+$/, '') : path
+-  for (const rule of rules) {
+-    const { pattern, names } = compile(rule.source)
++  for (const route of routes) {
++    const { pattern, names } = compile(route.match)
+     const found = pattern.exec(trimmed)
+     if (!found) continue
+-    let location = names.reduce((to, name, i) => to.replace(name, found[i + 1] ?? ''), rule.destination)
+-    if (rule.preserveQuery && query) location += `${location.includes('?') ? '&' : '?'}${query}`
+-    return { status: rule.permanent ? 308 : 307, location }
++    let location = names.reduce((to, name, i) => to.replace(name, found[i + 1] ?? ''), route.redirect)
++    if (route.query === 'keep' && query) location += `${location.includes('?') ? '&' : '?'}${query}`
++    return { status: route.status, location }
+   }
+   return null
+ }
+diff --git a/test/accounts.test.js b/test/accounts.test.js
+index 962f7d8..3322066 100644
+--- a/test/accounts.test.js
++++ b/test/accounts.test.js
+@@ -1,27 +1,27 @@
+ import assert from 'node:assert/strict'
+ import { test } from 'node:test'
+-import { loadRules, readRuleFile, resolve } from '../src/redirects.js'
++import { loadRoutes, readRouteFile, resolve } from '../src/redirects.js'
+ 
+-const rules = loadRules()
++const routes = loadRoutes()
+ 
+ test('the old account pages move for good', () => {
+-  assert.deepEqual(resolve(rules, '/my-account'), { status: 308, location: '/account' })
+-  assert.deepEqual(resolve(rules, '/my-account/orders'), { status: 308, location: '/account/orders' })
++  assert.deepEqual(resolve(routes, '/my-account'), { status: 308, location: '/account' })
++  assert.deepEqual(resolve(routes, '/my-account/orders'), { status: 308, location: '/account/orders' })
+ })
+ 
+ test('sign-in keeps where to go next, and stays temporary', () => {
+-  assert.deepEqual(resolve(rules, '/login?next=/account/orders'), { status: 307, location: '/account/sign-in?next=/account/orders' })
+-  const login = readRuleFile('edge/rules/accounts.json').find((rule) => rule.source === '/login')
+-  assert.equal(login.permanent, false)
++  assert.deepEqual(resolve(routes, '/login?next=/account/orders'), { status: 307, location: '/account/sign-in?next=/account/orders' })
++  const login = readRouteFile('edge/routes/accounts.json').routes.find((route) => route.match === '/login')
++  assert.equal(login.status, 307)
+ })
+ 
+ test('gift card balance checks keep the card number', () => {
+-  assert.deepEqual(resolve(rules, '/giftcards'), { status: 308, location: '/gift-cards' })
+-  assert.deepEqual(resolve(rules, '/giftcards/balance?card=4410'), { status: 308, location: '/gift-cards/balance?card=4410' })
++  assert.deepEqual(resolve(routes, '/giftcards'), { status: 308, location: '/gift-cards' })
++  assert.deepEqual(resolve(routes, '/giftcards/balance?card=4410'), { status: 308, location: '/gift-cards/balance?card=4410' })
+ })
+ 
+-test('every rule file is in rules.json', () => {
+-  const listed = readRuleFile('edge/rules.json').include
++test('every route file is in routes.json', () => {
++  const listed = readRouteFile('edge/routes.json').include
+   assert.equal(listed.length, 12)
+   assert.equal(new Set(listed).size, listed.length)
+ })
+diff --git a/test/content.test.js b/test/content.test.js
+index 8327374..708c2af 100644
+--- a/test/content.test.js
++++ b/test/content.test.js
+@@ -1,27 +1,27 @@
+ import assert from 'node:assert/strict'
+ import { test } from 'node:test'
+-import { loadRules, readRuleFile, resolve } from '../src/redirects.js'
++import { loadRoutes, readRouteFile, resolve } from '../src/redirects.js'
+ 
+-const rules = loadRules()
++const routes = loadRoutes()
+ 
+ test('old blog posts and tags move to the journal for good', () => {
+-  assert.deepEqual(resolve(rules, '/blog/2021/winter-care-for-teak'), { status: 308, location: '/journal/winter-care-for-teak' })
+-  assert.deepEqual(resolve(rules, '/blog/tag/hardwood'), { status: 308, location: '/journal/topics/hardwood' })
+-  assert.deepEqual(resolve(rules, '/blog/'), { status: 308, location: '/journal' })
+-  for (const rule of readRuleFile('edge/rules/blog.json')) assert.equal(rule.permanent, true, rule.source)
++  assert.deepEqual(resolve(routes, '/blog/2021/winter-care-for-teak'), { status: 308, location: '/journal/winter-care-for-teak' })
++  assert.deepEqual(resolve(routes, '/blog/tag/hardwood'), { status: 308, location: '/journal/topics/hardwood' })
++  assert.deepEqual(resolve(routes, '/blog/'), { status: 308, location: '/journal' })
++  for (const route of readRouteFile('edge/routes/blog.json').routes) assert.equal(route.status, 308, route.match)
+ })
+ 
+ test('the press pages live under about', () => {
+-  assert.deepEqual(resolve(rules, '/press'), { status: 308, location: '/about/press' })
+-  assert.deepEqual(resolve(rules, '/press/kit'), { status: 308, location: '/about/press-kit' })
++  assert.deepEqual(resolve(routes, '/press'), { status: 308, location: '/about/press' })
++  assert.deepEqual(resolve(routes, '/press/kit'), { status: 308, location: '/about/press-kit' })
+ })
+ 
+ test('job links keep their id', () => {
+-  assert.deepEqual(resolve(rules, '/jobs/1042'), { status: 308, location: '/careers/1042' })
+-  assert.deepEqual(resolve(rules, '/jobs'), { status: 308, location: '/careers' })
+-  assert.equal(readRuleFile('edge/rules/careers.json').length, 2)
++  assert.deepEqual(resolve(routes, '/jobs/1042'), { status: 308, location: '/careers/1042' })
++  assert.deepEqual(resolve(routes, '/jobs'), { status: 308, location: '/careers' })
++  assert.equal(readRouteFile('edge/routes/careers.json').routes.length, 2)
+ })
+ 
+ test('the journal itself is not redirected', () => {
+-  assert.equal(resolve(rules, '/journal/winter-care-for-teak'), null)
++  assert.equal(resolve(routes, '/journal/winter-care-for-teak'), null)
+ })
+diff --git a/test/service.test.js b/test/service.test.js
+index af9bd64..2d5c180 100644
+--- a/test/service.test.js
++++ b/test/service.test.js
+@@ -1,27 +1,27 @@
+ import assert from 'node:assert/strict'
+ import { test } from 'node:test'
+-import { loadRules, readRuleFile, resolve } from '../src/redirects.js'
++import { loadRoutes, readRouteFile, resolve } from '../src/redirects.js'
+ 
+-const rules = loadRules()
++const routes = loadRoutes()
+ 
+ test('help pages go to the support site, path and all', () => {
+-  assert.deepEqual(resolve(rules, '/help/returns/teak'), { status: 308, location: 'https://support.gorsemantle.com/returns/teak' })
+-  assert.deepEqual(resolve(rules, '/faq'), { status: 308, location: 'https://support.gorsemantle.com/faq' })
+-  for (const rule of readRuleFile('edge/rules/help.json')) assert.match(rule.destination, /^https:\/\/support\.gorsemantle\.com\//)
++  assert.deepEqual(resolve(routes, '/help/returns/teak'), { status: 308, location: 'https://support.gorsemantle.com/returns/teak' })
++  assert.deepEqual(resolve(routes, '/faq'), { status: 308, location: 'https://support.gorsemantle.com/faq' })
++  for (const route of readRouteFile('edge/routes/help.json').routes) assert.match(route.redirect, /^https:\/\/support\.gorsemantle\.com\//)
+ })
+ 
+ test('shipping pages are now delivery pages', () => {
+-  assert.deepEqual(resolve(rules, '/shipping'), { status: 308, location: '/delivery' })
+-  assert.deepEqual(resolve(rules, '/shipping/ie/'), { status: 308, location: '/delivery/ie' })
++  assert.deepEqual(resolve(routes, '/shipping'), { status: 308, location: '/delivery' })
++  assert.deepEqual(resolve(routes, '/shipping/ie/'), { status: 308, location: '/delivery/ie' })
+ })
+ 
+ test('order tracking keeps the order number from the confirmation mail', () => {
+-  assert.deepEqual(resolve(rules, '/track?order=GM-55120'), { status: 307, location: 'https://support.gorsemantle.com/orders/track?order=GM-55120' })
+-  const track = readRuleFile('edge/rules/delivery.json').find((rule) => rule.source === '/track')
+-  assert.equal(track.preserveQuery, true)
++  assert.deepEqual(resolve(routes, '/track?order=GM-55120'), { status: 307, location: 'https://support.gorsemantle.com/orders/track?order=GM-55120' })
++  const track = readRouteFile('edge/routes/delivery.json').routes.find((route) => route.match === '/track')
++  assert.equal(track.query, 'keep')
+ })
+ 
+ test('showrooms are stores', () => {
+-  assert.deepEqual(resolve(rules, '/showrooms'), { status: 308, location: '/stores' })
+-  assert.deepEqual(resolve(rules, '/showrooms/galway'), { status: 308, location: '/stores/galway' })
++  assert.deepEqual(resolve(routes, '/showrooms'), { status: 308, location: '/stores' })
++  assert.deepEqual(resolve(routes, '/showrooms/galway'), { status: 308, location: '/stores/galway' })
+ })
+diff --git a/test/shop.test.js b/test/shop.test.js
+index 19f5fa6..b5b9f86 100644
+--- a/test/shop.test.js
++++ b/test/shop.test.js
+@@ -1,33 +1,33 @@
+ import assert from 'node:assert/strict'
+ import { test } from 'node:test'
+-import { loadRules, readRuleFile, resolve } from '../src/redirects.js'
++import { loadRoutes, readRouteFile, resolve } from '../src/redirects.js'
+ 
+-const rules = loadRules()
++const routes = loadRoutes()
+ 
+ test('product and category pages move to the shop, keeping filters on categories', () => {
+-  assert.deepEqual(resolve(rules, '/products/larch-bench-180'), { status: 308, location: '/shop/larch-bench-180' })
+-  assert.deepEqual(resolve(rules, '/category/loungers?sort=price'), { status: 308, location: '/shop/c/loungers?sort=price' })
+-  assert.deepEqual(resolve(rules, '/products/larch-bench-180?ref=mail'), { status: 308, location: '/shop/larch-bench-180' })
++  assert.deepEqual(resolve(routes, '/products/larch-bench-180'), { status: 308, location: '/shop/larch-bench-180' })
++  assert.deepEqual(resolve(routes, '/category/loungers?sort=price'), { status: 308, location: '/shop/c/loungers?sort=price' })
++  assert.deepEqual(resolve(routes, '/products/larch-bench-180?ref=mail'), { status: 308, location: '/shop/larch-bench-180' })
+ })
+ 
+ test('the summer 2025 collection points at outdoor dining for now', () => {
+-  assert.deepEqual(resolve(rules, '/collections/summer-2025'), { status: 307, location: '/shop/c/outdoor-dining' })
+-  assert.deepEqual(resolve(rules, '/collections/parasols?page=2'), { status: 308, location: '/shop/c/parasols?page=2' })
+-  const [summer] = readRuleFile('edge/rules/collections.json')
+-  assert.equal(summer.permanent, false)
++  assert.deepEqual(resolve(routes, '/collections/summer-2025'), { status: 307, location: '/shop/c/outdoor-dining' })
++  assert.deepEqual(resolve(routes, '/collections/parasols?page=2'), { status: 308, location: '/shop/c/parasols?page=2' })
++  const [summer] = readRouteFile('edge/routes/collections.json').routes
++  assert.equal(summer.status, 307)
+ })
+ 
+ test('sale links are temporary and keep their campaign query', () => {
+-  assert.deepEqual(resolve(rules, '/sale?utm_campaign=autumn'), { status: 307, location: '/offers?utm_campaign=autumn' })
+-  assert.deepEqual(resolve(rules, '/clearance/oak-side-table'), { status: 307, location: '/offers/last-pieces/oak-side-table' })
+-  for (const rule of readRuleFile('edge/rules/sale.json')) {
+-    assert.equal(rule.permanent, false, rule.source)
+-    assert.equal(rule.preserveQuery, true, rule.source)
++  assert.deepEqual(resolve(routes, '/sale?utm_campaign=autumn'), { status: 307, location: '/offers?utm_campaign=autumn' })
++  assert.deepEqual(resolve(routes, '/clearance/oak-side-table'), { status: 307, location: '/offers/last-pieces/oak-side-table' })
++  for (const route of readRouteFile('edge/routes/sale.json').routes) {
++    assert.equal(route.status, 307, route.match)
++    assert.equal(route.query, 'keep', route.match)
+   }
+ })
+ 
+ test('links from the old store still land in the shop', () => {
+-  assert.deepEqual(resolve(rules, '/store/item.php?id=88'), { status: 308, location: '/shop?id=88' })
+-  assert.deepEqual(resolve(rules, '/store/garden/chairs'), { status: 308, location: '/shop/garden/chairs' })
+-  assert.deepEqual(resolve(rules, '/store'), { status: 308, location: '/shop/' })
++  assert.deepEqual(resolve(routes, '/store/item.php?id=88'), { status: 308, location: '/shop?id=88' })
++  assert.deepEqual(resolve(routes, '/store/garden/chairs'), { status: 308, location: '/shop/garden/chairs' })
++  assert.deepEqual(resolve(routes, '/store'), { status: 308, location: '/shop/' })
+ })

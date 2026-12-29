@@ -54,16 +54,24 @@ const MACHINE_REQUESTS = new Set([...SHELL_REQUESTS, 'agent_purge', 'agent_workt
   'browser_callback',
   // An engine's sign-in from Chat UI (services/engineProbe.ts, lib/engineSignIn.ts): its page, its redirect and its code.
   'engine_sign_in',
-  // Another of the owner's machines following harnesses here (gateway/harnessWatch.ts): their ids and what they do.
-  'harness_watch', ...ROUTE_COMMAND_TYPES])
+  // The computer's Claude Code and Codex accounts (services/accounts.ts): names, emails and folders. `accounts_sync` is
+  // between the person's linked computers alone. Claude Code's folders are sealed as Codex's are (core.ts), and so is
+  // either list's unlink (accounts/profileLists.ts).
+  'accounts_list', 'accounts_update', 'accounts_add', 'accounts_remove', 'accounts_sync',
+  'accounts_choices', 'accounts_switch',
+  'claude_profiles_list', 'claude_profile_link', 'claude_profile_unlink', 'codex_profile_unlink',
+  // Keys pressed in an agent's pane (core/input.ts): the agent and its keys are the owner's, never the relay's to read.
+  'agent_keys',
+  // The cards between the account's computers (services/devicesNotices.ts): an agent's words, a person's Reply to them.
+  'notice_post', 'notice_answer', 'notice_close',
+  // A clone followed and cancelled from its pane (services/workspaces.ts): the address a person typed, and which
+  // repository they clone.
+  'project_clone_watch', 'project_clone_cancel', ...ROUTE_COMMAND_TYPES])
 const MACHINE_RESULTS = new Set([...MACHINE_REQUESTS].map(type => `${type}_result`))
 /** The pair brain, machine to machine (daemons/BRAIN.md). A watch carries question text and recaps; the
  * writes (answer, send, stop, start, pause, resume) act on a harness through the owning machine's floor
  * (pair/owner.ts). Sealed both ways, always: the relay sees the outer type only. */
 export const PAIR_RESULTS = new Set([...PAIR_REQUESTS].map(type => `${type}_result`))
-/** What a `harness_watch` is told (gateway/harnessWatch.ts): sealed to the watching connection alone, so a frame of
- * this type that is not pairwise sealed was made up by the relay and is dropped (lib/remoteRelay.ts). */
-export const HARNESS_EVENT = 'harness_event'
 /** Pushed to one watcher with the daemon's `wrapTarget` (pairwise, that connection only), never broadcast. */
 export const PAIR_PUSHES = new Set(['pair_event'])
 /** The loopback-only `pair` request's reply. Listed so a relayed `pair` (refused LOCAL_ONLY) is answered
@@ -108,6 +116,8 @@ export const encryptDownFrameFor = (type: string, peer: { strictDown: boolean })
  * machine relaying for its app — rather than being broadcast to every window and web client of this
  * machine. Here and not in core.ts's pinned set: the reply is the same frame, only its route changes. */
 const QUESTION_RESULT = 'question_response_result'
+/** How a Stop that named its request ended (core/turns/cancel.ts), to who asked alone. */
+const CANCEL_RESULT = 'cancel_result'
 /**
  * Replies a daemon used to send in the clear, and to every web client: sealed to the requester now.
  * Only the replies. Their requests keep the rule they had (sealed only where STRICT_DOWN_TYPES says, to
@@ -130,5 +140,5 @@ const SEALED_REPLIES = new Set([
 ])
 export const encryptRpcResult = (type: string): boolean =>
   ENCRYPTED_RPC_RESULT_TYPES.has(type) || MACHINE_RESULTS.has(type) || FLEET_RESULTS.has(type) || SHARE_RESULT_TYPES.has(type)
-  || PAIR_RESULTS.has(type) || type === LOCAL_PAIR_RESULT || type === QUESTION_RESULT || type === PLATE_RESULT || AGENT_MESSAGES_RESULT_TYPES.has(type)
+  || PAIR_RESULTS.has(type) || type === LOCAL_PAIR_RESULT || type === QUESTION_RESULT || type === CANCEL_RESULT || type === PLATE_RESULT || AGENT_MESSAGES_RESULT_TYPES.has(type)
   || SEALED_REPLIES.has(type) || AGENT_BROWSER_UP_TYPES.has(type)

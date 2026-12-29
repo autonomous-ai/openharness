@@ -5,9 +5,12 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { KEPT_INPUTS, ownedBy, ProgramRecords, programMay, readProgramToken, sameHash, withProgramLock } from './program.js'
 
-// Every file opened for writing and every rename, in order; each call passes through (lib/secureState.ts imports
-// node:fs too).
-const disk = vi.hoisted(() => ({ calls: [] as Array<[op: 'write' | 'rename', path: string, to?: string]> }))
+// Every file opened for writing and every rename, in order, and what a test does just before a removal; each call passes
+// through (lib/secureState.ts and lib/fileLock.ts import node:fs too).
+const disk = vi.hoisted(() => ({
+  calls: [] as Array<[op: 'write' | 'rename', path: string, to?: string]>,
+  removing: null as ((path: string) => void) | null,
+}))
 vi.mock('node:fs', async (original) => {
   const actual = await original<typeof import('node:fs')>()
   const { O_WRONLY, O_RDWR } = actual.constants
@@ -22,12 +25,13 @@ vi.mock('node:fs', async (original) => {
       return actual.writeFileSync(...args)
     },
     renameSync: (from: PathLike, to: PathLike) => { disk.calls.push(['rename', String(from), String(to)]); return actual.renameSync(from, to) },
+    rmSync: (...args: Parameters<typeof actual.rmSync>) => { disk.removing?.(String(args[0])); return actual.rmSync(...args) },
   }
 })
 
 let dir: string
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'program-')) })
-afterEach(() => { disk.calls = []; vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true }) })
+afterEach(() => { disk.calls = []; disk.removing = null; vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true }) })
 
 const TOKEN = 'a'.repeat(40)
 const tokenFile = (content = `${TOKEN}\n`, mode = 0o600): string => {
@@ -158,6 +162,36 @@ describe('the program harness records', () => {
     writeFileSync(join(dir, `program-ensure-${key}.lock`), JSON.stringify({ pid: 2 ** 22 + 7 }))
     expect(await withProgramLock(dir, name, async () => 'ran')).toBe('ran')
     writeFileSync(join(dir, `program-ensure-${key}.lock`), JSON.stringify({ pid: process.pid }))
-    await expect(withProgramLock(dir, name, async () => 'ran', 50)).rejects.toMatchObject({ code: 'BUSY' })
+    await expect(withProgramLock(dir, name, async () => 'ran', 50)).rejects
+      .toMatchObject({ code: 'BUSY', message: 'Another ensure of "lamp" is still running. Try again.' })
+  })
+
+  it('two ensures that find one dead process\'s lock run one after the other', async () => {
+    const lock = join(dir, `program-ensure-${createHash('sha256').update('lamp').digest('hex').slice(0, 16)}.lock`)
+    writeFileSync(lock, JSON.stringify({ pid: 2 ** 22 + 7 }))
+    const order: string[] = []
+    const ensure = (who: string) => withProgramLock(dir, 'lamp', async () => {
+      order.push(`${who}+`)
+      await new Promise((r) => setTimeout(r, 60))
+      order.push(`${who}-`)
+    })
+    // The first has judged the lock dead and is about to remove it: the second finds the same one.
+    let second: Promise<void> | null = null
+    disk.removing = (path) => {
+      if (path !== lock) return
+      disk.removing = null
+      second = ensure('b')
+    }
+    await ensure('a')
+    expect(second).not.toBeNull()
+    await second
+    expect([['a+', 'a-', 'b+', 'b-'], ['b+', 'b-', 'a+', 'a-']]).toContainEqual(order)
+  })
+
+  it('a save that cannot have the record in time is BUSY, and writes nothing', () => {
+    const records = new ProgramRecords(dir)
+    writeFileSync(`${records.path}.lock`, JSON.stringify({ pid: process.pid }))
+    expect(() => records.put(row('a'))).toThrow(expect.objectContaining({ code: 'BUSY', message: 'The program harness record is busy. Try again.' }))
+    expect(records.all()).toEqual([])
   })
 })

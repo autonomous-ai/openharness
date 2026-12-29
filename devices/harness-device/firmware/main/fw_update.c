@@ -53,7 +53,7 @@ static void fail(const char *why)
     if (s_handle) esp_ota_abort(s_handle);
     reset_state();
     cable_client_fw_error(why);
-    ui_show_projects();   // back to where the user was; the running image is untouched
+    ui_ota_stopped();   // the running image is untouched, and the page says so before it goes home
 }
 
 bool fw_update_active(void) { return s_active; }
@@ -80,6 +80,7 @@ void fw_confirm_boot(bool link_started)
     }
     const esp_app_desc_t *me = esp_app_get_description();
     ESP_LOGW(TAG, "image confirmed (%s) — rollback cancelled", me ? me->version : "?");
+    if (me) ui_ota_updated(me->version);
 }
 
 void fw_update_abort(const char *why)
@@ -88,7 +89,7 @@ void fw_update_abort(const char *why)
     ESP_LOGW(TAG, "update abandoned: %s", why);
     if (s_handle) esp_ota_abort(s_handle);
     reset_state();
-    ui_show_projects();
+    ui_ota_stopped();
 }
 
 void fw_update_tick(void)
@@ -149,7 +150,7 @@ bool fw_update_offer(const char *version, int size, const char *sha256_hex)
         ESP_LOGE(TAG, "esp_ota_begin: %s", esp_err_to_name(err));
         if (s_handle) esp_ota_abort(s_handle);
         reset_state();
-        ui_show_projects();
+        ui_ota_stopped();
         return false;
     }
 
@@ -218,7 +219,7 @@ void fw_update_slice(const uint8_t *data, size_t len)
     s_handle = 0;
 
     // Over what was WRITTEN, not what was received — see written_hash_matches().
-    if (!written_hash_matches()) { reset_state(); cable_client_fw_error("sha256 mismatch"); ui_show_projects(); return; }
+    if (!written_hash_matches()) { reset_state(); cable_client_fw_error("sha256 mismatch"); ui_ota_stopped(); return; }
 
     // The manifest's label must name the image we actually verified. A wrong
     // version string otherwise makes an apparently successful OTA loop forever.
@@ -227,14 +228,14 @@ void fw_update_slice(const uint8_t *data, size_t len)
         strncmp(candidate.version, s_version, sizeof candidate.version) != 0) {
         reset_state();
         cable_client_fw_error("image version does not match offer");
-        ui_show_projects();
+        ui_ota_stopped();
         return;
     }
 
     if (esp_ota_set_boot_partition(s_target) != ESP_OK) {
         reset_state();
         cable_client_fw_error("could not set the boot partition");
-        ui_show_projects();
+        ui_ota_stopped();
         return;
     }
 

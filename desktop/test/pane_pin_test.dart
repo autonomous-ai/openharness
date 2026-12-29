@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/desk_sync.dart' show deskMaxPanes;
 import 'package:harness/state/terminal_pane.dart';
 
 AppNotifier _withPanes(int n) {
@@ -139,7 +140,7 @@ void _reach() {
     final notifier = _withPanes(4);
     expect(notifier.canAddPane, isTrue, reason: 'four is no longer full');
 
-    final full = _withPanes(AppNotifier.maxPanes);
+    final full = _withPanes(deskMaxPanes);
     expect(full.canAddPane, isFalse);
   });
 }

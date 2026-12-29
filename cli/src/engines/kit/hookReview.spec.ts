@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { hooks } from '../codex/hookContract.js'
 import { installHookSettings } from './hookSettings.js'
+import { fileTag } from '../../lib/log.js'
 import { recordReviewed, reviewHash, reviewRecords, withoutReviewRecords, withReviewRecords } from './hookReview.js'
 
 const record = hooks.settings.reviewed!
@@ -34,6 +35,12 @@ const CODEX_0_169 = {
   // Codex lists it with timeoutSec 3: it caps Interrupt at 3 s and hashes the capped value.
   interrupt: 'sha256:6168570fe3ae52db10c67e1abfa5d8743900a146979b56191e5c9a7e5f737d72',
 }
+// What `hooks/list` of codex-cli 0.175.0 and of 0.174.0 reported, the same on both, for one PostToolUse block with
+// matcher `request_user_input_async`, the same command and timeout 5 (2026-12-16, #5520). With no matcher both listed
+// another hash: Codex keeps PostToolUse's matcher in the hash.
+const CODEX_0_175 = {
+  post_tool_use: 'sha256:abd75a0fd827dcb754f309c9083e9e90034af37f5b66c0a1a06f24ed06445af6',
+}
 
 describe('Harness’s own Codex hooks, recorded as reviewed', () => {
   it('hashes each new hook exactly as the targeted Codex does', () => {
@@ -43,6 +50,14 @@ describe('Harness’s own Codex hooks, recorded as reviewed', () => {
     // Codex keeps PreToolUse's matcher in the hash.
     expect(reviewHash(record, 'PreToolUse', 'other', { command: COMMAND, timeout: 5 })).not.toBe(CODEX_0_169.pre_tool_use)
     expect(reviewHash(record, 'Interrupt', undefined, { command: COMMAND, timeout: 3 })).toBe(CODEX_0_169.interrupt)
+  })
+
+  it('hashes the PostToolUse hook of a question queued while Codex works with its matcher, as Codex 0.175.0 does (#5520)', () => {
+    expect(reviewHash(record, 'PostToolUse', 'request_user_input_async', { command: COMMAND, timeout: 5 })).toBe(CODEX_0_175.post_tool_use)
+    expect(reviewHash(record, 'PostToolUse', 'other', { command: COMMAND, timeout: 5 })).not.toBe(CODEX_0_175.post_tool_use)
+    // Agent Messages' block has no matcher: its hash is the one it had before.
+    expect(reviewHash(record, 'PostToolUse', undefined, { command: COMMAND, timeout: 5 }))
+      .toBe('sha256:e5b40f61ab6d06b400e3adc98dba8a2530096909b63b721b6bef805ff2cdeae3')
   })
 
   it('hashes an Interrupt hook at the 1-3 s Codex clamps it to, whatever timeout the file names', () => {
@@ -59,10 +74,12 @@ describe('Harness’s own Codex hooks, recorded as reviewed', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     expect(await installHookSettings('codex', hooks.settings, 19473, codexHome)).toBe(true)
     const installed = JSON.parse(readFileSync(file, 'utf8'))
-    const listed: Record<string, string> = { ...CODEX_0_162, ...CODEX_0_169 }
-    const notify = Object.entries(record.events).filter(([event]) => event !== 'PostToolUse')
-    expect(notify.map(([event]) => event)).toEqual(['SessionStart', 'UserPromptSubmit', 'Stop', 'PermissionRequest', 'PreToolUse', 'Interrupt'])
-    for (const [event, label] of notify) {
+    const listed: Record<string, string> = { ...CODEX_0_162, ...CODEX_0_169, ...CODEX_0_175 }
+    const notify = hooks.settings.events.map(({ event }) => event)
+    expect(notify).toEqual(['SessionStart', 'UserPromptSubmit', 'Stop', 'PermissionRequest', 'PreToolUse', 'PostToolUse', 'Interrupt'])
+    for (const event of notify) {
+      const label = record.events[event]
+      // notify.mjs's block first: in PostToolUse, Agent Messages' comes after it.
       const [block] = installed.hooks[event]
       expect(block.hooks[0].timeout, event).toBe(event === 'Interrupt' ? 3 : 5)
       // The block as written, run by the command Codex listed: Codex's own hash.
@@ -70,10 +87,13 @@ describe('Harness’s own Codex hooks, recorded as reviewed', () => {
     }
     const config = readFileSync(join(codexHome, 'config.toml'), 'utf8')
     const records = reviewRecords(record, file, installed)
-    // notify.mjs's six, and Agent Messages' one.
+    // notify.mjs's seven, and Agent Messages' one after notify.mjs's PostToolUse block.
     expect([...records.keys()].map((key) => key.slice(file.length))).toEqual([':session_start:0:0', ':user_prompt_submit:0:0', ':stop:0:0',
-      ':permission_request:0:0', ':pre_tool_use:0:0', ':interrupt:0:0', ':post_tool_use:0:0'])
+      ':permission_request:0:0', ':pre_tool_use:0:0', ':interrupt:0:0', ':post_tool_use:0:0', ':post_tool_use:1:0'])
     for (const [key, hash] of records) expect(config).toContain(`[hooks.state.${JSON.stringify(key)}]\ntrusted_hash = ${JSON.stringify(hash)}\n`)
+    const [queued, messages] = installed.hooks.PostToolUse
+    expect(records.get(`${file}:post_tool_use:0:0`)).toBe(reviewHash(record, 'PostToolUse', 'request_user_input_async', queued.hooks[0]))
+    expect(records.get(`${file}:post_tool_use:1:0`)).toBe(reviewHash(record, 'PostToolUse', undefined, messages.hooks[0]))
     expect(records.get(`${file}:interrupt:0:0`)).toBe(reviewHash(record, 'Interrupt', undefined, { command: installed.hooks.Interrupt[0].hooks[0].command, timeout: 3 }))
   })
 
@@ -110,8 +130,45 @@ describe('Harness’s own Codex hooks, recorded as reviewed', () => {
       expect(config).toContain(`[hooks.state.${JSON.stringify(key)}]\ntrusted_hash = ${JSON.stringify(hash)}\n`)
     }
     expect(lstatSync(join(codexHome, 'config.toml')).mode & 0o777).toBe(0o600)
+    const file = readFileSync(join(codexHome, 'hooks.json'), 'utf8')
+    log.mockClear()
     await installHookSettings('codex', hooks.settings, 19473, codexHome)
+    expect(readFileSync(join(codexHome, 'hooks.json'), 'utf8')).toBe(file)
     expect(readFileSync(join(codexHome, 'config.toml'), 'utf8')).toBe(config)
+    expect(log).toHaveBeenCalledWith(hooks.settings.messages.current.replace('{file}', fileTag(join(codexHome, 'hooks.json'))))
+  })
+
+  it('upgrades a hooks.json Harness wrote before: one notify and one Messages block, each recorded, the person\'s own left where it was (#5520)', async () => {
+    // notify.mjs's new block goes after the blocks already there, and Agent Messages' stays at its place: Codex keys a
+    // review by place, so its record and the person's block are as they were.
+    const codexHome = home(), file = join(codexHome, 'hooks.json'), configFile = join(codexHome, 'config.toml')
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    // The release before: no PostToolUse block of notify.mjs's, Agent Messages' alone in that event.
+    const before = { ...hooks.settings, events: hooks.settings.events.filter(({ event }) => event !== 'PostToolUse') }
+    expect(await installHookSettings('codex', before, 19473, codexHome)).toBe(true)
+    const old = JSON.parse(readFileSync(file, 'utf8'))
+    const theirs = { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo theirs' }] }
+    old.hooks.PostToolUse = [theirs, ...old.hooks.PostToolUse]
+    writeFileSync(file, JSON.stringify(old, null, 2) + '\n')
+    // That release's records for the file as the person left it: Agent Messages' block keyed at its place, 1.
+    rmSync(configFile)
+    expect(await installHookSettings('codex', before, 19473, codexHome)).toBe(true)
+    const messagesHook = old.hooks.PostToolUse[1].hooks[0]
+    expect(readFileSync(configFile, 'utf8')).toContain(`[hooks.state.${JSON.stringify(`${file}:post_tool_use:1:0`)}]\ntrusted_hash = ${JSON.stringify(reviewHash(record, 'PostToolUse', undefined, messagesHook))}\n`)
+
+    expect(await installHookSettings('codex', hooks.settings, 19473, codexHome)).toBe(true)
+    const now = JSON.parse(readFileSync(file, 'utf8'))
+    const notifyHook = now.hooks.Stop[0].hooks[0]
+    expect(now.hooks.PostToolUse).toEqual([theirs, { hooks: [messagesHook] }, { matcher: 'request_user_input_async', hooks: [notifyHook] }])
+    const config = readFileSync(configFile, 'utf8')
+    expect(config).toContain(`[hooks.state.${JSON.stringify(`${file}:post_tool_use:1:0`)}]\ntrusted_hash = ${JSON.stringify(reviewHash(record, 'PostToolUse', undefined, messagesHook))}\n`)
+    expect(config).toContain(`[hooks.state.${JSON.stringify(`${file}:post_tool_use:2:0`)}]\ntrusted_hash = ${JSON.stringify(reviewHash(record, 'PostToolUse', 'request_user_input_async', notifyHook))}\n`)
+    expect(config).not.toContain(`${file}:post_tool_use:0:0`)
+    expect(config.match(/^\[hooks\.state\./gm)).toHaveLength(8)
+    // Upgraded once: the next start finds both files current.
+    const upgraded = [readFileSync(file, 'utf8'), config]
+    expect(await installHookSettings('codex', hooks.settings, 19473, codexHome)).toBe(true)
+    expect([readFileSync(file, 'utf8'), readFileSync(configFile, 'utf8')]).toEqual(upgraded)
   })
 
   it('records them for hooks an earlier start installed, and again when Harness’s command changes', async () => {
@@ -125,8 +182,8 @@ describe('Harness’s own Codex hooks, recorded as reviewed', () => {
     // Another port: another command, so another hash, in the same tables.
     await installHookSettings('codex', hooks.settings, 18999, codexHome)
     const second = readFileSync(join(codexHome, 'config.toml'), 'utf8')
-    // Agent Messages' block makes seven: notify.mjs's six, and its one. No other: the shell guard is gone.
-    expect(second.match(/^\[hooks\.state\./gm)).toHaveLength(7)
+    // Agent Messages' block makes eight: notify.mjs's seven, and its one. No other: the shell guard is gone.
+    expect(second.match(/^\[hooks\.state\./gm)).toHaveLength(8)
     expect(second).not.toContain('session-flags')
     expect(second).not.toBe(first)
     const installed = JSON.parse(readFileSync(join(codexHome, 'hooks.json'), 'utf8'))
@@ -192,9 +249,9 @@ describe('Harness’s own Codex hooks, recorded as reviewed', () => {
     expect(config).toContain(theirRecord)
     const records = reviewRecords(reviewed, file, now)
     expect([...records.keys()].map((key) => key.slice(file.length))).toEqual([':session_start:0:0', ':user_prompt_submit:0:0', ':stop:0:0',
-      ':permission_request:0:0', ':pre_tool_use:0:0', ':interrupt:0:0', ':post_tool_use:0:0'])
+      ':permission_request:0:0', ':pre_tool_use:0:0', ':interrupt:0:0', ':post_tool_use:0:0', ':post_tool_use:1:0'])
     for (const [key, hash] of records) expect(config).toContain(`[hooks.state.${JSON.stringify(key)}]\ntrusted_hash = ${JSON.stringify(hash)}\n`)
-    expect(config.match(/^\[hooks\.state\./gm)).toHaveLength(8)
+    expect(config.match(/^\[hooks\.state\./gm)).toHaveLength(9)
   })
 
   it('records nothing for hooks that never reached the file', async () => {

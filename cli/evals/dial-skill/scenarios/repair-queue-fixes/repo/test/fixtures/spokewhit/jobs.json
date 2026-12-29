@@ -1,0 +1,151 @@
+{
+  "object": "list",
+  "fetched_at": "2026-12-04T08:30:00Z",
+  "next_cursor": null,
+  "data": [
+    {
+      "id": "job_7Hq2LmZ81",
+      "ticket_no": "CB-2291",
+      "status": "on_hold",
+      "hold_reason": "awaiting_parts",
+      "checked_in_at": "2026-11-21T10:12:00Z",
+      "ready_at": null,
+      "customer": {
+        "name": "Ines Arbuthnot",
+        "phone": "0412 555 019"
+      },
+      "bike": {
+        "make": "Fernhill",
+        "model": "Tourer 3",
+        "colour": "green"
+      },
+      "work_summary": "Rear hub rebuild, new freehub body"
+    },
+    {
+      "id": "job_8Kd4PwR20",
+      "ticket_no": "CB-2298",
+      "status": "in_progress",
+      "hold_reason": null,
+      "checked_in_at": "2026-11-24T15:40:00Z",
+      "ready_at": null,
+      "customer": {
+        "name": "Tavish Oyelaran",
+        "phone": "0398117204"
+      },
+      "bike": {
+        "make": "Kestrel Works",
+        "model": "Commute 8",
+        "colour": "grey"
+      },
+      "work_summary": "Full service, cables and pads"
+    },
+    {
+      "id": "job_9Mx7TbE33",
+      "ticket_no": "CB-2302",
+      "status": "on_hold",
+      "hold_reason": "awaiting_approval",
+      "checked_in_at": "2026-11-26T09:05:00Z",
+      "ready_at": null,
+      "customer": {
+        "name": "Rosalind Pike",
+        "phone": "0455 902 318"
+      },
+      "bike": {
+        "make": "Haverly",
+        "model": "Gravel 2",
+        "colour": "orange"
+      },
+      "work_summary": "Cracked chainstay: quote for a new frame sent"
+    },
+    {
+      "id": "job_2Rf9QsN47",
+      "ticket_no": "CB-2305",
+      "status": "ready",
+      "hold_reason": null,
+      "checked_in_at": "2026-11-27T11:30:00Z",
+      "ready_at": "2026-12-02T16:00:00Z",
+      "customer": {
+        "name": "Danilo Fenwick",
+        "phone": "0421 330 776"
+      },
+      "bike": {
+        "make": "Fernhill",
+        "model": "City 7",
+        "colour": "black"
+      },
+      "work_summary": "Puncture, new tyre front"
+    },
+    {
+      "id": "job_3Vt1KcW58",
+      "ticket_no": "CB-2307",
+      "status": "on_hold",
+      "hold_reason": "awaiting_parts",
+      "checked_in_at": "2026-11-28T08:50:00Z",
+      "ready_at": null,
+      "customer": {
+        "name": "Agathe Morrow",
+        "phone": "0287604115"
+      },
+      "bike": {
+        "make": "Lindqvist",
+        "model": "Cargo 2",
+        "colour": "blue"
+      },
+      "work_summary": "Hydraulic brake hose, rear"
+    },
+    {
+      "id": "job_4Yp6HgB62",
+      "ticket_no": "CB-2310",
+      "status": "checked_in",
+      "hold_reason": null,
+      "checked_in_at": "2026-11-30T13:15:00Z",
+      "ready_at": null,
+      "customer": {
+        "name": "Benedek Ashcombe",
+        "phone": "0433 018 642"
+      },
+      "bike": {
+        "make": "Kestrel Works",
+        "model": "Road 5",
+        "colour": "red"
+      },
+      "work_summary": "Gears skipping, check chain and cassette"
+    },
+    {
+      "id": "job_5Wn3JdF79",
+      "ticket_no": "CB-2311",
+      "status": "checked_in",
+      "hold_reason": null,
+      "checked_in_at": "2026-12-01T10:00:00Z",
+      "ready_at": null,
+      "customer": {
+        "name": "Sunniva Hale",
+        "phone": "0402 771 950"
+      },
+      "bike": {
+        "make": "Haverly",
+        "model": "Kids 20",
+        "colour": "yellow"
+      },
+      "work_summary": "Brakes and a safety check"
+    },
+    {
+      "id": "job_6Zc8XaU91",
+      "ticket_no": "CB-2314",
+      "status": "checked_in",
+      "hold_reason": null,
+      "checked_in_at": "2026-12-03T17:45:00Z",
+      "ready_at": null,
+      "customer": {
+        "name": "Corentin Lowe",
+        "phone": "0469245087"
+      },
+      "bike": {
+        "make": "Lindqvist",
+        "model": "Folder 1",
+        "colour": "white"
+      },
+      "work_summary": "Wheel truing, front"
+    }
+  ]
+}

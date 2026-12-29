@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { env } from '../config/env.js'
+import { checkFolder } from './folderCheck.js'
 import { within, withinRoots } from './pathContainment.js'
 
 let root: string
@@ -32,19 +33,19 @@ it('measures the target against roots resolved through their symlinks', async ()
   const link = join(root, 'link')
   await symlink(real, link)
   // The root is named by its link; a file inside the folder it points at is still inside it.
-  expect(await withinRoots(join(real, 'file'), [link])).toBe(true)
-  expect(await withinRoots(join(root, 'elsewhere'), [real])).toBe(false)
+  expect(await withinRoots(join(real, 'file'), [link], checkFolder)).toBe(true)
+  expect(await withinRoots(join(root, 'elsewhere'), [real], checkFolder)).toBe(false)
 })
 
 it('refuses when no root resolves, rather than allowing everything', async () => {
-  expect(await withinRoots(join(root, 'file'), [])).toBe(false)
-  expect(await withinRoots(join(root, 'file'), [join(root, 'not-there')])).toBe(false)
+  expect(await withinRoots(join(root, 'file'), [], checkFolder)).toBe(false)
+  expect(await withinRoots(join(root, 'file'), [join(root, 'not-there')], checkFolder)).toBe(false)
   // One good root among unresolvable ones still admits what is inside it.
-  expect(await withinRoots(join(root, 'file'), [join(root, 'not-there'), root])).toBe(true)
+  expect(await withinRoots(join(root, 'file'), [join(root, 'not-there'), root], checkFolder)).toBe(true)
 })
 
 it('honours the folder-browser opt-out', async () => {
-  expect(await withinRoots('/etc/passwd', [root])).toBe(false)
+  expect(await withinRoots('/etc/passwd', [root], checkFolder)).toBe(false)
   env.HARNESS_FS_BROWSE_UNRESTRICTED = '1'
-  expect(await withinRoots('/etc/passwd', [root])).toBe(true)
+  expect(await withinRoots('/etc/passwd', [root], checkFolder)).toBe(true)
 })

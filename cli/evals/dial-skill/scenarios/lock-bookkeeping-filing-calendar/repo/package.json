@@ -1,0 +1,8 @@
+{
+  "name": "sumpthorne-filing-calendar",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node scripts/check-schedule.mjs"
+  }
+}

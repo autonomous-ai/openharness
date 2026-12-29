@@ -1,0 +1,50 @@
+{
+  "quiz": {"id":"qz_4hT8wM","title":"Thursday Quiz","date":"2026-12-03","host":"Gethin Morrow","venue":"The Pint & Lectern"},
+  "rounds": [
+    {"n":1,"title":"General knowledge","questions":8},
+    {"n":2,"title":"Picture round","questions":8},
+    {"n":3,"title":"Music","questions":8},
+    {"n":4,"title":"Local history","questions":8},
+    {"n":5,"title":"Sport","questions":8}
+  ],
+  "teams": [
+    {"id":"tm_150","name":"Quizzly Bears","joker":3},
+    {"id":"tm_1c1","name":"Les Quizerables","joker":2},
+    {"id":"tm_1j2","name":"Agatha Quiztie","joker":5},
+    {"id":"tm_1q3","name":"The Half Pints","joker":1},
+    {"id":"tm_1x4","name":"Tequila Mockingbird","joker":4},
+    {"id":"tm_245","name":"Norfolk Enchants","joker":2}
+  ],
+  "scores": [
+    {"team":"tm_150","round":1,"marks":["1","1","1","0","1","1","1","0.5"]},
+    {"team":"tm_150","round":2,"marks":["0.5","1","1","1","1","1","1","1"]},
+    {"team":"tm_150","round":3,"marks":["1","1","1","0.5","0","1","1","1"]},
+    {"team":"tm_150","round":4,"marks":["1","1","1","1","1","1","1","1"]},
+    {"team":"tm_150","round":5,"marks":["1","1","1","1","1","0","1","0.5"]},
+    {"team":"tm_1c1","round":1,"marks":["1","1","1","1","1","1","0","1"]},
+    {"team":"tm_1c1","round":2,"marks":["1","1","1","1","0","1","1","1"]},
+    {"team":"tm_1c1","round":3,"marks":["0","1","1","1","1","1","0","1"]},
+    {"team":"tm_1c1","round":4,"marks":["1","1","1","0","1","1","0","1"]},
+    {"team":"tm_1c1","round":5,"marks":["1","1","1","1","1","1","1","1"]},
+    {"team":"tm_1j2","round":1,"marks":["1","1","1","1","1","1","0","0.5"]},
+    {"team":"tm_1j2","round":2,"marks":["0","1","1","1","0","0","1","1"]},
+    {"team":"tm_1j2","round":3,"marks":["0","1","1","1","1","1","1","0.5"]},
+    {"team":"tm_1j2","round":4,"marks":["1","1","1","1","1","1","1","0.5"]},
+    {"team":"tm_1j2","round":5,"marks":["0","1","0","1","1","1","1","1"]},
+    {"team":"tm_1q3","round":1,"marks":["1","0","1","1","0","0","1","1"]},
+    {"team":"tm_1q3","round":2,"marks":["0","0.5","0","0","0","1","1","1"]},
+    {"team":"tm_1q3","round":3,"marks":["1","1","0","1","1","0.5","0","1"]},
+    {"team":"tm_1q3","round":4,"marks":["1","1","1","1","1","1","1","1"]},
+    {"team":"tm_1q3","round":5,"marks":["1","1","0.5","1","1","0","1","0.5"]},
+    {"team":"tm_1x4","round":1,"marks":["0","1","1","1","1","0","1","1"]},
+    {"team":"tm_1x4","round":2,"marks":["1","0","0","0","1","0","1","0"]},
+    {"team":"tm_1x4","round":3,"marks":["1","1","0","1","1","0","0","1"]},
+    {"team":"tm_1x4","round":4,"marks":["0","1","0","1","0","1","1","1"]},
+    {"team":"tm_1x4","round":5,"marks":["1","0","1","0","1","0","1","1"]},
+    {"team":"tm_245","round":1,"marks":["0","1","1","1","1","0.5","1","1"]},
+    {"team":"tm_245","round":2,"marks":["1","0","0","0","1","1","0","1"]},
+    {"team":"tm_245","round":3,"marks":["0","0","1","0","1","0.5","1","0"]},
+    {"team":"tm_245","round":4,"marks":["0","1","0","0","1","1","1","1"]},
+    {"team":"tm_245","round":5,"marks":["0.5","1","1","0","0","0","0","1"]}
+  ]
+}

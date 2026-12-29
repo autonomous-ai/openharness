@@ -7,9 +7,9 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { WebSocket } from 'ws'
-import { openLocalWs } from '../../src/lib/localTransport.ts'
-import type { PipeTarget } from '../../src/lib/windows/pipeClient.ts'
-import { encodeTerminalLocal, decodeTerminalLocal, TerminalBinaryKind } from '../../src/lib/terminalBinary.ts'
+import { openLocalWs } from '../../src/lib/localTransport.js'
+import type { PipeTarget } from '../../src/lib/windows/pipeClient.js'
+import { encodeTerminalLocal, decodeTerminalLocal, TerminalBinaryKind } from '../../src/lib/terminalBinary.js'
 
 export const ts = () => new Date().toISOString().slice(11, 23)
 export const log = (m: string) => console.log(`${ts()} ${m}`)

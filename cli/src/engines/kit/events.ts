@@ -21,10 +21,17 @@ export type SessionEvent =
 export type LiveEvent =
   | SessionEvent
   | { type: 'turn_started'; payload: { userMessage: string } }
-  | { type: 'turn_ended'; payload: { aborted?: true } }   // aborted = killed by an interrupt, no recap
+  // aborted = no recap follows: killed by an interrupt, or failed. error = the turn failed: the engine's own error, told
+  // on its card (core/turns/funnel.ts announceTurnAborted); a flag, never its words (#6170).
+  | { type: 'turn_ended'; payload: { aborted?: true; error?: true } }
   // An ASYNC sub-agent actually finished. `id` is the spawning tool_use id, so it pairs with the
   // `tool_start`/`tool_end` of the same sub-agent (see taskNotificationEvent).
   | { type: 'subagent_finished'; payload: { id: string; status: string; summary?: string } }
+
+/** [events] with each turn end marked failed: the turn whose failure is told with them (#6170). */
+export function failedEnds(events: LiveEvent[]): LiveEvent[] {
+  return events.map(event => event.type === 'turn_ended' ? { ...event, payload: { ...event.payload, error: true } } : event)
+}
 
 export interface LastTurnText {
   userMessage: string

@@ -110,7 +110,8 @@ class _PhoneWelcomeState extends State<PhoneWelcome> {
   int _resendIn = 0;
   Timer? _resendTimer;
 
-  static const _codeLength = 4;
+  /// The emailed code: 4 to 6 digits, as the account's own length is not known here (#5738).
+  static const _codeMin = 4, _codeMax = 6;
   static const _resendAfter = 30;
 
   @override
@@ -159,7 +160,8 @@ class _PhoneWelcomeState extends State<PhoneWelcome> {
         // ⚠️ [AppNotifier.signInWithScan] does nothing while another sign-in is under way — an
         // account's page let go of on the way here — so that one is waited out first, or the scan
         // would be dropped without a word under a camera that reads one code only.
-        if (!await _signInFree()) throw StateError('Another sign-in is under way');
+        if (!await _signInFree())
+          throw StateError('Another sign-in is under way');
         if (!mounted || _step != _Step.scan) return;
         await notifier.signInWithScan(signIn);
         // In, or going in: the app swaps this screen for home. Still out and nothing under way is
@@ -272,8 +274,8 @@ class _PhoneWelcomeState extends State<PhoneWelcome> {
   Future<void> _signIn() async {
     final email = _sentTo, code = _code.text.trim();
     if (email == null) return;
-    if (code.length < _codeLength) {
-      setState(() => _error = 'Enter the $_codeLength digits from the email.');
+    if (code.length < _codeMin) {
+      setState(() => _error = 'Enter the code from the email.');
       return;
     }
     await _run(
@@ -396,7 +398,7 @@ class _PhoneWelcomeState extends State<PhoneWelcome> {
             _Step.email => SignInForm(
               onBack: () => _go(_backFrom(_Step.email)),
               title: 'Your email',
-              lines: const ['We’ll send you a $_codeLength-digit code.'],
+              lines: const ['We’ll email you a sign-in code.'],
               field: TtyField(
                 key: const Key('welcome-email'),
                 controller: _email,
@@ -418,13 +420,11 @@ class _PhoneWelcomeState extends State<PhoneWelcome> {
             _Step.code => SignInForm(
               onBack: () => _go(_Step.email),
               title: 'Check your email',
-              lines: [
-                'We sent a $_codeLength-digit code to ${_sentTo ?? 'your email'}.',
-              ],
+              lines: ['We sent a code to ${_sentTo ?? 'your email'}.'],
               field: SignInCodeField(
                 controller: _code,
                 focus: _codeFocus,
-                length: _codeLength,
+                length: _codeMax,
                 onFilled: _signIn,
               ),
               error: _error,
@@ -434,7 +434,7 @@ class _PhoneWelcomeState extends State<PhoneWelcome> {
                   label: 'Sign in',
                   busy: _busy || signingIn,
                   busyLabel: 'Signing in…',
-                  onPressed: value.text.trim().length == _codeLength
+                  onPressed: value.text.trim().length >= _codeMin
                       ? _signIn
                       : null,
                 ),

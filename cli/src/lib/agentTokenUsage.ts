@@ -2,10 +2,13 @@
  * Frames read a tiny in-memory snapshot; a bounded background queue maintains private checkpoints.
  * JSONL is scanned once, then only appended bytes are read. Nothing walks transcript directories. */
 import { createHash } from 'node:crypto'
-import { mkdir, open, readFile, stat } from 'node:fs/promises'
+import type { BigIntStats } from 'node:fs'
+import { mkdir, readFile, stat, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
 import { env } from '../config/env.js'
 import { loadEngine } from '../engines/inProcess.js'
+import { nativeFileKey } from '../engines/kit/nativePaths.js'
+import { openTranscript } from '../engines/kit/transcriptOpen.js'
 import { openclawSessionDb } from './openclawStore.js'
 import { atomicWriteFileAsync } from './secureState.js'
 import { sqliteReadAll } from './sqliteRead.js'
@@ -40,6 +43,7 @@ const MAX_CACHE_BYTES = 8 * 1024 * 1024
 const MAX_TRANSCRIPT_BYTES = 128 * 1024 * 1024
 const MAX_LINE_BYTES = 8 * 1024 * 1024
 const MAX_ENTRIES = 512
+const COMPARE_BYTES = 1024 * 1024
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
 const object = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
@@ -85,11 +89,17 @@ async function countOpenclaw(state: Checkpoint, target: Target, store: (key: str
 /** The engines whose count is their store's, not a transcript file's. */
 const STORE_COUNTED = ['opencode', 'openclaw']
 
+/** No home and no path in it (the empty places are where they were): a conversation that moves to another home keeps its
+ *  checkpoint. Its copied transcript, another file, is counted on from there once it is proven a copy ([isCopy]), else from the start. */
 function keyFor(s: Target): string | null {
   if (!s.sessionId || !['claude', 'codex', ...STORE_COUNTED].includes(s.engine)) return null
   if (!STORE_COUNTED.includes(s.engine) && !s.transcriptPath) return null
-  return hash(JSON.stringify([s.engine, s.codexHome ?? '', s.sessionId, s.transcriptPath,
-    s.forkedFrom ? s.registeredAt : null]))
+  return keyIn(s, '', null)
+}
+/** Where a release before that kept it: under the row's home and its transcript's path. */
+const earlierKeyFor = (s: Target): string => keyIn(s, s.codexHome ?? '', s.transcriptPath)
+function keyIn(s: Target, home: string, path: string | null): string {
+  return hash(JSON.stringify([s.engine, home, s.sessionId, path, s.forkedFrom ? s.registeredAt : null]))
 }
 function cacheKeyFor(s: Target): string | null {
   return keyFor(s) ? usageTargetKey(s) : null
@@ -315,10 +325,23 @@ export class AgentTokenUsageCache {
       || JSON.stringify(previous?.output) !== JSON.stringify(output ?? undefined)
       || JSON.stringify(previous?.work) !== JSON.stringify(work ?? undefined)) this.onChanged?.(entry.target)
   }
-  private async load(key: string): Promise<Checkpoint> {
+  private async load(key: string, earlierKey: string): Promise<Checkpoint> {
+    let state = await this.stored(key)
+    if (state === 'missing' && earlierKey !== key) {
+      state = await this.stored(earlierKey)
+      if (typeof state === 'object') {
+        state.key = key
+        // At once, not after the next count: once the row has moved, its earlier name is not known any more. A save that
+        // fails hides no count: the earlier name is asked again at the next refresh.
+        await this.save(key, state).catch(() => {})
+      }
+    }
+    return typeof state === 'object' ? state : empty(key)
+  }
+  private async stored(key: string): Promise<Checkpoint | 'missing' | 'unusable'> {
     try {
       const file = join(this.directory, `${key}.json`)
-      if ((await stat(file)).size > MAX_CACHE_BYTES) return empty(key)
+      if ((await stat(file)).size > MAX_CACHE_BYTES) return 'unusable'
       const raw = JSON.parse(await readFile(file, 'utf8')) as Checkpoint
       const version: number = raw.version
       // v5 kept no per-model counts: replayed once like v3 and v4, so a session's counts by model cover all of it.
@@ -350,8 +373,11 @@ export class AgentTokenUsageCache {
         && object(raw.models) && Object.keys(raw.models).length <= MAX_USAGE_MODELS
         && Object.entries(raw.models).every(([model, buckets]) => usageModelName(model) === model && validBuckets(buckets))
         && (raw.codexModel === null || usageModelName(raw.codexModel) === raw.codexModel)) return raw
-    } catch { /* First run, corrupt cache, or removed cache: rebuild from the trusted transcript. */ }
-    return empty(key)
+    } catch (error) {
+      // First run, corrupt cache, or removed cache: rebuild from the trusted transcript.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing'
+    }
+    return 'unusable'
   }
   private async save(key: string, state: Checkpoint): Promise<void> {
     const bytes = JSON.stringify(state)
@@ -359,14 +385,27 @@ export class AgentTokenUsageCache {
     await mkdir(this.directory, { recursive: true, mode: 0o700 })
     await atomicWriteFileAsync(join(this.directory, `${key}.json`), bytes, 'cache')
   }
+  /** Whether [file] begins with all that was counted, byte for byte: the conversation moved to another home, where its copy
+   *  is another file. Told only by the file it was counted from, while that is there and known here. */
+  private async isCopy(key: string, { sessionId, transcriptPath }: Target, { inode, offset }: Checkpoint, file: FileHandle): Promise<boolean> {
+    if (!offset) return false
+    for (const { target } of this.entries.values()) {
+      if (target.sessionId !== sessionId || !target.transcriptPath || target.transcriptPath === transcriptPath || keyFor(target) !== key) continue
+      const from = await openTranscript(target.transcriptPath).catch(() => null)
+      try {
+        if (from && nativeFileKey(await from.stat({ bigint: true })) === inode) return await beginAlike(from, file, offset)
+      } finally { await from?.close() }
+    }
+    return false
+  }
   private async refresh(key: string, entry: Entry): Promise<boolean> {
     let nextFingerprint: string | undefined
     // Warm, unchanged transcripts need one stat, no checkpoint or transcript reads.
     if (entry.fingerprint && entry.target.transcriptPath) {
-      const info = await stat(entry.target.transcriptPath).catch(() => null)
-      if (info && entry.fingerprint === `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`) return true
+      const info = await stat(entry.target.transcriptPath, { bigint: true }).catch(() => null)
+      if (info && entry.fingerprint === fingerprintOf(info)) return true
     }
-    let state = await this.load(key)
+    let state = await this.load(key, earlierKeyFor(entry.target))
     this.publish(entry, state)
     if (entry.target.engine === 'opencode') {
       const read = this.options.readSqlite ?? sqliteReadAll
@@ -399,12 +438,12 @@ export class AgentTokenUsageCache {
       state = counted
     } else {
       const path = entry.target.transcriptPath!
-      const file = await open(path, 'r')
+      const file = await openTranscript(path)
       try {
+        // The exact look comes first: a line written between the two then reads as a change at the next one.
+        const exact = await file.stat({ bigint: true }), inode = nativeFileKey(exact), fingerprint = fingerprintOf(exact)
         const info = await file.stat()
-        if (!info.isFile() || info.size > MAX_TRANSCRIPT_BYTES) return false
-        const inode = `${info.dev}:${info.ino}`
-        const fingerprint = `${inode}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
+        if (info.size > MAX_TRANSCRIPT_BYTES) return false
         if (state.inode === inode && state.size === info.size && state.mtime === info.mtimeMs) {
           entry.fingerprint = fingerprint
           return true
@@ -416,7 +455,8 @@ export class AgentTokenUsageCache {
           this.options.onRead?.(bytesRead)
           return hash(buffer.subarray(0, bytesRead))
         }
-        if (state.inode !== inode || info.size < state.size || (info.size === state.size && info.mtimeMs !== state.mtime)
+        const copied = state.inode !== inode && await this.isCopy(key, entry.target, state, file)
+        if (!copied && (state.inode !== inode || info.size < state.size || (info.size === state.size && info.mtimeMs !== state.mtime))
           || state.offset > 0 && await boundary(state.offset) !== state.boundary) {
           // A rewritten/compacted transcript can lose old tool receipts. Their recorded locations
           // and PR links still belong to this conversation; only current execution is invalidated.
@@ -461,6 +501,21 @@ export class AgentTokenUsageCache {
     this.publish(entry, state)
     return true
   }
+}
+
+const fingerprintOf = (info: BigIntStats): string => `${nativeFileKey(info)}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`
+
+/** Whether the first [bytes] of both are the same. */
+async function beginAlike(one: FileHandle, other: FileHandle, bytes: number): Promise<boolean> {
+  // The same two all along: a new pair for each part of a long conversation stays in memory until it is collected.
+  const [here, there] = [Buffer.alloc(Math.min(COMPARE_BYTES, bytes)), Buffer.alloc(Math.min(COMPARE_BYTES, bytes))]
+  for (let at = 0; at < bytes;) {
+    const length = Math.min(here.length, bytes - at)
+    const [ours, theirs] = await Promise.all([one.read(here, 0, length, at), other.read(there, 0, length, at)])
+    if (!ours.bytesRead || !here.subarray(0, ours.bytesRead).equals(there.subarray(0, theirs.bytesRead))) return false
+    at += ours.bytesRead
+  }
+  return true
 }
 
 function validBuckets(value: unknown): value is Buckets {

@@ -118,6 +118,23 @@ void main() {
     expect(config.bindings.single.command, 'pane.focus_left');
   });
 
+  test('bindings of the removed tab leader preserve other shortcuts', () {
+    final config = KeymapConfig.parse('''{"bindings":[
+      {"keys":"cmd+shift+l","command":"agent_messages.make_leader"},
+      {"keys":"cmd+shift+u","command":"agent_messages.remove_leader"},
+      {"keys":"cmd+ctrl+h","command":"pane.focus_left"}
+    ]}''', commands: commands);
+    expect(config.bindings.single.command, 'pane.focus_left');
+  });
+
+  test('a binding of the removed Open Hachi preserves other shortcuts', () {
+    final config = KeymapConfig.parse('''{"bindings":[
+      {"keys":"cmd+shift+h","command":"hachi.open"},
+      {"keys":"cmd+ctrl+h","command":"pane.focus_left"}
+    ]}''', commands: commands);
+    expect(config.bindings.single.command, 'pane.focus_left');
+  });
+
   test('dotfile accepts comments, aliases and trailing commas', () {
     final config = KeymapConfig.parse('''
       // Keep the defaults and add my preferred movement key.

@@ -10,10 +10,10 @@ on:
 permissions:
   contents: read
 
-# A called workflow cannot read its caller's env. The managed runtime the CLI ships on; keep in sync with cli-e2e.yml's,
-# ci.yml's and release.yml's pins.
+# A called workflow cannot read its caller's env. The managed runtime the CLI ships on: a copy of the root .node-version
+# for the composite setup's node-version, which test_node_pin.py holds to it.
 env:
-  CLI_NODE_VERSION: 24.22.2
+  CLI_NODE_VERSION: 24.22.3
 
 jobs:
   dial-hosts:
@@ -40,9 +40,39 @@ jobs:
       WEZTERM_SHA256: 86358dab5794a4fb63f7c91dd68d4fdc3da58faad648a58fc77d2bd51c7b0686
     steps:
       # The pull request's head, as the rest of CI tests it; the run's commit elsewhere.
-      - uses: actions/checkout@v7
-        with:
+      # Some checkouts stand still until the job's own limit, without a word (#6389): one is ended after 3 minutes, three
+      # times what the longest good one takes, and tried once more. A second failure fails the job; a cancelled run tries
+      # no more. An action of our own can't hold these steps, since it would need the checkout first.
+      - name: Check out
+        id: checkout
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        continue-on-error: true
+        with: &head
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: End the cut checkout
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 1
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          echo '::warning::This checkout failed or stood still for 3 minutes: it is tried once more.'
+          # The second try starts in a quiet folder: a process that stands in the workspace is ended, by its pid.
+          if [ -d /proc ]; then
+            for at in /proc/[0-9]*/cwd; do
+              case "$(readlink "$at" || true)/" in
+                "$GITHUB_WORKSPACE"/*) pid="${at#/proc/}"; kill -9 "${pid%/cwd}" || true ;;
+              esac
+            done
+          else
+            for pid in $(lsof -t -a -d cwd +d "$GITHUB_WORKSPACE" || true); do kill -9 "$pid" || true; done
+          fi
+      - name: Check out again
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        with: *head
       - name: Download herdr, Zellij and WezTerm
         run: |
           downloads="$RUNNER_TEMP/dial-hosts"

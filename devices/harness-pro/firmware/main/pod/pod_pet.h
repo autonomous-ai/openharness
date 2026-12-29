@@ -11,10 +11,13 @@ typedef enum { POD_SCENE_REST, POD_SCENE_WORK, POD_SCENE_ASK, POD_SCENE_RELAX, P
 // The engine's pet, or NULL when it has none (the player then shows its mark on a pale rounded box).
 const ht_pet_t *pod_pet_for(const char *engine);
 extern const ht_pet_t pod_codex_pet;   // the HD Codex (pets_codex.c, scripts/gen_pro_codex.py)
+// Its black twin (#4912): the same cells, loops and scenes, with a black palette and an edge patch for the small pet, work and send (and ask,
+// pod_codex_ask_black, which shares send's frames); listen and relax are baked over black already and shared.
+extern const ht_pet_t pod_codex_pet_black;
 // The asking look: ASK plays pod_claude_ask (pets_ask.c, scripts/gen_pro_ask.py) for Claude and pod_codex_ask (pets_codex.c; it shares the send scene's
 // frames) for Codex, the small pet's asking loop for the others. In the Agent room (zoom8 16) pod_ask_bubble, a "?" bubble, is drawn over the pet as one
 // extra run: beside its head, popping in over 250 ms at each loop's start and bobbing 4 px once a loop. Cards, Inbox and Recap (zoom8 8) have none.
-extern const ht_pet_scene_t pod_claude_ask, pod_codex_ask;
+extern const ht_pet_scene_t pod_claude_ask, pod_codex_ask, pod_codex_ask_black;
 extern const ht_cell_frame_t pod_ask_bubble;
 // Whether the engine has this scene of its own: REST and ASK need a pet; WORK, RELAX, LISTEN and SEND need the
 // pet to carry that scene. pod_pet_draw falls back to REST for a scene the pet lacks.
@@ -23,18 +26,25 @@ bool pod_pet_has(const char *engine, pod_scene_t scene);
 unsigned pod_pet_runs(const char *engine, pod_scene_t scene);
 // The scene centred in the side x side square at (x, y) on the glass, every run inside it. SEND plays once from
 // started_ms and holds its last step.
-// zoom8 is 8 (1x, the box as given) or 16 (2x). At 16 the box is the 2 * side square with the same centre as the
-// 1x one, i.e. (x - side / 2, y - side / 2, 2 * side); the scene is placed and sized at 2x inside it (its runs are
-// the same ones, every run inside that square). If the scene would not fit the 2x square at exactly 2x (a
-// scene larger than side), it is drawn at the largest zoom <= 8 that fits that square. Any other zoom8 draws at 8.
+// zoom8 is 8 (1x, the box as given), 16 (2x), or 9..15 and 17..24 (the Max's stage draws 14, 1.75x, and its Talk's
+// sending pet 21, 2.625x). Above 8 the box is the side * zoom8 / 8 square with the same centre as the 1x one (at 16,
+// (x - side / 2, y - side / 2, 2 * side)); the scene is placed and sized at that zoom inside it (its runs are the same
+// ones, every run inside that square); 9..15 and 17..24 scale the art up through the area resampler, 16 doubles it
+// exactly. If the scene would not fit the square at that zoom,
+// it is drawn at the largest zoom <= 8 that fits it (the HD Codex never above 8). Any other zoom8 draws at 8.
 void pod_pet_draw(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
                   uint32_t clock_ms, uint32_t started_ms, unsigned zoom8);
 // Pets' draw, which pod_pet_draw is: steps shorter than the 66 ms beat last one beat (every step is drawn in turn instead of some being skipped
 // when the screen redraws on the beat), and pod_pet_next_beat_ms is its pod_pet_next_step_ms. Below, the same on a
 // ground that is ONE colour under the scene's main frame (everything drawn before it stays clear of it): a frame zoomed below 1x is then resampled
 // once and kept (pod_cell_flat), the pixels unchanged. For the Notices faces and the recap's pet.
+// A ground_rgb of 0x000000 (the Recap, the Notices faces) draws the pet's black twin, as pod_pet_draw_black does.
 void pod_pet_draw_flat(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
                        uint32_t clock_ms, uint32_t started_ms, uint32_t ground_rgb, unsigned zoom8);
+// pod_pet_draw on the black screens (the agent room, Talk, the Max): the pet's black twin where it has one (Codex's, without the warm rim its
+// edges carry), the pet itself otherwise. The same runs in the same places as pod_pet_draw; the listening waves fade toward black (#4941).
+void pod_pet_draw_black(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
+                        uint32_t clock_ms, uint32_t started_ms, unsigned zoom8);
 uint32_t pod_pet_next_beat_ms(const char *engine, pod_scene_t scene, uint32_t clock_ms, uint32_t started_ms);
 // The same on a ground of ground_rgb (0xRRGGBB): the listening waves fade toward it instead of white.
 void pod_pet_draw_on(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
@@ -44,7 +54,10 @@ void pod_pet_draw_on(ht_scene_t *s, int x, int y, int side, const char *engine, 
 // How many times a scene's extent has been measured (a test hook): each (scene, level) the player asks for is measured once.
 unsigned pod_pet_extent_scans(void);
 int pod_pet_ink_h(const char *engine, pod_scene_t scene, int side, unsigned zoom8);
-#define POD_PET_STEP_MS 33   // 1000 / 30: the frame rate of anything drawn in code from the clock
+// 1000 / 30: the frame rate of anything drawn in code from the clock. The Pro's listening waves and bars redraw on it (#5086): on
+// the Pro their frames cost ~3 ms at most, well inside 33. The Max, whose frames cost up to ~50 ms, keeps its listening on the
+// 66 ms beat (pod_pet_next_beat_ms).
+#define POD_PET_STEP_MS 33
 #define POD_PH_ANIM_MS 66    // Pets: the equaliser, the spinner and the working mark (about 15 fps; a new height every 66 ms)
 // Milliseconds (>= 1) from clock_ms until what pod_pet_draw draws next changes, from the same step clock it draws by.
 // POD_PET_STEP_MS when the scene moves every frame (bars or waves from the clock) or the engine has no pet.

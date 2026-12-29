@@ -197,4 +197,24 @@ export const RECORDED_HERDR = {
   /** `agent.list` after the same report into `w2:p1`, whose agent herdr found. */
   controlList:
     '{"id":"l2","result":{"type":"agent_list","agents":[{"terminal_id":"term_660bfe4a4aa6e2","agent":"claude","agent_status":"idle","agent_session":{"source":"herdr:claude","agent":"claude","kind":"id","value":"0d1e2f30-4152-4637-8899-aabbccddeeff"},"workspace_id":"w2","tab_id":"w2:t1","pane_id":"w2:p1","focused":false,"state_change_seq":1,"cwd":"/work/proj","foreground_cwd":"/work/proj","revision":0}]}}\n',
+  /**
+   * `pane.read` of a pane's visible screen, which the dial reads for a startup dialog (#5624,
+   * docs/plans/2026-12-17-startup-dialogs-outside-pane-plan.md Task 5). Recorded 2026-12-17 in a fresh container of the
+   * recipe above (the same release binary, its sha256 checked; python3 3.12.3-0ubuntu2.1 for the socket requests), on
+   * the Podman machine `podman-machine-default`. Only `herdr server`, started alone with no client: 0.9.5 serves its API
+   * without one. `workspace.create` (`cwd` `/work/proj`) made root pane `w1:p1` (`viewport_rows` 40), then
+   * `pane.send_text` of `cat <file> -\n` into it, the file holding `CLAUDE_TRUST_PROMPT`'s bytes and a newline (the `-`
+   * keeps `cat` reading, so no shell prompt follows). Each value is the exact line sent on `herdr.sock`, then the exact
+   * line herdr answered. herdr's default read is `format` `text` with `strip_ansi` true: the colours are gone, and the
+   * rows below the last one drawn are not sent.
+   */
+  paneRead: {
+    request: '{"id":"r1","method":"pane.read","params":{"pane_id":"w1:p1","source":"visible"}}\n',
+    answer: `{"id":"r1","result":{"type":"pane_read","read":{"pane_id":"w1:p1","workspace_id":"w1","tab_id":"w1:t1","source":"visible","format":"text","text":"$ cat /rec/trust.txt -\\n${'─'.repeat(100)}\\n Accessing workspace:\\n\\n /tmp/project\\n\\n Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open\\n source project, or work from your team). If not, take a moment to review what’s in this folder first.\\n\\n Claude Code’ll be able to read, edit, and execute files here.\\n\\n Security guide\\n\\n ❯ No, exit\\n   Yes, I trust this folder\\n\\n Enter to confirm · Esc to cancel\\n","revision":0,"truncated":false}}}\n`,
+  },
+  /** The same scene's `pane.read` of a pane id no pane has. */
+  paneReadMissing: {
+    request: '{"id":"r2","method":"pane.read","params":{"pane_id":"w1:p9","source":"visible"}}\n',
+    answer: '{"id":"r2","error":{"code":"pane_not_found","message":"pane w1:p9 not found"}}\n',
+  },
 } as const

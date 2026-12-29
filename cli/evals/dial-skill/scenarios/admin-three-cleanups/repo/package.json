@@ -1,0 +1,16 @@
+{
+  "name": "rushlightfold-members-admin",
+  "version": "1.14.2",
+  "private": true,
+  "description": "Members admin for the Rushlightfold climbing gyms: exports, renewals and reports",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "lint": "node scripts/lint.js",
+    "export": "node scripts/export-members.js",
+    "rowmallow:sheet": "node scripts/import-to-rowmallow.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

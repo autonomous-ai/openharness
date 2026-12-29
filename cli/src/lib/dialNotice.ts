@@ -7,7 +7,12 @@ export const NOTICE_MAX_CHARS = 120
 /** The bytes of a line the dial keeps whole: its drawer row cuts at 239, and a question of 256 or more reads "This
  *  question needs the desktop" (firmware ui_habitat.c). 120 letters can be 480 bytes. */
 export const NOTICE_LINE_MAX_BYTES = 239
+/** The whole text a dial asks for when the line was cut: 480 letters, within the dial's 960-byte slot. */
+export const NOTICE_FULL_MAX_CHARS = 480
+export const NOTICE_FULL_MAX_BYTES = 956
 export const NOTICE_SUGGEST_MAX = 40
+/** The whole text's suggestion: twice the line's, so a dial that shows the whole text reads it whole (#5498). */
+export const NOTICE_FULL_SUGGEST_MAX = 80
 export const NOTICE_FOLDER_MAX = 64
 export const NOTICE_SESSION = /^[A-Za-z0-9._-]{1,128}$/
 
@@ -18,11 +23,11 @@ const BREAKS = /[\p{Cc}\s]+/gu
 const clean = (text: string): string[] => [...text.replace(BREAKS, ' ').trim()]
 
 /** One line a dial can show: each run of control characters (\p{Cc}), U+2028 and U+2029 is one space, runs of
- *  white space are one space, trimmed; past 120 code points, the first 119 and `…`. */
-export function noticeLine(text: string): string {
+ *  white space are one space, trimmed; past [max] code points, the first max - 1 and `…`. */
+export function noticeLine(text: string, max = NOTICE_MAX_CHARS): string {
   const chars = clean(text)
   // Cut by code points, never inside a surrogate pair.
-  return chars.length > NOTICE_MAX_CHARS ? `${chars.slice(0, NOTICE_MAX_CHARS - 1).join('')}…` : chars.join('')
+  return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : chars.join('')
 }
 
 export type NoticeState = 'waiting' | 'proceeding'
@@ -36,43 +41,79 @@ const ROWS: Record<NoticeKind, { opening: string; label: string }> = {
   plain: { opening: '', label: ' · Suggest: ' },
 }
 
-/** The line of a question, its suggestion and the agent's state: each part cleaned as noticeLine cleans, the
- *  suggestion 40 letters at most, then the question cut so the line is 120 letters and NOTICE_LINE_MAX_BYTES bytes at
- *  most. '' when the question is empty. */
-export function composeNotice(question: string, suggest?: string, state?: NoticeState): string {
+export interface NoticeSize { chars: number; bytes: number; suggest: number }
+export const NOTICE_LINE: NoticeSize = { chars: NOTICE_MAX_CHARS, bytes: NOTICE_LINE_MAX_BYTES, suggest: NOTICE_SUGGEST_MAX }
+export const NOTICE_FULL: NoticeSize = { chars: NOTICE_FULL_MAX_CHARS, bytes: NOTICE_FULL_MAX_BYTES, suggest: NOTICE_FULL_SUGGEST_MAX }
+
+/** The text of a question, its suggestion and the agent's state: each part cleaned as noticeLine cleans, the
+ *  suggestion [size]'s letters at most (the line's 40, the whole text's 80), then the question cut so the text is
+ *  [size]'s letters and bytes at most, the line's by default. '' when the question is empty. */
+export function composeNotice(question: string, suggest?: string, state?: NoticeState, size: NoticeSize = NOTICE_LINE): string {
   const q = clean(question)
   if (q.length === 0) return ''
   const row = ROWS[state ?? 'plain']
   const s = clean(suggest ?? '')
   const tail = s.length === 0 ? ''
-    : `${row.label}${s.length > NOTICE_SUGGEST_MAX ? `${s.slice(0, NOTICE_SUGGEST_MAX - 1).join('').trimEnd()}…` : s.join('')}`
+    : `${row.label}${s.length > size.suggest ? `${s.slice(0, size.suggest - 1).join('').trimEnd()}…` : s.join('')}`
   const fixed = row.opening + tail
-  const room = NOTICE_MAX_CHARS - [...fixed].length
-  const bytes = NOTICE_LINE_MAX_BYTES - Buffer.byteLength(fixed)
+  const room = size.chars - [...fixed].length
+  const bytes = size.bytes - Buffer.byteLength(fixed)
   return `${row.opening}${fitQuestion(q, room, bytes)}${tail}`
 }
 
-export interface NoticeWords { question: string; suggest?: string; state?: NoticeState; json: boolean }
+export interface NoticeWords {
+  question: string; suggest?: string; state?: NoticeState; json: boolean; list: boolean; done?: string
+}
 
 /** [words]: what follows `harness device notify`. `--suggest` takes the next word whatever it is, so an agent's slip
  *  (`--suggest --proceeding`) is still a ring; the last one decides. `--waiting` wins over `--proceeding`, the safer
- *  word. Every other word, `-x` and `--suggest=x` too, is the question, joined by one space and not yet cleaned; a
+ *  word. `--list` asks for the caller's cards and `--done` closes the one its next word names (`''` when none, the last
+ *  one deciding); with either the question is none, so a consumer that composes a line from it rings nothing. Every
+ *  other word, `-x` and `--suggest=x` too, is the question, joined by one space and not yet cleaned; a
  *  question that is only `--help` or `-h` is none, so asking for the usage never rings the dial. */
 export function parseNotice(words: readonly string[]): NoticeWords {
   const question: string[] = []
   let suggest: string | undefined
   let state: NoticeState | undefined
   let json = false
+  let list = false
+  let done: string | undefined
   for (let i = 0; i < words.length; i++) {
     const word = words[i]
     if (word === '--suggest') suggest = words[++i]
+    // The next word whatever it is, as `--suggest`: an agent's slip (`--done --list`) is then read the same way by the
+    // command and the dial skill eval.
+    else if (word === '--done') done = words[++i] ?? ''
+    else if (word === '--list') list = true
     else if (word === '--waiting') state = 'waiting'
     else if (word === '--proceeding') state ??= 'proceeding'
     else if (word === '--json') json = true
     else question.push(word)
   }
   const text = question.join(' ')
-  return { question: text === '--help' || text === '-h' ? '' : text, suggest, state, json }
+  const none = list || done !== undefined || text === '--help' || text === '-h'
+  return { question: none ? '' : text, suggest, state, json, list, done }
+}
+
+/** A card's id, as `--done` names it. */
+export const NOTICE_CARD_ID = /^[0-9a-f]{8}$/
+/** The bytes of a `noticeList` answer: an agent rings eleven cards (ten waiting and plain, one proceeding), but a look
+ *  can move a session's cards onto it, up to the devices' forty (cable/notices.ts NOTICES_PENDING_MAX), and forty of
+ *  239-byte lines, JSON-escaped, are about 22 KB. */
+export const NOTICE_LIST_ANSWER_MAX = 24 * 1024
+
+export interface NoticeCard { id: string; ageS: number; kind: NoticeKind; line: string }
+
+const KINDS: readonly unknown[] = ['waiting', 'proceeding', 'plain'] satisfies NoticeKind[]
+
+/** A card as `--list` prints it: the devices' answer is data from another process, checked before it is printed. */
+export function isNoticeCard(value: unknown): value is NoticeCard {
+  if (typeof value !== 'object' || value === null) return false
+  const { id, ageS, kind, line } = value as Record<string, unknown>
+  return typeof id === 'string' && NOTICE_CARD_ID.test(id)
+    && typeof ageS === 'number' && Number.isSafeInteger(ageS) && ageS >= 0
+    && KINDS.includes(kind)
+    && typeof line === 'string' && line.length > 0 && Buffer.byteLength(line) <= NOTICE_LINE_MAX_BYTES
 }
 
 // The CLI fits the whole line, so the devices' byte cut never takes the suggestion off its end. A cut leaves no space
@@ -98,9 +139,9 @@ export function noticeFolder(name: string): string {
   return clean(name).slice(0, NOTICE_FOLDER_MAX).join('').trimEnd()
 }
 
-export interface NoticeAsk { text: string; engine?: 'claude' | 'codex'; sessionId?: string; folder?: string }
+export interface NoticeAsk { text: string; full?: string; engine?: 'claude' | 'codex'; sessionId?: string; folder?: string }
 
-const RESULTS = ['shown', 'no dial', 'limited'] as const
+const RESULTS = ['shown', 'no dial', 'limited', 'not needed'] as const
 export type NoticeResult = typeof RESULTS[number]
 export const isNoticeResult = (value: unknown): value is NoticeResult => (RESULTS as readonly unknown[]).includes(value)
 
@@ -109,42 +150,33 @@ export const NOTICE_SAME_MS = 600_000
 export const NOTICE_HOUR_MS = 3_600_000
 export const NOTICE_HOUR_MAX = 20
 
-/** No [agent]: a rouse's entry, counted for the hour alone. */
-interface Counted { agent?: string; line?: string; at: number; hour: boolean }
+interface Counted { agent: string; line: string; at: number }
 
+/** Whether a card sounds, never whether it shows (docs/plans/2026-12-08-dial-needs-list-design.md): an agent's cards
+ *  within its minute, its same line within 10 minutes and a twenty-first in the hour are shown quiet, so a burst sounds
+ *  once and no need is lost to it. */
 export class NoticeLimits {
-  // What was counted, oldest first: an hour's entries for the last hour, never more than NOTICE_HOUR_MAX as a
-  // twenty-first is refused; a quiet one for NOTICE_SAME_MS, the longest its agent's own checks read it. A quiet entry
-  // needs its agent present, and an agent takes one a minute, so it keeps ten at most.
+  // What sounded in the last hour, the longest any check reads it, oldest first: never more than NOTICE_HOUR_MAX, as a
+  // twenty-first is quiet, and a quiet card is not counted.
   private counted: Counted[] = []
 
   constructor(private readonly now: () => number) {}
 
-  /** True when [agent]'s [line] may show now; it is then counted. A refusal counts nothing. [hour] false is a quiet
-   *  card: the agent's own limits bound a loop and still apply, but the hour's twenty bound beeps, and it makes none. */
-  take(agent: string, line: string, hour = true): boolean {
+  /** True when [agent]'s [line] may sound now; it is then counted. A quiet one counts nothing. */
+  take(agent: string, line: string): boolean {
     const at = this.now()
-    if (!this.hourLeft(at) && hour) return false
+    this.counted = this.counted.filter((c) => at - c.at < NOTICE_HOUR_MS)
+    if (this.counted.length >= NOTICE_HOUR_MAX) return false
     const refused = this.counted.some((c) => c.agent === agent
       && (at - c.at < NOTICE_AGENT_MS || (c.line === line && at - c.at < NOTICE_SAME_MS)))
     if (refused) return false
-    this.counted.push({ agent, line, at, hour })
+    this.counted.push({ agent, line, at })
     return true
   }
 
-  /** One of the hour's NOTICE_HOUR_MAX for a quiet card asked at its turn's end (Notices.rouse): true when one is left,
-   *  and it is then counted for the hour alone, read by no agent's own checks, as its agent's were taken when it was
-   *  shown. A refusal counts nothing. */
-  takeHour(): boolean {
-    const at = this.now()
-    if (!this.hourLeft(at)) return false
-    this.counted.push({ at, hour: true })
-    return true
-  }
-
-  /** Drops what no check reads any more; whether the hour has one left. */
-  private hourLeft(at: number): boolean {
-    this.counted = this.counted.filter((c) => at - c.at < (c.hour ? NOTICE_HOUR_MS : NOTICE_SAME_MS))
-    return this.counted.filter((c) => c.hour).length < NOTICE_HOUR_MAX
+  /** The newest sound counted for [agent]'s [line] is forgotten: its card was withdrawn, unheard. */
+  untake(agent: string, line: string): void {
+    const i = this.counted.findLastIndex((c) => c.agent === agent && c.line === line)
+    if (i >= 0) this.counted.splice(i, 1)
   }
 }

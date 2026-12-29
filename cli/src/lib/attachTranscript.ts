@@ -27,12 +27,12 @@
  *  - a forked Codex rollout reports its own CLI version, from its first record, where the whole fold
  *    ended on the copied parent's `session_meta`.
  */
-import { stat } from 'node:fs/promises'
 import { scanRecordsBackward, streamRecords } from './transcriptTail.js'
 import type { RuntimeField } from './runtimeProfile.js'
 import { boundaryChanged } from './transcriptBoundary.js'
 import { closeFileIdentity, replayCloses, type TranscriptClose } from './transcriptControls.js'
 import { errorKind } from './log.js'
+import { TranscriptRefused, transcriptStat } from '../engines/kit/transcriptOpen.js'
 
 export interface AttachRules {
   /** The record the engine's fold opens a turn on, judged from the record alone. */
@@ -97,6 +97,8 @@ export interface AttachResult extends AttachSpan, AttachRead {
   /** The file could not be read through, so the fold holds less than the history: a reset should keep
    *  the normalizer it meant to replace, which has seen every record. */
   failed: boolean
+  /** It failed because what is there is not a regular file. The row's hold says so in its one line, so none is said here. */
+  refused: boolean
 }
 
 /** The first record is only ever wanted for its metadata (Codex `session_meta`, a few KB). */
@@ -129,7 +131,7 @@ export interface LocateOptions {
 
 /** Walk back from the end to everything an attach needs. Null when the file shrank under the walk. */
 export async function locateAttachSpan(filePath: string, rules: AttachRules, options: LocateOptions = {}): Promise<AttachSpan | null> {
-  const { size } = await stat(filePath)
+  const { size } = await transcriptStat(filePath)
   const end = Math.min(options.end ?? size, options.closes?.[0]?.offset ?? size, size)
   const reach = options.reach ?? ATTACH_REACH_BYTES
   if (options.fromStart || end === 0) return wholeFile(end)
@@ -254,10 +256,10 @@ export async function replayAttachSpan(
   return { next: read?.next ?? span.end, records, content: records > 0 || !!read?.partial }
 }
 
-/** How far a file reaches, up to `end`; 0 for one that is not there. */
+/** How far a file reaches, up to `end`; 0 for one that is not there, or not a regular file. */
 async function reach(filePath: string, end: number | undefined): Promise<number> {
   try {
-    const { size } = await stat(filePath)
+    const { size } = await transcriptStat(filePath)
     return end === undefined ? size : Math.min(end, size)
   } catch { return 0 }
 }
@@ -280,12 +282,13 @@ export async function attachTranscript(
   try {
     span = await locateAttachSpan(filePath, rules, options)
       ?? await locateAttachSpan(filePath, rules, options)
-      ?? wholeFile(Math.min(options.end ?? Infinity, (await stat(filePath)).size))
-    if (options.closes?.length) span.end = Math.min(options.end ?? Infinity, (await stat(filePath)).size)
-    return { ...span, ...await replayAttachSpan(filePath, span, consumers, options.closes), failed: false }
+      ?? wholeFile(Math.min(options.end ?? Infinity, (await transcriptStat(filePath)).size))
+    if (options.closes?.length) span.end = Math.min(options.end ?? Infinity, (await transcriptStat(filePath)).size)
+    return { ...span, ...await replayAttachSpan(filePath, span, consumers, options.closes), failed: false, refused: false }
   } catch (error) {
-    console.warn(`[attach] a transcript could not be read: ${errorKind(error)}`)
+    const refused = error instanceof TranscriptRefused
+    if (!refused) console.warn(`[attach] a transcript could not be read: ${errorKind(error)}`)
     const end = span ? span.end : await reach(filePath, options.end)
-    return { ...(span ?? wholeFile(end)), next: end, records: 0, content: end > 0, failed: true }
+    return { ...(span ?? wholeFile(end)), next: end, records: 0, content: end > 0, failed: true, refused }
   }
 }

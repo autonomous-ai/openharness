@@ -269,6 +269,21 @@ describe('the devices\' record of a dial\'s setup', () => {
     }
   })
 
+  it('keeps accountDial when the record is written again', () => {
+    const dataDir = aDataDir()
+    const homes = { claude: [], codex: [] }
+    expect(writeSetup(dataDir, { dial: false, accountDial: true, homes, pluginHomes: [] })).toBeUndefined()
+    expect(readSetup(dataDir)).toEqual({ dial: false, accountDial: true, homes, pluginHomes: [] })
+    // Another save, made from what a read gave, keeps it.
+    expect(writeSetup(dataDir, { ...readSetup(dataDir), plugin: '0.6.59' })).toBeUndefined()
+    expect(JSON.parse(readFileSync(join(dataDir, DIAL_SETUP_FILE), 'utf8'))).toEqual({ dial: false, accountDial: true, plugin: '0.6.59', homes, pluginHomes: [] })
+    // Only true counts: a damaged value reads as none.
+    for (const accountDial of [false, 'true', 1, null]) {
+      writeFileSync(join(dataDir, DIAL_SETUP_FILE), JSON.stringify({ dial: true, accountDial }))
+      expect(readSetup(dataDir), String(accountDial)).toEqual({ dial: true, homes, pluginHomes: [] })
+    }
+  })
+
   it('a file that is there but cannot be read says so, and a removal is not written over it', () => {
     const dataDir = aDataDir()
     writeRemoved(dataDir, 'codex', true)
@@ -344,6 +359,27 @@ describe('the devices\' record of a dial\'s setup', () => {
     expect(readFileSync(join(dataDir, DIAL_SKILL_FILE), 'utf8')).toBe(removed)
     expect(readFileSync(join(dataDir, DIAL_SETUP_FILE), 'utf8')).toBe(record)
     expect(readdirSync(dataDir).sort()).toEqual([DIAL_SETUP_FILE, DIAL_SKILL_FILE].sort())
+  })
+
+  it('a record whose rename fails says its code; its temporary goes, or is left when its removal fails too', () => {
+    const dataDir = aDataDir()
+    writeSetup(dataDir, { dial: true, homes: { claude: [], codex: [] }, pluginHomes: [] })
+    const record = readFileSync(join(dataDir, DIAL_SETUP_FILE), 'utf8')
+    vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw Object.assign(new Error('EACCES: fixture'), { code: 'EACCES' }) })
+    expect(writeSetup(dataDir, { dial: true, plugin: '0.6.59', homes: { claude: [], codex: [] }, pluginHomes: [] })).toBe('EACCES')
+    expect(readdirSync(dataDir)).toEqual([DIAL_SETUP_FILE])
+
+    // A file Windows still holds: the removal's EBUSY must not replace the code that failed the write.
+    const busy = () => { throw Object.assign(new Error('EBUSY: fixture'), { code: 'EBUSY' }) }
+    vi.spyOn(fs, 'rmSync').mockImplementation(busy)
+    vi.spyOn(fs, 'unlinkSync').mockImplementation(busy)
+    expect(writeSetup(dataDir, { dial: true, plugin: '0.6.59', homes: { claude: [], codex: [] }, pluginHomes: [] })).toBe('EACCES')
+    vi.restoreAllMocks()
+
+    // The temporary left beside it is no record.
+    expect(readdirSync(dataDir).filter((name) => name !== DIAL_SETUP_FILE)).toHaveLength(1)
+    expect(readFileSync(join(dataDir, DIAL_SETUP_FILE), 'utf8')).toBe(record)
+    expect(readSetup(dataDir).plugin).toBeUndefined()
   })
 
   it('on a computer where the daemon never ran, every write makes the data folder first, 0700', () => {

@@ -82,7 +82,8 @@ void main() {
     AppearancePrefs prefs = const AppearancePrefs(),
   }) => open(
     tester,
-    (app, store) => SettingsPage(notifier: app, large: false, appearance: store),
+    (app, store) =>
+        SettingsPage(notifier: app, large: false, appearance: store),
     prefs: prefs,
   );
 
@@ -106,10 +107,7 @@ void main() {
   Color? ground(WidgetTester tester, [Type page = SettingsPage]) => tester
       .widget<Scaffold>(
         find
-            .descendant(
-              of: find.byType(page),
-              matching: find.byType(Scaffold),
-            )
+            .descendant(of: find.byType(page), matching: find.byType(Scaffold))
             .first,
       )
       .backgroundColor;

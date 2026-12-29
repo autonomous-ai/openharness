@@ -50,46 +50,82 @@ void main() {
     await root.delete(recursive: true);
   });
 
-  List<String> names(Directory folder) =>
-      folder.listSync().map((e) => e.uri.pathSegments.lastWhere((s) => s.isNotEmpty)).toList();
+  List<String> names(Directory folder) => folder
+      .listSync()
+      .map((e) => e.uri.pathSegments.lastWhere((s) => s.isNotEmpty))
+      .toList();
 
   void leaveSwarmBehind() {
-    for (final name in ['swarm-home.bin', 'swarm-home.bin.next', 'swarm-kept.bin']) {
+    for (final name in [
+      'swarm-home.bin',
+      'swarm-home.bin.next',
+      'swarm-kept.bin',
+    ]) {
       File('${state.path}/$name').writeAsStringSync('sealed');
     }
-    Directory('${temp.path}/swarm-attachments/account/shared').createSync(recursive: true);
-    File('${temp.path}/swarm-attachments/account/index.json').writeAsStringSync('{}');
+    Directory('${temp.path}/swarm-attachments/account/shared')
+        .createSync(recursive: true);
+    File('${temp.path}/swarm-attachments/account/index.json')
+        .writeAsStringSync('{}');
     Directory('${temp.path}/harness-swarm-outgoing').createSync();
-    File('${temp.path}/harness-swarm-outgoing/picture.png').writeAsStringSync('png');
+    File('${temp.path}/harness-swarm-outgoing/picture.png')
+        .writeAsStringSync('png');
   }
 
-  test('the Swarm’s files, folders and keys go, and nothing beside them', () async {
-    leaveSwarmBehind();
-    File('${state.path}/state.json').writeAsStringSync('{}');
-    File('${state.path}/swarm-home.bin.old').writeAsStringSync('not ours');
-    File('${temp.path}/photo.png').writeAsStringSync('png');
-    final keys = _Keys({'swarm_home_key', 'swarm_kept_key', 'setup_wifi:Home'});
+  test(
+    'the Swarm’s files, folders and keys go, and nothing beside them',
+    () async {
+      leaveSwarmBehind();
+      File('${state.path}/state.json').writeAsStringSync('{}');
+      File('${state.path}/swarm-home.bin.old').writeAsStringSync('not ours');
+      File('${temp.path}/photo.png').writeAsStringSync('png');
+      final keys = _Keys({
+        'swarm_home_key',
+        'swarm_kept_key',
+        'setup_wifi:Home',
+      });
 
-    await forgetSwarmLeftovers(state: state, temporary: () async => temp, keys: keys);
+      await forgetSwarmLeftovers(
+        state: state,
+        temporary: () async => temp,
+        keys: keys,
+      );
 
-    expect(names(state), unorderedEquals(['state.json', 'swarm-home.bin.old']));
-    expect(names(temp), ['photo.png']);
-    expect(keys.held, {'setup_wifi:Home'});
-    expect(log.lines, ['swarm leftovers removed: 3 files, 2 folders, 2 keys']);
-  });
+      expect(
+        names(state),
+        unorderedEquals(['state.json', 'swarm-home.bin.old']),
+      );
+      expect(names(temp), ['photo.png']);
+      expect(keys.held, {'setup_wifi:Home'});
+      expect(log.lines, [
+        'swarm leftovers removed: 3 files, 2 folders, 2 keys',
+      ]);
+    },
+  );
 
-  test('a second run finds nothing, removes nothing and says nothing', () async {
-    leaveSwarmBehind();
-    final keys = _Keys({'swarm_home_key'});
-    await forgetSwarmLeftovers(state: state, temporary: () async => temp, keys: keys);
-    log.lines.clear();
+  test(
+    'a second run finds nothing, removes nothing and says nothing',
+    () async {
+      leaveSwarmBehind();
+      final keys = _Keys({'swarm_home_key'});
+      await forgetSwarmLeftovers(
+        state: state,
+        temporary: () async => temp,
+        keys: keys,
+      );
+      log.lines.clear();
 
-    await forgetSwarmLeftovers(state: state, temporary: () async => temp, keys: keys);
+      await forgetSwarmLeftovers(
+        state: state,
+        temporary: () async => temp,
+        keys: keys,
+      );
 
-    expect(log.lines, isEmpty);
-    expect(names(state), isEmpty);
-    expect(names(temp), isEmpty);
-  });
+      expect(log.lines, isEmpty);
+      expect(names(state), isEmpty);
+      expect(names(temp), isEmpty);
+    },
+  );
 
   test(
     'forgets the retired push address while preserving sign-in and layout',
@@ -119,7 +155,8 @@ void main() {
   test('a step that fails stops no other, and the log names no path', () async {
     leaveSwarmBehind();
     final secret = '${root.path}/private/tmp';
-    final keys = _Keys({'swarm_home_key'})..failWith = const FormatException('keychain');
+    final keys = _Keys({'swarm_home_key'})
+      ..failWith = const FormatException('keychain');
 
     await forgetSwarmLeftovers(
       state: state,

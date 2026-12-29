@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, opendirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, opendirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,10 +8,11 @@ import { dshPinnedPermissionMode } from '../../dsh/manifest.js'
 import { incompatibleHarnessEngine } from '../../dsh/compatibility.js'
 import { createAndRegisterPane } from '../../lib/createAgentPane.js'
 import { enginePathOverride } from '../../lib/engineBin.js'
-import { windowsAfterExit } from '../../lib/windows/engineStart.js'
+import { isWindowsHeldPane, windowsAfterExit } from '../../lib/windows/engineStart.js'
 import { buildEngineLaunchArgv, engineLaunchEnv, launchAttempts, namedAgentArgs, permissionModeFlags, refusePermissionFlagIfUnsupported, supportsFirstPrompt } from '../../lib/engineLaunch.js'
 import { setUpWithin } from '../../lib/setUpWithin.js'
 import { writeGridConfigDir } from '../../lib/gridConfigDir.js'
+import { publishGridConfigDir } from '../../lib/publishedGridConfig.js'
 import type { GridLaunchAnswer, GridLaunchRequest } from '../../lib/gridLaunchWire.js'
 import { engineHooks } from '../../engines/hooks.js'
 import { ENUMERATION_ATTEMPTS } from '../../engines/kit/nativeFiles.js'
@@ -29,6 +30,8 @@ import { projectsRoot } from '../../lib/projectFolder.js'
 import { NativeFiles } from '../../engines/kit/nativeFiles.js'
 import { agentLaunchArgs } from '../../lib/agentAttribution.js'
 import { WindowsBatchLaunchRefused } from '../../lib/windows/launch.js'
+import { FOLDER_NOT_ANSWERING, folderNotAnswering } from '../../lib/workspaceCheck.js'
+import { LARGE_INO, NEAR_INO, withIno } from '../../testing/largeFileId.js'
 
 // Real native preparation asks the fixture engine for its help: answered in this process (testing/engineHelpInProcess.ts).
 vi.mock('node:child_process', async (real) => (await import('../../testing/engineHelpInProcess.js')).withEngineHelp(await real<typeof import('node:child_process')>()))
@@ -40,11 +43,16 @@ vi.mock('../../lib/projectFolder.js', async real => {
 vi.mock('../../scm/launch.js', async real => ({ ...await real<object>(), prepareInstructionWrites: vi.fn(async () => {}) }))
 vi.mock('node:fs', async real => {
   const actual = await real<typeof import('node:fs')>()
-  return { ...actual, opendirSync: vi.fn(actual.opendirSync) }
+  return { ...actual, opendirSync: vi.fn(actual.opendirSync), statSync: vi.fn(actual.statSync) }
 })
 vi.mock('node:fs/promises', async real => {
   const actual = await real<typeof import('node:fs/promises')>()
   return { ...actual, readdir: vi.fn(actual.readdir) }
+})
+
+vi.mock('../../lib/workspaceCheck.js', async real => {
+  const actual = await real<typeof import('../../lib/workspaceCheck.js')>()
+  return { ...actual, folderNotAnswering: vi.fn(actual.folderNotAnswering) }
 })
 
 vi.mock('../../dsh/installed.js', () => ({ installedDsh: vi.fn(() => undefined) }))
@@ -137,6 +145,7 @@ const owner = { pid: 7, engine: 'claude' } as SessionOwner
 
 function setup(over: Partial<CreateAgentDeps> = {}) {
   const deps: CreateAgentDeps = {
+    receipts: { runFirst: (_kind, _prompt, launch) => launch('private-0123456789abcdef') },
     createBackend: { releaseHold: vi.fn(async () => {}), capabilities } as unknown as CreateAgentDeps['createBackend'],
     registry: { setLaunch: vi.fn(() => ({ ...pending, launch: { state: 'ready' } })) } as unknown as CreateAgentDeps['registry'],
     externalResume: vi.fn<CreateAgentDeps['externalResume']>(async () => ({ ok: true, session: pending })),
@@ -157,7 +166,8 @@ function setup(over: Partial<CreateAgentDeps> = {}) {
     syncProfileHome: vi.fn(async () => []),
     ...over,
   }
-  return { deps, create: createAgentCreator(deps) }
+  const runFirst = vi.spyOn(deps.receipts, 'runFirst')
+  return { deps, runFirst, create: createAgentCreator(deps) }
 }
 
 const installed = (over: Record<string, unknown> = {}) => ({ id: 'autonomous/blender', manifest: { name: 'Blender', kind: 'agent' }, ...over })
@@ -166,12 +176,13 @@ describe('creating an agent', () => {
   beforeEach(() => {
     vi.mocked(projectsRoot).mockReset()
     vi.mocked(opendirSync).mockReset()
+    vi.mocked(statSync).mockReset()
     vi.spyOn(console, 'log').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.mocked(createAndRegisterPane).mockReset().mockResolvedValue({ ok: true, spawned: { runtime: { paneId: '%1' } }, pending } as never)
   })
   // A launch or an installed harness one test queued and never used answers no other test.
-  afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); launchDsh.mockReset(); vi.mocked(installedDsh).mockReset() })
+  afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); launchDsh.mockReset(); vi.mocked(installedDsh).mockReset(); vi.mocked(folderNotAnswering).mockReset() })
 
   // No owner subscription relay (task #4137): Claude Code and Codex, a profile's own Codex home among them, launch on their
   // own settings, with nothing of a relay in the pane's environment or on the engine's command line.
@@ -184,13 +195,23 @@ describe('creating an agent', () => {
     }
   })
 
-  it.each(['local', 'remote', 'nonempty', 'unreadable', 'unreadable before trust', 'revoked', 'revoked before trust', 'changed contents', 'replaced workspace', 'changed after enumeration', 'redirected during enumeration', 'error', 'thrown text', 'no trust contract', 'legacy'] as const)(
+  it.each(['local', 'remote', 'nonempty', 'unreadable', 'unreadable before trust', 'revoked', 'revoked before trust', 'changed contents', 'replaced workspace', 'replaced workspace, ids alike', 'changed after enumeration', 'redirected during enumeration', 'error', 'thrown text', 'no trust contract', 'legacy'] as const)(
     'decides local trust before workspace preparation and writes it before final proof: %s', async mode => {
       const parent = mode === 'redirected during enumeration' ? folder() : root
       vi.mocked(projectsRoot).mockReturnValueOnce(parent)
       const cwd = parent === root ? folder(mode === 'nonempty' ? ['user-file'] : []) : join(parent, 'workspace')
       mkdirSync(cwd, { recursive: true })
       let current = true
+      // NTFS gives ids above 2^53, which a Number stat rounds: a folder put in the workspace's place reads as the same
+      // folder unless its id is read whole (#5007).
+      let replaced = false
+      if (mode === 'replaced workspace, ids alike') {
+        const actual = await vi.importActual<typeof import('node:fs')>('node:fs')
+        vi.mocked(statSync).mockImplementation(((path: string, options?: object) => {
+          const info = actual.statSync(path, options)
+          return path === cwd && info ? withIno(info, replaced ? NEAR_INO : LARGE_INO) : info
+        }) as typeof statSync)
+      }
       if (mode === 'unreadable') vi.mocked(readdir).mockRejectedValueOnce(Error('fixture denied'))
       if (mode === 'unreadable before trust') vi.spyOn(NativeFiles.prototype, 'entries').mockImplementationOnce(() => { throw Error('fixture denied') })
       if (mode === 'revoked') vi.mocked(readdir).mockImplementationOnce(async () => { current = false; return [] })
@@ -215,7 +236,7 @@ describe('creating an agent', () => {
         })
       }
       if (mode === 'error' || mode === 'thrown text') preTrustCodexProject.mockImplementationOnce(() => { throw mode === 'error' ? Error('fixture denied') : 'fixture denied' })
-      const expected = !['remote', 'nonempty', 'unreadable', 'unreadable before trust', 'revoked', 'revoked before trust', 'changed contents', 'replaced workspace', 'changed after enumeration', 'redirected during enumeration', 'no trust contract'].includes(mode)
+      const expected = !['remote', 'nonempty', 'unreadable', 'unreadable before trust', 'revoked', 'revoked before trust', 'changed contents', 'replaced workspace', 'replaced workspace, ids alike', 'changed after enumeration', 'redirected during enumeration', 'no trust contract'].includes(mode)
       const launch = { current: () => current, environment: { HOME: '/fixture/home', CODEX_HOME: '/fixture/selected' },
         permission: async () => 'supported', prepareHooks: vi.fn(async () => {
           expect(preTrustCodexProject, JSON.stringify(vi.mocked(console.warn).mock.calls)).toHaveBeenCalledTimes(expected ? 1 : 0)
@@ -225,6 +246,7 @@ describe('creating an agent', () => {
       const run = setup(mode === 'legacy' ? {} : { native: async () => {
         if (mode === 'changed contents') writeFileSync(join(cwd, 'user-file'), 'user content')
         if (mode === 'replaced workspace') { renameSync(cwd, cwd + '-original'); mkdirSync(cwd) }
+        if (mode === 'replaced workspace, ids alike') replaced = true
         return { ok: true, launch }
       } })
       const result = await run.create.prepare(request({ cwd, engine: mode === 'no trust contract' ? 'opencode' : 'codex' }),
@@ -350,6 +372,32 @@ describe('creating an agent', () => {
       expect(createAndRegisterPane).not.toHaveBeenCalled()
     })
 
+    it('an OpenClaw local folder whose computer does not answer is refused the same way', async () => {
+      const local = join(root, 'dead-local')
+      vi.mocked(folderNotAnswering).mockImplementation(async path => path === local
+        ? { ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING } : null)
+      const native = vi.fn<NonNullable<CreateAgentDeps['native']>>()
+      const run = setup({ native })
+      expect(await run.create.prepare(request({ engine: 'openclaw', openclawLocal: local }), authority))
+        .toEqual({ ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING })
+      expect(native).not.toHaveBeenCalled()
+      expect(run.deps.blocksFolder).not.toHaveBeenCalled()
+      expect(createAndRegisterPane).not.toHaveBeenCalled()
+    })
+
+    it('the request\'s authority changed while its OpenClaw local folder was asked: stale', async () => {
+      const local = folder()
+      let current = true
+      vi.mocked(folderNotAnswering).mockImplementation(async path => { if (path === local) current = false; return null })
+      const native = vi.fn<NonNullable<CreateAgentDeps['native']>>()
+      expect(await setup({ native }).create.prepare(request({ engine: 'openclaw', openclawLocal: local }), { ...authority, current: () => current }))
+        .toMatchObject({ ok: false, error: 'LAUNCH_AUTHORITY_CHANGED' })
+      // Stale at once: the request's own folder is never asked.
+      expect(folderNotAnswering).toHaveBeenCalledExactlyOnceWith(local)
+      expect(native).not.toHaveBeenCalled()
+      expect(createAndRegisterPane).not.toHaveBeenCalled()
+    })
+
     it('a local create never starts on a launch that was not prepared for its folder', async () => {
       const local = folder()
       const unprepared = { ok: false, error: 'OPENCLAW_LOCAL_UNPREPARED', detail: 'This Harness could not prepare the --local folder. Nothing was started.' }
@@ -400,6 +448,21 @@ describe('creating an agent', () => {
       expect(result).toMatchObject({ ok: false, unavailable: mode === 'write failed' ? 'native' : 'launch' })
       expect(createAndRegisterPane).not.toHaveBeenCalled()
     }
+  })
+
+  // Grok on a grid model borrows a link Windows cannot hold (#4938, #4945): it never runs there, so the person reads
+  // that, not a wait. No `unavailable`: a creation request holds an answer that names one, and tries it again for good.
+  it('refuses Grok on a grid model on Windows in plain words', async () => {
+    const launch = { current: () => true, environment: { HOME: root }, prepareHooks: async () => true, opencodeMajor: null, retain: () => true } as unknown as NativeLaunch
+    const run = setup({ native: async () => ({ ok: true, launch }),
+      publishConfig: (key, files, links, current) => publishGridConfigDir(key, files, links, current, 'win32'),
+      buildGridLaunch: async request => ({ ok: true, override: request.override, launch: { env: {}, args: [], webSearch: 'unsupported',
+        configDir: { envVar: 'GROK_HOME', files: [{ name: 'config.toml', content: 'model = "fixture"\n' }],
+          links: [{ name: 'sessions', target: '/fixture/grok/sessions' }] } } }),
+    })
+    expect(await run.create(request({ engine: 'grok', grid: { networkName: 'fixture' } }))).toEqual({ ok: false, error: 'GRID_CONFIG_FAILED',
+      detail: "could not write grok's grid configuration · Grok on a grid model does not run on Windows." })
+    expect(createAndRegisterPane).not.toHaveBeenCalled()
   })
 
   it('records the final harness-selected Codex home used by real native preparation', async () => {
@@ -474,6 +537,7 @@ describe('creating an agent', () => {
     const input = request({ resumeSessionId: 'conversation' })
     expect(await test.create(input)).toEqual({ ok: true, session: pending })
     expect(externalResume).toHaveBeenCalledWith(input)
+    expect(test.runFirst).not.toHaveBeenCalled()
     expect(createAndRegisterPane).not.toHaveBeenCalled()
     expect(test.deps.prepareApiTools).not.toHaveBeenCalled()
   })
@@ -508,6 +572,33 @@ describe('creating an agent', () => {
       expect(createAndRegisterPane).not.toHaveBeenCalled()
       vi.mocked(buildEngineLaunchArgv).mockImplementationOnce(() => { throw new Error('fixture') })
       await expect(setup().create(request())).rejects.toThrow('fixture')
+    })
+
+    it('a folder whose computer does not answer is refused with the words before the worktree guard, the engine, the Store and any pane', async () => {
+      const cwd = join(root, 'dead')
+      vi.mocked(folderNotAnswering).mockImplementation(async path => path === cwd
+        ? { ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING } : null)
+      const native = vi.fn<NonNullable<CreateAgentDeps['native']>>()
+      const materialize = vi.fn<CreateAgentDeps['dshLaunch']['materialize']>()
+      vi.mocked(installedDsh).mockReturnValue(installed() as never)
+      const run = setup({ native, dshLaunch: { launch: launchDsh, materialize } })
+      expect(await run.create(request({ cwd, dsh: 'blender' }))).toEqual({ ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING })
+      expect(run.deps.blocksFolder).not.toHaveBeenCalled()
+      expect(native).not.toHaveBeenCalled()
+      expect(materialize).not.toHaveBeenCalled()
+      expect(launchDsh).not.toHaveBeenCalled()
+      expect(createAndRegisterPane).not.toHaveBeenCalled()
+    })
+
+    it('the request\'s authority changed while its folder was asked: stale', async () => {
+      const cwd = folder()
+      let current = true
+      vi.mocked(folderNotAnswering).mockImplementation(async path => { if (path === cwd) current = false; return null })
+      const run = setup()
+      expect(await run.create.prepare(request({ cwd }), { id: 'fixture', label: 'harness-claude-fixture', current: () => current, hold: () => {} }))
+        .toMatchObject({ ok: false, error: 'LAUNCH_AUTHORITY_CHANGED' })
+      expect(run.deps.blocksFolder).not.toHaveBeenCalled()
+      expect(createAndRegisterPane).not.toHaveBeenCalled()
     })
 
     it('without tmux, in a folder being purged, or in a folder that is not one', async () => {
@@ -619,25 +710,69 @@ describe('creating an agent', () => {
 
     // The id a held first launch is rebuilt from (registry.ts `creationId`): the caller's intent names it, never the authority.
     it('records the creation intent\'s id on the row it registers, as the caller names it', async () => {
-      const prepared = await setup().create.prepare(request(),
+      const { create, runFirst } = setup()
+      const prepared = await create.prepare(request(),
         { id: 'harness-claude-fixture', label: 'harness-claude-fixture', current: () => true, hold: () => {} },
         { local: true, creationId: 'intent-0123456789abcdef' })
       expect(prepared.ok && await prepared.dispatch()).toMatchObject({ ok: true })
+      expect(runFirst).not.toHaveBeenCalled()
       expect(vi.mocked(createAndRegisterPane).mock.calls[0][0].creationId).toBe('intent-0123456789abcdef')
     })
 
-    it('records none for a create made without an intent, whatever its authority is called', async () => {
-      const run = setup()
-      expect(await run.create(request())).toMatchObject({ ok: true })
-      const prepared = await run.create.prepare(request(),
+    it('a bare launch names its recovery receipt before preparation', async () => {
+      const { create, runFirst, deps } = setup()
+      expect(await create(request({ prompt: 'print "$HOME"' }))).toEqual({ ok: true, session: pending })
+      expect(runFirst).toHaveBeenCalledTimes(1)
+      expect(runFirst).toHaveBeenCalledWith('create', 'print "$HOME"', expect.any(Function))
+      expect(runFirst).toHaveBeenCalledBefore(vi.mocked(deps.prepareApiTools))
+      const [pane] = vi.mocked(createAndRegisterPane).mock.calls[0]
+      expect(pane.creationId).toBe('private-0123456789abcdef')
+      expect(pane.sessionLabel).not.toBe(pane.creationId)
+    })
+
+    it('does not take the authority label as a receipt when preparing without an intent', async () => {
+      const { create, runFirst } = setup()
+      const prepared = await create.prepare(request(),
         { id: 'intent-0123456789abcdef', label: 'harness-claude-fixture', current: () => true, hold: () => {} }, { local: true })
       expect(prepared.ok && await prepared.dispatch()).toMatchObject({ ok: true })
-      for (const [pane] of vi.mocked(createAndRegisterPane).mock.calls) expect(pane).not.toHaveProperty('creationId')
+      expect(runFirst).not.toHaveBeenCalled()
+      expect(vi.mocked(createAndRegisterPane).mock.calls[0][0]).not.toHaveProperty('creationId')
+    })
+
+    // Its request claimed, a create is dispatched once: one refused there for its files stayed unconfirmed and never
+    // started (#6146). What holds an engine on changed files starts it again: the pane's guard, the held pane on Windows.
+    it.each([
+      ['its guard to hold it', 'darwin', {}, true],
+      ['a held pane on Windows', 'win32', {}, true],
+      ['no request to start it again from', 'darwin', { creationId: undefined }, false],
+      ['no executable for a guard to compare', 'darwin', { executable: null }, false],
+      ['its request withdrawn', 'darwin', { withdrawn: true }, false],
+    ] as const)('files changed once it was claimed, with %s', async (_what, os, over, opens) => {
+      const { creationId, executable, withdrawn } = { creationId: 'intent-0123456789abcdef', executable: {}, withdrawn: false, ...over }
+      let changed = false
+      const native = { token: 'tok-1', executable, proofs: [], environment: { HOME: root }, opencodeMajor: 1, prepareHooks: async () => true, current: () => !changed } as unknown as NativeLaunch
+      const prepared = await setup({ native: async () => ({ ok: true, launch: native }) }).create.prepare(request(),
+        { id: 'fixture', label: 'harness-claude-fixture', current: () => !(changed && withdrawn), hold: () => {} }, { local: true, ...(creationId ? { creationId } : {}) })
+      changed = true
+      const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+      try {
+        // Nothing is built once it is claimed: a build that is refused there leaves the request unconfirmed too.
+        vi.mocked(buildEngineLaunchArgv).mockImplementation(() => { throw new WindowsBatchLaunchRefused('claude', 'C:\\tools\\claude.cmd') })
+        Object.defineProperty(process, 'platform', { ...platform, value: os })
+        expect(prepared.ok && await prepared.dispatch()).toMatchObject(opens ? { ok: true } : { ok: false, error: 'LAUNCH_AUTHORITY_CHANGED' })
+      } finally { Object.defineProperty(process, 'platform', platform); vi.mocked(buildEngineLaunchArgv).mockReset().mockReturnValue(['zsh', '-lc', 'claude']) }
+      const panes = vi.mocked(createAndRegisterPane).mock.calls.map(([pane]) => pane)
+      expect(panes).toHaveLength(opens ? 1 : 0)
+      for (const pane of panes) {
+        expect(pane).toMatchObject({ creationId, nativeToken: 'tok-1' })
+        expect(pane.current?.()).toBe(true)
+        if (os === 'win32') expect([isWindowsHeldPane(pane.argv(1)), pane.argv(1).at(-1), pane.paneLaunch?.afterExit]).toEqual([true, 'tok-1', undefined])
+      }
     })
 
     // A terminal is ready at once, with no first launch to rebuild: a creation id on its row would outlive that.
     it('records none for a terminal made through an intent', async () => {
-      vi.mocked(createAndRegisterPane).mockResolvedValueOnce({ ok: true, spawned: { runtime: { paneId: '%2' } }, pending: { ...pending, engine: 'terminal' } } as never)
+      vi.mocked(createAndRegisterPane).mockResolvedValueOnce({ ok: true, spawned: { runtime: { paneId: '%2' }, server: '41:9' }, pending: { ...pending, engine: 'terminal' } } as never)
       const prepared = await setup().create.prepare(request({ engine: 'terminal' }),
         { id: 'harness-terminal-fixture', label: 'harness-terminal-fixture', current: () => true, hold: () => {} },
         { local: true, creationId: 'intent-0123456789abcdef' })
@@ -705,10 +840,11 @@ describe('creating an agent', () => {
     })
 
     it('opens a terminal ready at once, with nothing to watch', async () => {
-      vi.mocked(createAndRegisterPane).mockResolvedValueOnce({ ok: true, spawned: { runtime: { paneId: '%2' } }, pending: { ...pending, engine: 'terminal' } } as never)
-      const { deps, create } = setup()
+      vi.mocked(createAndRegisterPane).mockResolvedValueOnce({ ok: true, spawned: { runtime: { paneId: '%2' }, server: '41:9' }, pending: { ...pending, engine: 'terminal' } } as never)
+      const { deps, create, runFirst } = setup()
       expect(await create(request({ engine: 'terminal' }))).toMatchObject({ ok: true, session: { launch: { state: 'ready' } } })
-      expect(deps.createBackend!.releaseHold).toHaveBeenCalledWith({ paneId: '%2' })
+      expect(runFirst).not.toHaveBeenCalled()
+      expect(deps.createBackend!.releaseHold).toHaveBeenCalledWith({ paneId: '%2' }, undefined, '41:9')
       expect(deps.watchNewPane).not.toHaveBeenCalled()
       vi.mocked(createAndRegisterPane).mockResolvedValueOnce({ ok: true, spawned: { runtime: { paneId: '%3' } }, pending: { ...pending, engine: 'terminal' } } as never)
       vi.mocked(deps.registry.setLaunch).mockReturnValueOnce(null)

@@ -239,9 +239,9 @@ describe('a window\'s ⌘K and its answer to a spoken task', () => {
         .toBe('{"requestId":"<id>","agentId":"","machineId":"","name":"","confidence":0,"reason":"no agents in machine","weighed":0,"machines":0,"via":"model","candidates":[]}')
       expect.soft(await framed(window, 'route_task', 'route_result', { text: '   ' }))
         .toBe('{"requestId":"<id>","agentId":"","machineId":"","name":"","confidence":0,"reason":"empty task","candidates":[],"weighed":0,"machines":0,"via":""}')
-      // Sent through the fleet's router, which takes it for a machine it does not list yet.
+      // An agent no machine lists is refused by name, never taken for this computer's.
       expect.soft(await framed(window, 'route_send', 'route_send_result', { agentId: 'nobody', text: 'hello' }))
-        .toBe('{"requestId":"<id>","ok":true}')
+        .toBe('{"requestId":"<id>","ok":false,"machine":"","reason":"its machine cannot be reached from here"}')
       expect.soft(await framed(window, 'route_send', 'route_send_result', { agentId: '', text: 'hello' }))
         .toBe('{"requestId":"<id>","ok":false,"machine":"","reason":"nothing to send"}')
       // Told, never answered: the window's next frame is answered as ever.

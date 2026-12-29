@@ -8,11 +8,16 @@ import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/notify/agent_notice.dart' show NoticeKind;
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/external_session.dart';
+import 'package:harness_mobile/widgets/engine_identity.dart';
 import 'package:harness_mobile/widgets/rename_agent_dialog.dart'
     show showDeskTabRenameDialog;
 
 import 'agent_index.dart';
+
+import 'package:harness_mobile/state/desk_sync.dart' show DeskCloneRef;
+
 import 'agents_page.dart' show showAgentActions;
+import 'clone_row.dart';
 import 'desk_groups.dart';
 import 'desk_tab_filter_bar.dart';
 import 'find_row.dart';
@@ -86,8 +91,8 @@ class PhoneSearchResults extends StatefulWidget {
   /// search away first. Null on the pick-up page, which is a route of its own.
   final VoidCallback? onOpen;
 
-  /// The agent Find was opened over: its row says `current`, sits after the recent ones, and a
-  /// tap on it is Cancel.
+  /// The agent Find was opened over: its row says `current`, sits after the recent ones on All
+  /// (in a tab it keeps its place), and a tap on it is Cancel.
   final AgentRef? showing;
 
   @override
@@ -99,8 +104,12 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
   void openFirst() {
     final search = widget.controller;
     final showing = widget.showing;
-    final shown = _narrowed(search.rows, _tab(_tabs(search)));
-    final rows = search.matchQuery.trim().isEmpty && showing != null
+    final shown = _listed(
+      search.rows,
+      _tab(_tabs(search)),
+      typed: _typed(search),
+    );
+    final rows = !_typed(search) && showing != null
         ? [
             for (final row in shown)
               if (!_isShowing(row, showing)) row,
@@ -114,8 +123,9 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     }
   }
 
-  /// The desk tab the list is narrowed to as drawn — the chip lit — or null on All, and off the
-  /// plain list, where no chips are drawn. Where New Harness puts what it makes: a harness made
+  /// The desk tab the list is narrowed to as drawn — the chip lit, the phone's kept pick
+  /// ([AppNotifier.activeDeskTabId]) — or null on All, and off the plain list, where no chips are
+  /// drawn. Where New Harness puts what it makes: a harness made
   /// with a tab picked joins THAT tab, not the tab of the harness Find was opened over
   /// (`NewAgentPage.deskTabId`).
   String? get deskTabId => _tab(_tabs(widget.controller))?.id;
@@ -127,12 +137,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
   /// person who only meant to open one.
   String? _resuming;
 
-  /// The desk tab the list is narrowed to; null is All. Only ever a choice: a tab closed on another
-  /// computer while it was picked leaves the list on All ([_tab]) rather than on a filter nothing
-  /// on screen names.
-  String? _tabId;
-
-  /// The order Find opened with — each row's section (needs you, recent, the one on screen,
+  /// All's order as Find first drew it — each row's section (needs you, recent, the one on screen,
   /// paused) and place in it, by id. Held while Find is open: a harness that starts or stops
   /// asking, pauses, or does something new keeps its place and only its words change, so the row
   /// under your finger is the row you meant. Rows that arrive later — a machine answering —
@@ -251,10 +256,11 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
                     id: each.id,
                     name: each.name,
                     count: all.where((row) => _inTab(each, row)).length,
+                    loading: each.coming,
                   ),
               ],
               selected: tab?.id,
-              onSelected: (id) => setState(() => _tabId = id),
+              onSelected: widget.notifier.selectDeskTab,
               onNewTab: widget.notifier.deskWritable ? widget.onNewTab : null,
               onLongPress: widget.notifier.deskWritable ? _holdTab : null,
             ),
@@ -262,7 +268,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
             child: _rowsDue
                 ? _find(
                     search,
-                    _narrowed(all, tab),
+                    _listed(all, tab, typed: _typed(search)),
                     tab: tab,
                     everywhere: _sessions(all),
                   )
@@ -302,11 +308,8 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
           PhoneSheetAction(
             icon: LucideIcons.x300,
             label: 'Close Tab',
-            onTap: () {
-              notifier.closeDeskTab(tabId);
-              // The list was narrowed to it: back to All, as for a tab closed on another computer.
-              if (mounted && _tabId == tabId) setState(() => _tabId = null);
-            },
+            // Closing the picked tab puts the pick, and so this list, on All (`PhoneDesk.closeTab`).
+            onTap: () => notifier.closeDeskTab(tabId),
           ),
         ],
       ),
@@ -327,35 +330,52 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
   List<DeskTabFilter> _tabs(PhoneSearchController search) =>
       _plain(search) ? deskTabFilters(widget.notifier) : const [];
 
-  /// The picked tab among [tabs]; null is All.
-  DeskTabFilter? _tab(List<DeskTabFilter> tabs) =>
-      tabs.where((tab) => tab.id == _tabId).firstOrNull;
+  /// The picked tab among [tabs]; null is All. A pick no chip names — a tab closed on another
+  /// computer — is All here too, rather than a filter nothing on screen names.
+  DeskTabFilter? _tab(List<DeskTabFilter> tabs) {
+    final picked = widget.notifier.activeDeskTabId;
+    return tabs.where((tab) => tab.id == picked).firstOrNull;
+  }
+
+  static bool _typed(PhoneSearchController search) =>
+      search.matchQuery.trim().isNotEmpty;
 
   static bool _inTab(DeskTabFilter tab, PhoneDestination row) {
     final entry = row.entry;
     return entry != null && tab.holds(entry);
   }
 
-  /// [rows] narrowed to [tab] — to harnesses only, since a tab holds nothing else: a machine, a
-  /// project, a conversation Harness did not start are on no tab.
-  static List<PhoneDestination> _narrowed(
+  /// The rows Find lists, in its order: the one list it draws, Enter opens the first of, and a row
+  /// opens with. On All, [rows] as ranked. In [tab], its harnesses only — a machine, a project, a
+  /// conversation Harness did not start are on no tab — in the desktop's order
+  /// ([DeskTabFilter.placeOf]), or [typed], the matches in their ranked order.
+  static List<PhoneDestination> _listed(
     List<PhoneDestination> rows,
-    DeskTabFilter? tab,
-  ) => tab == null
-      ? rows
-      : [
-          for (final row in rows)
-            if (_inTab(tab, row)) row,
-        ];
+    DeskTabFilter? tab, {
+    required bool typed,
+  }) {
+    if (tab == null) return rows;
+    final held = [
+      for (final row in rows)
+        if (_inTab(tab, row)) row,
+    ];
+    if (!typed) {
+      held.sort(
+        (a, b) => tab.placeOf(a.entry!)!.compareTo(tab.placeOf(b.entry!)!),
+      );
+    }
+    return held;
+  }
 
   /// The sessions among [rows] — harnesses and the conversations Harness did not start — which is
   /// what All's chip counts.
   static int _sessions(List<PhoneDestination> rows) =>
       rows.where((row) => row.isAgent || row.external != null).length;
 
-  /// Find's list: grows down from the field at the top. With nothing typed, `needs you` (newest
-  /// question first) then `recent`, the harness on screen last, `+ New Harness` at the end; typed,
-  /// the matches in their order, then the commands that match, then `+ New Harness in <project>`.
+  /// Find's list: grows down from the field at the top. With nothing typed, on All, `needs you`
+  /// (newest question first) then `recent`, the harness on screen last, `+ New Harness` at the end;
+  /// in a tab, the tab in the desktop's order, each row with its own words; typed, the matches in
+  /// their order, then the commands that match, then `+ New Harness in <project>`.
   /// See docs/plans/2026-09-26-003-mobile-find-new-spec.md.
   Widget _find(
     PhoneSearchController search,
@@ -368,8 +388,11 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     final showing = widget.showing;
     final now = DateTime.now();
     final tty = Tty.of(context);
-    final typed = search.matchQuery.trim().isNotEmpty;
+    final typed = _typed(search);
     final plain = _plain(search);
+    // All's sections and freeze. A tab is in the desktop's order, which does not move with state:
+    // a row asking keeps its place and only its words change, so there is nothing to freeze.
+    final sectioned = !typed && plain && tab == null;
     bool asking(PhoneDestination row) => row.entry?.isWaiting ?? false;
     DateTime since(PhoneDestination row) {
       final entry = row.entry;
@@ -383,7 +406,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     List<PhoneDestination> rest;
     var pausedRows = const <PhoneDestination>[];
     PhoneDestination? current;
-    if (!typed && plain) {
+    if (sectioned) {
       current = showing == null
           ? null
           : rows.where((row) => _isShowing(row, showing)).firstOrNull;
@@ -404,7 +427,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
       needsYou = const [];
       rest = rows;
     }
-    if (!typed && plain) {
+    if (sectioned) {
       final frozen = _openedOrder ??= rows.isEmpty
           ? null
           : {
@@ -447,22 +470,52 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     // Where each session's entry is, so a row keeps its own element when the ranking moves it.
     final rowAt = <String, int>{};
     var index = 0;
-    void row(PhoneDestination row) {
+    void row(PhoneDestination row, {bool headed = false}) {
       final selected = index++ == selectedAt;
       rowAt[row.id] = items.length;
-      items.add(() => _session(row, terms, now, tty, selected: selected));
+      items.add(
+        () =>
+            _session(row, terms, now, tty, selected: selected, headed: headed),
+      );
     }
 
     if (needsYou.isNotEmpty) {
-      items.add(() => FindHeader('needs you', color: tty.yellow));
-      needsYou.forEach(row);
+      items.add(() => FindHeader('needs you', color: tty.needsYou));
+      // The heading over them says their state: once is enough (#6169).
+      for (final each in needsYou) {
+        row(each, headed: true);
+      }
       items.add(() => const FindHeader('recent'));
     }
-    rest.forEach(row);
+    // A tab's clone tiles (#5664), each before the harness at its place.
+    final clones = tab == null || typed
+        ? const <(int, DeskCloneRef)>[]
+        : tab.clones;
+    var cloned = 0;
+    void clonesUpTo(int? place) {
+      while (cloned < clones.length &&
+          (place == null || clones[cloned].$1 <= place)) {
+        final clone = clones[cloned++].$2;
+        items.add(
+          () => CloneRow(
+            key: ValueKey(clone.key),
+            notifier: widget.notifier,
+            clone: clone,
+          ),
+        );
+      }
+    }
+
+    for (final each in rest) {
+      if (clones.isNotEmpty) clonesUpTo(tab!.placeOf(each.entry!));
+      row(each);
+    }
+    clonesUpTo(null);
     if (current != null) row(current);
     // At the end and without a heading: each one's own word on the right says `paused`.
     pausedRows.forEach(row);
-    if (ordered.isEmpty) {
+    // A tab still loading is not empty: saying it cannot be reached reads as its owner gone.
+    if (ordered.isEmpty && clones.isEmpty && tab?.coming != true) {
       items.add(
         () => Padding(
           padding: const EdgeInsets.fromLTRB(Tty.origin, 20, Tty.origin, 8),
@@ -490,7 +543,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
             detail: typed
                 ? '$everywhere ${everywhere == 1 ? 'match' : 'matches'} in all tabs'
                 : null,
-            onTap: () => setState(() => _tabId = null),
+            onTap: () => widget.notifier.selectDeskTab(null),
           ),
         );
       }
@@ -548,10 +601,11 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     DateTime now,
     Tty tty, {
     required bool selected,
+    bool headed = false,
   }) {
     return KeyedSubtree(
       key: ValueKey(row.id),
-      child: _findRow(row, terms, now, tty, selected: selected),
+      child: _findRow(row, terms, now, tty, selected: selected, headed: headed),
     );
   }
 
@@ -562,6 +616,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     DateTime now,
     Tty tty, {
     required bool selected,
+    bool headed = false,
   }) {
     final entry = row.entry;
     final openable = widget.controller.canSubmit(row);
@@ -571,11 +626,18 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     // terminal or app elsewhere, that instead, and no tap.
     if (row.external case final external?) {
       final hit = widget.controller.contentHitFor(row.id);
+      final enabled = openable || _resuming == row.id;
       return FindRow(
+        // The engine's mark says what it is, as an agent's row does; its name is for a screen reader.
+        mark: EngineMark(
+          engine: external.engine,
+          size: FindRow.markSize,
+          enabled: enabled,
+          semanticsLabel: external.engineLabel,
+        ),
         title: row.title,
         detail: row.detail,
         branch: null,
-        tail: external.engineLabel,
         // Beside the state, as a harness row's age is.
         stateTail: fzfAge(row.lastAt, now),
         said: hit == null || hit.snippet.isEmpty || hit.field == 'name'
@@ -589,7 +651,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
         stateColor: external.open ? tty.faint : tty.text,
         terms: terms,
         selected: selected,
-        enabled: openable || _resuming == row.id,
+        enabled: enabled,
         onTap: _resuming != null ? null : () => _tap(row),
       );
     }
@@ -608,10 +670,21 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
         onTap: () => _tap(row),
       );
     }
-    final question = entry.machine.blockedAgents[entry.agent.id]?.prompt.trim();
+    // A question's words, or a dialog's line: an engine's own dialog has no words here.
+    final question = entry.machine.blockedAgents[entry.agent.id]?.line.trim();
+    // At its usage limit, that: Claude Code's own menu there asks nothing more.
+    final limit = widget.notifier.limitLine(
+      entry.machineId,
+      entry.agent,
+      h24: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
     final state = _stateOf(entry, openable, tty, resuming: _resuming == row.id);
-    final asking = question != null && question.isNotEmpty && entry.isWaiting;
+    final asking =
+        limit != null ||
+        question != null && question.isNotEmpty && entry.isWaiting;
     final branch = entry.agent.displayProject?.branch;
+    final project =
+        entry.agent.displayProject?.label ?? entry.project?.name ?? '';
     // Found in what was said rather than in its own name and place: the second line shows where
     // — the desktop Cmd-P's rule.
     final hit = widget.controller.contentHitFor(row.id);
@@ -624,18 +697,34 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
                     terms.take(12).toSet().length)
         ? (lead: snippetLead(hit.field), runs: snippetRuns(hit.snippet))
         : null;
+    final enabled = openable || _resuming == row.id;
     return FindRow(
+      // Dimmed with its row: a stopped one's mark too.
+      mark: EngineMark.agent(
+        entry.agent,
+        size: FindRow.markSize,
+        enabled: enabled,
+      ),
       title: row.title,
       strict: true,
       said: said,
-      // `M2:site ⑂ docs-v2` — or, while it asks, its question.
+      // `M2:site ⑂ docs-v2` — or, while it asks, its question. The machine alone where there is no
+      // project, as another account's harness has none.
       detail: asking
-          ? '"${question.split('\n').first}"'
-          : '${entry.machineName}:${entry.agent.displayProject?.label ?? entry.project?.name ?? ''}',
+          ? limit ?? '"${question!.split('\n').first}"'
+          : project.isEmpty
+          ? entry.machineName
+          : '${entry.machineName}:$project',
       branch: asking || branch == null || branch.isEmpty ? null : branch,
-      detailColor: question != null && entry.isWaiting ? tty.text : null,
-      state: state.word,
+      // Its account, as the Desktop's History names it: not where a question or a usage limit is the line, and a
+      // limit's names the account itself.
+      tail: asking ? null : row.account,
+      detailColor: asking || question != null && entry.isWaiting
+          ? tty.text
+          : null,
+      state: headed ? null : state.word,
       stateColor: state.color,
+      stateYields: state.word == _background,
       // `idle · 2m` on line 1, where a long folder and branch on line 2 cannot cut the age off.
       stateTail: asking
           ? null
@@ -644,7 +733,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
           : fzfAge(entry.agent.updatedAt, now),
       terms: terms,
       selected: selected,
-      enabled: openable || _resuming == row.id,
+      enabled: enabled,
       onLongPress: () => _hold(entry),
       // The harness on screen is where Cancel goes: a tap on it is Cancel.
       onTap: _resuming != null
@@ -684,11 +773,15 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     };
   }
 
+  /// The word of a harness whose turn is over while its commands run ([phoneActivityOf]): in idle's
+  /// colour, and the one word that gives way to a name short of room ([FindRow.stateYields]).
+  static const _background = 'background';
+
   /// The word at a harness row's right edge, or null for an idle one.
   ///
   /// ⚠️ **Idle says nothing (owner, 2026-09-30).** It is what a harness is when none of the words
   /// above apply — most of the list, most of the time — so `idle` stood on nearly every row and
-  /// said nothing any of them needed saying, while the words that DO ask for something (`asking`,
+  /// said nothing any of them needed saying, while the words that DO ask for something (`needs you`,
   /// `done`, `exited`) were lost among them. The row keeps its age (`1h`) in that place.
   ({String? word, Color color}) _stateOf(
     AgentEntry entry,
@@ -697,17 +790,25 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     required bool resuming,
   }) {
     if (resuming) return (word: 'resuming', color: tty.faint);
-    if (entry.isWaiting) return (word: 'asking', color: tty.yellow);
-    if (entry.agent.isStopped) {
-      return (word: openable ? 'paused' : 'stopped', color: tty.faint);
-    }
+    if (entry.isWaiting) return (word: 'needs you', color: tty.needsYou);
+    // One word, resumable or not: the tap says which (#6169).
+    if (entry.agent.isStopped) return (word: 'stopped', color: tty.faint);
     if (!openable) return (word: 'exited', color: tty.red);
-    if (entry.isWorking) return (word: 'working', color: tty.green);
+    final activity = phoneActivityOf(entry.machine, entry.agent);
+    if (activity == PhoneActivity.working) {
+      return (word: 'working', color: tty.green);
+    }
+    if (entry.machine.failedTurnAgents.contains(entry.agent.id)) {
+      return (word: 'failed', color: tty.red);
+    }
     final unread = widget.notifier.agentNotices.unread.kindFor((
       machineId: entry.machineId,
       agentId: entry.agent.id,
     ));
     if (unread == NoticeKind.done) return (word: 'done', color: tty.faint);
+    if (activity == PhoneActivity.background) {
+      return (word: _background, color: tty.faint);
+    }
     return (word: null, color: tty.faint);
   }
 
@@ -741,9 +842,12 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
   /// Holding a harness: Stop it while its computer answers. While it does not — dialled again and
   /// again, its row only last known — Stop could never arrive, so the phone takes the row off its
   /// own list instead; the computer's list puts it back when it answers, if it is still there.
+  /// Another account's harness offers nothing: the Desktop's shared pane has no Stop or Delete,
+  /// and the owner's harness is not this account's to take off a list (#5592).
   void _hold(AgentEntry entry) {
     final notifier = widget.notifier;
     final machineId = entry.machine.machine.machineId;
+    if (notifier.isSharedMachine(machineId)) return;
     final agent = entry.agent;
     if (phoneMachineStatusOf(entry.machine) == PhoneMachineStatus.ready) {
       // Its computer answers: the sheet a computer's own list offers — Stop, Delete.
@@ -870,20 +974,12 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     // walks exactly what the query returned, in the order the person was
     // looking at when they tapped.
     final search = widget.controller;
-    final tab = _tab(_tabs(search));
-    // ⚠️ **The tab picked here is the tab Home opens in (owner, 2026-10-01).** The chips narrowed
-    // this list to one tab, and the session tapped is that tab's — but Home chose its tab on its
-    // own, from the tab the phone was last in ([activeDeskGroup]), so a session that sits in two
-    // tabs opened in the other one, and the swipe then walked that tab's panes rather than the ones
-    // just looked at. Selected before the open, so the pager is built in it. Only for a session the
-    // tab holds, and never on All: there the phone's own last tab still decides.
-    if (tab != null && tab.holds(entry)) {
-      widget.notifier.selectDeskTab(tab.id);
-    }
     openAgentPager(
       context,
       widget.notifier,
-      phoneSearchAgentEntries(_narrowed(search.rows, tab)),
+      phoneSearchAgentEntries(
+        _listed(search.rows, _tab(_tabs(search)), typed: _typed(search)),
+      ),
       entry,
     );
   }

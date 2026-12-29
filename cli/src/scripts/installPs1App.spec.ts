@@ -66,19 +66,21 @@ afterAll(() => {
 // The six-call malformed-entry case took 137 seconds with slow ARM PowerShell startup.
 // One set of answers for both installers: installer/src/model.rs runs the same vectors against select_entry.
 const vectors = JSON.parse(readFileSync(join(process.cwd(), '..', 'installer', 'tests', 'entry-vectors.json'), 'utf8')) as
-  { name: string; platform: string; document: object; expect: string }[]
+  { name: string; platform: string; document: object; expect: string; launcher?: string }[]
 
 // The fourteen-call vector case took about 140 seconds with slow ARM PowerShell startup, so it is one PowerShell.
 describe.runIf(windows)('install.ps1 -App selects the desktop zip', { timeout: 240_000 }, () => {
   it('chooses what harness-install.exe chooses, for every shared vector', () => {
     const script = `$ErrorActionPreference = 'Stop'; . ${quote(installer)}; ` +
       `foreach ($v in (${quote(JSON.stringify(vectors))} | ConvertFrom-Json)) { ` +
-      `try { $e = Select-HarnessAppEntry -Document $v.document -Platform $v.platform; "$($e.version) $($e.url)" } catch { $_.Exception.Message } }`
+      `try { $e = Select-HarnessAppEntry -Document $v.document -Platform $v.platform; "$($e.version) $($e.url) $($e.launcher)" } catch { $_.Exception.Message } }`
     const result = powershell(script, { HARNESS_INSTALL_LIBRARY: '1' })
     expect(result.status, result.stderr).toBe(0)
     const got = result.stdout.split(/\r?\n/)
     expect(got).toHaveLength(vectors.length)
-    vectors.forEach((vector, index) => expect(got[index], vector.name).toBe(vector.expect))
+    // An entry also names its zip's launcher: Tim.exe, or Harness.exe on the old keys before the bridge.
+    vectors.forEach((vector, index) => expect(got[index], vector.name).toBe(
+      /^\d/.test(vector.expect) ? `${vector.expect} ${vector.launcher ?? 'Tim.exe'}` : vector.expect))
   })
 })
 
@@ -105,26 +107,27 @@ describe.runIf(windows)('install.ps1 -App runs the real launcher in an isolated 
     const src = join(dir, 'src')
     const app = join(src, 'app', version)
     mkdirSync(app, { recursive: true })
-    copyFileSync(launcher(), join(src, 'Harness.exe'))
-    copyFileSync(join(process.cwd(), '..', 'desktop', 'windows', 'runner', 'resources', 'app_icon.ico'), join(src, 'Harness.ico'))
+    // Tim's zip shape: the launcher renamed Tim.exe, its icon Tim.ico (desktop/scripts/package-windows.ps1).
+    copyFileSync(launcher(), join(src, 'Tim.exe'))
+    copyFileSync(join(process.cwd(), '..', 'desktop', 'windows', 'runner', 'resources', 'app_icon.ico'), join(src, 'Tim.ico'))
     copyFileSync(standInApp(), join(app, 'harness-desktop.exe'))
     writeFileSync(join(app, 'harness_pipe_io.dll'), 'C4.8 fixture only: not a loadable DLL')
     writeFileSync(join(src, 'current'), `${version}\r\n`)
     const name = `harness-desktop-${version}-windows-x64.zip`
     const tar = join(process.env.SystemRoot!, 'System32', 'tar.exe')
-    const made = spawnSync(tar, ['-a', '-cf', join(dir, name), '-C', src, 'Harness.exe', 'Harness.ico', 'current', 'app'], { encoding: 'utf8' })
+    const made = spawnSync(tar, ['-a', '-cf', join(dir, name), '-C', src, 'Tim.exe', 'Tim.ico', 'current', 'app'], { encoding: 'utf8' })
     expect(made.status, made.stderr).toBe(0)
     const bytes = readFileSync(join(dir, name))
     const ref = { version, url: name, sha256: badSha ? 'f'.repeat(64) : createHash('sha256').update(bytes).digest('hex'), size: bytes.length }
     const manifest = join(dir, 'metadata.json')
-    writeFileSync(manifest, JSON.stringify({ 'desktop-windows-x64': ref, 'desktop-windows-arm64': ref }))
+    writeFileSync(manifest, JSON.stringify({ 'tim-windows-x64': ref, 'tim-windows-arm64': ref }))
     return manifest
   }
 
   function world() {
     const home = join(folder('harness-app-home-'), "Nguyễn Văn A' & 100% !x")
     const temp = join(home, 'AppData', 'Local', 'Temp')
-    const install = join(home, 'AppData', 'Local', 'Programs', 'Harness')
+    const install = join(home, 'AppData', 'Local', 'Programs', 'Tim')
     const programs = join(home, 'Start Menu', 'Programs')
     mkdirSync(temp, { recursive: true })
     mkdirSync(programs, { recursive: true })
@@ -198,30 +201,32 @@ describe.runIf(windows)('install.ps1 -App runs the real launcher in an isolated 
     return { status: run.status, log: existsSync(log) ? readFileSync(log, 'utf8') : '' }
   }
 
-  // What either installer leaves behind: the install, its registration and a running app, and nothing else.
+  // What either installer leaves behind: the install, its registration and a running app, and nothing else. Since #5499
+  // the launcher is Tim's: Tim.exe, Tim.ico and the Start Menu's Tim.lnk.
   function expectInstalled(w: ReturnType<typeof world>, version: string) {
     const app = join(w.install, 'app', version, 'harness-desktop.exe')
     expect(readFileSync(join(w.install, 'current'))).toEqual(Buffer.from(`${version}\r\n`))
-    for (const path of [join(w.install, 'Harness.exe'), join(w.install, 'Harness.ico'), app, join(w.install, 'app', version, 'harness_pipe_io.dll'), join(w.programs, 'Harness.lnk')]) {
+    for (const path of [join(w.install, 'Tim.exe'), join(w.install, 'Tim.ico'), app, join(w.install, 'app', version, 'harness_pipe_io.dll'), join(w.programs, 'Tim.lnk')]) {
       expect(existsSync(path)).toBe(true)
     }
     expect(query(`${w.registry}\\Classes\\harness`, 'URL Protocol').status).toBe(0)
-    expect(registryValue(`${w.registry}\\Classes\\harness\\shell\\open\\command`, '').stdout).toBe(`"${join(w.install, 'Harness.exe')}" "%1"`)
+    expect(registryValue(`${w.registry}\\Classes\\harness\\shell\\open\\command`, '').stdout).toBe(`"${join(w.install, 'Tim.exe')}" "%1"`)
+    // The uninstall entry keeps its key name, Harness, with Tim as its display name (pty/src/desktop/registry.rs).
     const uninstall = `${w.registry}\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Harness`
     expect(query(uninstall, 'DisplayVersion').stdout).toMatch(new RegExp(`DisplayVersion\\s+REG_SZ\\s+${version.replace(/\./g, '\\.')}`))
-    expect(registryValue(uninstall, 'DisplayIcon').stdout).toBe(`${join(w.install, 'Harness.ico')},0`)
+    expect(registryValue(uninstall, 'DisplayIcon').stdout).toBe(`${join(w.install, 'Tim.ico')},0`)
     const shortcut = powershell(
       `$ErrorActionPreference = 'Stop'; $shell = New-Object -ComObject Shell.Application; ` +
       `$dir = $shell.Namespace(${quote(w.programs)}); if (-not $dir) { throw 'Start Menu folder could not be opened' }; ` +
-      `$item = $dir.ParseName('Harness.lnk'); if (-not $item) { throw 'Harness.lnk could not be opened' }; ` +
-      `$link = $item.GetLink; if (-not $link) { throw 'Harness.lnk is not a readable shortcut' }; ` +
+      `$item = $dir.ParseName('Tim.lnk'); if (-not $item) { throw 'Tim.lnk could not be opened' }; ` +
+      `$link = $item.GetLink; if (-not $link) { throw 'Tim.lnk is not a readable shortcut' }; ` +
       `$icon = ''; $index = $link.GetIconLocation([ref]$icon); $target = $link.Path; ` +
-      `if (-not $target -or -not $icon) { throw 'Harness.lnk is missing its target or icon' }; ` +
+      `if (-not $target -or -not $icon) { throw 'Tim.lnk is missing its target or icon' }; ` +
       `[pscustomobject]@{ target = $target; icon = $icon; index = $index } | ConvertTo-Json -Compress`,
     )
     expect(shortcut.status, shortcut.stderr).toBe(0)
     expect(JSON.parse(shortcut.stdout)).toEqual({
-      target: join(w.install, 'Harness.exe'), icon: join(w.install, 'Harness.ico'), index: 0,
+      target: join(w.install, 'Tim.exe'), icon: join(w.install, 'Tim.ico'), index: 0,
     })
     expect(existsSync(join(w.home, '.harness'))).toBe(false)
     expect(stagingLeft(w.temp)).toEqual([])
@@ -237,7 +242,7 @@ describe.runIf(windows)('install.ps1 -App runs the real launcher in an isolated 
     const result = installApp(build('9.8.7'), w.env, ['-Desktop', '-NoService'])
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0)
     expect((Date.now() - started) / 1000).toBeLessThan(90)
-    expect(result.stdout).toContain('Harness 9.8.7 is installed, and it is opening now.')
+    expect(result.stdout).toContain('Tim 9.8.7 is installed, and it is opening now.')
     expectInstalled(w, '9.8.7')
     expect(pathValue()).toBe(oldPath)
     expect(taskSnapshot()).toEqual(oldTasks)
@@ -252,7 +257,7 @@ describe.runIf(windows)('install.ps1 -App runs the real launcher in an isolated 
     const result = installExe(build('9.8.13'), w.env)
     expect(result.status, result.log).toBe(0)
     expect((Date.now() - started) / 1000).toBeLessThan(90)
-    expect(result.log).toContain('Harness 9.8.13 is installed, and it is opening now.')
+    expect(result.log).toContain('Tim 9.8.13 is installed, and it is opening now.')
     expectInstalled(w, '9.8.13')
     expect(pathValue()).toBe(oldPath)
   })
@@ -261,7 +266,7 @@ describe.runIf(windows)('install.ps1 -App runs the real launcher in an isolated 
     const w = world()
     const result = installExe(build('9.8.14', true), w.env)
     expect(result.status, result.log).toBe(1)
-    expect(result.log).toContain('Harness could not be installed. The step that failed: Downloading Harness.')
+    expect(result.log).toContain('Tim could not be installed. The step that failed: Downloading Tim.')
     expect(result.log).toContain('failed its checksum')
     expect(existsSync(w.install)).toBe(false)
     expect(query(`${w.registry}\\Classes\\harness`, 'URL Protocol').status).not.toBe(0)
@@ -272,7 +277,7 @@ describe.runIf(windows)('install.ps1 -App runs the real launcher in an isolated 
     const w = world()
     const result = installApp(build('9.8.8', true), w.env)
     expect(result.status).toBe(1)
-    expect(result.stdout).toContain('The step that failed: Downloading Harness.')
+    expect(result.stdout).toContain('The step that failed: Downloading Tim.')
     expect(result.stdout).toContain('failed its checksum')
     expect(existsSync(w.install)).toBe(false)
     expect(query(`${w.registry}\\Classes\\harness`, 'URL Protocol').status).not.toBe(0)
@@ -288,7 +293,7 @@ describe.runIf(windows)('install.ps1 -App runs the real launcher in an isolated 
     writeFileSync(published, source.replace('$HarnessInstallApp = $false', '$HarnessInstallApp = $true'))
     const result = powershell(`iex (Get-Content -Raw -LiteralPath ${quote(published)}); "exit code $LASTEXITCODE"; 'still here'`, { ...w.env, HARNESS_INSTALL_MANIFEST: build('9.8.9') })
     expect(result.status, result.stderr).toBe(0)
-    expect(result.stdout).toContain('Harness 9.8.9 is installed, and it is opening now.')
+    expect(result.stdout).toContain('Tim 9.8.9 is installed, and it is opening now.')
     expect(result.stdout).toContain('exit code 0')
     expect(result.stdout.endsWith('still here')).toBe(true)
     expect(running(app)).toBeGreaterThan(0)
@@ -302,7 +307,7 @@ describe.runIf(windows)('install.ps1 -App runs the real launcher in an isolated 
     writeFileSync(published, source.replace('$HarnessInstallApp = $false', '$HarnessInstallApp = $true'))
     const result = powershell(`iex (Get-Content -Raw -LiteralPath ${quote(published)}); "exit code $LASTEXITCODE"; 'still here'`, { ...w.env, HARNESS_INSTALL_MANIFEST: build('9.8.10', true) })
     expect(result.status, result.stderr).toBe(0)
-    expect(result.stdout).toContain('The step that failed: Downloading Harness.')
+    expect(result.stdout).toContain('The step that failed: Downloading Tim.')
     expect(result.stdout).toContain('exit code 1')
     expect(result.stdout.endsWith('still here')).toBe(true)
     expect(existsSync(w.install)).toBe(false)
@@ -318,8 +323,8 @@ describe.runIf(windows)('install.ps1 -App runs the real launcher in an isolated 
     const left = stagingLeft(w.temp)
     expect(left).toHaveLength(1)
     expect(result.stdout).toContain(`Temporary files remain at ${join(w.temp, left[0]!)}.`)
-    expect(result.stdout).toContain('Harness was installed and can be used.')
-    expect(result.stdout).toContain('Harness 9.8.11 is installed, and it is opening now.')
+    expect(result.stdout).toContain('Tim was installed and can be used.')
+    expect(result.stdout).toContain('Tim 9.8.11 is installed, and it is opening now.')
     expect(existsSync(app)).toBe(true)
     expect(running(app)).toBeGreaterThan(0)
   })
@@ -332,7 +337,7 @@ describe.runIf(windows)('install.ps1 -App runs the real launcher in an isolated 
     expect(left).toHaveLength(1)
     expect(result.stdout).toContain(`Temporary files remain at ${join(w.temp, left[0]!)}.`)
     expect(result.stdout).toContain('The install failed for the reason above.')
-    expect(result.stdout).toContain('The step that failed: Downloading Harness.')
+    expect(result.stdout).toContain('The step that failed: Downloading Tim.')
     expect(result.stdout).toContain('failed its checksum')
     expect(result.stdout).not.toContain('is installed, and it is opening now.')
     expect(existsSync(w.install)).toBe(false)

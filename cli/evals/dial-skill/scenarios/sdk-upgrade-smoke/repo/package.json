@@ -1,0 +1,12 @@
+{
+  "name": "fernquarto-shop-core",
+  "version": "4.12.0",
+  "private": true,
+  "type": "module",
+  "description": "Accounts, catalog, cart and checkout for the Fern Quarto sheet music shop, shared by the web app and the nightly jobs.",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test",
+    "smoke": "node scripts/smoke.js"
+  }
+}

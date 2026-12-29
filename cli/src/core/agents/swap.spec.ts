@@ -1,26 +1,31 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { windowsAfterExit } from '../../lib/windows/engineStart.js'
+import { shellValues, windowsAfterExit } from '../../lib/windows/engineStart.js'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkPidRuntime, terminateDeletedAgent } from '../../lib/deleteAgentFallback.js'
+import { engineDescendants, treeSurvivors } from '../../lib/processTree.js'
 import { buildEngineLaunchArgv } from '../../lib/engineLaunch.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { processRows } from '../../lib/terminalAgentDiscovery.js'
-import { ENGINE_SETTLE_MS, resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
+import { ENGINE_SETTLE_MS, lookupPaneEngineProcess, resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
 import { bypassPermissionActive } from '../../lib/processTable.js'
-import { AgentRestartCoordinator } from '../../lib/restartAgent.js'
+import { AgentRestartCoordinator, restartAgent } from '../../lib/restartAgent.js'
 import { setAgentSignaller } from '../../lib/processSignals.js'
 import { createPaneSwap, type PaneSwapDeps } from './swap.js'
+import { createLaunchHelpers } from './launch.js'
+import type { RestartAsk } from '../../engines/worker/restartProtocol.js'
 import type { NativeLaunch } from '../../engines/nativeLaunch.js'
 import { NATIVE_LAUNCH_MARKER } from '../../lib/nativePaneHold.js'
 
+vi.mock('../../lib/processTree.js', async (real) => ({ ...await real<object>(), engineDescendants: vi.fn() }))
 vi.mock('../../lib/deleteAgentFallback.js', async (real) => ({ ...await real<object>(), terminateDeletedAgent: vi.fn(async () => ({ ok: true })) }))
 vi.mock('../../lib/engineLaunch.js', async (real) => ({ ...await real<object>(), buildEngineLaunchArgv: vi.fn(() => ['zsh', '-lc', 'claude']) }))
 vi.mock('../../lib/terminalAgentDiscovery.js', async (real) => ({ ...await real<object>(), processRows: vi.fn(async () => null) }))
 vi.mock('../../lib/paneEngineProcess.js', async (real) => ({
   ...await real<object>(),
   resolvePaneEngineProcess: vi.fn(async () => null),
+  lookupPaneEngineProcess: vi.fn(async () => ({ ok: false, unknown: false, reason: 'no engine' })),
 }))
 vi.mock('../../lib/processTable.js', async (real) => ({
   ...await real<object>(),
@@ -29,7 +34,8 @@ vi.mock('../../lib/processTable.js', async (real) => ({
 
 const runtime = { backend: 'tmux', paneId: '%4' } as never
 const session = (over: Partial<RegisteredSession> = {}): RegisteredSession =>
-  ({ agentId: 'a1', sessionId: 's1', engine: 'claude', registeredAt: 100, tmuxPane: '%4', cwd: '/work', ...over }) as RegisteredSession
+  ({ agentId: 'a1', sessionId: 's1', engine: 'claude', registeredAt: 100, tmuxPane: '%4', cwd: '/work',
+    processIdentity: { pid: 41, executable: 'claude', startMarker: 'saved' }, ...over }) as RegisteredSession
 
 /** Core's stop of a `claude --bg` job holding the session (core/engines/backgroundJobs.ts), as main.ts hands it in. */
 const stopBackgroundJob = vi.fn(async (_engine: string, _ask: unknown, _log: (line: string) => void) => {})
@@ -38,20 +44,24 @@ const stopBackgroundJob = vi.fn(async (_engine: string, _ask: unknown, _log: (li
 let latest: { backend: never; runtime: never }
 const place = () => latest
 
-function setup(row: RegisteredSession | null = session()) {
+function setup(row: RegisteredSession | null = session(), over: Partial<PaneSwapDeps> = {}) {
   const tmuxBackend = {
     holdOpen: vi.fn(async () => ({ state: 'succeeded' })),
     respawn: vi.fn(async () => ({ state: 'succeeded' })),
     respawnRefusal: vi.fn(async (request: { env?: Record<string, string> }) => request.env ? 'too old' : null),
     isHeld: vi.fn(async (_runtime: unknown, _token: string) => true),
+    server: vi.fn(async (): Promise<string | null> => '41:9'),
   }
   latest = { backend: tmuxBackend as never, runtime }
   const deps: PaneSwapDeps = {
     byAgent: vi.fn(() => row ?? undefined),
     prepareSessionResume: vi.fn(),
     keepAbandonedConversation: vi.fn(),
+    serverOf: async (_agentId, { backend }) => backend === 'tmux' ? '41:9' : undefined,
     stopNative: vi.fn(async () => {}),
     stopBackgroundJob: stopBackgroundJob,
+    askRunning: vi.fn(async () => null),
+    ...over,
   }
   return { deps, tmuxBackend, swap: createPaneSwap(deps) }
 }
@@ -150,7 +160,7 @@ describe('the pane-process swap', () => {
     }
   })
 
-  it('sends the launch\'s Windows variables (a native launch\'s marker) in the respawn env, after its own', async () => {
+  it('sends the launch\'s Windows variables (its engine\'s own and a native launch\'s marker) in the respawn env, after its own', async () => {
     const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
     try {
       Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
@@ -158,10 +168,11 @@ describe('the pane-process swap', () => {
       const native = { token: 'prepared-native' } as NativeLaunch
       await swap.paneSwapDeps(session(), place(), { native, env: { GRID: '1' } }).respawn(['claude'])
       expect(tmuxBackend.respawn).toHaveBeenLastCalledWith(runtime, expect.objectContaining({
-        command: ['claude'], env: { GRID: '1', [NATIVE_LAUNCH_MARKER]: 'prepared-native' },
+        command: ['claude'], env: { GRID: '1', CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1', [NATIVE_LAUNCH_MARKER]: 'prepared-native' },
       }))
       // In the agent's folder, which no launch script enters there, and the pane a shell after the engine.
-      expect(tmuxBackend.respawn).toHaveBeenLastCalledWith(runtime, expect.objectContaining({ cwd: '/work', afterExit: windowsAfterExit('claude') }))
+      expect(tmuxBackend.respawn).toHaveBeenLastCalledWith(runtime, expect.objectContaining({ cwd: '/work',
+        afterExit: windowsAfterExit('claude', undefined, shellValues('claude', process.env)) }))
       // A grid swap's vendor keys: this launch alone does not inherit them from the host.
       await swap.paneSwapDeps(session(), place(), { clearEnv: ['ANTHROPIC_API_KEY'] }).respawn(['claude'])
       expect(tmuxBackend.respawn).toHaveBeenLastCalledWith(runtime, expect.objectContaining({ clearInherited: ['ANTHROPIC_API_KEY'] }))
@@ -201,7 +212,7 @@ describe('the pane-process swap', () => {
     const prepared = swap.paneSwapDeps(session(), place(), {}, null, current)
     expect(prepared.isCurrent?.()).toBe(true)
     await prepared.holdOpen()
-    expect(tmuxBackend.holdOpen).toHaveBeenCalledWith(runtime, current)
+    expect(tmuxBackend.holdOpen).toHaveBeenCalledWith(runtime, current, '41:9')
     await prepared.terminate()
     const signalCurrent = vi.mocked(terminateDeletedAgent).mock.lastCall?.[1].current
     expect(signalCurrent?.()).toBe(true)
@@ -220,6 +231,45 @@ describe('the pane-process swap', () => {
     expect(setup().swap.restartJobs).toBeDefined()
   })
 
+  // #6146: the row can be in the fresh engine's conversation by the time the one it left is kept.
+  it('keeps the conversation it began in, and asks the pane itself whether its engine ended', async () => {
+    const { deps, swap, tmuxBackend } = setup(), row = session()
+    const paneState = vi.fn(async () => ({ dead: false, engineExit: 1 } as unknown))
+    Object.assign(tmuxBackend, { paneState })
+    const swapDeps = swap.paneSwapDeps(row, place())
+    row.sessionId = 's2'
+    swapDeps.keepAbandoned?.()
+    expect(deps.keepAbandonedConversation).toHaveBeenCalledWith(session())
+    expect(await swapDeps.engineEnded()).toBe(true)
+    paneState.mockResolvedValue('unknown')
+    expect(await swapDeps.engineEnded()).toBe(false)
+    expect(paneState).toHaveBeenCalledWith(runtime, '41:9')
+  })
+
+  // Not known is not another one: a restart is refused over either, and neither is the mark of a wait (#6146).
+  it.each<[string, string | undefined, string | null, string | true | undefined, string | null]>([
+    ['its own, which answers', '41:9', '41:9', undefined, '41:9'],
+    ['its own, when tmux does not answer now', '41:9', null, undefined, '41:9'],
+    ['none, when another answers', '41:9', '41:10', undefined, null],
+    ['none, with none on record, whichever answers', undefined, '41:9', undefined, null],
+    ['its own, where it waits for its engine', '41:9', '41:9', '41:9', '41:9'],
+    ['none, where it waits on another', '41:10', '41:10', '41:9', null],
+    ['none, where it waits on one nothing told', '41:9', '41:9', true, null],
+  ])('says which server the agent\'s pane is on: %s', async (_, record, now, awaitsEngine, said) => {
+    const row = session(awaitsEngine ? { processIdentity: null, awaitsEngine } : {}), serverOf = vi.fn(async () => record)
+    const { swap, tmuxBackend } = setup(row, { serverOf })
+    tmuxBackend.server.mockResolvedValue(now)
+    expect(await swap.paneSwapDeps(row, place()).server!()).toBe(said)
+    expect(serverOf).toHaveBeenCalledExactlyOnceWith('a1', runtime)
+    expect(tmuxBackend.server.mock.calls.length).toBeLessThanOrEqual(1)
+  })
+
+  it('needs no server for a pane whose backend gives no number out again', async () => {
+    const { swap, deps } = setup(session(), { serverOf: vi.fn(async () => undefined) })
+    expect(await swap.paneSwapDeps(session(), { backend: {}, runtime } as never).server!()).toBe(true)
+    expect(deps.serverOf).not.toHaveBeenCalled()
+  })
+
   it('prepares the resume, holds the pane open and respawns it in the home folder, saying why when tmux will not', async () => {
     const { deps, tmuxBackend, swap } = setup()
     const swapDeps = swap.paneSwapDeps(session(), place(), { env: { GRID_KEY: 'k' } })
@@ -232,17 +282,22 @@ describe('the pane-process swap', () => {
     // Asked of tmux with the relaunch's own environment, before anything is stopped.
     expect(await swapDeps.respawnRefusal?.()).toBe('too old')
     expect(await swap.paneSwapDeps(session(), place()).respawnRefusal?.()).toBeNull()
+    // Nor over a pane that may be someone else's: on another server than its own, or one nothing tells.
+    const waiting = session({ processIdentity: null, awaitsEngine: '7:1766000000' }), untold = createPaneSwap({ ...deps, serverOf: async () => undefined })
+    expect(await swap.paneSwapDeps(waiting, place()).respawnRefusal?.()).toBe('Its terminal did not answer.')
+    expect(await untold.paneSwapDeps(session(), place()).respawnRefusal?.()).toBe('Its terminal did not answer.')
     expect(await swapDeps.holdOpen()).toEqual({ ok: true })
     tmuxBackend.holdOpen.mockResolvedValueOnce({ state: 'failed', reason: 'pane gone' } as never).mockResolvedValueOnce({ state: 'unknown' } as never)
     expect(await swapDeps.holdOpen()).toEqual({ ok: false, reason: 'pane gone' })
     expect(await swapDeps.holdOpen()).toEqual({ ok: false, reason: 'could not re-arm remain-on-exit' })
     expect(await swapDeps.respawn(['claude', '--resume', 's1'])).toEqual({ ok: true })
-    expect(tmuxBackend.respawn).toHaveBeenCalledWith(runtime, { command: ['claude', '--resume', 's1'], cwd: homedir(), env: { GRID_KEY: 'k' } })
+    expect(tmuxBackend.respawn).toHaveBeenCalledWith(runtime, { command: ['claude', '--resume', 's1'], server: '41:9', cwd: homedir(), env: { GRID_KEY: 'k' } })
     tmuxBackend.respawn.mockResolvedValueOnce({ state: 'failed', reason: 'busy' } as never).mockResolvedValueOnce({ state: 'unknown' } as never)
-    expect(await swapDeps.respawn(['claude'])).toEqual({ ok: false, reason: 'busy' })
+    // Refused, it never reached the pane; unanswered, it may have.
+    expect(await swapDeps.respawn(['claude'])).toEqual({ ok: false, untouched: true, reason: 'busy' })
     expect(await swapDeps.respawn(['claude'])).toEqual({ ok: false, reason: 'tmux respawn-pane did not complete' })
     await swap.paneSwapDeps(session(), place()).respawn(['claude'])
-    expect(tmuxBackend.respawn).toHaveBeenLastCalledWith(runtime, { command: ['claude'], cwd: homedir() })
+    expect(tmuxBackend.respawn).toHaveBeenLastCalledWith(runtime, { command: ['claude'], server: '41:9', cwd: homedir() })
   })
 
   it('swaps a ptyhost pane through its own backend, which refuses no environment', async () => {
@@ -253,7 +308,7 @@ describe('the pane-process swap', () => {
     const swapDeps = swap.paneSwapDeps(session(), { backend: ptyBackend as never, runtime: pty }, { env: { GRID_KEY: 'k' }, clearPaneEnv: ['ANTHROPIC_BASE_URL'] }, null, current)
     expect(swapDeps.respawnRefusal).toBeUndefined()
     expect(await swapDeps.holdOpen()).toEqual({ ok: true })
-    expect(ptyBackend.holdOpen).toHaveBeenCalledWith(pty, current)
+    expect(ptyBackend.holdOpen).toHaveBeenCalledWith(pty, current, undefined)
     expect(await swapDeps.respawn(['claude'])).toEqual({ ok: true })
     // The grid's names leave what the pane was created with (tmux clears its session env instead).
     expect(ptyBackend.respawn).toHaveBeenCalledWith(pty, { command: ['claude'], current, cwd: homedir(), env: { GRID_KEY: 'k' }, clearEnv: ['ANTHROPIC_BASE_URL'] })
@@ -262,7 +317,7 @@ describe('the pane-process swap', () => {
     const waiting = swapDeps.waitForProcess()
     await vi.advanceTimersByTimeAsync(150 + ENGINE_SETTLE_MS)
     expect(await waiting).toEqual({ pid: 9, startMarker: 'm' })
-    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(ptyBackend, pty, 'claude')
+    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(ptyBackend, pty, 'claude', undefined)
     expect(tmuxBackend.holdOpen).not.toHaveBeenCalled()
     expect(tmuxBackend.respawn).not.toHaveBeenCalled()
     expect(tmuxBackend.respawnRefusal).not.toHaveBeenCalled()
@@ -286,6 +341,44 @@ describe('the pane-process swap', () => {
     await used.sleep?.(1)
     used.log?.('stopping')
     expect(log).toHaveBeenCalledWith('stopping')
+  })
+
+  // The row a restart leaves when it did not see its engine (#6146): that engine may have come up since.
+  it('stops the engine it finds in the pane of a row that names none, and starts over nothing it cannot read', async () => {
+    const bare = session({ processIdentity: null }), late = { pid: 77, executable: 'claude', startMarker: 'late' }
+    const { swap, deps, tmuxBackend } = setup(bare)
+    vi.mocked(lookupPaneEngineProcess).mockResolvedValueOnce({ ok: true, identity: late })
+    await swap.paneSwapDeps(bare, place()).terminate(250)
+    expect(deps.stopNative).toHaveBeenCalledOnce()
+    expect(lookupPaneEngineProcess).toHaveBeenCalledWith(tmuxBackend, runtime, 'claude', '41:9')
+    expect(terminateDeletedAgent).toHaveBeenCalledExactlyOnceWith({ ...bare, processIdentity: late }, expect.any(Object), 250)
+
+    vi.mocked(terminateDeletedAgent).mockClear()
+    vi.mocked(lookupPaneEngineProcess).mockResolvedValueOnce({ ok: false, unknown: false, reason: 'no engine' })
+    expect(await swap.paneSwapDeps(bare, place()).terminate()).toBe('gone')
+    vi.mocked(lookupPaneEngineProcess).mockResolvedValueOnce({ ok: false, unknown: true, reason: 'the process table could not be read' })
+    expect(await swap.paneSwapDeps(bare, place()).terminate()).toBe('failed')
+    // Stopped or replaced while it looked: nothing of the pane is this swap's any more.
+    let owned = true
+    vi.mocked(lookupPaneEngineProcess).mockImplementationOnce(async () => { owned = false; return { ok: true, identity: late } })
+    expect(await swap.paneSwapDeps(bare, place(), {}, null, () => owned).terminate()).toBe('not-ours')
+    expect(terminateDeletedAgent).not.toHaveBeenCalled()
+  })
+
+  it('ends what the engine started with it, as Close does, only where its background commands may end', async () => {
+    const { swap } = setup(), process_ = { pid: 42, executable: 'claude', startMarker: 'before' }, tree = [{ pid: 43, pgid: 43, startMarker: 'its command' }]
+    const into = { process: process_, row: session(), stopping: () => {}, signalled: () => {} }
+    vi.mocked(engineDescendants).mockResolvedValue(tree)
+    const used = async (endTree: boolean) => {
+      await swap.paneSwapDeps(session(), place(), {}, null, undefined, { ...into, endTree }).terminate()
+      return vi.mocked(terminateDeletedAgent).mock.lastCall![1]
+    }
+    const ends = await used(true)
+    expect(await ends.descendants!()).toBe(tree)
+    expect(engineDescendants).toHaveBeenCalledExactlyOnceWith(process_)
+    expect(ends.survivors).toBe(treeSurvivors)
+    const leaves = await used(false)
+    expect([leaves.descendants, leaves.survivors]).toEqual([undefined, undefined])
   })
 
   it('releases the conversation on its native server before signalling the terminal client', async () => {
@@ -344,7 +437,7 @@ describe('the pane-process swap', () => {
     await vi.advanceTimersByTimeAsync(150 + 300 + ENGINE_SETTLE_MS)
     expect(await waiting).toEqual(found)
     // Asked of the pane's own backend, about the pane being swapped.
-    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(tmuxBackend, runtime, 'claude')
+    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(tmuxBackend, runtime, 'claude', '41:9')
     const never = swap.paneSwapDeps(session(), place()).waitForProcess()
     // 150, 300, 600, then 750 ms at a time: the budget is spent on the look that crosses 8 s.
     await vi.advanceTimersByTimeAsync(9_000)
@@ -406,9 +499,222 @@ describe('the pane-process swap', () => {
     expect(log).toHaveBeenCalledWith('swapped')
   })
 
+  describe('the relaunch mark', () => {
+    const RECORDS = '{"type":"user"}\n{"type":"assistant"}\n'
+    let folder: string
+    let transcriptPath: string
+    beforeEach(() => {
+      folder = mkdtempSync(join(tmpdir(), 'swap-mark-'))
+      transcriptPath = join(folder, 'transcript.jsonl')
+      writeFileSync(transcriptPath, RECORDS)
+    })
+    afterEach(() => { rmSync(folder, { recursive: true, force: true }) })
+
+    it.each(['grok', 'commandcode', 'cursor', 'copilot', 'pi'])('marks where the new %s engine\'s writing begins, for a restart, a retarget and a host move alike', (engine) => {
+      const note = vi.fn()
+      const row = session({ engine: engine as RegisteredSession['engine'], transcriptPath })
+      const { swap } = setup(row, { relaunchMarks: { note } })
+      swap.paneSwapDeps(row, latest).relaunching!()
+      expect(note).toHaveBeenCalledExactlyOnceWith('s1', RECORDS.length, true)
+    })
+
+    it.each(['claude', 'codex', 'opencode', 'hermes'])('marks nothing for %s: its attach stays as it is today', (engine) => {
+      const note = vi.fn()
+      const row = session({ engine: engine as RegisteredSession['engine'], transcriptPath })
+      const { swap } = setup(row, { relaunchMarks: { note } })
+      swap.paneSwapDeps(row, latest).relaunching?.()
+      expect(note).not.toHaveBeenCalled()
+    })
+
+    it('marks nothing for a row with no conversation or no transcript on disk', () => {
+      const note = vi.fn()
+      for (const row of [session({ engine: 'grok', sessionId: '', transcriptPath }), session({ engine: 'grok', transcriptPath: undefined }),
+        session({ engine: 'grok', transcriptPath: join(folder, 'missing.jsonl') })]) {
+        setup(row, { relaunchMarks: { note } }).swap.paneSwapDeps(row, latest).relaunching?.()
+      }
+      expect(note).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('into another row\'s home', () => {
+    const recorded = { pid: 42, executable: 'codex', startMarker: 'old' }
+    /** The row once its restart is on record: in its old home, with no process. */
+    const row = (over: Partial<RegisteredSession> = {}) => session({ engine: 'codex', codexHome: '/home-a', processIdentity: null, resumeOnly: true, ...over })
+    const into = (over: object = {}) => ({ process: recorded, row: row({ codexHome: '/home-b' }), stopping: vi.fn(), signalled: vi.fn(), ...over })
+
+    it('stops the recorded process, which the row no longer has, in the home it ran in', async () => {
+      const { deps, swap } = setup(row())
+      await swap.paneSwapDeps(row(), place(), {}, null, () => true, into()).terminate(250)
+      // Its server is asked with the process too: how that client was started says whose server it is on.
+      expect(deps.stopNative).toHaveBeenCalledWith(row({ processIdentity: recorded }), expect.any(Function))
+      const [target, used, after] = vi.mocked(terminateDeletedAgent).mock.lastCall!
+      expect(target).toEqual(row({ processIdentity: recorded }))
+      expect(after).toBe(250)
+      // The row still has no process, and is still the one being swapped.
+      expect(used.current?.()).toBe(true)
+    })
+
+    it('says once that the old engine is stopping, in one step with the last check and before its server is asked', async () => {
+      const { deps, swap } = setup(row())
+      const calls: string[] = []
+      vi.mocked(deps.stopNative).mockImplementationOnce(async () => { calls.push('stopNative') })
+      vi.mocked(terminateDeletedAgent).mockImplementationOnce(async () => { calls.push('signal'); return 'terminated' })
+      const stopping = vi.fn(() => { calls.push('stopping') })
+      const done = swap.paneSwapDeps(row(), place(), {}, null, () => { calls.push('current'); return true }, into({ stopping })).terminate()
+      expect(calls.slice(0, 2)).toEqual(['current', 'stopping'])
+      expect(await done).toBe('terminated')
+      expect(calls.filter(call => call !== 'current')).toEqual(['stopping', 'stopNative', 'signal'])
+    })
+
+    it('says that a signal went out, and not for one that could not be sent', async () => {
+      const { swap } = setup(row()), target = into()
+      await swap.paneSwapDeps(row(), place(), {}, null, () => true, target).terminate()
+      const { kill } = vi.mocked(terminateDeletedAgent).mock.lastCall![1]
+      const sent = vi.spyOn(process, 'kill').mockImplementationOnce(() => { throw Object.assign(Error('fixture'), { code: 'EPERM' }) }).mockImplementation(() => true)
+      expect(() => kill(42, 'SIGTERM')).toThrow('fixture')
+      expect(target.signalled).not.toHaveBeenCalled()
+      kill(42, 'SIGTERM')
+      expect(sent).toHaveBeenLastCalledWith(42, 'SIGTERM')
+      expect(target.signalled).toHaveBeenCalledOnce()
+    })
+
+    it('stops nothing, and does not say it is stopping, once the swap no longer holds', async () => {
+      const { deps, swap } = setup(row())
+      const target = into()
+      expect(await swap.paneSwapDeps(row(), place(), {}, null, () => false, target).terminate()).toBe('not-ours')
+      expect(target.stopping).not.toHaveBeenCalled()
+      expect(deps.stopNative).not.toHaveBeenCalled()
+      expect(terminateDeletedAgent).not.toHaveBeenCalled()
+    })
+
+    it('finds the engine gone when no process was recorded and none is in the pane', async () => {
+      const { swap } = setup(row())
+      expect(await swap.paneSwapDeps(row(), place(), {}, null, () => true, into({ process: null })).terminate()).toBe('gone')
+      expect(terminateDeletedAgent).not.toHaveBeenCalled()
+    })
+
+    it('prepares the history of the home the launch goes to', async () => {
+      const { deps, swap } = setup(row())
+      await swap.paneSwapDeps(row(), place(), {}, null, () => true, into()).prepareResume!()
+      expect(deps.prepareSessionResume).toHaveBeenCalledExactlyOnceWith(row({ codexHome: '/home-b' }), expect.any(Function))
+    })
+
+    it.each(['claude', 'codex'] as const)('marks where the new %s engine\'s writing begins in that home\'s file', (engine) => {
+      const folder = mkdtempSync(join(tmpdir(), 'swap-into-'))
+      try {
+        const there = join(folder, 'there.jsonl'), here = join(folder, 'here.jsonl')
+        writeFileSync(there, '{"type":"user"}\n')
+        writeFileSync(here, '{"type":"user"}\n{"type":"assistant"}\n')
+        const note = vi.fn()
+        const { swap } = setup(row({ engine }), { relaunchMarks: { note } })
+        swap.paneSwapDeps(row({ engine, transcriptPath: here }), place(), {}, null, () => true, into({ row: row({ engine, transcriptPath: there }) })).relaunching!()
+        expect(note).toHaveBeenCalledExactlyOnceWith('s1', 16, true)
+      } finally { rmSync(folder, { recursive: true, force: true }) }
+    })
+  })
+
+  describe('what the conversation runs now (#6038)', () => {
+    const KEPT = { args: ['--effort', 'max'], rule: 'command' } as const
+    /** The core's ask as main.ts gives it (core/agents/launch.ts `askRunning`), its worker's answer [answer]. */
+    const asking = (answer: unknown = KEPT, calls: string[] = []) => {
+      const readRunning = vi.fn(async (_engine: string, _ask: RestartAsk) => { calls.push('read'); return answer })
+      const { askRunning } = createLaunchHelpers({ authority: () => () => true, prepareApiTools: () => {}, launchOverridesDeps: {} as never,
+        setGridLaunch: () => true, prepareResume: async () => ({ repairedItems: 0 }), readRunning, runningHosted: () => true })
+      return { readRunning, askRunning }
+    }
+    const running = (over: Partial<RegisteredSession> = {}) => session({ transcriptPath: '/projects/-work/s1.jsonl', cliVersion: '2.1.357', ...over })
+    const built = () => vi.mocked(buildEngineLaunchArgv).mock.lastCall![1]!
+    beforeEach(() => { vi.spyOn(console, 'log').mockImplementation(() => {}) })
+    afterEach(() => { vi.mocked(console.log).mockRestore() })
+
+    it('a restart asks after the old engine stopped and its conversation is prepared, and passes the answer', async () => {
+      const calls: string[] = []
+      const { readRunning, askRunning } = asking(KEPT, calls)
+      vi.mocked(terminateDeletedAgent).mockImplementationOnce(async () => { calls.push('stop'); return 'terminated' })
+      vi.mocked(buildEngineLaunchArgv).mockImplementationOnce(() => { calls.push('argv'); return ['claude'] })
+      const { swap } = setup(running(), { askRunning, prepareSessionResume: vi.fn(async () => { calls.push('prepare') }) })
+      const identity = { pid: 9, startMarker: 'new', executable: 'claude' }
+      const outcome = await restartAgent({ engine: 'claude', sessionId: 's1', resumeOnly: true }, false,
+        { ...swap.paneSwapDeps(running(), place(), { extraArgs: ['--mcp-config', '/c.json'] }), waitForProcess: async () => identity })
+      expect(outcome).toMatchObject({ ok: true })
+      expect(calls).toEqual(['stop', 'prepare', 'read', 'argv'])
+      expect(readRunning).toHaveBeenCalledExactlyOnceWith('claude', { sessionId: 's1', transcriptPath: '/projects/-work/s1.jsonl', cliVersion: '2.1.357', launchMode: false })
+      expect(built()).toMatchObject({ resumeSessionId: 's1', extraArgs: ['--mcp-config', '/c.json', '--effort', 'max'] })
+    })
+
+    it('no answer: the relaunch has the words it was built with', async () => {
+      for (const extraArgs of [['--model', 'opus', '--effort', 'high'], undefined]) {
+        const { askRunning } = asking(null)
+        const prepared = setup(running(), { askRunning }).swap.paneSwapDeps(running(), place(), extraArgs ? { extraArgs } : {})
+        await prepared.prepareResume!()
+        prepared.buildArgv({ resumeSessionId: 's1', bypassPermission: false })
+        if (extraArgs) expect(built().extraArgs).toEqual(extraArgs)
+        else expect(built()).not.toHaveProperty('extraArgs')
+      }
+    })
+
+    it('the answer takes the place of the launch model\'s words and Codex\'s remembered -m; the owner\'s words stay last', async () => {
+      const cases = [
+        { engine: 'claude', extraArgs: ['--model', 'opus', '--mcp-config', '/c.json', '--effort', 'high'], answer: KEPT,
+          kept: ['--mcp-config', '/c.json', '--effort', 'max'] },
+        { engine: 'codex', extraArgs: ['-c', 'model_provider="own"', '-m', 'gpt-5.4'],
+          answer: { args: ['-m', 'gpt-5.5', '-c', 'model_reasoning_effort="xhigh"'], rule: 'thread' },
+          kept: ['-c', 'model_provider="own"', '-m', 'gpt-5.5', '-c', 'model_reasoning_effort="xhigh"'] },
+        // `/effort auto` with no reply since: the model's default, so the launch's own pairs go and none come.
+        { engine: 'claude', extraArgs: ['--model', 'opus', '--effort', 'high'], answer: { args: [], rule: 'auto' }, kept: [] },
+      ] as const
+      for (const { engine, extraArgs, answer, kept } of cases) {
+        const row = running({ engine, transcriptPath: engine === 'codex' ? '/sessions/rollout-2026-12-23T10-00-00-s1.jsonl' : '/projects/-work/s1.jsonl' })
+        const { askRunning } = asking(answer)
+        const prepared = setup(row, { askRunning }).swap.paneSwapDeps(row, place(), { extraArgs: [...extraArgs], ownerArgs: ['--chrome'] })
+        await prepared.prepareResume!()
+        prepared.buildArgv({ resumeSessionId: 's1', bypassPermission: false })
+        expect(built().extraArgs ?? []).toEqual(kept)
+        expect(built().ownerArgs).toEqual(['--chrome'])
+      }
+    })
+
+    it('a swap onto or off a grid asks nothing', async () => {
+      const grid = { launch: { grid: 'g' } } as never
+      for (const [row, launch] of [[running({ gridLaunch: grid }), {}], [running(), { gridLaunchRecord: grid }]] as const) {
+        const { readRunning, askRunning } = asking()
+        const prepared = setup(row, { askRunning }).swap.paneSwapDeps(row, place(), { ...launch, extraArgs: ['--grid'] })
+        await prepared.prepareResume!()
+        prepared.buildArgv({ resumeSessionId: 's1', bypassPermission: false })
+        expect(readRunning).not.toHaveBeenCalled()
+        expect(built().extraArgs).toEqual(['--grid'])
+      }
+    })
+
+    it('a restart with no conversation to resume asks nothing', async () => {
+      const { readRunning, askRunning } = asking()
+      const { swap } = setup(running({ sessionId: '' }), { askRunning })
+      vi.mocked(terminateDeletedAgent).mockImplementationOnce(async () => 'terminated')
+      const outcome = await restartAgent({ engine: 'claude', sessionId: '' }, false,
+        { ...swap.paneSwapDeps(running({ sessionId: '' }), place()), waitForProcess: async () => ({ pid: 9, startMarker: 'new', executable: 'claude' }) })
+      expect(outcome).toMatchObject({ ok: true, resumed: false })
+      expect(readRunning).not.toHaveBeenCalled()
+    })
+
+    it('the read is of the conversation the swap reopens: a home restart\'s copy', async () => {
+      const original = running({ transcriptPath: '/home-a/projects/-work/s1.jsonl' }), copy = running({ transcriptPath: '/home-b/projects/-work/s1.jsonl' })
+      const { readRunning, askRunning } = asking()
+      const { swap } = setup(original, { askRunning })
+      const into = { process: null, row: copy, stopping: () => {}, signalled: () => {} }
+      await swap.paneSwapDeps(original, place(), {}, null, () => true, into).prepareResume!()
+      // Its way back, the second try, reopens the original.
+      await swap.paneSwapDeps(original, place(), {}, null, () => true).prepareResume!()
+      expect(readRunning.mock.calls.map(([, ask]) => ask.transcriptPath)).toEqual(['/home-b/projects/-work/s1.jsonl', '/home-a/projects/-work/s1.jsonl'])
+    })
+  })
+
   it('reads the live process\'s bypass flag, and says no when it cannot find the process', async () => {
     const { swap } = setup()
     expect(await swap.liveBypassPermission(session())).toBe(false)
+    // A row that names no process has none to look for.
+    vi.mocked(processRows).mockClear()
+    expect(await swap.liveBypassPermission(session({ processIdentity: null }))).toBe(false)
+    expect(processRows).not.toHaveBeenCalled()
     const identity = { pid: 42, startMarker: 'm1' }
     expect(await swap.liveBypassPermission(session({ processIdentity: identity } as Partial<RegisteredSession>))).toBe(false)
     vi.mocked(processRows).mockResolvedValue([{ pid: 42, startMarker: 'other', args: 'claude' }, { pid: 42, startMarker: 'm1', args: 'claude --dangerously-skip-permissions' }] as never)

@@ -1,0 +1,15 @@
+{
+  "recipe_ref": "om-oat-and-raisin-biscuits",
+  "source": "https://api.larderkin.io/v1/recipes/analyse",
+  "retrieved_at": "2026-11-18T10:42:00Z",
+  "basis": "whole recipe",
+  "totals": {
+    "energy_kcal": 3264,
+    "fat_g": 128.4,
+    "saturates_g": 72.6,
+    "carbohydrate_g": 468,
+    "sugars_g": 196.8,
+    "protein_g": 52.8,
+    "salt_g": 1.92
+  }
+}

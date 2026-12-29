@@ -8,6 +8,9 @@ import type { HostAgent, HostAgentState } from './types.js'
 
 /** The wall clock the test starts at; the sessions' times are set against it. */
 const WALL = 1_700_000_000_000
+const fake = (...parts: string[]) => parts.join('')
+const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
 const HOUR = 3600_000
 /** The test's message ids, in opencode's form, which the client holds them to. */
 const messageIdOf = (n: number) => `msg_${n.toString(16).padStart(12, '0')}${'A'.repeat(14)}`
@@ -662,6 +665,13 @@ describe("the opencode source (docs/plans/2026-11-17-dial-opencode-design.md)", 
       expect(row(s, 'ses_l')?.cwd).toBe(`/${'d'.repeat(4095)}`)
     })
 
+    it('a session titled with a key is named masked', async () => {
+      server.session({ id: 'ses_k', title: `Deploy with ${KEY}`, updated: WALL - 1000 })
+      const s = setup()
+      await live(s)
+      expect(row(s, 'ses_k')?.name).toBe('Deploy with [secret]')
+    })
+
     it('each listed state', async () => {
       server.session({ id: 'ses_run', updated: WALL - 1000 })
       server.session({ id: 'ses_ask', updated: WALL - 2000 })
@@ -1039,6 +1049,17 @@ describe("the opencode source (docs/plans/2026-11-17-dial-opencode-design.md)", 
       expect(s.source.list().map(({ sessionId, lastAnswer }) => [sessionId, lastAnswer])).toEqual(cases.map(([id, , answer]) => [id, answer]))
     })
 
+    it('a last answer with a key across 300 shows no fragment', async () => {
+      // The key starts at character 292, so a cut at 299 before masking would keep its first 7 characters.
+      const words = `${'w'.repeat(291)} ${KEY} after`
+      server.session({ id: 'ses_k', updated: WALL - 1000 })
+      server.answer(message('ses_k'), { status: 200, json: { data: [{ id: 'msg_x', type: 'assistant', time: { created: WALL }, content: [{ type: 'text', text: words }] }], cursor: {} } })
+      const s = setup()
+      await live(s)
+      const answer = row(s, 'ses_k')?.lastAnswer ?? ''
+      expect(answer).toBe(`${'w'.repeat(291)}…`)
+    })
+
     it('each turn\'s end reads it once; a read that lands after a newer turn started is dropped; a turn that ends while a read is under way is read once more', async () => {
       server.session(API)
       const gate = gated(opencode())
@@ -1244,7 +1265,7 @@ describe("the opencode source (docs/plans/2026-11-17-dial-opencode-design.md)", 
       }
       const refused = async (reason: string, text = 'run the tests', of: HostAgent = api()) => {
         const calls = prompt.mock.calls.length
-        expect(await s.source.send(of, text)).toEqual({ ok: false, reason })
+        expect(await s.source.send(of, text)).toEqual(reason === BUSY ? { ok: false, reason, busy: true } : { ok: false, reason })
         return prompt.mock.calls.length - calls
       }
       let permission = ''
@@ -1289,14 +1310,53 @@ describe("the opencode source (docs/plans/2026-11-17-dial-opencode-design.md)", 
       expect(s.counts).toEqual(['too-long', 'no-answer', 'no-answer', 'no-answer'])
     })
 
+    // Words under way make newer ones busy, which the row does not show: when they end with nothing opencode will tell of,
+    // that the session is free again is told, so words held for it go (#5177). Words that landed start a turn, and a busy or
+    // waiting session ends its turn or its permission, which opencode tells itself.
+    it('words under way that end unsent tell a change, unless opencode tells one itself', async () => {
+      server.session(API)
+      const real = opencode()
+      const prompt = vi.fn(real.prompt)
+      const s = setup({ client: { ...real, prompt } })
+      await live(s)
+      const api = () => row(s, 'ses_a1')!
+      for (const [outcome, told] of [['failed', 1], ['gone', 1], ['throws', 1], ['sent', 0], ['busy', 0], ['waiting', 0]] as const) {
+        let answer!: () => void
+        prompt.mockImplementationOnce(() => new Promise((resolve, reject) => {
+          answer = () => outcome === 'throws' ? reject(new Error('boom')) : resolve(outcome)
+        }))
+        const first = s.source.send(api(), 'run the tests').catch(() => 'threw')
+        expect(await s.source.send(api(), 'and then')).toEqual({ ok: false, reason: BUSY, busy: true })
+        const changes = s.changes
+        answer()
+        await first
+        expect(s.changes - changes, outcome).toBe(told)
+        expect(api().state).toBe('idle')
+      }
+    })
+
     it('a session that started a turn since the last event is busy by the client\'s own read', async () => {
       server.session(API)
       const s = setup()
       await live(s)
       server.answer(ACTIVE, { status: 200, json: { data: { ses_a1: { type: 'running' } } } })
-      expect(await s.source.send(row(s, 'ses_a1')!, 'run the tests')).toEqual({ ok: false, reason: BUSY })
+      expect(await s.source.send(row(s, 'ses_a1')!, 'run the tests')).toEqual({ ok: false, reason: BUSY, busy: true })
       expect(s.counts).toEqual(['busy'])
       expect(count(server, POST)).toBe(0)
+    })
+
+    // The busy refusal alone is held outside a pane (#5177): a permission open in opencode is answered there.
+    it('its busy refusal says busy as data; its waiting refusal does not', async () => {
+      server.session(API)
+      const s = setup()
+      await live(s)
+      server.start('ses_a1')
+      await s.until(() => row(s, 'ses_a1')?.state === 'working')
+      expect(await s.source.send(row(s, 'ses_a1')!, 'run the tests')).toEqual({ ok: false, reason: BUSY, busy: true })
+      server.ask('ses_a1')
+      await s.until(() => row(s, 'ses_a1')?.state === 'needs-you')
+      expect(await s.source.send(row(s, 'ses_a1')!, 'run the tests'))
+        .toEqual({ ok: false, reason: 'Fix the login test is waiting for your answer in opencode.' })
     })
 
     it('each dial command has an id of its own', async () => {

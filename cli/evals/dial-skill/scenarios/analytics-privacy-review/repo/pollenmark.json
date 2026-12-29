@@ -1,0 +1,8 @@
+{
+  "project": "loamhatch-web",
+  "region": "eu",
+  "retention_months": 60,
+  "replay": {
+    "retention_days": 30
+  }
+}

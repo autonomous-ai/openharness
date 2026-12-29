@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Asker } from '../../core/api.js'
 import type { EngineTranscript } from '../facets/transcript.js'
+import { TranscriptRefused } from '../kit/transcriptOpen.js'
 import { createHash } from 'node:crypto'
 import { READER_HISTORY, READER_IN_FLIGHT, READER_LAST_TURN, READER_PART, READER_PARTED_BYTES } from '../worker/protocol.js'
 import { otherEngineRequests, runOtherEngines } from './otherEnginesProcess.js'
@@ -149,6 +150,15 @@ describe('the other engines\' readers in their worker', () => {
     expect(await t.read()).toEqual({ version: 1, answer: page })
   })
 
+  it.each([READER_HISTORY, READER_LAST_TURN])('%s: a refused transcript is answered by its own code, and any other failure as before', async (type) => {
+    const t = setup()
+    const fails = (error: Error) => { t.reader.historyPage.mockRejectedValue(error); t.reader.lastTurnText.mockRejectedValue(error) }
+    fails(new TranscriptRefused('not-a-file'))
+    expect(await t.requests[type]({ version: 1, session, ask: {} }, asker)).toEqual(failed('ENGINE_TRANSCRIPT_REFUSED', false))
+    fails(new Error('disk'))
+    expect(await t.requests[type]({ version: 1, session, ask: {} }, asker)).toEqual(failed('ENGINE_UNAVAILABLE'))
+  })
+
   it('sends a reply past one frame in parts, each once, keeping a few, and refuses one past the parts\' bound', async () => {
     const t = setup({ inline: 64, part: 50, parted: 400 })
     const big = { events: [{ type: 'text_delta', payload: { content: 'x'.repeat(100) } }], timestamp: page.timestamp }
@@ -191,7 +201,7 @@ describe('the other engines\' readers in their worker', () => {
     const watcher = { on: vi.fn(), start: vi.fn(), addSession: vi.fn(async () => {}), removeSession: vi.fn(async () => {}),
       pollSession: vi.fn(async () => {}), stop: vi.fn(() => closed.promise) }
     const service = otherEngineRequests(watcher as never)
-    const open = (token: string) => service.call(STREAM_OPEN, { version: STREAM_VERSION, token, live: false, abandon: false, held: false,
+    const open = (token: string) => service.call(STREAM_OPEN, { version: STREAM_VERSION, token, live: false, held: false,
       session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: file, store: null } }, 1_000)
     try {
       expect(await open('first')).toHaveProperty('answer')

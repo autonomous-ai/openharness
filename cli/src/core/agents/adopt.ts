@@ -1,9 +1,10 @@
 /** Core decides admission. Search supplies observations, never ownership or control authority. */
-import { existsSync } from 'node:fs'
 import type { AgentEngine } from '../../engines/types.js'
 import { engineLabel } from '../../lib/agentNames.js'
 import { externalSessionRequest, externalUnavailable, type ExternalSessionAnswer, type ExternalSessionRequest } from '../../lib/externalSessionWire.js'
 import type { SessionOwner } from '../../lib/sessionSearch/external.js'
+import { FOLDER_NOT_ANSWERING } from '../../lib/workspaceCheck.js'
+import { withFolder, type InspectedAnswer } from './externalInspect.js'
 
 /** Said for every SESSION_IN_HARNESS, with what to do: 15 refusals on Oct 22 and 26 only said what was wrong. */
 const IN_HARNESS = 'This conversation is already open in a harness on this machine. Open that harness instead.'
@@ -13,7 +14,7 @@ export interface AdoptDeps {
   held(id: string): boolean
 }
 
-export function adoptionDecision(sessionId: string, engine: AgentEngine, takeOver: 'idle' | 'now' | 'wait' | null, answer: ExternalSessionAnswer, held: (id: string) => boolean): { ok: true; cwd: string; title: string; owner: SessionOwner | null; busy: boolean; launchArgs: readonly string[] } | { ok: false; error: string; detail: string } {
+export function adoptionDecision(sessionId: string, engine: AgentEngine, takeOver: 'idle' | 'now' | 'wait' | null, answer: InspectedAnswer, held: (id: string) => boolean): { ok: true; cwd: string; title: string; owner: SessionOwner | null; busy: boolean; launchArgs: readonly string[] } | { ok: false; error: string; detail: string } {
     if (held(sessionId)) {
       return { ok: false, error: 'SESSION_IN_HARNESS', detail: IN_HARNESS }
     }
@@ -32,7 +33,8 @@ export function adoptionDecision(sessionId: string, engine: AgentEngine, takeOve
     }
     // The Codex app keeps a thread in a folder of its own, which people tidy away. Checked before
     // anything is stopped: a take-over that then cannot open would only have closed it.
-    if (!existsSync(found.cwd)) {
+    if (answer.folder === 'not-answering') return { ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING }
+    if (answer.folder === 'missing') {
       return { ok: false, error: 'SESSION_FOLDER_GONE', detail: `The folder it ran in is gone: ${found.cwd}` }
     }
     const title = found.title
@@ -68,7 +70,7 @@ export function createAdoption(deps: AdoptDeps) {
   }
   return {
     adoptableSession: async (sessionId: string, engine: AgentEngine, takeOver: 'idle' | 'now' | 'wait' | null) =>
-      adoptionDecision(sessionId, engine, takeOver, await inspect(sessionId, engine), deps.held),
+      adoptionDecision(sessionId, engine, takeOver, await withFolder(await inspect(sessionId, engine)), deps.held),
     heldBy: async (sessionId: string, owner: SessionOwner): Promise<'same' | 'free' | 'other'> => {
       const answer = await inspect(sessionId, owner.engine)
       if (!answer.ok) return 'other'

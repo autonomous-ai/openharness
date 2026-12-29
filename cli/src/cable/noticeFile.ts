@@ -3,15 +3,18 @@
 // It is this computer's, so it lives in the daemon's data folder beside dial-notify.json. One writer: the devices'
 // process.
 import { closeSync, openSync, readSync } from 'node:fs'
-import { NOTICE_LINE_MAX_BYTES } from '../lib/dialNotice.js'
+import { NOTICE_FULL_MAX_BYTES, NOTICE_LINE_MAX_BYTES, noticeKind } from '../lib/dialNotice.js'
 import { errorKind } from '../lib/log.js'
 import { atomicWriteFile, jsonObject, readState } from '../lib/secureState.js'
 import { SHOWN_ONLY_PREFIX } from './cableSession.js'
-import { NOTICE_KEY_MAX_CHARS, NOTICE_KEYS_MAX, NOTICES_PENDING_MAX, type StoredNotice } from './notices.js'
+import { dialText } from './dialText.js'
+import { cardId, NOTICE_KEY_MAX_CHARS, NOTICE_KEYS_MAX, NOTICES_PENDING_MAX, type StoredNotice } from './notices.js'
 
 export const NOTICES_FILE = 'dial-notices.json'
-/** Twenty cards are about 10 KB; anything much larger is not ours, and reading it whole would cost the start. */
-export const NOTICES_FILE_MAX_BYTES = 32 * 1024
+/** Forty of the largest cards the desk makes (every field at its widest, the line and the whole text all quotes, each
+ *  written as two bytes) are under 160 KB, so a write never leaves one out for its size; anything much larger is not
+ *  ours, and reading it whole would cost the start. */
+export const NOTICES_FILE_MAX_BYTES = 192 * 1024
 /** Changes that come close together (a card ended and the next shown, an agent's lists) are one write. */
 export const NOTICES_WRITE_MS = 1_000
 
@@ -30,6 +33,11 @@ type Dropped = 'long' | 'json' | 'version' | 'shape' | 'unreadable'
 const sized = (value: unknown, min: number, max: number): value is string =>
   typeof value === 'string' && value.length >= min && value.length <= max
 
+/** A text the dial draws something of, within [max] bytes: one of spaces and line breaks alone cleans to '', and no card
+ *  the desk makes is like that. */
+const drawn = (value: unknown, max: number): value is string =>
+  typeof value === 'string' && Buffer.byteLength(value) <= max && dialText(value, max) !== ''
+
 const isWho = (who: unknown): boolean => {
   if (typeof who !== 'object' || who === null) return false
   const { name, engine, machine } = who as Record<string, unknown>
@@ -39,21 +47,36 @@ const isWho = (who: unknown): boolean => {
 /** The reader's and the writer's one check, so a card written is a card read back. */
 const isStoredNotice = (card: unknown): card is StoredNotice => {
   if (typeof card !== 'object' || card === null) return false
-  const { agentId, keys, id, line, host, who, at } = card as Record<string, unknown>
+  const { agentId, keys, id, line, full, host, who, at, prompted } = card as Record<string, unknown>
   return sized(agentId, 1, 64)
     && Array.isArray(keys) && keys.length <= NOTICE_KEYS_MAX && keys.every((key) => sized(key, 1, NOTICE_KEY_MAX_CHARS))
     && sized(id, 0, 64) && id.startsWith(SHOWN_ONLY_PREFIX)
-    && typeof line === 'string' && line !== '' && Buffer.byteLength(line) <= NOTICE_LINE_MAX_BYTES
+    && drawn(line, NOTICE_LINE_MAX_BYTES)
+    && (full === undefined || drawn(full, NOTICE_FULL_MAX_BYTES))
     && sized(host, 0, 32)
     && (who === undefined || isWho(who))
     && typeof at === 'number' && Number.isSafeInteger(at) && at >= 0
+    && (prompted === undefined || typeof prompted === 'boolean')
+}
+
+/** No two cards of one id: each is closed by its id. */
+const distinct = (cards: readonly StoredNotice[]): boolean => new Set(cards.map(({ id }) => cardId(id))).size === cards.length
+
+/** The cards as the desk keeps them: an agent's newest proceeding card alone, its last in the file, which is oldest
+ *  first (notices.ts fit). A file with more, which the desk never writes, loses only the older ones, never every agent's
+ *  cards, as a refusal of the whole file would. Its waiting and plain cards are not held to the desk's ten here: a look
+ *  can move more onto one agent, and the desk keeps every one (notices.ts look), so they all read back. */
+const fitted = (cards: readonly StoredNotice[]): StoredNotice[] => {
+  const newest = new Map<string, StoredNotice>()
+  for (const card of cards) if (noticeKind(card.line) === 'proceeding') newest.set(card.agentId, card)
+  return cards.filter((card) => noticeKind(card.line) !== 'proceeding' || newest.get(card.agentId) === card)
 }
 
 /** A card of its known fields only: what another build added is not carried. */
-const known = ({ agentId, keys, id, line, host, who, at }: StoredNotice): StoredNotice => ({
-  agentId, keys: [...keys], id, line, host,
+const known = ({ agentId, keys, id, line, full, host, who, at, prompted }: StoredNotice): StoredNotice => ({
+  agentId, keys: [...keys], id, line, ...(full !== undefined && { full }), host,
   ...(who && { who: { name: who.name, engine: who.engine, machine: who.machine } }),
-  at,
+  at, ...(prompted !== undefined && { prompted }),
 })
 
 /** The file's cards; none when there is no file; or the word that says why it is dropped whole. */
@@ -82,9 +105,10 @@ const read = (file: string): StoredNotice[] | Dropped => {
   if (parsed.v !== 1) return 'version'
   const { cards } = parsed
   if (!Array.isArray(cards) || cards.length > NOTICES_PENDING_MAX || !cards.every(isStoredNotice)) return 'shape'
-  // One card an agent, as the desk keeps them.
-  if (new Set(cards.map((card) => card.agentId)).size < cards.length) return 'shape'
-  return cards.map(known)
+  // An older CLI (a rollback), which keeps fewer cards (five waiting and one other an agent, twenty in all, 96 KiB),
+  // drops a file with more once, as `shape` or `long`: cards lost, never wrong.
+  if (!distinct(cards)) return 'shape'
+  return fitted(cards).map(known)
 }
 
 const textOf = (cards: readonly StoredNotice[]): string => `${JSON.stringify({ v: 1, cards })}\n`

@@ -1,0 +1,27 @@
+# Kilnrun pipeline for quernvale-shop. Reference: https://docs.kilnrun.dev/pipelines
+version: 2
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths: [src/**, e2e/**, test/**, package.json]
+
+jobs:
+  lint:
+    runs-on: kiln-2core
+    steps:
+      - run: npm run lint
+
+  test:
+    runs-on: kiln-2core
+    timeout: 10m
+    steps:
+      - run: npm test
+
+  e2e:
+    runs-on: kiln-2core
+    needs: [test]
+    timeout: 40m
+    steps:
+      - run: npm run e2e

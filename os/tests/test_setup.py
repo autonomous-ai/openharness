@@ -465,6 +465,27 @@ class FactoryReset(unittest.TestCase):
             self.assertEqual(wifi, [('connection', 'delete', 'uuid', 'u-home')])
             self.assertTrue((state / 'now').exists() and (state / 'phone').exists())
 
+    def test_a_computer_with_its_harness_in_the_home_gets_its_factory_home_back(self):
+        # Omarchy (os/platforms/omarchy): the CLI, Node and the daemon's unit live in the home, and the
+        # skeleton alone left a computer with no Harness, offering a hotspot it could never sign in from.
+        with tempfile.TemporaryDirectory() as folder:
+            home = self.home(folder)
+            factory = Path(folder) / 'factory-home.tar.zst'
+            factory.touch()
+            with patch.object(setup, 'FACTORY_HOME', factory):
+                _, commands, _ = self.run_reset(home)
+            self.assertEqual(list(home.iterdir()), [])
+            self.assertIn(['tar', '--zstd', '-xpf', str(factory), '-C', str(home)], commands)
+            self.assertNotIn(['cp', '-a', '/etc/skel/.', str(home)], commands)
+            self.assertIn(['chown', '-R', '1000:1000', str(home)], commands)
+
+    def test_the_account_is_me_unless_the_computer_names_another(self):
+        with tempfile.TemporaryDirectory() as folder:
+            named = Path(folder) / 'user'
+            self.assertEqual(setup.account_name(named), 'me')
+            named.write_text('test\n')
+            self.assertEqual(setup.account_name(named), 'test')
+
     def test_off_its_account_while_signed_in_then_every_process_before_the_files(self):
         with tempfile.TemporaryDirectory() as folder:
             self.run_reset(self.home(folder))

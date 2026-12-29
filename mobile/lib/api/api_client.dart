@@ -11,6 +11,7 @@ import '../viewer/device_ack.dart';
 import '../viewer/device_log.dart';
 import '../viewer/device_log_sync.dart'
     show DeviceLogAppendAnswer, DeviceLogFetched;
+import '../viewer/direct_auth_api.dart' show DirectAuthException;
 import 'access_token_source.dart';
 import 'bearer_auth_interceptor.dart';
 import 'multipart_body.dart';
@@ -55,6 +56,26 @@ class ApiClient {
     return Map<String, dynamic>.from(unwrapApiResponse(response) as Map);
   }
 
+  /// The account's experiments, one choice for all its computers (backend/src/routes/experimentalSettings.ts): what
+  /// each is set to, which the server offers, and whose they are.
+  Future<Map<String, dynamic>> experimentalSettings() async {
+    final response = await _dio.get('/api/experimental-settings');
+    return Map<String, dynamic>.from(unwrapApiResponse(response) as Map);
+  }
+
+  /// Sets [feature] for [accountId], and answers as [experimentalSettings] does. The server refuses another account's.
+  Future<Map<String, dynamic>> setExperimentalSetting(
+    String accountId,
+    String feature,
+    bool enabled,
+  ) async {
+    final response = await _dio.patch(
+      '/api/experimental-settings',
+      data: {'accountId': accountId, 'feature': feature, 'enabled': enabled},
+    );
+    return Map<String, dynamic>.from(unwrapApiResponse(response) as Map);
+  }
+
   final AppConfig config;
   final AuthSession session;
   final AccessTokenSource? auth;
@@ -63,12 +84,15 @@ class ApiClient {
   final HttpClientAdapter? httpClientAdapter;
   late final Dio _dio = _buildDio();
 
+  final DateTime Function() _clock;
+
   ApiClient({
     required this.config,
     required this.session,
     this.auth,
     this.httpClientAdapter,
-  });
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
 
   Dio _buildDio() {
     // In-memory subclasses override requests; every real API call requires auth.
@@ -117,6 +141,163 @@ class ApiClient {
     return list
         .map((e) => Machine.fromJson(e as Map<String, dynamic>))
         .toList();
+  }
+
+  // -- harnesses other accounts share with this one, as the desktop reads them --
+
+  /// How long a read of `/api/harness-shares` stands for, unless a push says they changed
+  /// ([sharesChanged]): the desktop's, riding the app's 15-minute machine read.
+  static const sharesReadInterval = Duration(minutes: 15);
+
+  /// How long a failed shares read waits before the next, the last answer standing in meanwhile:
+  /// every machine read would otherwise read them again at once.
+  static const sharesRetryDelays = [
+    Duration(minutes: 1),
+    Duration(minutes: 2),
+    Duration(minutes: 5),
+  ];
+
+  /// The most grants kept: the backend's own `take`, so a backend that sent more is cut there.
+  static const _sharesKept = 1000;
+
+  int _accountRevision = 0;
+  List<Machine> _sharedMachines = const [];
+  Future<List<Machine>>? _sharesReading;
+
+  /// [_sharesAsked] when [_sharesReading] began: a push after it is not covered by its answer.
+  int _sharesReadingAsked = 0;
+
+  /// When the last shares read that answered started; null while none has for this account.
+  DateTime? _sharesReadAt;
+  int _sharesFailures = 0;
+  DateTime? _sharesRetryAt;
+
+  /// The last failed read's error, thrown again while its wait lasts and nothing has answered.
+  Object? _sharesFailure;
+
+  /// Pushes saying the shares changed, and how many of them the last answered read covers.
+  int _sharesAsked = 0;
+  int _sharesAnswered = 0;
+
+  /// A push said a harness shared with this account was invited or taken back: the next
+  /// [harnessShares] reads them again, once any wait after a failure is over.
+  void sharesChanged() => _sharesAsked++;
+
+  bool _sharesDue(DateTime now) {
+    final retryAt = _sharesRetryAt;
+    if (retryAt != null && now.isBefore(retryAt)) return false;
+    final readAt = _sharesReadAt;
+    return readAt == null ||
+        _sharesAsked > _sharesAnswered ||
+        now.difference(readAt) >= sharesReadInterval;
+  }
+
+  /// The shares belong to the account that read them: forgotten at sign-out, and a read still in
+  /// flight answers nothing for the next account.
+  void resetAccountCache() {
+    ++_accountRevision;
+    _sharedMachines = const [];
+    _sharesReading = null;
+    _sharesReadAt = null;
+    _sharesRetryAt = null;
+    _sharesFailures = 0;
+    _sharesFailure = null;
+    _sharesAnswered = _sharesAsked;
+  }
+
+  void _requireAccount(int revision) {
+    if (revision != _accountRevision) {
+      throw StateError('Account changed while reading shares.');
+    }
+  }
+
+  /// The machines of other accounts holding harnesses shared with this one, each with its grants,
+  /// in memory only. Read at most once in [sharesReadInterval] unless [sharesChanged]; a failed
+  /// read gives the last answer and waits [sharesRetryDelays], or throws while there is none. A
+  /// refused session always throws. Calls while a read is in flight join it, unless a push came
+  /// since it began: theirs reads again once it ends.
+  Future<List<Machine>> harnessShares() {
+    final behind = _sharesReading;
+    if (behind != null && _sharesReadingAsked == _sharesAsked) return behind;
+    final account = _accountRevision;
+    late final Future<List<Machine>> reading;
+    reading =
+        (behind == null
+                ? _readShares()
+                // One read at a time, so an older answer never lands after a newer one.
+                : behind.then<void>((_) {}, onError: (Object _) {}).then((_) {
+                    _requireAccount(account);
+                    return _readShares();
+                  }))
+            .whenComplete(() {
+              if (identical(_sharesReading, reading)) _sharesReading = null;
+            });
+    _sharesReadingAsked = _sharesAsked;
+    return _sharesReading = reading;
+  }
+
+  Future<List<Machine>> _readShares() async {
+    final account = _accountRevision;
+    final now = _clock();
+    if (!_sharesDue(now)) {
+      if (_sharesReadAt == null) throw _sharesFailure!;
+      return _sharedMachines;
+    }
+    final asked = _sharesAsked;
+    try {
+      final res = await _dio.get('/api/harness-shares');
+      _requireAccount(account);
+      // A backend from before shared harnesses has none to name.
+      final shared = res.statusCode == 404
+          ? const <Machine>[]
+          : _sharedRows(unwrapApiResponse(res) as Map<String, dynamic>);
+      _sharedMachines = shared;
+      _sharesReadAt = now;
+      _sharesAnswered = asked;
+      _sharesFailures = 0;
+      _sharesRetryAt = null;
+      _sharesFailure = null;
+      return shared;
+    } catch (error) {
+      _requireAccount(account);
+      if (_refusedSession(error)) rethrow;
+      _sharesRetryAt = _clock().add(
+        sharesRetryDelays[_sharesFailures < sharesRetryDelays.length
+            ? _sharesFailures
+            : sharesRetryDelays.length - 1],
+      );
+      _sharesFailures++;
+      if (_sharesReadAt == null) {
+        _sharesFailure = error;
+        rethrow;
+      }
+      return _sharedMachines;
+    }
+  }
+
+  /// Each row as another account's machine, whatever it says; a row that does not read as one (no
+  /// machine, or a field of the wrong type), or with no grant left once malformed ones and those
+  /// past [_sharesKept] go, is not kept.
+  List<Machine> _sharedRows(Map<String, dynamic> body) {
+    var room = _sharesKept;
+    final kept = <Machine>[];
+    for (final row in body['machines'] as List? ?? const []) {
+      final Machine machine;
+      try {
+        machine = Machine.fromJson({
+          ...Map<String, dynamic>.from(row as Map),
+          'shared': true,
+        });
+      } catch (_) {
+        // That row alone: one account's bad row costs no other its shares.
+        continue;
+      }
+      final shares = machine.shares.take(room).toList();
+      if (shares.isEmpty) continue;
+      room -= shares.length;
+      kept.add(machine.copyWith(shares: List.unmodifiable(shares)));
+    }
+    return List.unmodifiable(kept);
   }
 
   Future<String?> renameMachine({
@@ -191,7 +372,7 @@ class ApiClient {
   /// `GET /api/device-keys/acks?since=` — the acknowledgements ("It's mine" said on another device,
   /// `viewer/device_ack.dart`) of keys added after entry [since], unchecked: the device log judges each.
   /// Null when there are none to read (a backend from before them, signed out, or unreachable). A short
-  /// deadline: while it runs, the read of the log that asked holds back its "New device" notices.
+  /// deadline: while it runs, the read of the log that asked holds back what it says is new.
   Future<List<Object?>?> deviceAcks(int since) async {
     try {
       final res = await _dio.get(
@@ -318,13 +499,36 @@ class ApiClient {
 
   // -- voice (backend only: the viewer's own SSO session signs it) --
 
+  /// A take's upload with no byte moving for this long is given up. The system takes up to about 1 MB ahead of the
+  /// network, so a slow upload that moves shows in jumps: at 200 kbit/s it was silent for up to 16 s, longer on a
+  /// slower link.
+  static const uploadStall = Duration(seconds: 60);
+
+  /// The longest a take's upload may run while it moves: the backend ends a request at 5 minutes.
+  static const uploadLimit = Duration(minutes: 4, seconds: 30);
+
+  static const _stalled = 'stalled';
+
   /// The words in one WAV recording, in [lang] — `POST /api/voice/stt`, the
   /// endpoint the dial's recordings reach through the CLI, called here with the
   /// token this viewer already holds.
   ///
   /// [lang] must be one the backend serves (`VOICE_WAV_LANGS` in the backend's
   /// `lib/deepgramWav.ts`); anything else is transcribed as English there.
-  Future<String> transcribeVoice(Uint8List wav, {required String lang}) async {
+  ///
+  /// The answer's `fallback` says the backend offers a second transcriber for this clip; with
+  /// [fallback] the clip goes to that one first (`fallback=1`). [cancel] stops the upload, and
+  /// the backend's work on it, once nobody waits for the words.
+  ///
+  /// The upload ends when no byte moves for [uploadStall] (a send timeout, which may pass), and
+  /// after [uploadLimit] of moving ([VoiceUploadSlowException]).
+  Future<({String transcript, bool fallback})> transcribeVoice(
+    Uint8List wav, {
+    required String lang,
+    bool fallback = false,
+    CancelToken? cancel,
+  }) async {
+    if (cancel?.cancelError case final calledOff?) throw calledOff;
     final body = multipartFileBody(
       field: 'file',
       filename: 'voice.wav',
@@ -332,22 +536,98 @@ class ApiClient {
       file: wav,
       boundary: 'harness-${DateTime.now().microsecondsSinceEpoch}',
     );
-    final res = await _dio.post(
-      '/api/voice/stt',
-      queryParameters: {'lang': lang},
-      data: body.bytes,
-      options: Options(
-        contentType: body.contentType,
-        // A take can run five minutes — megabytes on a phone connection — and
-        // the backend waits on the transcription provider before it answers.
-        sendTimeout: const Duration(minutes: 2),
-        receiveTimeout: const Duration(minutes: 2),
-      ),
+    // The backend waits on the transcription provider before it answers. The second transcriber
+    // gets 90 s on a five-minute clip before the backend falls through to the first, so that call
+    // waits longer.
+    final answerWait = Duration(minutes: fallback ? 3 : 2);
+    // A token of its own: the caller reads its own, cancelled, as the take called off.
+    final upload = CancelToken();
+    final calledOff = cancel?.whenCancel.asStream().listen(
+      (error) => upload.cancel(error.error),
     );
+    Timer? stall;
+    Timer? limit;
+    // A 401 sends the body again: its first bytes start both once more.
+    void moved(int sent, int total) {
+      stall?.cancel();
+      if (sent < total) {
+        limit ??= Timer(
+          uploadLimit,
+          () => upload.cancel(const VoiceUploadSlowException()),
+        );
+      } else {
+        limit?.cancel();
+        limit = null;
+      }
+      // The last bytes are handed over before they have left, and nothing tells when they do. Only
+      // this timer gets the answer's own wait then: the limit is on the upload, and has ended.
+      final wait = sent < total ? uploadStall : uploadStall + answerWait;
+      stall = Timer(wait, () => upload.cancel(_stalled));
+    }
+
+    final Response res;
+    try {
+      res = await _dio.post(
+        '/api/voice/stt',
+        queryParameters: {'lang': lang, if (fallback) 'fallback': '1'},
+        data: body.bytes,
+        cancelToken: upload,
+        onSendProgress: moved,
+        options: Options(
+          contentType: body.contentType,
+          receiveTimeout: answerWait,
+        ),
+      );
+    } on DioException catch (error) {
+      if (error.error case final VoiceUploadSlowException slow) throw slow;
+      if (!identical(error.error, _stalled)) rethrow;
+      throw DioException.sendTimeout(
+        timeout: uploadStall,
+        requestOptions: error.requestOptions,
+      );
+    } finally {
+      stall?.cancel();
+      limit?.cancel();
+      unawaited(calledOff?.cancel());
+    }
+    if (res.statusCode == 429) throw _voiceLimit(res);
+    // A 401 that stood only because the refresh, or the second sending, failed on the way.
+    if (res.requestOptions.extra[BearerAuthInterceptor.retryErrorKey]
+        case final Object error) {
+      throw error is DioException
+          ? error
+          : DioException(requestOptions: res.requestOptions, error: error);
+    }
     final data = unwrapApiResponse(res) as Map<String, dynamic>;
-    return (data['transcript'] as String? ?? '').trim();
+    return (
+      transcript: (data['transcript'] as String? ?? '').trim(),
+      fallback: data['fallback'] == true,
+    );
   }
 }
+
+/// `/api/voice/stt`'s 429, read from its envelope: `RATE_LIMITED`, or `DAILY_VOICE_LIMIT_REACHED`
+/// with its `resetAt`.
+VoiceLimitException _voiceLimit(Response res) {
+  final body = res.data;
+  final error = body is Map ? body['error'] : null;
+  final details = error is Map ? error : const {};
+  final message = details['message'];
+  final reset = details['resetAt'];
+  return VoiceLimitException(
+    message is String && message.isNotEmpty ? message : 'Request failed (429)',
+    daily: details['code'] == 'DAILY_VOICE_LIMIT_REACHED',
+    resetAt: reset is String ? DateTime.tryParse(reset) : null,
+  );
+}
+
+/// The session itself refused, which waiting will not mend: the backend's 401 after the token was
+/// refreshed, or a session gone for good before the request left.
+bool _refusedSession(Object error) =>
+    error is ApiException && error.status == 401 ||
+    error is DioException &&
+        error.error is DirectAuthException &&
+        (error.error as DirectAuthException).signedOut;
 
 class ApiException implements Exception {
   final String message;
@@ -355,6 +635,25 @@ class ApiException implements Exception {
   ApiException(this.message, {this.status});
   @override
   String toString() => message;
+}
+
+/// `/api/voice/stt`'s 429: the voice limits said no, a final answer the take is not kept for — the
+/// per-minute count of clips, or the day's voice spent ([daily], until [resetAt]).
+class VoiceLimitException extends ApiException {
+  VoiceLimitException(super.message, {required this.daily, this.resetAt})
+    : super(status: 429);
+
+  final bool daily;
+  final DateTime? resetAt;
+}
+
+/// A take's upload moved all along and still ran out of time ([ApiClient.uploadLimit]): sent again
+/// at once it would again.
+class VoiceUploadSlowException implements Exception {
+  const VoiceUploadSlowException();
+
+  @override
+  String toString() => 'the upload ran out of time';
 }
 
 /// Unwraps the backend's `{success, data, error}` envelope, which both legs

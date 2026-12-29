@@ -1,0 +1,10 @@
+{
+  "name": "clochebarton-sensors",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "report": "node src/report.js",
+    "test": "node --test --test-reporter=tap"
+  }
+}

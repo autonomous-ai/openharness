@@ -17,8 +17,8 @@ from unittest import mock
 import e2e_tools as t
 
 GOOD = {
-    'Harness.exe': b'launcher',
-    'Harness.ico': b'icon',
+    'Tim.exe': b'launcher',
+    'Tim.ico': b'icon',
     'current': b'1.4.0\r\n',
     'app/1.4.0/harness-desktop.exe': b'MZ app',
     'app/1.4.0/flutter_windows.dll': b'engine',
@@ -111,7 +111,7 @@ class ZipTest(Temp):
         src = make_zip(self.dir / 'harness-desktop-1.4.0-windows-arm64.zip')
         dst = t.zip_variant('no-exe', src, '1.4.2', self.dir / 'out')
         self.assertEqual(dst.name, 'harness-desktop-1.4.2-windows-arm64.zip')
-        self.assertEqual(names(dst), ['Harness.exe', 'Harness.ico', 'app/1.4.2/data/app.so', 'app/1.4.2/data/flutter_assets/AssetManifest.bin',
+        self.assertEqual(names(dst), ['Tim.exe', 'Tim.ico', 'app/1.4.2/data/app.so', 'app/1.4.2/data/flutter_assets/AssetManifest.bin',
                                       'app/1.4.2/flutter_windows.dll', 'app/1.4.2/harness_pipe_io.dll', 'current'])
         with zipfile.ZipFile(dst) as zf:
             self.assertEqual(zf.read('current'), b'1.4.2\r\n')
@@ -151,7 +151,7 @@ class LayoutTest(unittest.TestCase):
             where = t.layout('1.4.0', 'arm64')
         self.assertEqual(where['zip_url'], 'https://cdn.autonomous.ai/harness/staging/desktop/1.4.0/harness-desktop-1.4.0-windows-arm64.zip')
         self.assertEqual(where['manifest_url'], 'https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/staging/desktop/metadata.json')
-        self.assertEqual(where['manifest_key'], 'desktop-windows-arm64')
+        self.assertEqual(where['manifest_key'], 'tim-windows-arm64')
 
     def test_the_prefix_can_be_overridden_and_bad_input_is_refused(self):
         with mock.patch.dict(os.environ, {'STAGING_DESKTOP_PREFIX': '/harness/staging/desktop-win/'}):
@@ -164,23 +164,23 @@ class LayoutTest(unittest.TestCase):
         out = io.StringIO()
         with redirect_stdout(out):
             self.assertEqual(t.main(['layout', '1.4.0', 'x64']), 0)
-        self.assertIn('manifest_key=desktop-windows-x64\n', out.getvalue())
+        self.assertIn('manifest_key=tim-windows-x64\n', out.getvalue())
 
 
 class VerifyTest(Temp):
     def test_the_zip_must_match_its_manifest_entry(self):
         z = make_zip(self.dir / 'harness-desktop-1.4.0-windows-arm64.zip')
         body = z.read_bytes()
-        good = {'desktop-windows-arm64': {'version': '1.4.0', 'sha256': hashlib.sha256(body).hexdigest(), 'size': len(body)}}
+        good = {'tim-windows-arm64': {'version': '1.4.0', 'sha256': hashlib.sha256(body).hexdigest(), 'size': len(body)}}
         self.assertTrue(t.verify(good, 'arm64', z)[0])
-        bad = {'desktop-windows-arm64': dict(good['desktop-windows-arm64'], size=1)}
+        bad = {'tim-windows-arm64': dict(good['tim-windows-arm64'], size=1)}
         ok, line = t.verify(bad, 'arm64', z)
         self.assertFalse(ok)
         self.assertIn('size', line)
 
     def test_a_manifest_offering_another_version_or_none_is_not_a_mismatch(self):
         z = make_zip(self.dir / 'harness-desktop-1.4.0-windows-arm64.zip')
-        self.assertTrue(t.verify({'desktop-windows-arm64': {'version': '1.4.1', 'sha256': 'x', 'size': 1}}, 'arm64', z)[0])
+        self.assertTrue(t.verify({'tim-windows-arm64': {'version': '1.4.1', 'sha256': 'x', 'size': 1}}, 'arm64', z)[0])
         self.assertTrue(t.verify({}, 'arm64', z)[0])
 
 
@@ -203,7 +203,7 @@ class CdnStageTest(Temp):
         stale.parent.mkdir(parents=True)
         stale.write_bytes(b'old')
         manifest = t.cdn_stage(root, [f'arm64={cut}@{full}'])
-        entry = manifest['desktop-windows-arm64']
+        entry = manifest['tim-windows-arm64']
         self.assertEqual(entry['version'], '1.4.4')
         self.assertEqual(entry['sha256'], hashlib.sha256(full.read_bytes()).hexdigest())
         self.assertEqual(entry['size'], full.stat().st_size)
@@ -371,7 +371,7 @@ class BundleContractTest(Temp):
                     t.layout('1.4.0', 'arm64')
 
     def test_good_bundle_requires_its_icon_and_private_bridge(self):
-        for missing in ('Harness.ico', 'app/1.4.0/harness_pipe_io.dll'):
+        for missing in ('Tim.ico', 'app/1.4.0/harness_pipe_io.dll'):
             with self.subTest(missing=missing):
                 archive = make_zip(self.dir / 'harness-desktop-1.4.0-windows-arm64.zip',
                                    {k: v for k, v in GOOD.items() if k != missing})

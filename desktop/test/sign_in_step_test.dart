@@ -10,6 +10,7 @@ import 'package:harness/auth/cli_login.dart';
 import 'package:harness/auth/phone_sign_in.dart';
 import 'package:harness/auth/sign_in_provider.dart';
 import 'package:harness/core/config.dart';
+import 'package:harness/shared/theme/app_icons.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/state/app_state.dart';
 import 'package:harness/widgets/setup_tour.dart';
@@ -18,7 +19,7 @@ import 'package:harness/widgets/sign_in_step.dart';
 import 'support/capture.dart';
 
 /// The sign-in step as a computer new to Harness sees it after setup: one
-/// headline, four lines, and five ways in — Google, Apple, the browser page's
+/// headline, three lines, and five ways in — Google, Apple, the browser page's
 /// email/GitHub/passkey, then a phone's scan and a code another device approves. The page takes callbacks and flags, so no app, CLI or browser is
 /// involved. `HARNESS_SIGN_IN_CAPTURE_DIR` writes what it draws.
 final _email = find.byKey(const Key('sign-in-step-email'));
@@ -38,6 +39,7 @@ Future<void> _mount(
   SignInProvider? startingProvider,
   bool finishing = false,
   String? error,
+  Widget? recovery,
   Size size = const Size(1280, 800),
   Brightness brightness = Brightness.dark,
   double textScale = 1,
@@ -67,6 +69,7 @@ Future<void> _mount(
           startingProvider: startingProvider,
           finishing: finishing,
           error: error,
+          recovery: recovery,
         ),
       ),
     ),
@@ -118,19 +121,26 @@ void main() {
     () => loadCaptureFonts(Platform.environment['HARNESS_SIGN_IN_CAPTURE_DIR']),
   );
 
-  testWidgets('one headline, four lines, and every way in; no Skip', (
+  testWidgets('one headline, three lines, and every way in; no Skip', (
     tester,
   ) async {
     await _mount(tester);
-    expect(find.text(signInStepTitle), findsOneWidget);
-    for (final line in const [
+    expect(
+      find.text('Sign in to take\nyour agents everywhere.'),
+      findsOneWidget,
+    );
+    const lines = [
       'All your machines, one window',
       'Your agents on your phone',
-      'Harness in any browser',
       'Same tabs on every computer',
-    ]) {
+    ];
+    expect([for (final benefit in signInStepBenefits) benefit.line], lines);
+    for (final line in lines) {
       expect(find.text(line), findsOneWidget);
     }
+    // The website shows shared harnesses only, so the page promises no browser.
+    expect(find.textContaining('browser'), findsNothing);
+    expect(find.byIcon(AppIcons.globe), findsNothing);
     expect(find.text('Continue with Google'), findsOneWidget);
     expect(find.text('Continue with Apple'), findsOneWidget);
     // Named for what it opens, as a button, not small print.
@@ -285,6 +295,58 @@ void main() {
     expect(find.text('Sign in to continue.'), findsOneWidget);
   });
 
+  testWidgets('a failed sign-in\'s line is whole on the smallest window, '
+      'without scrolling', (tester) async {
+    const size = Size(880, 560);
+    final line = find.byKey(const Key('sign-in-step-error'));
+    void whole(String error) {
+      expect(find.text(error), findsOneWidget);
+      final shown = tester.getRect(line);
+      final column = tester.getRect(
+        find.ancestor(of: line, matching: find.byType(SingleChildScrollView)),
+      );
+      expect(shown.bottom, lessThanOrEqualTo(column.bottom), reason: error);
+      expect(shown.top, greaterThanOrEqualTo(column.top), reason: error);
+    }
+
+    const short = 'The sign-in page could not be reached.';
+    const long =
+        'The sign-in page could not be reached. Check this computer\'s '
+        'connection, then try again.';
+    await _mount(tester, size: size);
+    await _mount(tester, size: size, error: short);
+    await tester.pump();
+    whole(short);
+    final oneRow = tester.getSize(line).height;
+
+    // Back at the top, the next way in fails for another reason, in two rows.
+    await tester.drag(_google, const Offset(0, 300));
+    await tester.pumpAndSettle();
+    await _mount(tester, size: size, error: long);
+    await tester.pump();
+    expect(tester.getSize(line).height, greaterThan(oneRow));
+    whole(long);
+
+    // The line names the link under it, so the two are seen together.
+    const link = Key('the-link');
+    const named = 'Couldn\'t open your browser. Copy the sign-in link.';
+    await _mount(
+      tester,
+      size: size,
+      error: named,
+      recovery: const SizedBox(key: link, height: 35),
+    );
+    await tester.pump();
+    whole(named);
+    expect(
+      tester.getRect(find.byKey(link)).bottom,
+      lessThanOrEqualTo(
+        tester.getRect(find.byType(SingleChildScrollView).last).bottom,
+      ),
+      reason: 'the link is in view',
+    );
+  });
+
   testWidgets('on the app: the email button opens the browser sign-in page, '
       'and a code approved elsewhere gets as far as whose account', (
     tester,
@@ -361,7 +423,26 @@ void main() {
           textScale: scale,
           error: 'The sign-in page could not be reached.',
         );
+        await tester.pump();
         expect(tester.takeException(), isNull);
+        if (scale == 1.0) {
+          final title = tester.renderObject<RenderParagraph>(
+            find.descendant(
+              of: find.byKey(const Key('sign-in-step-title')),
+              matching: find.byType(RichText),
+            ),
+          );
+          final rows = title
+              .getBoxesForSelection(
+                const TextSelection(
+                  baseOffset: 0,
+                  extentOffset: signInStepTitle.length,
+                ),
+              )
+              .map((box) => box.top.round())
+              .toSet();
+          expect(rows, hasLength(2), reason: 'the title breaks once');
+        }
         expect(find.text('Skip'), findsNothing);
         expect(_email, findsOneWidget);
         await _capture(

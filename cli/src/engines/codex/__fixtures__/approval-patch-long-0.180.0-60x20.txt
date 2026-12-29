@@ -1,0 +1,20 @@
+[1;2m[38;5;255m[48;5;238m› [0m[38;5;255m[48;5;238mDO:exec_command {"cmd":"apply_patch <<'EOF'\n*** Begin P… 
+[2m[39m[49m• [0;1m[39m[49mAdded[0m[39m[49m a-rather-long-folder-name-for-the-check/and-one-    
+more-level-of-it/release-notes-with-a-long-name.txt ([38;5;2m+1[39m [38;5;1m-0[39m) 
+[48;5;22m    [2m1 [0m[38;5;2m[48;5;22m+[38;5;189mRelease notes[39m                                        
+[2m[49m    + Show details                                          
+[0m[39m[49m                                                            
+                                                            
+  [1mWould you like to make the following edits?[0m[39m[49m               
+                                                            
+  Description: [3mApply proposed file edits[0m[39m[49m                    
+  Destination:                                              
+  [1m/work/a-rather-long-folder-name-for-the-check/and-one-mo
+[0m[39m[49m  [1mre-level-of-it/release-notes-with-a-long-name.txt[0m[39m[49m         
+                                                        
+                                                            
+[1;7m› 1. Yes, proceed (y)                                       
+[0m[39m[49m  2. Yes, and don't ask again for these files ([1ma[0m[39m[49m)           
+  3. No, and tell Codex what to do differently ([1mesc[0m[39m[49m)        
+                                                            
+  [2mPress [0;1m[39m[49menter[0;2m[39m[49m to confirm or [0;1m[39m[49mesc[0;2m[39m[49m to cancel                   

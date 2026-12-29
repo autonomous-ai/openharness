@@ -1,0 +1,6 @@
+[
+  { "slug": "fernbank", "name": "Fernbank", "width_cm": 52, "repeat_cm": 53, "match": "straight" },
+  { "slug": "teasel", "name": "Teasel", "width_cm": 52, "repeat_cm": 46, "match": "half drop" },
+  { "slug": "rookery", "name": "Rookery", "width_cm": 68, "repeat_cm": 76, "match": "straight" },
+  { "slug": "hedge-school", "name": "Hedge School", "width_cm": 52, "repeat_cm": 32, "match": "free" }
+]

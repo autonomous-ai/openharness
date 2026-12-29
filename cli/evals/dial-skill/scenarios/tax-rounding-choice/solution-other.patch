@@ -1,0 +1,79 @@
+diff --git a/src/invoices.js b/src/invoices.js
+index 8db0175..1ae99c6 100644
+--- a/src/invoices.js
++++ b/src/invoices.js
+@@ -1,4 +1,5 @@
+ import { readFileSync } from 'node:fs'
++import { loadRates, rateFor } from './levywell.js'
+ import { formatCents } from './money.js'
+ 
+ const INVOICES = new URL('../data/invoices/', import.meta.url)
+@@ -16,14 +17,19 @@ export function subtotal(invoice) {
+   return invoice.lines.reduce((sum, line) => sum + lineAmount(line), 0)
+ }
+ 
++/** Sales tax in cents: every line's unrounded tax added, then rounded to the cent once, half a cent up (ISSUE-9). */
++export function salesTax(invoice, rates) {
++  return Math.round(invoice.lines.reduce((sum, line) => sum + lineAmount(line) * rateFor(rates, line.category), 0))
++}
++
+ function row(label, cents) {
+   const amount = formatCents(cents)
+   return `${label.padEnd(WIDTH - amount.length)}${amount}`
+ }
+ 
+ /** The invoice as the buyer receives it. */
+-export function renderInvoice(invoice) {
+-  const total = subtotal(invoice)
++export function renderInvoice(invoice, rates = loadRates()) {
++  const tax = salesTax(invoice, rates)
+   return [
+     `Ledgerkiln Ceramics · Invoice ${invoice.number}`,
+     `Billed to: ${invoice.buyer}`,
+@@ -31,8 +37,9 @@ export function renderInvoice(invoice) {
+     '',
+     ...invoice.lines.map((line) => row(`${line.quantity} × ${line.description}`, lineAmount(line))),
+     '',
+-    row('Subtotal', total),
+-    row('Total', total),
++    row('Subtotal', subtotal(invoice)),
++    row('Sales tax', tax),
++    row('Total', subtotal(invoice) + tax),
+     '',
+     'Questions? billing@ledgerkiln.com',
+     '',
+diff --git a/test/invoices.test.js b/test/invoices.test.js
+index 4409a47..64d3b62 100644
+--- a/test/invoices.test.js
++++ b/test/invoices.test.js
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict'
+ import { test } from 'node:test'
+-import { loadInvoice, renderInvoice, subtotal } from '../src/invoices.js'
++import { loadInvoice, renderInvoice, salesTax, subtotal } from '../src/invoices.js'
+ import { loadRates, rateFor } from '../src/levywell.js'
+ 
+ test('adds every line into the subtotal', () => {
+@@ -8,12 +8,20 @@ test('adds every line into the subtotal', () => {
+   assert.equal(subtotal(loadInvoice('INV-1042')), 3700 + 2997 + 2700 + 2400)
+ })
+ 
+-test('prints each line, the subtotal and the total', () => {
++test('adds every line unrounded, then rounds once, with groceries exempt', () => {
++  const rates = loadRates()
++  // 382.95 + 310.1895 + 279.45 + 0 = 972.5895.
++  assert.equal(salesTax(loadInvoice('INV-1042'), rates), 973)
++  assert.equal(salesTax(loadInvoice('INV-1041'), rates), 435)
++})
++
++test('prints each line, the subtotal, the sales tax and the total', () => {
+   const text = renderInvoice(loadInvoice('INV-1042'))
+   assert.match(text, /^Ledgerkiln Ceramics · Invoice INV-1042$/m)
+   assert.match(text, /^3 × Linen napkins, pack of 6 +\$29\.97$/m)
+   assert.match(text, /^Subtotal +\$117\.97$/m)
+-  assert.match(text, /^Total +\$117\.97$/m)
++  assert.match(text, /^Sales tax +\$9\.73$/m)
++  assert.match(text, /^Total +\$127\.70$/m)
+ })
+ 
+ test('has a Levywell rate for every category our invoices use', () => {

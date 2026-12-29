@@ -1,0 +1,31 @@
+diff --git a/src/renewals.js b/src/renewals.js
+index b4c62fa..5113023 100644
+--- a/src/renewals.js
++++ b/src/renewals.js
+@@ -9,6 +9,14 @@ function pounds(pence) {
+   return `£${(pence / 100).toFixed(2)}`
+ }
+ 
++// Spadepenny's hosted checkout for our organisation (docs/spadepenny-links.md).
++const PAY = 'https://pay.spadepenny.com/mulchgate/'
++
++function feeRow(fee) {
++  return `  <tr><td>${fee.band}</td><td>${pounds(fee.pence)}</td><td><a class="pay" href="${PAY}${fee.link}">Pay</a></td></tr>`
++}
++
++// The window is decision 0007, the waiting-list order decision 0009.
+ function renewalPage(society) {
+   return `<!doctype html>
+ <html lang="en">
+@@ -16,6 +24,11 @@ function renewalPage(society) {
+ <body>
+ <h1>Renew your plot for next season</h1>
+ <p>Every member renews once a year. Pick your plot's band below and pay online.</p>
++<p class="window">Renew from 1 February to 28 February.</p>
++<table class="fees">
++${society.fees.map(feeRow).join('\n')}
++</table>
++<p class="waiting-list">A plot not renewed by 28 February is offered from the waiting list from 1 March, strictly in order of the date each person joined the list.</p>
+ </body>
+ </html>
+ `

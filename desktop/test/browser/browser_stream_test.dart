@@ -65,7 +65,12 @@ void main() {
   });
 
   test('open error codes map to BrowserStreamError', () async {
-    for (final code in ['NOT_OWNER', 'NO_BROWSER', 'NOT_READY', 'VIEWER_LIMIT']) {
+    for (final code in [
+      'NOT_OWNER',
+      'NO_BROWSER',
+      'NOT_READY',
+      'VIEWER_LIMIT',
+    ]) {
       final sent = _Sent();
       final opened = sent.stream.open();
       await Future<void>.delayed(Duration.zero);
@@ -146,7 +151,9 @@ void main() {
       browserChunkBytes,
       5,
     ]);
-    expect(sent.binary.map((f) => f.kind).toSet(), {TerminalBinaryKind.browser});
+    expect(sent.binary.map((f) => f.kind).toSet(), {
+      TerminalBinaryKind.browser,
+    });
     expect(sent.binary.map((f) => f.streamId).toSet(), {_stream});
     expect(sent.binary.map((f) => f.compressed).toSet(), {false});
     expect([for (final f in sent.binary) ...f.bytes], bytes);
@@ -184,34 +191,42 @@ void main() {
     expect(sent.frames.last.$2, {'streamId': _stream});
   });
 
-  test('close tells the machine once and completes closed with closed', () async {
-    final sent = _Sent();
-    await sent.open();
-    await sent.stream.close();
-    await sent.stream.close();
-    expect(await sent.stream.closed, 'closed');
-    expect(
-      sent.frames.where((f) => f.$1 == 'agent_browser_close').map((f) => f.$2),
-      [
-        {'streamId': _stream},
-      ],
-    );
-  });
+  test(
+    'close tells the machine once and completes closed with closed',
+    () async {
+      final sent = _Sent();
+      await sent.open();
+      await sent.stream.close();
+      await sent.stream.close();
+      expect(await sent.stream.closed, 'closed');
+      expect(
+        sent.frames
+            .where((f) => f.$1 == 'agent_browser_close')
+            .map((f) => f.$2),
+        [
+          {'streamId': _stream},
+        ],
+      );
+    },
+  );
 
-  test('a stream closed while it opens closes what the machine opens', () async {
-    final sent = _Sent();
-    final opened = expectLater(
-      sent.stream.open(),
-      throwsA(isA<BrowserStreamError>()),
-    );
-    await Future<void>.delayed(Duration.zero);
-    await sent.stream.close();
-    sent.stream.handleFrame('agent_browser_open_result', {
-      'requestId': sent.requestId,
-      'streamId': _stream,
-    });
-    await opened;
-    expect(sent.frames.last.$1, 'agent_browser_close');
-    expect(sent.frames.last.$2, {'streamId': _stream});
-  });
+  test(
+    'a stream closed while it opens closes what the machine opens',
+    () async {
+      final sent = _Sent();
+      final opened = expectLater(
+        sent.stream.open(),
+        throwsA(isA<BrowserStreamError>()),
+      );
+      await Future<void>.delayed(Duration.zero);
+      await sent.stream.close();
+      sent.stream.handleFrame('agent_browser_open_result', {
+        'requestId': sent.requestId,
+        'streamId': _stream,
+      });
+      await opened;
+      expect(sent.frames.last.$1, 'agent_browser_close');
+      expect(sent.frames.last.$2, {'streamId': _stream});
+    },
+  );
 }

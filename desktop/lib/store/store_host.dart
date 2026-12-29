@@ -18,4 +18,4 @@ bool storeRunsNoHarness(BuildContext context) =>
 /// What a shelf whose harnesses come from a computer says where
 /// [storeRunsNoHarness]: why it is empty and what to do, never that there is
 /// nothing.
-const kStoreOnAComputer = 'Open the Harness app on a computer to see these.';
+const kStoreOnAComputer = 'Open the Tim app on a computer to see these.';

@@ -103,6 +103,34 @@ describe('the watch line', () => {
       expect(parseSerialState(bad)).toBeNull()
     }
   })
+
+  it('an eyes row is an Eye port with interface 2', () => {
+    expect(parseSerialState(line({ console: true,
+      ports: [{ path: 'COM3', serialNumber: '28:84:85:00:00:01' }],
+      eyes: [{ path: 'COM12', serialNumber: '5A3B000001', session: '7' }, { path: 'COM4' }],
+    }))).toEqual({ console: true, ports: [
+      { path: 'COM3', vendorId: 0x303a, productId: 0x1001, serialNumber: '28:84:85:00:00:01' },
+      { path: 'COM12', vendorId: 0x1a86, productId: 0x55d2, serialNumber: '5A3B000001', session: '7', iface: 2 },
+      { path: 'COM4', vendorId: 0x1a86, productId: 0x55d2, iface: 2 },
+    ] })
+  })
+
+  it('a line with no eyes parses as before', () => {
+    const before = { console: false, ports: [{ path: 'COM9', vendorId: 0x303a, productId: 0x1001 }] }
+    expect(parseSerialState(line({ console: false, ports: [{ path: 'COM9' }] }))).toEqual(before)
+    // A newer binary's eyes field that is not a list leaves the dials as they were.
+    expect(parseSerialState(line({ console: false, ports: [{ path: 'COM9' }], eyes: 'COM4' }))).toEqual(before)
+  })
+
+  it('an eyes row with a bad COM name or a non-string serial is dropped', () => {
+    expect(parseSerialState(line({ console: true, ports: [], eyes: [
+      { path: 'NUL', serialNumber: '5A3B000001' }, { path: 'COM0' }, { serialNumber: 'x' }, null, 'COM5',
+      { path: 'COM6', serialNumber: 42 }, { path: 'COM7', serialNumber: ['5A3B'] },
+      { path: 'COM8', serialNumber: '5A3B000003' },
+    ] }))).toEqual({ console: true, ports: [
+      { path: 'COM8', vendorId: 0x1a86, productId: 0x55d2, serialNumber: '5A3B000003', iface: 2 },
+    ] })
+  })
 })
 
 describe('the daemon\'s watch', () => {
@@ -195,19 +223,34 @@ describe('the daemon\'s watch', () => {
     let clock = 0
     const command = vi.fn(fake)
     const { watch, log } = watchWith([line({ console: true, ports: [{ path: 'COM3' }] })], { FAKE_SERIAL_EXIT: '2' }, { command, now: () => clock })
+    const started = () => command.mock.calls.filter(([args]) => args[0] === 'watch').length
     expect((await watch.ports()).map((port) => port.path)).toEqual(['COM3'])
     // Why, by how it ended and how much it wrote to stderr: never its words, which can name the person's devices.
     await until(() => log.mock.calls.some(([text]) => text === 'cable: harness-serial watch ended (exit 2 · stderr 26 B) — it is started again on a later scan'))
     expect(log.mock.calls.join('\n')).not.toContain('enumeration failed')
     expect(await watch.ports()).toEqual([])
     expect(watch.console()).toBe(false)
-    expect(command).toHaveBeenCalledTimes(1)
+    expect(started()).toBe(1)
     clock = 4_999
     await watch.ports()
-    expect(command).toHaveBeenCalledTimes(1)
+    expect(started()).toBe(1)
     clock = 5_000
     await watch.ports()
-    expect(command).toHaveBeenCalledTimes(2)
+    expect(started()).toBe(2)
+  })
+
+  it('says once, however often the watch starts, that a harness-serial of protocol 1 cannot list the Eye', async () => {
+    let clock = 0
+    const said = 'cable: this harness-serial (protocol 1) cannot list the Eye — update Harness'
+    const ended = (text: unknown) => String(text).startsWith('cable: harness-serial watch ended')
+    const { watch, log } = watchWith([line({ console: true, ports: [] })],
+      { FAKE_SERIAL_VERSION: '{"version":"0.4.21","protocol":1}', FAKE_SERIAL_EXIT: '2' }, { now: () => clock })
+    await watch.ports()
+    await until(() => log.mock.calls.some(([text]) => text === said) && log.mock.calls.some(([text]) => ended(text)))
+    clock = 5_000
+    await watch.ports()
+    await until(() => log.mock.calls.filter(([text]) => ended(text)).length === 2)
+    expect(log.mock.calls.filter(([text]) => text === said)).toHaveLength(1)
   })
 
   it('says once that harness-serial is not installed, and finds no dial', async () => {

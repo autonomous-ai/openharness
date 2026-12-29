@@ -4,7 +4,7 @@ How ⌘B's routing was hill-climbed (docs/design/2026-10-09-auto-router.md), and
 Nothing here sends anything: the router only decides. Each decision costs about $0.0002 of the
 OpenRouter key the router uses.
 
-1. Snapshot the desk, from `cli/`: `node scripts/route-eval/collect.mjs ~/route-eval/desk.json`.
+1. Snapshot the desk, from `cli/`: `node --import tsx scripts/route-eval/collect.mjs ~/route-eval/desk.json`.
    It holds your sessions' names, last prompts and summaries: keep it out of the repository.
 2. Write cases against it, in English, as a person really types:
    `[{"text": "...", "want": [index, ...] or ["new"], "last": index (optional), "why": "..."}]`.

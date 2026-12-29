@@ -17,6 +17,7 @@ import type { InstalledDsh } from '../../../../cli/src/dsh/installed.js'
 import { LESSONS_BEGIN, LESSONS_END, LESSONS_MARK, NOTES_EXCLUDE, findProject, noteFile, notesPath, publishNote, runtimeLessons, unpublishNote, withdrawSkill } from './publish.js'
 import { LessonStore, type LessonRecord } from './store.js'
 import { projectHash, type Lesson, type Signal } from './types.js'
+import { removeRootSync } from '../../../../cli/src/testing/removeRoot.js'
 
 function prepareHarnessLaunch(...args: [...Parameters<typeof prepare>, lessons?: RuntimeLessons | null]) {
   const [dsh, workspace, engine, key, account, sourceKey, lessons] = args
@@ -39,7 +40,7 @@ beforeEach(() => {
   let n = 0
   store = new LessonStore({ root: join(home, '.harness', 'lessons'), now: () => Date.UTC(2026, 9, 3), newId: () => `abc${++n}`, env: { PATH: process.env.PATH } })
 })
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+afterEach(() => removeRootSync(dir))
 
 const signal = (project: string | null, key: string): Signal => ({
   kind: 'repeat-steps', key, project, projectName: 'api', at: 1,
@@ -69,6 +70,22 @@ function files(root: string): string[] {
   return out.sort()
 }
 
+const gitEnv = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+/** A repack like the one each commit may start in the background (`git maintenance run --auto --detach`), run here at
+ *  once: that one may repack the folder's objects at any moment of a test (#5287). */
+function upkeep(root: string): void {
+  execFileSync('git', ['-C', root, 'maintenance', 'run', '--task=gc', '--quiet'], { env: gitEnv, stdio: 'pipe' })
+}
+
+/** The lessons folder as its owner sees it: its files outside .git, and git's own record of it (its branch and refs,
+ *  its changes, its settings). Not git's internal files, which git's upkeep repacks at any moment (#5287). */
+function lessonsFolder(root: string): { files: string[], refs: string, status: string, config: string } {
+  const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { env: gitEnv, encoding: 'utf8' })
+  return { files: files(root).filter((f) => f.split(/[\\/]/)[0] !== '.git'),
+    refs: git('symbolic-ref', 'HEAD') + git('show-ref', '--head'),
+    status: git('status', '--porcelain', '--untracked-files=all', '--ignored'), config: git('config', '--local', '--list') }
+}
+
 describe('skills: only through the Store runtime path', () => {
   it('lists skills made in no project and in this one, never another project\'s', () => {
     approve(skill('global-habit'), null, 'k1')
@@ -91,8 +108,10 @@ describe('skills: only through the Store runtime path', () => {
     writeFileSync(join(pkgDir, 'skills', 'draw', 'SKILL.md'), '# Draw\n')
     const pkg: InstalledDsh = { id: 'acme/draw', dir: pkgDir, realDir: pkgDir, source: pkgDir, ref: null, commit: null, linked: true, installedAt: 1,
       manifest: { spec: 1, id: 'acme/draw', name: 'Drawing', engine: 'claude', agent: { instructions: 'AGENTS.md', skills: ['skills'] } } }
-    const lessonsBefore = files(store.root)
+    const lessonsBefore = lessonsFolder(store.root)
+    expect(lessonsBefore.files).toContain(join('skills', 'api-migrations', 'SKILL.md'))
     const launch = prepareHarnessLaunch(pkg, ws, 'codex', 'session', {}, null, runtimeLessons(store, ws))
+    upkeep(store.root)
     const context = readFileSync(launch.env.HARNESS_CONTEXT_FILE!, 'utf8')
     const runtime = join(launch.env.HARNESS_CONTEXT_FILE!, '..')
     // A copy, never a link: an agent's edit in the project can never reach the lessons folder.
@@ -108,7 +127,7 @@ describe('skills: only through the Store runtime path', () => {
     // Only the runtime and the bootstrap: no engine folder in the project, and nothing in the home folder.
     for (const engineDir of ['.claude', '.agents', '.codex', '.cursor', '.hermes']) expect(existsSync(join(ws, engineDir))).toBe(false)
     expect(files(home).filter((f) => !f.startsWith(join('.harness', 'lessons')))).toEqual([])
-    expect(files(store.root)).toEqual(lessonsBefore)
+    expect(lessonsFolder(store.root)).toEqual(lessonsBefore)
     expect(files(ws).filter((f) => !f.startsWith('.harness'))).toEqual(['AGENTS.md'])
   })
 
@@ -139,10 +158,11 @@ describe('skills: only through the Store runtime path', () => {
     const first = prepareHarnessLaunch(pkg, ws, 'claude', 'session')
     const runtime = join(first.env.HARNESS_CONTEXT_FILE!, '..')
     symlinkSync(store.skillsDir, join(runtime, 'lessons'))
-    const before = files(store.root)
+    const before = lessonsFolder(store.root)
     prepareHarnessLaunch(pkg, ws, 'claude', 'session', {}, null, runtimeLessons(store, ws))
+    upkeep(store.root)
     expect(lstatSync(join(runtime, 'lessons')).isSymbolicLink()).toBe(false)
-    expect(files(store.root)).toEqual(before)
+    expect(lessonsFolder(store.root)).toEqual(before)
     expect(existsSync(join(store.skillsDir, 'api-migrations', 'SKILL.md'))).toBe(true)
   })
 

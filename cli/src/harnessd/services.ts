@@ -25,7 +25,8 @@ export interface ServiceSpec {
   services: readonly string[]
   /** The V8 heap limit it runs with, MiB; its budget is a share of it. */
   heapLimitMiB: number
-  /** Resident memory past which it is restarted, MiB; 0: off. */
+  /** Memory past which it is restarted, MiB: its resident memory, or its heap and the buffers V8 keeps outside it
+   *  when that is more (./supervisor.ts `overResidentBudget`); 0: off. */
   rssLimitMiB: number
   /** A process on demand (an experiment's, the devices', the viewers'): not started with the others, only once
    *  the core asks for one of its services (`want`), and then kept running like any other. */
@@ -95,10 +96,16 @@ export const SERVICE_HOSTS: Readonly<Record<string, ServiceHostSpec>> = {
   // The engine probe (services/engineProbe.ts) holds this process's login-shell environment, read once; the shells
   // a probe starts, four at once, are processes of their own, outside this budget. The home bridge
   // (services/homeBridge.ts) runs one timer, a look at /proc every 10 minutes, only while ~/.harness bridges the old
-  // paths after the move to the XDG folders on Linux, and nothing after.
+  // paths after the move to the XDG folders on Linux, and nothing after. The accounts (services/accounts.ts) hold a few
+  // hundred small records, and each agent's row with one watch on its transcript (accounts/watch.ts). They run no timer but
+  // for an agent at its limit or, every 5 minutes, an account being added, and the engines' own status commands, one at a time of each engine, only for a list or such
+  // an agent.
+  // Here they cost the edge host about 1 MiB at idle, and no CPU that shows (e2e/footprint.e2e.ts, 2026-12-19).
+  // The look at what agents still run (services/background.ts) holds a number for each live agent, and one timer while
+  // one of them is in Background, or its turn ended within 2 s.
   // A harness stopped while the host is down still closes the harnesses it started: held for the cleanup.
-  edge: { services: ['workspaces', 'usage', 'monitor', 'projects', 'handoff', 'recaps', 'windowNames', 'shell', 'connectors', 'sharedMachines', 'agentCleanup', 'messages', 'osDevice', 'goals', 'hachi', 'engineProbe', 'homeBridge'], heapLimitMiB: 384, rssLimitMiB: 768,
-    hears: { agentCleanup: ['stopped'] }, frameParts: { workspaces: { fields: ['project', 'gitContext'] } } },
+  edge: { services: ['workspaces', 'usage', 'monitor', 'projects', 'handoff', 'recaps', 'windowNames', 'shell', 'connectors', 'sharedMachines', 'agentCleanup', 'messages', 'osDevice', 'engineProbe', 'homeBridge', 'accounts', 'background'], heapLimitMiB: 384, rssLimitMiB: 768,
+    hears: { agentCleanup: ['stopped'] }, frameParts: { workspaces: { fields: ['project', 'gitContext'] }, accounts: { fields: ['accountState'] }, background: { fields: ['background'] } } },
   // The orchestrator (services/orchestratorProcess.ts), an experiment: started only once it is on, for a
   // saved project or a request (core/api.ts `EXPERIMENTS`). Its projects' files and the frames of their
   // Directors; the agents it runs are the core's.
@@ -202,7 +209,7 @@ export function serviceProcessesEnv(specs: readonly ServiceSpec[], masterPid: nu
   // The services, not the processes: a core knows what it routes by service, and one from before the
   // edge host still finds the services it knows here (workspaces) and runs the rest itself.
   const names = specs.flatMap((spec) => spec.services).join(',')
-  return { [SERVICE_PROCESSES_ENV]: names, HARNESSD_SERVICES: names || 'none', [ENGINE_LIVE_ENV]: `${masterPid}:1`, [ENGINE_RUNTIME_ENV]: `${masterPid}:1`, [ENGINE_SCREEN_ENV]: `${masterPid}:1`, [ENGINE_MODEL_CONTROL_ENV]: `${masterPid}:1`, [ENGINE_QUESTION_CONTROL_ENV]: `${masterPid}:1`, [ENGINE_SUBMISSION_ENV]: `${masterPid}:1`, [ENGINE_NATIVE_CONTROL_ENV]: `${masterPid}:1`, [ENGINE_BACKGROUND_JOB_ENV]: `${masterPid}:1`, [ENGINE_PROVIDER_MOVE_ENV]: `${masterPid}:1`, [ENGINE_RESUME_REPAIR_ENV]: `${masterPid}:1`, [ENGINE_OTHERS_ENV]: `${masterPid}:${ENGINE_OTHERS_VERSION}` }
+  return { [SERVICE_PROCESSES_ENV]: names, HARNESSD_SERVICES: names || 'none', [ENGINE_LIVE_ENV]: `${masterPid}:1`, [ENGINE_RUNTIME_ENV]: `${masterPid}:1`, [ENGINE_SCREEN_ENV]: `${masterPid}:1`, [ENGINE_MODEL_CONTROL_ENV]: `${masterPid}:1`, [ENGINE_QUESTION_CONTROL_ENV]: `${masterPid}:2`, [ENGINE_SUBMISSION_ENV]: `${masterPid}:1`, [ENGINE_NATIVE_CONTROL_ENV]: `${masterPid}:1`, [ENGINE_BACKGROUND_JOB_ENV]: `${masterPid}:1`, [ENGINE_PROVIDER_MOVE_ENV]: `${masterPid}:1`, [ENGINE_RESUME_REPAIR_ENV]: `${masterPid}:1`, [ENGINE_OTHERS_ENV]: `${masterPid}:${ENGINE_OTHERS_VERSION}` }
 }
 
 /**
@@ -273,8 +280,9 @@ export function masterRunsEngineModelControl(env: NodeJS.ProcessEnv, parentPid: 
   return masterRunsLiveEngines(env, parentPid) && env[ENGINE_MODEL_CONTROL_ENV] === `${parentPid}:1`
 }
 
+/** 2: a step may name the call it is for (#6255), which a worker of 1 refuses. */
 export function masterRunsEngineQuestionControl(env: NodeJS.ProcessEnv, parentPid: number): boolean {
-  return masterRunsLiveEngines(env, parentPid) && env[ENGINE_QUESTION_CONTROL_ENV] === `${parentPid}:1`
+  return masterRunsLiveEngines(env, parentPid) && env[ENGINE_QUESTION_CONTROL_ENV] === `${parentPid}:2`
 }
 
 /** A new core must not ask an older worker host for submission readings it does not serve. */

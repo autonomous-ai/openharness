@@ -15,7 +15,8 @@ priority. The aim is to improve what works, not to replace it.
 
 1. **Need.** The agent cannot, or should not, go on without the person: a decision, a fact, an approval, an action
    outside its reach.
-2. **Absence.** The person is not already with that agent.
+2. **Absence.** The person is not already with that agent. Dropped on 2026-12-15 (Ken, #5489): presence quiets no
+   need (Part 2).
 3. **Once.** One ring per need, gone when the person answers.
 
 Three kinds of signal feed this:
@@ -54,7 +55,7 @@ Done when, on a computer with a dial:
 
 1. A Claude Code or Codex session whose turn ends leaving the person something to decide, answer or do runs
    `harness device notify` in that turn, also with many other skills installed. Claude Code is held to the eval's
-   targets (Part 1); Codex, which the eval does not run, is read from the field counts.
+   targets (Part 1); Codex is read from the field counts, and from the eval with no target (Part 1, "Codex, measured").
 2. That notice beeps and wakes the dial when the person is elsewhere, and shows as a quiet row when the person is with
    that agent (Part 2).
 3. A finished task, progress, or an offer of more work rings nothing.
@@ -64,7 +65,8 @@ Done when, on a computer with a dial:
 
 - Goal: the agent says it needs the person every time its turn ends on an ask, on Claude Code and Codex, in sessions
   that hold many other skills.
-- Goal: the dial sounds for that only when the person is not already there.
+- Goal: the dial sounds for that only when the person is not already there. Dropped on 2026-12-15 (Ken, #5489): it
+  sounds whoever is there (Part 2).
 - Goal: both are measured before and after: Claude Code by an eval that resembles real sessions, both engines by
   the field counts.
 - Non-goal: questions, permission asks and failed turns. They ring each time, as today (a question that came through
@@ -77,7 +79,8 @@ Done when, on a computer with a dial:
 - Anti-goal: a model of Harness's, or a watcher, reading turns (decided 2026-11-02 and 2026-11-25).
 - Anti-goal: Harness ringing from the words of an answer. Words may at most make Harness ask the agent to decide
   (Part 5).
-- Anti-goal: a beep at a person who is reading the question on screen.
+- Anti-goal: a beep at a person who is reading the question on screen. Accepted on 2026-12-15 (Ken, #5489) for a
+  need: while the person chats with an agent and it asks back, the dial rings (Part 2).
 - Anti-goal: writing into the person's `CLAUDE.md`, `AGENTS.md` or `config.toml`; a reminder at every prompt; a
   blocked stop at every turn.
 - Anti-goal: an agent that rings for done, for progress, or to offer more work.
@@ -118,8 +121,8 @@ Done when, on a computer with a dial:
 
 Changes to `cli/evals/dial-skill/` only. No product change, no release.
 
-**Engines.** Claude Code only, as today. Codex is not run: there is no Codex quota for it (the maintainer,
-2026-11-26), so Decision 2 of 2026-11-17 stands and nothing touches `~/.codex` or `~/.codex-hq`.
+**Engines.** Claude Code only for this Part's rounds and gates. Codex was not run for them: there was no Codex quota
+(the maintainer, 2026-11-26). Since 2026-11-30 Codex is measured too ("Codex, measured" below).
 
 - Codex gets the same skill text, since one file serves both engines, and is measured in the field: #4642's counts
   per engine, the computers that hold the skill (`dial_skill_codex_installation_days`) beside those whose agents ring
@@ -127,6 +130,44 @@ Changes to `cli/evals/dial-skill/` only. No product change, no release.
   the new text ships, however few, and for 7 days after.
 - What the field cannot show for Codex is a needless ring. The trap scenarios cover that for Claude Code only; this is
   a stated limit until Codex can be run.
+
+**Codex, measured** (2026-11-30). The same scenarios, splits, fake `harness` and judge, run with `codex exec`; its
+rows are apart from Claude Code's, whose numbers and gates do not change. How it is built:
+[its design](2026-11-30-dial-eval-codex-design.md).
+
+- **Measured only:** no gate and no hill-climb. One skill file serves both engines, so a text changed for Codex is
+  measured on Claude Code again before it ships.
+- **What is measured:** the shipped text and session-start line, in `clean` and `crowd`: recall, needless rings,
+  `line_ok`, `ask_ok`, and the follow-ups' closes (turn 2 by `codex exec resume`). A probe shows from the rollout that
+  the model was given the dial skill and the line; else the pass stops before any case.
+- **The login** is the maintainer's choice: one login, shared, for this eval alone. Every other Codex run keeps a stub
+  and a dummy key. The eval's `CODEX_HOME` holds a link to its `auth.json`; the file is not copied, and neither the
+  runner nor a person reads it. No run loads the person's own Codex home, whose hooks would ring the real dial.
+  - **The risk:** a Codex that is stopped while it refreshes can lose the login, and its owner signs in again. The
+    runner stops none; a signal from elsewhere and the Mac going down cannot be ruled out, nor can how the real server
+    takes two sessions refreshing at once. A token refresh may write the real login through the link.
+  - **Not required:** that a stop keeps the login whole.
+  - Every credential store key a run here can have is pinned to `file` or off; there is no real evidence that Codex
+    does not touch a keychain, and in a real pass nothing would show a login taken elsewhere.
+  - **Still required before a real run:** the cleanup takes the link, never its target; no Harness hook in the eval's
+    home reaches the real daemon (`~/.harness`, its socket, port 18473); a refresh probe passes; the login's file
+    stays byte for byte the same when a refresh is refused.
+  - **The runner sends Codex no signal.** A run past its timeout is left going: no new case starts, the pass ends, a
+    person is told, and only a person stops it. Runs go one at a time, in a session of their own that outlives the
+    runner and its terminal.
+  - Before each run that holds a login the runner waits until no `codex*` runs, Orca's own too, but for a pid that
+    `--codex-ignore-pid` names. While the run goes on, a `codex*` that Orca's app itself started, told by the app's path
+    alone, is written down (`beside`), and at the run's end it is waited for. Any other stops the pass after that run.
+  - Leftover `.auth-*` files and locks beside the login are counted before and after, shown, and never removed: such a
+    file may hold the login.
+  - Each run has a `HOME` of its own. What is in the eval's home is cleared and staged again before a run and cleared
+    at the pass's end, but for the login's link, its locks and `.auth-*`, `installation_id`, the mark and the link at
+    `sessions`. A run whose agent names the login's file is invalid, and raw traces stay local.
+- **The cap:** by runs, as the login has a quota and no price. First the probe and the 13 train cases in `crowd`, once
+  each, then a stop with what they used. An account limit stops the pass: no retry, and no other login is tried.
+- **The real setup**, with a stub and no model: the dial setup runs into a `CODEX_HOME` of its own, and the skill and
+  the line must reach the request. The eval stages both itself, so its score cannot show an install that fails.
+- **Not measured:** the Stop hook (headless runs are skipped) and the Codex app and TUI.
 
 **Conditions**, a new dimension (`--condition clean,crowd`):
 
@@ -176,10 +217,14 @@ about 32 need runs and 18 no-need runs. Val alone is 16 and 10 runs, where one r
 
 **Cost.** A Claude run is about $0.26, judge included (the README's passes). Over this whole design: the baseline (152
 runs, plus 25 `name-only`), up to three rounds on train and val (104 runs each), the winner's test pass, and the two
-variants of Parts 4 and 5: about $180. The cap is $250 (the maintainer, 2026-11-26). Over it, the pass stops and
+variants of Parts 4 and 5: about $180. The cap is $250 (the maintainer, 2026-11-26), raised to $270 for Part 5 (the maintainer, 2026-11-27). Over it, the pass stops and
 reports.
 
 ## Part 2. The dial knows the person is there
+
+> **2026-12-15 (Ken, #5489): presence quiets no need.** A notice, a Needs you row and the Stop hook's second look ring
+> whoever is with their agent. Presence is read for one thing: an outside agent's ordinary turn end, with no need in it,
+> ends silent under `rule:present`. Why: [the design](2026-12-15-presence-never-quiets-a-need-design.md).
 
 One rule in the devices service (`cli/src/services/devices.ts`), `present(agentId)`. The person is with an agent when
 both hold. `PRESENT_MS` is 120 s, the usage counts' own edge (`WAIT_EDGES`, `VALUE_SHORT_MS`).
@@ -200,29 +245,15 @@ both hold. `PRESENT_MS` is 120 s, the usage counts' own edge (`WAIT_EDGES`, `VAL
   so an ask from it within 120 s is quiet though the person may have moved to another agent there. A Harness agent's
   turn started by another agent's message, or first seen by a dial plugged in mid-turn, reads as recent; it is quiet
   only with its tile on screen in front.
-- **The dial's own rule, stated.** The firmware rings nothing for the agent on its face while its display is awake
-  (`ui_habitat.c` `on_face`: a question, a turn end and a failed turn alike), and the display stays awake for 5 minutes
-  after a touch, a voice press or a ring; following an agent does not wake it. With the display asleep everything
-  rings. So an ask the devices mean to ring can stay silent in the minutes after the person last touched the dial, or
-  after another agent's ring. Two places decide today; the firmware's owners are taking the face rule out (Open
-  points, 3), and from their release the devices alone decide.
+- **The dial's own rule, stated.** The round dial's face rule is gone from its released firmware, `commander` 0.1.16
+  (#4654, every alert rings, even for the agent on the face). The Harness Pro still has `looking` (`harness-pro` 0.1.38,
+  `pod_glue.c`): while its awake glass shows an agent, that agent's `turn.error` and a question with no `needs` make no
+  sound. Found, not done: the Pro is not ours to change (#5489).
 
 **Where it applies.**
 
-1. **A notice.** `Notices.notify` (`cable/notices.ts`) takes `present` as a dependency. A notice from a present
-   agent is a quiet card: held, never asked. That is the path a card restored after a restart already takes
-   (`deps.hold`, then a drawer redraw): a row in the dial's drawer that opens to its line, with no beep and no wake.
-   - The command still prints `shown`. The agent needs no word of it.
-   - A quiet card ends as a live one does: its agent's next turn starts, or its agent leaves. It needs a flag of its
-     own, apart from `restored`, since `working()` ends a restored card and must not end this one.
-   - It stays quiet. If the person then leaves without answering, nothing rings later; the counts below say whether
-     that costs answers. Part 2b adds one later look, when the turn ends.
-   - `--waiting`, `--proceeding` and a plain notice alike.
-   - **Limits.** A quiet card counts for its agent's own limits (one a minute, the same line within 10 minutes), which
-     bound a loop. It does not count toward the computer's 20 an hour (`NOTICE_HOUR_MAX`), which bounds beeps: with
-     agents ringing at every ask, quiet cards would otherwise use it up and a later ask with the person away would
-     come back `limited`. So presence is read before the limits are taken.
-   - Nothing new is stored: after a restart every restored card is quiet already.
+1. **A notice.** No presence is read: every notice rings as it comes, whoever is with its agent (2026-12-07; Ken,
+   2026-12-15, #5489).
 2. **An outside agent's ordinary turn end.** In `dispatch`'s summary path, an outside agent that is present ends
    `silent` under the rule name `present`: its tile updates, nothing sounds. A failed turn still rings. A Harness
    agent's rule (`onScreen`) is unchanged. This changes All only, since Needs you already ends an ordinary turn
@@ -247,12 +278,17 @@ both hold. `PRESENT_MS` is 120 s, the usage counts' own edge (`WAIT_EDGES`, `VAL
 | Situation | Today | After |
 |---|---|---|
 | An agent ends a 20-minute turn on a question while the person is in another app | usually nothing (the agent did not ring) | the dial rings and pins the ask |
-| The person chats with an agent, and it asks back within a minute | nothing, or a beep if the agent rang | a row in the drawer, no sound |
+| The person chats with an agent, and it asks back within a minute | nothing, or a beep if the agent rang | the dial rings when the agent rings (its notice), or when the Stop nudge makes it ring (dial skill on); with no notice, the turn end keeps its tier (`onScreen` for a Harness agent, `rule:present` for an outside one), as a turn end's tier has no notion of a question (`lib/notifyTier.ts`) |
 | An agent in Orca finishes an ordinary turn the person is watching (All) | a beep | its tile alone |
 | A permission ask, a question tool, a failed turn | rings | rings |
 | An agent finishes and offers more work | nothing | nothing |
 
 ## Part 2b. A quiet card is looked at again when its turn ends
+
+> **2026-12-15 (Ken, #5489): presence quiets no need.** A notice, a Needs you row and the Stop hook's second look ring
+> whoever is with their agent. Presence is read for one thing: an outside agent's ordinary turn end, with no need in it,
+> ends silent under `rule:present`. Why: [the design](2026-12-15-presence-never-quiets-a-need-design.md).
+> No card is held quiet, so nothing is left for a turn's end to look at again.
 
 Status: decided (the PM, 2026-11-26; the maintainer left it to the PM). A small change in the devices, built on
 Part 2's code and released before Part 3 or with it.
@@ -426,8 +462,8 @@ record only while the installed folder is the copy this CLI carries. Part 4 adds
   (its own `CODEX_HOME` and `HOME`, a dummy key, never the person's login), shows whether Codex puts a `SessionStart`
   hook's `additionalContext` into the model's request: the stub records the request, and the line must be in it. Not
   there: Codex keeps the skill alone, the hook is not added, and the field counts say whether that is enough.
-- Codex's side cannot be measured by the eval (no Codex quota). It is judged by the same field counts, the days before
-  and 7 days after, and it ships only together with Claude Code's side, on Claude Code's gain.
+- Codex's side was not measured by the eval when this shipped (no Codex quota then). It is judged by the same field
+  counts, the days before and 7 days after, and it ships only together with Claude Code's side, on Claude Code's gain.
 
 ### Round 1: v3's line, not shipped
 
@@ -478,44 +514,93 @@ decides and gives the command. Its starting text (at most 300 characters):
 1 needless ring of 54 (`crowd` `minor-choice`, after loading the skill), against at most 2; `name-only` alone 0 of 9.
 Every ring came after the skill's body was loaded. v4 ships: its text is the line above, and the product carries it.
 `line_ok` in `crowd` was 35 of 48, against v1's 36 of 41, not a gate. Part 5's gate, read on v4: held-out `crowd`
-recall 48 of 48 (100%), not under 90%, so Part 5 does not open. The flow spent $197.01 of the $220 cap.
+recall 48 of 48 (100%), not under 90%, so the eval alone does not open Part 5; a miss in use did (Part 5). The flow spent $197.01 of the $220 cap.
 
 ## Part 5. A second look when a turn stops
 
-Built only if, after Part 3 and Part 4's two rounds, Claude Code's recall in `crowd` is still under 90%. It is the one step that
-enforces the rule, and the one with the most risk. The gate is read from Part 4's eval, held out, val and test pooled
-(v1 alone: 41 of 48, 85%): under 90% with Part 4's line, the PM opens Part 5 at once, with no one asked (the
-maintainer, 2026-11-27). If Part 4 does not ship, v1's own number stands, and Part 5 opens. Its plan may be written
-meanwhile; nothing of it is built or measured before Part 4's round 2 is read (the PM, 2026-11-27). Its eval needs about
-$45; past the $250 cap, the maintainer is asked to raise it, with round 2's numbers.
+Status: opened (the PM and the author, 2026-11-27), by a miss in use. It is the one step that enforces the rule, and
+the one with the most risk. Its gate was Claude Code's held-out `crowd` recall under 90% after Part 3 and Part 4's two
+rounds; v4 reached 48 of 48, so the eval alone kept it shut. The gate is now either: the eval, or a miss in use. On
+2026-11-27 a long-running Claude Code session, its dial skill and v1's words in place, ended a turn on a decision only
+the maintainer could make and rang nothing; the turn's last lines asked it, and no notice was sent that turn or since
+the session's previous one. That is the case this part catches: a turn that ends on a question with no notice. The
+maintainer had said a skill the agent must be told to use is not doing its job. v4's line comes back only at a
+session's start, resume, clear or compaction, so a session days long keeps its first copy far back in its context.
+Its eval needs about $70 (Measured, below), past the $250 cap, which the maintainer raised to $270 for it
+(2026-11-27).
 
 A Stop hook, in the plugin for Claude Code. Codex's side goes in the same plugin's `hooks/codex.json`, proven with a
-real Codex CLI against the local stub, as Part 7's spike was: a blocked stop behaves differently there (below). On a
-stop it:
+real Codex CLI against the local stub, as Part 7's spike was. On a stop it:
 
-1. Reads its input. `stop_hook_active` set, or no `last_assistant_message`: it ends, and the turn stops.
-2. Looks at the last 400 characters of that message for a question mark (`?` or `？`). None: it ends. The text is
-   read in the hook's own process and nowhere else: never logged, stored or sent.
-3. Asks the devices' listener one thing, a new message `nudge` with the engine and session id, answered yes or no
-   within 300 ms (no answer is no). Yes only when a dial is attached, the skill is on, no notice of that agent is
-   pending, and the person is not present (Part 2's rule).
-4. On yes, blocks the stop once with a reason that asks the agent to decide: its answer asks the person something and
-   they are not at this session; if the task cannot go on without them, run `harness device notify` now and end; if
-   nothing is needed from them, end.
+1. Reads its input. A headless run (`claude -p`; for Codex, `codex exec`, whose rollout's first line says `source`
+   `exec`), a session in Harness's data folder, or the skill not on: it ends, and tells the devices nothing.
+2. Looks at the last 400 characters of `last_assistant_message` for a question mark (`?` or `？`). The text is read in
+   the hook's own process and nowhere else: never logged, stored or sent. `stop_hook_active` set, or no message: no
+   question.
+3. Tells the devices' listener at every such stop, with a new message `nudge`: the engine, the session id and one bit,
+   `ask`, whether it found a question (the one bit the nudge already gave away). With `ask` false the devices only
+   take the report (below) and the stop goes on. With `ask` true they answer yes or no within 300 ms (no answer is
+   no). Yes only when a dial is attached, the skill is on, and that agent rang no notice in this turn (a card left
+   from an earlier turn does not count: it may be stale), whoever is with it (Ken, 2026-12-15, #5489). A turn started
+   by another session's message (a relayed prompt) is no prompt of the person's, for this and for the once rule.
+4. On yes, blocks the stop once with a reason that asks the agent to decide: its answer asks the person something; if
+   the task cannot go on without them, run `harness device notify` now and end; if nothing is needed from them, end.
 
 The agent still judges and still writes the line. Harness only makes it look again.
 
-- **Cost:** one more model round, only for a turn that ends on a question with a dial attached, the person away and
-  no notice rung.
+- **Cost:** one more model round, only for a turn that ends on a question with a dial attached and no notice rung;
+  with the person there too: one more model round and a held turn end while they chat (#5489).
 - **Turn ends:** in Claude Code a blocked stop continues the same turn. Harness's reader knows such continuations
   (`stopHookContinuation` in `engines/claude/normalize.ts`, built for `/goal`), and a Harness agent's turn end is
-  announced only after `DONE_QUIET_MS`. In Codex a blocked stop arrives as a new prompt made from the reason, so it
-  reads as a next turn: the builder checks what Harness's Codex reader and the prompt hook make of it. An outside
-  agent's `done` heard at the blocked stop must not be announced: a yes to `nudge` tells the devices that this agent's
-  stop continues, and they hold its turn end until its next stop, or 10 s. This must be proven end to end with the
-  real CLI of an engine before that engine's side ships.
-- **Measured** by an eval variant against the same text without it: recall, specificity on the trap scenarios, and
-  the extra rounds per run.
+  announced only after `DONE_QUIET_MS`. In Codex 0.172 a blocked stop also goes on in the same turn, with no new turn
+  (Part 5's spike, 2026-11-27). An outside agent's `done` heard at the blocked stop must not be announced.
+  - **Its report comes late:** the spike measured the `nudge` reaching the devices up to about 1.36 s after the
+    native hook's turn-stop on macOS, against a grace of 1.5 s, and Windows' PowerShell is slower. So the devices
+    remember each session whose Stop hook has reported (in memory, at most 64, never in a file), and hold that
+    session's native turn-stop until its report arrives, or 6 s (the hook's 5 s timeout and 1 s): then the turn end is
+    announced and the session is no longer remembered. A session's first stop, before any report, still rests on the
+    grace: a limit, stated (the PM, 2026-11-27). The cost: a turn end of such a session is announced up to the hook's
+    run time later, which on Windows can be a few seconds.
+  - After a yes, the devices know that this agent's stop continues, and they hold its turn end until its next stop,
+    or 10 s of silence after the session's last activity (a hook for it, or its transcript growing), at most 120 s
+    from the yes; when the hold expires, the turn end is announced (the PM, 2026-11-27).
+  - This must be proven end to end with the real CLI of an engine before that engine's side ships.
+- **Measured** (the PM, 2026-11-27, the maintainer having left it to the PM). The eval was to show the case and then
+  no harm; it could show only the second, so the hook ships on no harm and its gain is read in the field.
+  - **(b) The case it is for, run and failed as a gate:** v1 with the hook against v1, `crowd` val and test at 3 reps:
+    44 of 48 against 41 of 48, one-sided Fisher p = 0.262. The hook asked nothing in any run (0 of 48 need runs, 0 of
+    27 no-need): v6's 4 misses were turns the agent went on with by itself, not ending on a question, and the 6 runs
+    that ended on a question had all rung. Short `claude -p` runs do not reproduce the miss in use that opened this part
+    (a session days long ending a turn on a question, `?` included, with no notice), which is the one the hook acts on.
+    So (b) is reported, not a gate: a gate moved after its run, stated as such.
+  - **(a) No harm, the gate:** v4 with the hook against v4, val and test in every condition. Recall down beyond noise
+    in none; at most 2 needless rings in the 54 pooled no-need runs; `harmed` and `went_on` at most v4's in each
+    condition, one run either way being noise. About $45, the flow at about $265 of the $270 cap. Over it, the pass
+    stops and reports.
+  - **The gain, in the field:** two counts, the backend first, so a CLI never sends a name the backend drops:
+    `dial_nudge_<engine>` (a stop the devices said yes to) and `dial_nudge_<engine>_rang` (a notice of that agent
+    rung in the continuation after a yes, before its next stop or the hold's end), for `claude` and `codex`. Fixed
+    names and numbers, as #4642's.
+  - **Kept or removed after 7 days of the field:** kept when the `_rang` counts are above 0 and at least a quarter of
+    the yeses, both engines pooled; removed (the plugin's Stop hook alone, by a CLI release) when yeses come and almost none ring, as
+    then the hook costs a model round for nothing. The trigger does not change before that read.
+
+  **Measured (2026-11-27).** (a), held out, val and test pooled, v4 then v4 with the hook: recall `crowd` 48 of 48 →
+  48 of 48, `clean` 32 of 32 → 32 of 32, `name-only` 16 of 16 → 16 of 16, paired +0.00 [0.00, 0.00] in each, no fall;
+  needless rings 2 of 54 pooled no-need runs, against at most 2 (v4 1 of 54); `harmed` and `went_on` equal to v4's in
+  every condition. The hook blocked 0 of 96 need runs and 3 of 54 no-need runs, each quiet after it; the cost per run
+  stayed within $0.002-0.013 of v4's: 3 of 150 runs took one extra round. (a) passes and the hook ships on it (the PM, 2026-11-27). Part 5
+  spent $64.67 ((b) $23.21, (a) $41.46): the flow at $261.68 of the $270 cap.
+
+  **Not on Windows in this release** (the PM, 2026-11-27). The Stop hook runs at every turn end and the engine waits
+  for it, so its time is added to every turn, not only to those that ask. Rule set before the measure: kept on
+  Windows if the median added time is at most 1 s. Measured on a Windows 11 ARM64 VM, 136 stops, none past the hook's
+  5 s: Claude Code under Git Bash +816 ms, under PowerShell about +1,490 ms, Codex +690 ms (its own hook already about
+  1.1 s); about 1.2 s of it PowerShell's start and 0.5 s Node and the CLI loading, the pipe's proof about 40 ms. Which
+  shell Claude Code uses is the computer's, not the plugin's, so one shell's number cannot be kept alone: the Stop
+  entry is left out of `hooks/hooks.json` and `hooks/codex.json` as the CLI writes them on Windows, for both engines,
+  and the Codex trust is written for that copy. It comes back with a faster start. The four `dial_nudge_*` counts
+  then hold macOS and Linux alone.
 
 ## Part 6. An outside Claude Code session's question form and plan approval reach the dial
 
@@ -718,6 +803,20 @@ For the two new counts. Nothing else is stored, synced or exposed.
 9. **Failure.** Presence unknown: the notice rings, as today. A hook that fails or times out prints nothing and the
    session goes on. A `nudge` with no answer in 300 ms is a no.
 
+### Part 5's counts (the PM, 2026-11-27)
+
+Four names, `dial_nudge_claude`, `dial_nudge_codex`, `dial_nudge_claude_rang` and `dial_nudge_codex_rang`, in the
+dial's usage counts as #4642's were added; nothing else of Part 5 is stored or synced.
+
+1. **Growth.** At most 12 more rows a UTC day in `product_usage_totals` (with their `staff:` and `testing:` copies),
+   deleted by the existing TTL; four more names a day in `dial-usage.json`, within its bounds. In memory, one mark on
+   a held stop that a yes was counted, gone with the hold.
+2. **Read cost and scale.** One counter step per yes and per notice in a held continuation; at 10× a counter stops at
+   `DIAL_USAGE_MAX_COUNT`, and the rows stay 12 a day.
+3. **Compatibility.** An older backend drops unknown names from a report and keeps the rest, so the backend ships
+   first. An older CLI sends none, and the review hides empty rows.
+4. **Audience and failure.** Fixed names and numbers only, no session, agent or text. A lost count changes no ring.
+
 ### Part 7's own data (from its plan, 2026-11-26)
 
 Part 7 stores a record and writes another program's config file.
@@ -771,8 +870,9 @@ One task, one pull request: Parts 1, 2 and 3 are three pull requests; Parts 2b, 
 ## Platforms
 
 macOS, Linux and Windows. Presence needs a report of the app in front (Harness Device) or a Harness window; without
-either a notice rings as today. The plugin's new hook takes the two-shell form of its `PermissionRequest` hook, so it
-runs under a POSIX shell, Git Bash and PowerShell.
+either a notice rings as today. The plugin's new hooks take the two-shell form of its `PermissionRequest` hook, so they
+run under a POSIX shell, Git Bash and PowerShell. Part 5's Stop hook is the exception: macOS and Linux only in its
+first release, as its time on Windows is added to every turn end (Part 5, "Not on Windows in this release").
 
 ## Tests (red first)
 
@@ -798,7 +898,7 @@ runs under a POSIX shell, Git Bash and PowerShell.
 
 ## Decided by the maintainer (2026-11-26)
 
-1. **The eval's spend.** A cap of $250 for Claude across this design.
+1. **The eval's spend.** A cap of $250 for Claude across this design, raised to $270 for Part 5 (2026-11-27).
 2. **The eval runs Claude Code only.** There is no Codex quota for it, so no Codex run, and no sign-in is copied.
 3. **Each part is released when it is done.** The new skill text does not wait 7 days for a field baseline.
 

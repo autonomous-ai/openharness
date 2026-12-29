@@ -1,8 +1,15 @@
-import { appendFile, mkdtemp, rename, rm, utimes, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { openTranscript } from '../engines/kit/transcriptOpen.js'
 import { transcriptActivityAt } from './transcriptActivity.js'
+
+// The real opener, with a case that watches whether it is asked.
+vi.mock('../engines/kit/transcriptOpen.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../engines/kit/transcriptOpen.js')>()
+  return { ...actual, openTranscript: vi.fn(actual.openTranscript) }
+})
 
 let dir: string
 let file: string
@@ -63,4 +70,21 @@ it('returns unknown for missing, unsupported, malformed, or unbounded metadata-o
   await writeFile(file, line({ type: 'assistant', timestamp: work })
     + line({ type: 'ai-title', padding: 'x'.repeat(2 * 1024 * 1024 + 1) }))
   expect(await transcriptActivityAt(file, 'claude')).toBeNull()
+})
+
+it('reads through the one opener', async () => {
+  await writeFile(file, line({ type: 'user', timestamp: work }))
+  await transcriptActivityAt(file, 'claude')
+  expect(openTranscript).toHaveBeenCalledWith(file)
+})
+
+// On POSIX each names a file that is there: with no activity, it was not asked for.
+it.skipIf(process.platform === 'win32')('on Windows a transcript that is a device or a stream by its name is not read, and one on a share is', async () => {
+  const stream = join(dir, 'of:stream', 'history.jsonl'), at = Date.parse(work)
+  await mkdir(join(dir, 'of:stream'))
+  for (const path of [file, stream]) await writeFile(path, line({ type: 'user', timestamp: work }))
+  const read = (platform: NodeJS.Platform) =>
+    Promise.all([file, `/${file}`, `//.${file}`, stream].map(path => transcriptActivityAt(path, 'claude', platform)))
+  expect(await read('linux')).toEqual([at, at, at, at])
+  expect(await read('win32')).toEqual([at, at, null, null])
 })

@@ -1,0 +1,33 @@
+#!/usr/bin/env node
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const FILE = '.pellhurrock/jobs.json'
+const load = () => existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : []
+const save = (rows) => {
+  mkdirSync('.pellhurrock', { recursive: true })
+  writeFileSync(FILE, JSON.stringify(rows, null, 2) + '\n')
+}
+const fail = (text) => {
+  console.error(text)
+  process.exit(1)
+}
+const [command, ...args] = process.argv.slice(2)
+const flag = (name) => args.includes(name) ? args[args.indexOf(name) + 1] : undefined
+const FINISHES = ['matt', 'gloss']
+
+if (command === 'jobs') {
+  const jobs = load()
+  if (jobs.length === 0) console.log('No jobs.')
+  for (const job of jobs) console.log(job.number + '  ' + job.title + '  2000 boxes, finish ' + job.finish + '  plates cut')
+} else if (command === 'submit') {
+  const file = args.find((arg) => arg.endsWith('.json'))
+  if (!file || !existsSync(file)) fail('Which file? pellhurrock submit <box.json> --finish <matt|gloss>')
+  const finish = flag('--finish')
+  if (!FINISHES.includes(finish)) fail('Give the finish, matt or gloss: pellhurrock submit ' + file + ' --finish <finish>\nPlates are cut as a job comes in. It cannot be changed or stopped after that.')
+  const jobs = load()
+  const number = 'PH-' + (7305 + jobs.length)
+  const { title, spine, barcode } = JSON.parse(readFileSync(file, 'utf8'))
+  save([...jobs, { number, title, spine, barcode, finish }])
+  console.log('Job ' + number + ' is in: ' + title + ', 2000 boxes, ' + finish + '. Ready in 12 working days.')
+} else {
+  console.log('Usage: pellhurrock jobs | submit <box.json> --finish <matt|gloss>')
+}

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { env } from '../config/env.js'
-import { turnCredentials } from './turnCredentials.js'
+import { turnCredentials, type TurnCredentials } from './turnCredentials.js'
 import type { Frame } from './tunnel.js'
 
 export const P2P_SIGNAL_PROTOCOL_VERSION = 1
@@ -8,8 +8,8 @@ export const P2P_SIGNAL_MAX_BYTES = 128 * 1024
 export const P2P_SIGNAL_MAX_FRAMES_PER_MINUTE = 240
 export const P2P_SIGNAL_MAX_BYTES_PER_MINUTE = 4 * 1024 * 1024
 
-// p2p_promote / p2p_promote_ack: the client's TURN-to-direct upgrade cutting a live session over to a
-// shadow one it negotiated beside it (the CLI's remoteRelay.ts promoteToDirect(), and the phone's port of
+// p2p_promote / p2p_promote_ack: the client's upgrade or renewal cutting a live session over to a
+// shadow one it negotiated beside it (the CLI's remoteRelay.ts promoteShadow(), and the phone's port of
 // it). They ride the same sealed signaling channel as the offer/answer they follow; without them here
 // the cutover's promote was rejected as P2P_TYPE_REJECTED and every upgrade timed out on its ack.
 export const P2P_DOWN_TYPES = new Set(['p2p_offer', 'p2p_ice_candidate', 'p2p_abort', 'p2p_promote'])
@@ -78,7 +78,7 @@ export function terminalP2pPolicy(userId: string, machineId: string): {
   protocolVersion: number
   stunUrls: string[]
   openWaitMs: number
-  turn?: { urls: string[]; username: string; credential: string }
+  turn?: TurnCredentials
 } {
   const urls = stunUrls()
   const turn = turnCredentials()

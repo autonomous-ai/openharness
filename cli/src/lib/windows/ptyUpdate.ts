@@ -23,7 +23,7 @@ import { PTY_PROTOCOL, SUPPORTED_PTY_PROTOCOLS } from '../ptyHost/protocol.js'
 import { atomicWriteFile } from '../secureState.js'
 import { REFUSED_RETRY_MAX_MS, msUntilSlot, type Poller } from '../selfUpdate.js'
 import {
-  BIN_FILES, PTY_PENDING, PTY_REJECTED, confirmPty, defaultPtyInstallFs, installPreparedPty, readPtyPending, rejectedPtyToChange, rejectedPtyVersions, restorePty,
+  BIN_FILES, PTY_PENDING, PTY_REJECTED, confirmPty, retireBinFiles, defaultPtyInstallFs, installPreparedPty, readPtyPending, rejectedPtyToChange, rejectedPtyVersions, restorePty,
   sweepAsideFiles, type PtyInstallFs, type PtyPending, type PtyRestore,
 } from './ptyInstall.js'
 import {
@@ -103,6 +103,8 @@ export function startPtyUpdater(opts: {
   /** The daemon spawn lock, around the install and `onStaged`. */
   withLock: <T>(fn: () => Promise<T>) => Promise<T>
   onStaged: (ptyVersion: string) => void | Promise<void>
+  /** As the CLI's (lib/selfUpdate.ts `holdStage`): whether [host] waits, asked under the lock just before it goes in. */
+  holdStage?: (host: string) => boolean
   deps?: Partial<PtyUpdaterDeps>
 }): PtyPoller {
   const d: PtyUpdaterDeps = { ...DEFAULT_DEPS, ...opts.deps }
@@ -240,6 +242,7 @@ export function startPtyUpdater(opts: {
       if (ready.fresh) { ready.fresh = false; return }
       const version = ready.entry.version
       await opts.withLock(async () => {
+        if (opts.holdStage?.(`terminal host ${version}`)) return
         const staged = installReady()
         // From the marker's write to the master hearing `harnessd:staged` is one IPC send: an updater killed in that
         // window leaves a host on probation this master never judges, until a master's start does (`unjudgedUpdate`).
@@ -334,7 +337,9 @@ export function putBackAside(rootDir: string, names: readonly string[], fs: Pick
  * What an updater sweeps as it starts, under the lock: staging folders an interrupted check left, stale serve canary homes
  * in the temporary folder (./ptyPayload.ts `sweepCanaryHomes`), and bin\'s aside and temporary files (./ptyInstall.ts
  * `sweepAsideFiles`). A bin file that is missing is put back from its aside file first; while one cannot be, nothing in
- * bin\ is swept, as its aside file holds the only copy of its bytes.
+ * bin\ is swept, as its aside file holds the only copy of its bytes. Last, the bin files earlier installs laid and
+ * nothing lays now go (./ptyInstall.ts `retireBinFiles`): one running is moved aside for the next start's sweep, and
+ * one held even past the rename's retries is logged, as it stays on PATH until a later start moves it.
  */
 export function sweepPtyLeftovers(rootDir: string, log: (line: string) => void, fs: Partial<PtyInstallFs> = {}): void {
   const all: PtyInstallFs = { ...defaultPtyInstallFs, ...fs }
@@ -347,6 +352,9 @@ export function sweepPtyLeftovers(rootDir: string, log: (line: string) => void, 
     log(`[update] bin\\${name} is missing and ${from} could not be put back (${errorKind(error)}) — nothing is swept until it is`)
   }
   if (put.failed.length === 0) sweepAsideFiles(rootDir, all)
+  for (const { name, error } of retireBinFiles(rootDir, all)) {
+    log(`[update] bin\\${name} could not be moved aside (${errorKind(error)}) — it stays on PATH until a later start moves it, and is safe to delete by hand`)
+  }
 }
 
 /**

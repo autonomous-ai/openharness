@@ -1,0 +1,3952 @@
+{
+ "schema": 1,
+ "issue": 5138,
+ "date": "2026-12-11",
+ "machine": {
+  "model": "MacBook Pro, M2 Max",
+  "arch": "arm64",
+  "macos": "26.6.2",
+  "power": "AC, Low Power Mode off"
+ },
+ "versions": {
+  "flutter": "3.47.2",
+  "xcode": "27.2",
+  "node": "24.22.2",
+  "tmux": "3.8",
+  "claudeCode": "2.1.345",
+  "onBuild": {
+   "from": "0ea41903a6",
+   "measure": true
+  },
+  "offBuild": {
+   "from": "dd70dade23",
+   "branch": "main",
+   "measure": false
+  }
+ },
+ "displays": {
+  "before": [
+   {
+    "model": "Built-in Retina Display",
+    "builtIn": true,
+    "main": true,
+    "hz": 120,
+    "points": "1512x982"
+   },
+   {
+    "model": "DELL P2415Q",
+    "builtIn": false,
+    "main": false,
+    "hz": 60,
+    "points": "1920x1080"
+   }
+  ],
+  "during": [
+   {
+    "model": "DELL P2415Q",
+    "builtIn": false,
+    "main": true,
+    "hz": 60,
+    "points": "1920x1080"
+   },
+   {
+    "model": "Built-in Retina Display",
+    "builtIn": true,
+    "main": false,
+    "hz": 120,
+    "points": "1512x982"
+   }
+  ],
+  "after": [
+   {
+    "model": "Built-in Retina Display",
+    "builtIn": true,
+    "main": true,
+    "hz": 120,
+    "points": "1512x982"
+   },
+   {
+    "model": "DELL P2415Q",
+    "builtIn": false,
+    "main": false,
+    "hz": 60,
+    "points": "1920x1080"
+   }
+  ]
+ },
+ "runs": [
+  {
+   "label": "base-1",
+   "variant": "claude-9panes-4printing-15000lines-native",
+   "success": true,
+   "rigCommit": "ac3283d03f",
+   "appBuildCommit": "ac3283d03f",
+   "startedAt": "2026-12-11T02:06:11Z",
+   "rate": 30,
+   "tabs": null,
+   "layout": null,
+   "printing": 4,
+   "sessionLines": 15000,
+   "pane1Kind": "claude",
+   "baselineWithoutMeasure": false,
+   "claudeVersion": "2.1.345",
+   "loadBefore": [
+    2.8349609375,
+    2.45654296875,
+    1.80615234375
+   ],
+   "loadAfter": [
+    2.98486328125,
+    2.5966796875,
+    1.94189453125
+   ],
+   "screenLocked": null,
+   "mainDisplay": {
+    "model": "Color LCD",
+    "resolution": "1512 x 982 @ 120.00Hz"
+   },
+   "pane1": {
+    "cols": 48,
+    "rows": 12,
+    "alternateOn": true,
+    "mouseAny": true
+   },
+   "nativeUs": {
+    "count": 300,
+    "p50": 469,
+    "p95": 1202,
+    "p99": 2743,
+    "max": 3032
+   },
+   "keyToRasterUs": {
+    "count": 300,
+    "p50": 11271,
+    "p95": 16942,
+    "p99": 18505,
+    "max": 26845,
+    "unmatched": 0
+   },
+   "keyToRaster5msBuckets": {
+    "0-5": 3,
+    "5-10": 88,
+    "10-15": 171,
+    "15-20": 36,
+    "20-25": 1,
+    "25-30": 1
+   },
+   "measureTyping": [
+    {
+     "keys": 300,
+     "unmatched": 0,
+     "send_p50_us": 1513,
+     "send_p95_us": 3433,
+     "send_max_us": 4007,
+     "echo_p50_us": 2418,
+     "echo_p95_us": 5371,
+     "echo_max_us": 7505,
+     "write_p50_us": 17,
+     "write_p95_us": 43,
+     "write_max_us": 98,
+     "raster_p50_us": 6388,
+     "raster_p95_us": 8842,
+     "raster_max_us": 15752,
+     "total_p50_us": 10098,
+     "total_p95_us": 15103,
+     "total_max_us": 24790
+    }
+   ],
+   "measureScroll": [
+    {
+     "gestures": 15,
+     "frames": 634,
+     "over_8ms": 0,
+     "over_16ms": 0,
+     "frame_p50_us": 3248,
+     "frame_p95_us": 6501,
+     "frame_p99_us": 8812,
+     "frame_max_us": 10930,
+     "build_p95_us": 1940,
+     "raster_p95_us": 4581
+    },
+    {
+     "gestures": 5,
+     "frames": 1668,
+     "over_8ms": 1,
+     "over_16ms": 0,
+     "frame_p50_us": 3381,
+     "frame_p95_us": 6160,
+     "frame_p99_us": 7526,
+     "frame_max_us": 11745,
+     "build_p95_us": 2049,
+     "raster_p95_us": 4274
+    },
+    {
+     "gestures": 1,
+     "frames": 1412,
+     "over_8ms": 0,
+     "over_16ms": 0,
+     "frame_p50_us": 3467,
+     "frame_p95_us": 5804,
+     "frame_p99_us": 6923,
+     "frame_max_us": 10301,
+     "build_p95_us": 1852,
+     "raster_p95_us": 4301
+    }
+   ],
+   "typingTrace": {
+    "laneWaitMs": {
+     "count": 0
+    },
+    "firstOutputMs": {
+     "count": 300,
+     "p50": 2,
+     "p95": 4,
+     "p99": 5,
+     "max": 6
+    }
+   },
+   "scrollFrames": {
+    "count": 5054,
+    "p50": 3672,
+    "p95": 6571,
+    "p99": 8910,
+    "max": 18994,
+    "over8": 2,
+    "over16": 0,
+    "slowFramePanes": {
+     "1": 1,
+     "6": 1,
+     "7": 1,
+     "8": 1,
+     "9": 1
+    }
+   },
+   "scrollRedrawBytesPerWheelStep": {
+    "count": 20,
+    "p50": 977,
+    "p95": 1016,
+    "p99": 1018,
+    "max": 1018
+   },
+   "typingUsage": {
+    "appCpuPercent": 30.784249625852013,
+    "allTreesCpuPercentOneCore": 47.292963387885074,
+    "processCountMax": 23,
+    "footprintMiBMedian": 723.5739593505859
+   },
+   "scrollUsage": {
+    "appCpuPercent": 35.79414648571469,
+    "allTreesCpuPercentOneCore": 55.047956828927965,
+    "processCountMax": 23,
+    "footprintMiBMedian": 790.4654769897461
+   },
+   "corePerf": null,
+   "forwardedBytes": null
+  },
+  {
+   "label": "desk-1b",
+   "variant": "claude-12+3+2+2+1+3+1panes-mainAndGrid-4printing-15000lines-native",
+   "success": true,
+   "rigCommit": "fd1d5e9984",
+   "appBuildCommit": "0ea41903a6",
+   "startedAt": "2026-12-11T02:27:32Z",
+   "rate": 30,
+   "tabs": [
+    12,
+    3,
+    2,
+    2,
+    1,
+    3,
+    1
+   ],
+   "layout": "mainAndGrid",
+   "printing": 4,
+   "sessionLines": 15000,
+   "pane1Kind": "claude",
+   "baselineWithoutMeasure": false,
+   "claudeVersion": "2.1.345",
+   "loadBefore": [
+    2.93359375,
+    2.8671875,
+    2.77978515625
+   ],
+   "loadAfter": [
+    2.9775390625,
+    2.97412109375,
+    2.833984375
+   ],
+   "screenLocked": null,
+   "mainDisplay": {
+    "model": "DELL P2415Q",
+    "resolution": "1920 x 1080 @ 60.00Hz"
+   },
+   "pane1": {
+    "cols": 75,
+    "rows": 43,
+    "alternateOn": true,
+    "mouseAny": true
+   },
+   "nativeUs": {
+    "count": 300,
+    "p50": 1039,
+    "p95": 6436,
+    "p99": 7506,
+    "max": 10673
+   },
+   "keyToRasterUs": {
+    "count": 300,
+    "p50": 24401,
+    "p95": 28807,
+    "p99": 30729,
+    "max": 44543,
+    "unmatched": 0
+   },
+   "keyToRaster5msBuckets": {
+    "0-5": 3,
+    "5-10": 45,
+    "10-15": 8,
+    "20-25": 125,
+    "25-30": 112,
+    "30-35": 4,
+    "40-45": 3
+   },
+   "measureTyping": [
+    {
+     "keys": 300,
+     "unmatched": 0,
+     "send_p50_us": 1769,
+     "send_p95_us": 3241,
+     "send_max_us": 4116,
+     "echo_p50_us": 2638,
+     "echo_p95_us": 5344,
+     "echo_max_us": 7744,
+     "write_p50_us": 17,
+     "write_p95_us": 47,
+     "write_max_us": 345,
+     "raster_p50_us": 15717,
+     "raster_p95_us": 20658,
+     "raster_max_us": 40078,
+     "total_p50_us": 20781,
+     "total_p95_us": 25660,
+     "total_max_us": 43772
+    }
+   ],
+   "measureScroll": [
+    {
+     "gestures": 15,
+     "frames": 350,
+     "over_8ms": 0,
+     "over_16ms": 0,
+     "frame_p50_us": 3628,
+     "frame_p95_us": 7724,
+     "frame_p99_us": 9334,
+     "frame_max_us": 9937,
+     "build_p95_us": 3687,
+     "raster_p95_us": 4271
+    },
+    {
+     "gestures": 5,
+     "frames": 1232,
+     "over_8ms": 0,
+     "over_16ms": 0,
+     "frame_p50_us": 4101,
+     "frame_p95_us": 7625,
+     "frame_p99_us": 8449,
+     "frame_max_us": 10608,
+     "build_p95_us": 3649,
+     "raster_p95_us": 4075
+    },
+    {
+     "gestures": 1,
+     "frames": 931,
+     "over_8ms": 0,
+     "over_16ms": 0,
+     "frame_p50_us": 4451,
+     "frame_p95_us": 7662,
+     "frame_p99_us": 9073,
+     "frame_max_us": 14693,
+     "build_p95_us": 3341,
+     "raster_p95_us": 4082
+    }
+   ],
+   "typingTrace": {
+    "laneWaitMs": {
+     "count": 0
+    },
+    "firstOutputMs": {
+     "count": 300,
+     "p50": 2,
+     "p95": 4,
+     "p99": 5,
+     "max": 7
+    }
+   },
+   "scrollFrames": {
+    "count": 3275,
+    "p50": 4407,
+    "p95": 8061,
+    "p99": 10023,
+    "max": 14693,
+    "over8": 1,
+    "over16": 0,
+    "slowFramePanes": {
+     "9": 1,
+     "10": 1,
+     "11": 1,
+     "12": 1
+    }
+   },
+   "scrollRedrawBytesPerWheelStep": {
+    "count": 20,
+    "p50": 7781,
+    "p95": 7903,
+    "p99": 8029,
+    "max": 8029
+   },
+   "typingUsage": {
+    "appCpuPercent": 37.94294716309018,
+    "allTreesCpuPercentOneCore": 57.349884068313685,
+    "processCountMax": 100,
+    "footprintMiBMedian": 1067.3369064331055
+   },
+   "scrollUsage": {
+    "appCpuPercent": 29.81389276488413,
+    "allTreesCpuPercentOneCore": 52.603551801539986,
+    "processCountMax": 99,
+    "footprintMiBMedian": 1137.6659698486328
+   },
+   "corePerf": {
+    "typing": {
+     "seconds": 9.971134,
+     "cpuPercent": 4.248182804483422,
+     "loopUtilization": 0.03802329712648638,
+     "loopDelaySamples": 943,
+     "loopMeanMs": 10.558128458112407,
+     "loopP50Ms": 10.567679,
+     "loopP95Ms": 11.427839,
+     "loopP99Ms": 11.730943,
+     "loopMaxMs": 15.925247,
+     "rssMaxBytes": 304218112
+    },
+    "scroll": {
+     "seconds": 79.290921,
+     "cpuPercent": 5.151916447029288,
+     "loopUtilization": 0.04253920459463435,
+     "loopDelaySamples": 7538,
+     "loopMeanMs": 10.51719454497214,
+     "loopP50Ms": 10.510335,
+     "loopP95Ms": 11.354111,
+     "loopP99Ms": 11.993087,
+     "loopMaxMs": 33.505279,
+     "rssMaxBytes": 313556992
+    }
+   },
+   "forwardedBytes": {
+    "typing": {
+     "seconds": 10.015587667003274,
+     "panes": 24,
+     "bytes": 173859,
+     "bytesPerSecond": 17358.841615733138,
+     "visibleBytes": 173859,
+     "hiddenBytes": 0,
+     "visibleBytesPerSecond": 17358.841615733138,
+     "hiddenBytesPerSecond": 0.0
+    },
+    "scroll": {
+     "seconds": 79.29301624977961,
+     "panes": 24,
+     "bytes": 8630206,
+     "bytesPerSecond": 108839.42127783525,
+     "visibleBytes": 8630206,
+     "hiddenBytes": 0,
+     "visibleBytesPerSecond": 108839.42127783525,
+     "hiddenBytesPerSecond": 0.0
+    }
+   }
+  },
+  {
+   "label": "desk-2",
+   "variant": "claude-12+3+2+2+1+3+1panes-mainAndGrid-4printing-15000lines-native",
+   "success": true,
+   "rigCommit": "fd1d5e9984",
+   "appBuildCommit": "0ea41903a6",
+   "startedAt": "2026-12-11T02:29:34Z",
+   "rate": 30,
+   "tabs": [
+    12,
+    3,
+    2,
+    2,
+    1,
+    3,
+    1
+   ],
+   "layout": "mainAndGrid",
+   "printing": 4,
+   "sessionLines": 15000,
+   "pane1Kind": "claude",
+   "baselineWithoutMeasure": false,
+   "claudeVersion": "2.1.345",
+   "loadBefore": [
+    2.9775390625,
+    2.97412109375,
+    2.833984375
+   ],
+   "loadAfter": [
+    2.7109375,
+    2.88720703125,
+    2.81591796875
+   ],
+   "screenLocked": null,
+   "mainDisplay": {
+    "model": "DELL P2415Q",
+    "resolution": "1920 x 1080 @ 60.00Hz"
+   },
+   "pane1": {
+    "cols": 75,
+    "rows": 43,
+    "alternateOn": true,
+    "mouseAny": true
+   },
+   "nativeUs": {
+    "count": 300,
+    "p50": 444,
+    "p95": 1120,
+    "p99": 2747,
+    "max": 7236
+   },
+   "keyToRasterUs": {
+    "count": 300,
+    "p50": 19649,
+    "p95": 24099,
+    "p99": 25888,
+    "max": 26110,
+    "unmatched": 0
+   },
+   "keyToRaster5msBuckets": {
+    "10-15": 3,
+    "15-20": 169,
+    "20-25": 115,
+    "25-30": 13
+   },
+   "measureTyping": [
+    {
+     "keys": 300,
+     "unmatched": 0,
+     "send_p50_us": 1580,
+     "send_p95_us": 3300,
+     "send_max_us": 4038,
+     "echo_p50_us": 2286,
+     "echo_p95_us": 4977,
+     "echo_max_us": 11177,
+     "write_p50_us": 16,
+     "write_p95_us": 37,
+     "write_max_us": 261,
+     "raster_p50_us": 14769,
+     "raster_p95_us": 18883,
+     "raster_max_us": 21796,
+     "total_p50_us": 18523,
+     "total_p95_us": 22892,
+     "total_max_us": 25142
+    }
+   ],
+   "measureScroll": [
+    {
+     "gestures": 15,
+     "frames": 349,
+     "over_8ms": 0,
+     "over_16ms": 0,
+     "frame_p50_us": 3877,
+     "frame_p95_us": 7974,
+     "frame_p99_us": 9635,
+     "frame_max_us": 10689,
+     "build_p95_us": 3246,
+     "raster_p95_us": 4407
+    },
+    {
+     "gestures": 5,
+     "frames": 1185,
+     "over_8ms": 0,
+     "over_16ms": 0,
+     "frame_p50_us": 4492,
+     "frame_p95_us": 8427,
+     "frame_p99_us": 9774,
+     "frame_max_us": 11572,
+     "build_p95_us": 3925,
+     "raster_p95_us": 4205
+    },
+    {
+     "gestures": 1,
+     "frames": 1059,
+     "over_8ms": 0,
+     "over_16ms": 0,
+     "frame_p50_us": 4561,
+     "frame_p95_us": 8208,
+     "frame_p99_us": 9356,
+     "frame_max_us": 11413,
+     "build_p95_us": 3752,
+     "raster_p95_us": 4174
+    }
+   ],
+   "typingTrace": {
+    "laneWaitMs": {
+     "count": 0
+    },
+    "firstOutputMs": {
+     "count": 300,
+     "p50": 2,
+     "p95": 4,
+     "p99": 5,
+     "max": 10
+    }
+   },
+   "scrollFrames": {
+    "count": 3592,
+    "p50": 4806,
+    "p95": 8870,
+    "p99": 10448,
+    "max": 12178,
+    "over8": 0,
+    "over16": 0,
+    "slowFramePanes": {}
+   },
+   "scrollRedrawBytesPerWheelStep": {
+    "count": 20,
+    "p50": 7865,
+    "p95": 8010,
+    "p99": 8209,
+    "max": 8209
+   },
+   "typingUsage": {
+    "appCpuPercent": 36.41500955597088,
+    "allTreesCpuPercentOneCore": 54.50735955290763,
+    "processCountMax": 99,
+    "footprintMiBMedian": 1047.946876525879
+   },
+   "scrollUsage": {
+    "appCpuPercent": 32.71875528841114,
+    "allTreesCpuPercentOneCore": 57.1268078065166,
+    "processCountMax": 99,
+    "footprintMiBMedian": 1128.8388061523438
+   },
+   "corePerf": {
+    "typing": {
+     "seconds": 9.974914,
+     "cpuPercent": 4.046039895682308,
+     "loopUtilization": 0.03756030290723793,
+     "loopDelaySamples": 915,
+     "loopMeanMs": 10.888139401092896,
+     "loopP50Ms": 10.813439,
+     "loopP95Ms": 12.115967,
+     "loopP99Ms": 12.623871,
+     "loopMaxMs": 13.934591,
+     "rssMaxBytes": 305119232
+    },
+    "scroll": {
+     "seconds": 79.35622,
+     "cpuPercent": 5.465227552421221,
+     "loopUtilization": 0.046192930602999865,
+     "loopDelaySamples": 7349,
+     "loopMeanMs": 10.796543790991972,
+     "loopP50Ms": 10.698751,
+     "loopP95Ms": 12.091391,
+     "loopP99Ms": 12.541951,
+     "loopMaxMs": 24.575999,
+     "rssMaxBytes": 313180160
+    }
+   },
+   "forwardedBytes": {
+    "typing": {
+     "seconds": 9.981602333020419,
+     "panes": 24,
+     "bytes": 133686,
+     "bytesPerSecond": 13393.24043773509,
+     "visibleBytes": 133686,
+     "hiddenBytes": 0,
+     "visibleBytesPerSecond": 13393.24043773509,
+     "hiddenBytesPerSecond": 0.0
+    },
+    "scroll": {
+     "seconds": 79.35877174977213,
+     "panes": 24,
+     "bytes": 8666094,
+     "bytesPerSecond": 109201.46329034993,
+     "visibleBytes": 8666094,
+     "hiddenBytes": 0,
+     "visibleBytesPerSecond": 109201.46329034993,
+     "hiddenBytesPerSecond": 0.0
+    }
+   }
+  },
+  {
+   "label": "desk-3",
+   "variant": "claude-12+3+2+2+1+3+1panes-mainAndGrid-4printing-15000lines-native",
+   "success": true,
+   "rigCommit": "fd1d5e9984",
+   "appBuildCommit": "0ea41903a6",
+   "startedAt": "2026-12-11T02:31:37Z",
+   "rate": 30,
+   "tabs": [
+    12,
+    3,
+    2,
+    2,
+    1,
+    3,
+    1
+   ],
+   "layout": "mainAndGrid",
+   "printing": 4,
+   "sessionLines": 15000,
+   "pane1Kind": "claude",
+   "baselineWithoutMeasure": false,
+   "claudeVersion": "2.1.345",
+   "loadBefore": [
+    2.7109375,
+    2.88720703125,
+    2.81591796875
+   ],
+   "loadAfter": [
+    2.947265625,
+    2.90771484375,
+    2.83349609375
+   ],
+   "screenLocked": null,
+   "mainDisplay": {
+    "model": "DELL P2415Q",
+    "resolution": "1920 x 1080 @ 60.00Hz"
+   },
+   "pane1": {
+    "cols": 75,
+    "rows": 43,
+    "alternateOn": true,
+    "mouseAny": true
+   },
+   "nativeUs": {
+    "count": 300,
+    "p50": 501,
+    "p95": 1328,
+    "p99": 2889,
+    "max": 3851
+   },
+   "keyToRasterUs": {
+    "count": 300,
+    "p50": 20873,
+    "p95": 26105,
+    "p99": 27003,
+    "max": 50793,
+    "unmatched": 0
+   },
+   "keyToRaster5msBuckets": {
+    "10-15": 1,
+    "15-20": 119,
+    "20-25": 153,
+    "25-30": 26,
+    "50-55": 1
+   },
+   "measureTyping": [
+    {
+     "keys": 300,
+     "unmatched": 0,
+     "send_p50_us": 1813,
+     "send_p95_us": 3458,
+     "send_max_us": 4626,
+     "echo_p50_us": 2522,
+     "echo_p95_us": 5013,
+     "echo_max_us": 10824,
+     "write_p50_us": 16,
+     "write_p95_us": 43,
+     "write_max_us": 230,
+     "raster_p50_us": 15308,
+     "raster_p95_us": 20151,
+     "raster_max_us": 26312,
+     "total_p50_us": 19642,
+     "total_p95_us": 24610,
+     "total_max_us": 41263
+    }
+   ],
+   "measureScroll": [
+    {
+     "gestures": 15,
+     "frames": 325,
+     "over_8ms": 1,
+     "over_16ms": 0,
+     "frame_p50_us": 2933,
+     "frame_p95_us": 7595,
+     "frame_p99_us": 11813,
+     "frame_max_us": 13698,
+     "build_p95_us": 2963,
+     "raster_p95_us": 4260
+    },
+    {
+     "gestures": 5,
+     "frames": 1154,
+     "over_8ms": 0,
+     "over_16ms": 0,
+     "frame_p50_us": 4655,
+     "frame_p95_us": 8508,
+     "frame_p99_us": 9778,
+     "frame_max_us": 11732,
+     "build_p95_us": 4175,
+     "raster_p95_us": 4169
+    },
+    {
+     "gestures": 1,
+     "frames": 1057,
+     "over_8ms": 0,
+     "over_16ms": 0,
+     "frame_p50_us": 4499,
+     "frame_p95_us": 8153,
+     "frame_p99_us": 9295,
+     "frame_max_us": 11905,
+     "build_p95_us": 3778,
+     "raster_p95_us": 4204
+    }
+   ],
+   "typingTrace": {
+    "laneWaitMs": {
+     "count": 0
+    },
+    "firstOutputMs": {
+     "count": 300,
+     "p50": 2,
+     "p95": 4,
+     "p99": 5,
+     "max": 9
+    }
+   },
+   "scrollFrames": {
+    "count": 3311,
+    "p50": 4705,
+    "p95": 8517,
+    "p99": 10451,
+    "max": 13698,
+    "over8": 1,
+    "over16": 0,
+    "slowFramePanes": {
+     "1": 1
+    }
+   },
+   "scrollRedrawBytesPerWheelStep": {
+    "count": 20,
+    "p50": 7870,
+    "p95": 8020,
+    "p99": 8082,
+    "max": 8082
+   },
+   "typingUsage": {
+    "appCpuPercent": 40.128657251461526,
+    "allTreesCpuPercentOneCore": 59.56780136493131,
+    "processCountMax": 100,
+    "footprintMiBMedian": 1023.6817092895508
+   },
+   "scrollUsage": {
+    "appCpuPercent": 30.289674378633457,
+    "allTreesCpuPercentOneCore": 53.8256399900976,
+    "processCountMax": 100,
+    "footprintMiBMedian": 1117.9791793823242
+   },
+   "corePerf": {
+    "typing": {
+     "seconds": 9.981162,
+     "cpuPercent": 4.480209819257517,
+     "loopUtilization": 0.04014315086462207,
+     "loopDelaySamples": 917,
+     "loopMeanMs": 10.868090556161397,
+     "loopP50Ms": 10.805247,
+     "loopP95Ms": 12.107775,
+     "loopP99Ms": 12.468223,
+     "loopMaxMs": 12.812287,
+     "rssMaxBytes": 300351488
+    },
+    "scroll": {
+     "seconds": 79.367151,
+     "cpuPercent": 5.125023323566194,
+     "loopUtilization": 0.043146253214696596,
+     "loopDelaySamples": 7322,
+     "loopMeanMs": 10.83672991641628,
+     "loopP50Ms": 10.739711,
+     "loopP95Ms": 12.083199,
+     "loopP99Ms": 12.468223,
+     "loopMaxMs": 18.431999,
+     "rssMaxBytes": 300335104
+    }
+   },
+   "forwardedBytes": {
+    "typing": {
+     "seconds": 9.98844233294949,
+     "panes": 24,
+     "bytes": 133692,
+     "bytesPerSecond": 13384.669555430277,
+     "visibleBytes": 133692,
+     "hiddenBytes": 0,
+     "visibleBytesPerSecond": 13384.669555430277,
+     "hiddenBytesPerSecond": 0.0
+    },
+    "scroll": {
+     "seconds": 79.36872345907614,
+     "panes": 24,
+     "bytes": 8638234,
+     "bytesPerSecond": 108836.75109697362,
+     "visibleBytes": 8638234,
+     "hiddenBytes": 0,
+     "visibleBytesPerSecond": 108836.75109697362,
+     "hiddenBytesPerSecond": 0.0
+    }
+   }
+  },
+  {
+   "label": "desk-idle-1",
+   "variant": "claude-12+3+2+2+1+3+1panes-mainAndGrid-0printing-15000lines-native",
+   "success": true,
+   "rigCommit": "fd1d5e9984",
+   "appBuildCommit": "0ea41903a6",
+   "startedAt": "2026-12-11T02:35:53Z",
+   "rate": 30,
+   "tabs": [
+    12,
+    3,
+    2,
+    2,
+    1,
+    3,
+    1
+   ],
+   "layout": "mainAndGrid",
+   "printing": 0,
+   "sessionLines": 15000,
+   "pane1Kind": "claude",
+   "baselineWithoutMeasure": false,
+   "claudeVersion": "2.1.345",
+   "loadBefore": [
+    2.51904296875,
+    2.88623046875,
+    2.84033203125
+   ],
+   "loadAfter": [
+    5.01611328125,
+    3.43896484375,
+    3.0439453125
+   ],
+   "screenLocked": null,
+   "mainDisplay": {
+    "model": "DELL P2415Q",
+    "resolution": "1920 x 1080 @ 60.00Hz"
+   },
+   "pane1": {
+    "cols": 75,
+    "rows": 43,
+    "alternateOn": true,
+    "mouseAny": true
+   },
+   "nativeUs": {
+    "count": 300,
+    "p50": 863,
+    "p95": 2218,
+    "p99": 2789,
+    "max": 16664
+   },
+   "keyToRasterUs": {
+    "count": 300,
+    "p50": 23313,
+    "p95": 26893,
+    "p99": 27918,
+    "max": 37557,
+    "unmatched": 0
+   },
+   "keyToRaster5msBuckets": {
+    "15-20": 18,
+    "20-25": 200,
+    "25-30": 81,
+    "35-40": 1
+   },
+   "measureTyping": [
+    {
+     "keys": 300,
+     "unmatched": 0,
+     "send_p50_us": 1792,
+     "send_p95_us": 3332,
+     "send_max_us": 4161,
+     "echo_p50_us": 2614,
+     "echo_p95_us": 5388,
+     "echo_max_us": 9509,
+     "write_p50_us": 16,
+     "write_p95_us": 38,
+     "write_max_us": 220,
+     "raster_p50_us": 17104,
+     "raster_p95_us": 21246,
+     "raster_max_us": 23698,
+     "total_p50_us": 21752,
+     "total_p95_us": 25181,
+     "total_max_us": 26967
+    }
+   ],
+   "measureScroll": [
+    {
+     "gestures": 15,
+     "frames": 287,
+     "over_8ms": 0,
+     "over_16ms": 0,
+     "frame_p50_us": 3138,
+     "frame_p95_us": 6853,
+     "frame_p99_us": 9521,
+     "frame_max_us": 9900,
+     "build_p95_us": 2962,
+     "raster_p95_us": 4060
+    },
+    {
+     "gestures": 5,
+     "frames": 1087,
+     "over_8ms": 3,
+     "over_16ms": 1,
+     "frame_p50_us": 4520,
+     "frame_p95_us": 8266,
+     "frame_p99_us": 9549,
+     "frame_max_us": 28398,
+     "build_p95_us": 3680,
+     "raster_p95_us": 4205
+    },
+    {
+     "gestures": 1,
+     "frames": 908,
+     "over_8ms": 1,
+     "over_16ms": 0,
+     "frame_p50_us": 4595,
+     "frame_p95_us": 8160,
+     "frame_p99_us": 9392,
+     "frame_max_us": 14250,
+     "build_p95_us": 3511,
+     "raster_p95_us": 4124
+    }
+   ],
+   "typingTrace": {
+    "laneWaitMs": {
+     "count": 0
+    },
+    "firstOutputMs": {
+     "count": 300,
+     "p50": 2,
+     "p95": 5,
+     "p99": 6,
+     "max": 7
+    }
+   },
+   "scrollFrames": {
+    "count": 2663,
+    "p50": 4490,
+    "p95": 8178,
+    "p99": 9469,
+    "max": 28398,
+    "over8": 4,
+    "over16": 1,
+    "slowFramePanes": {
+     "1": 4
+    }
+   },
+   "scrollRedrawBytesPerWheelStep": {
+    "count": 20,
+    "p50": 7892,
+    "p95": 8202,
+    "p99": 8211,
+    "max": 8211
+   },
+   "typingUsage": {
+    "appCpuPercent": 34.21261844230312,
+    "allTreesCpuPercentOneCore": 51.623569714912776,
+    "processCountMax": 99,
+    "footprintMiBMedian": 1009.7602462768555
+   },
+   "scrollUsage": {
+    "appCpuPercent": 22.705758952161144,
+    "allTreesCpuPercentOneCore": 43.2576623498365,
+    "processCountMax": 100,
+    "footprintMiBMedian": 1035.541862487793
+   },
+   "corePerf": {
+    "typing": {
+     "seconds": 9.971842,
+     "cpuPercent": 3.8746903530962484,
+     "loopUtilization": 0.03305155179852006,
+     "loopDelaySamples": 897,
+     "loopMeanMs": 11.093223741360088,
+     "loopP50Ms": 11.091967,
+     "loopP95Ms": 12.296191,
+     "loopP99Ms": 12.673023,
+     "loopMaxMs": 12.992511,
+     "rssMaxBytes": 300810240
+    },
+    "scroll": {
+     "seconds": 79.344569,
+     "cpuPercent": 4.199939632919299,
+     "loopUtilization": 0.036178180653608775,
+     "loopDelaySamples": 7185,
+     "loopMeanMs": 11.040866338204593,
+     "loopP50Ms": 10.977279,
+     "loopP95Ms": 12.107775,
+     "loopP99Ms": 12.599295,
+     "loopMaxMs": 27.869183,
+     "rssMaxBytes": 299106304
+    }
+   },
+   "forwardedBytes": {
+    "typing": {
+     "seconds": 9.977642667014152,
+     "panes": 24,
+     "bytes": 25487,
+     "bytesPerSecond": 2554.410981690035,
+     "visibleBytes": 25487,
+     "hiddenBytes": 0,
+     "visibleBytesPerSecond": 2554.410981690035,
+     "hiddenBytesPerSecond": 0.0
+    },
+    "scroll": {
+     "seconds": 79.34692599996924,
+     "panes": 24,
+     "bytes": 7795996,
+     "bytesPerSecond": 98252.02302106854,
+     "visibleBytes": 7795996,
+     "hiddenBytes": 0,
+     "visibleBytesPerSecond": 98252.02302106854,
+     "hiddenBytesPerSecond": 0.0
+    }
+   }
+  },
+  {
+   "label": "desk-off-1",
+   "variant": "claude-12+3+2+2+1+3+1panes-mainAndGrid-4printing-15000lines-native-measure-off",
+   "success": true,
+   "rigCommit": "fd1d5e9984",
+   "appBuildCommit": "dd70dade23",
+   "startedAt": "2026-12-11T02:41:29Z",
+   "rate": 30,
+   "tabs": [
+    12,
+    3,
+    2,
+    2,
+    1,
+    3,
+    1
+   ],
+   "layout": "mainAndGrid",
+   "printing": 4,
+   "sessionLines": 15000,
+   "pane1Kind": "claude",
+   "baselineWithoutMeasure": true,
+   "claudeVersion": "2.1.345",
+   "loadBefore": [
+    2.3251953125,
+    2.9990234375,
+    2.951171875
+   ],
+   "loadAfter": [
+    2.56494140625,
+    2.94677734375,
+    2.94140625
+   ],
+   "screenLocked": null,
+   "mainDisplay": {
+    "model": "DELL P2415Q",
+    "resolution": "1920 x 1080 @ 60.00Hz"
+   },
+   "pane1": {
+    "cols": 75,
+    "rows": 43,
+    "alternateOn": true,
+    "mouseAny": true
+   },
+   "nativeUs": {
+    "count": 300,
+    "p50": 5132,
+    "p95": 6854,
+    "p99": 7795,
+    "max": 8716
+   },
+   "keyToRasterUs": {
+    "count": 300,
+    "p50": 26017,
+    "p95": 31067,
+    "p99": 31953,
+    "max": 33645,
+    "unmatched": 0
+   },
+   "keyToRaster5msBuckets": {
+    "0-5": 2,
+    "5-10": 17,
+    "10-15": 3,
+    "20-25": 85,
+    "25-30": 159,
+    "30-35": 34
+   },
+   "measureTyping": [],
+   "measureScroll": [],
+   "typingTrace": {
+    "laneWaitMs": {
+     "count": 0
+    },
+    "firstOutputMs": {
+     "count": 300,
+     "p50": 2,
+     "p95": 5,
+     "p99": 6,
+     "max": 8
+    }
+   },
+   "scrollFrames": {
+    "count": 3555,
+    "p50": 4742,
+    "p95": 8579,
+    "p99": 10059,
+    "max": 15676,
+    "over8": 1,
+    "over16": 0,
+    "slowFramePanes": {}
+   },
+   "scrollRedrawBytesPerWheelStep": {
+    "count": 20,
+    "p50": 7954,
+    "p95": 8048,
+    "p99": 8124,
+    "max": 8124
+   },
+   "typingUsage": {
+    "appCpuPercent": 40.39566907708115,
+    "allTreesCpuPercentOneCore": 60.67596273335102,
+    "processCountMax": 100,
+    "footprintMiBMedian": 1041.8840103149414
+   },
+   "scrollUsage": {
+    "appCpuPercent": 32.19128753951423,
+    "allTreesCpuPercentOneCore": 55.399167870541774,
+    "processCountMax": 99,
+    "footprintMiBMedian": 1107.3120574951172
+   },
+   "corePerf": {
+    "typing": {
+     "seconds": 9.970533,
+     "cpuPercent": 4.895976975353274,
+     "loopUtilization": 0.04009980526282511,
+     "loopDelaySamples": 913,
+     "loopMeanMs": 10.898110107338445,
+     "loopP50Ms": 10.854399,
+     "loopP95Ms": 12.115967,
+     "loopP99Ms": 12.648447,
+     "loopMaxMs": 13.680639,
+     "rssMaxBytes": 297304064
+    },
+    "scroll": {
+     "seconds": 79.345036,
+     "cpuPercent": 4.855787071544085,
+     "loopUtilization": 0.043348551352365164,
+     "loopDelaySamples": 7336,
+     "loopMeanMs": 10.814101914940021,
+     "loopP50Ms": 10.715135,
+     "loopP95Ms": 12.083199,
+     "loopP99Ms": 12.509183,
+     "loopMaxMs": 21.004287,
+     "rssMaxBytes": 298647552
+    }
+   },
+   "forwardedBytes": {
+    "typing": {
+     "seconds": 9.977120417170227,
+     "panes": 24,
+     "bytes": 133973,
+     "bytesPerSecond": 13428.022755888343,
+     "visibleBytes": 133973,
+     "hiddenBytes": 0,
+     "visibleBytesPerSecond": 13428.022755888343,
+     "hiddenBytesPerSecond": 0.0
+    },
+    "scroll": {
+     "seconds": 79.3464859589003,
+     "panes": 24,
+     "bytes": 8691872,
+     "bytesPerSecond": 109543.25065513543,
+     "visibleBytes": 8691872,
+     "hiddenBytes": 0,
+     "visibleBytesPerSecond": 109543.25065513543,
+     "hiddenBytesPerSecond": 0.0
+    }
+   }
+  },
+  {
+   "label": "desk-off-2",
+   "variant": "claude-12+3+2+2+1+3+1panes-mainAndGrid-4printing-15000lines-native-measure-off",
+   "success": false,
+   "rigCommit": "fd1d5e9984",
+   "appBuildCommit": "dd70dade23",
+   "startedAt": "2026-12-11T02:43:40Z",
+   "rate": 30,
+   "tabs": [
+    12,
+    3,
+    2,
+    2,
+    1,
+    3,
+    1
+   ],
+   "layout": "mainAndGrid",
+   "printing": 4,
+   "sessionLines": 15000,
+   "pane1Kind": "claude",
+   "baselineWithoutMeasure": true,
+   "claudeVersion": "2.1.345",
+   "loadBefore": [
+    2.56494140625,
+    2.94677734375,
+    2.94140625
+   ],
+   "loadAfter": [
+    2.47509765625,
+    2.88623046875,
+    2.91845703125
+   ],
+   "screenLocked": null,
+   "mainDisplay": {
+    "model": "DELL P2415Q",
+    "resolution": "1920 x 1080 @ 60.00Hz"
+   },
+   "failure": "the screen locked mid-run (screen saver after 1200 s idle; posted events are not user activity), so the fixture window lost focus: PlatformException(inactive)"
+  },
+  {
+   "label": "desk-off-2b",
+   "variant": "claude-12+3+2+2+1+3+1panes-mainAndGrid-4printing-15000lines-native-measure-off",
+   "success": false,
+   "rigCommit": "d1506e24d7",
+   "appBuildCommit": "dd70dade23",
+   "startedAt": "2026-12-11T02:45:25Z",
+   "rate": 30,
+   "tabs": [
+    12,
+    3,
+    2,
+    2,
+    1,
+    3,
+    1
+   ],
+   "layout": "mainAndGrid",
+   "printing": 4,
+   "sessionLines": 15000,
+   "pane1Kind": "claude",
+   "baselineWithoutMeasure": true,
+   "claudeVersion": null,
+   "loadBefore": [
+    3.2177734375,
+    3.0498046875,
+    2.97705078125
+   ],
+   "loadAfter": null,
+   "screenLocked": null,
+   "mainDisplay": null,
+   "failure": "rig race: app-ready.json read before it was whole (JSONDecodeError); fixed in 77d39be264"
+  },
+  {
+   "label": "desk-off-2c",
+   "variant": "claude-12+3+2+2+1+3+1panes-mainAndGrid-4printing-15000lines-native-measure-off",
+   "success": true,
+   "rigCommit": "77d39be264",
+   "appBuildCommit": "dd70dade23",
+   "startedAt": "2026-12-11T02:49:36Z",
+   "rate": 30,
+   "tabs": [
+    12,
+    3,
+    2,
+    2,
+    1,
+    3,
+    1
+   ],
+   "layout": "mainAndGrid",
+   "printing": 4,
+   "sessionLines": 15000,
+   "pane1Kind": "claude",
+   "baselineWithoutMeasure": true,
+   "claudeVersion": "2.1.345",
+   "loadBefore": [
+    2.15673828125,
+    2.6943359375,
+    2.84423828125
+   ],
+   "loadAfter": [
+    2.88037109375,
+    2.76416015625,
+    2.84521484375
+   ],
+   "screenLocked": null,
+   "mainDisplay": {
+    "model": "DELL P2415Q",
+    "resolution": "1920 x 1080 @ 60.00Hz"
+   },
+   "pane1": {
+    "cols": 75,
+    "rows": 43,
+    "alternateOn": true,
+    "mouseAny": true
+   },
+   "nativeUs": {
+    "count": 300,
+    "p50": 3048,
+    "p95": 4619,
+    "p99": 5746,
+    "max": 6206
+   },
+   "keyToRasterUs": {
+    "count": 300,
+    "p50": 24314,
+    "p95": 28362,
+    "p99": 29684,
+    "max": 29916,
+    "unmatched": 0
+   },
+   "keyToRaster5msBuckets": {
+    "0-5": 1,
+    "15-20": 2,
+    "20-25": 176,
+    "25-30": 121
+   },
+   "measureTyping": [],
+   "measureScroll": [],
+   "typingTrace": {
+    "laneWaitMs": {
+     "count": 0
+    },
+    "firstOutputMs": {
+     "count": 300,
+     "p50": 2,
+     "p95": 4,
+     "p99": 5,
+     "max": 5
+    }
+   },
+   "scrollFrames": {
+    "count": 3240,
+    "p50": 4402,
+    "p95": 7848,
+    "p99": 9491,
+    "max": 15166,
+    "over8": 2,
+    "over16": 0,
+    "slowFramePanes": {
+     "1": 1
+    }
+   },
+   "scrollRedrawBytesPerWheelStep": {
+    "count": 20,
+    "p50": 7839,
+    "p95": 7955,
+    "p99": 7984,
+    "max": 7984
+   },
+   "typingUsage": {
+    "appCpuPercent": 40.14025327556084,
+    "allTreesCpuPercentOneCore": 57.71083336041472,
+    "processCountMax": 100,
+    "footprintMiBMedian": 1078.9154891967773
+   },
+   "scrollUsage": {
+    "appCpuPercent": 29.37434303842943,
+    "allTreesCpuPercentOneCore": 52.316544980520774,
+    "processCountMax": 100,
+    "footprintMiBMedian": 1128.2287902832031
+   },
+   "corePerf": {
+    "typing": {
+     "seconds": 9.970691,
+     "cpuPercent": 4.291929215337232,
+     "loopUtilization": 0.03807569348266266,
+     "loopDelaySamples": 947,
+     "loopMeanMs": 10.515963134107709,
+     "loopP50Ms": 10.543103,
+     "loopP95Ms": 11.321343,
+     "loopP99Ms": 11.698175,
+     "loopMaxMs": 14.139391,
+     "rssMaxBytes": 309411840
+    },
+    "scroll": {
+     "seconds": 79.283432,
+     "cpuPercent": 5.151271705795986,
+     "loopUtilization": 0.042040389697062176,
+     "loopDelaySamples": 7562,
+     "loopMeanMs": 10.481600626289342,
+     "loopP50Ms": 10.493951,
+     "loopP95Ms": 11.231231,
+     "loopP99Ms": 11.599871,
+     "loopMaxMs": 18.431999,
+     "rssMaxBytes": 310411264
+    }
+   },
+   "forwardedBytes": {
+    "typing": {
+     "seconds": 9.976729666814208,
+     "panes": 24,
+     "bytes": 134474,
+     "bytesPerSecond": 13478.765536496745,
+     "visibleBytes": 134474,
+     "hiddenBytes": 0,
+     "visibleBytesPerSecond": 13478.765536496745,
+     "hiddenBytesPerSecond": 0.0
+    },
+    "scroll": {
+     "seconds": 79.28532287478447,
+     "panes": 24,
+     "bytes": 8648933,
+     "bytesPerSecond": 109086.17996876022,
+     "visibleBytes": 8648933,
+     "hiddenBytes": 0,
+     "visibleBytesPerSecond": 109086.17996876022,
+     "hiddenBytesPerSecond": 0.0
+    }
+   }
+  },
+  {
+   "label": "desk-one-pane-1",
+   "variant": "claude-1panes-0printing-15000lines-native",
+   "success": false,
+   "rigCommit": "fd1d5e9984",
+   "appBuildCommit": "0ea41903a6",
+   "startedAt": "2026-12-11T02:35:27Z",
+   "rate": 30,
+   "tabs": [
+    1
+   ],
+   "layout": null,
+   "printing": 0,
+   "sessionLines": 15000,
+   "pane1Kind": "claude",
+   "baselineWithoutMeasure": false,
+   "claudeVersion": "2.1.345",
+   "loadBefore": [
+    2.84326171875,
+    2.966796875,
+    2.8671875
+   ],
+   "loadAfter": [
+    2.51904296875,
+    2.88623046875,
+    2.84033203125
+   ],
+   "screenLocked": null,
+   "mainDisplay": {
+    "model": "DELL P2415Q",
+    "resolution": "1920 x 1080 @ 60.00Hz"
+   },
+   "failure": "rig bug: a bare `tmux -S` with no socket path for a 1-pane tab; fixed in d1506e24d7"
+  },
+  {
+   "label": "desk-one-pane-1b",
+   "variant": "claude-1panes-0printing-15000lines-native",
+   "success": false,
+   "rigCommit": "d1506e24d7",
+   "appBuildCommit": null,
+   "startedAt": "2026-12-11T02:44:23Z",
+   "rate": 30,
+   "tabs": [
+    1
+   ],
+   "layout": null,
+   "printing": 0,
+   "sessionLines": 15000,
+   "pane1Kind": "claude",
+   "baselineWithoutMeasure": false,
+   "claudeVersion": null,
+   "loadBefore": [
+    2.51708984375,
+    2.8876953125,
+    2.91845703125
+   ],
+   "loadAfter": null,
+   "screenLocked": true,
+   "mainDisplay": null,
+   "failure": "refused at preflight: screen locked"
+  },
+  {
+   "label": "desk-one-pane-1c",
+   "variant": "claude-1panes-0printing-15000lines-native",
+   "success": true,
+   "rigCommit": "d1506e24d7",
+   "appBuildCommit": "0ea41903a6",
+   "startedAt": "2026-12-11T02:47:34Z",
+   "rate": 30,
+   "tabs": [
+    1
+   ],
+   "layout": null,
+   "printing": 0,
+   "sessionLines": 15000,
+   "pane1Kind": "claude",
+   "baselineWithoutMeasure": false,
+   "claudeVersion": "2.1.345",
+   "loadBefore": [
+    2.81494140625,
+    2.95263671875,
+    2.947265625
+   ],
+   "loadAfter": [
+    2.15673828125,
+    2.6943359375,
+    2.84423828125
+   ],
+   "screenLocked": null,
+   "mainDisplay": {
+    "model": "DELL P2415Q",
+    "resolution": "1920 x 1080 @ 60.00Hz"
+   },
+   "pane1": {
+    "cols": 154,
+    "rows": 43,
+    "alternateOn": true,
+    "mouseAny": true
+   },
+   "nativeUs": {
+    "count": 300,
+    "p50": 703,
+    "p95": 14226,
+    "p99": 14565,
+    "max": 14911
+   },
+   "keyToRasterUs": {
+    "count": 300,
+    "p50": 17654,
+    "p95": 37051,
+    "p99": 38717,
+    "max": 40034,
+    "unmatched": 0
+   },
+   "keyToRaster5msBuckets": {
+    "10-15": 27,
+    "15-20": 172,
+    "20-25": 12,
+    "30-35": 47,
+    "35-40": 41,
+    "40-45": 1
+   },
+   "measureTyping": [
+    {
+     "keys": 300,
+     "unmatched": 0,
+     "send_p50_us": 1474,
+     "send_p95_us": 3493,
+     "send_max_us": 4331,
+     "echo_p50_us": 2233,
+     "echo_p95_us": 4970,
+     "echo_max_us": 16486,
+     "write_p50_us": 16,
+     "write_p95_us": 37,
+     "write_max_us": 177,
+     "raster_p50_us": 13373,
+     "raster_p95_us": 18171,
+     "raster_max_us": 22216,
+     "total_p50_us": 16576,
+     "total_p95_us": 23157,
+     "total_max_us": 29739
+    }
+   ],
+   "measureScroll": [
+    {
+     "gestures": 15,
+     "frames": 287,
+     "over_8ms": 1,
+     "over_16ms": 0,
+     "frame_p50_us": 3524,
+     "frame_p95_us": 7159,
+     "frame_p99_us": 9204,
+     "frame_max_us": 13214,
+     "build_p95_us": 3717,
+     "raster_p95_us": 4096
+    },
+    {
+     "gestures": 5,
+     "frames": 1057,
+     "over_8ms": 1,
+     "over_16ms": 0,
+     "frame_p50_us": 4542,
+     "frame_p95_us": 7607,
+     "frame_p99_us": 8819,
+     "frame_max_us": 12807,
+     "build_p95_us": 3677,
+     "raster_p95_us": 3875
+    },
+    {
+     "gestures": 1,
+     "frames": 878,
+     "over_8ms": 0,
+     "over_16ms": 0,
+     "frame_p50_us": 4731,
+     "frame_p95_us": 7469,
+     "frame_p99_us": 8415,
+     "frame_max_us": 10073,
+     "build_p95_us": 3252,
+     "raster_p95_us": 3880
+    }
+   ],
+   "typingTrace": {
+    "laneWaitMs": {
+     "count": 0
+    },
+    "firstOutputMs": {
+     "count": 300,
+     "p50": 2,
+     "p95": 4,
+     "p99": 6,
+     "max": 14
+    }
+   },
+   "scrollFrames": {
+    "count": 2603,
+    "p50": 4395,
+    "p95": 7461,
+    "p99": 8671,
+    "max": 13214,
+    "over8": 2,
+    "over16": 0,
+    "slowFramePanes": {
+     "1": 2
+    }
+   },
+   "scrollRedrawBytesPerWheelStep": {
+    "count": 20,
+    "p50": 8802,
+    "p95": 8938,
+    "p99": 9065,
+    "max": 9065
+   },
+   "typingUsage": {
+    "appCpuPercent": 29.191799990895884,
+    "allTreesCpuPercentOneCore": 43.95856036225797,
+    "processCountMax": 7,
+    "footprintMiBMedian": 455.60279846191406
+   },
+   "scrollUsage": {
+    "appCpuPercent": 22.34931233035998,
+    "allTreesCpuPercentOneCore": 42.15959404850578,
+    "processCountMax": 7,
+    "footprintMiBMedian": 480.43177032470703
+   },
+   "corePerf": {
+    "typing": {
+     "seconds": 9.972704,
+     "cpuPercent": 3.6454105125350154,
+     "loopUtilization": 0.031480151777970075,
+     "loopDelaySamples": 937,
+     "loopMeanMs": 10.625544196371399,
+     "loopP50Ms": 10.657791,
+     "loopP95Ms": 11.411455,
+     "loopP99Ms": 11.780095,
+     "loopMaxMs": 13.336575,
+     "rssMaxBytes": 296206336
+    },
+    "scroll": {
+     "seconds": 79.2629,
+     "cpuPercent": 4.200161740234082,
+     "loopUtilization": 0.036135205475212755,
+     "loopDelaySamples": 7471,
+     "loopMeanMs": 10.606672319100522,
+     "loopP50Ms": 10.698751,
+     "loopP95Ms": 11.231231,
+     "loopP99Ms": 11.649023,
+     "loopMaxMs": 16.637951,
+     "rssMaxBytes": 295747584
+    }
+   },
+   "forwardedBytes": {
+    "typing": {
+     "seconds": 9.982602167408913,
+     "panes": 1,
+     "bytes": 19918,
+     "bytesPerSecond": 1995.2713396741444,
+     "visibleBytes": 19918,
+     "hiddenBytes": 0,
+     "visibleBytesPerSecond": 1995.2713396741444,
+     "hiddenBytesPerSecond": 0.0
+    },
+    "scroll": {
+     "seconds": 79.26663408288732,
+     "panes": 1,
+     "bytes": 8847607,
+     "bytesPerSecond": 111618.30071841145,
+     "visibleBytes": 8847607,
+     "hiddenBytes": 0,
+     "visibleBytesPerSecond": 111618.30071841145,
+     "hiddenBytesPerSecond": 0.0
+    }
+   }
+  },
+  {
+   "label": "desk-rate27-1",
+   "variant": "claude-12+3+2+2+1+3+1panes-mainAndGrid-4printing-15000lines-native-rate27",
+   "success": false,
+   "rigCommit": "fd1d5e9984",
+   "appBuildCommit": null,
+   "startedAt": "2026-12-11T02:44:22Z",
+   "rate": 27,
+   "tabs": [
+    12,
+    3,
+    2,
+    2,
+    1,
+    3,
+    1
+   ],
+   "layout": "mainAndGrid",
+   "printing": 4,
+   "sessionLines": 15000,
+   "pane1Kind": "claude",
+   "baselineWithoutMeasure": false,
+   "claudeVersion": null,
+   "loadBefore": [
+    2.51708984375,
+    2.8876953125,
+    2.91845703125
+   ],
+   "loadAfter": null,
+   "screenLocked": true,
+   "mainDisplay": null,
+   "failure": "refused at preflight: screen locked"
+  },
+  {
+   "label": "desk-rate27-1b",
+   "variant": "claude-12+3+2+2+1+3+1panes-mainAndGrid-4printing-15000lines-native-rate27",
+   "success": true,
+   "rigCommit": "d1506e24d7",
+   "appBuildCommit": "0ea41903a6",
+   "startedAt": "2026-12-11T02:45:31Z",
+   "rate": 27,
+   "tabs": [
+    12,
+    3,
+    2,
+    2,
+    1,
+    3,
+    1
+   ],
+   "layout": "mainAndGrid",
+   "printing": 4,
+   "sessionLines": 15000,
+   "pane1Kind": "claude",
+   "baselineWithoutMeasure": false,
+   "claudeVersion": "2.1.345",
+   "loadBefore": [
+    3.0400390625,
+    3.015625,
+    2.96533203125
+   ],
+   "loadAfter": [
+    2.81494140625,
+    2.95263671875,
+    2.947265625
+   ],
+   "screenLocked": null,
+   "mainDisplay": {
+    "model": "DELL P2415Q",
+    "resolution": "1920 x 1080 @ 60.00Hz"
+   },
+   "pane1": {
+    "cols": 75,
+    "rows": 43,
+    "alternateOn": true,
+    "mouseAny": true
+   },
+   "nativeUs": {
+    "count": 300,
+    "p50": 669,
+    "p95": 2215,
+    "p99": 4627,
+    "max": 10141
+   },
+   "keyToRasterUs": {
+    "count": 300,
+    "p50": 18125,
+    "p95": 28431,
+    "p99": 31172,
+    "max": 33943,
+    "unmatched": 0
+   },
+   "keyToRaster5msBuckets": {
+    "0-5": 3,
+    "5-10": 31,
+    "10-15": 66,
+    "15-20": 74,
+    "20-25": 79,
+    "25-30": 42,
+    "30-35": 5
+   },
+   "measureTyping": [
+    {
+     "keys": 300,
+     "unmatched": 0,
+     "send_p50_us": 1894,
+     "send_p95_us": 3497,
+     "send_max_us": 4690,
+     "echo_p50_us": 2626,
+     "echo_p95_us": 6210,
+     "echo_max_us": 9232,
+     "write_p50_us": 17,
+     "write_p95_us": 52,
+     "write_max_us": 220,
+     "raster_p50_us": 11426,
+     "raster_p95_us": 19209,
+     "raster_max_us": 23301,
+     "total_p50_us": 17064,
+     "total_p95_us": 26106,
+     "total_max_us": 32133
+    }
+   ],
+   "measureScroll": [
+    {
+     "gestures": 15,
+     "frames": 354,
+     "over_8ms": 0,
+     "over_16ms": 0,
+     "frame_p50_us": 3431,
+     "frame_p95_us": 7112,
+     "frame_p99_us": 8902,
+     "frame_max_us": 9186,
+     "build_p95_us": 2941,
+     "raster_p95_us": 4355
+    },
+    {
+     "gestures": 5,
+     "frames": 1221,
+     "over_8ms": 0,
+     "over_16ms": 0,
+     "frame_p50_us": 4287,
+     "frame_p95_us": 7709,
+     "frame_p99_us": 8828,
+     "frame_max_us": 11278,
+     "build_p95_us": 3710,
+     "raster_p95_us": 4085
+    },
+    {
+     "gestures": 1,
+     "frames": 1035,
+     "over_8ms": 0,
+     "over_16ms": 0,
+     "frame_p50_us": 4202,
+     "frame_p95_us": 7356,
+     "frame_p99_us": 8496,
+     "frame_max_us": 9471,
+     "build_p95_us": 3398,
+     "raster_p95_us": 3981
+    }
+   ],
+   "typingTrace": {
+    "laneWaitMs": {
+     "count": 0
+    },
+    "firstOutputMs": {
+     "count": 300,
+     "p50": 2,
+     "p95": 5,
+     "p99": 6,
+     "max": 6
+    }
+   },
+   "scrollFrames": {
+    "count": 3573,
+    "p50": 4483,
+    "p95": 8035,
+    "p99": 9649,
+    "max": 16252,
+    "over8": 0,
+    "over16": 0,
+    "slowFramePanes": {}
+   },
+   "scrollRedrawBytesPerWheelStep": {
+    "count": 20,
+    "p50": 7907,
+    "p95": 7971,
+    "p99": 8020,
+    "max": 8020
+   },
+   "typingUsage": {
+    "appCpuPercent": 35.407434459746234,
+    "allTreesCpuPercentOneCore": 53.968619462226606,
+    "processCountMax": 99,
+    "footprintMiBMedian": 1048.9941635131836
+   },
+   "scrollUsage": {
+    "appCpuPercent": 31.83423161640242,
+    "allTreesCpuPercentOneCore": 54.948408523460046,
+    "processCountMax": 99,
+    "footprintMiBMedian": 1126.5109329223633
+   },
+   "corePerf": {
+    "typing": {
+     "seconds": 11.080617,
+     "cpuPercent": 4.242299864709699,
+     "loopUtilization": 0.03837707818873758,
+     "loopDelaySamples": 1052,
+     "loopMeanMs": 10.515670144486691,
+     "loopP50Ms": 10.526719,
+     "loopP95Ms": 11.272191,
+     "loopP99Ms": 11.542527,
+     "loopMaxMs": 11.976703,
+     "rssMaxBytes": 303955968
+    },
+    "scroll": {
+     "seconds": 79.304356,
+     "cpuPercent": 5.067720365827068,
+     "loopUtilization": 0.04323379891946993,
+     "loopDelaySamples": 7575,
+     "loopMeanMs": 10.46689136369637,
+     "loopP50Ms": 10.469375,
+     "loopP95Ms": 11.272191,
+     "loopP99Ms": 11.632639,
+     "loopMaxMs": 15.130623,
+     "rssMaxBytes": 306544640
+    }
+   },
+   "forwardedBytes": {
+    "typing": {
+     "seconds": 11.086202792357653,
+     "panes": 24,
+     "bytes": 177217,
+     "bytesPerSecond": 15985.365171397163,
+     "visibleBytes": 177217,
+     "hiddenBytes": 0,
+     "visibleBytesPerSecond": 15985.365171397163,
+     "hiddenBytesPerSecond": 0.0
+    },
+    "scroll": {
+     "seconds": 79.30644729128107,
+     "panes": 24,
+     "bytes": 8738002,
+     "bytesPerSecond": 110180.22239612609,
+     "visibleBytes": 8738002,
+     "hiddenBytes": 0,
+     "visibleBytesPerSecond": 110180.22239612609,
+     "hiddenBytesPerSecond": 0.0
+    }
+   }
+  },
+  {
+   "label": "desk-replay-1",
+   "variant": "replay-12+3+2+2+1+3+1panes-mainAndGrid-4printing-15000lines-native",
+   "success": true,
+   "rigCommit": "fd1d5e9984",
+   "appBuildCommit": "0ea41903a6",
+   "startedAt": "2026-12-11T02:33:41Z",
+   "rate": 30,
+   "tabs": [
+    12,
+    3,
+    2,
+    2,
+    1,
+    3,
+    1
+   ],
+   "layout": "mainAndGrid",
+   "printing": 4,
+   "sessionLines": 15000,
+   "pane1Kind": "replay",
+   "baselineWithoutMeasure": false,
+   "claudeVersion": null,
+   "loadBefore": [
+    2.947265625,
+    2.90771484375,
+    2.83349609375
+   ],
+   "loadAfter": [
+    2.84326171875,
+    2.966796875,
+    2.8671875
+   ],
+   "screenLocked": null,
+   "mainDisplay": {
+    "model": "DELL P2415Q",
+    "resolution": "1920 x 1080 @ 60.00Hz"
+   },
+   "pane1": {
+    "cols": 75,
+    "rows": 43,
+    "alternateOn": false,
+    "mouseAny": false
+   },
+   "nativeUs": {
+    "count": 300,
+    "p50": 1452,
+    "p95": 4025,
+    "p99": 5136,
+    "max": 5785
+   },
+   "keyToRasterUs": {
+    "count": 300,
+    "p50": 22543,
+    "p95": 26830,
+    "p99": 28491,
+    "max": 31589,
+    "unmatched": 0
+   },
+   "keyToRaster5msBuckets": {
+    "0-5": 1,
+    "10-15": 1,
+    "15-20": 57,
+    "20-25": 189,
+    "25-30": 51,
+    "30-35": 1
+   },
+   "measureTyping": [
+    {
+     "keys": 300,
+     "unmatched": 0,
+     "send_p50_us": 1650,
+     "send_p95_us": 3506,
+     "send_max_us": 4140,
+     "echo_p50_us": 1420,
+     "echo_p95_us": 4089,
+     "echo_max_us": 12521,
+     "write_p50_us": 21,
+     "write_p95_us": 55,
+     "write_max_us": 281,
+     "raster_p50_us": 16895,
+     "raster_p95_us": 20745,
+     "raster_max_us": 26114,
+     "total_p50_us": 19863,
+     "total_p95_us": 24303,
+     "total_max_us": 28823
+    }
+   ],
+   "measureScroll": [
+    {
+     "gestures": 15,
+     "frames": 319,
+     "over_8ms": 1,
+     "over_16ms": 0,
+     "frame_p50_us": 4567,
+     "frame_p95_us": 8669,
+     "frame_p99_us": 11911,
+     "frame_max_us": 13203,
+     "build_p95_us": 3923,
+     "raster_p95_us": 5460
+    },
+    {
+     "gestures": 5,
+     "frames": 762,
+     "over_8ms": 1,
+     "over_16ms": 0,
+     "frame_p50_us": 4904,
+     "frame_p95_us": 8916,
+     "frame_p99_us": 11375,
+     "frame_max_us": 80345,
+     "build_p95_us": 3397,
+     "raster_p95_us": 5218
+    },
+    {
+     "gestures": 1,
+     "frames": 650,
+     "over_8ms": 1,
+     "over_16ms": 0,
+     "frame_p50_us": 4793,
+     "frame_p95_us": 9286,
+     "frame_p99_us": 10324,
+     "frame_max_us": 13679,
+     "build_p95_us": 3147,
+     "raster_p95_us": 5367
+    }
+   ],
+   "typingTrace": {
+    "laneWaitMs": {
+     "count": 0
+    },
+    "firstOutputMs": {
+     "count": 300,
+     "p50": 1,
+     "p95": 2,
+     "p99": 3,
+     "max": 8
+    }
+   },
+   "scrollFrames": {
+    "count": 2475,
+    "p50": 4914,
+    "p95": 9234,
+    "p99": 11309,
+    "max": 80345,
+    "over8": 4,
+    "over16": 0,
+    "slowFramePanes": {
+     "12": 1
+    }
+   },
+   "scrollRedrawBytesPerWheelStep": {
+    "count": 20,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "max": 0
+   },
+   "typingUsage": {
+    "appCpuPercent": 38.064106961228504,
+    "allTreesCpuPercentOneCore": 51.59248124919395,
+    "processCountMax": 104,
+    "footprintMiBMedian": 1025.728012084961
+   },
+   "scrollUsage": {
+    "appCpuPercent": 23.825654834914516,
+    "allTreesCpuPercentOneCore": 32.04317021537533,
+    "processCountMax": 99,
+    "footprintMiBMedian": 1060.18310546875
+   },
+   "corePerf": {
+    "typing": {
+     "seconds": 9.972281,
+     "cpuPercent": 4.994012904369622,
+     "loopUtilization": 0.04641614429791312,
+     "loopDelaySamples": 910,
+     "loopMeanMs": 10.943224685714286,
+     "loopP50Ms": 10.878975,
+     "loopP95Ms": 12.189695,
+     "loopP99Ms": 12.787711,
+     "loopMaxMs": 16.662527,
+     "rssMaxBytes": 291766272
+    },
+    "scroll": {
+     "seconds": 79.373491,
+     "cpuPercent": 2.3961664984597943,
+     "loopUtilization": 0.023792942471823803,
+     "loopDelaySamples": 7086,
+     "loopMeanMs": 11.199817194467965,
+     "loopP50Ms": 11.157503,
+     "loopP95Ms": 12.124159,
+     "loopP99Ms": 12.640255,
+     "loopMaxMs": 84.082687,
+     "rssMaxBytes": 292847616
+    }
+   },
+   "forwardedBytes": {
+    "typing": {
+     "seconds": 9.977846290916204,
+     "panes": 24,
+     "bytes": 120198,
+     "bytesPerSecond": 12046.487437817901,
+     "visibleBytes": 120198,
+     "hiddenBytes": 0,
+     "visibleBytesPerSecond": 12046.487437817901,
+     "hiddenBytesPerSecond": 0.0
+    },
+    "scroll": {
+     "seconds": 79.37552441703156,
+     "panes": 24,
+     "bytes": 874002,
+     "bytesPerSecond": 11010.976071264431,
+     "visibleBytes": 874002,
+     "hiddenBytes": 0,
+     "visibleBytesPerSecond": 11010.976071264431,
+     "hiddenBytesPerSecond": 0.0
+    }
+   }
+  },
+  {
+   "label": "desk-short-1",
+   "variant": "claude-12+3+2+2+1+3+1panes-mainAndGrid-4printing-500lines-native",
+   "success": true,
+   "rigCommit": "fd1d5e9984",
+   "appBuildCommit": "0ea41903a6",
+   "startedAt": "2026-12-11T02:37:55Z",
+   "rate": 30,
+   "tabs": [
+    12,
+    3,
+    2,
+    2,
+    1,
+    3,
+    1
+   ],
+   "layout": "mainAndGrid",
+   "printing": 4,
+   "sessionLines": 500,
+   "pane1Kind": "claude",
+   "baselineWithoutMeasure": false,
+   "claudeVersion": "2.1.345",
+   "loadBefore": [
+    5.01611328125,
+    3.43896484375,
+    3.0439453125
+   ],
+   "loadAfter": [
+    3.29248046875,
+    3.32177734375,
+    3.04931640625
+   ],
+   "screenLocked": null,
+   "mainDisplay": {
+    "model": "DELL P2415Q",
+    "resolution": "1920 x 1080 @ 60.00Hz"
+   },
+   "pane1": {
+    "cols": 75,
+    "rows": 43,
+    "alternateOn": true,
+    "mouseAny": true
+   },
+   "nativeUs": {
+    "count": 300,
+    "p50": 955,
+    "p95": 14335,
+    "p99": 14939,
+    "max": 15271
+   },
+   "keyToRasterUs": {
+    "count": 300,
+    "p50": 20154,
+    "p95": 38367,
+    "p99": 39551,
+    "max": 40313,
+    "unmatched": 0
+   },
+   "keyToRaster5msBuckets": {
+    "10-15": 30,
+    "15-20": 117,
+    "20-25": 28,
+    "30-35": 80,
+    "35-40": 44,
+    "40-45": 1
+   },
+   "measureTyping": [
+    {
+     "keys": 300,
+     "unmatched": 0,
+     "send_p50_us": 1905,
+     "send_p95_us": 3558,
+     "send_max_us": 4325,
+     "echo_p50_us": 2606,
+     "echo_p95_us": 5241,
+     "echo_max_us": 7073,
+     "write_p50_us": 17,
+     "write_p95_us": 47,
+     "write_max_us": 266,
+     "raster_p50_us": 13237,
+     "raster_p95_us": 18853,
+     "raster_max_us": 23580,
+     "total_p50_us": 18097,
+     "total_p95_us": 24117,
+     "total_max_us": 26507
+    }
+   ],
+   "measureScroll": [
+    {
+     "gestures": 15,
+     "frames": 331,
+     "over_8ms": 0,
+     "over_16ms": 0,
+     "frame_p50_us": 3890,
+     "frame_p95_us": 7243,
+     "frame_p99_us": 9136,
+     "frame_max_us": 11183,
+     "build_p95_us": 3074,
+     "raster_p95_us": 4319
+    },
+    {
+     "gestures": 5,
+     "frames": 1131,
+     "over_8ms": 0,
+     "over_16ms": 0,
+     "frame_p50_us": 4665,
+     "frame_p95_us": 8241,
+     "frame_p99_us": 9443,
+     "frame_max_us": 10725,
+     "build_p95_us": 3733,
+     "raster_p95_us": 4241
+    },
+    {
+     "gestures": 1,
+     "frames": 1019,
+     "over_8ms": 0,
+     "over_16ms": 0,
+     "frame_p50_us": 4223,
+     "frame_p95_us": 7706,
+     "frame_p99_us": 8580,
+     "frame_max_us": 20030,
+     "build_p95_us": 3389,
+     "raster_p95_us": 4125
+    }
+   ],
+   "typingTrace": {
+    "laneWaitMs": {
+     "count": 0
+    },
+    "firstOutputMs": {
+     "count": 300,
+     "p50": 2,
+     "p95": 5,
+     "p99": 5,
+     "max": 7
+    }
+   },
+   "scrollFrames": {
+    "count": 3326,
+    "p50": 4739,
+    "p95": 8236,
+    "p99": 9855,
+    "max": 20030,
+    "over8": 3,
+    "over16": 0,
+    "slowFramePanes": {
+     "9": 1,
+     "11": 1,
+     "12": 1
+    }
+   },
+   "scrollRedrawBytesPerWheelStep": {
+    "count": 20,
+    "p50": 7802,
+    "p95": 7962,
+    "p99": 8057,
+    "max": 8057
+   },
+   "typingUsage": {
+    "appCpuPercent": 40.63608064781836,
+    "allTreesCpuPercentOneCore": 63.18775908986191,
+    "processCountMax": 99,
+    "footprintMiBMedian": 1041.9150314331055
+   },
+   "scrollUsage": {
+    "appCpuPercent": 30.893374036037173,
+    "allTreesCpuPercentOneCore": 53.410328041925695,
+    "processCountMax": 99,
+    "footprintMiBMedian": 1116.3689346313477
+   },
+   "corePerf": {
+    "typing": {
+     "seconds": 9.977803,
+     "cpuPercent": 4.728926798815331,
+     "loopUtilization": 0.04052160551841528,
+     "loopDelaySamples": 920,
+     "loopMeanMs": 10.828568486956522,
+     "loopP50Ms": 10.788863,
+     "loopP95Ms": 12.099583,
+     "loopP99Ms": 12.566527,
+     "loopMaxMs": 13.131775,
+     "rssMaxBytes": 295256064
+    },
+    "scroll": {
+     "seconds": 79.378362,
+     "cpuPercent": 4.765406975770047,
+     "loopUtilization": 0.04271907344869431,
+     "loopDelaySamples": 7328,
+     "loopMeanMs": 10.830352768558951,
+     "loopP50Ms": 10.731519,
+     "loopP95Ms": 12.091391,
+     "loopP99Ms": 12.517375,
+     "loopMaxMs": 22.429695,
+     "rssMaxBytes": 297484288
+    }
+   },
+   "forwardedBytes": {
+    "typing": {
+     "seconds": 9.983019915875047,
+     "panes": 24,
+     "bytes": 133664,
+     "bytesPerSecond": 13389.134863634485,
+     "visibleBytes": 133664,
+     "hiddenBytes": 0,
+     "visibleBytesPerSecond": 13389.134863634485,
+     "hiddenBytesPerSecond": 0.0
+    },
+    "scroll": {
+     "seconds": 79.38009466603398,
+     "panes": 24,
+     "bytes": 8556853,
+     "bytesPerSecond": 107795.95358257237,
+     "visibleBytes": 8556853,
+     "hiddenBytes": 0,
+     "visibleBytesPerSecond": 107795.95358257237,
+     "hiddenBytesPerSecond": 0.0
+    }
+   }
+  }
+ ],
+ "notRecorded": [
+  {
+   "label": "desk-1",
+   "rigCommit": "fd1d5e9984",
+   "failure": "interrupted by the tester in its first seconds; clean-up was clean; no file"
+  }
+ ],
+ "interactionResultsPool": {
+  "note": "interaction_results.pool over every scenario run; run.json variant names carry no rate, so the 27/s run is pooled as <variant>-rate27; refused and failed runs count in runs and failed",
+  "variants": {
+   "claude-12+3+2+2+1+3+1panes-mainAndGrid-0printing-15000lines-native": {
+    "runs": 1,
+    "failed": 0,
+    "nativeUs": {
+     "count": 300,
+     "p50": 863,
+     "p95": 2218,
+     "p99": 2789,
+     "max": 16664
+    },
+    "keyToRasterUs": {
+     "count": 300,
+     "p50": 23313,
+     "p95": 26893,
+     "p99": 27918,
+     "max": 37557
+    },
+    "unmatched": 0,
+    "laneWaitMs": {
+     "count": 0
+    },
+    "firstOutputMs": {
+     "count": 300,
+     "p50": 2,
+     "p95": 5,
+     "p99": 6,
+     "max": 7
+    },
+    "scrollFrameUs": {
+     "count": 2663,
+     "p50": 4490,
+     "p95": 8178,
+     "p99": 9469,
+     "max": 28398
+    },
+    "over8": 4,
+    "over16": 1,
+    "slowFramePanes": {
+     "1": 4
+    },
+    "daemon": {
+     "typing": {
+      "cpuPercent": {
+       "count": 1,
+       "p50": 3.8746903530962484,
+       "p95": 3.8746903530962484,
+       "p99": 3.8746903530962484,
+       "max": 3.8746903530962484
+      },
+      "loopUtilization": {
+       "count": 1,
+       "p50": 0.03305155179852006,
+       "p95": 0.03305155179852006,
+       "p99": 0.03305155179852006,
+       "max": 0.03305155179852006
+      },
+      "loopP50Ms": {
+       "count": 1,
+       "p50": 11.091967,
+       "p95": 11.091967,
+       "p99": 11.091967,
+       "max": 11.091967
+      },
+      "loopP95Ms": {
+       "count": 1,
+       "p50": 12.296191,
+       "p95": 12.296191,
+       "p99": 12.296191,
+       "max": 12.296191
+      },
+      "loopP99Ms": {
+       "count": 1,
+       "p50": 12.673023,
+       "p95": 12.673023,
+       "p99": 12.673023,
+       "max": 12.673023
+      },
+      "loopMaxMs": {
+       "count": 1,
+       "p50": 12.992511,
+       "p95": 12.992511,
+       "p99": 12.992511,
+       "max": 12.992511
+      },
+      "bytesPerSecond": {
+       "count": 1,
+       "p50": 2554.410981690035,
+       "p95": 2554.410981690035,
+       "p99": 2554.410981690035,
+       "max": 2554.410981690035
+      },
+      "visibleBytesPerSecond": {
+       "count": 1,
+       "p50": 2554.410981690035,
+       "p95": 2554.410981690035,
+       "p99": 2554.410981690035,
+       "max": 2554.410981690035
+      },
+      "hiddenBytesPerSecond": {
+       "count": 1,
+       "p50": 0.0,
+       "p95": 0.0,
+       "p99": 0.0,
+       "max": 0.0
+      }
+     },
+     "scroll": {
+      "cpuPercent": {
+       "count": 1,
+       "p50": 4.199939632919299,
+       "p95": 4.199939632919299,
+       "p99": 4.199939632919299,
+       "max": 4.199939632919299
+      },
+      "loopUtilization": {
+       "count": 1,
+       "p50": 0.036178180653608775,
+       "p95": 0.036178180653608775,
+       "p99": 0.036178180653608775,
+       "max": 0.036178180653608775
+      },
+      "loopP50Ms": {
+       "count": 1,
+       "p50": 10.977279,
+       "p95": 10.977279,
+       "p99": 10.977279,
+       "max": 10.977279
+      },
+      "loopP95Ms": {
+       "count": 1,
+       "p50": 12.107775,
+       "p95": 12.107775,
+       "p99": 12.107775,
+       "max": 12.107775
+      },
+      "loopP99Ms": {
+       "count": 1,
+       "p50": 12.599295,
+       "p95": 12.599295,
+       "p99": 12.599295,
+       "max": 12.599295
+      },
+      "loopMaxMs": {
+       "count": 1,
+       "p50": 27.869183,
+       "p95": 27.869183,
+       "p99": 27.869183,
+       "max": 27.869183
+      },
+      "bytesPerSecond": {
+       "count": 1,
+       "p50": 98252.02302106854,
+       "p95": 98252.02302106854,
+       "p99": 98252.02302106854,
+       "max": 98252.02302106854
+      },
+      "visibleBytesPerSecond": {
+       "count": 1,
+       "p50": 98252.02302106854,
+       "p95": 98252.02302106854,
+       "p99": 98252.02302106854,
+       "max": 98252.02302106854
+      },
+      "hiddenBytesPerSecond": {
+       "count": 1,
+       "p50": 0.0,
+       "p95": 0.0,
+       "p99": 0.0,
+       "max": 0.0
+      }
+     }
+    }
+   },
+   "claude-12+3+2+2+1+3+1panes-mainAndGrid-4printing-15000lines-native": {
+    "runs": 3,
+    "failed": 0,
+    "nativeUs": {
+     "count": 900,
+     "p50": 550,
+     "p95": 5388,
+     "p99": 7189,
+     "max": 10673
+    },
+    "keyToRasterUs": {
+     "count": 900,
+     "p50": 21368,
+     "p95": 27276,
+     "p99": 29397,
+     "max": 50793
+    },
+    "unmatched": 0,
+    "laneWaitMs": {
+     "count": 0
+    },
+    "firstOutputMs": {
+     "count": 900,
+     "p50": 2,
+     "p95": 4,
+     "p99": 5,
+     "max": 10
+    },
+    "scrollFrameUs": {
+     "count": 10178,
+     "p50": 4620,
+     "p95": 8514,
+     "p99": 10257,
+     "max": 14693
+    },
+    "over8": 2,
+    "over16": 0,
+    "slowFramePanes": {
+     "1": 1,
+     "10": 1,
+     "11": 1,
+     "12": 1,
+     "9": 1
+    },
+    "daemon": {
+     "typing": {
+      "cpuPercent": {
+       "count": 3,
+       "p50": 4.248182804483422,
+       "p95": 4.480209819257517,
+       "p99": 4.480209819257517,
+       "max": 4.480209819257517
+      },
+      "loopUtilization": {
+       "count": 3,
+       "p50": 0.03802329712648638,
+       "p95": 0.04014315086462207,
+       "p99": 0.04014315086462207,
+       "max": 0.04014315086462207
+      },
+      "loopP50Ms": {
+       "count": 3,
+       "p50": 10.805247,
+       "p95": 10.813439,
+       "p99": 10.813439,
+       "max": 10.813439
+      },
+      "loopP95Ms": {
+       "count": 3,
+       "p50": 12.107775,
+       "p95": 12.115967,
+       "p99": 12.115967,
+       "max": 12.115967
+      },
+      "loopP99Ms": {
+       "count": 3,
+       "p50": 12.468223,
+       "p95": 12.623871,
+       "p99": 12.623871,
+       "max": 12.623871
+      },
+      "loopMaxMs": {
+       "count": 3,
+       "p50": 13.934591,
+       "p95": 15.925247,
+       "p99": 15.925247,
+       "max": 15.925247
+      },
+      "bytesPerSecond": {
+       "count": 3,
+       "p50": 13393.24043773509,
+       "p95": 17358.841615733138,
+       "p99": 17358.841615733138,
+       "max": 17358.841615733138
+      },
+      "visibleBytesPerSecond": {
+       "count": 3,
+       "p50": 13393.24043773509,
+       "p95": 17358.841615733138,
+       "p99": 17358.841615733138,
+       "max": 17358.841615733138
+      },
+      "hiddenBytesPerSecond": {
+       "count": 3,
+       "p50": 0.0,
+       "p95": 0.0,
+       "p99": 0.0,
+       "max": 0.0
+      }
+     },
+     "scroll": {
+      "cpuPercent": {
+       "count": 3,
+       "p50": 5.151916447029288,
+       "p95": 5.465227552421221,
+       "p99": 5.465227552421221,
+       "max": 5.465227552421221
+      },
+      "loopUtilization": {
+       "count": 3,
+       "p50": 0.043146253214696596,
+       "p95": 0.046192930602999865,
+       "p99": 0.046192930602999865,
+       "max": 0.046192930602999865
+      },
+      "loopP50Ms": {
+       "count": 3,
+       "p50": 10.698751,
+       "p95": 10.739711,
+       "p99": 10.739711,
+       "max": 10.739711
+      },
+      "loopP95Ms": {
+       "count": 3,
+       "p50": 12.083199,
+       "p95": 12.091391,
+       "p99": 12.091391,
+       "max": 12.091391
+      },
+      "loopP99Ms": {
+       "count": 3,
+       "p50": 12.468223,
+       "p95": 12.541951,
+       "p99": 12.541951,
+       "max": 12.541951
+      },
+      "loopMaxMs": {
+       "count": 3,
+       "p50": 24.575999,
+       "p95": 33.505279,
+       "p99": 33.505279,
+       "max": 33.505279
+      },
+      "bytesPerSecond": {
+       "count": 3,
+       "p50": 108839.42127783525,
+       "p95": 109201.46329034993,
+       "p99": 109201.46329034993,
+       "max": 109201.46329034993
+      },
+      "visibleBytesPerSecond": {
+       "count": 3,
+       "p50": 108839.42127783525,
+       "p95": 109201.46329034993,
+       "p99": 109201.46329034993,
+       "max": 109201.46329034993
+      },
+      "hiddenBytesPerSecond": {
+       "count": 3,
+       "p50": 0.0,
+       "p95": 0.0,
+       "p99": 0.0,
+       "max": 0.0
+      }
+     }
+    }
+   },
+   "claude-12+3+2+2+1+3+1panes-mainAndGrid-4printing-15000lines-native-measure-off": {
+    "runs": 4,
+    "failed": 2,
+    "nativeUs": {
+     "count": 600,
+     "p50": 3911,
+     "p95": 6387,
+     "p99": 7293,
+     "max": 8716
+    },
+    "keyToRasterUs": {
+     "count": 600,
+     "p50": 25169,
+     "p95": 30253,
+     "p99": 31715,
+     "max": 33645
+    },
+    "unmatched": 0,
+    "laneWaitMs": {
+     "count": 0
+    },
+    "firstOutputMs": {
+     "count": 600,
+     "p50": 2,
+     "p95": 5,
+     "p99": 5,
+     "max": 8
+    },
+    "scrollFrameUs": {
+     "count": 6795,
+     "p50": 4574,
+     "p95": 8261,
+     "p99": 9935,
+     "max": 15676
+    },
+    "over8": 3,
+    "over16": 0,
+    "slowFramePanes": {
+     "1": 1
+    },
+    "daemon": {
+     "typing": {
+      "cpuPercent": {
+       "count": 2,
+       "p50": 4.291929215337232,
+       "p95": 4.895976975353274,
+       "p99": 4.895976975353274,
+       "max": 4.895976975353274
+      },
+      "loopUtilization": {
+       "count": 2,
+       "p50": 0.03807569348266266,
+       "p95": 0.04009980526282511,
+       "p99": 0.04009980526282511,
+       "max": 0.04009980526282511
+      },
+      "loopP50Ms": {
+       "count": 2,
+       "p50": 10.543103,
+       "p95": 10.854399,
+       "p99": 10.854399,
+       "max": 10.854399
+      },
+      "loopP95Ms": {
+       "count": 2,
+       "p50": 11.321343,
+       "p95": 12.115967,
+       "p99": 12.115967,
+       "max": 12.115967
+      },
+      "loopP99Ms": {
+       "count": 2,
+       "p50": 11.698175,
+       "p95": 12.648447,
+       "p99": 12.648447,
+       "max": 12.648447
+      },
+      "loopMaxMs": {
+       "count": 2,
+       "p50": 13.680639,
+       "p95": 14.139391,
+       "p99": 14.139391,
+       "max": 14.139391
+      },
+      "bytesPerSecond": {
+       "count": 2,
+       "p50": 13428.022755888343,
+       "p95": 13478.765536496745,
+       "p99": 13478.765536496745,
+       "max": 13478.765536496745
+      },
+      "visibleBytesPerSecond": {
+       "count": 2,
+       "p50": 13428.022755888343,
+       "p95": 13478.765536496745,
+       "p99": 13478.765536496745,
+       "max": 13478.765536496745
+      },
+      "hiddenBytesPerSecond": {
+       "count": 2,
+       "p50": 0.0,
+       "p95": 0.0,
+       "p99": 0.0,
+       "max": 0.0
+      }
+     },
+     "scroll": {
+      "cpuPercent": {
+       "count": 2,
+       "p50": 4.855787071544085,
+       "p95": 5.151271705795986,
+       "p99": 5.151271705795986,
+       "max": 5.151271705795986
+      },
+      "loopUtilization": {
+       "count": 2,
+       "p50": 0.042040389697062176,
+       "p95": 0.043348551352365164,
+       "p99": 0.043348551352365164,
+       "max": 0.043348551352365164
+      },
+      "loopP50Ms": {
+       "count": 2,
+       "p50": 10.493951,
+       "p95": 10.715135,
+       "p99": 10.715135,
+       "max": 10.715135
+      },
+      "loopP95Ms": {
+       "count": 2,
+       "p50": 11.231231,
+       "p95": 12.083199,
+       "p99": 12.083199,
+       "max": 12.083199
+      },
+      "loopP99Ms": {
+       "count": 2,
+       "p50": 11.599871,
+       "p95": 12.509183,
+       "p99": 12.509183,
+       "max": 12.509183
+      },
+      "loopMaxMs": {
+       "count": 2,
+       "p50": 18.431999,
+       "p95": 21.004287,
+       "p99": 21.004287,
+       "max": 21.004287
+      },
+      "bytesPerSecond": {
+       "count": 2,
+       "p50": 109086.17996876022,
+       "p95": 109543.25065513543,
+       "p99": 109543.25065513543,
+       "max": 109543.25065513543
+      },
+      "visibleBytesPerSecond": {
+       "count": 2,
+       "p50": 109086.17996876022,
+       "p95": 109543.25065513543,
+       "p99": 109543.25065513543,
+       "max": 109543.25065513543
+      },
+      "hiddenBytesPerSecond": {
+       "count": 2,
+       "p50": 0.0,
+       "p95": 0.0,
+       "p99": 0.0,
+       "max": 0.0
+      }
+     }
+    }
+   },
+   "claude-12+3+2+2+1+3+1panes-mainAndGrid-4printing-15000lines-native-rate27": {
+    "runs": 2,
+    "failed": 1,
+    "nativeUs": {
+     "count": 300,
+     "p50": 669,
+     "p95": 2215,
+     "p99": 4627,
+     "max": 10141
+    },
+    "keyToRasterUs": {
+     "count": 300,
+     "p50": 18125,
+     "p95": 28431,
+     "p99": 31172,
+     "max": 33943
+    },
+    "unmatched": 0,
+    "laneWaitMs": {
+     "count": 0
+    },
+    "firstOutputMs": {
+     "count": 300,
+     "p50": 2,
+     "p95": 5,
+     "p99": 6,
+     "max": 6
+    },
+    "scrollFrameUs": {
+     "count": 3573,
+     "p50": 4483,
+     "p95": 8035,
+     "p99": 9649,
+     "max": 16252
+    },
+    "over8": 0,
+    "over16": 0,
+    "slowFramePanes": {},
+    "daemon": {
+     "typing": {
+      "cpuPercent": {
+       "count": 1,
+       "p50": 4.242299864709699,
+       "p95": 4.242299864709699,
+       "p99": 4.242299864709699,
+       "max": 4.242299864709699
+      },
+      "loopUtilization": {
+       "count": 1,
+       "p50": 0.03837707818873758,
+       "p95": 0.03837707818873758,
+       "p99": 0.03837707818873758,
+       "max": 0.03837707818873758
+      },
+      "loopP50Ms": {
+       "count": 1,
+       "p50": 10.526719,
+       "p95": 10.526719,
+       "p99": 10.526719,
+       "max": 10.526719
+      },
+      "loopP95Ms": {
+       "count": 1,
+       "p50": 11.272191,
+       "p95": 11.272191,
+       "p99": 11.272191,
+       "max": 11.272191
+      },
+      "loopP99Ms": {
+       "count": 1,
+       "p50": 11.542527,
+       "p95": 11.542527,
+       "p99": 11.542527,
+       "max": 11.542527
+      },
+      "loopMaxMs": {
+       "count": 1,
+       "p50": 11.976703,
+       "p95": 11.976703,
+       "p99": 11.976703,
+       "max": 11.976703
+      },
+      "bytesPerSecond": {
+       "count": 1,
+       "p50": 15985.365171397163,
+       "p95": 15985.365171397163,
+       "p99": 15985.365171397163,
+       "max": 15985.365171397163
+      },
+      "visibleBytesPerSecond": {
+       "count": 1,
+       "p50": 15985.365171397163,
+       "p95": 15985.365171397163,
+       "p99": 15985.365171397163,
+       "max": 15985.365171397163
+      },
+      "hiddenBytesPerSecond": {
+       "count": 1,
+       "p50": 0.0,
+       "p95": 0.0,
+       "p99": 0.0,
+       "max": 0.0
+      }
+     },
+     "scroll": {
+      "cpuPercent": {
+       "count": 1,
+       "p50": 5.067720365827068,
+       "p95": 5.067720365827068,
+       "p99": 5.067720365827068,
+       "max": 5.067720365827068
+      },
+      "loopUtilization": {
+       "count": 1,
+       "p50": 0.04323379891946993,
+       "p95": 0.04323379891946993,
+       "p99": 0.04323379891946993,
+       "max": 0.04323379891946993
+      },
+      "loopP50Ms": {
+       "count": 1,
+       "p50": 10.469375,
+       "p95": 10.469375,
+       "p99": 10.469375,
+       "max": 10.469375
+      },
+      "loopP95Ms": {
+       "count": 1,
+       "p50": 11.272191,
+       "p95": 11.272191,
+       "p99": 11.272191,
+       "max": 11.272191
+      },
+      "loopP99Ms": {
+       "count": 1,
+       "p50": 11.632639,
+       "p95": 11.632639,
+       "p99": 11.632639,
+       "max": 11.632639
+      },
+      "loopMaxMs": {
+       "count": 1,
+       "p50": 15.130623,
+       "p95": 15.130623,
+       "p99": 15.130623,
+       "max": 15.130623
+      },
+      "bytesPerSecond": {
+       "count": 1,
+       "p50": 110180.22239612609,
+       "p95": 110180.22239612609,
+       "p99": 110180.22239612609,
+       "max": 110180.22239612609
+      },
+      "visibleBytesPerSecond": {
+       "count": 1,
+       "p50": 110180.22239612609,
+       "p95": 110180.22239612609,
+       "p99": 110180.22239612609,
+       "max": 110180.22239612609
+      },
+      "hiddenBytesPerSecond": {
+       "count": 1,
+       "p50": 0.0,
+       "p95": 0.0,
+       "p99": 0.0,
+       "max": 0.0
+      }
+     }
+    }
+   },
+   "claude-12+3+2+2+1+3+1panes-mainAndGrid-4printing-500lines-native": {
+    "runs": 1,
+    "failed": 0,
+    "nativeUs": {
+     "count": 300,
+     "p50": 955,
+     "p95": 14335,
+     "p99": 14939,
+     "max": 15271
+    },
+    "keyToRasterUs": {
+     "count": 300,
+     "p50": 20154,
+     "p95": 38367,
+     "p99": 39551,
+     "max": 40313
+    },
+    "unmatched": 0,
+    "laneWaitMs": {
+     "count": 0
+    },
+    "firstOutputMs": {
+     "count": 300,
+     "p50": 2,
+     "p95": 5,
+     "p99": 5,
+     "max": 7
+    },
+    "scrollFrameUs": {
+     "count": 3326,
+     "p50": 4739,
+     "p95": 8236,
+     "p99": 9855,
+     "max": 20030
+    },
+    "over8": 3,
+    "over16": 0,
+    "slowFramePanes": {
+     "11": 1,
+     "12": 1,
+     "9": 1
+    },
+    "daemon": {
+     "typing": {
+      "cpuPercent": {
+       "count": 1,
+       "p50": 4.728926798815331,
+       "p95": 4.728926798815331,
+       "p99": 4.728926798815331,
+       "max": 4.728926798815331
+      },
+      "loopUtilization": {
+       "count": 1,
+       "p50": 0.04052160551841528,
+       "p95": 0.04052160551841528,
+       "p99": 0.04052160551841528,
+       "max": 0.04052160551841528
+      },
+      "loopP50Ms": {
+       "count": 1,
+       "p50": 10.788863,
+       "p95": 10.788863,
+       "p99": 10.788863,
+       "max": 10.788863
+      },
+      "loopP95Ms": {
+       "count": 1,
+       "p50": 12.099583,
+       "p95": 12.099583,
+       "p99": 12.099583,
+       "max": 12.099583
+      },
+      "loopP99Ms": {
+       "count": 1,
+       "p50": 12.566527,
+       "p95": 12.566527,
+       "p99": 12.566527,
+       "max": 12.566527
+      },
+      "loopMaxMs": {
+       "count": 1,
+       "p50": 13.131775,
+       "p95": 13.131775,
+       "p99": 13.131775,
+       "max": 13.131775
+      },
+      "bytesPerSecond": {
+       "count": 1,
+       "p50": 13389.134863634485,
+       "p95": 13389.134863634485,
+       "p99": 13389.134863634485,
+       "max": 13389.134863634485
+      },
+      "visibleBytesPerSecond": {
+       "count": 1,
+       "p50": 13389.134863634485,
+       "p95": 13389.134863634485,
+       "p99": 13389.134863634485,
+       "max": 13389.134863634485
+      },
+      "hiddenBytesPerSecond": {
+       "count": 1,
+       "p50": 0.0,
+       "p95": 0.0,
+       "p99": 0.0,
+       "max": 0.0
+      }
+     },
+     "scroll": {
+      "cpuPercent": {
+       "count": 1,
+       "p50": 4.765406975770047,
+       "p95": 4.765406975770047,
+       "p99": 4.765406975770047,
+       "max": 4.765406975770047
+      },
+      "loopUtilization": {
+       "count": 1,
+       "p50": 0.04271907344869431,
+       "p95": 0.04271907344869431,
+       "p99": 0.04271907344869431,
+       "max": 0.04271907344869431
+      },
+      "loopP50Ms": {
+       "count": 1,
+       "p50": 10.731519,
+       "p95": 10.731519,
+       "p99": 10.731519,
+       "max": 10.731519
+      },
+      "loopP95Ms": {
+       "count": 1,
+       "p50": 12.091391,
+       "p95": 12.091391,
+       "p99": 12.091391,
+       "max": 12.091391
+      },
+      "loopP99Ms": {
+       "count": 1,
+       "p50": 12.517375,
+       "p95": 12.517375,
+       "p99": 12.517375,
+       "max": 12.517375
+      },
+      "loopMaxMs": {
+       "count": 1,
+       "p50": 22.429695,
+       "p95": 22.429695,
+       "p99": 22.429695,
+       "max": 22.429695
+      },
+      "bytesPerSecond": {
+       "count": 1,
+       "p50": 107795.95358257237,
+       "p95": 107795.95358257237,
+       "p99": 107795.95358257237,
+       "max": 107795.95358257237
+      },
+      "visibleBytesPerSecond": {
+       "count": 1,
+       "p50": 107795.95358257237,
+       "p95": 107795.95358257237,
+       "p99": 107795.95358257237,
+       "max": 107795.95358257237
+      },
+      "hiddenBytesPerSecond": {
+       "count": 1,
+       "p50": 0.0,
+       "p95": 0.0,
+       "p99": 0.0,
+       "max": 0.0
+      }
+     }
+    }
+   },
+   "claude-1panes-0printing-15000lines-native": {
+    "runs": 3,
+    "failed": 2,
+    "nativeUs": {
+     "count": 300,
+     "p50": 703,
+     "p95": 14226,
+     "p99": 14565,
+     "max": 14911
+    },
+    "keyToRasterUs": {
+     "count": 300,
+     "p50": 17654,
+     "p95": 37051,
+     "p99": 38717,
+     "max": 40034
+    },
+    "unmatched": 0,
+    "laneWaitMs": {
+     "count": 0
+    },
+    "firstOutputMs": {
+     "count": 300,
+     "p50": 2,
+     "p95": 4,
+     "p99": 6,
+     "max": 14
+    },
+    "scrollFrameUs": {
+     "count": 2603,
+     "p50": 4395,
+     "p95": 7461,
+     "p99": 8671,
+     "max": 13214
+    },
+    "over8": 2,
+    "over16": 0,
+    "slowFramePanes": {
+     "1": 2
+    },
+    "daemon": {
+     "typing": {
+      "cpuPercent": {
+       "count": 1,
+       "p50": 3.6454105125350154,
+       "p95": 3.6454105125350154,
+       "p99": 3.6454105125350154,
+       "max": 3.6454105125350154
+      },
+      "loopUtilization": {
+       "count": 1,
+       "p50": 0.031480151777970075,
+       "p95": 0.031480151777970075,
+       "p99": 0.031480151777970075,
+       "max": 0.031480151777970075
+      },
+      "loopP50Ms": {
+       "count": 1,
+       "p50": 10.657791,
+       "p95": 10.657791,
+       "p99": 10.657791,
+       "max": 10.657791
+      },
+      "loopP95Ms": {
+       "count": 1,
+       "p50": 11.411455,
+       "p95": 11.411455,
+       "p99": 11.411455,
+       "max": 11.411455
+      },
+      "loopP99Ms": {
+       "count": 1,
+       "p50": 11.780095,
+       "p95": 11.780095,
+       "p99": 11.780095,
+       "max": 11.780095
+      },
+      "loopMaxMs": {
+       "count": 1,
+       "p50": 13.336575,
+       "p95": 13.336575,
+       "p99": 13.336575,
+       "max": 13.336575
+      },
+      "bytesPerSecond": {
+       "count": 1,
+       "p50": 1995.2713396741444,
+       "p95": 1995.2713396741444,
+       "p99": 1995.2713396741444,
+       "max": 1995.2713396741444
+      },
+      "visibleBytesPerSecond": {
+       "count": 1,
+       "p50": 1995.2713396741444,
+       "p95": 1995.2713396741444,
+       "p99": 1995.2713396741444,
+       "max": 1995.2713396741444
+      },
+      "hiddenBytesPerSecond": {
+       "count": 1,
+       "p50": 0.0,
+       "p95": 0.0,
+       "p99": 0.0,
+       "max": 0.0
+      }
+     },
+     "scroll": {
+      "cpuPercent": {
+       "count": 1,
+       "p50": 4.200161740234082,
+       "p95": 4.200161740234082,
+       "p99": 4.200161740234082,
+       "max": 4.200161740234082
+      },
+      "loopUtilization": {
+       "count": 1,
+       "p50": 0.036135205475212755,
+       "p95": 0.036135205475212755,
+       "p99": 0.036135205475212755,
+       "max": 0.036135205475212755
+      },
+      "loopP50Ms": {
+       "count": 1,
+       "p50": 10.698751,
+       "p95": 10.698751,
+       "p99": 10.698751,
+       "max": 10.698751
+      },
+      "loopP95Ms": {
+       "count": 1,
+       "p50": 11.231231,
+       "p95": 11.231231,
+       "p99": 11.231231,
+       "max": 11.231231
+      },
+      "loopP99Ms": {
+       "count": 1,
+       "p50": 11.649023,
+       "p95": 11.649023,
+       "p99": 11.649023,
+       "max": 11.649023
+      },
+      "loopMaxMs": {
+       "count": 1,
+       "p50": 16.637951,
+       "p95": 16.637951,
+       "p99": 16.637951,
+       "max": 16.637951
+      },
+      "bytesPerSecond": {
+       "count": 1,
+       "p50": 111618.30071841145,
+       "p95": 111618.30071841145,
+       "p99": 111618.30071841145,
+       "max": 111618.30071841145
+      },
+      "visibleBytesPerSecond": {
+       "count": 1,
+       "p50": 111618.30071841145,
+       "p95": 111618.30071841145,
+       "p99": 111618.30071841145,
+       "max": 111618.30071841145
+      },
+      "hiddenBytesPerSecond": {
+       "count": 1,
+       "p50": 0.0,
+       "p95": 0.0,
+       "p99": 0.0,
+       "max": 0.0
+      }
+     }
+    }
+   },
+   "claude-9panes-4printing-15000lines-native": {
+    "runs": 1,
+    "failed": 0,
+    "nativeUs": {
+     "count": 300,
+     "p50": 469,
+     "p95": 1202,
+     "p99": 2743,
+     "max": 3032
+    },
+    "keyToRasterUs": {
+     "count": 300,
+     "p50": 11271,
+     "p95": 16942,
+     "p99": 18505,
+     "max": 26845
+    },
+    "unmatched": 0,
+    "laneWaitMs": {
+     "count": 0
+    },
+    "firstOutputMs": {
+     "count": 300,
+     "p50": 2,
+     "p95": 4,
+     "p99": 5,
+     "max": 6
+    },
+    "scrollFrameUs": {
+     "count": 5054,
+     "p50": 3672,
+     "p95": 6571,
+     "p99": 8910,
+     "max": 18994
+    },
+    "over8": 2,
+    "over16": 0,
+    "slowFramePanes": {
+     "1": 1,
+     "6": 1,
+     "7": 1,
+     "8": 1,
+     "9": 1
+    },
+    "daemon": {
+     "typing": {
+      "cpuPercent": {
+       "count": 0
+      },
+      "loopUtilization": {
+       "count": 0
+      },
+      "loopP50Ms": {
+       "count": 0
+      },
+      "loopP95Ms": {
+       "count": 0
+      },
+      "loopP99Ms": {
+       "count": 0
+      },
+      "loopMaxMs": {
+       "count": 0
+      },
+      "bytesPerSecond": {
+       "count": 0
+      },
+      "visibleBytesPerSecond": {
+       "count": 0
+      },
+      "hiddenBytesPerSecond": {
+       "count": 0
+      }
+     },
+     "scroll": {
+      "cpuPercent": {
+       "count": 0
+      },
+      "loopUtilization": {
+       "count": 0
+      },
+      "loopP50Ms": {
+       "count": 0
+      },
+      "loopP95Ms": {
+       "count": 0
+      },
+      "loopP99Ms": {
+       "count": 0
+      },
+      "loopMaxMs": {
+       "count": 0
+      },
+      "bytesPerSecond": {
+       "count": 0
+      },
+      "visibleBytesPerSecond": {
+       "count": 0
+      },
+      "hiddenBytesPerSecond": {
+       "count": 0
+      }
+     }
+    }
+   },
+   "replay-12+3+2+2+1+3+1panes-mainAndGrid-4printing-15000lines-native": {
+    "runs": 1,
+    "failed": 0,
+    "nativeUs": {
+     "count": 300,
+     "p50": 1452,
+     "p95": 4025,
+     "p99": 5136,
+     "max": 5785
+    },
+    "keyToRasterUs": {
+     "count": 300,
+     "p50": 22543,
+     "p95": 26830,
+     "p99": 28491,
+     "max": 31589
+    },
+    "unmatched": 0,
+    "laneWaitMs": {
+     "count": 0
+    },
+    "firstOutputMs": {
+     "count": 300,
+     "p50": 1,
+     "p95": 2,
+     "p99": 3,
+     "max": 8
+    },
+    "scrollFrameUs": {
+     "count": 2475,
+     "p50": 4914,
+     "p95": 9234,
+     "p99": 11309,
+     "max": 80345
+    },
+    "over8": 4,
+    "over16": 0,
+    "slowFramePanes": {
+     "12": 1
+    },
+    "daemon": {
+     "typing": {
+      "cpuPercent": {
+       "count": 1,
+       "p50": 4.994012904369622,
+       "p95": 4.994012904369622,
+       "p99": 4.994012904369622,
+       "max": 4.994012904369622
+      },
+      "loopUtilization": {
+       "count": 1,
+       "p50": 0.04641614429791312,
+       "p95": 0.04641614429791312,
+       "p99": 0.04641614429791312,
+       "max": 0.04641614429791312
+      },
+      "loopP50Ms": {
+       "count": 1,
+       "p50": 10.878975,
+       "p95": 10.878975,
+       "p99": 10.878975,
+       "max": 10.878975
+      },
+      "loopP95Ms": {
+       "count": 1,
+       "p50": 12.189695,
+       "p95": 12.189695,
+       "p99": 12.189695,
+       "max": 12.189695
+      },
+      "loopP99Ms": {
+       "count": 1,
+       "p50": 12.787711,
+       "p95": 12.787711,
+       "p99": 12.787711,
+       "max": 12.787711
+      },
+      "loopMaxMs": {
+       "count": 1,
+       "p50": 16.662527,
+       "p95": 16.662527,
+       "p99": 16.662527,
+       "max": 16.662527
+      },
+      "bytesPerSecond": {
+       "count": 1,
+       "p50": 12046.487437817901,
+       "p95": 12046.487437817901,
+       "p99": 12046.487437817901,
+       "max": 12046.487437817901
+      },
+      "visibleBytesPerSecond": {
+       "count": 1,
+       "p50": 12046.487437817901,
+       "p95": 12046.487437817901,
+       "p99": 12046.487437817901,
+       "max": 12046.487437817901
+      },
+      "hiddenBytesPerSecond": {
+       "count": 1,
+       "p50": 0.0,
+       "p95": 0.0,
+       "p99": 0.0,
+       "max": 0.0
+      }
+     },
+     "scroll": {
+      "cpuPercent": {
+       "count": 1,
+       "p50": 2.3961664984597943,
+       "p95": 2.3961664984597943,
+       "p99": 2.3961664984597943,
+       "max": 2.3961664984597943
+      },
+      "loopUtilization": {
+       "count": 1,
+       "p50": 0.023792942471823803,
+       "p95": 0.023792942471823803,
+       "p99": 0.023792942471823803,
+       "max": 0.023792942471823803
+      },
+      "loopP50Ms": {
+       "count": 1,
+       "p50": 11.157503,
+       "p95": 11.157503,
+       "p99": 11.157503,
+       "max": 11.157503
+      },
+      "loopP95Ms": {
+       "count": 1,
+       "p50": 12.124159,
+       "p95": 12.124159,
+       "p99": 12.124159,
+       "max": 12.124159
+      },
+      "loopP99Ms": {
+       "count": 1,
+       "p50": 12.640255,
+       "p95": 12.640255,
+       "p99": 12.640255,
+       "max": 12.640255
+      },
+      "loopMaxMs": {
+       "count": 1,
+       "p50": 84.082687,
+       "p95": 84.082687,
+       "p99": 84.082687,
+       "max": 84.082687
+      },
+      "bytesPerSecond": {
+       "count": 1,
+       "p50": 11010.976071264431,
+       "p95": 11010.976071264431,
+       "p99": 11010.976071264431,
+       "max": 11010.976071264431
+      },
+      "visibleBytesPerSecond": {
+       "count": 1,
+       "p50": 11010.976071264431,
+       "p95": 11010.976071264431,
+       "p99": 11010.976071264431,
+       "max": 11010.976071264431
+      },
+      "hiddenBytesPerSecond": {
+       "count": 1,
+       "p50": 0.0,
+       "p95": 0.0,
+       "p99": 0.0,
+       "max": 0.0
+      }
+     }
+    }
+   }
+  }
+ },
+ "claudeCodeRawPty": [
+  {
+   "label": "desk-raw-1",
+   "claudeVersion": "2.1.345",
+   "cols": 75,
+   "rows": 43,
+   "sessionLines": 15000,
+   "keys": 300,
+   "rate": 30,
+   "unanswered": 0,
+   "truncated": 8,
+   "firstByte": {
+    "samples": 300,
+    "p50Us": 2391,
+    "p95Us": 4203,
+    "p99Us": 5773,
+    "maxUs": 7029
+   },
+   "redrawEnd": {
+    "samples": 300,
+    "p50Us": 2391,
+    "p95Us": 4238,
+    "p99Us": 6185,
+    "maxUs": 19305
+   }
+  },
+  {
+   "label": "desk-raw-2",
+   "claudeVersion": "2.1.345",
+   "cols": 75,
+   "rows": 43,
+   "sessionLines": 15000,
+   "keys": 300,
+   "rate": 30,
+   "unanswered": 0,
+   "truncated": 18,
+   "firstByte": {
+    "samples": 300,
+    "p50Us": 2586,
+    "p95Us": 4446,
+    "p99Us": 5999,
+    "maxUs": 7297
+   },
+   "redrawEnd": {
+    "samples": 300,
+    "p50Us": 2586,
+    "p95Us": 4588,
+    "p99Us": 6299,
+    "maxUs": 19100
+   }
+  },
+  {
+   "label": "desk-raw-3",
+   "claudeVersion": "2.1.345",
+   "cols": 75,
+   "rows": 43,
+   "sessionLines": 15000,
+   "keys": 300,
+   "rate": 30,
+   "unanswered": 0,
+   "truncated": 7,
+   "firstByte": {
+    "samples": 300,
+    "p50Us": 2513,
+    "p95Us": 4502,
+    "p99Us": 5255,
+    "maxUs": 7501
+   },
+   "redrawEnd": {
+    "samples": 300,
+    "p50Us": 2513,
+    "p95Us": 4522,
+    "p99Us": 6256,
+    "maxUs": 8071
+   }
+  },
+  {
+   "label": "raw-1",
+   "claudeVersion": "2.1.345",
+   "cols": 48,
+   "rows": 12,
+   "sessionLines": 15000,
+   "keys": 300,
+   "rate": 30,
+   "unanswered": 0,
+   "truncated": 0,
+   "firstByte": {
+    "samples": 300,
+    "p50Us": 2326,
+    "p95Us": 4216,
+    "p99Us": 4994,
+    "maxUs": 6463
+   },
+   "redrawEnd": {
+    "samples": 300,
+    "p50Us": 2329,
+    "p95Us": 4225,
+    "p99Us": 5097,
+    "maxUs": 18499
+   }
+  },
+  {
+   "label": "raw-2",
+   "claudeVersion": "2.1.345",
+   "cols": 48,
+   "rows": 12,
+   "sessionLines": 15000,
+   "keys": 300,
+   "rate": 30,
+   "unanswered": 1,
+   "truncated": 0,
+   "firstByte": {
+    "samples": 299,
+    "p50Us": 2218,
+    "p95Us": 4160,
+    "p99Us": 6217,
+    "maxUs": 6633
+   },
+   "redrawEnd": {
+    "samples": 299,
+    "p50Us": 2219,
+    "p95Us": 4237,
+    "p99Us": 6610,
+    "maxUs": 17753
+   }
+  },
+  {
+   "label": "raw-3",
+   "claudeVersion": "2.1.345",
+   "cols": 48,
+   "rows": 12,
+   "sessionLines": 15000,
+   "keys": 300,
+   "rate": 30,
+   "unanswered": 0,
+   "truncated": 0,
+   "firstByte": {
+    "samples": 300,
+    "p50Us": 2376,
+    "p95Us": 3432,
+    "p99Us": 4722,
+    "maxUs": 5548
+   },
+   "redrawEnd": {
+    "samples": 300,
+    "p50Us": 2376,
+    "p95Us": 3432,
+    "p99Us": 5072,
+    "maxUs": 18063
+   }
+  }
+ ]
+}

@@ -19,7 +19,7 @@ class HarnessCommand {
     this.context = KeymapContext.workspace,
     this.repeatable = false,
     this.hidden = false,
-    this.gate,
+    this.daemon = false,
   });
   final String id, label;
   final ShortcutGroup group;
@@ -69,23 +69,9 @@ class HarnessCommand {
   /// Review commands still use the shared keymap, but stay out of normal help.
   final bool hidden;
 
-  /// What it exists only while: null for always.
-  final CommandGate? gate;
-}
-
-/// The switches a command can exist behind. Off, a gated command is not bound at all: its keys reach
-/// the pane as they did before it existed, and it is in no list, no help and no native keymap.
-enum CommandGate {
-  /// The daemon's (daemons/README.md), while this window has daemons ([daemonCommandsActive]).
-  daemons,
-
-  /// Hachi's (docs/design/2026-11-12-hachi.md), while the account's switch is on ([hachiCommandsActive]).
-  hachi;
-
-  ValueNotifier<bool> get active => switch (this) {
-    daemons => daemonCommandsActive,
-    hachi => hachiCommandsActive,
-  };
+  /// One of the daemon's (daemons/README.md): it exists only while this
+  /// window has daemons ([daemonCommandsActive]).
+  final bool daemon;
 }
 
 /// Whether the daemon's commands exist in this window: only while daemons are
@@ -93,10 +79,6 @@ enum CommandGate {
 /// their keys (⌘⌥T) reach the pane as they did before daemons existed, and
 /// they are in no list, no help and no native keymap. The workspace sets it.
 final daemonCommandsActive = ValueNotifier<bool>(false);
-
-/// Whether Hachi's commands exist in this window: only while the account's `hachi` switch is on. The
-/// workspace sets it.
-final hachiCommandsActive = ValueNotifier<bool>(false);
 
 /// What a person looking for Agent Messages may type, older names included.
 const _agentMessagesKeywords = [
@@ -125,7 +107,7 @@ const _sharedTabKeywords = [
 
 /// Whether [id] is a command this window has now.
 bool harnessCommandActive(String id) =>
-    harnessCommandById[id]?.gate?.active.value ?? true;
+    harnessCommandById[id]?.daemon != true || daemonCommandsActive.value;
 
 final _workspaceKeysByPlatform =
     <TargetPlatform, Map<ShortcutAction, List<String>>>{};
@@ -587,23 +569,8 @@ final harnessCommands = <HarnessCommand>[
       'hide',
       'harnesses',
       'tasks',
-      'leader',
       'summary',
     ],
-  ),
-  // The focused harness leads its tab, or stops: its native row is File's
-  // Make Leader / Remove Leader, which swaps its title.
-  const HarnessCommand(
-    'agent_messages.make_leader',
-    'Make Leader',
-    ShortcutGroup.actions,
-    keywords: ['lead', 'leader', 'agent messages', 'tasks'],
-  ),
-  const HarnessCommand(
-    'agent_messages.remove_leader',
-    'Remove Leader',
-    ShortcutGroup.actions,
-    keywords: ['lead', 'leader', 'agent messages', 'tasks'],
   ),
   // Shared tabs (1c): the active tab, by role, as its tab menu and File offer
   // them; each is here so none needs a menu. Move Tab Here only in a native
@@ -673,7 +640,7 @@ final harnessCommands = <HarnessCommand>[
     ShortcutGroup.actions,
     keywords: ['hatch', 'egg', 'zoo', 'pair', 'nap', 'buddy', 'companion'],
     nativeAction: 'daemon',
-    gate: CommandGate.daemons,
+    daemon: true,
   ),
   // ⌘⌥Space is macOS's Finder search; ⌘⌥ plus y, n, s or g answers the
   // daemon's line. T for talk.
@@ -683,16 +650,7 @@ final harnessCommands = <HarnessCommand>[
     ShortcutGroup.actions,
     extraKeys: ['cmd+alt+t'],
     keywords: ['ask', 'pair', 'daemon', 'chat', 'autonomy', 'lessons'],
-    gate: CommandGate.daemons,
-  ),
-  // H for Hachi. Off, ⇧⌘H is not bound, so a person's own binding on it still works.
-  const HarnessCommand(
-    'hachi.open',
-    'Open Hachi',
-    ShortcutGroup.actions,
-    extraKeys: ['cmd+shift+h'],
-    keywords: ['hachi', 'goal', 'chief of staff', 'ask'],
-    gate: CommandGate.hachi,
+    daemon: true,
   ),
   const HarnessCommand(
     'app.settings',

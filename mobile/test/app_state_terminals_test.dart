@@ -48,13 +48,70 @@ void main() {
       final session = await openAgent(rig, 'm', 'a');
 
       final open = opensFor(rig, 'a').single;
-      expect(open.containsKey('takeover'), isFalse, reason: 'absent is take');
+      // An arrival asks first, so a guest of a write-shared harness keeps it (#5035); answered
+      // free, the open holds the terminal, and one held by another app is taken on the answer.
+      expect(open['takeover'], isFalse);
       expect((open['client'] as Map)['kind'], 'phone');
       expect(open['cols'], 80);
       expect(session.status, TerminalSessionStatus.controlling);
       expect(rig.app.stateOf('m')!.activeAgentId, 'a');
       expect(rig.app.selectedMachineId, 'm');
       expect(rig.app.focusedPane?.agentId, 'a');
+    });
+
+    // The computer's word on the app's marks (#6217) is read at each put: it can come after the terminal opened.
+    test(
+      "its messages say marksPuts once its machine reads the app's marks",
+      () async {
+        final rig = await signedInWith({
+          'm': ['a'],
+        });
+        addTearDown(rig.app.dispose);
+        final session = await openAgent(rig, 'm', 'a');
+
+        await session.sendComposerText('one');
+        rig.app.stateOf('m')!.marksPutsAvailable = true;
+        await session.sendComposerText('two');
+
+        expect(
+          [
+            for (final (type, payload) in rig.conn('m').frames)
+              if (type == 'message') payload['marksPuts'],
+          ],
+          [null, true],
+        );
+      },
+    );
+
+    // The same words to the same agent are the app's whether its page is open or not (#6217).
+    test('a message sent with its page closed says marksPuts as one sent with it open', () async {
+      final rig = await signedInWith({
+        'm': ['a'],
+      });
+      addTearDown(rig.app.dispose);
+      final machine = rig.app.stateOf('m')!
+        ..messageOutcomeAvailable = true
+        ..marksPutsAvailable = true;
+      final engine = machine.agents.single.engine ?? '';
+
+      expect(rig.app.paneOfAgent('m', 'a'), isNull);
+      expect(
+        await rig.app.sendOffScreen('m', 'a', 'shut', engine: engine),
+        isTrue,
+      );
+      await openAgent(rig, 'm', 'a');
+      expect(
+        await rig.app.sendOffScreen('m', 'a', 'open', engine: engine),
+        isTrue,
+      );
+
+      expect(
+        [
+          for (final (type, payload) in rig.conn('m').frames)
+            if (type == 'message') (payload['content'], payload['marksPuts']),
+        ],
+        [('shut', true), ('open', true)],
+      );
     });
 
     test('an agent already live is only focused, not opened again', () async {

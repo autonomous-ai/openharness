@@ -18,6 +18,7 @@ uint32_t touch_activity_generation(void);
 typedef struct {
     uint32_t presses;
     uint32_t last_press_ms_ago;
+    uint32_t last_down_ms_ago;  // since a finger was last on the glass, in a contact the UI is told of or not
     uint32_t read_failures;
     uint32_t inferred_releases; // releases the chip never reported, declared from its silence
     bool     controller_ok;

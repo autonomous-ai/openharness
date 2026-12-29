@@ -26,9 +26,39 @@ jobs:
       run:
         working-directory: website
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
+      # Some checkouts stand still until the job's own limit, without a word (#6389): one is ended after 3 minutes, three
+      # times what the longest good one takes, and tried once more. A second failure fails the job; a cancelled run tries
+      # no more. An action of our own can't hold these steps, since it would need the checkout first.
+      - name: Check out
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        timeout-minutes: 3
+        continue-on-error: true
+        with: &head
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: End the cut checkout
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 1
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          echo '::warning::This checkout failed or stood still for 3 minutes: it is tried once more.'
+          # The second try starts in a quiet folder: a process that stands in the workspace is ended, by its pid.
+          if [ -d /proc ]; then
+            for at in /proc/[0-9]*/cwd; do
+              case "$(readlink "$at" || true)/" in
+                "$GITHUB_WORKSPACE"/*) pid="${at#/proc/}"; kill -9 "${pid%/cwd}" || true ;;
+              esac
+            done
+          else
+            for pid in $(lsof -t -a -d cwd +d "$GITHUB_WORKSPACE" || true); do kill -9 "$pid" || true; done
+          fi
+      - name: Check out again
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        timeout-minutes: 3
+        with: *head
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
           # The major Dockerfile.k8s runs on (node:22-bookworm-slim), at the repo's usual pin.

@@ -9,6 +9,8 @@ import 'package:harness_mobile/phone/voice_notice.dart';
 import 'voice_fakes.dart';
 
 void main() {
+  // The controller watches the app's lifecycle: a take ends when the app is left.
+  TestWidgetsFlutterBinding.ensureInitialized();
   late FakeVoiceRecorder recorder;
   late FakeTranscriber backend;
   late ValueNotifier<String> language;
@@ -139,13 +141,15 @@ void main() {
     expect(voice.notice, VoiceNotice.notTranscribed);
   });
 
-  test('an empty transcript comes back as a notice, not a message', () async {
+  test('an empty transcript comes back as a notice, not a message, and '
+      'nothing is kept', () async {
     await voice.startListening();
 
     await voice.stopListening();
 
     expect(voice.transcript, isEmpty);
     expect(voice.notice, VoiceNotice.nothingHeard);
+    expect(voice.kept, isNull);
   });
 
   test('a silent microphone is said so, and nothing is uploaded', () async {
@@ -170,6 +174,159 @@ void main() {
 
     expect(backend.calls, isEmpty);
     expect(voice.notice, VoiceNotice.noSound);
+  });
+
+  group('an empty take the backend offers to hear again', () {
+    setUp(() => backend.offersFallback = true);
+
+    test('goes up once more to the second transcriber, and its words are sent '
+        'once', () async {
+      backend.replies.addAll(['', 'xin chào']);
+      await voice.startListening();
+
+      final delivered = <String>[];
+      await voice.submit((text) async {
+        delivered.add(text);
+        return true;
+      });
+
+      expect(backend.calls.map((call) => call.fallback), [false, true]);
+      expect(backend.calls.last.bytes, backend.calls.first.bytes);
+      expect(delivered, ['xin chào']);
+      expect(voice.notice, isNull);
+    });
+
+    test('empty again is nothing heard, and not tried a third time', () async {
+      await voice.startListening();
+
+      await voice.stopListening();
+
+      expect(backend.calls, hasLength(2));
+      expect(voice.transcript, isEmpty);
+      expect(voice.notice, VoiceNotice.nothingHeard);
+    });
+
+    /// Stops the take with the first answer empty, and returns the second
+    /// upload held open, the stop still waiting on it.
+    Future<(Future<void>, Completer<String>)> heardAgain(
+      Future<void> Function() end,
+    ) async {
+      final first = backend.pending = Completer<String>();
+      await voice.startListening();
+      final ending = end();
+      await Future<void>.delayed(Duration.zero);
+      final again = backend.pending = Completer<String>();
+      first.complete('');
+      await Future<void>.delayed(Duration.zero);
+      expect(backend.calls.map((call) => call.fallback), [false, true]);
+      expect(voice.status, VoiceInputStatus.transcribing);
+      return (ending, again);
+    }
+
+    test('says it is trying again for as long as that runs, and stops when it '
+        'answers', () {
+      fakeAsync((async) {
+        final first = backend.pending = Completer<String>();
+        unawaited(voice.startListening());
+        async.flushMicrotasks();
+        unawaited(voice.stopListening());
+        async.flushMicrotasks();
+        expect(voice.notice, isNull);
+
+        final again = backend.pending = Completer<String>();
+        first.complete('');
+        async.flushMicrotasks();
+        expect(voice.notice, VoiceNotice.tryingAgain);
+
+        // The second transcriber's whole deadline, well past [noticeLinger].
+        async.elapse(const Duration(seconds: 90));
+        expect(voice.status, VoiceInputStatus.transcribing);
+        expect(voice.notice, VoiceNotice.tryingAgain);
+
+        again.complete('ship it');
+        async.flushMicrotasks();
+        expect(voice.notice, isNull);
+        expect(voice.transcript, 'ship it');
+      });
+    });
+
+    test('a page left while it is heard again sends nothing, and nothing '
+        'throws', () async {
+      final delivered = <String>[];
+      final (submitting, again) = await heardAgain(
+        () => voice.submit((text) async {
+          delivered.add(text);
+          return true;
+        }),
+      );
+
+      voice.dispose();
+      expect(backend.calls.last.cancel.isCancelled, isTrue);
+      again.complete('never mind');
+      await submitting;
+      expect(delivered, isEmpty);
+
+      // A fresh one for tearDown to dispose: this one is gone with its page.
+      voice = VoiceInputController(
+        transcriber: backend.call,
+        recorder: recorder,
+        language: language,
+      );
+    });
+
+    test('a second upload that fails is not transcribed', () async {
+      final (stopping, again) = await heardAgain(voice.stopListening);
+
+      again.completeError(Exception('HTTP 502'));
+      await stopping;
+
+      expect(voice.transcript, isEmpty);
+      expect(voice.notice, VoiceNotice.notTranscribed);
+    });
+
+    test('a take dropped while it is heard again sends nothing', () async {
+      final delivered = <String>[];
+      final (submitting, again) = await heardAgain(
+        () => voice.submit((text) async {
+          delivered.add(text);
+          return true;
+        }),
+      );
+
+      voice.clear();
+      expect(backend.calls.last.cancel.isCancelled, isTrue);
+      again.complete('never mind');
+      await submitting;
+
+      expect(delivered, isEmpty);
+      expect(voice.transcript, isEmpty);
+      expect(voice.isIdle, isTrue);
+      expect(voice.notice, isNull);
+    });
+
+    test('a silent take is still said so, and nothing is uploaded', () async {
+      recorder.captured = (
+        wav: Uint8List(44),
+        length: const Duration(seconds: 3),
+        peak: VoiceInputController.silencePeak - 1,
+      );
+      await voice.startListening();
+
+      await voice.stopListening();
+
+      expect(backend.calls, isEmpty);
+      expect(voice.notice, VoiceNotice.noSound);
+    });
+  });
+
+  test('an empty take the backend does not offer to hear again is nothing '
+      'heard, after one upload', () async {
+    await voice.startListening();
+
+    await voice.stopListening();
+
+    expect(backend.calls.single.fallback, isFalse);
+    expect(voice.notice, VoiceNotice.nothingHeard);
   });
 
   test('send hands over everything heard and empties the transcript', () async {
@@ -255,11 +412,13 @@ void main() {
     await Future<void>.delayed(Duration.zero);
 
     voice.clear();
+    expect(backend.calls.single.cancel.isCancelled, isTrue);
     backend.pending!.complete('never mind');
     await stopping;
 
     expect(voice.transcript, isEmpty);
     expect(voice.isIdle, isTrue);
+    expect(voice.notice, isNull, reason: 'a call called off is no failure');
   });
 
   test('clearing while recording throws the recording away', () async {
@@ -284,6 +443,16 @@ void main() {
     },
   );
 
+  test('words the terminal cannot take are held, not handed over', () async {
+    backend.replies.add('ship it');
+    await voice.startListening();
+    await voice.stopListening();
+
+    expect(await voice.takeTranscript(canType: () => false), isEmpty);
+    expect(voice.transcript, 'ship it');
+    expect(await voice.takeTranscript(canType: () => true), 'ship it');
+  });
+
   test('words already on their way are not handed to the keyboard', () async {
     backend.replies.add('ship it');
     await voice.startListening();
@@ -306,181 +475,5 @@ void main() {
     await voice.stopListening();
 
     expect(backend.calls.single.lang, 'vi');
-  });
-
-  group('a pretend take', () {
-    test('listens without asking for the microphone or opening it', () async {
-      recorder.permitted = false;
-
-      await voice.startListening(pretend: () => 'make a page');
-
-      expect(voice.status, VoiceInputStatus.listening);
-      expect(voice.pretending, isTrue);
-      expect(recorder.starts, 0);
-      expect(recorder.recording, isFalse);
-    });
-
-    test('is heard as what pretend says when it ends, and nothing is uploaded '
-        'or recorded', () async {
-      var prompt = 'make a page';
-      await voice.startListening(pretend: () => prompt);
-      // Changed while the take was on: the take is heard as the prompt at its end.
-      prompt = 'make a page with a clock';
-      final sent = <String>[];
-
-      await voice.submit((text) async {
-        sent.add(text);
-        return true;
-      });
-
-      expect(sent, ['make a page with a clock']);
-      expect(backend.calls, isEmpty);
-      expect(recorder.stops, 0);
-      expect(voice.isIdle, isTrue);
-      expect(voice.pretending, isFalse);
-    });
-
-    test('pretend saying null makes an ordinary recording', () async {
-      backend.replies.add('yes');
-
-      await voice.startListening(pretend: () => null);
-      await voice.stopListening();
-
-      expect(recorder.starts, 1);
-      expect(voice.transcript, 'yes');
-    });
-
-    test(
-      'a take that pretend stops speaking for mid-way is heard as nothing',
-      () async {
-        String? prompt = 'make a page';
-        await voice.startListening(pretend: () => prompt);
-        prompt = null;
-        var sends = 0;
-
-        await voice.submit((_) async {
-          sends++;
-          return true;
-        });
-
-        expect(sends, 0);
-        expect(voice.notice, VoiceNotice.nothingHeard);
-        expect(recorder.starts, 0);
-      },
-    );
-
-    test(
-      'replaces words held from a send that failed, never joins them',
-      () async {
-        await voice.startListening(pretend: () => 'make a page');
-        await voice.submit((_) async => false);
-        expect(voice.transcript, 'make a page');
-
-        await voice.startListening(pretend: () => 'make a page');
-        final sent = <String>[];
-        await voice.submit((text) async {
-          sent.add(text);
-          return true;
-        });
-
-        expect(sent, ['make a page']);
-      },
-    );
-
-    test('a prompt that cannot be read ends the take as nothing heard, not a '
-        'mic stuck listening', () async {
-      await voice.startListening(
-        pretend: () {
-          if (voice.status == VoiceInputStatus.listening) throw StateError('x');
-          return 'make a page';
-        },
-      );
-      var sends = 0;
-
-      await voice.submit((_) async {
-        sends++;
-        return true;
-      });
-
-      expect(sends, 0);
-      expect(voice.status, VoiceInputStatus.idle);
-    });
-
-    test('moves its meter while it listens, and rests it after', () {
-      fakeAsync((async) {
-        unawaited(voice.startListening(pretend: () => 'make a page'));
-        async.flushMicrotasks();
-        final levels = <double>{};
-        for (var i = 0; i < 10; i++) {
-          async.elapse(const Duration(milliseconds: 90));
-          levels.add(voice.level.value);
-        }
-        expect(levels.length, greaterThan(1));
-        expect(levels.every((level) => level > 0), isTrue);
-
-        voice.clear();
-        async.elapse(const Duration(milliseconds: 200));
-        expect(voice.level.value, 0);
-        expect(voice.status, VoiceInputStatus.idle);
-      });
-    });
-
-    test('the level is one listenable: a listener added during a pretend take '
-        'comes off after it', () {
-      fakeAsync((async) {
-        expect(identical(voice.level, voice.level), isTrue);
-        unawaited(voice.startListening(pretend: () => 'make a page'));
-        async.flushMicrotasks();
-        var heard = 0;
-        void listener() => heard++;
-        voice.level.addListener(listener);
-        async.elapse(const Duration(milliseconds: 200));
-        expect(heard, greaterThan(0));
-
-        voice.clear();
-        voice.level.removeListener(listener);
-        heard = 0;
-        unawaited(voice.startListening(pretend: () => 'make a page'));
-        async.flushMicrotasks();
-        async.elapse(const Duration(milliseconds: 500));
-        expect(heard, 0, reason: 'nothing left on the pretend meter');
-        voice.clear();
-      });
-    });
-
-    test(
-      'hands the keyboard nothing: what it stands for is in the prompt',
-      () async {
-        await voice.startListening(pretend: () => 'make a page');
-
-        expect(await voice.takeTranscript(), isEmpty);
-        expect(voice.isIdle, isTrue);
-      },
-    );
-
-    test('an empty prompt is heard as nothing, and nothing is sent', () async {
-      await voice.startListening(pretend: () => '  ');
-      var sends = 0;
-
-      await voice.submit((_) async {
-        sends++;
-        return true;
-      });
-
-      expect(sends, 0);
-      expect(voice.notice, VoiceNotice.nothingHeard);
-    });
-
-    test('a take with no pretend records, whatever the last one was', () async {
-      await voice.startListening(pretend: () => 'make a page');
-      await voice.submit((_) async => true);
-      backend.replies.add('add a test');
-
-      await voice.startListening();
-      await voice.stopListening();
-
-      expect(recorder.starts, 1);
-      expect(voice.transcript, 'add a test');
-    });
   });
 }

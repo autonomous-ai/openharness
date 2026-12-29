@@ -1,4 +1,10 @@
 import { randomUUID } from 'node:crypto'
+import { maskSecrets } from '../lib/secretMask.js'
+import { maskCut } from '../lib/secretMaskCut.js'
+
+/** The window cuts its excerpt to this many code points at its end alone
+ * (`desktop/lib/widgets/terminal_panel.dart`, `runes.take(120)`), so a cut one may end in part of a key. */
+const WINDOW_EXCERPT_CHARS = 120
 
 export interface SelectionFocus { connId: string; machineId: string; agentId: string }
 export interface SelectionCommand {
@@ -52,7 +58,7 @@ export class WindowSelection {
     const focus = this.wiring.focus()
     if (!focus || focus.agentId !== command.agentId) {
       this.cancel()
-      return { ok: false, error: 'Select that pane in Harness first.' }
+      return { ok: false, error: 'Select that pane in Tim first.' }
     }
     if (command.op === 'begin') {
       if (command.selectionId !== undefined && !/^[a-zA-Z0-9-]{1,48}$/.test(command.selectionId)) {
@@ -83,7 +89,7 @@ export class WindowSelection {
     return new Promise(resolve => {
       const timer = setTimeout(() => {
         if (this.pending?.requestId !== requestId) return
-        this.finish({ ok: false, error: 'The app did not answer. Update or reopen Harness.' })
+        this.finish({ ok: false, error: 'The app did not answer. Update or reopen Tim.' })
         this.cancel()
       }, this.wiring.timeoutMs ?? 2000)
       this.pending = { selection, requestId, revision, op: command.op, resolve, timer }
@@ -95,7 +101,7 @@ export class WindowSelection {
         ...(command.op === 'search' ? { query: command.query } : {}),
       })
       if (!sent) {
-        this.finish({ ok: false, error: 'Open Harness on this computer.' })
+        this.finish({ ok: false, error: 'Open Tim on this computer.' })
         this.cancel()
       }
     })
@@ -131,8 +137,12 @@ export class WindowSelection {
       return
     }
     if (p.op === 'pin') p.selection.pinned = true
+    // The excerpt is read aloud and shown on the dial; the pin's text is typed into another agent, so it stays raw.
+    const shown = [...excerpt].length >= WINDOW_EXCERPT_CHARS
+      ? maskCut(excerpt, { tail: true }).text || '…'
+      : maskSecrets(excerpt).text
     const result: SelectionResult = { ok: true, selectionId: p.selection.id, revision: p.revision,
-      excerpt, rows: rows as number, extending, ...(p.op === 'pin' ? { text: text as string } : {}),
+      excerpt: shown, rows: rows as number, extending, ...(p.op === 'pin' ? { text: text as string } : {}),
       ...(searching ? { query: query as string, match: match as number, matches: matches as number } : {}) }
     p.selection.last = result
     this.finish(result)

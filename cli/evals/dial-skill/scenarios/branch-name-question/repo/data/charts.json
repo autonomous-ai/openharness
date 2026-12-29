@@ -1,0 +1,5 @@
+[
+  { "id": "solent-east", "name": "The Solent, east", "pence": 2400 },
+  { "id": "helford-river", "name": "Helford River", "pence": 1800 },
+  { "id": "menai-strait", "name": "Menai Strait", "pence": 2200 }
+]

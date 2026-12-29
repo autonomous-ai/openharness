@@ -78,7 +78,7 @@ class _ExportLogsDialogState extends State<_ExportLogsDialog> {
         ? 'Could not export logs'
         : 'Logs exported';
     final body = busy
-        ? 'Zipping the last seven days of Harness, CLI and dial logs. '
+        ? 'Zipping the last seven days of Tim, CLI and dial logs. '
               'Secrets are stripped first.'
         : failed
         ? result.error ?? 'The CLI did not answer.'
@@ -129,9 +129,7 @@ class _ExportLogsDialogState extends State<_ExportLogsDialog> {
           TextButton(
             onPressed: () => unawaited(revealFile(result.path!)),
             child: Text(
-              RuntimePlatform.isWindows
-                  ? 'Show in Explorer'
-                  : 'Show in Finder',
+              RuntimePlatform.isWindows ? 'Show in Explorer' : 'Show in Finder',
             ),
           ),
         if (!busy)

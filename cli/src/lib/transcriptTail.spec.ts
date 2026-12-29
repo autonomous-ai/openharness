@@ -1,8 +1,17 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { appendFileSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { openTranscript } from '../engines/kit/transcriptOpen.js'
+import { inChild } from '../testing/inChild.js'
+import { notAFile } from '../testing/notAFile.js'
 import { scanRecordsBackward, streamRecords, tailFile, tailFileCapped, tailFileUntil, WHOLE_READ_CAP_BYTES } from './transcriptTail.js'
+
+// Watched, and as it is: what is refused by name is not opened.
+vi.mock('../engines/kit/transcriptOpen.js', async (original) => {
+  const real = await original<typeof import('../engines/kit/transcriptOpen.js')>()
+  return { ...real, openTranscript: vi.fn(real.openTranscript) }
+})
 
 describe('backward transcript suffix', () => {
   let directory: string, file: string
@@ -218,5 +227,45 @@ describe('tailFileCapped', () => {
 
   it('reads nothing of a file that is not there', async () => {
     expect(await tailFileCapped(join(directory, 'gone.jsonl'))).toEqual({ lines: [], truncated: false })
+  })
+})
+
+describe('a transcript that is not a regular file', () => {
+  let directory: string, file: string
+  beforeEach(() => { directory = mkdtempSync(join(tmpdir(), 'tail-other-')); file = join(directory, 't.jsonl') })
+  afterEach(() => rmSync(directory, { recursive: true, force: true }))
+
+  it.skipIf(process.platform === 'win32')('is refused by every reader, which answers nothing else', () => {
+    notAFile(file)
+    const run = inChild(`const t = await src('lib/transcriptTail.ts'), out = {}
+      for (const [name, read] of Object.entries({
+        backward: () => t.scanRecordsBackward(args[0], 4, () => {}),
+        forward: () => t.streamRecords(args[0], 0, 4, () => {}, () => true),
+        until: () => t.tailFileUntil(args[0], () => 'keep'),
+        capped: () => t.tailFileCapped(args[0]),
+        last: () => t.tailFile(args[0], 5),
+        whole: () => t.tailFile(args[0], Infinity),
+      })) out[name] = await within(read)
+      say(out)`, [file])
+    const refused = { code: 'ENGINE_TRANSCRIPT_REFUSED' }
+    expect(run).toMatchObject({ ended: true, said: { backward: refused, forward: refused, until: refused, capped: refused, last: { value: [] }, whole: { value: [] } } })
+  })
+
+  const BY_NAME = { until: (path: string) => tailFileUntil(path, () => 'keep'), capped: async (path: string) => (await tailFileCapped(path)).lines }
+
+  // A folder stands for whatever is not a regular file (kit/transcriptOpen.spec.ts has the rest).
+  it.each(['until', 'capped'] as const)('is refused before anything is opened (%s)', async name => {
+    mkdirSync(file)
+    vi.mocked(openTranscript).mockClear()
+    await expect(BY_NAME[name](file)).rejects.toMatchObject({ code: 'ENGINE_TRANSCRIPT_REFUSED' })
+    expect(openTranscript).not.toHaveBeenCalled()
+  })
+
+  it.each(['until', 'capped'] as const)('is neither an empty one nor one not written yet (%s)', async name => {
+    expect(await BY_NAME[name](file)).toEqual([])
+    writeFileSync(file, '')
+    expect(await BY_NAME[name](file)).toEqual([])
+    appendFileSync(file, 'one\n')
+    expect(await BY_NAME[name](file)).toEqual(['one'])
   })
 })

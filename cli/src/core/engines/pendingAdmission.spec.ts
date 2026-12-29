@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { IdentityReadUnavailable, TRANSCRIPT_REPLACED } from '../../engines/kit/identityScan.js'
 import { createPendingAdmissions, type AdmissionDecision, type PendingAdmission } from './pendingAdmission.js'
 
 afterEach(() => vi.useRealTimers())
@@ -57,6 +58,15 @@ describe('pending hook admission', () => {
     await vi.advanceTimersByTimeAsync(20)
     expect(commit).toHaveBeenCalledTimes(2)
     expect(held.accept).toHaveBeenCalledExactlyOnceWith('committed')
+    queue.close()
+  })
+
+  it('a hook held for its transcript says the words its agent shows, as they are', async () => {
+    const queue = createPendingAdmissions()
+    const held = request({ commit: async () => { throw new IdentityReadUnavailable('', TRANSCRIPT_REPLACED) } })
+    queue.submit('agent', 'one', held); await flush(); await flush(); await flush()
+    expect(held.held).toHaveBeenCalledExactlyOnceWith({ kind: 'hold', code: 'DURABLE_ADMISSION_WAIT',
+      failure: 'IdentityReadUnavailable IDENTITY_UNAVAILABLE', reason: TRANSCRIPT_REPLACED })
     queue.close()
   })
 

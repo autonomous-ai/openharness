@@ -7,8 +7,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { CURSOR_TRANSCRIPT } from '../cursor/contract.js'
 import { GROK_TRANSCRIPT } from '../grok/contract.js'
 import { COPILOT_PROCESS_SESSION, COPILOT_TRANSCRIPT } from '../copilot/contract.js'
-import { AGY_PROCESS_SESSION } from '../agy/contract.js'
-import { locateProcessSession, locateTranscript, transcriptGroups } from './sessionLocation.js'
+import { AGY_PROCESS_SESSION, AGY_TRANSCRIPT } from '../agy/contract.js'
+import { LARGE_INO, NEAR_INO, withIno } from '../../testing/largeFileId.js'
+import { locateProcessSession, locateTranscript, transcriptGroups, transcriptNamed } from './sessionLocation.js'
 
 vi.mock('node:fs/promises', async original => {
   const actual = await original<typeof import('node:fs/promises')>()
@@ -42,11 +43,32 @@ function descriptors(...paths: string[]): void {
   const folder = join(root, 'proc', '4242', 'fd'); mkdirSync(folder, { recursive: true })
   paths.forEach((path, index) => symlinkSync(path, join(folder, String(index))))
 }
+/** The listed paths' stats answer the given file ids; every argument passes through, so a `{ bigint: true }` stays. */
+function fakeIds(ids: ReadonlyMap<string, bigint>): void {
+  vi.mocked(fs.stat).mockImplementation((async (path, ...args) => {
+    const info = await Reflect.apply(actual.stat, actual, [path, ...args])
+    const id = ids.get(String(path))
+    return id === undefined ? info : withIno(info, id)
+  }) as typeof fs.stat)
+}
 function lsof(stdout: string, error: unknown = null): void {
   vi.mocked(execFile).mockImplementation(((...args: unknown[]) => {
     const callback = args.at(-1) as (error: unknown, stdout: string, stderr: string) => void
     callback(error, stdout, ''); return {}
   }) as typeof execFile)
+}
+/** One Windows clock tick (#4924): every later stat of `path` gets its first answer, so its signature cannot show a
+ *  child added since. It wraps the stat the test set before it; `hook` runs at each stat of `path`, with its count. */
+function freeze(path: string, hook?: (call: number) => void): void {
+  // Dated ahead: an mtime ahead of the clock is always inside the racy window, so a stall cannot age the frozen folder out of it (#4924).
+  const future = new Date(Date.now() + 60_000); utimesSync(path, future, future)
+  const before = vi.mocked(fs.stat).getMockImplementation()!
+  let first: Promise<unknown> | undefined, calls = 0
+  vi.mocked(fs.stat).mockImplementation(((name, ...args) => {
+    if (String(name) !== path) return Reflect.apply(before, actual, [name, ...args])
+    hook?.(++calls)
+    return first ??= Reflect.apply(before, actual, [name, ...args])
+  }) as typeof fs.stat)
 }
 beforeEach(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'native-location-')))
@@ -75,9 +97,14 @@ it('holds duplicate transcripts instead of accepting the first project', async (
   cursor('first'); cursor('second')
   await expect(lookup()).rejects.toThrow('more than one transcript')
 })
+it('refuses two transcripts whose ids round to one Number as ambiguous (#5007)', async () => {
+  const p = cursor('p'), q = cursor('q')
+  fakeIds(new Map([[p, LARGE_INO], [q, NEAR_INO]]))
+  await expect(lookup()).rejects.toThrow('more than one transcript matches the conversation')
+})
 it('allows two project links to name the same native file', async () => {
   cursor('p'); symlinkSync(join(root, 'projects', 'p'), join(root, 'projects', 'alias'))
-  await expect(lookup()).resolves.toMatch(/\/(p|alias)\/agent-transcripts\//)
+  await expect(lookup()).resolves.toMatch(/[\\/](p|alias)[\\/]agent-transcripts[\\/]/)
 })
 it('holds an unreadable competitor after finding a usable transcript', async () => {
   cursor('first'); const second = cursor('second')
@@ -148,6 +175,11 @@ it('holds equally new process locks instead of guessing by directory order', asy
   lock(A); lock(B)
   await expect(copilot()).rejects.toThrow('newest process lock is ambiguous')
 })
+// A bigint stat's mtimeMs is whole milliseconds: the newest lock is told by its mtimeNs, or these two would tie.
+it('takes the newer of two process locks 1 µs apart within one millisecond', async () => {
+  lock(A, 1000.1); lock(B, 1000.101)
+  await expect(copilot()).resolves.toBe(B)
+})
 it('does not let an unreadable process claim make a sibling newest', async () => {
   lock(A); const unknown = lock(B, 2000)
   vi.mocked(fs.stat).mockImplementation(((path, ...args) => String(path) === unknown
@@ -169,7 +201,9 @@ it('bounds process-lock enumeration before selecting from a partial pool', async
   } } as never)
   await expect(copilot()).rejects.toThrow('directory entry limit')
 })
-it('accepts repeated descriptors for one conversation, but holds two distinct locks', async () => {
+// Linux's /proc/<pid>/fd faked with POSIX paths: this tests the Linux branch of locateProcessSession, which Windows
+// never runs.
+it.skipIf(process.platform === 'win32')('accepts repeated descriptors for one conversation, but holds two distinct locks', async () => {
   const first = join(root, 'presence', `${A}.lock`)
   descriptors(first, first)
   await expect(agy()).resolves.toBe(A)
@@ -182,7 +216,9 @@ it('holds unavailable or partially readable process descriptors', async () => {
   vi.mocked(fs.readlink).mockRejectedValueOnce(permission())
   await expect(agy()).rejects.toThrow('descriptor could not be read')
 })
-it('ignores unrelated descriptors only after reading the complete pool', async () => {
+// Linux's /proc/<pid>/fd faked with POSIX paths: this tests the Linux branch of locateProcessSession, which Windows
+// never runs.
+it.skipIf(process.platform === 'win32')('ignores unrelated descriptors only after reading the complete pool', async () => {
   descriptors('/dev/null', join(root, 'presence', 'invalid.lock'))
   await expect(agy()).resolves.toBeNull()
   expect(execFile).not.toHaveBeenCalled()
@@ -235,7 +271,54 @@ it('holds a new process session directory appearing while old claims are recheck
   await expect(copilot()).rejects.toThrow('session directories changed')
   expect(selected).toContain(A)
 })
-it('rechecks a held conversation descriptor after inspecting unrelated descriptors', async () => {
+it('holds a transcript group added in the same tick as its listing', async () => {
+  cursor('first')
+  // The root's 2nd stat is the check after the listing.
+  freeze(join(root, CURSOR_TRANSCRIPT.root), call => { if (call === 2) cursor('new') })
+  await expect(transcriptGroups(root, CURSOR_TRANSCRIPT)).rejects.toThrow('directory list changed')
+})
+it('holds a shared listing whose root gained a group in the same tick', async () => {
+  cursor('first'); freeze(join(root, CURSOR_TRANSCRIPT.root))
+  const groups = await transcriptGroups(root, CURSOR_TRANSCRIPT)
+  cursor('new')
+  await expect(locateTranscript(CURSOR_TRANSCRIPT, root, A, { groups })).rejects.toThrow('directory list changed')
+})
+it('holds a process session directory added in the same tick', async () => {
+  lock(A, 3000); const other = lock(B, 1000); let reads = 0
+  vi.mocked(fs.stat).mockImplementation(((name, ...args) => {
+    if (String(name) === other && ++reads === 2) lock('cccccccc-1111-4222-8333-444444444444', 9000)
+    return Reflect.apply(actual.stat, actual, [name, ...args])
+  }) as typeof fs.stat)
+  freeze(join(root, COPILOT_PROCESS_SESSION.root))
+  await expect(copilot()).rejects.toThrow('session directories changed')
+})
+// The second listing that proves the root draws on no lookup budget, so a root this large is still proven.
+it('proves a root of 4,000 groups within the lookup entry limit', async () => {
+  // Iterable again at every open of the root, as a real folder is.
+  vi.mocked(fs.opendir).mockResolvedValue({ async *[Symbol.asyncIterator]() {
+    for (let i = 0; i < 4000; i++) yield { name: String(i), isDirectory: () => true, isSymbolicLink: () => false }
+  } } as never)
+  await expect(transcriptGroups(root, CURSOR_TRANSCRIPT)).resolves.toHaveLength(4000)
+})
+// A root that last changed before the racy window is proven by its stamp, so its one listing is its only open (#4924).
+const past = () => new Date(Date.now() - 60_000)
+const opened = (path: string) => vi.mocked(fs.opendir).mock.calls.filter(([name]) => String(name) === path).length
+it('proves a root older than the racy window with its one listing', async () => {
+  const path = cursor('first'), projects = join(root, CURSOR_TRANSCRIPT.root)
+  utimesSync(projects, past(), past()); vi.mocked(fs.opendir).mockClear()
+  const groups = await transcriptGroups(root, CURSOR_TRANSCRIPT)
+  await expect(locateTranscript(CURSOR_TRANSCRIPT, root, A, { groups })).resolves.toBe(path)
+  expect(opened(projects)).toBe(1)
+})
+it('proves a session root older than the racy window with its one listing', async () => {
+  lock(A, 3000); const sessions = join(root, COPILOT_PROCESS_SESSION.root)
+  utimesSync(sessions, past(), past()); vi.mocked(fs.opendir).mockClear()
+  await expect(copilot()).resolves.toBe(A)
+  expect(opened(sessions)).toBe(1)
+})
+// Linux's /proc/<pid>/fd faked with POSIX paths: this tests the Linux branch of locateProcessSession, which Windows
+// never runs.
+it.skipIf(process.platform === 'win32')('rechecks a held conversation descriptor after inspecting unrelated descriptors', async () => {
   const held = join(root, 'presence', `${A}.lock`)
   descriptors(held, '/dev/null'); let reads = 0
   const fd = join(root, 'proc', '4242', 'fd', '0')
@@ -248,7 +331,9 @@ it('rechecks a held conversation descriptor after inspecting unrelated descripto
   }) as typeof fs.readlink)
   await expect(agy()).rejects.toThrow('descriptor changed')
 })
-it('holds a descriptor pool that grows before publication', async () => {
+// Linux's /proc/<pid>/fd faked with POSIX paths: this tests the Linux branch of locateProcessSession, which Windows
+// never runs.
+it.skipIf(process.platform === 'win32')('holds a descriptor pool that grows before publication', async () => {
   descriptors(join(root, 'presence', `${A}.lock`)); let opens = 0
   vi.mocked(fs.opendir).mockImplementation(((name, ...args) => {
     if (++opens === 2) symlinkSync(join(root, 'presence', `${B}.lock`), join(root, 'proc', '4242', 'fd', '1'))
@@ -256,7 +341,9 @@ it('holds a descriptor pool that grows before publication', async () => {
   }) as typeof fs.opendir)
   await expect(agy()).rejects.toThrow('descriptor list changed')
 })
-it('holds a deleted lock that the process still has open', async () => {
+// Linux's /proc/<pid>/fd faked with POSIX paths: this tests the Linux branch of locateProcessSession, which Windows
+// never runs.
+it.skipIf(process.platform === 'win32')('holds a deleted lock that the process still has open', async () => {
   descriptors(join(root, 'presence', `${A}.lock (deleted)`))
   await expect(agy()).rejects.toThrow('deleted conversation lock')
 })
@@ -273,4 +360,25 @@ it('holds changing Darwin descriptor evidence', async () => {
 it('does not allow a supplied subset to hide another project', async () => {
   cursor('first'); cursor('second')
   await expect(locateTranscript(CURSOR_TRANSCRIPT, root, A, { groups: ['first'] })).rejects.toThrow('more than one transcript')
+})
+// The purge erases a transcript only when it is named as its engine lays it out (#4901: Antigravity's sits two folders
+// below its conversation folder, and no Antigravity harness could be deleted).
+it('names a transcript by its declared layout', () => {
+  const agy = `/h/brain/${A}/.system_generated/logs/transcript_full.jsonl`
+  expect(transcriptNamed(AGY_TRANSCRIPT, A, agy)).toBe(true)
+  expect(transcriptNamed(AGY_TRANSCRIPT, A, `/h/brain/${A}/transcript_full.jsonl`)).toBe(false)
+  expect(transcriptNamed(AGY_TRANSCRIPT, A, `/h/brain/${A}/task.md`)).toBe(false)
+  expect(transcriptNamed(AGY_TRANSCRIPT, A, agy.replace(A, B))).toBe(false)
+  expect(transcriptNamed(AGY_TRANSCRIPT, A, `/h/brain/${A}/.system_generated/logs/transcript_full.jsonl/x`)).toBe(false)
+  expect(transcriptNamed(AGY_TRANSCRIPT, 'not-a-conversation', agy.replace(A, 'not-a-conversation'))).toBe(false)
+  expect(transcriptNamed(CURSOR_TRANSCRIPT, A, `/h/projects/p/agent-transcripts/${A}/${A}.jsonl`)).toBe(true)
+  expect(transcriptNamed(CURSOR_TRANSCRIPT, A, `/h/projects/p/other/${A}/${A}.jsonl`)).toBe(false)
+  expect(transcriptNamed(GROK_TRANSCRIPT, A, `/h/sessions/g/${A}/updates.jsonl`)).toBe(true)
+  expect(transcriptNamed(GROK_TRANSCRIPT, A, `/h/sessions/g/${A}/.cwd`)).toBe(false)
+  expect(transcriptNamed(COPILOT_TRANSCRIPT, A, `/h/session-state/${A}/events.jsonl`)).toBe(true)
+  // Windows takes both slashes; elsewhere a name may hold a backslash, so it is no folder.
+  const windows = `C:\\h\\brain\\${A}\\.system_generated\\logs\\transcript_full.jsonl`
+  expect(transcriptNamed(AGY_TRANSCRIPT, A, windows, true)).toBe(true)
+  expect(transcriptNamed(AGY_TRANSCRIPT, A, windows, false)).toBe(false)
+  expect(transcriptNamed(AGY_TRANSCRIPT, A, agy, true)).toBe(true)
 })

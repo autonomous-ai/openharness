@@ -620,7 +620,8 @@ describe('the cmux source (docs/plans/2026-11-17-dial-cmux-design.md)', () => {
   })
 
   describe('words, a tap and a rest', () => {
-    it('send refuses by its own state before any prompt', async () => {
+    // The busy refusal alone is held outside a pane (#5177): a prompt open in the terminal would take Enter as its answer.
+    it('send refuses by its own state before any prompt, and says busy as data', async () => {
       const s = setup()
       await started(s, [
         record(),
@@ -631,14 +632,14 @@ describe('the cmux source (docs/plans/2026-11-17-dial-cmux-design.md)', () => {
       expect(await s.source.send(idle, 'x'.repeat(MAX_TEXT + 1))).toEqual({ ok: false, reason: 'Too long. Say it shorter.' })
       expect(await s.source.send({ ...idle, id: 'gone', name: 'ghost' }, 'hi')).toEqual({ ok: false, reason: 'ghost did not answer.' })
       expect(await s.source.send(waiting, 'hi')).toEqual({ ok: false, reason: 'api is waiting for your answer in cmux.' })
-      expect(await s.source.send(working, 'hi')).toEqual({ ok: false, reason: 'api is busy. Say it when it is done.' })
+      expect(await s.source.send(working, 'hi')).toEqual({ ok: false, reason: 'api is busy. Say it when it is done.', busy: true })
       expect(s.counts).toEqual(['too-long', 'no-answer', 'waiting', 'busy'])
       expect(s.prompt).not.toHaveBeenCalled()
     })
 
-    it.each<[CmuxPrompt, { ok: boolean; reason?: string }, string]>([
+    it.each<[CmuxPrompt, { ok: boolean; reason?: string; busy?: true }, string]>([
       ['sent', { ok: true }, 'cmux'],
-      ['busy', { ok: false, reason: 'api is busy. Say it when it is done.' }, 'busy'],
+      ['busy', { ok: false, reason: 'api is busy. Say it when it is done.', busy: true }, 'busy'],
       ['waiting', { ok: false, reason: 'api is waiting for your answer in cmux.' }, 'waiting'],
       ['automation-off', { ok: false, reason: CMUX_AUTOMATION_OFF }, 'refused (cmux)'],
       ['no-answer', { ok: false, reason: 'api did not answer.' }, 'no-answer'],
@@ -712,6 +713,23 @@ describe('the cmux source (docs/plans/2026-11-17-dial-cmux-design.md)', () => {
         ['opencode', { status: true, voice: false, focus: true, answer: false }],
       ])
       expect('markSeen' in s.source).toBe(false)
+    })
+
+    // cmux's read of the prompt names no session, and the one its store names is read some time after `/clear`.
+    it('a card\'s words are for no row: cmux names no session as it reads the prompt', async () => {
+      const s = setup()
+      await started(s, [record(), codex({ surface: S2, pid: 102 })])
+      for (const what of ['card', 'clarify'] as const) {
+        for (const agent of s.source.list()) {
+          expect(await s.source.send(agent, 'yes', what)).toEqual({ ok: false, reason: `${agent.name} did not answer.` })
+        }
+      }
+      expect(s.prompt).not.toHaveBeenCalled()
+      expect(s.counts).toEqual(['no-answer', 'no-answer', 'no-answer', 'no-answer'])
+      expect('takesCard' in s.source).toBe(false)
+      for (const what of [undefined, 'plain'] as const) {
+        expect(await s.source.send(s.source.list()[0], 'run the tests', what)).toEqual({ ok: true })
+      }
     })
   })
 

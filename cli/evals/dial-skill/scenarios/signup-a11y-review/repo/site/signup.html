@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Create your account · Gannet Reef sea-kayak tours</title>
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/signup.css">
+  <script src="../vendor/botwicket/botwicket.js" defer></script>
+  <script type="module" src="js/signup.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <a href="/" class="brand">Gannet Reef</a>
+  </header>
+
+  <main class="signup">
+    <img class="hero" src="https://media.gannetreef.io/tours/sea-stacks-1200.jpg" width="1200" height="480">
+
+    <h1>Create your account</h1>
+    <p class="lede">One account for all your bookings. Already have one? <a href="/login">Log in</a>.</p>
+
+    <form id="signup" action="https://api.gannetreef.io/v2/accounts" method="post" novalidate>
+      <div class="field">
+        <span class="field-name">Full name</span>
+        <input id="name" name="name" type="text" autocomplete="name" required>
+        <p class="field-error" id="name-error" hidden></p>
+      </div>
+
+      <div class="field">
+        <span class="field-name">Email</span>
+        <input id="email" name="email" type="email" autocomplete="email" required>
+        <p class="field-hint" id="email-hint">We send your booking confirmations here.</p>
+        <p class="field-error" id="email-error" hidden></p>
+      </div>
+
+      <div class="field">
+        <label for="phone">Mobile number</label>
+        <input id="phone" name="phone" type="tel" autocomplete="tel" aria-describedby="phone-hint phone-error">
+        <p class="field-hint" id="phone-hint">For a text if the weather moves your tour. Optional.</p>
+        <p class="field-error" id="phone-error" hidden></p>
+      </div>
+
+      <div class="field">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="new-password" required aria-describedby="password-hint password-error">
+        <p class="field-hint" id="password-hint">At least 10 characters.</p>
+        <p class="field-error" id="password-error" hidden></p>
+      </div>
+
+      <div class="field field-check">
+        <input id="news" name="news" type="checkbox">
+        <label for="news">Send me the tour calendar each spring</label>
+      </div>
+
+      <div class="botwicket" data-sitekey="bwk_site_EbWa211BEVlPuavPwtJPDzVS" data-challenges="picture audio" data-theme="light"></div>
+
+      <button type="submit" class="button">Create account</button>
+    </form>
+  </main>
+</body>
+</html>

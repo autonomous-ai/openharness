@@ -1,0 +1,13 @@
+{
+  "name": "aerialbrook-station-ops",
+  "version": "1.7.2",
+  "private": true,
+  "description": "Aerialbrook Radio's stream monitor, runbook, incident notes and volunteer newsletter",
+  "scripts": {
+    "test": "node --test",
+    "monitor:check": "node tools/check-monitor.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

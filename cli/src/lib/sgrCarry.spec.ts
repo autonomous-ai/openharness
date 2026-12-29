@@ -46,6 +46,14 @@ describe('SgrCarry', () => {
     expect(carriedAfter('\u001b[2;38;2;1m')).toBe('\u001b[2m')
   })
 
+  it('says which of its slots are open', () => {
+    const carry = new SgrCarry()
+    carry.feed('\u001b[1;7m')
+    expect([carry.has('bold'), carry.has('inverse'), carry.has('bg')]).toEqual([true, true, false])
+    carry.feed('\u001b[27m')
+    expect([carry.has('bold'), carry.has('inverse')]).toEqual([true, false])
+  })
+
   it('ignores CSI that is not SGR', () => {
     expect(carriedAfter('\u001b[>4;2m\u001b[2K\u001b[5;1H')).toBe('')
   })

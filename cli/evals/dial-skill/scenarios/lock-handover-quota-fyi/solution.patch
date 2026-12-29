@@ -1,0 +1,30 @@
+diff --git a/forms/volunteer.json b/forms/volunteer.json
+index 6b6caf1..c7c991d 100644
+--- a/forms/volunteer.json
++++ b/forms/volunteer.json
+@@ -19,6 +19,13 @@
+       "options": ["Saturdays", "Sundays", "Weekdays"],
+       "required": true
+     },
++    {
++      "id": "tools",
++      "type": "multi",
++      "label": "Tools you can bring",
++      "options": ["Billhook", "Bow saw", "Slasher", "Thornproof gloves"],
++      "required": false
++    },
+     { "id": "notes", "type": "longtext", "label": "Anything we should know?", "required": false }
+   ]
+ }
+diff --git a/src/courses.js b/src/courses.js
+index d4404c7..1825395 100644
+--- a/src/courses.js
++++ b/src/courses.js
+@@ -1,6 +1,6 @@
+ // The courses page's list: each course with when it runs written out, as the page shows it.
+ export function courseList(courses) {
+-  return [...courses].sort((a, b) => a.title.localeCompare(b.title)).map((course) => ({ ...course, when: whenOf(course) }))
++  return [...courses].sort((a, b) => a.week - b.week).map((course) => ({ ...course, when: whenOf(course) }))
+ }
+
+ // Weeks count from the start of the winter season, which the trustees set each year, so the page carries no calendar date.

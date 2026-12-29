@@ -24,19 +24,19 @@
  * bundle (`node build-bundle.mjs` in a checkout of it).
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { PROBE_COMMAND, runProbe } from '../src/harnessd/reexec.js'
+import { localDaemonFetch, notYet } from '../src/testing/localDaemon.js'
 import { LocalClient, type Frame } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
+import { sha } from './harness/release.js'
 
 const FROM = process.env.MIGRATION_FROM
 const NEXT = '0.99.0'
-const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
 type Row = Record<string, any>
 
 describe.skipIf(!FROM)('upgrading a machine from a released build', () => {
@@ -52,7 +52,8 @@ describe.skipIf(!FROM)('upgrading a machine from a released build', () => {
   const bundles = new Map<'from' | 'next', { cli: Buffer; notify: Buffer; version: string }>()
   const cliDir = () => join(scratch, 'cli')
   const status = async (): Promise<Row | null> =>
-    fetch(`http://127.0.0.1:${daemon!.port}/api/status`).then((response) => response.json() as Promise<Row>).catch(() => null)
+    localDaemonFetch(daemon!.dataDir, daemon!.configuredPort)(`http://127.0.0.1:${daemon!.port}/api/status`)
+      .then((response) => response.json() as Promise<Row>).catch((error) => notYet(error) || null)
   const rows = async (client: LocalClient): Promise<Row[]> =>
     (await client.request<{ agents: Row[] }>('agents_list', { includeStopped: true }, 30_000)).agents
   const isTurn = (type: string, agentId: string) => (frame: Frame) => frame.type === type && frame.agentId === agentId
@@ -213,7 +214,7 @@ describe.skipIf(!FROM)('upgrading a machine from a released build', () => {
       }
       // Judged on probation and kept: the new bundle is installed, and nothing is left staged.
       await until('the master to keep the update', () => d.log().slice(updateFrom).includes('the update stayed up — keeping it') || null, 60_000, 250)
-      expect(readFileSync(join(cliDir(), 'cli.js'))).toEqual(bundles.get('next')!.cli)
+      expect(sha(readFileSync(join(cliDir(), 'cli.js')))).toBe(sha(bundles.get('next')!.cli))
       expect(existsSync(join(cliDir(), 'update-pending.json'))).toBe(false)
     } else {
       // Once the released build has gone, the core it left with no master hands the machine to one, which

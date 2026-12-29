@@ -86,23 +86,39 @@ describe('the minute billing sync', () => {
   })
 })
 
-describe('the usage-receipt sweep\'s done check (lib/productUsageReceiptSweep.ts lastOldReceipt)', () => {
-  // backend/AGENTS.md rule 3: its hourly read while the rule is refused takes one key of the expiry index, never a scan of millions.
-  it('reads the newest old receipt by one key of the product_usage_expiry index', async () => {
-    const { lastOldReceipt } = await import('../src/lib/productUsageReceiptSweep.js')
-    const now = new Date('2026-11-02T03:00:00Z')
-    // New receipts (4-day life) and old ones (36-day life): a read the index does not bound examines them all.
-    await db.productUsageReceipt.createMany({ data: [
-      ...Array.from({ length: 30 }, (_, i) => ({ id: `new-${i}`, expiresAt: new Date(now.getTime() + (i % 4) * DAY), life: 4 })),
-      ...Array.from({ length: 30 }, (_, i) => ({ id: `old-${i}`, expiresAt: new Date(now.getTime() + (6 + i) * DAY) })),
-    ] })
-    let newest: Date | null = null
-    const entries = await profiled(db, async () => { newest = await lastOldReceipt(db, now) })
-    expect(newest).toEqual(new Date(now.getTime() + 35 * DAY))
-    const rows = reads(entries, 'product_usage_receipts', ['expiresAt'])
-    expect(rows, JSON.stringify(plan(rows))).toHaveLength(1)
-    expect(rows[0]!.planSummary, JSON.stringify(plan(rows))).toMatch(/IXSCAN \{ expiresAt: 1/)
-    expect(rows[0]!.keysExamined, JSON.stringify(plan(rows))).toBeLessThanOrEqual(1)
-    expect(rows[0]!.docsExamined, JSON.stringify(plan(rows))).toBeLessThanOrEqual(1)
+describe('the usage-receipt sweep (lib/productUsageReceiptSweep.ts)', () => {
+  const now = new Date('2026-11-02T03:00:00Z')
+  const midnight = (days: number) => new Date(Date.parse('2026-11-02') + days * DAY)
+  /** What one pass of one chunk of 10 sends: its finds, in order, and its deletes. */
+  const onePass = async () => {
+    const { sweepMidnightReceipts } = await import('../src/lib/productUsageReceiptSweep.js')
+    const rows = reads(await profiled(db, () => sweepMidnightReceipts(db, () => now, { chunk: 10, chunks: 1, pauseMs: 0 })),
+      'product_usage_receipts', ['expiresAt'])
+    return { finds: rows.filter(r => r.op === 'query'), deletes: rows.filter(r => r.op === 'remove'), all: JSON.stringify(plan(rows)) }
+  }
+
+  it('reads only the receipts it removes and one that is left, by the product_usage_expiry index, and deletes by _id', async () => {
+    // Midnight receipts of this day and the next three, and spread ones: a read the index does not bound examines them all.
+    await db.productUsageReceipt.createMany({ data: Array.from({ length: 120 }, (_, i) => [
+      { id: `midnight-${i}`, expiresAt: midnight(1 + i % 4), life: 4 }, { id: `spread-${i}`, expiresAt: new Date(midnight(i % 5).getTime() + 1 + i * 60_000), life: 4 },
+    ]).flat() })
+    const { finds, deletes, all } = await onePass()
+    expect(finds.map(r => r.nreturned), all).toEqual([10, 1])
+    for (const row of finds) {
+      expect(row.planSummary, all).toMatch(/IXSCAN \{ expiresAt: 1/)
+      expect(row.docsExamined, all).toBeLessThanOrEqual(row.nreturned!)
+      expect(row.keysExamined, all).toBeLessThanOrEqual(row.nreturned! + 1)
+    }
+    expect(deletes, all).toHaveLength(1)
+    expect(deletes[0]!.planSummary, all).toMatch(/_id/)
+    expect(deletes[0]!.docsExamined, all).toBeLessThanOrEqual(10)
+  })
+
+  it('reads no receipt to see that none is left, only a key or two for each midnight', async () => {
+    await db.productUsageReceipt.deleteMany({ where: { id: { startsWith: 'midnight-' } } })
+    const { finds, deletes, all } = await onePass()
+    expect(finds.map(r => [r.nreturned, r.docsExamined]), all).toEqual([[0, 0], [0, 0]])
+    expect(finds[1]!.keysExamined, all).toBeLessThanOrEqual(2 * 4)
+    expect(deletes, all).toEqual([])
   })
 })

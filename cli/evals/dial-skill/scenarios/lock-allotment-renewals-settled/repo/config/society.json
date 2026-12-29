@@ -1,0 +1,9 @@
+{
+  "name": "Mulchgate Allotment Society",
+  "fees_agreed": "this year's AGM",
+  "fees": [
+    { "band": "Full plot", "pence": 6400, "link": "full-plot" },
+    { "band": "Half plot", "pence": 3600, "link": "half-plot" },
+    { "band": "Raised bed", "pence": 1800, "link": "raised-bed" }
+  ]
+}

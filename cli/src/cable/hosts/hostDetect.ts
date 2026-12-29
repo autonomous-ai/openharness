@@ -15,6 +15,7 @@ export const APP_BUNDLES: Readonly<Record<string, string>> = {
   'terminal-app': 'com.apple.Terminal',
   ghostty: 'com.mitchellh.ghostty',
   cmux: 'com.cmuxterm.app',
+  cterm: 'net.doubletapsoftware.cterm',
   vscode: 'com.microsoft.VSCode',
   cursor: 'com.todesktop.230313mzl4w4u92',
   warp: 'dev.warp.Warp-Stable',
@@ -25,7 +26,8 @@ export const APP_BUNDLES: Readonly<Record<string, string>> = {
 }
 
 const NAMES: Record<string, string> = {
-  harness: 'Harness',
+  // The desktop app's name as a person reads it (#5407); its id stays `harness`.
+  harness: 'Tim',
   orca: 'Orca',
   herdr: 'herdr',
   rex: 'Rex',
@@ -37,6 +39,7 @@ const NAMES: Record<string, string> = {
   'terminal-app': 'Terminal',
   ghostty: 'Ghostty',
   cmux: 'cmux',
+  cterm: 'CTerm',
   vscode: 'VS Code',
   cursor: 'Cursor',
   warp: 'Warp',
@@ -46,7 +49,7 @@ const NAMES: Record<string, string> = {
   terminal: 'Terminal',
 }
 
-/** The apps an agent can run in, the dial's pages: the hosts, in the order of their names. Nineteen ids; the firmware
+/** The apps an agent can run in, the dial's pages: the hosts, in the order of their names. Twenty ids; the firmware
  *  holds 16 (`CABLE_MAX_APPS`), and the `apps` frame holds to it (`APP_LIMIT`, select.ts). */
 export const APP_IDS: readonly string[] = Object.keys(NAMES)
 
@@ -55,6 +58,11 @@ export const UNKNOWN_APP = 'terminal'
 
 /** Harness Desktop's bundle id. */
 export const HARNESS_BUNDLE = 'ai.autonomous.harness'
+
+/** Windows Terminal's id, in a bundle id's form though it has no Mac app, which the hook sends on Windows alone
+ *  (notify.mjs lookUpWindowsApp): it sets no TERM_PROGRAM, and a tap raises it by its program (windowsRaise.ts). An agent
+ *  there stays the unknown app's. */
+export const WINDOWS_TERMINAL_BUNDLE = 'com.microsoft.WindowsTerminal'
 
 // The outermost app by its bundle id: each host's app, and Harness Desktop's, which stays out of APP_BUNDLES because no
 // hint's bundle id ever opens Harness: a tap on a Harness agent with no window starts it by this id alone (open.ts
@@ -69,6 +77,7 @@ const PROGRAM_APPS: Readonly<Record<string, string>> = {
   'iTerm.app': 'iterm',
   Apple_Terminal: 'terminal-app',
   ghostty: 'ghostty',
+  CTerm: 'cterm',
   vscode: 'vscode',
   WarpTerminal: 'warp',
   WezTerm: 'wezterm',
@@ -77,14 +86,20 @@ const PROGRAM_APPS: Readonly<Record<string, string>> = {
   rex: 'rex',
 }
 
+/** A host's name from its own table alone: an id such as `constructor` is an object's key, not a host (#5364). */
 export function hostDisplayName(id: string): string {
-  return NAMES[id] ?? 'Terminal'
+  return Object.hasOwn(NAMES, id) ? NAMES[id] : 'Terminal'
 }
 
-/** The name of where an agent is: its host's, or its app's when the host is a terminal the daemon does not know. On Linux
- *  no bundle names the Claude app or VS Code, so an agent there has that host while its app came from its process. */
+/** Where an agent is, by id: its host, or its app when the host is a terminal the daemon does not know. On Linux no
+ *  bundle names the Claude app or VS Code, so an agent there has that host while its app came from its process. */
+export function agentPlace(agent: { host: string; app: string }): string {
+  return agent.host === UNKNOWN_APP ? agent.app : agent.host
+}
+
+/** The name of where an agent is (agentPlace). */
 export function agentPlaceName(agent: { host: string; app: string }): string {
-  return hostDisplayName(agent.host === UNKNOWN_APP ? agent.app : agent.host)
+  return hostDisplayName(agentPlace(agent))
 }
 
 /** "Other" for the unknown app, so its page never reads as Apple's Terminal; a host's own name for the rest. */
@@ -109,9 +124,11 @@ export function inHerdr(hints: Readonly<Record<string, string>>): boolean {
 export const CMUX_UUID = '[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}'
 /** A cmux surface's or workspace's id. */
 export const CMUX_ID = new RegExp(`^${CMUX_UUID}$`)
+/** A CTerm session's id: a whole UUID too, and nothing beside it, as it goes into a link (ctermApp.ts). */
+export const CTERM_ID = CMUX_ID
 
-/** The terminals' own variables, beside the multiplexers': a terminal started from a cmux terminal keeps its CMUX_*. */
-const NOT_CMUX = [...NEARER_HOSTS, 'HC_TERMINAL_ID', 'KITTY_WINDOW_ID', 'WEZTERM_PANE', 'ORCA_AGENT_SESSION_ID', 'ORCA_TERMINAL_HANDLE']
+/** The terminals' own variables, beside the multiplexers': a terminal started from a cmux or CTerm terminal keeps its ids. */
+const OTHER_HOSTS = [...NEARER_HOSTS, 'HC_TERMINAL_ID', 'KITTY_WINDOW_ID', 'WEZTERM_PANE', 'ORCA_AGENT_SESSION_ID', 'ORCA_TERMINAL_HANDLE']
 
 /** The bundle ids a cmux terminal carries: the release app's, or Ghostty's, which cmux is built on. cmux NIGHTLY sets the
  *  same variables, and a tap's link goes to the release app alone, which has no such surface. */
@@ -124,7 +141,14 @@ export function inCmux(hints: Readonly<Record<string, string>>): boolean {
   const program = hints.TERM_PROGRAM ?? ''
   return CMUX_ID.test(hints.CMUX_SURFACE_ID ?? '') && CMUX_ID.test(hints.CMUX_WORKSPACE_ID ?? '')
     && (program === '' || program === 'ghostty') && CMUX_BUNDLES.includes(hints.__CFBundleIdentifier ?? '')
-    && !NOT_CMUX.some((own) => hints[own])
+    && !OTHER_HOSTS.some((own) => hints[own])
+}
+
+/** The agent runs in CTerm's own terminal, the one CTERM_SESSION names. Every program started there inherits it, so only
+ *  with a whole UUID, CTerm's own TERM_PROGRAM, its own bundle id or none, and no nearer or other app's variable. */
+export function inCterm(hints: Readonly<Record<string, string>>): boolean {
+  return CTERM_ID.test(hints.CTERM_SESSION ?? '') && hints.TERM_PROGRAM === 'CTerm'
+    && ['', APP_BUNDLES.cterm].includes(hints.__CFBundleIdentifier ?? '') && !OTHER_HOSTS.some((own) => hints[own])
 }
 
 /** The word Claude Code's extension gives the sessions of its tab, in VS Code and in its forks alike. */
@@ -135,14 +159,19 @@ const CLAUDE_APP_ENTRYPOINT = 'claude-desktop'
 /** The hints of the app an agent's own terminal or tab is in. An editor started with `code .` or `cursor .` from another
  *  app inherits that app's bundle id, while its own terminals say TERM_PROGRAM=vscode and its extension's tab says
  *  EXTENSION_TAB: the bundle id named Terminal, and its agent sat on Terminal's page, a tap opening Terminal (eval V11).
- *  A bundle id beside either word that is no editor's is dropped, and the editor is learnt from the caller's parents
- *  (observed.ts walked). */
-export function ownHints(hints: Record<string, string>): Record<string, string> {
+ *  A bundle id beside either word that is no editor's is dropped on macOS, and the editor is learnt from the caller's
+ *  parents (observed.ts walked); on Windows the hook works it out itself (notify.mjs lookUpWindowsApp). The tab is in no
+ *  terminal and the extension copies the editor's environment, which from another terminal carries that terminal's
+ *  TERM_PROGRAM and pane ids (Ghostty's page, a tap opening Ghostty): beside its word only the bundle id is kept. */
+export function ownHints(hints: Record<string, string>, platform: NodeJS.Platform): Record<string, string> {
   const bundle = hints.__CFBundleIdentifier
-  const inEditor = hints.TERM_PROGRAM === 'vscode' || hints.CLAUDE_CODE_ENTRYPOINT === EXTENSION_TAB
-  if (!inEditor || bundle === undefined || bundle === APP_BUNDLES.vscode || bundle === APP_BUNDLES.cursor) return hints
-  const { __CFBundleIdentifier: _inherited, ...own } = hints
-  return own
+  const own = platform !== 'darwin' || bundle === APP_BUNDLES.vscode || bundle === APP_BUNDLES.cursor
+  if (hints.CLAUDE_CODE_ENTRYPOINT === EXTENSION_TAB) {
+    return { ...(own && bundle !== undefined && { __CFBundleIdentifier: bundle }), CLAUDE_CODE_ENTRYPOINT: EXTENSION_TAB }
+  }
+  if (hints.TERM_PROGRAM !== 'vscode' || bundle === undefined || own) return hints
+  const { __CFBundleIdentifier: _inherited, ...kept } = hints
+  return kept
 }
 
 /** Orca named by its TERM_PROGRAM alone. Orca sets it in every terminal it spawns (stablyai/orca
@@ -151,11 +180,10 @@ export function ownHints(hints: Record<string, string>): Record<string, string> 
  *  powershell < Orca.exe < Orca.exe). A program started there that sets no TERM_PROGRAM of its own keeps Orca's
  *  (Alacritty, the Claude and ChatGPT apps): a bundle id, which the hook sends on Windows too (notify.mjs
  *  lookUpWindowsApp), names that app instead, and on Linux the caller's parents do (observed.ts walked). So does the
- *  word a session gives of where it runs: the extension's tab and the Claude app's sessions are in no terminal. */
+ *  word the Claude app gives its sessions, which are in no terminal; the extension's tab keeps no TERM_PROGRAM at all
+ *  (ownHints). */
 export function inOrca(hints: Readonly<Record<string, string>>): boolean {
-  const entrypoint = hints.CLAUDE_CODE_ENTRYPOINT
-  return hints.TERM_PROGRAM === 'Orca' && !hints.__CFBundleIdentifier && entrypoint !== EXTENSION_TAB
-    && entrypoint !== CLAUDE_APP_ENTRYPOINT
+  return hints.TERM_PROGRAM === 'Orca' && !hints.__CFBundleIdentifier && hints.CLAUDE_CODE_ENTRYPOINT !== CLAUDE_APP_ENTRYPOINT
 }
 
 /** The outermost app an agent runs in. The bundle id and TERM_PROGRAM name it, unlike a multiplexer's own variables,
@@ -192,6 +220,9 @@ const OTHER_BUNDLES: Readonly<Record<string, DialOtherApp>> = {
   'dev.commandline.waveterm': 'wave',
   'com.panic.Nova': 'nova',
   'com.exafunction.windsurf': 'windsurf',
+  // Before the hook named Windows Terminal, its agents came with no hint at all, and counted as unknown: they still do,
+  // so the counts mean what they meant.
+  [WINDOWS_TERMINAL_BUNDLE]: 'unknown',
 }
 const OTHER_PROGRAMS: Readonly<Record<string, DialOtherApp>> = {
   zed: 'zed',
@@ -238,6 +269,7 @@ export function detectHost(hints: Record<string, string>): string {
   if (program === 'iTerm.app' || bundle === APP_BUNDLES.iterm) return 'iterm'
   if (program === 'Apple_Terminal' || bundle === APP_BUNDLES['terminal-app']) return 'terminal-app'
   if (program === 'ghostty' || bundle === APP_BUNDLES.ghostty) return 'ghostty'
+  if (program === 'CTerm' || bundle === APP_BUNDLES.cterm) return 'cterm'
   if (program === 'vscode' || bundle === APP_BUNDLES.vscode) return 'vscode'
   if (program === 'WarpTerminal' || bundle === APP_BUNDLES.warp) return 'warp'
   return 'terminal'

@@ -31,6 +31,9 @@ PhoneMachineStatus phoneMachineStatusOf(MachineState machine) {
   // fail. The password is worth asking for once there is something to give it to, which is what the
   // desktop's "Offline · Link required" already says.
   if (machine.nodeOnline == false) return PhoneMachineStatus.offline;
+  // Another account's machine (#5592): this phone holds no socket or link to it, so its owner's
+  // computer being up, as the shares read says, is all there is to know.
+  if (machine.machine.shared) return PhoneMachineStatus.ready;
   // Its key not in the account's log yet ([MachineState.awaitingKey]): late, not locked. It comes
   // in by itself once the key lands; only a wait that runs out asks for its password.
   if (machine.needsLink) {
@@ -133,16 +136,59 @@ String _agentCount(int count) => switch (count) {
   _ => '$count harnesses',
 };
 
+/// What an agent's turn is doing, for the word a screen shows of it.
+enum PhoneActivity {
+  working,
+
+  /// The turn is over and only its commands still run. The look of idle: no mark, no colour of
+  /// its own.
+  background,
+  idle,
+}
+
+/// The one place that makes working, background or idle of what the phone knows: the turn
+/// ([MachineState.processingAgentIds]) and the count on the agent's frame ([Agent.background]).
+///
+/// The count stands only while its machine's list does ([MachineState.agentsListedAt]): nobody would
+/// say over a dropped socket that the commands ended. Beside a turn that stands from before the drop
+/// ([MachineState.worksFromBefore]) it stands too, or one that only waits would read as working.
+///
+/// ⚠️ **For the word alone.** What an agent can do (the mic, Stop, the order of a list) reads
+/// [AppNotifier.agentIsProcessing] or `AgentEntry.isWorking`, which stay true while an engine holds
+/// its turn open for its commands. Every state that says more (asking, stopped, exited, done) is
+/// the caller's to say first.
+PhoneActivity phoneActivityOf(MachineState machine, Agent agent) {
+  final background =
+      machine.agentsListedAt != null || machine.worksFromBefore(agent.id)
+      ? agent.background
+      : null;
+  // `waits`: the engine holds the turn open for its commands alone. A count without it beside a
+  // turn at work is a command that runs along.
+  if (machine.processingAgentIds.contains(agent.id) &&
+      background?.waits != true) {
+    return PhoneActivity.working;
+  }
+  return background == null ? PhoneActivity.idle : PhoneActivity.background;
+}
+
 /// What an agent is doing, as its row says it. Waiting on the person outranks a named state, which
 /// outranks working, which outranks everything else: those two are the ones somebody has to act on.
-PhoneSummary phoneAgentSummary(MachineState machine, Agent agent) {
-  if (machine.blockedAgents.containsKey(agent.id)) {
-    return (label: 'Waiting for you', tone: PhoneTone.attention);
+/// Background is said last, where nothing but the engine's name is left to say.
+///
+/// [limitLine]: what a row says of an agent that waits at its usage limit ([AppNotifier.limitLine]).
+PhoneSummary phoneAgentSummary(
+  MachineState machine,
+  Agent agent, {
+  String? limitLine,
+}) {
+  if (machine.waitsForPerson(agent)) {
+    return (label: limitLine ?? 'Needs you', tone: PhoneTone.attention);
   }
   if (agent.namedState case final state?) {
     return (label: state, tone: PhoneTone.attention);
   }
-  if (machine.processingAgentIds.contains(agent.id)) {
+  final activity = phoneActivityOf(machine, agent);
+  if (activity == PhoneActivity.working) {
     return (label: 'Working…', tone: PhoneTone.busy);
   }
   if (!agent.terminalAvailable) {
@@ -150,6 +196,9 @@ PhoneSummary phoneAgentSummary(MachineState machine, Agent agent) {
       label: agent.terminalUnavailableReason ?? 'No terminal',
       tone: PhoneTone.quiet,
     );
+  }
+  if (activity == PhoneActivity.background) {
+    return (label: 'Background', tone: PhoneTone.quiet);
   }
   return (
     label: agent.engineDisplayName ?? agent.engine ?? 'Agent',

@@ -159,14 +159,6 @@ describe('models in its own process, as the core reaches it', () => {
       expect(await setup({ privateGridName: { name: null } }).port.privateGridName()).toBeNull()
       expect(await setup().port.privateGridName()).toBeNull()
     })
-
-    it('the lists the windows are pushed, in both forms, or unavailable', async () => {
-      const plain = { gridName: 'mine', models: [] }
-      const rowState = { gridName: 'mine', models: [], grids: [] }
-      expect(await setup({ lists: { plain, rowState } }).port.lists()).toEqual({ plain, rowState })
-      await expect(setup({ lists: { plain } }).port.lists()).rejects.toBeInstanceOf(ServiceUnavailableError)
-      await expect(setup().port.lists()).rejects.toBeInstanceOf(ServiceUnavailableError)
-    })
   })
 
   describe('what the core only tells models', () => {
@@ -210,13 +202,11 @@ describe('models in its own process, as the core reaches it', () => {
       expect(vi.mocked(core.agents.runtimeModels).mock.calls).toEqual([['a1'], [undefined]])
     })
 
-    it('the two pushes to the windows, and nothing for a question it does not know', async () => {
+    it('the account\'s grid\'s name, and nothing for a question it does not know', async () => {
       const { core, link } = setup()
       expect(await link.answer('gridNamed', { name: 'mine' })).toEqual({})
       expect(await link.answer('gridNamed', { name: '' })).toEqual({})
       expect(core.clients.gridNamed).toHaveBeenCalledExactlyOnceWith('mine')
-      expect(await link.answer('gridModelsChanged', {})).toEqual({})
-      expect(core.clients.gridModelsChanged).toHaveBeenCalledOnce()
       expect(await link.answer('anything', {})).toEqual({ error: 'UNKNOWN_QUERY' })
     })
   })

@@ -6,9 +6,9 @@ Polls one IMAP folder (Gmail with an app password), turns each new unseen messag
 long-lived harness: the cloud agent Fo ("Fo inbox"), or with --engine claude a local Claude Code harness
 ("Mail inbox"). The harness's reply ends its turn, so the device beeps and files a notice with the recap.
 
-It talks to the Harness daemon on this computer over its loopback WebSocket
-(ws://127.0.0.1:18473/api/local-ws), the same socket `harness new` uses. Python's standard library has
-no WebSocket client, so a minimal RFC 6455 client is below.
+It talks to the Harness daemon on this computer over its Unix socket (daemon-18473.sock in the daemon's
+data folder), as `harness new` does: a WebSocket on /api/local-ws. Python's standard library has no
+WebSocket client, so a minimal RFC 6455 client is below.
 
 Standard library only. It stores no mail on disk: state.json keeps the harness id and the UIDs handled.
 """
@@ -19,6 +19,7 @@ import base64
 import email
 import email.header
 import email.utils
+import hashlib
 import html
 import html.parser
 import imaplib
@@ -27,16 +28,19 @@ import os
 import re
 import socket
 import ssl
+import stat
 import struct
 import subprocess
 import sys
 import time
 import uuid
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Mapping, Optional
 
 BODY_LIMIT = 2000
 DEFAULT_PORT = 18473
 LOCAL_WS_PATH = "/api/local-ws"
+# sockaddr_un holds 104 bytes on macOS and 108 on Linux; the daemon's limit leaves room for its staging name.
+MAX_SOCKET_PATH_BYTES = 96
 HARNESS_NAMES = {"fo": "Fo inbox", "claude": "Mail inbox"}
 # How many handled UIDs state.json keeps per folder: enough to never see one twice, small enough to read.
 UID_MEMORY = 5000
@@ -250,7 +254,94 @@ def load_env(path: str) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# The daemon's loopback WebSocket (a minimal RFC 6455 client: text frames, masked, no extensions)
+# The daemon's socket
+#
+# Where the daemon's Unix socket is, and whether it is the daemon's. A copy of the CLI's rule, since a standalone
+# sample cannot import the CLI and no command prints the path. Kept to what this sample needs, and changed with the
+# CLI's: cli/src/lib/localSocket.ts (localSocketName, socketPathIn, shortSocketFolder, runtimeShortRoot),
+# cli/src/lib/localTransport.ts (socketIsPrivate), and the data folder of cli/src/config/harnessHome.ts and
+# cli/src/config/env.ts. It names the configured port only: unlike the CLI it does not look for a daemon that was
+# given another one. Never the TCP port: it wants the local credential (audit H1), and any account can take it
+# while the daemon restarts.
+# ---------------------------------------------------------------------------------------------------------------
+
+def _home(env: Mapping[str, str]) -> str:
+    # Node's homedir(), which the CLI's rule reads, reads HOME first.
+    return env.get("HOME") or os.path.expanduser("~")
+
+
+def _join(*parts: str) -> str:
+    # Normalized, as Node's path.join in the CLI's rule is: the socket's length and its short folder depend on it.
+    return os.path.normpath(os.path.join(*parts))
+
+
+def harness_roots(env: Mapping[str, str], platform: str) -> tuple[str, str]:
+    """Harness's data root and state root: ~/.harness off Linux. On Linux the XDG roots once their data root holds
+    the marker file, else ~/.harness while it exists, else the XDG roots."""
+    home = _home(env)
+    legacy = _join(home, ".harness")
+    if platform != "linux":
+        return legacy, legacy
+
+    def xdg(name: str, *fallback: str) -> str:
+        value = env.get(name)
+        return _join(value if value and os.path.isabs(value) else _join(home, *fallback), "harness")
+    data, state = xdg("XDG_DATA_HOME", ".local", "share"), xdg("XDG_STATE_HOME", ".local", "state")
+    if not os.path.isfile(os.path.join(data, ".harness-root")) and os.path.exists(legacy):
+        return legacy, legacy
+    return data, state
+
+
+def daemon_data_dir(env: Mapping[str, str] = os.environ, platform: str = sys.platform) -> str:
+    """The daemon's data folder: ADAPTER_DATA_DIR (a relative one is under the home), else <data root>/cli/data."""
+    value = env.get("ADAPTER_DATA_DIR")
+    if not value:
+        return _join(harness_roots(env, platform)[0], "cli", "data")
+    # An absolute one exactly as written: a short socket folder is named for this text.
+    return value if os.path.isabs(value) else _join(_home(env), value)
+
+
+def _runtime_short_root(env: Mapping[str, str]) -> Optional[str]:
+    """$XDG_RUNTIME_DIR/harness when the variable names this account's own runtime folder: absolute, a real folder
+    (not a link) of this account's, mode 0700."""
+    folder = env.get("XDG_RUNTIME_DIR")
+    if not folder or not os.path.isabs(folder):
+        return None
+    try:
+        seen = os.lstat(folder)
+    except OSError:
+        return None
+    own = stat.S_ISDIR(seen.st_mode) and seen.st_uid == os.getuid() and seen.st_mode & 0o7777 == 0o700
+    return _join(folder, "harness") if own else None
+
+
+def daemon_socket_path(port: int, env: Mapping[str, str] = os.environ, platform: str = sys.platform) -> Optional[str]:
+    """The socket of the daemon configured with [port]: in its data folder when that path fits, else in a short
+    folder named for the data folder; None when neither fits."""
+    folder = daemon_data_dir(env, platform)
+    name = f"daemon-{port}.sock"
+    beside = _join(folder, name)
+    if len(os.fsencode(beside)) <= MAX_SOCKET_PATH_BYTES:
+        return beside
+    root = (_runtime_short_root(env) if platform == "linux" else None) or _join(harness_roots(env, platform)[1], "s")
+    short = _join(root, hashlib.sha256(os.fsencode(folder)).hexdigest()[:16], name)
+    return short if len(os.fsencode(short)) <= MAX_SOCKET_PATH_BYTES else None
+
+
+def socket_is_private(path: str) -> bool:
+    """Whether [path] is what the daemon makes: a socket of this account's, owner only, in a folder of this
+    account's that nobody else can write to, so nobody else can have put it there."""
+    try:
+        folder, found = os.lstat(os.path.dirname(path)), os.lstat(path)
+    except OSError:
+        return False
+    uid = os.getuid()
+    return (stat.S_ISDIR(folder.st_mode) and folder.st_mode & 0o022 == 0 and folder.st_uid == uid
+            and stat.S_ISSOCK(found.st_mode) and found.st_mode & 0o077 == 0 and found.st_uid == uid)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The daemon's local WebSocket, over its socket (a minimal RFC 6455 client: text frames, masked, no extensions)
 # ---------------------------------------------------------------------------------------------------------------
 
 class DaemonError(Exception):
@@ -260,27 +351,52 @@ class DaemonError(Exception):
         self.detail = detail
 
 
+def open_daemon_socket(port: int, timeout: float = 10.0) -> socket.socket:
+    """A connection to the socket of the daemon configured with [port]. One that is not private is refused before
+    anything is sent: a socket anyone else could have put there would hear the request."""
+    path = daemon_socket_path(port)
+    if path is None:
+        raise DaemonError("DAEMON_UNREACHABLE", f"Harness is not running: no socket at {daemon_data_dir()} "
+                                                "(its socket path is too long). Run `harness start`.")
+    if not os.path.lexists(path):
+        raise DaemonError("DAEMON_UNREACHABLE", f"Harness is not running: no socket at {path}. Run `harness start`.")
+    if not socket_is_private(path):
+        raise DaemonError("DAEMON_UNREACHABLE", f"Harness is not running: {path} is not its private socket. "
+                                                "Run `harness start`.")
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(timeout)
+    try:
+        sock.connect(path)
+    except OSError as error:
+        sock.close()
+        raise DaemonError("DAEMON_UNREACHABLE", f"Harness is not running: nothing answers at {path} ({error}). "
+                                                "Run `harness start`.")
+    return sock
+
+
 class WebSocket:
-    def __init__(self, host: str, port: int, path: str, timeout: float = 10.0) -> None:
-        try:
-            self.sock = socket.create_connection((host, port), timeout=timeout)
-        except OSError as error:
-            raise DaemonError("DAEMON_UNREACHABLE", f"Harness is not running on port {port} ({error}). Run `harness start`.")
+    def __init__(self, sock: socket.socket, path: str) -> None:
+        self.sock = sock
         key = base64.b64encode(os.urandom(16)).decode()
-        # No Origin header: the daemon refuses any (a browser always sends one).
-        request = (f"GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+        # Host as the CLI sends it over the socket. No Origin header: the daemon refuses any (a browser always sends one).
+        request = (f"GET {path} HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                    f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n")
-        self.sock.sendall(request.encode())
-        head = b""
-        while b"\r\n\r\n" not in head:
-            chunk = self.sock.recv(4096)
-            if not chunk:
-                raise DaemonError("DAEMON_UNREACHABLE", "The daemon closed the connection during the handshake.")
-            head += chunk
-        head, self.buffer = head.split(b"\r\n\r\n", 1)
-        status = head.split(b"\r\n", 1)[0].decode(errors="replace")
-        if " 101 " not in status + " ":
-            raise DaemonError("DAEMON_REFUSED", status)
+        try:
+            self.sock.sendall(request.encode())
+            head = b""
+            while b"\r\n\r\n" not in head:
+                chunk = self.sock.recv(4096)
+                if not chunk:
+                    raise DaemonError("DAEMON_UNREACHABLE", "The daemon closed the connection during the handshake.")
+                head += chunk
+            head, self.buffer = head.split(b"\r\n\r\n", 1)
+            status = head.split(b"\r\n", 1)[0].decode(errors="replace")
+            if " 101 " not in status + " ":
+                raise DaemonError("DAEMON_REFUSED", status)
+        except BaseException:
+            # The socket is this WebSocket's: a handshake that fails closes it.
+            self.sock.close()
+            raise
 
     def send(self, text: str) -> None:
         data = text.encode()
@@ -381,7 +497,7 @@ class Daemon:
     """One session with the daemon: select this machine as a tool, then ask one request at a time."""
 
     def __init__(self, port: int = DEFAULT_PORT, machine_id: Optional[str] = None, timeout: float = 200.0) -> None:
-        self.ws = WebSocket("127.0.0.1", port, LOCAL_WS_PATH)
+        self.ws = WebSocket(open_daemon_socket(port), LOCAL_WS_PATH)
         self.ws.sock.settimeout(timeout)
         self.ws.send(json.dumps({"type": "machine_select", "payload": {
             "machineId": machine_id or this_machine_id(), "localProtocolVersion": 1, "tool": True}}))
@@ -578,7 +694,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--engine", choices=["fo", "claude"], default="fo", help="Fo in the cloud (default) or a local Claude Code harness")
     parser.add_argument("--env", default=os.path.join(here, ".env"), help="config file (default: .env beside this script)")
     parser.add_argument("--state", default=os.path.join(here, "state.json"), help="harness id and handled UIDs")
-    parser.add_argument("--port", type=int, default=int(os.environ.get("HARNESS_PORT", DEFAULT_PORT)), help="the daemon's port")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("HARNESS_PORT", DEFAULT_PORT)), help="the daemon's configured port, which names its socket")
     parser.add_argument("--mark-read", action="store_true", help="mark each handled message read")
     parser.add_argument("--once", action="store_true", help="poll once and exit")
     parser.add_argument("--dry-run-message", metavar="FILE",

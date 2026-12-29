@@ -152,7 +152,7 @@ ScrollPosition _chipScroll(WidgetTester tester) => tester
     )
     .position;
 
-const _onAComputer = 'Open the Harness app on a computer to see these.';
+const _onAComputer = 'Open the Tim app on a computer to see these.';
 
 /// One of the Store's pages on its own, inside the web's chrome when [web],
 /// else with none, as on Desktop.
@@ -520,10 +520,7 @@ void main() {
     );
 
     expect(_thisComputer, findsNothing);
-    expect(
-      find.text('Get it in the Harness app on a computer.'),
-      findsOneWidget,
-    );
+    expect(find.text('Get it in the Tim app on a computer.'), findsOneWidget);
   });
 
   testWidgets('in a browser an empty discipline says where its harnesses are, '
@@ -551,7 +548,7 @@ void main() {
 
     expect(find.byType(SkeletonBlock), findsNothing);
     expect(
-      find.text('Open the Harness app on a computer to see more harnesses.'),
+      find.text('Open the Tim app on a computer to see more harnesses.'),
       findsOneWidget,
     );
   });

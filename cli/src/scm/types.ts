@@ -85,8 +85,9 @@ export interface ScmProject {
   prepareIsolated(source: string, options: PrepareOptions): Promise<{ cwd: string; launchRecord: ScmLaunchRecord }>
   /** What a frame says about `cwd` (today: `agentProject`), or null when `cwd` is not this SCM's. */
   describe(cwd: string): Promise<ScmDescription | null>
-  /** Once the session has a title (today: `nameBranchAfterSession`): the new name, or null when nothing was renamed. */
-  rename(cwd: string, title: string | null): Promise<string | null>
+  /** Once the session has a title (today: `nameBranchAfterSession`): the new name, null when nothing was renamed, or
+   *  undefined when the folder did not answer and nothing was asked. */
+  rename(cwd: string, title: string | null): Promise<string | null | undefined>
   /** Env to put in the pane at launch and every relaunch (git: nothing). */
   launchEnv(record: ScmLaunchRecord): Record<string, string>
   /** Before Harness itself writes into project files the SCM may hold read-only (the instruction files

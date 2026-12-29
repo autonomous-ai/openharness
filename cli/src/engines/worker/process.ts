@@ -7,6 +7,7 @@ import { TranscriptPager } from '../../lib/transcriptPages.js'
 import { runServiceProcess, type ServiceProcess } from '../../services/process.js'
 import type { ServiceProcessOptions } from '../../serviceProcess.js'
 import type { EngineTranscript, TranscriptSession } from '../facets/transcript.js'
+import { TranscriptRefused } from '../kit/transcriptOpen.js'
 import { askOf, readerPath as path } from './readerChecks.js'
 import { engineLiveRequests } from './liveRequests.js'
 import { engineScreenRequests } from './screenRequests.js'
@@ -14,6 +15,7 @@ import { engineSubmissionRequests } from './submissionRequests.js'
 import { engineBackgroundJobRequests } from './backgroundJobRequests.js'
 import { engineProviderMoveRequests } from './providerMoveRequests.js'
 import { engineResumeRepairRequests } from './resumeRepairRequests.js'
+import { engineRestartRequests } from './restartRequests.js'
 import { engineNativeControlRequests } from './nativeControlRequests.js'
 import { engineRuntimeRequests } from './runtimeRequests.js'
 import {
@@ -72,6 +74,9 @@ export function engineReaderRequests(engine: ReaderEngine, deps: ReaderRequestDe
         // Serialization and size accounting happen here, before the result can consume core's memory.
         return Buffer.byteLength(JSON.stringify(result)) <= READER_REPLY_BYTES ? result : failure('ENGINE_REPLY_TOO_LARGE')
       })()])
+    } catch (error) {
+      if (error instanceof TranscriptRefused) return failure(error.code)
+      throw error
     } finally { clearTimeout(timer); pending-- }
   }
   return { [READER_HISTORY]: handle(READER_HISTORY), [READER_LAST_TURN]: handle(READER_LAST_TURN) }
@@ -92,7 +97,7 @@ export function runEngineReader(engine: ReaderEngine, options: EngineProcessOpti
       query: (query, payload) => core ? core.query(query, payload) : Promise.reject(new Error('core disconnected')),
     }), ...(engine === 'codex' ? engineNativeControlRequests(engine, {
       query: (query, payload) => core ? core.query(query, payload) : Promise.reject(new Error('core disconnected')),
-    }) : {}), ...(engine === 'claude' ? engineBackgroundJobRequests() : {}), ...(engine === 'codex' ? { ...engineProviderMoveRequests(), ...engineResumeRepairRequests() } : {}) },
+    }) : {}), ...engineRestartRequests(engine), ...(engine === 'claude' ? engineBackgroundJobRequests() : {}), ...(engine === 'codex' ? { ...engineProviderMoveRequests(), ...engineResumeRepairRequests() } : {}) },
     onConnected: connected => { core = connected }, onDisconnected: () => { core = null },
   })
 }

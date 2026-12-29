@@ -1,0 +1,18 @@
+{
+  "month": "2027-01",
+  "sessions": [
+    { "id": "mon-am", "day": "Monday", "start": "10:00", "end": "12:00", "name": "Public skate", "band": "standard" },
+    { "id": "mon-pm", "day": "Monday", "start": "13:00", "end": "15:00", "name": "Public skate", "band": "standard" },
+    { "id": "tue-toddler", "day": "Tuesday", "start": "10:00", "end": "11:30", "name": "Parent and toddler", "band": "toddler" },
+    { "id": "wed-eve", "day": "Wednesday", "start": "18:45", "end": "20:15", "name": "Public skate", "band": "standard" },
+    { "id": "thu-am", "day": "Thursday", "start": "10:00", "end": "12:00", "name": "Public skate", "band": "standard" },
+    { "id": "fri-eve", "day": "Friday", "start": "19:00", "end": "21:00", "name": "Public skate", "band": "standard" },
+    { "id": "sat-am", "day": "Saturday", "start": "10:00", "end": "12:00", "name": "Public skate", "band": "standard" },
+    { "id": "sat-pm", "day": "Saturday", "start": "13:00", "end": "15:00", "name": "Public skate", "band": "standard" },
+    { "id": "sat-late", "day": "Saturday", "start": "15:30", "end": "17:30", "name": "Public skate", "band": "standard" },
+    { "id": "sat-disco", "day": "Saturday", "start": "19:30", "end": "21:00", "name": "Disco skate", "band": "disco", "status": "draft", "note": "new for January, from the events team" },
+    { "id": "sun-am", "day": "Sunday", "start": "10:00", "end": "12:00", "name": "Public skate", "band": "standard" },
+    { "id": "sun-pm", "day": "Sunday", "start": "13:00", "end": "15:00", "name": "Public skate", "band": "standard" },
+    { "id": "sun-family", "day": "Sunday", "start": "15:30", "end": "17:00", "name": "Family skate", "band": "standard" }
+  ]
+}

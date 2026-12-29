@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import { bundleRuntime } from './lib/bundleLoads.mjs'
 import { readDevWatchBundle, readProcessImageBundle } from './lib/processImageBundle.mjs'
 
 assert.equal(process.platform, 'darwin', 'Run the native bundle smoke check on macOS')
@@ -79,8 +80,7 @@ try {
   const outfile = join(root, 'probe.mjs')
   await build({ stdin: { contents: entry, resolveDir: cli, sourcefile: 'probe.mjs' },
     outfile, bundle: true, platform: 'node', format: 'esm', target: 'node20',
-    external: ['bufferutil', 'utf-8-validate'],
-    banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
+    ...bundleRuntime,
     define: { __DARWIN_PROCESS_IMAGES__: JSON.stringify(artifact), __DARWIN_DEV_WATCH__: JSON.stringify(devWatch) }, logLevel: 'silent' })
   const stdout = execFileSync(process.execPath, [outfile, join(root, 'runtime')], {
     timeout: 15_000, encoding: 'utf8', env: { ...process.env, PATH: noLsof + ':' + process.env.PATH,

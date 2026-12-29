@@ -20,7 +20,7 @@ import type { AppWake } from './appWake.js'
 import type { CodexAppRead, CodexAppThread, CodexAppThreads } from './codexAppThreads.js'
 import { observedAgentId, type PaneName } from './observed.js'
 import type { RingRank } from './select.js'
-import type { Caps, HostAgent, HostSource, PaneSwitch, SendResult } from './types.js'
+import type { Caps, HostAgent, HostSource, PaneSwitch, SendKind, SendResult } from './types.js'
 
 /** The least time between the starts of two reads. */
 const GAP_MS = 1_000
@@ -196,12 +196,17 @@ export class CodexAppSource implements HostSource {
     return { status: true, voice, focus: true, answer: false }
   }
 
+  /** Its words go to Codex's queue of the row's own thread, by that thread's id (appWake.ts). */
+  takesCard(agent: HostAgent): boolean {
+    return this.capabilities(agent).voice
+  }
+
   /** The words wake the row's thread, named by the row as they arrive. A row no longer listed opens nothing. */
-  async send(agent: HostAgent, text: string): Promise<SendResult> {
+  async send(agent: HostAgent, text: string, what?: SendKind): Promise<SendResult> {
     const row = this.find(agent.id)
     if (!row) return { ok: false, reason: `${agent.name} did not answer.` }
     const { threadId, agent: { id, name } } = row
-    return this.deps.wake.send({ app: 'codex', threadId, agentId: id, name }, text)
+    return this.deps.wake.send({ app: 'codex', threadId, agentId: id, name }, text, what)
   }
 
   async focus(agent: HostAgent): Promise<boolean> {

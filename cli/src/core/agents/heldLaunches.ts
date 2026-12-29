@@ -23,6 +23,7 @@
  * person acts on. Held for another service, it waits as any row held for that service does. In memory: a core restart
  * starts them again.
  */
+import type { FolderAnswer } from '../../lib/folderCheck.js'
 import { codeOrLength, errorKind, sid } from '../../lib/log.js'
 import { windowsHeldPaneArgv } from '../../lib/windows/engineStart.js'
 import { guardHeld, type registry, type RegisteredSession } from '../../lib/registry.js'
@@ -59,6 +60,9 @@ export interface HeldLaunchesDeps {
   /** Monotonic milliseconds; `performance.now()` unless a test gives its own. A wall-clock step (sleep, NTP) neither
    *  stalls nor bursts attempts. */
   now?: () => number
+  /** A person's restart of a row held for its folder: its folder asked with a call, never from memory
+   *  (lib/folderCheck.ts `again`). */
+  folderAgain?: (path: string) => Promise<FolderAnswer>
 }
 
 export type HeldRestart =
@@ -71,7 +75,7 @@ function tokenOf(row: RegisteredSession | undefined): string | undefined {
   return launch?.state === 'held' || launch?.state === 'starting' ? launch.nativeToken : undefined
 }
 
-export function createHeldLaunches({ registry, restore, announce, log, now = () => performance.now() }: HeldLaunchesDeps) {
+export function createHeldLaunches({ registry, restore, announce, log, now = () => performance.now(), folderAgain }: HeldLaunchesDeps) {
   let opened!: () => void
   const ready = new Promise<void>(done => { opened = done })
   let closed = false
@@ -86,11 +90,23 @@ export function createHeldLaunches({ registry, restore, announce, log, now = () 
   let lastPass = ''
   const lastCode = new Map<string, string>()
   const active = new Map<string, Promise<RestoreSummary>>()
+  // The rows the four full flights turned away, in turn: a flight's end starts the next. Tried again every 500 ms
+  // instead, more rows held for good than flights ran a pass every 500 ms for good (Windows VM, 2026-12-02). Each has
+  // the flight it is given to come, which the pass that turned it away waits for: counted before, eight rows that all
+  // launched said 4 of 8.
+  const turnedAway = new Map<string, { flight: Promise<RestoreSummary>; give: (flight: Promise<RestoreSummary>) => void }>()
   let nextAgent = 0
   // Each launch the guard held, and the one timer for the earliest due of them.
   const attempts = new Map<string, Attempts>()
   let attemptTimer: ReturnType<typeof setTimeout> | undefined
   const empty = (): RestoreSummary => ({ restored: [], skipped: [], failed: [], held: [], unsurveyed: [] })
+  /** [flight], given to [agentId] if the full flights turned it away. A flight that threw gives nothing: its throw went to
+   *  whoever started it. */
+  const given = (agentId: string, flight: Promise<RestoreSummary>): Promise<RestoreSummary> => {
+    turnedAway.get(agentId)?.give(flight.catch(empty))
+    turnedAway.delete(agentId)
+    return flight
+  }
   // Why an agent stays held, once until it changes: it was dropped, so eight agents waited with nothing to say why.
   const because = (agentId: string, said: string): void => {
     if (lastCode.get(agentId) === said) return
@@ -189,15 +205,17 @@ export function createHeldLaunches({ registry, restore, announce, log, now = () 
     const existing = active.get(agentId)
     if (existing) return existing
     const row = registry.byAgent(agentId)
-    if (closed || !heldFor(row)) return Promise.resolve(empty())
+    if (closed || !heldFor(row)) return given(agentId, Promise.resolve(empty()))
     // A launch the guard held met with no record (held before a core restart): this is its first attempt.
     const record = guardHeld(row) ? attempts.get(agentId) ?? begin(agentId, 0) : undefined
     if (active.size >= 4) {
-      // Turned away, a launch the guard held made no attempt: it stays due, and a flight's end tries it (`arm`).
-      if (record) return Promise.resolve({ ...empty(), held: [agentId] })
-      const summary: RestoreSummary = { ...empty(), held: [agentId], retry: true }
-      retryContention(summary)
-      return Promise.resolve(summary)
+      // Turned away, a launch the guard held made no attempt: it stays due, and a flight's end tries it (`arm`). Any
+      // other is started by a flight's end too (`startTurnedAway`).
+      if (!record && !turnedAway.has(agentId)) {
+        let give!: (flight: Promise<RestoreSummary>) => void
+        turnedAway.set(agentId, { flight: new Promise(done => { give = done }), give })
+      }
+      return Promise.resolve({ ...empty(), held: [agentId] })
     }
     if (record) record.due = now() + heldRetryMs(++record.made)
     // A launch the guard held keeps its own schedule: neither its dispatch nor its hold moves the shared one.
@@ -206,16 +224,25 @@ export function createHeldLaunches({ registry, restore, announce, log, now = () 
       if (record) settle(agentId, record, summary)
       else retryContention(summary)
       arm()
+      startTurnedAway()
       return summary
     }, error => {
       active.delete(agentId)
       if (record) settle(agentId, record, empty())
       else retryContention({ ...empty(), retry: true })
       arm()
+      startTurnedAway()
       throw error
     })
     active.set(agentId, flight)
-    return flight
+    return given(agentId, flight)
+  }
+  /** A flight's end: the rows the full flights turned away, oldest first, while a flight is free. */
+  const startTurnedAway = (): void => {
+    for (const agentId of turnedAway.keys()) {
+      if (active.size >= 4) return
+      restoreOne(agentId).catch(error => because(agentId, errorKind(error)))
+    }
   }
   const restoreHeld = async (service?: string, joinRunning = true): Promise<RestoreSummary | null> => {
     await ready
@@ -237,7 +264,8 @@ export function createHeldLaunches({ registry, restore, announce, log, now = () 
     const ordered = [...held.slice(offset), ...held.slice(0, offset)]
     nextAgent = (offset + 4) % held.length
     const summary = empty()
-    const outcomes = await Promise.allSettled(ordered.map(restoreOne))
+    // A row turned away is answered by the flight a flight's end gives it.
+    const outcomes = await Promise.allSettled(ordered.map(agentId => { const flight = restoreOne(agentId); return turnedAway.get(agentId)?.flight ?? flight }))
     let failure: unknown, rejected = false
     for (const outcome of outcomes) {
       if (outcome.status === 'rejected') { failure = outcome.reason; rejected = true; summary.retry = true; continue }
@@ -250,11 +278,16 @@ export function createHeldLaunches({ registry, restore, announce, log, now = () 
     // Why one stays held, by its failure's code; one the pass failed the restore has said, once. A launch's own error
     // code is typed a string, so one that is not a code is said by its length.
     for (const { agentId, code } of summary.failed) if (heldFor(registry.byAgent(agentId))) because(agentId, codeOrLength(code))
-    // A pass runs every 500 ms while the flights are full: on Windows, 2026-11-04, that was two lines a second for good.
-    const pass = `${service ?? 'every service'} · launched ${summary.restored.length} of ${held.length}`
+    // Said when it changes: the rows' state after the pass, never which of them were in a flight when it began (counted
+    // from those, eight rows held said 8 and 6 in turn at every pass: Windows VM, 2026-12-02). The rows a folder's
+    // computer holds are the start's measure.
+    const waiting = registry.list().filter(row => { const holder = heldFor(row); return holder !== null && (service === undefined || holder === service) })
+    const forFolder = waiting.filter(row => heldFor(row) === 'folder').length
+    const pass = `${service ?? 'every service'} · launched ${summary.restored.length} of ${summary.restored.length + waiting.length}`
+      + (waiting.length ? ` · ${waiting.length} still waiting` : '') + (forFolder ? ` · ${forFolder} for a folder` : '')
     if (pass !== lastPass || summary.restored.length) {
       lastPass = pass
-      log(`[restore] held · ${pass}` + (summary.held.length ? ` · ${summary.held.length} still waiting` : ''))
+      log(`[restore] held · ${pass}`)
     }
     return summary
   }
@@ -264,10 +297,22 @@ export function createHeldLaunches({ registry, restore, announce, log, now = () 
   const restartHeld = (agentId: string): Promise<HeldRestart> | null => {
     if (!heldFor(registry.byAgent(agentId))) return null
     return ready.then(async () => {
+      // A person asking means now: its folder's computer may answer again within the 1-15 minutes it is remembered not
+      // to, so it is asked with a call. A flight of it already running asked before that call: it is let end, so the
+      // restore that answers this restart asks after it. An adoption's row has no folder until it is admitted: its
+      // conversation's is the one asked (externalResume.ts).
+      const asked = registry.byAgent(agentId)
+      const cwd = heldFor(asked) === 'folder' ? asked!.cwd ?? asked!.externalResume?.session?.cwd : null
+      const fresh = cwd && folderAgain ? await folderAgain(cwd) : undefined
+      if (fresh) await Promise.allSettled([active.get(agentId)])
       // Asked again in turn: a pass before this one may have launched it, or the person closed it.
       const before = registry.byAgent(agentId)
       if (!before || closed) return { ok: false, error: 'AGENT_NOT_FOUND' }
       if (!heldFor(before)) return { ok: true, session: before, resumed: !!before.sessionId }
+      // Its computer still does not answer: answered by that call, with no restore to wait on it again.
+      if (fresh === 'not-answering' && before.launch?.state === 'held' && before.launch.service === 'folder') {
+        return { ok: false, error: 'SERVICE_UNAVAILABLE', detail: before.launch.detail }
+      }
       // A launch the guard held: an attempt now, which counts, on its own schedule. Any other is news the shared one hears.
       const guard = guardHeld(before)
       if (!guard) quietPasses = 0
@@ -279,6 +324,8 @@ export function createHeldLaunches({ registry, restore, announce, log, now = () 
         log(`[restart] ${sid(agentId)} launched from held`)
         return { ok: true, session: after, resumed: !!after.sessionId }
       }
+      // Its folder answered that call, and the full flights turned it away: it starts by itself, as one the guard held.
+      if (fresh === 'folder' && turnedAway.has(agentId)) return { ok: true, session: after, resumed: !!after.sessionId }
       const launch = after.launch
       if (launch?.state === 'failed') return { ok: false, error: launch.error, ...(launch.detail ? { detail: launch.detail } : {}) }
       // Held again before dispatch by changing evidence, or its pane not read: it starts by itself, as the person asked.

@@ -3,10 +3,15 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSy
 import * as fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import * as opener from '../engines/kit/transcriptOpen.js'
+import { inChild } from '../testing/inChild.js'
+import { notAFile } from '../testing/notAFile.js'
 import { cleanCodexTitle, cleanOmpTitle, codexThreadName, engineSessionTitle, namingTitle, ompSessionTitle, resetCodexThreadNames } from './sessionTitle.js'
 
 // The real filesystem, with exports a case can watch: how much of an index is read.
 vi.mock('node:fs', async importOriginal => ({ ...await importOriginal<typeof import('node:fs')>() }))
+// The real opener, with exports a case can watch: a path opened as a share on Windows.
+vi.mock('../engines/kit/transcriptOpen.js', async importOriginal => ({ ...await importOriginal<typeof opener>() }))
 
 /** The bytes read from files while `run` runs, whole or in part. */
 function bytesRead(run: () => void): number {
@@ -240,6 +245,35 @@ describe('engineSessionTitle: what the terminal sweep records', () => {
     expect(engineSessionTitle({ engine: 'codex', sessionId: 's2', codexHome: home }, undefined)).toBeNull()
     expect(engineSessionTitle({ engine: 'claude', sessionId: 's1', codexHome: home }, '✳ Plan the launch')).toBe('✳ Plan the launch')
   })
+})
+
+it.skipIf(process.platform === 'win32')('a transcript or an index that is not a regular file gives no title', () => {
+  const home = mkdtempSync(join(tmpdir(), 'session-title-'))
+  try {
+    const other = join(home, 'other.jsonl')
+    notAFile(other)
+    notAFile(join(home, 'session_index.jsonl'))
+    const run = inChild(`const s = await src('lib/sessionTitle.ts'), r = await src('engines/sessionFiles.ts')
+      say({ omp: s.ompSessionTitle(args[0]), codex: s.codexThreadName('id', args[1]), first: r.sessionMetaOf('codex', args[0]) })`, [other, home], 8_000)
+    expect(run).toMatchObject({ ended: true, said: { omp: null, codex: null, first: null } })
+  } finally { rmSync(home, { recursive: true, force: true }) }
+})
+
+// On POSIX `//tmp/x` is `/tmp/x`: a share's shape with a file there.
+it.skipIf(process.platform === 'win32')('on Windows a Codex index on a share gives its names, as today, and a transcript there gives none', () => {
+  const home = mkdtempSync(join(tmpdir(), 'session-title-'))
+  const open = opener.openTranscriptSync
+  vi.spyOn(opener, 'openTranscriptSync').mockImplementation((path, options) => open(`/${path}`, { ...options, platform: 'win32' }))
+  try {
+    writeFileSync(join(home, 'session_index.jsonl'), JSON.stringify({ id: 'a', thread_name: 'Fix login' }) + '\n')
+    writeFileSync(join(home, 's.jsonl'), JSON.stringify({ type: 'title', title: 'Fix login' }) + '\n')
+    expect(codexThreadName('a', home)).toBe('Fix login')
+    expect(ompSessionTitle(join(home, 's.jsonl'))).toBeNull()
+  } finally {
+    vi.restoreAllMocks()
+    resetCodexThreadNames()
+    rmSync(home, { recursive: true, force: true })
+  }
 })
 
 describe('omp titles', () => {

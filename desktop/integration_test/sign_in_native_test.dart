@@ -49,7 +49,7 @@ import '../test/swarm_state_test.dart' show MemoryStore;
 /// one — or with the screen locked, when macOS shows a driver neither the
 /// controls nor the window — a press arrives as the action AppKit's row sends
 /// for it, so everything on this side of the channel is still exercised, and
-/// the row's own checks are `tool/check_swarm_titlebar.sh`'s.
+/// the row's own checks are `tool/check_native_window.sh`'s.
 /// `HARNESS_NATIVE_SHOTS_DIR` is where a picture goes when the window cannot
 /// be photographed.
 final _driverDir = Platform.environment['HARNESS_NATIVE_DRIVER_DIR'] ?? '';
@@ -416,7 +416,7 @@ void main() {
     await _until(
       tester,
       () => tester.widget<Text>(line).data == setupTourReadyLine,
-      reason: 'the tour says Harness is ready',
+      reason: 'the tour says Tim is ready',
     );
     await _shot(tester, '1-tour-ready');
 

@@ -1,7 +1,7 @@
 // The terminal contract and the host-connection lifecycle against the real Harness PTY host. Build it first, then:
 //   cd pty && cargo +stable build
 //   cd cli && HARNESS_PTY_BIN=$(pwd)/../pty/target/debug/harness-pty npm run test:terminal-contract
-import { mkdtempSync } from 'node:fs'
+import { accessSync, constants, mkdtempSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -9,11 +9,27 @@ import { PtyHostBackend } from './ptyHostBackend.js'
 import { PTY_HOST_INSTANCE, PTY_HOST_INSTANCE_SOURCE } from './ptyHost/instance.js'
 import { listDiscoveries } from './ptyHost/launch.js'
 import { PTY_PROTOCOL } from './ptyHost/protocol.js'
+import { TerminalAgentReconciler } from './terminalAgentReconciler.js'
 import { removeTree, runTerminalBackendContract, SHELL } from './terminalBackend.contract.js'
+import { terminalRouteKey } from './terminalRuntime.js'
 import type { TerminalInventoryResult } from './terminalTypes.js'
 
-const enabled = process.env.RUN_TERMINAL_CONTRACT === '1' && !!process.env.HARNESS_PTY_BIN
+const enabled = process.env.RUN_TERMINAL_CONTRACT === '1'
+// A run that asks for the contract and has no host to run it on fails: skipped, it would pass on the tmux half alone.
+if (enabled && !isProgram(process.env.HARNESS_PTY_BIN)) {
+  throw new Error('RUN_TERMINAL_CONTRACT=1 needs HARNESS_PTY_BIN to name a built harness-pty (cargo build --locked --manifest-path pty/Cargo.toml)')
+}
 const CASE_TIMEOUT_MS = process.platform === 'win32' ? 40_000 : 15_000
+
+function isProgram(path: string | undefined): boolean {
+  if (!path || !statSync(path, { throwIfNoEntry: false })?.isFile()) return false
+  try {
+    accessSync(path, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
 
 /** A fresh `--home`: a host of its own, never the user's. */
 const freshHome = (prefix: string) => mkdtempSync(join(tmpdir(), prefix))
@@ -117,6 +133,38 @@ async function readyBackend(home: string): Promise<PtyHostBackend> {
     } finally {
       first.dispose()
       second?.dispose()
+      await stopHost(home)
+    }
+  }, CASE_TIMEOUT_MS)
+
+  // A Windows guest's own host (windows/guestHostBackend.ts) is one of these, never discovered: a pass reads its panes'
+  // titles alone (#5674).
+  it('a discovery pass tells a title that changed on a host it does not discover, and finds no agent there', async () => {
+    const home = freshHome('pty-titles-')
+    const backend = await readyBackend(home)
+    const told = new Map<string, string>()
+    const found: unknown[] = []
+    const reconciler = new TerminalAgentReconciler({
+      current: () => [], backends: [], backendOrder: ['ptyhost'], titleHosts: () => [backend],
+      probe: async () => ({ processTableAvailable: true, targets: [], agents: [], ambiguousPlacements: new Set() }),
+      onDiscovered: (agent) => { found.push(agent) }, onObserved: () => {}, onDormant: () => {}, onRemoved: () => {},
+      onTitles: (titles, changed) => { for (const route of changed) told.set(route, titles.get(route)?.title ?? '') },
+    })
+    try {
+      // Each line it reads becomes its title, as an engine sets one (OSC 0).
+      const script = String.raw`process.stdin.on('data', (line) => process.stdout.write('\x1b]0;' + String(line).trim() + '\x07')); process.stdout.write('\x1b]0;Plan the release\x07')`
+      const created = await backend.create({ command: [process.execPath, '-e', script] })
+      if (created.state !== 'succeeded') throw new Error(`create failed: ${JSON.stringify(created)}`)
+      const title = async () => { await reconciler.trigger(); return told.get(terminalRouteKey(created.runtime)) }
+      expect(await until(title, (value) => value === 'Plan the release')).toBe('Plan the release')
+      expect((await backend.typeLiteral(created.runtime, 'Ship the release')).state).toBe('succeeded')
+      expect((await backend.sendKey(created.runtime, 'enter')).state).toBe('succeeded')
+      expect(await until(title, (value) => value === 'Ship the release')).toBe('Ship the release')
+      expect(found).toEqual([])
+      expect((await backend.kill(created.runtime)).state).toBe('succeeded')
+    } finally {
+      reconciler.stop()
+      backend.dispose()
       await stopHost(home)
     }
   }, CASE_TIMEOUT_MS)

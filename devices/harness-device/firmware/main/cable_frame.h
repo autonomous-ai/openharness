@@ -77,6 +77,7 @@
 #define CABLE_TYPE_FW   0x03   // one slice of a firmware image, daemon → device only
 #define CABLE_TYPE_LOG  0x04   // one ESP_LOG line, device → daemon, raw bytes (no JSON escaping)
 #define CABLE_TYPE_PET  0x05   // one slice of a custom pet pack (HPET), daemon → device only
+#define CABLE_TYPE_IMG  0x06   // one slice of a JPEG, Harness Eye → daemon, between eye.frame.begin and eye.frame.end
 
 // CRC-16/CCITT-FALSE — poly 0x1021, init 0xFFFF, no reflection, no final xor.
 //

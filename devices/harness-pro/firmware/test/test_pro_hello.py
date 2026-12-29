@@ -2,7 +2,11 @@
 
 send_hello is lifted out of main/cable/pro_cable.c and compiled against stubs that record each key and value, so this
 checks the real builder. The capability keys (swarms, recap, activity, stats, player, ota, appFilter, questionTier,
-appCards) are what make the daemon send the Pro extra fields; the round dial's carry, draft, form, visit, workspace, selection and metrics, and speech, must not appear."""
+appCards, needs, needsPick, needsRows, needsAge, clock) are what make the daemon send the Pro extra fields; the round dial's carry, draft, form, visit, workspace, selection and metrics, and speech, must not appear.
+
+A Harness Max compiles the same file with CABLE_BOARD="max" and CABLE_HELLO_OTA=1: its hello names its board, offers the
+update path, and is otherwise the Pro's, the clock included (#5339). Neither says voiceStream: the daemon streams a Pro's
+and a Max's Talk turn by its board (#5916)."""
 from pathlib import Path
 import re
 import subprocess
@@ -16,8 +20,13 @@ body = match.group(0)
 settings = re.search(r"^static bool msg_settings\(cJSON \*\*root\)\n\{.*?^\}", source, re.M | re.S)
 assert settings, "msg_settings not found in pro_cable.c"
 body = re.search(r"^static int bright_pct.*$", source, re.M).group(0) + "\n" + settings.group(0) + "\n" + body
+defaults = re.search(r"^#ifndef CABLE_BOARD\n.*?^#ifndef CABLE_HELLO_OTA\n.*?^#endif\n", source, re.M | re.S)
+assert defaults, "the CABLE_BOARD and CABLE_HELLO_OTA defaults not found in pro_cable.c"
+# One cable for both boards (#5320): nothing in it is compiled out by a mode flag.
+assert "CABLE_SCREEN_MODES" not in source, "pro_cable.c still has CABLE_SCREEN_MODES"
 
-code = r'''
+code = defaults.group(0) + r'''
+#include "terminal.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -50,23 +59,30 @@ static void config_load_voicelang(char *o, size_t n) { snprintf(o, n, "en"); }
 int main(void) { send_hello(); return 0; }
 '''
 
-with tempfile.TemporaryDirectory() as d:
-    src = Path(d) / "hello.c"
-    src.write_text(code)
-    exe = Path(d) / "hello"
-    subprocess.run(["cc", "-std=c11", "-D_DEFAULT_SOURCE", "-Wall", "-Werror", "-o", str(exe), str(src)], check=True)
-    lines = subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout.split()
+def hello_pairs(defines, face):
+    """Compile the hello with these -D flags, run it, check its settings object (`face`: the glass's width in pixels)
+    and return its (key, value) pairs."""
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d) / "hello.c"
+        src.write_text(code)
+        exe = Path(d) / "hello"
+        subprocess.run(["cc", "-std=c11", "-D_DEFAULT_SOURCE", "-Wall", "-Werror", f"-I{main / 'display'}", *defines, "-o", str(exe), str(src)],
+                       check=True)
+        lines = subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout.split()
 
-# The settings object: every key the app's DeviceSettings.fromJson requires, with its JSON type. Otherwise the app
-# drops the whole object.
-sett = {l[2:].split("=", 1)[0]: l.split("=", 1)[1] for l in lines if l.startswith("S.")}
-want = {"brightness": "num:86", "character": "num:0", "face": "num:0", "voiceLang": "str:en", "muted": "bool:1",
-        "quiet": "bool:0", "straightTitle": "bool:0", "focusFace": "bool:0", "scrollReversed": "bool:0", "round": "bool:0"}
-assert sett == want, sett
-lines = [l for l in lines if not l.startswith("S.")]
+    # The settings object: every key the app's DeviceSettings.fromJson requires, with its JSON type. Otherwise the app
+    # drops the whole object.
+    sett = {l[2:].split("=", 1)[0]: l.split("=", 1)[1] for l in lines if l.startswith("S.")}
+    want = {"brightness": "num:86", "character": "num:0", "face": f"num:{face}", "voiceLang": "str:en", "muted": "bool:1",
+            "quiet": "bool:0", "straightTitle": "bool:0", "focusFace": "bool:0", "scrollReversed": "bool:0",
+            "round": "bool:0"}
+    assert sett == want, sett
+    lines = [l for l in lines if not l.startswith("S.")]
 
-assert lines[0] == "type=hello", lines
-pairs = [tuple(x.split("=", 1)) for x in lines[1:]]
+    assert lines[0] == "type=hello", lines
+    return [tuple(x.split("=", 1)) for x in lines[1:]]
+
+pairs = hello_pairs([], 720)
 # Exactly these keys, in this order (owner decision 7 + the activity capability).
 assert pairs == [
     ("fw", "0.0.0"),
@@ -85,10 +101,21 @@ assert pairs == [
     ("appCards", "v1"),
     ("mac", "aa"),
     ("settings", "{"),
+    ("needs", "v1"),
+    ("needsPick", "v1"),   # beside needs: the dial picks a row of Claude Code's usage-limit menu (#5326)
+    ("needsRows", "v1"),   # beside needs: it holds twenty rows, a list in several frames (#5826)
+    ("needsAge", "v1"),   # beside needs: a row's ageS may pass a day, to 99 days (#5735)
+    ("clock", "v1"),
+    ("wake", "v1"),
+    ("glass", "v1"),
 ], pairs
+# A Harness Max build: its own board and the update offer (the daemon offers it the harness-max manifest key); the rest,
+# the clock, the wake and the glass included, as the Pro's (the Max takes `wake` and `sleep` and ignores them, as `clock`).
+max_pairs = hello_pairs(['-DCABLE_BOARD="max"', "-DCABLE_HELLO_OTA=1", "-DHT_WIDTH=1920", "-DHT_HEIGHT=480"], 1920)
+assert max_pairs == [("board", "max") if p == ("board", "pro") else p for p in pairs], max_pairs
 keys = {k for k, _ in pairs}
 for round_only in ("carry", "draft", "speech", "form", "visit", "workspace", "selection", "metrics", "pcm16"):
     assert round_only not in keys and round_only not in body, f"hello mentions {round_only}"
 # The real hello is not conditional on a board define: nothing in it may be compiled out.
 assert "#if" not in body and "DEVICE_" not in body
-print("Pro hello: fw product proto hw board swarms recap activity stats player ota appFilter questionTier appCards mac, and no round-dial keys")
+print("Pro hello: fw product proto hw board swarms recap activity stats player ota appFilter questionTier appCards mac settings needs needsPick needsAge clock wake glass, and no round-dial keys; Max hello: the same with board=max")

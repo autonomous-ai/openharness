@@ -88,7 +88,7 @@ export interface TabsTypeDeps {
 const typeApp = (app: TabApp): TypeApp | undefined => TYPE_APPS.find((one) => one === app)
 
 /** The tabs adapter's typing, spread onto it (adapter.ts rule 2). */
-export function tabsTyping(deps: TabsTypeDeps): Required<Pick<HostAdapter, 'canType' | 'type'>> {
+export function tabsTyping(deps: TabsTypeDeps): Required<Pick<HostAdapter, 'canType' | 'type' | 'pins'>> {
   // One send at a time on a tty, held until a late answer can no longer come: Harness Device's script thread can hold
   // a write behind a consent prompt, and a write it runs late must never meet another send's Enter.
   const twoStep = createTwoStep<string>(deps.after)
@@ -117,6 +117,8 @@ export function tabsTyping(deps: TabsTypeDeps): Required<Pick<HostAdapter, 'canT
   }
 
   return {
+    // `check` ends with `atPrompt`, before the words and before their Enter, and the source's hooks name the session there.
+    pins: true,
     canType: (pane) => {
       const tab = paneTab(pane)
       return deps.line() !== undefined && pane.proof !== undefined && tab !== null && typeApp(tab.app) !== undefined

@@ -1,5 +1,5 @@
 import { removeRegistryAgent } from '../testing/registryFixtures.js'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -13,6 +13,16 @@ import { createStopAgentService, type StopAgentServiceDeps } from './stopAgentSe
 import { StoppedAgentStore } from './stoppedAgents.js'
 import { captureResumeIdentity } from './captureResumeIdentity.js'
 import { checkPidRuntime, terminateDeletedAgent } from './deleteAgentFallback.js'
+import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
+import { showsBeforeConversation } from '../core/agents/close.js'
+import { readInlineScreen } from '../testing/inlineScreen.js'
+
+// A registry write the disk stalls past its deadline fails by design (the product's 5 s bound); no case here means it
+// to. A loaded runner expired one (#5240): the deadline, and the clock a write checks it on, are held off the host's.
+vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
+const deadline = await vi.hoisted(() => import('../testing/registryDeadline.js'))
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original))
+beforeEach(() => { deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS) })
 
 vi.mock('./captureResumeIdentity.js', () => ({ captureResumeIdentity: vi.fn() }))
 vi.mock('./deleteAgentFallback.js', () => ({ checkPidRuntime: vi.fn(), terminateDeletedAgent: vi.fn() }))
@@ -34,7 +44,7 @@ const purge = () => new PurgeAgentService({
   live: id => registry.byAgent(id), sessions: () => [...registry.list(), ...stopped.list()], stopped, worktrees: () => WORKSPACES_OFF,
   checkpoints: new SessionCheckpointStore(join(root, 'checkpoints')), restarting: () => false, deleted: vi.fn(), atFolderTrust, atEmptyComposer,
   stop: createStopAgentService({ registry, stoppedAgents: stopped, restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(),
-    backendFor: () => ({ kill }), agentReconciler: { suppress: vi.fn(), holdRoute: vi.fn(), releaseRoute: vi.fn(), nudge: vi.fn() },
+    backendFor: () => ({ kill, paneState: vi.fn() }), serverOf: async () => '1:1', agentReconciler: { suppress: vi.fn(), holdRoute: vi.fn(), releaseRoute: vi.fn(), nudge: vi.fn() },
     forgetSession: async (id, options) => { await registry.confirmEngineExit(id, 'remove', options.authority) }, markDeleted: vi.fn(), clearDeleted: vi.fn(), stopNative }),
 })
 const target = () => ({ agentId: row.agentId, sessionId: null, createdAt: row.registeredAt })
@@ -96,6 +106,55 @@ it('does not take a bound conversation for an unused chat, whatever the screen s
   await service.request({ agentId: row.agentId, sessionId: 'bound', createdAt: row.registeredAt, mode: 'delete', reviewId: String(review.reviewId) })
   expect(atFolderTrust).not.toHaveBeenCalled()
   expect(stop).toHaveBeenCalledWith(row.agentId, { current: expect.any(Function) })
+})
+
+// Claude Code 2.1.351 started with --dangerously-skip-permissions in a home that never accepted it: its warning is drawn
+// before any conversation, and Delete read only the folder's trust (#5640).
+const bypass = readFileSync(new URL('../engines/claude/__fixtures__/bypass-warning-2.1.351-100x30.txt', import.meta.url), 'utf8')
+
+it('deletes at once an unused Claude Code chat held at its bypass warning, read from its pane (#5640)', async () => {
+  Object.assign(row, { engine: 'claude' })
+  atFolderTrust.mockImplementation(s => showsBeforeConversation(readInlineScreen, async () => bypass, s))
+  expect(await deleteIt(purge())).toMatchObject({ deleted: true })
+  expect(kill).toHaveBeenCalledTimes(1)
+  expect(registry.byAgent(row.agentId)).toBeUndefined()
+})
+
+it('does not delete at once a chat with a turn held at the same warning (#5640)', async () => {
+  Object.assign(row, { engine: 'claude', boundAt: 7 })
+  atFolderTrust.mockImplementation(s => showsBeforeConversation(readInlineScreen, async () => bypass, s))
+  expect(await deleteIt(purge())).toMatchObject({ error: 'IDENTITY_UNAVAILABLE' })
+  expect(kill).not.toHaveBeenCalled()
+  expect(registry.byAgent(row.agentId)).toBeDefined()
+})
+
+// An unused chat held at a dialog drawn mid-conversation (the usage credits question) is no proof the chat was never
+// used, so Delete still refuses it (#5640).
+const credits = readFileSync(new URL('../engines/claude/__fixtures__/credits-2.1.351-from-source.txt', import.meta.url), 'utf8')
+
+it('still refuses an unused chat held at a dialog drawn mid-conversation (#5640)', async () => {
+  Object.assign(row, { engine: 'claude' })
+  expect(await readInlineScreen(row, credits)).toMatchObject({ dialog: 'credits' })
+  atFolderTrust.mockImplementation(s => showsBeforeConversation(readInlineScreen, async () => credits, s))
+  expect(await deleteIt(purge())).toMatchObject({ error: 'IDENTITY_UNAVAILABLE', retryable: true })
+  expect(atFolderTrust).toHaveBeenCalled()
+  expect(kill).not.toHaveBeenCalled()
+  expect(registry.byAgent(row.agentId)).toBeDefined()
+})
+
+// agy's screens mark nothing as drawn before a conversation, its trust question among them, so a delete of an unused one
+// proves nothing of its conversation and stops it as any other (#6050).
+const agyTrust = readFileSync(new URL('../engines/agy/__fixtures__/trust-1.6.3-110x32.txt', import.meta.url), 'utf8')
+
+it('stops an unused agy at its trust question without a word on its conversation (#6050)', async () => {
+  Object.assign(row, { engine: 'agy' })
+  atFolderTrust.mockImplementation(s => showsBeforeConversation(readInlineScreen, async () => agyTrust, s))
+  expect(await atFolderTrust(row)).toBe(false)
+  const stop = vi.fn(async () => {})
+  await deleteIt(new PurgeAgentService({ live: id => registry.byAgent(id), sessions: () => [], stopped, worktrees: () => WORKSPACES_OFF,
+    checkpoints: new SessionCheckpointStore(join(root, 'checkpoints')), restarting: () => false, deleted: vi.fn(), atFolderTrust, atEmptyComposer,
+    inspect: async () => ({ bytes: 0 }), stop }))
+  expect(stop).toHaveBeenCalledExactlyOnceWith(row.agentId, { current: expect.any(Function) })
 })
 
 /**

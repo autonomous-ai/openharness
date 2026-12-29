@@ -67,8 +67,8 @@ export function searchCoreApi(
       summaries: UNASKED.summaries,
     },
     // Search drives no agent: these are never asked of it.
-    turns: { send: () => {}, stop: () => {}, recent: async () => [], asks: async () => [], ...DELIVERIES_OFF },
-    questions: { answer: () => {}, answerReviewed: async () => false },
+    turns: { send: () => {}, stop: async () => false, recent: async () => [], asks: async () => [], ...DELIVERIES_OFF },
+    questions: { answer: () => {}, answerReviewed: async () => false, open: async () => null },
     transcripts: { databaseHistory, lastTurn: UNASKED.lastTurn },
 
     // Search holds no credential, runs no model and talks to no window: these are never asked of it.
@@ -81,7 +81,7 @@ export function searchCoreApi(
       ...ACCOUNT_BACKEND_OFF,
       ...UNASKED.account,
     },
-    clients: { viewerChanged: () => {}, viewerFrame: () => false, gridNamed: () => {}, gridModelsChanged: () => {}, dshInstallStatus: () => {}, windows: () => {}, observer: () => false, ...UNASKED.clients },
+    clients: { viewerChanged: () => {}, viewerFrame: () => false, gridNamed: () => {}, dshInstallStatus: () => {}, windows: () => {}, observer: () => false, ...UNASKED.clients },
     daemon: DAEMON_UNKNOWN,
     wifi: UNASKED.wifi,
   }

@@ -30,6 +30,15 @@ describe('the person\'s shell', () => {
     expect(currentUserShell()).toBe('/bin/bash')
   })
 
+  // Windows names none, and says so only after a lookup of the account, which each engine lookup paid (#5683).
+  it('is never asked of a Windows account', () => {
+    const real = process.platform
+    delete process.env.SHELL
+    account.shell = () => '/bin/bash'
+    Object.defineProperty(process, 'platform', { value: 'win32' })
+    try { expect(currentUserShell()).toBeUndefined() } finally { Object.defineProperty(process, 'platform', { value: real }) }
+  })
+
   it('is none when the account has no usable shell either', () => {
     delete process.env.SHELL
     expect(currentUserShell()).toBeUndefined()

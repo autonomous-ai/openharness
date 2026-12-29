@@ -32,3 +32,34 @@ and the daemon reads the gateway off the live process so recaps and routing go t
 instead of the engine's own login, at creation or later with **Retarget**, which respawns the same
 pane with the grid's environment and `--resume`. The engines marked above support it; the key travels
 in the tmux session environment, never in argv or a file. Needs tmux ≥ 3.2.
+
+## Verifying a new Claude Code or Codex version
+
+`NEWEST_VERIFIED_CLAUDE` (`cli/src/devices/claudePlugin.ts`) and `NEWEST_VERIFIED_CODEX`
+(`cli/src/devices/codexPlugin.ts`) move to a newer Claude Code or Codex only once every screen where it waits on the
+person is read. A verified version is that exact version: the check reads the snapshot of that version string, nothing
+else.
+
+1. From `cli/`, run `npx tsx scripts/list-waiting-screens.ts <claude|codex> <version>`. It needs `git`, `npm`, `tar`
+   and the network, on macOS or Linux. For Claude Code it also downloads the binary of one fixed package,
+   `@anthropic-ai/claude-code-linux-x64@<version>`, about 317 MB unpacked, into the same temporary folder, and lists
+   its wait lines (`need:` sources) beside the CHANGELOG's. Commit
+   `cli/src/engines/<engine>/__fixtures__/screen-sources-<version>.json` as written. It stops, and names the screen, when
+   the binary holds none of the `words` a Claude Code screen is read by: capture that screen again, read it, and add its
+   new words.
+2. Raise `NEWEST_VERIFIED_CLAUDE` or `NEWEST_VERIFIED_CODEX` in the working tree and run
+   `npx vitest run src/engines/waitingScreens`. Its problems are the new sources.
+3. Give each new source a screen in `cli/src/engines/waitingScreens/<engine>.ts`:
+   - capture it in a throwaway home with fakes, never a real account (the capture rules of #5622), and give it a reader;
+     Codex's approvals at 100, 48 and 42 columns too, as its own words wrap there;
+   - or take it from source, when no fake reaches it;
+   - or mark it `notAWait`, with the reason.
+   Capture a question and a permission at 80x12, 80x10 and 42x9 for every version too, and read them: an engine that hides
+   some of its answers in a low pane has no line a source lists (`*-answers-hidden`, #6258).
+4. For Codex, check the hook hash scheme as before
+   ([Codex 0.174 hook trust](plans/2026-12-07-codex-0174-hook-trust-design.md)), and start one **Codex hook trust** run
+   ([validation and release](validation-and-release.md)).
+5. Raise the version in the same pull request, with the check green.
+
+`WAITING_SCREENS_BASELINE` never moves up. The lister's patterns are heuristics: a wait they miss is found by hand, and
+the parser's spec widens them.

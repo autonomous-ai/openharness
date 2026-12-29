@@ -1,9 +1,17 @@
 import { releaseRegistryEngine, removeRegistryAgent } from '../testing/registryFixtures.js'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { chmodSync, constants, openSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, constants, mkdirSync, openSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { RegisteredSession } from './registry.js'
+import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
+
+// A registry write the disk stalls past its deadline fails by design (the product's 5 s bound); no case here means it
+// to. A loaded runner expired one (#5240): the deadline, and the clock a write checks it on, are held off the host's.
+vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
+const deadline = await vi.hoisted(() => import('../testing/registryDeadline.js'))
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original))
+beforeEach(() => { deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS) })
 
 vi.mock('node:fs', async original => { const fs = await original<typeof import('node:fs')>(); return { ...fs, openSync: vi.fn(fs.openSync), readFileSync: vi.fn(fs.readFileSync) } })
 
@@ -36,6 +44,14 @@ describe('saved catalog reads', () => {
     expect(raw.session).not.toHaveProperty('interpretationHold')
     expect(raw.session).not.toHaveProperty('evidenceRevision')
     expect(store.get(saved.agentId)).not.toHaveProperty('identityHold')
+  })
+
+  // #6146: stopped while a restart's engine had not come up. Nothing is on its way to a stopped one.
+  it('saves no wait for an engine', async () => {
+    const { saved, store } = await fixture()
+    store.save({ ...saved, processIdentity: null, awaitsEngine: true })
+    expect(JSON.parse(readFileSync(join(directory, 'stopped-agents', `${saved.agentId}.json`), 'utf8')).session).not.toHaveProperty('awaitsEngine')
+    expect(store.get(saved.agentId)).not.toHaveProperty('awaitsEngine')
   })
 
   it('does not reread unchanged records for status snapshots, but resume still reads the file', async () => {
@@ -240,6 +256,17 @@ describe('stopped harness persistence', () => {
     expect(after.touchedAt).toBe(before.touchedAt)
     expect(after.defaultName).toBe('harness Desktop')
     expect(store.patch('never-saved', { cwd: '/tmp' })).toBe(false)
+  })
+
+  // Its account taken off, it comes back on System default in the same conversation (core/agents/lifecycle.ts, #5895).
+  it('patches its home and conversation in place, and a fresh read has them', async () => {
+    const { StoppedAgentStore, saved, store } = await fixture()
+    store.save({ ...saved, transcriptPath: '/tmp/profile/sessions/r.jsonl' })
+    const before = store.get(saved.agentId)!
+    expect(store.patch(saved.agentId, { codexHome: null, transcriptPath: '/tmp/.codex/sessions/r.jsonl' })).toBe(true)
+    const after = new StoppedAgentStore(join(directory, 'stopped-agents')).get(saved.agentId)!
+    expect(after).toEqual({ ...before, codexHome: null, transcriptPath: '/tmp/.codex/sessions/r.jsonl' })
+    expect(store.list().map(({ codexHome }) => codexHome)).toEqual([null])
   })
 
   // A stopped shell that is opened again is a new pane: the agent that ended in its old one is nobody's to take.
@@ -631,3 +658,25 @@ it('lists only files named by a harness identity, and never looks outside its fo
   expect(store.resumeReservedAt('../escape')).toBeNull()
   expect(store.resumeReservedAt(saved.agentId)).toBeNull()
 })
+
+// CLI 0.7.3 and 0.7.4 could archive a Claude session whose transcript never came.
+it.each(['missing', 'a link', 'a dangling link'] as const)(
+  'keeps and lists a stopped Claude record whose transcript is %s, and offers it no resume evidence', async place => {
+    const sessionId = 'cccccccc-3333-4333-8333-cccccccccccc'
+    const transcriptPath = join(directory, 'projects', '-work', `${sessionId}.jsonl`)
+    mkdirSync(join(directory, 'projects', '-work'), { recursive: true })
+    writeFileSync(join(directory, 'engine-homes.json'), '{}', { mode: 0o600 })
+    // A whole opening of this very session: its place alone refuses it.
+    if (place === 'a link') writeFileSync(join(directory, 'outside.jsonl'), JSON.stringify({ type: 'user', sessionId, cwd: '/tmp/work', isSidechain: false }) + '\n')
+    if (place !== 'missing') symlinkSync(join(directory, 'outside.jsonl'), transcriptPath)
+    vi.stubEnv('CLAUDE_PROJECTS_DIR', join(directory, 'projects'))
+    const { saved, store } = await fixture()
+    const { controlTranscriptEvidence } = await import('../engines/transcriptBindings.js')
+    const kept = { agentId: saved.agentId, engine: 'claude', sessionId, transcriptPath, cwd: saved.cwd, codexHome: null }
+    store.save({ ...saved, ...kept, engine: 'claude' })
+    // What a resume asks before it starts anything (resumeAgentService.ts).
+    expect(() => controlTranscriptEvidence('claude', sessionId, transcriptPath, undefined, saved.cwd)).toThrow('the saved conversation file is unavailable')
+    expect(store.get(saved.agentId)).toMatchObject(kept)
+    expect(store.list()).toMatchObject([kept])
+    expect(store.available([])).toMatchObject([kept])
+  })

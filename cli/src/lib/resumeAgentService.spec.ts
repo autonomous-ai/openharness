@@ -1,7 +1,7 @@
 import { removeRegistryAgent } from '../testing/registryFixtures.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createResumeAgentService, type ResumeAgentServiceDeps } from './resumeAgentService.js'
 import { RESUME_READINESS_BUDGET_MS, resumeChanged, waitForResumedAgent } from './resumeStoppedAgent.js'
@@ -26,12 +26,22 @@ import type { TerminalInventoryResult } from './terminalTypes.js'
 import { WindowsBatchLaunchRefused } from './windows/launch.js'
 import { NATIVE_LAUNCH_MARKER } from './nativePaneHold.js'
 import { AtomicWriteUnconfirmed } from './secureState.js'
+import { FOLDER_NOT_ANSWERING, folderNotAnswering } from './workspaceCheck.js'
+import { LINKED_FILE } from './claudeHomes.js'
+import { linkClaudeProfile } from './claudeProfiles.js'
+import { paneServers } from './paneServers.js'
+
+// The tmux server each tmux pane is on, as the daemon has it on record.
+beforeEach(() => { vi.spyOn(paneServers, 'of').mockImplementation((_agentId, runtime) => runtime.backend === 'tmux' ? '41:9' : undefined) })
 
 const publication = vi.hoisted(() => ({
   agent: '', wait: undefined as undefined | (() => Promise<void>), release: undefined as undefined | (() => void),
   temporary: '', published: false, failSync: 0, cleanupWait: undefined as undefined | (() => Promise<void>),
   retire: false,
 }))
+/** The login shell's environment, as a launch reads it. */
+const shell = vi.hoisted(() => ({ environment: {} as Record<string, string> }))
+vi.mock('../engines/kit/launchExecutable.js', async original => ({ ...await original<object>(), launchEnvironment: async () => ({ ...shell.environment }) }))
 vi.mock('node:fs', async original => {
   const actual = await original<typeof import('node:fs')>()
   return { ...actual, renameSync: (...args: Parameters<typeof actual.renameSync>) => {
@@ -97,6 +107,8 @@ vi.mock('./engineInstall.js', async original => ({ ...await original<object>(), 
 vi.mock('../dsh/installed.js', () => ({ installedDsh: vi.fn() }))
 vi.mock('../engines/transcriptBindings.js', async original => ({ ...await original<object>(), controlTranscriptEvidence: vi.fn() }))
 vi.mock('../engines/resumeTranscript.js', () => ({ materializeResumeTranscript: vi.fn(async (_engine, _id, path) => path) }))
+// The real checks, but whether the folder's computer answers, which each test settles (folderCheck.spec.ts pins the check).
+vi.mock('./workspaceCheck.js', async original => ({ ...await original<object>(), folderNotAnswering: vi.fn(async () => null) }))
 
 let dir: string
 let saved: RegisteredSession
@@ -144,6 +156,23 @@ it('refuses a readiness response that lacks its required process proof', async (
   expect(registry.byAgent(saved.agentId)?.launch?.state).not.toBe('ready')
 })
 
+// A reconcile pass applies inside a registry transaction for as long as its handlers await (terminalAgentReconciler.ts).
+it('resumes while a reconcile pass holds the registry in its transaction', async () => {
+  const resumePendingAgent = registry.resumePendingAgent.bind(registry)
+  let admitted: RegisteredSession | null | undefined
+  const admission = vi.spyOn(registry, 'resumePendingAgent').mockImplementationOnce(async (...args) => {
+    let release!: () => void
+    const pass = registry.transaction(() => new Promise<void>(resolve => { release = resolve }))
+    try { return admitted = await resumePendingAgent(...args) } finally { release(); await pass }
+  })
+  try {
+    const result = await start()
+    expect('error' in result ? result.error : null).toBeNull()
+    expect(result).toMatchObject({ ok: true })
+    expect(admitted?.agentId).toBe(saved.agentId)
+  } finally { admission.mockRestore() }
+})
+
 it('preserves the readiness reader\'s ownership refusal without publishing a failed launch', async () => {
   await live()
   vi.mocked(waitForResumedAgent).mockResolvedValueOnce(resumeChanged)
@@ -176,6 +205,15 @@ it.each(['gone', 'unknown', 'dead', 'exited'] as const)('keeps a resumed shell u
   expect(releaseHold).not.toHaveBeenCalled()
   expect(deps.stoppedAgents.resumeReservedAt(saved.agentId)).not.toBeNull()
   expect(registry.byAgent(saved.agentId)?.launch?.state).not.toBe('ready')
+})
+
+it.each(['claude', 'terminal'] as const)('does not confirm a resumed %s whose pane another tmux server answers for', async engine => {
+  rewrite(engine === 'terminal' ? { engine, sessionId: '', transcriptPath: '' } : {})
+  vi.mocked(resolvePaneEngineProcess).mockResolvedValue(null)
+  paneState.mockImplementation(async (_runtime, server) => server === '41:9' ? 'gone' : { dead: false, engineExit: engine === 'terminal' ? null : 1 })
+  expect(await start()).toMatchObject({ ok: false, error: engine === 'terminal' ? 'RESUME_UNCONFIRMED' : 'RESUME_FAILED' })
+  // No shell is kept for a pane that is gone.
+  expect(registry.list().filter(row => row.launch?.state === 'ready')).toEqual([])
 })
 
 it.each(['prior exit', 'failed readiness'] as const)('rechecks that the %s process remains gone before retirement', async phase => {
@@ -297,6 +335,8 @@ beforeEach(async () => {
   vi.clearAllMocks()
   for (const row of registry.list()) (await removeRegistryAgent(registry, row.agentId))
   dir = mkdtempSync(join(tmpdir(), 'resume-service-'))
+  // A launch keeps Claude Code's conversations where the saved one is.
+  shell.environment = { HOME: dir, CLAUDE_PROJECTS_DIR: dir }
   const original = (await registry.openPendingAgent({ engine: 'codex', runtimes: [{ backend: 'tmux', paneId: '%8' }], cwd: dir }))!
   saved = { ...original, sessionId: 'original-session', transcriptPath: join(dir, 'history.jsonl'), processIdentity: identity, launch: { state: 'ready' } }
   ;(await removeRegistryAgent(registry, original.agentId))
@@ -553,7 +593,7 @@ describe('production resume handler', () => {
     const apiNotes = vi.fn()
     const helpers = createLaunchHelpers({
       authority: createLaunchAuthority({ byAgent: id => registry.byAgent(id), revision: id => deps.restartJobs.revision(id), cancelled: id => deps.stopJobs.has(id) }),
-      prepareApiTools: apiNotes, setGridLaunch: vi.fn(), prepareResume: async () => ({ repairedItems: 0 }),
+      prepareApiTools: apiNotes, setGridLaunch: vi.fn(), prepareResume: async () => ({ repairedItems: 0 }), readRunning: async () => null, runningHosted: () => false,
       launchOverridesDeps: { machine: () => ({ hermesSystemManaged: false }), gridLaunch: vi.fn(),
         capabilities: async () => ({ sessionEnv: true }), writeGridConfigDir: vi.fn(), installCodexHooks: vi.fn(async () => true), readCodexConfig: () => null },
     })
@@ -693,6 +733,36 @@ describe('production resume handler', () => {
     expect(await resume(saved.agentId, 'auto')).toMatchObject({ error: 'AGENT_BUSY' })
     stop.resolve(); expect(await first).toMatchObject({ ok: true })
     expect(create).toHaveBeenCalledTimes(1)
+  })
+
+  describe('a Claude Code started by hand on an account of its own (#5751)', () => {
+    let homes: string
+    beforeEach(() => { homes = mkdtempSync(join(tmpdir(), 'resume-own-home-')) })
+    afterEach(() => { rmSync(homes, { recursive: true, force: true }); rmSync(LINKED_FILE, { force: true }) })
+    /** Its row names no home, and its conversation is in [home]. */
+    const byHand = (home: string): void => {
+      const transcriptPath = join(home, 'projects', '-work', `${saved.sessionId}.jsonl`)
+      mkdirSync(dirname(transcriptPath), { recursive: true })
+      writeFileSync(transcriptPath, '{}\n')
+      rewrite({ engine: 'claude', claudeHome: null, transcriptPath })
+    }
+
+    it('opens in the home the person added that holds its conversation, and its row says so', async () => {
+      const a = join(homes, 'a')
+      byHand(a)
+      await linkClaudeProfile(a)
+      expect(await start()).toMatchObject({ ok: true, session: { agentId: saved.agentId, claudeHome: a } })
+      expect(deps.relaunchOverrides).toHaveBeenCalledWith(expect.objectContaining({ claudeHome: a }), expect.objectContaining({ claudeHome: a }), expect.any(Function))
+      expect(registry.byAgent(saved.agentId)?.claudeHome).toBe(a)
+    })
+
+    it('in a home nobody added: refused in words, and nothing is started', async () => {
+      byHand(join(homes, 'stranger'))
+      expect(await start()).toEqual({ ok: false, error: 'HOME_UNSUPPORTED',
+        detail: 'This conversation is in a Claude Code folder that isn\'t one of your accounts, so Harness can\'t resume it. Open it there by hand.' })
+      expect(deps.relaunchOverrides).not.toHaveBeenCalled()
+      expect(create).not.toHaveBeenCalled()
+    })
   })
 
   it.each(['claude', 'codex'] as const)('resumes exact %s conversation on a new route and persists it', async engine => {
@@ -871,6 +941,21 @@ describe('production resume handler', () => {
   ] as const)('refuses %s without allocating or losing history', async (_label, setup, error) => {
     setup(); expect(await start()).toMatchObject({ ok: false, error }); expect(create).not.toHaveBeenCalled()
     expect(deps.stoppedAgents.get(saved.agentId)?.agentId).toBe(saved.agentId)
+  })
+  it('a saved folder whose computer does not answer is refused before anything is reserved', async () => {
+    const refusal = { ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING } as const
+    vi.mocked(folderNotAnswering).mockResolvedValueOnce(refusal)
+    const reserve = vi.spyOn(deps.stoppedAgents, 'beginResume')
+    expect(await start()).toEqual(refusal)
+    expect(folderNotAnswering).toHaveBeenCalledWith(dir)
+    expect(reserve).not.toHaveBeenCalled(); expect(create).not.toHaveBeenCalled()
+    expect(deps.stoppedAgents.get(saved.agentId)?.agentId).toBe(saved.agentId)
+  })
+  it('the harness changed while its folder was asked: resumeChanged', async () => {
+    vi.mocked(folderNotAnswering).mockImplementationOnce(async () => { deps.restartJobs.cancel(saved.agentId); return null })
+    const reserve = vi.spyOn(deps.stoppedAgents, 'beginResume')
+    expect(await start()).toMatchObject({ ok: false, error: resumeChanged.error })
+    expect(reserve).not.toHaveBeenCalled(); expect(create).not.toHaveBeenCalled()
   })
   it('answers a launch Windows refuses by its reason, opening nothing and keeping the stopped harness', async () => {
     vi.mocked(buildEngineLaunchArgv).mockImplementationOnce(() => { throw new WindowsBatchLaunchRefused('codex', 'C:\\tools\\codex.cmd') })
@@ -1169,8 +1254,8 @@ describe('existing runtime and readiness verification', () => {
   it('rechecks a pending allocation after reconnect without spawning again', async () => {
     ;(await live()); expect(await start()).toMatchObject({ ok: true }); expect(create).not.toHaveBeenCalled()
     // Asked of the pane's own backend, about the pane the row records.
-    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(tmuxTerminal, { backend: 'tmux', paneId: pane }, 'codex')
-    expect(releaseHold).toHaveBeenCalledWith({ backend: 'tmux', paneId: pane }, expect.any(Function))
+    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(tmuxTerminal, { backend: 'tmux', paneId: pane }, 'codex', '41:9')
+    expect(releaseHold).toHaveBeenCalledWith({ backend: 'tmux', paneId: pane }, expect.any(Function), '41:9')
   })
   it('confirms nothing of a pending allocation with no tmux backend to ask', async () => {
     ;(await live()); noBackend()
@@ -1368,22 +1453,22 @@ describe('resume on the pty host', () => {
     expect(ptyCreate).toHaveBeenCalledOnce()
     expect(buildEngineLaunchArgv).toHaveBeenCalledWith('codex', expect.objectContaining({ resumeSessionId: saved.sessionId }))
     expect(ptyCreate.mock.calls[0][0].command).toEqual(['fixture-engine'])
-    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(ptyTerminal, pty, 'codex')
-    expect(ptyReleaseHold).toHaveBeenCalledWith(pty, expect.any(Function))
+    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(ptyTerminal, pty, 'codex', undefined)
+    expect(ptyReleaseHold).toHaveBeenCalledWith(pty, expect.any(Function), undefined)
     tmuxUntouched()
   })
 
   it('opens a stopped shell in a new pty host pane', async () => {
     rewrite({ engine: 'terminal', sessionId: '', transcriptPath: '' })
     expect(await start()).toMatchObject({ ok: true, session: { runtimes: [pty], launch: { state: 'ready' } } })
-    expect(ptyReleaseHold).toHaveBeenCalledWith(pty, expect.any(Function))
+    expect(ptyReleaseHold).toHaveBeenCalledWith(pty, expect.any(Function), undefined)
     tmuxUntouched()
   })
 
   it('closes a cancelled allocation on the pty host', async () => {
     ptyCreate.mockImplementation(async () => { deps.restartJobs.cancel(saved.agentId); return { state: 'succeeded', runtime: pty } })
     expect(await start()).toMatchObject({ error: 'AGENT_CHANGED' })
-    expect(ptyKill).toHaveBeenCalledExactlyOnceWith(pty)
+    expect(ptyKill).toHaveBeenCalledExactlyOnceWith(pty, undefined, undefined)
     tmuxUntouched()
   })
 
@@ -1408,8 +1493,8 @@ describe('resume on the pty host', () => {
   it('rechecks a pending pty host allocation through its own backend', async () => {
     ;(await live({ runtimes: [pty] }))
     expect(await start()).toMatchObject({ ok: true }); expect(ptyCreate).not.toHaveBeenCalled()
-    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(ptyTerminal, pty, 'codex')
-    expect(ptyReleaseHold).toHaveBeenCalledWith(pty, expect.any(Function))
+    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(ptyTerminal, pty, 'codex', undefined)
+    expect(ptyReleaseHold).toHaveBeenCalledWith(pty, expect.any(Function), undefined)
     tmuxUntouched()
   })
 
@@ -1418,7 +1503,7 @@ describe('resume on the pty host', () => {
     vi.mocked(resolvePaneEngineProcess).mockResolvedValue(null)
     ptyPaneState.mockResolvedValueOnce({ dead: false, engineExit: 1 }).mockResolvedValueOnce('gone')
     expect(await start()).toMatchObject({ ok: false, error: 'RESUME_FAILED' })
-    expect(ptyPaneState).toHaveBeenCalledWith(pty)
+    expect(ptyPaneState).toHaveBeenCalledWith(pty, undefined)
     expect(deps.retainExitedSession).toHaveBeenCalledWith(expect.objectContaining({ agentId: saved.agentId }), false, expect.objectContaining({ current: expect.any(Function) }))
     tmuxUntouched()
   })
@@ -1434,8 +1519,8 @@ describe('resume on the pty host', () => {
     const tmux = { backend: 'tmux' as const, paneId: pane }
     ;(await live({ runtimes: [pty, tmux] }))
     expect(await start()).toMatchObject({ ok: true })
-    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(tmuxTerminal, tmux, 'codex')
-    expect(releaseHold).toHaveBeenCalledWith(tmux, expect.any(Function))
+    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(tmuxTerminal, tmux, 'codex', '41:9')
+    expect(releaseHold).toHaveBeenCalledWith(tmux, expect.any(Function), '41:9')
     expect(ptyReleaseHold).not.toHaveBeenCalled()
   })
 })
@@ -1492,7 +1577,7 @@ it('publishes a resumed engine that named itself between the look and the refres
     expect(confirm.mock.calls.map(call => call[1].processIdentity)).toEqual([started, identity])
     expect(confirm.mock.calls[0]![2]!.expires).toEqual(expect.any(Number))
     expect(confirm.mock.calls[1]![2]!.expires).toBe(confirm.mock.calls[0]![2]!.expires)
-    expect(resolvePaneEngineProcess).toHaveBeenLastCalledWith(tmuxTerminal, { backend: 'tmux', paneId: pane }, 'codex')
+    expect(resolvePaneEngineProcess).toHaveBeenLastCalledWith(tmuxTerminal, { backend: 'tmux', paneId: pane }, 'codex', '41:9')
     expect(releaseHold).toHaveBeenCalledOnce()
     expect(deps.stoppedAgents.resumeReservedAt(saved.agentId)).toBeNull()
     expect(log).toHaveBeenCalledWith(`[resume] publication · engine renamed · ${saved.agentId.slice(0, 8)}`)

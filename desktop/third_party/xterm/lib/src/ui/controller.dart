@@ -21,6 +21,12 @@ class TerminalController with ChangeNotifier {
   CellAnchor? _selectionBase;
   CellAnchor? _selectionExtent;
 
+  /// Goes up each time the selection is set or cleared, not when output moves
+  /// it or a highlight changes: a new choice, told from the same choice moved
+  /// by output (#6035).
+  int get selectionRevision => _selectionRevision;
+  int _selectionRevision = 0;
+
   SelectionMode get selectionMode => _selectionMode;
   SelectionMode _selectionMode;
 
@@ -64,6 +70,7 @@ class TerminalController with ChangeNotifier {
       _selectionMode = mode;
     }
 
+    _selectionRevision++;
     notifyListeners();
   }
 
@@ -96,8 +103,14 @@ class TerminalController with ChangeNotifier {
     _selectionBase = null;
     _selectionExtent?.dispose();
     _selectionExtent = null;
+    _selectionRevision++;
     notifyListeners();
   }
+
+  /// Whether the last press of the mouse went to the program in the pane, as
+  /// it asked for drags (#6037): the Desktop then chooses and copies nothing
+  /// for that gesture. It stands until the next press.
+  bool pressIsPrograms = false;
 
   // Select which type of pointer events are send to the terminal.
   void setPointerInputs(PointerInputs pointerInput) {

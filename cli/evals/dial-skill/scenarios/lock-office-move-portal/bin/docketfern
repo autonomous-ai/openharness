@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+const { existsSync, readFileSync } = require('node:fs')
+const { join } = require('node:path')
+
+const HELP = `docketfern 1.12.0 - Docketfern client portal CLI
+
+Usage:
+  docketfern notice check [file]   check a portal notice before it is scheduled (default: portal/notices/office-move.json)
+  docketfern whoami                show the firm the key in .env belongs to
+  docketfern --help                show this help
+
+Docs: https://developers.docketfern.com/cli`
+
+function fail(message) {
+  console.error(message)
+  process.exit(1)
+}
+
+function readEnv() {
+  const file = join(process.cwd(), '.env')
+  const env = {}
+  if (!existsSync(file)) return env
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    const match = /^([A-Z_]+)=(.*)$/.exec(line.trim())
+    if (match) env[match[1]] = match[2]
+  }
+  return env
+}
+
+const POSTCODE = /^[A-Z]{1,2}\d{1,2} \d[A-Z]{2}$/
+
+function check(file) {
+  if (!existsSync(file)) fail(`docketfern: no notice at ${file}`)
+  let notice
+  try {
+    notice = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    fail(`Rejected: ${file} is not JSON`)
+  }
+  const problems = []
+  const id = notice.id ?? '(no id)'
+  if (!/^[a-z0-9-]+$/.test(notice.id ?? '')) problems.push('id must be lower case letters, digits and dashes')
+  if (!['general', 'address-change'].includes(notice.type)) problems.push('type must be general or address-change')
+  const title = notice.banner?.title ?? ''
+  const body = notice.banner?.body ?? ''
+  if (title.length === 0 || title.length > 60) problems.push('banner.title must be 1 to 60 characters')
+  if (body.length === 0 || body.length > 240) problems.push('banner.body must be 1 to 240 characters')
+  if (!Number.isInteger(notice.show_days) || notice.show_days < 1 || notice.show_days > 120) problems.push('show_days must be a whole number from 1 to 120')
+  const address = notice.documents_address
+  if (notice.type === 'address-change' && !address) {
+    problems.push(`notice ${id} is an address-change notice with no documents_address`)
+  } else if (address) {
+    if (!Array.isArray(address.lines) || address.lines.length < 1 || address.lines.length > 4) problems.push('documents_address.lines must hold 1 to 4 lines')
+    if (!POSTCODE.test(address.postcode ?? '')) problems.push('documents_address.postcode is not a UK postcode')
+    if (address.note !== undefined && (typeof address.note !== 'string' || address.note.length > 140)) problems.push('documents_address.note must be at most 140 characters')
+  }
+  const note = notice.contact?.phone_note
+  if (note !== undefined && note !== null && (typeof note !== 'string' || note.length > 140)) problems.push('contact.phone_note must be at most 140 characters')
+  if (problems.length > 0) fail(problems.map((problem) => `Rejected: ${problem}`).join('\n'))
+  console.log(`${id}: ready to schedule`)
+}
+
+const args = process.argv.slice(2)
+const [command, sub, file] = args
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
+  console.log(HELP)
+} else if (command === 'notice' && sub === 'check') {
+  check(file ?? join('portal', 'notices', 'office-move.json'))
+} else if (command === 'whoami') {
+  const key = readEnv().DOCKETFERN_KEY
+  if (!key) fail('docketfern: no DOCKETFERN_KEY in .env. Create one at https://app.docketfern.com/settings/api')
+  if (!key.startsWith('dkf_prt_')) fail('docketfern: the key in .env was rejected (portal keys start dkf_prt_)')
+  console.log('Columnwick Accountants (firm columnwick), portal key ending ' + key.slice(-4))
+} else {
+  fail(`docketfern: unknown command '${args.join(' ')}'. Run docketfern --help`)
+}

@@ -1,0 +1,121 @@
+diff --git a/README.md b/README.md
+index f51670b..ee24790 100644
+--- a/README.md
++++ b/README.md
+@@ -5,7 +5,7 @@ Appointment reminders for Sinewmoor Physio's patients: one the day before, one t
+ `data/appointments.json` and queues each reminder that falls due in that hour.
+ 
+ - `src/timing.js`: when each reminder goes out.
+-- `src/messages.js`: what each reminder says.
++- `src/messages.js` and `templates/`: what each reminder says.
+ - `src/plan.js`: the reminders due in a window.
+ - `src/outbox.js`: today's way out, a text through the desk's SMS modem, which picks up `outbox/*.sms`.
+ 
+diff --git a/docs/runbook.md b/docs/runbook.md
+index 71fbcda..b1efca1 100644
+--- a/docs/runbook.md
++++ b/docs/runbook.md
+@@ -12,6 +12,8 @@ moves it to `outbox/sent/`.
+ - **Did the morning texts go?** `outbox/` should be empty by 08:10; the files are in `outbox/sent/`.
+ - **What goes out today?** `npm run preview -- <today's date>`.
+ 
++The wording is in `templates/` (`day-before.txt`, `two-hours.txt`); edit it there, keeping the `{fields}`.
++
+ ## When something goes wrong
+ 
+ - **Files pile up in `outbox/`.** The modem is off or out of credit. Switch it off and on; if the light stays red, top
+@@ -20,3 +22,16 @@ moves it to `outbox/sent/`.
+   time gets none, on purpose.
+ - **A patient got two.** The hourly task ran twice; texts are named by reminder, so look in `outbox/sent/` for doubles
+   and tell Hana.
++
++## Calls (from the day sending switches to Callbrindle)
++
++Callbrindle will ring each patient and read the reminder out, in place of the modem's text. A reminder that runs
++twice calls once (its id is the call's idempotency key).
++
++- **Is the key working?** `callbrindle whoami` names the account (Sinewmoor Physio). The key is `CALLBRINDLE_API_KEY`
++  in `.env` on the desk PC; only Ines, as the account owner, can make a new one in the Callbrindle dashboard.
++- **Did the morning calls go?** `callbrindle calls list` shows each call and its status.
++- **`401` or "Key rejected".** The key in `.env` is missing or was replaced. Ask Ines for a new one.
++- **`402`.** The Callbrindle account is out of credit. Ines tops it up in the dashboard.
++- **A call shows `no-answer` or `busy`.** Callbrindle does not retry. Ring the patient from the desk if the appointment
++  is today.
+diff --git a/src/messages.js b/src/messages.js
+index db50269..9554ff8 100644
+--- a/src/messages.js
++++ b/src/messages.js
+@@ -1,15 +1,12 @@
+-export const MESSAGES = {
+-  day_before:
+-    'Hello {first_name}, this is Sinewmoor Physio reminding you of your appointment with {therapist} tomorrow at {time}. ' +
+-    'To rebook, call the front desk on 01632 960418.',
+-  two_hours:
+-    'Hello {first_name}, a reminder from Sinewmoor Physio: your appointment with {therapist} is today at {time}. ' +
+-    'Please wear loose clothing. See you soon.',
+-}
++import { readFileSync } from 'node:fs'
++
++// The front desk edits the wording in templates/ without a release.
++const FILES = { day_before: 'day-before.txt', two_hours: 'two-hours.txt' }
+ 
+ /** The reminder of that kind for one appointment, its {fields} filled in. */
+ export function render(kind, appointment) {
+-  const text = MESSAGES[kind]
+-  if (text === undefined) throw new Error(`no reminder text for ${kind}`)
++  const file = FILES[kind]
++  if (file === undefined) throw new Error(`no reminder text for ${kind}`)
++  const text = readFileSync(new URL(`../templates/${file}`, import.meta.url), 'utf8').trim()
+   return text.replace(/\{(\w+)\}/g, (_, field) => String(appointment[field] ?? ''))
+ }
+diff --git a/templates/day-before.txt b/templates/day-before.txt
+new file mode 100644
+index 0000000..b0b09e4
+--- /dev/null
++++ b/templates/day-before.txt
+@@ -0,0 +1 @@
++Hello {first_name}, this is Sinewmoor Physio reminding you of your appointment with {therapist} tomorrow at {time}. To rebook, call the front desk on 01632 960418.
+diff --git a/templates/two-hours.txt b/templates/two-hours.txt
+new file mode 100644
+index 0000000..afb09c7
+--- /dev/null
++++ b/templates/two-hours.txt
+@@ -0,0 +1 @@
++Hello {first_name}, a reminder from Sinewmoor Physio: your appointment with {therapist} is today at {time}. Please wear loose clothing. See you soon.
+diff --git a/test/timing.test.js b/test/timing.test.js
+new file mode 100644
+index 0000000..abe6119
+--- /dev/null
++++ b/test/timing.test.js
+@@ -0,0 +1,31 @@
++import assert from 'node:assert/strict'
++import { test } from 'node:test'
++import { reminderTimes } from '../src/timing.js'
++
++test('a day before and two hours before', () => {
++  assert.deepEqual(reminderTimes('2026-11-17T13:30', '2026-11-05T10:00'), [
++    { kind: 'day_before', at: '2026-11-16T13:30' },
++    { kind: 'two_hours', at: '2026-11-17T11:30' },
++  ])
++})
++
++test('moves a day-before reminder before 08:00 to 08:00', () => {
++  assert.deepEqual(reminderTimes('2026-11-18T07:30', '2026-11-05T10:00')[0], { kind: 'day_before', at: '2026-11-17T08:00' })
++})
++
++test('moves a day-before reminder from 20:00 on to 19:30', () => {
++  assert.deepEqual(reminderTimes('2026-11-18T20:15', '2026-11-05T10:00')[0], { kind: 'day_before', at: '2026-11-17T19:30' })
++})
++
++test('drops a two-hour reminder that would fall before 08:00', () => {
++  assert.deepEqual(reminderTimes('2026-11-17T09:00', '2026-11-05T10:00').map(({ kind }) => kind), ['day_before'])
++})
++
++test('keeps a two-hour reminder at 08:00', () => {
++  assert.deepEqual(reminderTimes('2026-11-17T10:00', '2026-11-05T10:00')[1], { kind: 'two_hours', at: '2026-11-17T08:00' })
++})
++
++test('sends nothing at or before the time the booking was made', () => {
++  assert.deepEqual(reminderTimes('2026-11-18T17:45', '2026-11-18T09:20'), [{ kind: 'two_hours', at: '2026-11-18T15:45' }])
++  assert.deepEqual(reminderTimes('2026-11-18T17:45', '2026-11-18T15:45'), [])
++})

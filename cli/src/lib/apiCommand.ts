@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { ApiConnectionError, ApiConnections } from './apiConnections.js'
+import { helpAsked } from './helpAsked.js'
 
 export const apiUsage = `Saved APIs (Models → APIs):
   harness api list [--json]                 list connections, never keys
@@ -12,7 +13,8 @@ export const apiUsage = `Saved APIs (Models → APIs):
 export async function apiCommand(argv: readonly string[], store: ApiConnections): Promise<number> {
   try {
     const [verb, connectionId, ...rest] = argv
-    if (!verb || verb === 'help' || verb === '--help') { console.log(apiUsage); return 0 }
+    // At any position before `--`: after it the words are the tool's (`api run <id> -- tool --help`).
+    if (!verb || verb === 'help' || helpAsked(argv)) { console.log(apiUsage); return 0 }
     if (verb === 'list') {
       const connections = store.list()
       console.log(argv.includes('--json') ? JSON.stringify(connections) : connections.length

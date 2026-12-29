@@ -1,0 +1,5 @@
+[
+  { "id": "LN-5521", "tool": "T-014", "member": "M-1108", "out": "2026-11-26", "due": "2026-12-03", "returned": null },
+  { "id": "LN-5524", "tool": "T-047", "member": "M-1172", "out": "2026-11-28", "due": "2026-12-05", "returned": null },
+  { "id": "LN-5530", "tool": "T-022", "member": "M-1030", "out": "2026-11-30", "due": "2026-12-07", "returned": null }
+]

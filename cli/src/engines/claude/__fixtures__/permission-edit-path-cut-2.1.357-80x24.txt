@@ -1,0 +1,24 @@
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:Edit {"file_path":"/work/module-part-01/module-part-02/module-part-03/modu[39m 
+  [38;5;231mle-part-04/module-part-05/module-part-06/module-part-07/module-part-08/module[39m 
+  [38;5;231m-part-09/module-part-10/m/notes.txt","old_string":"old [39m                       
+  [38;5;231mline","new_string":"new line"}[39m                                                
+
+[38;5;248m[49m●[39m [1mUpdate[0m[39m[49m(module-part-01/module-part-02/module-part-03/module-part-04…/notes.txt)
+
+[38;5;153m────────────────────────────────────────────────────────────────────────────────
+[39m [1m[38;5;153mEdit file[0m[39m[49m                                                                      
+ [2m│[0m[39m[49m [38;5;248m[+1 chars] …odule-part-01/module-part-02/module-part-03/module-part-04/modul
+[39m [2m│[0m[39m[49m [38;5;248me-part-05/module-part-06/module-part-07/module-part-08/module-part-09/module[39m 
+ [2m│[0m[39m[49m [38;5;248m-part-10/m/notes.txt[39m                                                        
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[38;5;174m[48;5;52m 1 -[38;5;231mold line                                                                    
+[38;5;114m[48;5;22m 1 +[38;5;231m[48;5;28mnew[48;5;22m line                                                                    
+[38;5;239m[49m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m Do you want to make this edit to [1mnotes.txt[0m[39m[49m?                                  
+ [38;5;153m❯[39m [38;5;248m1. [38;5;153mYes
+[39m   [38;5;248m2. [39mYes, and switch to [1maccept edits (auto-approve file edits and common file 
+[0m[39m[49m      [1mcommands)[0m[39m[49m for this session [1m(shift+tab)[0m[39m[49m                                    
+   [38;5;248m3. [39mNo                         
+
+ [38;5;248mtab to amend · esc to cancel[39m                       

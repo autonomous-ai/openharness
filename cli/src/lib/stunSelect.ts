@@ -8,7 +8,7 @@
  * first `stun:` url wins and every url behind it is dropped without a word. Measured on werift 0.24.4
  * against a blackholed first entry (198.51.100.1) with two live servers behind it: ZERO srflx
  * candidates, and gathering stalled 5.0s on werift's gather timeout instead of finishing in ~60ms.
- * Both halves hurt. We do not trickle ICE (nothing subscribes to onIceCandidate; the candidates ride
+ * Both halves hurt. We do not trickle ICE (nothing sends a candidate on its own; they ride
  * in the SDP because `setLocalDescription` awaits `gatherCandidates()`), so that 5s is paid on the
  * initiator AND again on the responder, inside one 10s TERMINAL_P2P_NEGOTIATION_TIMEOUT_MS budget. A
  * single dead STUN server therefore does not merely lose srflx — it blows the whole negotiation.
@@ -300,21 +300,71 @@ export function createStunSelector(opts: StunSelectorOptions = {}): StunSelector
  * The STUN race already answered the only question that matters — does UDP leave this host — so this
  * costs no extra packets. Both misreads are safe: guessing "blocked" merely picks the slower TLS path
  * (measured 404ms vs 115ms to allocate), and guessing "open" falls back to werift's own tcp retry.
+ *
+ * `ipv4` is turnIpv4()'s answer: a udp url is handed over with that address, and passed over without one.
  */
-export function pickTurnUrl(turnUrls: string[], udpReachable: boolean | null): string | null {
+export function pickTurnUrl(turnUrls: string[], udpReachable: boolean | null, ipv4: string | null): string | null {
   const usable = turnUrls.filter((url) => /^turns?:/i.test(url.trim()))
   if (usable.length === 0) return null
-  if (udpReachable === false) {
-    const tls = usable.find((url) => /^turns:/i.test(url.trim()) && parseStunUrlPort(url) === 443)
+  // By its name: werift has no way over UDP here, and the name is what still works over IPv6.
+  const tcp = usable.find((url) => !isUdpTurn(url))
+  if (udpReachable === false && tcp) {
+    return usable.find((url) => /^turns:/i.test(url.trim()) && parseStunUrlPort(url) === 443)
       ?? usable.find((url) => /^turns:/i.test(url.trim()))
-    if (tls) return tls
+      ?? tcp
   }
-  if (udpReachable === true) {
-    const udp = usable.find((url) => /[?&]transport=udp/i.test(url))
-    if (udp) return udp
-  }
-  // Unknown, or the list carries no url of the preferred kind: behave exactly like werift does today.
-  return usable[0] ?? null
+  // Unknown, or the list carries no udp url: the first entry, exactly like werift.
+  const chosen = (udpReachable === true ? usable.find(isUdpTurn) : undefined) ?? usable[0]!
+  if (!isUdpTurn(chosen)) return chosen
+  return ipv4 ? chosen.trim().replace(TURN_HOST, `$1${ipv4}`) : tcp ?? chosen
+}
+
+/** The scheme, then the host. */
+const TURN_HOST = /^(turn:(?:\/\/)?)(\[[^\]]+\]|[^?:]+)/i
+
+/** `turn:` is UDP unless it says otherwise (RFC 7065). */
+function isUdpTurn(url: string): boolean {
+  return /^turn:/i.test(url.trim()) && !/[?&]transport=tcp/i.test(url)
+}
+
+/** How long the TURN server's name may take. */
+const TURN_LOOKUP_MS = 1_000
+
+export type TurnIpv4 = (turnUrls: string[]) => Promise<string | null>
+
+/**
+ * The IPv4 address to ask the list's TURN server at over UDP, or null where this computer has none to use.
+ * Never rejects.
+ *
+ * werift opens an IPv4 socket for it and looks the name up in any family (ice/src/turn/protocol.js), so on a
+ * network with IPv6 every send failed unseen and each gather waited 6.35 s before its TCP try (#6338).
+ *
+ * The name alone is no proof: on a network with IPv6 only it still has an IPv4 address, and werift's TCP try would
+ * go there too and lose the relay. `connect` on a UDP socket sends nothing: it asks the system for a way there. That
+ * the way leads anywhere is the STUN race's to say, over IPv4 too: when nothing answered, pickTurnUrl takes TLS by name.
+ */
+export const turnIpv4: TurnIpv4 = (turnUrls) => {
+  const host = TURN_HOST.exec(turnUrls.find(isUdpTurn)?.trim() ?? '')?.[2]
+  if (!host) return Promise.resolve(null)
+  return new Promise((resolve) => {
+    let socket: dgram.Socket
+    try { socket = dgram.createSocket('udp4') } catch { resolve(null); return }
+    let done = false
+    const finish = (address: string | null): void => {
+      if (done) return
+      done = true
+      clearTimeout(deadline)
+      socket.close()
+      resolve(address)
+    }
+    const deadline = setTimeout(() => finish(null), TURN_LOOKUP_MS)
+    socket.on('error', () => finish(null))
+    resolveIpv4(host, (address) => {
+      if (done) return
+      if (!address) { finish(null); return }
+      socket.connect(9, address, (err?: Error) => finish(err ? null : address))
+    })
+  })
 }
 
 function parseStunUrlPort(url: string): number | null {

@@ -1,0 +1,15 @@
+{
+  "recipe_ref": "om-chickpea-curry",
+  "source": "https://api.larderkin.io/v1/recipes/analyse",
+  "retrieved_at": "2026-11-18T10:42:00Z",
+  "basis": "whole recipe",
+  "totals": {
+    "energy_kcal": 1652,
+    "fat_g": 92.8,
+    "saturates_g": 66,
+    "carbohydrate_g": 136.4,
+    "sugars_g": 34.4,
+    "protein_g": 52,
+    "salt_g": 5.4
+  }
+}

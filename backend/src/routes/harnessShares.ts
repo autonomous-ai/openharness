@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify'
-import { Prisma, type PrismaClient } from '@prisma/client'
+import { Prisma, type HarnessShare, type PrismaClient } from '@prisma/client'
 import { z } from 'zod'
 import { prisma, machineAlive } from '../lib/prisma.js'
+import { saveChoice, takenBack } from '../lib/saveChoice.js'
 import { getAgentPresenceMany, publishDeviceMachineListChanged, publishShareChanged } from '../lib/bus.js'
 import { machineBillingAllowsDataPlane } from '../lib/billingState.js'
 import { validateBody, validateParams } from '../middlewares/validation.js'
@@ -18,6 +19,8 @@ const body = z.object({
   name: z.string().trim().min(1).max(160),
   engine: z.string().max(64).nullable(),
   ownerPublicKey: z.string().regex(/^[A-Za-z0-9+/]{43}=$/),
+  // Sent by the owner's daemon only for write: a switch back to read is a PUT without it.
+  permission: z.enum(['read', 'write']).optional(),
   expiresAt: z.string().datetime().refine(value => {
     const delta = Date.parse(value) - Date.now()
     return delta > 0 && delta <= 91 * 24 * 60 * 60_000
@@ -112,7 +115,8 @@ export async function harnessShareRoutes(app: FastifyInstance): Promise<void> {
         status: presence.get(machine.machineId) ? 'running' : 'offline',
         shared: true, ownerName: owner?.name || owner?.email || 'Harness user',
         shares: grants.map(s => ({ id: s.id, agentId: s.agentId, name: s.name, engine: s.engine,
-          ownerPublicKey: s.ownerPublicKey, expiresAt: s.expiresAt.toISOString() })) }]
+          ownerPublicKey: s.ownerPublicKey, expiresAt: s.expiresAt.toISOString(),
+          permission: s.permission === 'write' ? 'write' : 'read' })) }]
     }) })
   })
 
@@ -129,16 +133,22 @@ export async function harnessShareRoutes(app: FastifyInstance): Promise<void> {
       if (input.recipientEmail === req.user!.email.trim().toLowerCase()) {
         return sendError(reply, 'You already own this harness.', 'SELF_INVITE', 400)
       }
-      const existing = await prisma.harnessShare.findUnique({ where: { id: req.params.id } })
-      if (existing && (existing.ownerId !== req.user!.sub || existing.machineId !== input.machineId
-        || existing.agentId !== input.agentId || existing.recipientEmail !== input.recipientEmail)) {
-        return sendError(reply, 'This invitation cannot be changed.', 'FORBIDDEN', 403)
-      }
-      const data = { ...input, expiresAt: new Date(input.expiresAt), revokedAt: null,
-        ownerId: req.user!.sub, autonomousEnv: req.user!.autonomousEnv }
+      // Stored as 'write' or null only, so the row and the "told" check below read one value for read.
+      const data = { ...input, permission: input.permission === 'write' ? 'write' : null, expiresAt: new Date(input.expiresAt),
+        revokedAt: null, ownerId: req.user!.sub, autonomousEnv: req.user!.autonomousEnv }
+      let existing: HarnessShare | null
       try {
-        await prisma.harnessShare.upsert({ where: { id: req.params.id },
-          create: { id: req.params.id, ...data }, update: data })
+        const revoked = takenBack()
+        const saved = await saveChoice(async tx => {
+          const before = await tx.harnessShare.findUnique({ where: { id: req.params.id } })
+          if (revoked(before)) return null
+          if (before && (before.ownerId !== req.user!.sub || before.machineId !== input.machineId
+            || before.agentId !== input.agentId || before.recipientEmail !== input.recipientEmail)) return null
+          await tx.harnessShare.upsert({ where: { id: req.params.id }, create: { id: req.params.id, ...data }, update: data })
+          return { before }
+        })
+        if (!saved) return sendError(reply, 'This invitation cannot be changed.', 'FORBIDDEN', 403)
+        existing = saved.before
       } catch (error) {
         if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error
         // This machine, agent and recipient already have an invitation under another id: a daemon that lost its grants
@@ -151,8 +161,9 @@ export async function harnessShareRoutes(app: FastifyInstance): Promise<void> {
       // Told only when what the recipient sees changes. A renewal moves only the expiry, and an owner daemon that
       // renewed every few seconds (diego@'s 0.4.55 dev build, 2026-10-26) poked every member's every app to re-read
       // its machines and shares three times a second, with the backend pinned at its CPU limit.
+      // A change of permission is told too: the observer relay checks the share again on it, so a switch to read stops input at once.
       if (!existing || existing.revokedAt != null || existing.name !== data.name || existing.engine !== data.engine
-        || existing.ownerPublicKey !== data.ownerPublicKey) {
+        || existing.ownerPublicKey !== data.ownerPublicKey || (existing.permission ?? null) !== data.permission) {
         await publishShareChanged(req.params.id)
         await tellRecipient(req.params.id, tellShareList)
       }

@@ -23,11 +23,21 @@ import { appendFileSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFi
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { ProcessView, RunningProcess } from '../lib/sessionSearch/externals/types.js'
 
 process.env.TZ = 'America/New_York'
+
+/** A file this login may not read. Its open says so itself: root and Windows read a file of mode 000. */
+const LOCKED = vi.hoisted(() => 'locked.jsonl')
+vi.mock('./kit/transcriptOpen.js', async (original) => {
+  const real = await original<typeof import('./kit/transcriptOpen.js')>()
+  return { ...real, openTranscript: async (path: string) => {
+    if (path.endsWith(LOCKED)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' })
+    return real.openTranscript(path)
+  } }
+})
 
 const GOLDEN = fileURLToPath(new URL('./__fixtures__/transcript-reads.golden.json', import.meta.url))
 const RECORD = process.env.RECORD_TRANSCRIPT_READS_GOLDEN === '1'
@@ -459,10 +469,10 @@ async function pageCases(): Promise<Record<string, unknown>> {
       cases[`${engine} · missing · ${before ?? 'none'}`] = pageView(await m.transcripts.pageOf(pager(), engine, join(dir, 'missing.jsonl'), { limit: 4, ...(before !== undefined ? { before } : {}) }) as unknown as Record<string, unknown>)
     }
     cases[`${engine} · missing · lines`] = await pager().lineCount(join(dir, 'missing.jsonl'))
-    // A folder cannot be read as a file at all.
-    mkdirSync(join(dir, 'folder.jsonl'), { recursive: true })
+    const locked = join(dir, LOCKED)
+    writeFileSync(locked, claudeLines.join('\n') + '\n')
     for (const before of [undefined, 'u-1', 'codex:0', 'codex:00', 'codex:5', 'garbage']) {
-      cases[`${engine} · unreadable · ${before ?? 'none'}`] = pageView(await m.transcripts.pageOf(pager(), engine, join(dir, 'folder.jsonl'), { limit: 4, ...(before !== undefined ? { before } : {}) }) as unknown as Record<string, unknown>)
+      cases[`${engine} · unreadable · ${before ?? 'none'}`] = pageView(await m.transcripts.pageOf(pager(), engine, locked, { limit: 4, ...(before !== undefined ? { before } : {}) }) as unknown as Record<string, unknown>)
     }
   }
   // The same pager again after the file grew: the cursors it remembers still name their lines.
@@ -566,6 +576,12 @@ async function sectionsOn(platform: (typeof PLATFORMS)[number]): Promise<Section
     return { adoption: await adoptionCases(), activity: await activityCases(), pages: await pageCases(), history: await historyCases() }
   } finally { Object.defineProperty(process, 'platform', real) }
 }
+
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('core reads Claude Code\'s and Codex\'s conversations as it did before their reading rules were declared', () => {
   it('adoption, activity, pages, history and the last turn match the record, on darwin and linux', async () => {

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeHerdr, RECORDED, type FakeHerdr, type FakeHerdrRequest } from '../../testing/fakeHerdr.js'
 import { createHerdrAdapter } from './herdr.js'
 import { createHerdrClient, type HerdrPrompt, type HerdrSubscriber } from './herdrClient.js'
-import { HerdrSource, type HerdrSourceDeps } from './herdrSource.js'
+import { HerdrSource, shown, type HerdrSourceDeps } from './herdrSource.js'
 import { MAX_TEXT } from './orca.js'
 import type { HostAgent } from './types.js'
 
@@ -69,7 +69,7 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     const client = herdrClient()
     const adapter = createHerdrAdapter({
       run: async () => ({ code: 0, stdout: '' }), onPath: () => null, exists: () => false, platform: process.platform, client,
-      front: () => undefined, log: () => {},
+      front: () => undefined, names: () => true, log: () => {},
     })
     let mono = 0
     // How far each read of the monotonic clock moves it on, as performance.now() does between two reads.
@@ -84,7 +84,7 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     const settle = () => { for (const check of checks) if (check()) checks.delete(check) }
     let ids = 0
     let changes = 0
-    const prompt = vi.fn((pane: string, kind: string, text: string): Promise<HerdrPrompt> => adapter.prompt(pane, kind, text))
+    const prompt = vi.fn((...call: Parameters<typeof adapter.prompt>): Promise<HerdrPrompt> => adapter.prompt(...call))
     const focus = vi.fn(async (_pane: string) => true)
     const onFocus = vi.fn((_pane: string) => settle())
     const deps: HerdrSourceDeps = {
@@ -513,7 +513,8 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     expect(w1()).toEqual({ state: 'done', unseenDone: true })
     expect(await hear('idle')).toBe(1)
     expect(w1()).toEqual({ state: 'idle', unseenDone: false })
-    expect(await hear('unknown', 'idle')).toBe(0)
+    // Each one changes whether words are taken, though the row shows idle at both (#5177).
+    expect(await hear('unknown', 'idle')).toBe(2)
     expect(w1()).toEqual({ state: 'idle', unseenDone: false })
     expect(await hear('working', 'unknown')).toBe(2)
     expect(w1()).toEqual({ state: 'idle', unseenDone: false })
@@ -540,6 +541,38 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     await listRead(4)
     expect(row(s, 'w1:p1')).toMatchObject({ state: 'done', unseenDone: false })
     expect(s.changes).toBe(changes)
+  })
+
+  // Words are refused as busy at unknown, yet the row shows idle there as at idle: a change between the two is told all the
+  // same, so words held for its prompt go once herdr says it is there (#5177).
+  it('a status that changes whether words are taken tells a change, though the row shows the same', async () => {
+    server.agents = [agent('w1:p1', 'unknown'), agent('w2:p1')]
+    const s = setup()
+    await live(s)
+    const busy = { ok: false, reason: 'api is busy. Say it when it is done.', busy: true }
+    expect(await s.source.send(row(s, 'w1:p1')!, 'yes')).toEqual(busy)
+    for (const [status, told] of [['idle', 1], ['unknown', 1], ['unknown', 0], ['done', 1]] as const) {
+      const changes = s.changes
+      server.send(`${statusLine('w1:p1', status)}\n`)
+      // w2:p1's own change is the last.
+      await heard(s, 'w2:p1')
+      expect(s.changes - changes - 1, status).toBe(told)
+    }
+    server.send(`${statusLine('w1:p1', 'unknown')}\n`)
+    await heard(s, 'w2:p1')
+    expect(row(s, 'w1:p1')!.state).toBe('idle')
+    expect(await s.source.send(row(s, 'w1:p1')!, 'yes')).toEqual(busy)
+
+    // The same from a list: a reconnect's list that says idle where unknown was.
+    server.agents[0].agent_status = 'idle'
+    const changes = s.changes
+    server.drop()
+    await s.until(() => s.log.at(-1) === '[herdr] retry · 1')
+    s.advance(1000)
+    await listRead(3)
+    expect(row(s, 'w1:p1')!.state).toBe('idle')
+    expect(s.changes).toBe(changes + 1)
+    expect(await s.source.send(row(s, 'w1:p1')!, 'yes')).toEqual({ ok: true })
   })
 
   it('a status event sets the state, and tells once', async () => {
@@ -1574,6 +1607,77 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     })
   })
 
+  // The row keeps the session it was listed with: herdr's status names none, so `/clear` changes nothing here. Only the read
+  // before the words says which conversation they would reach.
+  describe('a card\'s words', () => {
+    const CARDS = ['card', 'clarify'] as const
+    const SILENT = { ok: false, reason: 'api did not answer.' }
+    const prompted = () => server.requests.filter(({ request }) => method(request) === 'agent.prompt').length
+    const started = async (more: Record<string, unknown> = {}) => {
+      server.agents = [agent('w1:p1', 'idle', more)]
+      const s = setup()
+      await live(s)
+      return { ...s, api: row(s, 'w1:p1')! }
+    }
+
+    it.each(CARDS)('reach the session that rang, which the read names (%s)', async (what) => {
+      const s = await started()
+      expect(await s.source.send(s.api, 'yes', what)).toEqual({ ok: true })
+      expect(s.prompt.mock.calls).toEqual([['w1:p1', 'claude', 'yes', 's-w1:p1']])
+      expect(s.counts).toEqual(['herdr'])
+    })
+
+    it.each(CARDS.flatMap((what) => [
+      ['another session took the pane', { agent_session: { agent: 'claude', kind: 'id', value: 's-next' } }, what],
+      ['the read names none', NO_SESSION, what],
+    ] as const))('are refused when %s, and plain voice is typed as it was', async (_why, says, what) => {
+      const s = await started()
+      Object.assign(server.agents[0], says)
+      expect(await s.source.send(s.api, 'yes', what)).toEqual(SILENT)
+      expect([prompted(), s.counts]).toEqual([0, ['no-answer']])
+      expect(await s.source.send(s.api, 'yes')).toEqual({ ok: true })
+      expect(prompted()).toBe(1)
+    })
+
+    it('are refused to a row with no session, and no read is made', async () => {
+      const s = await started(NO_SESSION)
+      expect(await s.source.send(s.api, 'yes', 'card')).toEqual(SILENT)
+      expect(s.prompt).not.toHaveBeenCalled()
+      expect(await s.source.send(s.api, 'yes')).toEqual({ ok: true })
+    })
+
+    // herdr learns a session from its integration's hooks, and Codex sends no word of `/new` before the new thread's first
+    // turn: till then herdr names the thread that is no longer there.
+    it('are refused to a Codex row, whose session herdr learns late', async () => {
+      const s = await started({ agent: 'codex', agent_session: { agent: 'codex', kind: 'id', value: 's-cx' } })
+      expect(await s.source.send(s.api, 'yes', 'card')).toEqual(SILENT)
+      expect(s.prompt).not.toHaveBeenCalled()
+      expect(await s.source.send(s.api, 'yes')).toEqual({ ok: true })
+    })
+
+    // The busy refusal alone is held outside a pane (#5177): a prompt open in the terminal would take Enter as its answer.
+    it('keep the sentences of a busy and a waiting agent, and say busy as data', async () => {
+      const s = await started({ agent_status: 'working' })
+      expect(await s.source.send(s.api, 'yes', 'card')).toEqual({ ok: false, reason: 'api is busy. Say it when it is done.', busy: true })
+      server.event('pane.agent_status_changed', { agent: 'claude', agent_status: 'blocked', pane_id: 'w1:p1' })
+      await s.until(() => row(s, 'w1:p1')!.state === 'needs-you')
+      expect(await s.source.send(s.api, 'yes', 'card')).toEqual({ ok: false, reason: 'api is waiting for your answer in herdr.' })
+    })
+
+    it('have a route to a Claude Code row whose session herdr named, and to no other', async () => {
+      server.agents = [agent('w1:p1'), agent('w2:p1', 'idle', NO_SESSION),
+        agent('w3:p1', 'idle', { agent: 'codex', agent_session: { agent: 'codex', kind: 'id', value: 's-cx' } })]
+      const s = setup()
+      await live(s)
+      expect(['w1:p1', 'w2:p1', 'w3:p1'].map((pane) => s.source.takesCard(row(s, pane)!))).toEqual([true, false, false])
+      expect(s.source.takesCard({ ...row(s, 'w1:p1')!, id: 'nobody' })).toBe(false)
+      // What its adapter asks of a hooked agent's pane (herdr.ts).
+      expect(['w1:p1', 'w2:p1', 'w9:p1'].map((pane) => s.source.names(pane))).toEqual([true, false, false])
+      s.source.stop()
+      expect(s.source.names('w1:p1')).toBe(false)
+    })
+  })
+
   it('voice', async () => {
     server.agents = [agent('w1:p1')]
     const s = setup()
@@ -1589,12 +1693,12 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
       expect(await s.source.send(api(), text)).toEqual({ ok: true })
       expect(s.prompt.mock.calls.slice(calls)).toEqual([['w1:p1', 'claude', text]])
     }
+    const BUSY = 'api is busy. Say it when it is done.'
     const refused = async (reason: string, text = 'run the tests', of: HostAgent = api()) => {
       const calls = s.prompt.mock.calls.length
-      expect(await s.source.send(of, text)).toEqual({ ok: false, reason })
+      expect(await s.source.send(of, text)).toEqual(reason === BUSY ? { ok: false, reason, busy: true } : { ok: false, reason })
       return s.prompt.mock.calls.length - calls
     }
-    const BUSY = 'api is busy. Say it when it is done.'
 
     // Idle, done, and a turn that ended idle; ten minutes of fast speech and a passage reach it whole.
     await sent()
@@ -1706,5 +1810,20 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
       expect(line).toMatch(LOG_LINE)
       expect(line).not.toMatch(/w1|secret|words/)
     }
+  })
+})
+
+describe('shown', () => {
+  const fake = (...parts: string[]) => parts.join('')
+  const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+  const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+
+  it('masks a key before its 64-character cut', () => {
+    // The key starts at character 58, so a cut at 64 before masking would keep its first 7 characters.
+    const name = shown(`${'n'.repeat(56)} ${KEY}`)
+    expect(leaks(name, KEY)).toBe(false)
+    // Cut before the mask the 64 cut goes through.
+    expect(name).toBe('n'.repeat(56))
+    expect(shown(`fix ${KEY}`)).toBe('fix [secret]')
   })
 })

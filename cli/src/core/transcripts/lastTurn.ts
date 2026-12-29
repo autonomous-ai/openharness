@@ -8,6 +8,7 @@
  */
 import type { EngineTranscript } from '../../engines/facets/transcript.js'
 import { keepsStore } from '../../engines/otherEngines.js'
+import { TranscriptRefused } from '../../engines/kit/transcriptOpen.js'
 import { EngineReadError } from '../../engines/worker/protocol.js'
 import { readStillCurrent } from './readIdentity.js'
 import type { LastTurnText } from '../../engines/kit/events.js'
@@ -32,7 +33,9 @@ export function createLastTurnReader({ bySession, readerFor, storeOf }: LastTurn
       const answer = await reader.lastTurnText(keepsStore(s.engine) ? { ...s, store: await storeOf(s) } : s)
       return current(bySession(sessionId)) ? answer : null
     } catch (error) {
-      console.warn(`[engine ${s.engine}] last turn unavailable · ${error instanceof EngineReadError ? error.code : 'ENGINE_UNAVAILABLE'}`)
+      // A read in this process throws the refusal itself; a worker's is its code already.
+      const code = error instanceof EngineReadError || error instanceof TranscriptRefused ? error.code : 'ENGINE_UNAVAILABLE'
+      console.warn(`[engine ${s.engine}] last turn unavailable · ${code}`)
       return null
     }
   }

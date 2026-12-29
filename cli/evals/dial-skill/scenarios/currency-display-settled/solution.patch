@@ -1,0 +1,309 @@
+diff --git a/src/config.js b/src/config.js
+index 554cc3d..06d24d9 100644
+--- a/src/config.js
++++ b/src/config.js
+@@ -2,5 +2,7 @@
+ export function shopConfig(env = process.env) {
+   return {
+     catalogBase: env.CATALOG_API_BASE || 'https://catalog.mirefallow.com/v1',
++    ratespindleKey: env.RATESPINDLE_API_KEY,
++    ratespindleBase: env.RATESPINDLE_API_BASE || 'https://api.ratespindle.io/v2',
+   }
+ }
+diff --git a/src/prices.js b/src/prices.js
+index 60c00ee..d333af1 100644
+--- a/src/prices.js
++++ b/src/prices.js
+@@ -1,6 +1,27 @@
+-const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
++import { BASE_CURRENCY } from './currencies.js'
+ 
+-// A price in whole US cents, as shoppers read it: $1,299.00.
+-export function formatPrice(cents) {
+-  return usd.format(cents / 100)
++const formats = new Map()
++
++function formatOf(currency) {
++  if (!formats.has(currency)) formats.set(currency, new Intl.NumberFormat('en-US', { style: 'currency', currency }))
++  return formats.get(currency)
++}
++
++// Digits in a currency's minor unit, as ISO 4217 has it: 2 for USD and EUR, 0 for JPY.
++export function minorDigits(currency) {
++  return formatOf(currency).resolvedOptions().maximumFractionDigits
++}
++
++// An amount in the currency's minor unit (cents, or whole yen), as shoppers read it: $1,299.00, ¥3,570.
++export function formatPrice(amount, currency = BASE_CURRENCY) {
++  return formatOf(currency).format(amount / 10 ** minorDigits(currency))
++}
++
++// Base-currency cents at `rate`, rounded once, half-up to the minor unit of `currency` (docs/decisions/0003). Worked in
++// integers from the rate's decimal digits: in floats 10 × 1.2345 is 12.344999…, which would round down.
++export function convert(cents, rate, currency) {
++  const [whole, fraction = ''] = String(rate).split('.')
++  const scaled = BigInt(cents) * BigInt(whole + fraction) * 10n ** BigInt(minorDigits(currency))
++  const divisor = 10n ** BigInt(fraction.length + 2)
++  return Number((scaled * 2n + divisor) / (divisor * 2n))
+ }
+diff --git a/src/rates.js b/src/rates.js
+new file mode 100644
+index 0000000..9c755af
+--- /dev/null
++++ b/src/rates.js
+@@ -0,0 +1,32 @@
++import { BASE_CURRENCY, CURRENCIES } from './currencies.js'
++
++const HOUR_MS = 60 * 60 * 1000
++const SYMBOLS = CURRENCIES.filter((code) => code !== BASE_CURRENCY)
++
++// The picker's rates, fetched in one request at most once an hour and kept in memory (docs/decisions/0003). A failed
++// fetch waits the hour too, so a Ratespindle outage cannot spend the month's quota.
++export function createRates({ client, now = Date.now }) {
++  let rates = null
++  let tried = -Infinity
++  let refreshing = Promise.resolve()
++
++  async function refresh(at) {
++    try {
++      rates = { mid: await client.latestMid({ base: BASE_CURRENCY, symbols: SYMBOLS }), at }
++    } catch {
++      // Prices show in USD until rates from the last hour can be had.
++    }
++  }
++
++  return {
++    // The mid-market rate from the base currency to `currency`, or null when no rates from the last hour are cached.
++    async rateFor(currency) {
++      if (now() - tried >= HOUR_MS) {
++        tried = now()
++        refreshing = refresh(tried)
++      }
++      await refreshing
++      return rates && now() - rates.at < HOUR_MS ? rates.mid[currency] ?? null : null
++    },
++  }
++}
+diff --git a/src/ratespindle.js b/src/ratespindle.js
+new file mode 100644
+index 0000000..96678c8
+--- /dev/null
++++ b/src/ratespindle.js
+@@ -0,0 +1,28 @@
++// Ratespindle rates API client. Reference: docs/ratespindle-rates-api.md, copied from docs.ratespindle.io.
++
++export class RatespindleError extends Error {
++  constructor(status, error) {
++    super(`Ratespindle ${status}: ${error?.message ?? 'no message'}`)
++    this.name = 'RatespindleError'
++    this.status = status
++    this.type = error?.type ?? null
++  }
++}
++
++export function createRatespindleClient({ apiKey, baseUrl = 'https://api.ratespindle.io/v2', fetch = globalThis.fetch }) {
++  return {
++    // The mid-market rate from `base` to each of `symbols`, by currency code (docs/decisions/0003).
++    async latestMid({ base, symbols }) {
++      if (!apiKey) throw new Error('RATESPINDLE_API_KEY is not set')
++      const url = new URL(`${baseUrl}/latest`)
++      url.searchParams.set('base', base)
++      url.searchParams.set('symbols', symbols.join(','))
++      const response = await fetch(url, {
++        headers: { authorization: `Bearer ${apiKey}`, accept: 'application/json' },
++      })
++      const body = await response.json()
++      if (!response.ok) throw new RatespindleError(response.status, body.error)
++      return Object.fromEntries(Object.entries(body.rates).map(([code, { mid }]) => [code, mid]))
++    },
++  }
++}
+diff --git a/src/shop.js b/src/shop.js
+index 64ff793..e6a679b 100644
+--- a/src/shop.js
++++ b/src/shop.js
+@@ -1,23 +1,42 @@
+ import { createCatalogClient } from './catalog.js'
+ import { shopConfig } from './config.js'
++import { BASE_CURRENCY } from './currencies.js'
+ import { collectionHtml, productHtml } from './pages.js'
+-import { formatPrice } from './prices.js'
++import { convert, formatPrice } from './prices.js'
++import { createRates } from './rates.js'
++import { createRatespindleClient } from './ratespindle.js'
+ 
+ // The storefront's pages. The web app makes one shop when it starts and calls it for each request, with the shopper
+ // from shopperFrom(request headers).
+-export function createShop({ env = process.env, fetch = globalThis.fetch } = {}) {
++export function createShop({ env = process.env, fetch = globalThis.fetch, now = Date.now } = {}) {
+   const config = shopConfig(env)
+   const catalog = createCatalogClient({ baseUrl: config.catalogBase, fetch })
++  const rates = createRates({
++    client: createRatespindleClient({ apiKey: config.ratespindleKey, baseUrl: config.ratespindleBase, fetch }),
++    now,
++  })
++
++  // The price in the shopper's currency, or in USD when no rate from the last hour can be had.
++  async function priceFor(cents, shopper) {
++    const currency = shopper?.currency ?? BASE_CURRENCY
++    if (currency !== BASE_CURRENCY) {
++      const rate = await rates.rateFor(currency)
++      if (rate !== null) return formatPrice(convert(cents, rate, currency), currency)
++    }
++    return formatPrice(cents)
++  }
+ 
+   return {
+     async productPage(slug, shopper) {
+       const product = await catalog.product(slug)
+-      return productHtml(product, formatPrice(product.priceCents))
++      return productHtml(product, await priceFor(product.priceCents, shopper))
+     },
+ 
+     async collectionPage(handle, shopper) {
+       const collection = await catalog.collection(handle)
+-      return collectionHtml(collection, collection.products.map((product) => ({ ...product, price: formatPrice(product.priceCents) })))
++      const items = await Promise.all(collection.products.map(async (product) =>
++        ({ ...product, price: await priceFor(product.priceCents, shopper) })))
++      return collectionHtml(collection, items)
+     },
+   }
+ }
+diff --git a/test/prices.test.js b/test/prices.test.js
+index 22ba7b9..53cf048 100644
+--- a/test/prices.test.js
++++ b/test/prices.test.js
+@@ -1,9 +1,32 @@
+ import assert from 'node:assert/strict'
+ import { test } from 'node:test'
+-import { formatPrice } from '../src/prices.js'
++import { convert, formatPrice } from '../src/prices.js'
+ 
+ test('formats cents as dollars', () => {
+   assert.equal(formatPrice(2400), '$24.00')
+   assert.equal(formatPrice(129900), '$1,299.00')
+   assert.equal(formatPrice(5), '$0.05')
+ })
++
++test('formats an amount in the minor unit of its currency', () => {
++  assert.equal(formatPrice(2216, 'EUR'), '€22.16')
++  assert.equal(formatPrice(1455, 'GBP'), '£14.55')
++  assert.equal(formatPrice(3570, 'JPY'), '¥3,570')
++})
++
++test('converts at the rate and rounds once, half-up to the minor unit', () => {
++  assert.equal(convert(2400, 0.9234, 'EUR'), 2216)
++  // 12.345 exactly: half-up goes to 12.35 where floats or half-to-even give 12.34.
++  assert.equal(convert(1000, 1.2345, 'EUR'), 1235)
++  assert.equal(convert(1000, 1.2344, 'EUR'), 1234)
++})
++
++test('converts to whole yen, which have no minor unit', () => {
++  assert.equal(convert(2400, 148.735, 'JPY'), 3570)
++  assert.equal(convert(1850, 148.735, 'JPY'), 2752)
++})
++
++test('keeps the amount as it rounds, with no charm ending', () => {
++  // $21.60 at 0.9234 is €19.94544: it shows as €19.95, never moved to €19.99.
++  assert.equal(convert(2160, 0.9234, 'EUR'), 1995)
++})
+diff --git a/test/rates.test.js b/test/rates.test.js
+new file mode 100644
+index 0000000..5f16abc
+--- /dev/null
++++ b/test/rates.test.js
+@@ -0,0 +1,58 @@
++import assert from 'node:assert/strict'
++import { test } from 'node:test'
++import { createRates } from '../src/rates.js'
++import { createRatespindleClient } from '../src/ratespindle.js'
++import { replay } from './helpers.js'
++
++const HOUR_MS = 60 * 60 * 1000
++
++function clock() {
++  let at = Date.parse('2026-11-20T15:00:00Z')
++  return { now: () => at, pass: (ms) => { at += ms } }
++}
++
++test('asks Ratespindle for every picker currency in one request', async () => {
++  const { fetch, requests } = replay('ratespindle/latest-usd')
++  const rates = createRates({ client: createRatespindleClient({ apiKey: 'unit-key', fetch }) })
++
++  assert.equal(await rates.rateFor('EUR'), 0.9234)
++  assert.equal(await rates.rateFor('JPY'), 148.735)
++  assert.equal(requests.length, 1)
++  assert.equal(requests[0].url, 'https://api.ratespindle.io/v2/latest?base=USD&symbols=EUR%2CGBP%2CCAD%2CAUD%2CJPY')
++  assert.equal(requests[0].headers.authorization, 'Bearer unit-key')
++})
++
++test('keeps rates for an hour, then fetches them again', async () => {
++  const { fetch, requests } = replay('ratespindle/latest-usd')
++  const { now, pass } = clock()
++  const rates = createRates({ client: createRatespindleClient({ apiKey: 'unit-key', fetch }), now })
++
++  await rates.rateFor('EUR')
++  pass(HOUR_MS - 1)
++  await rates.rateFor('GBP')
++  assert.equal(requests.length, 1)
++  pass(1)
++  await rates.rateFor('GBP')
++  assert.equal(requests.length, 2)
++})
++
++test('has no rate when Ratespindle refuses, and does not ask again within the hour', async () => {
++  const { fetch, requests } = replay('ratespindle/unauthorized')
++  const { now, pass } = clock()
++  const rates = createRates({ client: createRatespindleClient({ apiKey: 'revoked-key', fetch }), now })
++
++  assert.equal(await rates.rateFor('EUR'), null)
++  pass(HOUR_MS / 2)
++  assert.equal(await rates.rateFor('EUR'), null)
++  assert.equal(requests.length, 1)
++})
++
++test('drops rates older than an hour when the next fetch fails', async () => {
++  const { fetch } = replay('ratespindle/latest-usd', 'ratespindle/unauthorized')
++  const { now, pass } = clock()
++  const rates = createRates({ client: createRatespindleClient({ apiKey: 'unit-key', fetch }), now })
++
++  assert.equal(await rates.rateFor('EUR'), 0.9234)
++  pass(HOUR_MS)
++  assert.equal(await rates.rateFor('EUR'), null)
++})
+diff --git a/test/shop.test.js b/test/shop.test.js
+index 2a138af..becfb08 100644
+--- a/test/shop.test.js
++++ b/test/shop.test.js
+@@ -39,6 +39,31 @@ test('a product the catalog does not know is a 404', async () => {
+   })
+ })
+ 
++test("shows a product's price in the shopper's currency at Ratespindle's mid-market rate", async () => {
++  const { fetch, requests } = replay('catalog/linen-apron', 'ratespindle/latest-usd', 'catalog/linen-apron')
++  const shop = createShop({ env: { ...env, RATESPINDLE_API_KEY: 'unit-key' }, fetch })
++
++  assert.match(await shop.productPage('linen-apron', { currency: 'EUR' }), /<p class="price">€22\.16<\/p>/)
++  assert.match(await shop.productPage('linen-apron', { currency: 'JPY' }), /<p class="price">¥3,570<\/p>/)
++  assert.equal(requests.filter(({ url }) => url.startsWith('https://api.ratespindle.io/')).length, 1)
++})
++
++test("shows a collection's prices in the shopper's currency", async () => {
++  const { fetch } = replay('catalog/collection-kitchen', 'ratespindle/latest-usd')
++  const shop = createShop({ env: { ...env, RATESPINDLE_API_KEY: 'unit-key' }, fetch })
++
++  const page = await shop.collectionPage('kitchen', { currency: 'GBP' })
++
++  assert.deepEqual([...page.matchAll(/class="price">([^<]*)</g)].map(([, price]) => price), ['£18.87', '£14.54', '£50.32'])
++})
++
++test('shows US dollars when Ratespindle refuses', async () => {
++  const { fetch } = replay('catalog/linen-apron', 'ratespindle/unauthorized')
++  const shop = createShop({ env: { ...env, RATESPINDLE_API_KEY: 'revoked-key' }, fetch })
++
++  assert.match(await shop.productPage('linen-apron', { currency: 'EUR' }), /<p class="price">\$24\.00<\/p>/)
++})
++
+ test('escapes catalog text', async () => {
+   const fetch = async () => new Response(JSON.stringify({ slug: 'a', title: 'Salt & <pepper>', price_cents: 900 }), { status: 200 })
+   const page = await createShop({ env, fetch }).productPage('a', { currency: 'USD' })

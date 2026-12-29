@@ -3,10 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../lib/registry.js'
+import { FOLDER_BOUND_MS, createFolderCheck } from '../lib/folderCheck.js'
 
 const installed = vi.hoisted(() => new Map<string, { id: string }>())
 vi.mock('../dsh/installed.js', () => ({ installedDsh: (id: string) => installed.get(id) }))
-const { storeAgents, wifiCreate, wifiDoors, wifiView } = await import('./wifiAgents.js')
+const { canonicalPath, checkListedFolders, storeAgents, wifiCreate, wifiDoors, wifiView } = await import('./wifiAgents.js')
 
 let root: string
 beforeEach(() => { root = realpathSync(mkdtempSync(join(tmpdir(), 'wifi-agents-'))); installed.clear() })
@@ -51,6 +52,81 @@ describe('the agents as the Wi-Fi device lists them', () => {
     expect(by('stopped')).toMatchObject({ state: 'inactive', runtime: 'unavailable' })
     expect(by('terminal').runtime).toBe('ready')
     expect(by('unbound')).toMatchObject({ workspace: null, runtime: 'starting' })
+  })
+
+  it('on Windows a row\'s folder is the one kept when it last answered, else as saved; a list touches no folder', () => {
+    // A folder whose real path differs from the saved one (a link): resolving it would show.
+    const work = join(root, 'work'); mkdirSync(work)
+    const link = join(root, 'link'); symlinkSync(work, link)
+    const kept = (path: string) => (path === link ? work : undefined)
+    expect(canonicalPath(link, 'win32', kept)).toBe(work)
+    expect(canonicalPath(join(root, 'never-answered'), 'win32', kept)).toBe(join(root, 'never-answered'))
+    expect(canonicalPath(link, 'win32', () => undefined)).toBe(link)
+    expect(canonicalPath(null, 'win32', kept)).toBeNull()
+  })
+
+  it('on macOS and Linux a row\'s folder is resolved as today', () => {
+    const work = join(root, 'work'); mkdirSync(work)
+    const link = join(root, 'link'); symlinkSync(work, link)
+    const kept = vi.fn(() => 'kept')
+    expect(canonicalPath(link, 'darwin', kept)).toBe(work)
+    expect(canonicalPath(link, 'linux', kept)).toBe(work)
+    expect(canonicalPath(join(root, 'gone'), 'linux', kept)).toBe(join(root, 'gone'))
+    expect(canonicalPath(null, 'darwin', kept)).toBeNull()
+    expect(kept).not.toHaveBeenCalled()
+  })
+
+  describe('the pass after ready over every row\'s folder', () => {
+    afterEach(() => { vi.useRealTimers() })
+
+    /** The folder check with a clock the test moves: `C:\link` answers, a link to `C:\work`; a share's computer never
+     *  answers. Its stat calls are recorded. */
+    function windowsFolders() {
+      const stats: string[] = []
+      const check = createFolderCheck({
+        platform: 'win32',
+        stat: (path) => {
+          stats.push(path)
+          return path.startsWith('\\\\') ? new Promise(() => {}) : Promise.resolve({ isDirectory: () => true })
+        },
+        known: () => ['c:'],
+        realpath: async (path) => (path === 'C:\\link' ? 'C:\\work' : path),
+        now: () => Date.now(),
+        after: (ms) => {
+          let timer: NodeJS.Timeout | undefined
+          const promise = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms) })
+          return { promise, cancel: () => clearTimeout(timer) }
+        },
+        log: () => {},
+      })
+      return { check, stats }
+    }
+
+    it('on Windows lists a row never checked (a pane that outlived the core, a discovered agent) by its real path', async () => {
+      vi.useFakeTimers()
+      const { check, stats } = windowsFolders()
+      const dead = '\\\\192.0.2.1\\x\\p'
+      expect(canonicalPath('C:\\link', 'win32', check.canonical)).toBe('C:\\link')
+      let done = false
+      void checkListedFolders(['C:\\link', dead, null, 'C:\\link'], 'win32', check).then(() => { done = true })
+      // A folder whose computer does not answer holds the pass one bound, and no more.
+      await vi.advanceTimersByTimeAsync(FOLDER_BOUND_MS)
+      expect(done).toBe(true)
+      expect(canonicalPath('C:\\link', 'win32', check.canonical)).toBe('C:\\work')
+      expect(canonicalPath(dead, 'win32', check.canonical)).toBe(dead)
+      // One check a folder; one already kept is not asked again.
+      expect(stats).toEqual(['C:\\link', dead])
+      await checkListedFolders(['C:\\link'], 'win32', check)
+      expect(stats).toEqual(['C:\\link', dead])
+    })
+
+    it('on macOS and Linux checks nothing', async () => {
+      const check = { check: vi.fn(async () => 'folder' as const), canonical: vi.fn(() => undefined) }
+      await checkListedFolders(['/work'], 'darwin', check)
+      await checkListedFolders(['/work'], 'linux', check)
+      expect(check.check).not.toHaveBeenCalled()
+      expect(check.canonical).not.toHaveBeenCalled()
+    })
   })
 
   it('lists a guard-held launch to the Wi-Fi device as starting', () => {

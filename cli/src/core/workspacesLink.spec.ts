@@ -12,7 +12,7 @@ const agent = (agentId = 'a1', over: Partial<RegisteredSession> = {}) =>
 const worktree: GitProjectFolder = { source: 'worktree', gitSource: '/h/code/repo', branchRef: 'refs/heads/main' }
 const target = { cwd: '/h/harnesses/worktrees/repo/brave-otter', transcriptPath: null }
 const review: WorktreeReview = { path: '/h/harnesses/worktrees/repo/brave-otter', main: '/h/code/repo', branch: 'brave-otter', head: 'abc123',
-  bytes: 4096, dirty: true, changes: [' M src/app.ts'], signature: 'sig-1', dev: 16777220, ino: 4242 }
+  bytes: 4096, dirty: true, changes: [' M src/app.ts'], signature: 'sig-1', dev: '16777220', ino: '4242' }
 
 function setup(connected = true) {
   const live = [agent('a1'), agent('a2')]
@@ -99,6 +99,23 @@ describe('the git workspaces do for the core', () => {
     expect(call).not.toHaveBeenCalled()
   })
 
+  // A large repository's clone waits its turn and may take hours on a slow connection (#5664): the backstop is long, and
+  // the stall watchdog in the workspaces' process is what ends a clone that stopped.
+  it('a create waits up to four hours for its folder', async () => {
+    const { port, call } = asking({ cwd: '/h/harnesses/projects/repo' })
+    await port.prepareFolder(worktree, { cloneFallback: true })
+    expect(call.mock.calls[0]![2]).toBe(14_400_000)
+  })
+
+  it('hands on a counter a service may count', () => {
+    const count = vi.fn()
+    const link = createWorkspacesLink(fakeCore({ count }), vi.fn(() => true), vi.fn(async () => ({})))
+    expect(link.answer('count', { metric: 'agent_browser_enabled' })).toEqual({ ok: true })
+    expect(count).toHaveBeenCalledWith('agent_browser_enabled')
+    expect(link.answer('count', { metric: 'made_up' })).toEqual({ error: 'INVALID_REQUEST' })
+    expect(count).toHaveBeenCalledOnce()
+  })
+
   it('asks for a create\'s folder under the backstop and takes the folder, what its relaunch needs and the alias it got in by', async () => {
     const cwd = '/h/harnesses/worktrees/repo/brave-otter'
     const { port, call } = asking({ cwd, scmLaunchRecord: { kind: 'git' }, clonedVia: { alias: 'gh-work' } })
@@ -155,9 +172,6 @@ describe('the git workspaces do for the core', () => {
     expect(call).toHaveBeenCalledWith('reviewWorktree', { target, others: ['/h/code/other'] }, WORKTREE_REVIEW_MS)
     const plain = { ...review, branch: null, bytes: null, dirty: false, changes: [] }
     expect(await asking({ ok: true, review: plain }).port.reviewWorktree(target, [])).toEqual({ ok: true, review: plain })
-    // Windows' file ids pass 2^53: held roughly, but alike each time the same file is read.
-    const ntfs = { ...review, dev: 2_966_473_045, ino: 2.8e16 }
-    expect(await asking({ ok: true, review: ntfs }).port.reviewWorktree(target, [])).toEqual({ ok: true, review: ntfs })
     const reason = 'Another harness uses this worktree or an overlapping folder. Its files must be kept.'
     expect(await asking({ ok: false, reason }).port.reviewWorktree(target, [])).toEqual({ ok: false, reason })
     const unanswered = await WORKSPACES_OFF.reviewWorktree(target, [])
@@ -168,11 +182,22 @@ describe('the git workspaces do for the core', () => {
       { ok: true, review: { ...review, main: 'm' } }, { ok: true, review: { ...review, branch: '' } }, { ok: true, review: { ...review, head: '' } },
       { ok: true, review: { ...review, bytes: 1.5 } }, { ok: true, review: { ...review, dirty: 'no' } }, { ok: true, review: { ...review, changes: 'a' } },
       { ok: true, review: { ...review, changes: Array(13).fill('a') } }, { ok: true, review: { ...review, changes: [7] } },
-      { ok: true, review: { ...review, signature: '' } }, { ok: true, review: { ...review, dev: '1' } }, { ok: true, review: { ...review, ino: -0.5 } },
-      { ok: true, review: { ...review, ino: Infinity } }]) {
+      { ok: true, review: { ...review, signature: '' } }, { ok: true, review: { ...review, ino: '-1' } }, { ok: true, review: { ...review, ino: '1.5' } },
+      { ok: true, review: { ...review, ino: '1'.repeat(21) } }, { ok: true, review: { ...review, ino: '' } }]) {
       expect(await asking(bad).port.reviewWorktree(target, [])).toEqual(unanswered)
     }
-    expect(warn).toHaveBeenCalledTimes(16)
+    expect(warn).toHaveBeenCalledTimes(17)
+  })
+
+  it('keeps a review whose worktree id is past 2^53 exactly, and takes one whose ids are numbers, from a build before, as not answered', async () => {
+    const ntfs = { ...review, dev: '2966473045', ino: '10414574138342295' }
+    expect(await asking({ ok: true, review: ntfs }).port.reviewWorktree(target, [])).toEqual({ ok: true, review: ntfs })
+    const unanswered = await WORKSPACES_OFF.reviewWorktree(target, [])
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    for (const before of [{ ...review, dev: 16777220 }, { ...review, ino: 4242 }]) {
+      expect(await asking({ ok: true, review: before }).port.reviewWorktree(target, [])).toEqual(unanswered)
+    }
+    expect(warn.mock.calls).toEqual(Array(2).fill(['[workspaces] reviewWorktree: an answer the core cannot read, taken as not answered']))
   })
 
   it('removes a reviewed worktree as the process says, kept when it was never asked, and unknown when it did not answer', async () => {

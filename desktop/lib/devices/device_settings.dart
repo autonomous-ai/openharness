@@ -105,7 +105,7 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
                 : device.status.updating != null
                 ? 'Updating to ${device.status.updating}. Keep your device connected.'
                 : device.status.attached
-                ? 'Update the Harness app and reconnect to change settings.'
+                ? 'Update Tim and reconnect to change settings.'
                 : 'Showing saved settings. Connect this device to ${device.machineName} to make changes.',
             style: DesktopChrome.text(color: DesktopChrome.muted),
           ),
@@ -137,8 +137,8 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
           ),
         ),
         const SizedBox(height: 10),
-        // A Pro has no companion artwork, so nothing here for it to still or follow.
-        if (!device.status.isPro &&
+        // A P4 board has no companion artwork, so nothing here for it to still or follow.
+        if (!device.status.isP4 &&
             kDeviceCompanionSkins &&
             widget.showCompanion &&
             settings.followCompanion != null) ...[
@@ -158,7 +158,7 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
           ),
           const SizedBox(height: 10),
         ],
-        if (!device.status.isPro) ...[
+        if (!device.status.isP4) ...[
           SettingRow(
             title: 'Still companion',
             detail: 'Stops the artwork animating. Nothing else changes.',
@@ -171,18 +171,21 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
           ),
           const SizedBox(height: 10),
         ],
-        SettingRow(
-          title: 'Sound',
-          detail: 'A quiet chime when your attention is needed.',
-          controlSemanticLabel: 'Device sound',
-          control: Switch(
-            key: ValueKey('devices-sound-${device.key}'),
-            value: !settings.muted,
-            onChanged: enabled ? (value) => change({'muted': !value}) : null,
+        // A Max has no chime until M3.
+        if (!device.status.isMax) ...[
+          SettingRow(
+            title: 'Sound',
+            detail: 'A quiet chime when your attention is needed.',
+            controlSemanticLabel: 'Device sound',
+            control: Switch(
+              key: ValueKey('devices-sound-${device.key}'),
+              value: !settings.muted,
+              onChanged: enabled ? (value) => change({'muted': !value}) : null,
+            ),
           ),
-        ),
-        const SizedBox(height: 10),
-        if (!device.status.isPro) ...[
+          const SizedBox(height: 10),
+        ],
+        if (!device.status.isP4) ...[
           SettingRow(
             title: 'Reverse scrolling',
             detail: 'Change the direction of a vertical swipe.',
@@ -207,20 +210,10 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
                     semanticLabel: 'Device voice language',
                     value: settings.voiceLang,
                     options: [
-                      const SelectOption(value: 'en', label: 'English'),
-                      const SelectOption(value: 'vi', label: 'Tiếng Việt'),
-                      const SelectOption(value: 'es', label: 'Español'),
-                      const SelectOption(value: 'fr', label: 'Français'),
-                      const SelectOption(value: 'ja', label: '日本語'),
-                      const SelectOption(value: 'it', label: 'Italiano'),
-                      if (!const [
-                        'en',
-                        'vi',
-                        'es',
-                        'fr',
-                        'ja',
-                        'it',
-                      ].contains(settings.voiceLang))
+                      for (final MapEntry(:key, :value)
+                          in _voiceLanguages.entries)
+                        SelectOption(value: key, label: value),
+                      if (!_voiceLanguages.containsKey(settings.voiceLang))
                         SelectOption(
                           value: settings.voiceLang,
                           label: settings.voiceLang,
@@ -229,12 +222,12 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
                     onChanged: (value) => change({'voiceLang': value}),
                   )
                 : Text(
-                    _languageLabel(settings.voiceLang),
+                    _voiceLanguages[settings.voiceLang] ?? settings.voiceLang,
                     style: DesktopChrome.control(),
                   ),
           ),
         ),
-        if (!device.status.isPro) ...[
+        if (!device.status.isP4) ...[
           SizedBox(height: 10 + widget.petGap),
           KeyedSubtree(
             key: widget.petKey,
@@ -267,16 +260,19 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
   }
 }
 
-String _languageLabel(String code) =>
-    const {
-      'en': 'English',
-      'vi': 'Tiếng Việt',
-      'es': 'Español',
-      'fr': 'Français',
-      'ja': '日本語',
-      'it': 'Italiano',
-    }[code] ??
-    code;
+/// The voice languages, in the order the field offers them, each named in itself. The field's
+/// choices, its test for a code outside them and the read-only label all read this one list: as
+/// three copies, a code in the choices but not in the test gave the open menu two rows of one
+/// value, which Flutter refuses as duplicate keys.
+const _voiceLanguages = {
+  'en': 'English',
+  'vi': 'Tiếng Việt',
+  'es': 'Español',
+  'fr': 'Français',
+  'ja': '日本語',
+  'it': 'Italiano',
+  'de': 'Deutsch',
+};
 
 Future<void> showDeviceFaces(BuildContext context) => showAppDialog<void>(
   context: context,

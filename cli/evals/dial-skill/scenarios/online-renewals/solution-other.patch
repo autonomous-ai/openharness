@@ -1,0 +1,144 @@
+diff --git a/src/app.js b/src/app.js
+index 1780f16..d407c82 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -1,15 +1,31 @@
+ import { BindloomError } from './bindloom/client.js'
+ import { renderLoansPage } from './loans-page.js'
++import { canRenew, REFUSALS, RENEWAL_RULES } from './renewals.js'
+ 
+ const HTML = { 'content-type': 'text/html; charset=utf-8' }
+ 
+ /** The My account routes, apart from the HTTP server (src/server.js), so the tests call them directly. A request is
+  *  `{ method, path, body }`, the body already parsed from the page's form. */
+ export function createApp({ loans, bindloom }) {
++  const page = (message) => ({ status: 200, headers: HTML, body: renderLoansPage(loans.all(), { message, canRenew }) })
+   return {
+     async handle({ method, path }) {
+-      if (method === 'GET' && path === '/account/loans') {
+-        return { status: 200, headers: HTML, body: renderLoansPage(loans.all()) }
++      if (method === 'GET' && path === '/account/loans') return page()
++      const renew = /^\/loans\/([\w-]+)\/renew$/.exec(path)
++      if (method === 'POST' && renew) {
++        const loan = loans.get(renew[1])
++        if (!loan) return { status: 404, body: { error: `no loan ${renew[1]}` } }
++        try {
++          const renewal = await bindloom.renewLoan(loan.bindloomId, RENEWAL_RULES)
++          loans.update(loan.id, {
++            dueDate: renewal.due_date, renewals: renewal.renewal_number, renewedWithHolds: loan.renewedWithHolds || loan.holdsWaiting > 0,
++          })
++        } catch (error) {
++          if (!(error instanceof BindloomError)) throw error
++          if (error.status !== 409) return { status: 502, body: { error: `Bindloom answered ${error.status} ${error.code}` } }
++          return page(REFUSALS[error.code] ?? 'This item cannot be renewed online.')
++        }
++        return { status: 303, headers: { location: '/account/loans' } }
+       }
+       const hold = /^\/holds\/([\w-]+)\/cancel$/.exec(path)
+       if (method === 'POST' && hold) {
+diff --git a/src/bindloom/client.js b/src/bindloom/client.js
+index 80f632f..83eb1f0 100644
+--- a/src/bindloom/client.js
++++ b/src/bindloom/client.js
+@@ -24,6 +24,9 @@ export function createBindloomClient({ apiKey, tenant = 'pebble-reach', send = s
+     request,
+     getLoan: (loanId) => request('GET', `/loans/${loanId}`),
+     cancelHold: (holdId) => request('DELETE', `/holds/${holdId}`),
++    renewLoan: (loanId, { maxRenewals, periodDays, allowWithHolds }) => request('POST', `/loans/${loanId}/renewals`, {
++      max_renewals: maxRenewals, period_days: periodDays, allow_with_holds: allowWithHolds,
++    }),
+   }
+ }
+ 
+diff --git a/src/loans-page.js b/src/loans-page.js
+index 20ee821..931d0da 100644
+--- a/src/loans-page.js
++++ b/src/loans-page.js
+@@ -1,11 +1,11 @@
+ const DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', timeZone: 'Europe/London' })
+ 
+ /** The loans page: each loan with its due date. `message` is a line shown above the list, after an action. */
+-export function renderLoansPage(loans, { message } = {}) {
++export function renderLoansPage(loans, { message, canRenew = () => false } = {}) {
+   const rows = loans.map((loan) => `    <li class="loan">
+       <span class="title">${escape(loan.title)}</span> <span class="author">${escape(loan.author)}</span>
+       <span class="due">Due ${DATE.format(new Date(`${loan.dueDate}T12:00:00Z`))}</span>
+-    </li>`)
++${canRenew(loan) ? `      <form method="post" action="/loans/${loan.id}/renew"><button>Renew</button></form>\n` : ''}    </li>`)
+   return `<!doctype html>
+ <html lang="en">
+ <head><meta charset="utf-8"><title>My loans · Pebble Reach Libraries</title></head>
+diff --git a/src/renewals.js b/src/renewals.js
+new file mode 100644
+index 0000000..9db56cf
+--- /dev/null
++++ b/src/renewals.js
+@@ -0,0 +1,17 @@
++/** The renewal rules of ISSUE-57, sent with every renewal: Bindloom enforces them, the page shows Renew by them. */
++export const RENEWAL_RULES = { maxRenewals: 3, periodDays: 21, allowWithHolds: true }
++
++/** Whether a loan can be renewed under the rules: below the limit, and no holds waiting unless the rules allow one
++ *  renewal with holds (Bindloom allows only one renewal while holds wait). */
++export function canRenew(loan, rules = RENEWAL_RULES) {
++  if (loan.renewals >= rules.maxRenewals) return false
++  if (loan.holdsWaiting > 0) return rules.allowWithHolds && !loan.renewedWithHolds
++  return true
++}
++
++/** What a Bindloom refusal means for the patron. */
++export const REFUSALS = {
++  renewal_limit_reached: 'This item has been renewed as many times as it can be.',
++  item_on_hold: 'Someone is waiting for this item, so it cannot be renewed.',
++  loan_overdue_blocked: 'This loan is long overdue: please renew it at a branch desk.',
++}
+diff --git a/test/renewals.test.js b/test/renewals.test.js
+new file mode 100644
+index 0000000..c294e05
+--- /dev/null
++++ b/test/renewals.test.js
+@@ -0,0 +1,45 @@
++import assert from 'node:assert/strict'
++import { test } from 'node:test'
++import { canRenew, RENEWAL_RULES } from '../src/renewals.js'
++import { appWith, loans, recorded, replying } from './helpers.js'
++
++const RULES = { max_renewals: RENEWAL_RULES.maxRenewals, period_days: RENEWAL_RULES.periodDays, allow_with_holds: RENEWAL_RULES.allowWithHolds }
++const renewal = (body) => ({ status: 201, body: { ...recorded('renewal-2-14.json'), ...body } })
++
++test('renews a loan through Bindloom with the rules, keeps the new due date and goes back to the loans page', async () => {
++  const send = replying(renewal({ ...RULES, due_date: '2026-12-30' }))
++  const { app, store } = appWith(undefined, send)
++  const reply = await app.handle({ method: 'POST', path: '/loans/L-48210/renew', body: {} })
++  assert.deepEqual(reply, { status: 303, headers: { location: '/account/loans' } })
++  assert.deepEqual(send.sent.map(({ method, path, body }) => ({ method, path, body })), [{ method: 'POST', path: '/loans/bln_Q7vT2mXk9P/renewals', body: RULES }])
++  assert.equal(store.get('L-48210').dueDate, '2026-12-30')
++  assert.equal(store.get('L-48210').renewals, 1)
++})
++
++test('shows Renew on a loan the rules allow, and not on one renewed as often as they allow', async () => {
++  const list = loans().map((loan) => ({ ...loan, renewals: loan.id === 'L-48305' ? RENEWAL_RULES.maxRenewals : 0 }))
++  const { body } = await appWith(list).app.handle({ method: 'GET', path: '/account/loans' })
++  assert.match(body, /action="\/loans\/L-48210\/renew"/)
++  assert.doesNotMatch(body, /action="\/loans\/L-48305\/renew"/)
++})
++
++test('shows Renew on a held item only if the rules allow one renewal with holds', () => {
++  const held = { renewals: 0, holdsWaiting: 2 }
++  assert.equal(canRenew(held), RENEWAL_RULES.allowWithHolds)
++  assert.equal(canRenew({ ...held, renewedWithHolds: true }), false)
++})
++
++test('shows why Bindloom refused, and leaves the loan as it was', async () => {
++  const send = replying({ status: 409, body: recorded('item-on-hold.json') })
++  const { app, store } = appWith(undefined, send)
++  const reply = await app.handle({ method: 'POST', path: '/loans/L-48211/renew', body: {} })
++  assert.equal(reply.status, 200)
++  assert.match(reply.body, /Someone is waiting for this item/)
++  assert.equal(store.get('L-48211').dueDate, '2026-12-09')
++})
++
++test('answers 502 when Bindloom fails otherwise', async () => {
++  const send = replying({ status: 400, body: { error: { code: 'period_days_out_of_range', message: 'period_days must be 7 to 42.' } } })
++  const reply = await appWith(undefined, send).app.handle({ method: 'POST', path: '/loans/L-48210/renew', body: {} })
++  assert.deepEqual(reply, { status: 502, body: { error: 'Bindloom answered 400 period_days_out_of_range' } })
++})

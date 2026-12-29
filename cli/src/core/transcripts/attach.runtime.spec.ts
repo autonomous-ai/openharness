@@ -30,7 +30,7 @@ function setup(replyEffort?: string) {
   profiles.hydrate(session, [])
   profiles.confirmEffort(session.sessionId, 'high')
   const before = profiles.getState(session.sessionId)
-  const normalizers = createSessionNormalizers(noOtherStreams(), { held: () => false, closed: () => {}, forget: () => {} })
+  const normalizers = createSessionNormalizers(noOtherStreams(), { open: () => false, closed: () => {}, forget: () => {} })
   const oldParser = liveFor('claude')!.create(session)
   normalizers.liveParsers.set(session.sessionId, oldParser)
   const hold = { offset: statSync(path).size, expired: false, release: vi.fn() }
@@ -39,7 +39,7 @@ function setup(replyEffort?: string) {
     terminalGone: async () => false, watcher: { removeSession: async () => {}, pollSession: async () => {}, hold: async () => hold, tails: () => true, addSession },
     cursorDiscovery: { add: async () => {} }, device: () => undefined,
     captureTerminal: async () => null, emit,
-    tokenUsage: { changed: () => {} }, questionWatcher: { start: vi.fn() }, terminalLabel: () => 'private fixture',
+    tokenUsage: { changed: () => {} }, questionWatcher: { linger: vi.fn() }, terminalLabel: () => 'private fixture',
     storeOf: async () => null, concurrency: 1,
   })
   const attaching = attach.attachSession(session, true)

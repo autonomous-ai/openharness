@@ -156,12 +156,12 @@ typedef DeviceAppCopy = ({String band, String title, String detail});
 DeviceAppCopy deviceAppCopy(TargetPlatform platform) =>
     platform == TargetPlatform.macOS
     ? (
-        band: 'Your dial follows apps and terminal tabs with the Harness menu-bar app.',
-        title: 'Menu-bar app',
-        detail: 'Follows the app and terminal tab in front.',
+        band: 'Your dial follows apps and terminal tabs with Harness Device.',
+        title: 'Harness Device',
+        detail: 'In the menu bar. Follows the app and terminal tab in front.',
       )
     : (
-        band: 'Your dial follows apps with the Harness tray app.',
-        title: 'Tray app',
-        detail: 'Follows the app in front.',
+        band: 'Your dial follows apps with Harness Device.',
+        title: 'Harness Device',
+        detail: 'In the tray. Follows the app in front.',
       );

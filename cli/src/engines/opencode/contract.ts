@@ -1,5 +1,6 @@
 import { join as hookPath, dirname as hookParent } from 'node:path'
 import { env as hookEnvironment } from '../../config/env.js'
+import type { StopPolicy } from '../facets/submission.js'
 import { PLUGIN_FETCH } from '../kit/pluginFetch.js'
 /**
  * What the core knows of OpenCode without loading its code: declared data, read in line where a launch is built
@@ -219,3 +220,12 @@ export const OPENCODE_LEGACY_REMOVAL = {
   removed: '[hooks] removed incompatible OpenCode 1 discovery plugin',
   failed: '[hooks] failed to remove OpenCode 1 plugin:',
 } as const
+
+/**
+ * Measured on 1.19.6. Ctrl-C ends no turn: it empties the box, and an empty box's quits OpenCode. Esc asks for a second one
+ * within a few seconds (`esc again to interrupt`), and that ends the turn and keeps the box's words. At its permission or
+ * its question one closes it with the turn, the command not run.
+ */
+export const OPENCODE_STOP: StopPolicy = {
+  key: 'Escape', over: ['permission_open', 'question_open'], closes: [], notStoppedText: "OpenCode didn't stop. Stop it in its terminal.",
+}

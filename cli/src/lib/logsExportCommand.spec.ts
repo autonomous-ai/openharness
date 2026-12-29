@@ -76,6 +76,13 @@ describe('logsExportCommand', () => {
     const without = setup(['export', '--json'])
     await logsExportCommand(without.deps)
     expect(existsSync(join(without.cwd, ZIP))).toBe(true)
+
+    // On Windows a working folder on another computer is never written: the home is, and a relative --to is refused.
+    const onShare = setup(['export', '--json'], { platform: 'win32', cwd: '\\\\host\\share\\repo' })
+    await logsExportCommand(onShare.deps)
+    expect(existsSync(join(onShare.home, ZIP))).toBe(true)
+    onShare.deps.args = ['export', '--to', 'out', '--json']
+    await expect(logsExportCommand(onShare.deps)).rejects.toThrow('--to must be a full path on this computer.')
   })
 
   it('a relative --to gives an absolute path', async () => {

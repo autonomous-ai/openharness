@@ -1,0 +1,10 @@
+{
+  "season": "winter-2027",
+  "sailings": [
+    { "leaves": "07:10", "from": "Quay", "days": ["mon", "tue", "wed", "thu", "fri"] },
+    { "leaves": "09:40", "from": "Island", "days": ["mon", "tue", "wed", "thu", "fri", "sat"] },
+    { "leaves": "12:15", "from": "Quay", "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] },
+    { "leaves": "14:30", "from": "Island", "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] },
+    { "leaves": "17:05", "from": "Quay", "days": ["mon", "tue", "wed", "thu", "fri"] }
+  ]
+}

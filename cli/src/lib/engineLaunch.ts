@@ -11,7 +11,7 @@ import { baseNode } from '../harnessd/baseNode.js'
 import { env } from '../config/env.js'
 import { harnessPathText } from '../config/harnessHome.js'
 import { launchContract, launchField } from '../engines/launches.js'
-import { startupFunctions, startupNeedsScript, startupRuns } from '../engines/kit/launchStartup.js'
+import { runEnvPrefix, startupFunctions, startupNeedsScript, startupRuns } from '../engines/kit/launchStartup.js'
 import { screenArgs, screenEnvPrefix, screenPrelude, screenVariables } from '../engines/kit/launchScreen.js'
 import { isTerminalEngine, PROCESS_ENGINES, type AgentEngine } from '../engines/types.js'
 import { isOpencodeV2 } from '../engines/opencode/contract.js'
@@ -36,6 +36,8 @@ import { currentUserShell } from './userShell.js'
 import { harnessPaneOwner } from './harnessSessionLabel.js'
 import { errorKind } from './log.js'
 import { atomicWriteFile } from './secureState.js'
+import { askShell } from './askShell.js'
+import { removeQuietly } from './removePath.js'
 
 export { shellSingleQuote }
 
@@ -627,7 +629,7 @@ export function launchAttempts(first: string[], build: () => string[]): (attempt
   return (attempt) => {
     const file = attempt === 1 ? null : launchFileOf(last)
     if (!file) return last
-    try { rmSync(file, { force: true }) } catch { /* the sweep takes it */ }
+    removeQuietly(file) // the sweep takes it
     last = build()
     return last
   }
@@ -676,8 +678,8 @@ export function buildEngineLaunchArgv(
   const interactive = interactiveEngineShell(shell)
     ?? (opts.native || startupNeedsScript(launchContract(engine)) ? { path: posixRunner(), args: ['-c'], label: 'shell' } : null)
   // No shell to run a script in (no SHELL, and the account's own shell is not an absolute path): the screen's
-  // variables still reach the engine, through env.
-  if (!interactive) return [...screenEnvPrefix(launchContract(engine)), ...command]
+  // variables and the run's still reach the engine, through env.
+  if (!interactive) return [...screenEnvPrefix(launchContract(engine)), ...runEnvPrefix(launchContract(engine)), ...command]
   const enginePrelude = engineFallbackPrelude(engine, interactive.path, tmuxBinary)
   // The clear comes FIRST, before the install as well as before the engine. An installer is a child
   // of this shell and inherits what it inherits: `npm` is not going to spend someone's Anthropic key,
@@ -731,10 +733,11 @@ const LAUNCH_ENVIRONMENT: Readonly<Partial<Record<AgentEngine, readonly string[]
  * The variables a launch sets around its engine. Everywhere: the daemon's non-empty values of those its engine names
  * ([LAUNCH_ENVIRONMENT]); a pane's shell does not inherit the daemon's environment, so without them a TUI would open
  * another state folder than the one Harness reads. On Windows also those it cannot put in front of the argv, having no
- * `/usr/bin/env` (`buildEngineLaunchArgv` leaves it out there): the screen's (engines/kit/launchScreen.ts) and a native
- * launch's marker, which elsewhere are in the argv. The caller sends them with the pane's env (the pty host's create
- * and respawn env), which the engine inherits, after the launch's own so they win as the prefix did. A screen's
- * cleared variables cannot ride an env; no engine declares any (facets/launch.ts `clearEnvironment`).
+ * `/usr/bin/env` (`buildEngineLaunchArgv` leaves it out there): the screen's (engines/kit/launchScreen.ts), the
+ * engine's every run's (facets/launch.ts `runEnvironment`) and a native launch's marker, which elsewhere are in the
+ * argv or its script. The caller sends them with the pane's env (the pty host's create and respawn env), which the
+ * engine inherits, after the launch's own so they win as the prefix did. A screen's cleared variables cannot ride an
+ * env; no engine declares any (facets/launch.ts `clearEnvironment`).
  */
 export function engineLaunchEnv(
   engine: AgentEngine,
@@ -750,7 +753,7 @@ export function engineLaunchEnv(
   // A local run's state is its own folder, over the daemon's; its OPENCLAW_HOME stays the daemon's.
   if (engine === 'openclaw' && native?.openclawLocal) variables.OPENCLAW_STATE_DIR = native.openclawLocal
   if (platform === 'win32') {
-    Object.assign(variables, screenVariables(launchContract(engine)))
+    Object.assign(variables, screenVariables(launchContract(engine)), launchContract(engine)?.runEnvironment)
     // As the prefix wrote it: `${token}`, which a native launch always has (nativeLaunch.ts).
     if (native) variables[NATIVE_LAUNCH_MARKER] = `${native.token}`
   }
@@ -759,11 +762,13 @@ export function engineLaunchEnv(
 
 /**
  * Job control, before the install and the engine: a pane's interactive shell has it already, the
- * hand-off's non-interactive one (`throughPosixShell`) gets it here (`STOP_PROOF_FUNCTIONS`), and
- * without a terminal (the specs) a shell goes on without it. zsh is asked by its own option: a
- * `set -m` that fails ends a zsh script, `|| :` or not.
+ * hand-off's non-interactive one (`throughPosixShell`) gets it here (`STOP_PROOF_FUNCTIONS`). Only
+ * with a terminal on stdin: without one job control does nothing for the script, yet bash takes
+ * `set -m` and puts every command in a group of its own through a parent/child setpgid pair, whose
+ * race printed `child setpgid (…): Operation not permitted` (#5113). zsh is asked by its own option:
+ * a `set -m` that fails ends a zsh script, `|| :` or not.
  */
-const JOB_CONTROL = 'if [ -n "${ZSH_VERSION:-}" ]; then setopt monitor 2>/dev/null || :; else set -m 2>/dev/null || :; fi\n'
+const JOB_CONTROL = 'if [ -t 0 ]; then if [ -n "${ZSH_VERSION:-}" ]; then setopt monitor 2>/dev/null || :; else set -m 2>/dev/null || :; fi; fi\n'
 
 /**
  * An engine that dies of SIGINT or SIGQUIT must not take the script with it. zsh, seeing its
@@ -1056,7 +1061,7 @@ export function buildTerminalLaunchArgv(
 export function unreadableCwdGuard(platform: NodeJS.Platform = process.platform): string {
   const hints = platform === 'darwin'
     ? [
-        'harness: on macOS, grant Full Disk Access to the app that started tmux (and to Harness), then run: tmux kill-server',
+        'harness: on macOS, grant Full Disk Access to the app that started tmux (and to Tim), then run: tmux kill-server',
         'harness: or pick a folder outside Documents, Desktop and Downloads (System Settings › Privacy & Security).',
       ]
     : ['harness: check the folder\'s permissions for this user.']
@@ -1469,6 +1474,16 @@ function availabilityScript(recipe: EngineInstallRecipe | undefined): string {
   ].join('\n')
 }
 
+/**
+ * The bound on every probe of an engine: a question to the interactive shell a launch uses, or, with no such shell, to
+ * the engine's own program. The shell is asked through lib/askShell.ts: an interactive bash ignores SIGTERM, and a 5 s
+ * SIGTERM to the shell alone left the probe, and the create or restart that waited on it, hanging with no bound (#5677).
+ * Its deadline is a plain timer, so a fake clock moves it (#4961).
+ */
+const ENGINE_PROBE_MS = 5_000
+/** execFile's own default, which the availability and flag probes had. */
+const SHELL_PROBE_MAX_BYTES = 1024 * 1024
+
 type CommandAvailability = { status: 'available' | 'missing' | 'unverified'; detail?: string }
 /**
  * Does the same interactive shell that launches a new agent resolve this CLI?
@@ -1494,19 +1509,12 @@ export async function commandAvailableInInteractiveShell(
     return detailed ? { status: found ? 'available' : 'missing' } : found
   }
   const [file, ...args] = engineShellArgv(interactive, [availabilityScript(recipe), 'harness-engine-probe', command])
-  const result = await new Promise<CommandAvailability>((resolve) => {
-    execFile(
-      file,
-      args,
-      { timeout: 5_000 },
-      (error) => {
-        if (!error) return resolve({ status: 'available' })
-        if (Number(error.code) === 42) return resolve({ status: 'missing' })
-        if (error.killed) return resolve({ status: 'unverified', detail: 'Interactive shell tool probe timed out after 5 seconds.' })
-        resolve({ status: 'unverified', detail: `Interactive shell tool probe failed (${String(error.code ?? error.signal ?? 'unknown error')}).` })
-      },
-    )
-  })
+  const answer = await askShell(file, args, { deadlineMs: ENGINE_PROBE_MS, maxBytes: SHELL_PROBE_MAX_BYTES })
+  const result: CommandAvailability = answer.ended === 'exited' && answer.code === 0 ? { status: 'available' }
+    : answer.ended === 'exited' && answer.code === 42 ? { status: 'missing' }
+    : answer.ended === 'deadline' ? { status: 'unverified', detail: 'Interactive shell tool probe timed out after 5 seconds.' }
+    // In the words execFile's error gave: the exit code, the start's error or the signal, or the output limit's code.
+    : { status: 'unverified', detail: `Interactive shell tool probe failed (${answer.ended === 'exited' ? answer.code : answer.ended === 'failed' ? answer.why : 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'}).` }
   return detailed ? result : result.status === 'available'
 }
 
@@ -1518,20 +1526,27 @@ export async function commandAvailableInInteractiveShell(
  */
 export async function commandOutputInInteractiveShell(engine: AgentEngine, command: string, args: readonly string[], shell: string | undefined = undefined): Promise<{ code: number; output: string } | null> {
   const interactive = interactiveEngineShell(shell)
+  if (interactive) {
+    // The command's stderr joins its stdout in the shell, so the shell's own (its rc files' chatter) is not read.
+    const [file, ...argv] = engineShellArgv(interactive, ['"$@" 2>&1', 'harness-engine-output', command, ...args])
+    const answer = await askShell(file, argv, { deadlineMs: ENGINE_PROBE_MS, maxBytes: 64 * 1024 })
+    return answer.ended === 'exited' ? { code: answer.code, output: answer.stdout } : null
+  }
   let run: string[]
   try {
-    run = interactive
-      ? engineShellArgv(interactive, ['"$@" 2>&1', 'harness-engine-output', command, ...args])
-      : windowsEngineArgv(engine, [command, ...args])
+    run = windowsEngineArgv(engine, [command, ...args])
   } catch (error) {
     // A shim Windows will not run (lib/windows/launch.ts): the launch itself says why.
     console.warn(`[engine] ${engine} ${args.join(' ')} not run · ${errorKind(error)}`)
     return null
   }
   const [file, ...argv] = run
+  // No shell here (Windows, or a SHELL unset or not absolute), only the engine's own program, and execFile's timeout
+  // bounds it: on Windows its kill is TerminateProcess, which nothing ignores; elsewhere SIGTERM, which an engine's CLI
+  // ends on, as no interactive shell stands in between to ignore it.
   return await new Promise((resolve) => {
-    execFile(file, argv, { timeout: 5_000, maxBuffer: 64 * 1024, windowsHide: true }, (error, stdout, stderr) => {
-      const code = !error ? 0 : typeof (error as { code?: unknown }).code === 'number' ? (error as { code: number }).code : null
+    execFile(file, argv, { timeout: ENGINE_PROBE_MS, maxBuffer: 64 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+      const code = !error ? 0 : typeof error.code === 'number' ? error.code : null
       resolve(code === null || error?.killed ? null : { code, output: `${stdout}\n${stderr}` })
     })
   })
@@ -1618,20 +1633,11 @@ export async function commandSupportsFlagInInteractiveShell(
     `case "$help" in *"$2"[!A-Za-z0-9-]*|*"$2") exit 0 ;; *) exit ${FLAG_UNSUPPORTED_EXIT} ;; esac`,
   ].join('\n')
   const [file, ...args] = engineShellArgv(interactive, [script, 'harness-engine-capability', command, flag])
-  return await new Promise((resolve) => {
-    execFile(
-      file,
-      args,
-      { timeout: 5_000 },
-      (error) => {
-        const answer: CommandFlagSupport = !error
-          ? 'supported'
-          : Number((error as { code?: number | string }).code) === FLAG_UNSUPPORTED_EXIT ? 'unsupported' : 'unknown'
-        if (answer === 'supported') flagSupportCache.set(key, stamp)
-        resolve(answer)
-      },
-    )
-  })
+  const ran = await askShell(file, args, { deadlineMs: ENGINE_PROBE_MS, maxBytes: SHELL_PROBE_MAX_BYTES })
+  const code = ran.ended === 'exited' ? ran.code : null
+  const answer: CommandFlagSupport = code === 0 ? 'supported' : code === FLAG_UNSUPPORTED_EXIT ? 'unsupported' : 'unknown'
+  if (answer === 'supported') flagSupportCache.set(key, stamp)
+  return answer
 }
 
 /** What a launch would add for its permission mode, and whether the engine on disk knows it. */

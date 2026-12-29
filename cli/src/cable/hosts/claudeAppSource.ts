@@ -26,7 +26,7 @@ import type { ClaudeAppSession, ClaudeAppStore, StoreFolders, StoreRead } from '
 import { observedAgentId } from './observed.js'
 import { observedTitle } from './observedTitle.js'
 import type { RingRank } from './select.js'
-import type { Caps, HostAgent, HostSource, PaneSwitch, SendResult } from './types.js'
+import type { Caps, HostAgent, HostSource, PaneSwitch, SendKind, SendResult } from './types.js'
 
 /** The least time between the starts of two passes (cmuxSource.ts's rule). */
 const GAP_MS = 250
@@ -188,12 +188,17 @@ export class ClaudeAppSource implements HostSource {
     return { status: true, voice: !!row && this.deps.canLink(row.localId), focus: true, answer: false }
   }
 
+  /** Its words go to the poll of the row's own session alone, by that session's id (appWake.ts). */
+  takesCard(agent: HostAgent): boolean {
+    return this.capabilities(agent).voice
+  }
+
   /** The words wake the row's session, named by the row as they arrive. A row no longer listed opens nothing. */
-  async send(agent: HostAgent, text: string): Promise<SendResult> {
+  async send(agent: HostAgent, text: string, what?: SendKind): Promise<SendResult> {
     const row = this.find(agent.id)
     if (!row) return { ok: false, reason: `${agent.name} did not answer.` }
     const { localId, agent: { id, sessionId, name } } = row
-    return this.deps.wake.send({ app: 'claude', localId, sessionId: sessionId!, agentId: id, name }, text)
+    return this.deps.wake.send({ app: 'claude', localId, sessionId: sessionId!, agentId: id, name }, text, what)
   }
 
   async focus(agent: HostAgent): Promise<boolean> {

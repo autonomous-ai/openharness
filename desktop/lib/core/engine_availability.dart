@@ -92,7 +92,9 @@ class EngineAvailability {
           ? (raw['lastUsedAt'] as num).toInt()
           : null,
       waitsForDownload: raw['waitsForDownload'] == true,
-      unavailable: raw['unavailable'] is String && (raw['unavailable'] as String).trim().isNotEmpty
+      unavailable:
+          raw['unavailable'] is String &&
+              (raw['unavailable'] as String).trim().isNotEmpty
           ? (raw['unavailable'] as String).trim()
           : null,
     );

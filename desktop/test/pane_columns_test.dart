@@ -90,6 +90,35 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  // The focused pane comes into view where the narrower drawing puts it, not
+  // where the wider one did, when a resize crosses the line in one step (#4811).
+  testWidgets(
+    'a browser narrowed past the line keeps the focused pane in view',
+    (tester) async {
+      final app = _threePanes();
+      final focused = app.panes.last;
+      app.focusPane(focused.id);
+
+      await _mount(
+        tester,
+        app,
+        size: const Size(1440, 470),
+        chrome: webWorkspaceChrome(app),
+      );
+      expect(_drawnColumns(tester, app), 3);
+      tester.view.physicalSize = const Size(768, 470);
+      await tester.pump();
+
+      expect(_drawnColumns(tester, app), 2);
+      expect(
+        tester.getRect(find.byKey(ValueKey('pane-frame:${focused.id}'))).bottom,
+        lessThanOrEqualTo(tester.getRect(find.byType(PaneGrid)).bottom),
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('a 768 px Desktop window keeps three columns', (tester) async {
     final app = _threePanes();
 

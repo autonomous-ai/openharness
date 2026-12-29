@@ -17,6 +17,7 @@ source = re.sub(r'^#include .*\n', '', (main / 'audio' / 'pro_recorder.c').read_
 code = r'''
 #include "audio/pro_recorder.h"
 #include "audio/voice_buffer.h"
+#include "cable/cable_frame.h"
 #include <assert.h>
 #include <pthread.h>
 #include <sched.h>
@@ -113,44 +114,72 @@ static void vTaskDelete(TaskHandle_t task) {
 static void *ram_psram_alloc(size_t bytes, const char *owner) { (void)owner; return calloc(1, bytes); }
 static void heap_caps_free(void *p) { free(p); }
 
-// The microphone: HEALTHY stops by itself after 64 reads; HELD records until the test stops or discards it.
+// The microphone: HEALTHY stops by itself after stop_at reads (65: 20 whole frames and 320 B); HELD records until the
+// test stops or discards it.
 enum { HEALTHY, HELD };
-static unsigned mode, reads, begins, ends, aborts;
+static unsigned mode, reads, begins, ends, aborts, stop_at = 65;
 static atomic_bool start_gate, first_read;
+static atomic_uint reads_seen;   // `reads`, for the test thread to watch
 static atomic_uint cancels;
 static unsigned cancels_at_begin;
 static char expected[24], cancelled[24];
+static const char *expected_reply;   // the card's row a clip replies to; NULL: a plain message
 static bool audio_capture_start(void) { while (!atomic_load(&start_gate)) sched_yield(); return true; }
 static int audio_capture_read(uint8_t *out, int capacity);
 static void audio_capture_stop(void) {}
 static unsigned audio_capture_overruns(void) { return 0; }
 // The cable: what the daemon hears about each clip.
-static bool pro_cable_voice_begin(const char *agent, const char *lang, int rate, const char *upload) {
+static bool pro_cable_voice_begin(const char *agent, const char *lang, int rate, const char *upload, const char *reply) {
     assert(!strcmp(agent, "agent") && !strcmp(lang, "en") && rate == AUDIO_SAMPLE_RATE && !strcmp(upload, expected));
+    assert(expected_reply ? reply && !strcmp(reply, expected_reply) : !reply);
     begins++; cancels_at_begin = atomic_load(&cancels);
     return true;
 }
-static bool pro_cable_voice_pcm(const uint8_t *pcm, size_t n) { (void)pcm; assert(begins == 1 && n); sched_yield(); return true; }
-static bool pro_cable_voice_end(const char *upload) { assert(!strcmp(upload, expected)); ends++; return true; }
+// Defined after the source, where VOICE_CHUNK is.
+static bool pro_cable_voice_pcm(const uint8_t *pcm, size_t n);
+static bool pcm_fails;          // the cable could not take a frame: the clip is aborted
+static unsigned frames, short_frames;
+static size_t pcm_bytes;
+// How many of the next voice.end / voice.abort "discarded" sends the cable cannot take (#5475): each try is counted.
+static unsigned end_fails, cancel_fails;
+static bool pro_cable_voice_end(const char *upload) {
+    assert(!strcmp(upload, expected)); ends++;
+    if (end_fails) { end_fails--; return false; }
+    return true;
+}
 static bool pro_cable_voice_abort(const char *upload, const char *why) {
     assert(!strcmp(upload, expected) && why && strcmp(why, "discarded")); aborts++; return true;
 }
 static bool pro_cable_voice_cancel(const char *upload) {
     assert(upload && upload[0]); snprintf(cancelled, sizeof cancelled, "%s", upload); atomic_fetch_add(&cancels, 1);
+    if (cancel_fails) { cancel_fails--; return false; }
     return true;
 }
 '''
 code += source
 code += r'''
+// #5475: whole VOICE_CHUNK frames while the clip runs, ~31 a second instead of 100; only its last may be shorter.
+static bool pro_cable_voice_pcm(const uint8_t *pcm, size_t n) {
+    (void)pcm; assert(begins == 1 && n && n <= VOICE_CHUNK);
+    assert(!short_frames);   // a short frame was the clip's last
+    if (n < VOICE_CHUNK) short_frames++;
+    frames++; pcm_bytes += n;
+    sched_yield();
+    return !pcm_fails;
+}
 static int audio_capture_read(uint8_t *out, int capacity) {
     // Paced behind the sender, so scheduler load never impersonates a stalled cable.
     while (voice_buffer_used(&s_buffer) > BUFFER_BYTES - (unsigned)capacity) {
         if (atomic_load(&s_stop)) return 0;
         sched_yield();
     }
-    memset(out, 0, (size_t)capacity);
-    reads++; atomic_store(&first_read, true);
-    if (mode == HEALTHY && reads == 64) atomic_store(&s_stop, true);
+    // A steady tone, 2,000 peak to peak: the meter's envelope (pro_rec_envelope) reads it while the mic is open.
+    for (int i = 0; i + 1 < capacity; i += 2) {
+        const int16_t v = (i / 2) % 2 ? 1000 : -1000;
+        memcpy(out + i, &v, sizeof v);
+    }
+    reads++; atomic_store(&reads_seen, reads); atomic_store(&first_read, true);
+    if (mode == HEALTHY && reads == stop_at) atomic_store(&s_stop, true);
     sched_yield();
     return capacity;
 }
@@ -165,23 +194,33 @@ static void wait_idle(void) {
     }
 }
 static unsigned clip;
-// Start a clip; the microphone opens once the test lets it.
+// Start a clip; the microphone opens once the test lets it. Every other clip is a card's Reply, so a plain clip right
+// after one shows the sender kept no row from it.
 static void start(unsigned m, char id[24]) {
-    mode = m; reads = begins = ends = aborts = 0;
+    mode = m; reads = begins = ends = aborts = frames = short_frames = 0; pcm_bytes = 0; atomic_store(&reads_seen, 0);
     atomic_store(&start_gate, false); atomic_store(&first_read, false);
     snprintf(id, 24, "%016x", ++clip);
     snprintf(expected, sizeof expected, "%s", id);
-    assert(pro_rec_start("agent", "en", id) && pro_rec_active());
+    expected_reply = clip % 2 ? "0a1b2c3d" : NULL;
+    assert(pro_rec_start("agent", "en", id, expected_reply) && pro_rec_active());
 }
 int main(void) {
     assert(pro_rec_init() && s_storage && s_capture_task && s_sender_task);
+    // A row id the sender cannot hold whole starts nothing, as pro_cable_send_open refuses it: cut, it names another row.
+    assert(!pro_rec_start("agent", "en", "0000000000000000", "0123456789abcdef") && !pro_rec_active());
     for (unsigned round = 0; round < 100; round++) {
         char recorded[24], ended[24], next[24];
         const unsigned base = atomic_load(&cancels);
         // Before the sender decides end or abort, its own voice.abort is the one: no "discarded" follows.
-        start(HELD, recorded); atomic_store(&start_gate, true);
+        // The envelope (#5448): none at the start, the tone's while the mic reads it, none once the clip is over.
+        start(HELD, recorded);
+        assert(pro_rec_envelope() == 0);
+        atomic_store(&start_gate, true);
         while (!atomic_load(&first_read)) sched_yield();
+        while (pro_rec_envelope() == 0) sched_yield();
+        assert(pro_rec_envelope() >= 1900 && pro_rec_envelope() <= 2000);
         pro_rec_cancel(recorded); wait_idle();
+        assert(pro_rec_envelope() == 0);
         assert(begins == 1 && aborts == 1 && !ends && atomic_load(&cancels) == base);
         // After voice.end, one voice.abort "discarded". The sender is parked so the cancel is still pending when the
         // next clip starts: it goes out before that clip's voice.begin. Repeats, an older clip and none send nothing.
@@ -189,6 +228,8 @@ int main(void) {
         start(HEALTHY, ended); atomic_store(&start_gate, true);
         while (!atomic_load(&parked)) sched_yield();
         assert(ends == 1 && !aborts && atomic_load(&cancels) == base);
+        // Every byte went, in whole frames, then the rest (#5475).
+        assert(pcm_bytes == 65 * CAPTURE_SAMPLES * 2 && frames == 21 && short_frames == 1);
         pro_rec_cancel(ended);
         pro_rec_cancel(ended); pro_rec_cancel(recorded); pro_rec_cancel("");
         start(HEALTHY, next); atomic_store(&park, false); atomic_store(&start_gate, true); wait_idle();
@@ -216,16 +257,46 @@ int main(void) {
         // With no next clip, the sender wakes for the cancel alone.
         pro_rec_cancel(next); wait_idle();
         assert(atomic_load(&cancels) == base + 3 && !strcmp(cancelled, next));
+        // A frame the cable could not take aborts the clip, as the screen shows: voice.abort, no voice.end.
+        pcm_fails = true;
+        start(HEALTHY, recorded); atomic_store(&start_gate, true); wait_idle();
+        assert(begins == 1 && frames == 1 && aborts == 1 && !ends);
+        pcm_fails = false;
+        // A clip that ends on a whole chunk (16 reads: 5 frames) sends no empty or short frame after it.
+        stop_at = 16;
+        start(HEALTHY, recorded); atomic_store(&start_gate, true); wait_idle();
+        assert(ends == 1 && frames == 5 && !short_frames && pcm_bytes == 5 * VOICE_CHUNK);
+        stop_at = 65;
+        // Discarded mid-chunk: the part chunk is never sent, only whole frames went before the voice.abort.
+        start(HELD, recorded); atomic_store(&start_gate, true);
+        while (atomic_load(&reads_seen) < 5) sched_yield();
+        pro_rec_abort(false); wait_idle();
+        assert(aborts == 1 && !ends && !short_frames && pcm_bytes % VOICE_CHUNK == 0);
+        // A voice.end the cable could not take is tried once more (#5475): the second goes.
+        end_fails = 1;
+        start(HEALTHY, recorded); atomic_store(&start_gate, true); wait_idle();
+        assert(ends == 2 && !aborts);
+        // A voice.abort "discarded" too: tried once more, the clip is not delivered.
+        const unsigned before = atomic_load(&cancels);
+        cancel_fails = 1;
+        pro_rec_cancel(recorded); wait_idle();
+        assert(atomic_load(&cancels) == before + 2 && !strcmp(cancelled, recorded));
+        // Neither try goes: the clip ends as one the cable failed, as a refused frame does (voice.abort, no end).
+        end_fails = 2;
+        start(HEALTHY, recorded); atomic_store(&start_gate, true); wait_idle();
+        assert(ends == 2 && aborts == 1 && !end_fails);
     }
     vTaskDelete(s_capture_task); vTaskDelete(s_sender_task); free(s_storage);
-    puts("Pro recorder: 600 offline clips; one voice.abort per discard, before the next voice.begin or alone, none for a closed, older or missing clip or a dead cable PASS");
+    puts("Pro recorder: 1100 offline clips; PCM in whole 1024 B frames until the clip's last, none empty, a part chunk never after a discard; a frame the cable refuses aborts the clip; a voice.end or discard it refuses is tried once more, an end refused twice aborts the clip; one voice.abort per discard, before the next voice.begin or alone, none for a closed, older or missing clip or a dead cable; each voice.begin names its own reply or none; the envelope none at the start, the tone's while read, none after PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='harness-pro-recorder-') as d:
     out = Path(d)
     (out / 'recorder.c').write_text(code)
+    # -fno-sanitize-recover=all: a sanitizer report aborts the test; by default UBSan prints it and exits 0.
     subprocess.run(['cc', '-std=c11', '-D_DEFAULT_SOURCE', '-Wall', '-Wextra', '-Werror', '-O1', '-g', '-pthread',
-                    '-fsanitize=' + os.environ.get('SANITIZERS', 'undefined,bounds'), '-I', str(main),
+                    '-fsanitize=' + os.environ.get('SANITIZERS', 'undefined,bounds'), '-fno-sanitize-recover=all',
+                    '-I', str(main),
                     '-I', str(main / 'audio'), str(out / 'recorder.c'), str(main / 'audio' / 'voice_buffer.c'),
                     '-o', str(out / 'recorder')], check=True)
     # run.sh has no per-file bound (the dial's CI gives each threaded test 120 s): a lost wakeup fails here, not at the

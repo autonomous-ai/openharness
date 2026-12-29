@@ -1,6 +1,8 @@
-import { readFile, readdir, realpath, stat } from 'node:fs/promises'
+import { readdir, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, join, relative } from 'node:path'
 import type { LiveEvent, SessionEvent } from '../../lib/normalize.js'
+import { builtinSqlite, type DatabaseLike } from '../../lib/sqliteBuiltin.js'
+import { openTranscript } from '../kit/transcriptOpen.js'
 import {
   CursorNormalizer,
   cursorMessagesToEvents,
@@ -36,13 +38,6 @@ interface PendingTask {
   attempts: number
 }
 
-interface Database {
-  prepare(sql: string): { get(...params: unknown[]): Record<string, unknown> | undefined }
-  close(): void
-}
-
-type DatabaseConstructor = new(path: string, options: { readOnly: boolean }) => Database
-
 const META_MAX_BYTES = 64 * 1024
 const RESOLVE_MAX_ATTEMPTS = 600
 
@@ -61,16 +56,6 @@ function isWithin(root: string, file: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !rel.startsWith('/') && !rel.startsWith('\\'))
 }
 
-async function databaseConstructor(): Promise<DatabaseConstructor | null> {
-  try {
-    const moduleName = 'node:sqlite'
-    const mod = await import(moduleName) as { DatabaseSync?: DatabaseConstructor }
-    return mod.DatabaseSync ?? null
-  } catch {
-    return null
-  }
-}
-
 async function readChildMeta(chatsRoot: string, dbPath: string): Promise<ChildMeta | null> {
   let actualRoot: string
   let actual: string
@@ -82,12 +67,12 @@ async function readChildMeta(chatsRoot: string, dbPath: string): Promise<ChildMe
   } catch {
     return null
   }
-  const DatabaseSync = await databaseConstructor()
+  const DatabaseSync = builtinSqlite()
   if (!DatabaseSync) return null
-  let db: Database | null = null
+  let db: DatabaseLike | null = null
   try {
     db = new DatabaseSync(actual, { readOnly: true })
-    const row = db.prepare("SELECT value FROM meta WHERE key = '0' LIMIT 1").get()
+    const row = db.prepare("SELECT value FROM meta WHERE key = '0' LIMIT 1").all()[0]
     const encoded = string(row?.value)
     if (!encoded || encoded.length > META_MAX_BYTES * 2 || encoded.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(encoded)) return null
     const decoded = Buffer.from(encoded, 'hex').toString('utf8')
@@ -179,7 +164,10 @@ async function childCompletion(
   const transcript = await findCursorTranscript(cursorHome, meta.agentId)
   if (!transcript) return null
   let raw: string
-  try { raw = await readFile(transcript, 'utf8') } catch { return null }
+  try {
+    const handle = await openTranscript(transcript)
+    try { raw = await handle.readFile('utf8') } finally { await handle.close() }
+  } catch { return null }
   const lines = raw.split('\n').filter((line) => line.trim())
   const terminal = terminalStatus(lines)
   if (!terminal.complete) return null

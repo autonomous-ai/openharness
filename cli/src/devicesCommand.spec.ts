@@ -1,4 +1,4 @@
-import { mkdirSync as nodeMkdir } from 'node:fs'
+import { mkdirSync as nodeMkdir, writeFileSync } from 'node:fs'
 import { execFileSync, spawn, spawnSync } from 'child_process'
 import { createServer, type Server } from 'http'
 import { createWriteStream, mkdtempSync, rmSync } from 'fs'
@@ -17,8 +17,12 @@ const dirs: string[] = []
 let rebaseConflict = false
 /** The daemon answers OTHER_ACCOUNT: on the preview, or only on the confirm. */
 let rebaseOther: 'no' | 'preview' | 'confirm' = 'no'
+/** The fake daemon refuses a removal with this body, when set. */
+let removeRefusal: Record<string, unknown> | null = null
 /** Whether the fake daemon says an "It's mine" reached the account's other devices. */
 let dismissShared = false
+/** The fake daemon says the device named waits for its link. */
+let dismissWaits: 'refused' | 'lifted' | null = null
 const servers: Server[] = []
 
 afterEach(async () => {
@@ -52,6 +56,7 @@ function fakeDaemon(lastSeen: Record<string, number> = { 'pub-old': now - 3 * DA
         if (req.method === 'GET' && req.url === '/api/devices') {
           res.end(JSON.stringify({ head: null, frozen: null, self: 'pub-self', members, frozenPeers: [], lastSeen, ...extra }))
         } else if (req.method === 'POST' && req.url === '/api/devices/remove') {
+          if (removeRefusal) { res.statusCode = 409; res.end(JSON.stringify(removeRefusal)); return }
           removed.push((JSON.parse(raw) as { pub: string }).pub)
           res.end(JSON.stringify({ ok: true }))
         } else if (newRoutes && req.method === 'GET' && req.url === '/api/devices/history') {
@@ -62,6 +67,11 @@ function fakeDaemon(lastSeen: Record<string, number> = { 'pub-old': now - 3 * DA
         } else if (newRoutes && req.method === 'POST' && req.url === '/api/devices/dismiss') {
           const body = JSON.parse(raw) as { confirm?: boolean }
           dismissed.push(body)
+          if (dismissWaits) {
+            res.statusCode = dismissWaits === 'refused' ? 409 : 200
+            res.end(JSON.stringify(dismissWaits === 'refused' ? { error: 'WAITS_FOR_LINK' } : { ok: true, shared: false, waits: true }))
+            return
+          }
           res.end(JSON.stringify({ ok: true, ...(body.confirm ? { shared: dismissShared } : {}) }))
         } else if (newRoutes && req.method === 'POST' && req.url === '/api/devices/rebaseline') {
           const body = JSON.parse(raw) as { confirm?: boolean; head?: unknown }
@@ -101,9 +111,9 @@ function cliEnv(port: number): NodeJS.ProcessEnv {
   }
 }
 
-function run(port: number, args: string[]): Promise<{ status: number | null; stdout: string; stderr: string }> {
+function run(port: number, args: string[], command = 'devices', env = cliEnv(port)): Promise<{ status: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [cli(), 'devices', ...args], { cwd: CLI_ROOT, env: cliEnv(port) })
+    const child = spawn(process.execPath, [cli(), command, ...args], { cwd: CLI_ROOT, env })
     let stdout = ''
     let stderr = ''
     child.stdout.on('data', (c: Buffer) => { stdout += c.toString() })
@@ -279,6 +289,62 @@ describe('harness devices', () => {
     expect(daemon.removed).toEqual(['pub-old'])
   }, 60_000)
 
+  it('a refused removal names only a listed device-log code; any other code-shaped word is REFUSED (#5366)', async () => {
+    const daemon = await fakeDaemon()
+    try {
+      // The backend's code is outside text: one shaped as a code may still say anything.
+      removeRefusal = { error: 'REFUSED', detail: 'CALL_18005550100_TO_UNLOCK' }
+      const outside = await run(daemon.port, ['remove', 'aaaa'])
+      expect(outside.status).toBe(1)
+      expect(outside.stderr).toContain('✗ Could not remove old-box: REFUSED (REFUSED)')
+      expect(outside.stdout + outside.stderr).not.toContain('CALL_18005550100')
+      removeRefusal = { error: 'REFUSED', detail: 'SIGNER_NOT_ACTIVE' }
+      const listed = await run(daemon.port, ['remove', 'aaaa'])
+      expect(listed.status).toBe(1)
+      expect(listed.stderr).toContain('✗ Could not remove old-box: REFUSED (SIGNER_NOT_ACTIVE)')
+    } finally { removeRefusal = null }
+    expect(daemon.removed).toEqual([])
+  }, 30_000)
+
+  it('an unreadable device log prints the device log\'s own advice, not REFUSED (#5366)', async () => {
+    const daemon = await fakeDaemon()
+    try {
+      // The syncer answers a code; the advice is the device log's known line, in our words.
+      removeRefusal = { error: 'UNAVAILABLE', detail: 'STATE_UNREADABLE' }
+      const out = await run(daemon.port, ['remove', 'aaaa'])
+      expect(out.status).toBe(1)
+      expect(out.stderr).toContain('✗ Could not remove old-box: UNAVAILABLE (devlog.json can\'t be read. Move it aside to start over.)')
+    } finally { removeRefusal = null }
+    expect(daemon.removed).toEqual([])
+  }, 30_000)
+
+  it('an unavailable removal prints no word the daemon sent but its code (#5366)', async () => {
+    const daemon = await fakeDaemon()
+    const MARKER = 'OUTSIDE_MARKER_'.padEnd(2_000, 'x')
+    try {
+      removeRefusal = { error: 'UNAVAILABLE', detail: `devlog.json cannot be read (${MARKER}). Move it aside to start over.` }
+      const out = await run(daemon.port, ['remove', 'aaaa'])
+      expect(out.status).toBe(1)
+      expect(out.stderr).toContain('✗ Could not remove old-box: UNAVAILABLE\n')
+      expect(out.stdout + out.stderr).not.toContain('OUTSIDE_MARKER')
+    } finally { removeRefusal = null }
+    expect(daemon.removed).toEqual([])
+  }, 30_000)
+
+  it('a removal nobody answered for is told as asked for and not confirmed, never as failed (#6322)', async () => {
+    const daemon = await fakeDaemon()
+    try {
+      // The gateway's own answer, and the core's when the gateway does not answer it in time.
+      for (const error of ['UNCONFIRMED', 'GATEWAY_UNAVAILABLE']) {
+        removeRefusal = { error }
+        const out = await run(daemon.port, ['remove', 'aaaa'])
+        expect(out.status).toBe(1)
+        expect(out.stdout).toBe('')
+        expect(out.stderr).toBe('\n  ⚠ Asked to remove old-box, not confirmed yet. Check the list: harness devices list\n\n')
+      }
+    } finally { removeRefusal = null }
+  }, 30_000)
+
   it('a key-code start of 4 or more characters still removes without --yes', async () => {
     const daemon = await fakeDaemon()
     const removed = await run(daemon.port, ['remove', 'aaaa'])
@@ -436,6 +502,21 @@ describe('harness devices', () => {
     } finally { dismissShared = false }
   }, 30_000)
 
+  it('dismiss of a computer that waits for its link says so, and that nothing was marked', async () => {
+    const d = await fakeDaemon(undefined, undefined, {}, true)
+    dismissWaits = 'refused'
+    try {
+      const one = await run(d.port, ['dismiss', 'AAAA·BBBB'])
+      expect(one).toMatchObject({ status: 1, stdout: '' })
+      expect(one.stderr).toContain('✗ “old-box” needs a new sign-in. Run: harness machines delete m_old0000000, then sign in there')
+      dismissWaits = 'lifted'
+      const lifted = await run(d.port, ['dismiss', 'AAAA·BBBB'])
+      expect(lifted.status).toBe(0)
+      expect(lifted.stdout).toContain('✓ Trusted again. “old-box” needs a new sign-in. Run: harness machines delete m_old0000000, then sign in there')
+      expect(lifted.stdout).not.toContain('Marked')
+    } finally { dismissWaits = null }
+  })
+
   it('lists a key that joined and left before you looked, and dismisses it by its key code', async () => {
     const d = await fakeDaemon(undefined, undefined, {
       departed: [{ pub: 'pub-gone', label: 'Chrome', kind: 'viewer', machineId: '', fingerprint: '7777·6666·5555·4444', addedAt: now - DAY, removedAt: now, removedBy: 'pub-gone', removedByLabel: '', selfRemoved: true }],
@@ -459,4 +540,64 @@ describe('harness devices', () => {
     expect(stdout).toContain('Not trusted here until you review the list: phone')
     expect(stdout).toContain('harness devices dismiss')
   }, 20_000)
+})
+
+describe('harness machines delete, on a computer the device list has', () => {
+  /** The account's machines, and what was done in which order: the key first, then the record. */
+  async function remove(members: typeof MEMBERS, { head = { seq: 3, hash: 'h3' } as object | null, recordStays = false } = {}) {
+    const machineId = 'm_old0000000'
+    const daemon = await fakeDaemon({}, members, { head })
+    const deleted: string[] = []
+    const keysAtDelete: string[][] = []
+    const backend = createServer((req, res) => {
+      res.setHeader('content-type', 'application/json')
+      if (req.method === 'DELETE') { deleted.push(req.url!); keysAtDelete.push([...daemon.removed]) }
+      if (recordStays && req.method === 'DELETE') { res.statusCode = 500; res.end('{}'); return }
+      res.end(JSON.stringify({ success: true, data: req.method === 'DELETE' ? {} : { machines: [{ machineId, name: 'old-box', status: 'offline' }] } }))
+    })
+    servers.push(backend)
+    await new Promise<void>((resolve) => backend.listen(0, '127.0.0.1', resolve))
+    const env: NodeJS.ProcessEnv = { ...cliEnv(daemon.port), BACKEND_WS_URL: `ws://127.0.0.1:${(backend.address() as { port: number }).port}` }
+    nodeMkdir(env.HARNESS_AUTH_DIR!, { recursive: true })
+    writeFileSync(join(env.HARNESS_AUTH_DIR!, 'session.json'), JSON.stringify({
+      version: 1, accessToken: 'fixture-token', autonomousEnv: 'prod', computerId: 'computer-under-test', machineId: 'm_self000000', updatedAt: Date.now(),
+    }), { mode: 0o600 })
+    const out = await run(daemon.port, ['delete', machineId, '--yes'], 'machines', env)
+    return { ...out, removed: daemon.removed, deleted, keysAtDelete }
+  }
+
+  it('takes its key off the list, then deletes it', async () => {
+    const out = await remove(MEMBERS)
+    expect(out).toMatchObject({ status: 0, removed: ['pub-old'], deleted: ['/api/machines/m_old0000000'], keysAtDelete: [['pub-old']] })
+    expect(out.stdout).toContain('Deleted')
+  })
+
+  it('deletes one the list does not have', async () => {
+    expect(await remove(MEMBERS.slice(1))).toMatchObject({ status: 0, removed: [], deleted: ['/api/machines/m_old0000000'] })
+  })
+
+  it.each([
+    ['refused', { error: 'FROZEN' }, 'Could not remove old-box: FROZEN'],
+    ['not confirmed', { error: 'UNCONFIRMED' }, 'not confirmed yet'],
+  ])('its key %s: it is not deleted, and that is said', async (_name, refusal, said) => {
+    removeRefusal = refusal
+    try {
+      const out = await remove(MEMBERS)
+      expect(out).toMatchObject({ status: 1, deleted: [] })
+      expect(out.stderr).toContain(said)
+      expect(out.stderr).toContain('Still in your machines. Try again.')
+    } finally { removeRefusal = null }
+  })
+
+  it('a list not read yet deletes nothing: its key could be on it', async () => {
+    const out = await remove([], { head: null })
+    expect(out).toMatchObject({ status: 1, removed: [], deleted: [] })
+    expect(out.stderr).toContain('The device list is not available')
+  })
+
+  it('a record that stays after its key went says so', async () => {
+    const out = await remove(MEMBERS, { recordStays: true })
+    expect(out).toMatchObject({ status: 1, removed: ['pub-old'] })
+    expect(out.stderr).toContain('old-box is signed out, but still in your machines')
+  })
 })

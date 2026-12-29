@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { inChild } from '../../testing/inChild.js'
+import { notAFile } from '../../testing/notAFile.js'
 import { codexToolDescriptor, readChildRollout, resolveChildRollout } from './subagent.js'
 
 let root = ''
@@ -70,6 +72,14 @@ describe('Codex child rollout reader', () => {
       clearEngineHomeFixture(process.env.ADAPTER_DATA_DIR!)
       homes.resetEngineHomes()
     }
+  })
+
+  it.skipIf(process.platform === 'win32')('a child transcript that is not a regular file is read as none', () => {
+    const other = join(root, 'other.jsonl')
+    notAFile(other)
+    const run = inChild(`const { readChildRollout } = await src('engines/codex/subagent.ts')
+      say({ child: readChildRollout(args[0]) })`, [other], 8_000)
+    expect(run).toMatchObject({ ended: true, said: { child: null } })
   })
 
   it('rejects unsafe child ids before walking the filesystem', () => {

@@ -1,8 +1,12 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { z } from 'zod'
+import { env } from '../config/env.js'
+import { acceptAccountDays, accountUsageOf } from '../lib/accountUsage.js'
+import { createRateLimiter } from '../lib/rateLimit.js'
 import { ingestProductUsage, ingestSetupUsage, productUsageChoice, setProductUsageChoice } from '../lib/productUsage.js'
 import { PRODUCT_FEEDBACK, PRODUCT_USAGE_MAX_COUNT, PRODUCT_USAGE_METRICS, PRODUCT_USAGE_SETUP_METRICS } from '../types/productUsage.js'
-import { DIAL_USAGE_METRICS } from '../types/dialUsage.js'
+import { ACCOUNT_DIAL_BOARDS, ACCOUNT_DIAL_COUNTS, ACCOUNT_DIAL_FLAGS, ACCOUNT_TURN_RANGES, ACCOUNT_USAGE_DAYS, ACCOUNT_USAGE_DIALS_MAX,
+  DIAL_RETIRED_METRICS, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_USAGE_MAX_COUNT, DIAL_USAGE_METRICS } from '../types/dialUsage.js'
 import { HUB_METRICS, HUB_REPORT_MAX_COUNTERS, HUB_REPORT_MAX_VALUE } from '../lib/hubMetricsContract.js'
 import { releaseBucket } from '../types/productHealthContract.js'
 import { sendError, sendSuccess } from '../utils/response.js'
@@ -15,8 +19,8 @@ const contextSchema = z.strictObject({
 })
 const daySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 // The dial's names live in a vocabulary of their own (types/dialUsage.ts), so the product one, whose bytes the CLI's
-// core shares, does not grow with them; a signed-in report may carry either.
-const REPORT_NAMES = [...PRODUCT_USAGE_METRICS, ...DIAL_USAGE_METRICS] as const
+// core shares, does not grow with them; a signed-in report may carry either. A retired name is still an older CLI's.
+const REPORT_NAMES = [...PRODUCT_USAGE_METRICS, ...DIAL_USAGE_METRICS, ...DIAL_RETIRED_METRICS] as const
 
 export const productUsageReportSchema = z.strictObject({
   context: contextSchema.optional(),
@@ -47,6 +51,30 @@ export const hubUsageSchema = z.strictObject({
   schemaVersion: z.literal(1), id: z.uuid(), day: daySchema,
   counters: z.partialRecord(z.enum(HUB_METRICS), z.number().int().min(1).max(HUB_REPORT_MAX_VALUE))
     .refine(c => Object.keys(c).length > 0 && Object.keys(c).length <= HUB_REPORT_MAX_COUNTERS),
+})
+
+/** Numbers by fixed names. A name a newer CLI knows and this backend does not is dropped, never stored or echoed. */
+const named = <Name extends string, Value extends z.ZodType>(names: readonly Name[], value: Value) => z.preprocess(
+  given => given && typeof given === 'object' && !Array.isArray(given)
+    ? Object.fromEntries(Object.entries(given).filter(([name]) => (names as readonly string[]).includes(name))) : given,
+  z.partialRecord(z.enum(names), value))
+const release = z.string().max(64).transform(releaseBucket)
+const count = z.number().int().min(0).max(DIAL_USAGE_MAX_COUNT)
+/** An account's own allowance, before the budget all share: its computers send a few times a day each. */
+export const accountDaysLimiter = createRateLimiter('account-days', 60_000, 60)
+export const ownDaysLimiter = createRateLimiter('own-account-days', 60_000, 20)
+/** One computer's days of a dial's use, for its account (#6375). The account is the signed-in one, never a field. */
+export const accountDaysSchema = z.strictObject({
+  schemaVersion: z.literal(1), revision: z.number().int().nonnegative(), machineId: z.string().min(1).max(64),
+  days: z.array(z.strictObject({
+    day: z.iso.date(), system: z.enum(['macos', 'linux', 'windows', 'other']).catch('other'), cli: release,
+    turns: z.number().int().min(0).max(ACCOUNT_TURN_RANGES.length - 1),
+    dials: z.record(z.string().regex(/^[0-9a-f]{16}$/), z.strictObject({
+      board: z.enum(ACCOUNT_DIAL_BOARDS).catch('other'), firmware: release, earlier: z.literal(true).optional(),
+      counts: named(ACCOUNT_DIAL_COUNTS, count).refine(counts => ACCOUNT_DIAL_FLAGS.every(flag => (counts[flag] ?? 0) <= 1)),
+    })).refine(dials => Object.keys(dials).length <= ACCOUNT_USAGE_DIALS_MAX),
+    agents: named(DIAL_USAGE_ENGINES, named(DIAL_USAGE_HOSTS, count)),
+  })).max(ACCOUNT_USAGE_DAYS).refine(days => new Set(days.map(({ day }) => day)).size === days.length),
 })
 
 /** A process-wide budget for untrusted signed-out counts, without collecting IPs or cookies.
@@ -99,7 +127,9 @@ function withoutUnknownCounters(body: unknown, allowed: Set<string>): { body: un
 
 export async function productUsageRoutes(app: FastifyInstance): Promise<void> {
   // Exhaustion loses measurement only; it never shares a gate with sign-in or product traffic.
-  const setupBudget = writeBudget(120, 4), hubBudget = writeBudget(240, 4)
+  const setupBudget = writeBudget(120, 4), hubBudget = writeBudget(240, 4), daysBudget = writeBudget(600, 8), ownDaysBudget = writeBudget(240, 4)
+  // What a computer asks before it counts or sends by account: `accountUsage` only while the backend's switch is on.
+  const settings = <T extends object>(choice: T) => ({ ...choice, ...env.ACCOUNT_USAGE_ON ? { accountUsage: true } : {} })
   // Parser errors can contain a piece of malformed JSON. Keep this plugin's errors out of the
   // generic logger/response handler, including failures before the route's schema check runs.
   app.setErrorHandler((error, _req, reply) => {
@@ -136,13 +166,38 @@ export async function productUsageRoutes(app: FastifyInstance): Promise<void> {
   })
   app.get('/api/product-usage/settings', async (req, reply) => {
     if (!req.user?.sub) return sendError(reply, 'Unauthorized', 'UNAUTHORIZED', 401)
-    return sendSuccess(reply, await productUsageChoice(req.user.sub))
+    return sendSuccess(reply, settings(await productUsageChoice(req.user.sub)))
   })
   app.post('/api/product-usage/settings', { bodyLimit: 128 }, async (req, reply) => {
     if (!req.user?.sub) return sendError(reply, 'Unauthorized', 'UNAUTHORIZED', 401)
     const parsed = choiceSchema.safeParse(req.body)
     if (!parsed.success) return sendError(reply, 'Invalid usage preference', 'INVALID_USAGE_PREFERENCE', 400)
-    return sendSuccess(reply, await setProductUsageChoice(req.user.sub, parsed.data.enabled))
+    return sendSuccess(reply, settings(await setProductUsageChoice(req.user.sub, parsed.data.enabled)))
+  })
+  // Five of the fullest days: a computer sends what fits, and the rest with its next.
+  app.post('/api/product-usage/days', { bodyLimit: 32_768 }, async (req, reply) => {
+    if (!req.user?.sub) return sendError(reply, 'Unauthorized', 'UNAUTHORIZED', 401)
+    const userId = req.user.sub
+    if (!(await accountDaysLimiter.allows(userId))) return sendBusy(reply, 'Usage measurement busy', 'USAGE_BUSY')
+    const parsed = accountDaysSchema.safeParse(req.body)
+    if (!parsed.success) return sendError(reply, 'Invalid usage days', 'INVALID_USAGE_DAYS', 400)
+    const { revision, machineId, days } = parsed.data
+    try {
+      const result = await daysBudget(() => acceptAccountDays(userId, { revision, machineId, days }))
+      if (result === 'busy') return sendBusy(reply, 'Usage measurement busy', 'USAGE_BUSY')
+      return sendSuccess(reply, result)
+    } catch (error) {
+      const busy = busyCategory(error)
+      if (busy) return sendBusy(reply, 'Usage measurement busy', busy)
+      return sendError(reply, 'Usage days unavailable', 'USAGE_UNAVAILABLE', 503)
+    }
+  })
+  // "See what's shared": the person's own rows, as they are kept.
+  app.get('/api/product-usage/days', async (req, reply) => {
+    if (!req.user?.sub) return sendError(reply, 'Unauthorized', 'UNAUTHORIZED', 401)
+    if (!(await ownDaysLimiter.allows(req.user.sub))) return sendBusy(reply, 'Try again in a moment', 'USAGE_BUSY')
+    const userId = req.user.sub, own = await ownDaysBudget(() => accountUsageOf(userId))
+    return own === 'busy' ? sendBusy(reply, 'Try again in a moment', 'USAGE_BUSY') : sendSuccess(reply, own)
   })
   app.post('/api/product-usage/feedback', { bodyLimit: 256 }, async (req, reply) => {
     if (!req.user?.sub) return sendError(reply, 'Unauthorized', 'UNAUTHORIZED', 401)

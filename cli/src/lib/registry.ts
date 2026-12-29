@@ -17,6 +17,7 @@ import { DSH_ID_RE } from '../dsh/id.js'
 import { AGENT_NAME_RE } from './engineLaunch.js'
 import { namingTitle } from './sessionTitle.js'
 import { reportedProfileHome, transcriptProject } from '../engines/discoveries.js'
+import { checkFolder, folders } from './folderCheck.js'
 import { automaticAgentName, engineLabel, isAutomaticName } from './agentNames.js'
 import {
   existsSync,
@@ -30,9 +31,12 @@ import {
 import { randomUUID } from 'crypto'
 import { join, basename, dirname, relative, isAbsolute } from 'path'
 import { machineNames } from './machineNames.js'
-import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
+import { IdentityReadUnavailable, TRANSCRIPT_REPLACED } from '../engines/kit/identityScan.js'
+import { windowsShape } from '../engines/kit/transcriptOpen.js'
+import { TRANSCRIPT_BACK } from './transcriptControls.js'
 import { env } from '../config/env.js'
-import { engineHomeSnapshot, sessionRoots, type EngineHomeSnapshot } from './engineHomes.js'
+import { nativeFileKey } from '../engines/kit/nativePaths.js'
+import { engineHomeSnapshot, homeHolding, sessionRoots, type EngineHomeSnapshot } from './engineHomes.js'
 import { transcriptRoot as TRANSCRIPT_ROOT, needsHomeCatalog, savedTranscriptEvidence, transcriptEvidence, transcriptRootEvidence } from '../engines/transcriptBindings.js'
 export { engineKeepsTranscriptFile } from '../engines/transcriptBindings.js'
 import { sessionStoreOf } from '../engines/sessionStoreContracts.js'
@@ -48,7 +52,7 @@ import { OPENCLAW_KEY } from '../engines/openclaw/contract.js'
 import { bootChanged, currentBootId } from './bootId.js'
 import { AtomicWriteUnconfirmed, atomicWriteJson, readPrivateStateFile, secureStateDirectory } from './secureState.js'
 import { REGISTRY_WRITE_DEADLINE_MS, RegistryPersistenceUnavailable, RegistryWriteQueue, prepareRegistryImage, privateRegistryDirectory, readPrivateRegistryFile, registryFileLock, type RegistryWriteDeadline } from './registryPersistence.js'
-import { mergeTerminalRuntimes, primaryRuntime, processIdentityKey, sameProcessIdentity, terminalPlacementKey, terminalRouteKey } from './terminalRuntime.js'
+import { mergeTerminalRuntimes, primaryRuntime, processIdentityKey, processIdentityOf, sameProcessIdentity, terminalPlacementKey, terminalRouteKey } from './terminalRuntime.js'
 import type { HookTerminalHint, ProcessIdentity, TerminalRuntimeRef } from './terminalTypes.js'
 import { externalReservations, externalResumePending, externalResumeIds, parseExternalResume, type ExternalResumeIntent } from './externalResume.js'
 import type { StartedBy } from './agentAttribution.js'
@@ -77,15 +81,18 @@ export interface LaunchPublicationInput {
   subscriptionModel?: string | null
   runtimes?: readonly TerminalRuntimeRef[]
   primaryRuntimeKey?: string
+  /** The home this publication settles, with the path and `resumeOnly` as they are from then on. */
+  home?: HomeFacts & { resumeOnly: boolean }
 }
 
 export type LaunchPublication = { state: 'not-published' } | { state: 'confirmed'; entry: RegisteredSession | null }
 
 /** A launch published `ready` and the row a hook's registration rebuilds without one are the same launch. Read
- *  apart, the second of two restarts took the engine down and answered AGENT_CHANGED (e2e/races.e2e.ts, 2026-11-17). */
+ *  apart, the second of two restarts took the engine down and answered AGENT_CHANGED (e2e/races.e2e.ts, 2026-11-17).
+ *  So are a row of no grid read back from disk, with no `gridWebSearch`, and the same row rebuilt, which has null. */
 function launchIdentity(row: RegisteredSession | undefined): string {
   return rowFingerprint({ launch: row?.launch?.state === 'ready' ? undefined : row?.launch, launchArgs: row?.launchArgs, grid: row?.grid,
-    gridLaunch: row?.gridLaunch, gridWebSearch: row?.gridWebSearch, subscriptionModel: row?.subscriptionModel, active: row?.active })
+    gridLaunch: row?.gridLaunch, gridWebSearch: row?.gridWebSearch ?? null, subscriptionModel: row?.subscriptionModel, active: row?.active })
 }
 
 /** A durable receipt grants only this installed owner and launch, including after a terminal await. */
@@ -102,9 +109,13 @@ function ownershipIdentity(row: RegisteredSession | undefined): string | undefin
     externalToken: row.externalResume?.token, evidenceRevision: row.evidenceRevision })
 }
 
+/** An agent's home with the transcript there. */
+export interface HomeFacts { home: string | null; transcriptPath: string }
+
+/** `home`: where a launch is on its way to, until the engine is proven there. The row keeps the home it is leaving. */
 export type AgentLaunch =
-  | { state: 'starting'; nativeToken?: string }
-  | { state: 'ready' }
+  | { state: 'starting'; nativeToken?: string; home?: HomeFacts }
+  | { state: 'ready'; home?: HomeFacts }
   | { state: 'failed'; error: string; detail?: string }
   /**
    * Not launched yet because the service its launch asks could not be asked (core/agents/heldLaunches.ts): a
@@ -114,6 +125,9 @@ export type AgentLaunch =
    * again by itself and clients see it starting (`guardHeld`, 2026-11-25).
    */
   | { state: 'held'; service: string; detail: string; nativeToken?: string; startsAgain?: true }
+
+/** The home [row]'s launch is on its way to. */
+export const pendingHome = (row: RegisteredSession | undefined): HomeFacts | undefined => row?.launch && 'home' in row.launch ? row.launch.home : undefined
 
 /** A launch the native guard held, to start again by itself: held, `startsAgain`, a `nativeToken`; any `sessionId`. */
 export function guardHeld(row: Pick<RegisteredSession, 'launch'> | undefined): boolean {
@@ -145,6 +159,11 @@ export interface RegisteredSession {
   active: boolean
   /** Harness-created panes can be rendered before their engine process exists. Absent on legacy rows. */
   launch?: AgentLaunch
+  /** A restart or a retarget started its engine in its pane and has not seen it: the one that comes up there is this
+   *  agent's (core/agents/restart.ts `namingNone`). Only with no process and nothing else said of its launch
+   *  (`awaitsEngine`), so whatever records its process, or ends or replaces its launch, ends the wait. Its value is the
+   *  terminal server the pane is on (core/agents/swap.ts `server`): on another, the pane of that id is not its. */
+  awaitsEngine?: string | true
   /** Fresh evidence is unavailable; retain the binding and expose its reason without persisting an authority verdict. */
   identityHold?: string
   /** Pending native hook evidence; it does not revoke an already-bound conversation. */
@@ -324,6 +343,12 @@ export interface RegisteredSession {
    */
   firstTaskTyped?: { text: string; at: number }
   /**
+   * Harness's words may still be in this agent's box, typed into the engine process named here: set, read and ended by
+   * core/leftInBox.ts, so a daemon restarted since never sends the next message joined to them. Only while the row has
+   * that process (`storedWordsInBox`). It holds nothing of the words, not even their length, and is never on the frame.
+   */
+  wordsInBox?: WordsInBox
+  /**
    * The creation receipt that made this row (a create's intent, a fork's receipt): the one a held first launch is
    * recovered from, its task read there and never put on the row (2026-11-25). Written once at registration, never on
    * the agent's frame. Dropped once a launch of the row is confirmed (an engine ran, a hook bound a session, its engine
@@ -373,8 +398,8 @@ export interface RegisteredSession {
    * history, the source left as it was. Recorded once at creation so the pane can say "forked from X"
    * and link back; `name` is the source's name at that moment, kept because the source may be renamed
    * or gone by the time anyone reads it. The source's session at that moment is kept too (see `ForkOrigin`),
-   * so a Change agent before the fork's first answer can hand over the history it inherited. Absent on every
-   * other agent.
+   * so a Change agent before the fork's first answer can hand over the history it inherited. Gone once the fork leaves
+   * the conversation that began as that copy. Absent on every other agent.
    */
   forkedFrom?: ForkOrigin | null
   /**
@@ -441,6 +466,9 @@ export interface RegisteredSession {
    */
   lastOpenedAt?: number
 }
+
+/** The process Harness typed the words into, and when the mark was set (ms epoch). */
+export interface WordsInBox { process: ProcessIdentity; at: number }
 
 /** A saved row's `touchedAt`, which rows saved before 2026-09-27 call `updatedAt`. */
 function savedTouchedAt(row: { touchedAt?: unknown; updatedAt?: unknown }): number | null {
@@ -511,6 +539,7 @@ const LOCK_DIR = join(env.ADAPTER_DATA_DIR, 'registry.json.lock')
 const PRE_V2_BACKUP_FILE = join(env.ADAPTER_DATA_DIR, 'registry.pre-v2.json')
 /** Written once this machine's saved agents are cleared of the permission modes Harness forced (`withoutForcedModes`). */
 const OWN_MODES_FILE = join(env.ADAPTER_DATA_DIR, 'registry-own-modes')
+let ownModesMarkerFailureLogged = false
 const NAME_OVERRIDES = new Map<string, string>()
 
 const PANE_RE = /^%\d+$/
@@ -586,9 +615,23 @@ function rowFingerprint(row: unknown): string {
 /** The new image is visible, but its directory has not confirmed durability yet. */
 const BINDING_RECOVERY_HOLD = 'Waiting for native evidence after a concurrent binding write.'
 export class RegistryOwnershipChanged extends IdentityReadUnavailable {}
-/** Two reasons a binding's publication is held, which a restart's log names by a fixed label (core/agents/restart.ts). */
-export const OBSERVATION_BATCH_INCOMPLETE = 'the registry observation batch is incomplete'
-export const SAVED_BINDING_CHANGED = 'the saved binding changed while its evidence was being read'
+/** Two reasons a binding's publication is held, each of which a log line names by its fixed label, never by its words: a
+ *  restart's (core/agents/restart.ts) and a resume's admission (Registry.resumePendingAgent). */
+const OBSERVATION_BATCH_INCOMPLETE = 'the registry observation batch is incomplete'
+const SAVED_BINDING_CHANGED = 'the saved binding changed while its evidence was being read'
+export const REGISTRY_HOLDS = [
+  [OBSERVATION_BATCH_INCOMPLETE, 'registry batch incomplete'],
+  [SAVED_BINDING_CHANGED, 'saved binding changed'],
+] as const
+/** Which hold refused a write, told by comparing its error's words with each hold's. */
+const HELD_BY = REGISTRY_HOLDS.map(([reason, label]) => ({ message: new IdentityReadUnavailable(reason).message, label }))
+/** A strict write made while a discovery batch is uncommitted, refused before anything of it was written. */
+class RegistryTransactionOpen extends Error {
+  constructor() { super('Cannot acknowledge a close intent inside an uncommitted registry transaction') }
+}
+/** How many passes in a row may refuse a write that waits for a commit (Registry.afterTransaction), each one opened while
+ *  the write waited its turn on the writer, before that refusal is its answer. */
+const AFTER_TRANSACTION_ATTEMPTS = 3
 
 /** Storage errors can quote file contents or paths. Only fixed categories cross this boundary, and the disk's
  *  code on `cause`, so the log line can say `ENOSPC` or `EROFS`. */
@@ -710,8 +753,15 @@ function paneProjection(runtimes: readonly TerminalRuntimeRef[]): string {
   return runtimes.length ? primaryRuntime({ runtimes }).paneId : ''
 }
 
+/** Whether [row]'s own `awaitsEngine` still holds, live and as read back from disk: a server is `<pid>:<start>`. */
+function awaitsEngine<T extends Pick<Partial<RegisteredSession>, 'awaitsEngine' | 'processIdentity' | 'launch' | 'engine'>>(row: T): row is T & { awaitsEngine: string | true } {
+  return (row.awaitsEngine === true || (typeof row.awaitsEngine === 'string' && /^\d+:\d+$/.test(row.awaitsEngine)))
+    && !row.processIdentity && (row.launch?.state ?? 'ready') === 'ready' && row.engine !== 'terminal'
+}
+
 function persistedRow(entry: RegisteredSession): RegisteredSession | Omit<RegisteredSession, 'tmuxPane'> {
-  const { identityHold: _hold, evidenceRevision: _revision, interpretationHold: _interpretation, admissionHold: _admission, ...saved } = entry
+  const { identityHold: _hold, evidenceRevision: _revision, interpretationHold: _interpretation, admissionHold: _admission, awaitsEngine: _awaits, ...rest } = entry
+  const saved: RegisteredSession = { ...rest, ...(awaitsEngine(entry) ? { awaitsEngine: entry.awaitsEngine } : {}) }
   if (saved.tmuxPane) return { ...saved, runtimes: saved.runtimes.map((runtime) => ({ ...runtime })) }
   const { tmuxPane: _legacy, ...row } = saved
   return { ...row, runtimes: row.runtimes.map((runtime) => ({ ...runtime })) }
@@ -751,7 +801,7 @@ export function strictPersistedRow(raw: unknown): RegisteredSession | null {
   // `forkedFrom` is out too, so an invalid one is dropped rather than spread back in as-is.
   // `swarmSkill` is a Swarm role a build before the Swarm was deleted (2026-11-14) saved: dropped, and gone from the file at
   // its next write. Remove it from here on or after 2027-01-14.
-  const { identityHold: _identityHold, evidenceRevision: _revision, interpretationHold: _interpretation, admissionHold: _admission, lastOpenedAt: rawOpenedAt, closePlan: rawClosePlan, forkedFrom: rawForkedFrom, scmLaunch: rawScmLaunch, launchModel: rawLaunchModel, externalResume: _externalResume, startedBy: rawStartedBy, parentAgentId: rawParentAgentId, launchArgs: rawLaunchArgs, browser: rawBrowser, quietTitle: rawQuietTitle, firstTask: _firstTask, firstTaskTyped: _firstTaskTyped, creationId: rawCreationId, openclawLocal: rawOpenclawLocal, earlierSessionIds: rawEarlierSessionIds, hermesHomeDerived: _hermesHomeDerived, swarmSkill: _retiredSwarmSkill, ...rest } = row as Partial<RegisteredSession> & { swarmSkill?: unknown }
+  const { identityHold: _identityHold, evidenceRevision: _revision, interpretationHold: _interpretation, admissionHold: _admission, lastOpenedAt: rawOpenedAt, closePlan: rawClosePlan, forkedFrom: rawForkedFrom, scmLaunch: rawScmLaunch, launchModel: rawLaunchModel, externalResume: _externalResume, startedBy: rawStartedBy, parentAgentId: rawParentAgentId, launchArgs: rawLaunchArgs, browser: rawBrowser, quietTitle: rawQuietTitle, firstTask: _firstTask, firstTaskTyped: _firstTaskTyped, wordsInBox: rawWordsInBox, creationId: rawCreationId, openclawLocal: rawOpenclawLocal, earlierSessionIds: rawEarlierSessionIds, hermesHomeDerived: _hermesHomeDerived, swarmSkill: _retiredSwarmSkill, awaitsEngine: _awaits, ...rest } = row as Partial<RegisteredSession> & { swarmSkill?: unknown }
   const lastOpenedAt = normalizedOpenedAt(rawOpenedAt)
   // Out of the spread for the same reason: a half-formed record is dropped, never relaunched with.
   const scmLaunch = parseScmLaunchRecord(rawScmLaunch)
@@ -763,6 +813,8 @@ export function strictPersistedRow(raw: unknown): RegisteredSession | null {
     ...rest,
     ...(externalResume ? { externalResume } : {}),
     ...storedFirstTask(row),
+    ...storedWordsInBox(rawWordsInBox, row.processIdentity),
+    ...(awaitsEngine(row) ? { awaitsEngine: row.awaitsEngine } : {}),
     ...(validCreationId(rawCreationId) ? { creationId: rawCreationId } : {}),
     ...(openclawLocal ? { openclawLocal } : {}),
     ...(earlierSessionIds ? { earlierSessionIds } : {}),
@@ -828,6 +880,16 @@ function storedFirstTask(row: { firstTask?: unknown; firstTaskTyped?: unknown })
   const { text, at } = row.firstTaskTyped && typeof row.firstTaskTyped === 'object' ? row.firstTaskTyped as Record<string, unknown> : {}
   if (typeof text === 'string' && text && typeof at === 'number' && Number.isFinite(at) && at > 0) return { firstTaskTyped: { text, at } }
   return typeof row.firstTask === 'string' && row.firstTask ? { firstTask: row.firstTask } : {}
+}
+
+/**
+ * The mark that words may be in the box, for a row whose engine is [process]: only whole, and only while that is the
+ * process they were typed into, as another one has another box. Copied field by field, so nothing else rides along.
+ */
+function storedWordsInBox(value: unknown, process: ProcessIdentity | null | undefined): Pick<RegisteredSession, 'wordsInBox'> {
+  const { process: typedInto, at } = (value && typeof value === 'object' ? value : {}) as Partial<Record<keyof WordsInBox, unknown>>
+  if (!validProcessIdentity(typedInto) || !sameProcessIdentity(typedInto, process)) return {}
+  return typeof at === 'number' && Number.isFinite(at) && at > 0 ? { wordsInBox: { process: processIdentityOf(typedInto), at } } : {}
 }
 
 /** The mark is kept only as `true` beside a home: anything else on disk is dropped, and the home is exported as before. */
@@ -913,12 +975,23 @@ function normalizedForkedFrom(value: unknown): { forkedFrom: ForkOrigin } | Reco
   }
 }
 
+/** A saved home is an absolute folder, or `null` for the machine's default. */
+function storedHomeFacts(value: unknown): HomeFacts | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const { home, transcriptPath } = value as Record<keyof HomeFacts, unknown>
+  if (home !== null && (typeof home !== 'string' || !isAbsolute(home)) || typeof transcriptPath !== 'string' || !isAbsolute(transcriptPath)) return undefined
+  return { home, transcriptPath }
+}
+
 function normalizedLaunch(value: unknown): AgentLaunch | undefined {
   if (!value || typeof value !== 'object') return undefined
   const launch = value as { state?: unknown; error?: unknown; detail?: unknown }
   const token = (value as { nativeToken?: unknown }).nativeToken
   const nativeToken = typeof token === 'string' && /^[a-f0-9-]{36}$/.test(token) ? token : undefined
-  if (launch.state === 'starting' || launch.state === 'ready') return { state: launch.state, ...(launch.state === 'starting' && nativeToken ? { nativeToken } : {}) }
+  if (launch.state === 'starting' || launch.state === 'ready') {
+    const home = storedHomeFacts((value as { home?: unknown }).home)
+    return { state: launch.state, ...(launch.state === 'starting' && nativeToken ? { nativeToken } : {}), ...(home ? { home } : {}) }
+  }
   if (launch.state === 'held') {
     const held = value as { service?: unknown; detail?: unknown }
     if (typeof held.service !== 'string' || !/^[a-z][a-z-]{0,39}$/.test(held.service) || typeof held.detail !== 'string') return undefined
@@ -1171,7 +1244,8 @@ function selectedRuntimeKey(runtimes: readonly TerminalRuntimeRef[], requested: 
 
 function isWithin(root: string, file: string): boolean {
   const rel = relative(root, file)
-  return rel === '' || (!rel.startsWith('..') && !rel.startsWith(`/`) && !rel.startsWith(`\\`))
+  // On Windows a file on another drive is answered as an absolute path.
+  return rel === '' || (!rel.startsWith('..') && !rel.startsWith(`/`) && !rel.startsWith(`\\`) && !isAbsolute(rel))
 }
 
 /**
@@ -1183,8 +1257,10 @@ function transcriptRoots(engine: AgentEngine, root: (() => string) | 'store', co
   return root === 'store' ? sessionRoots(engine, codexHome, snapshot) : [root()]
 }
 
-export function validTranscriptPath(engine: AgentEngine, filePath: string, codexHome?: string, allowMissing = false): boolean {
-  return checkTranscriptPath(engine, filePath, codexHome, allowMissing, false)
+/** On Windows a path that is not on a drive is none, and is not looked up. */
+export function validTranscriptPath(engine: AgentEngine, filePath: string, codexHome?: string, allowMissing = false,
+  platform: NodeJS.Platform = process.platform): boolean {
+  return !windowsShape(filePath, platform) && checkTranscriptPath(engine, filePath, codexHome, allowMissing, false)
 }
 
 /** Existing control candidates: an unreadable path cannot be excluded from a complete identity pool. */
@@ -1192,6 +1268,91 @@ export function inspectTranscriptPath(engine: AgentEngine, filePath: string, cod
   const proof = transcriptEvidence(engine, filePath, codexHome, allowMissing)
   proof.verify()
   return proof.valid
+}
+
+/** The row's field for the home its engine runs in. */
+const homeField = (engine: AgentEngine) => engine === 'codex' ? 'codexHome' as const : 'claudeHome' as const
+
+/** Whether [row] is in [home], with no other home pending. */
+const isIn = (row: RegisteredSession, home: string | null): boolean => !pendingHome(row) && (row[homeField(row.engine)] ?? null) === home
+
+/** What a launch put in a pane stands for on its row: its launch words, its grid and the grid's record, its model, the
+ *  home it is in. A relaunch's row takes them as it is respawned (`clearProcessIdentity`), as what runs there from then
+ *  on, and takes them back from its row before ([putBackPaneLaunch]) where that launch never ran (#6186). */
+export type PaneLaunch = Pick<LaunchPublicationInput, 'grid' | 'launchArgs' | 'gridLaunchRecord' | 'subscriptionModel' | 'home'>
+const PANE_LAUNCH_FIELDS = ['grid', 'launchArgs', 'gridLaunch', 'gridWebSearch', 'subscriptionModel', 'claudeHome', 'codexHome',
+  'transcriptPath', 'resumeOnly'] as const satisfies readonly (keyof RegisteredSession)[]
+
+/** [receipt], a caller's copy of a row, takes from [row] its process and what its pane's launch stands for: a relaunch's
+ *  receipt after its respawn's write ([PaneLaunch]), so the receipt still matches the row it wrote. */
+export function takePaneLaunch(receipt: RegisteredSession, row: RegisteredSession | undefined): void {
+  receipt.processIdentity = row?.processIdentity ?? null
+  if (!row) return
+  const into = receipt as unknown as Record<string, unknown>
+  for (const field of PANE_LAUNCH_FIELDS) {
+    if (row[field] === undefined) delete into[field]
+    else into[field] = structuredClone(row[field])
+  }
+}
+
+/** [launch] written on [candidate], a copy of [row]. */
+function withPaneLaunch(candidate: RegisteredSession, row: RegisteredSession, launch: PaneLaunch): void {
+  if (launch.home) {
+    const { home, transcriptPath, resumeOnly } = launch.home
+    // Settled there already: its conversation and path are the ones its engine announced.
+    if (!isIn(row, home)) candidate.transcriptPath = transcriptPath
+    candidate[homeField(candidate.engine)] = home
+    if (resumeOnly) candidate.resumeOnly = true
+    else delete candidate.resumeOnly
+  }
+  if (launch.grid !== undefined) candidate.grid = launch.grid
+  if (launch.launchArgs !== undefined) {
+    if (launch.launchArgs.length) candidate.launchArgs = launch.launchArgs
+    else delete candidate.launchArgs
+  }
+  if (launch.gridLaunchRecord !== undefined) {
+    candidate.gridLaunch = launch.gridLaunchRecord?.override ?? null
+    candidate.gridWebSearch = launch.gridLaunchRecord?.webSearch ?? null
+  }
+  if (launch.subscriptionModel !== undefined) candidate.subscriptionModel = launch.subscriptionModel
+}
+
+/** [before], whose home was pending, as a hook of its engine leaves it in [row] once it is settled in [home], the pending
+ *  one unless named: there, with the transcript the hook announced. [before] itself when no such hook has. */
+export function settledAs(before: RegisteredSession, row: RegisteredSession | undefined, home = pendingHome(before)?.home): RegisteredSession {
+  if (!pendingHome(before) || !row || !isIn(row, home!)) return before
+  const { codexHome, claudeHome, transcriptPath, evidenceRevision } = row
+  return { ...before, codexHome, claudeHome, transcriptPath, evidenceRevision, launch: { state: 'ready' } }
+}
+
+/** Throws unless the transcript of [facts] is in their home itself. Claude Code's evidence takes a file in any home known,
+ *  so a named home is asked for its own sessions folder: by the folder, since Codex writes its home's real path and the
+ *  list may name that home through a link. The default's is any home but the named one [row] leaves. */
+function verifyInHome(row: RegisteredSession, { home, transcriptPath }: HomeFacts): void {
+  const proof = transcriptEvidence(row.engine, transcriptPath, home ?? undefined), leaving = row[homeField(row.engine)]
+  const inHome = home === null
+    ? proof.valid && (!leaving || homeHolding(row.engine, transcriptPath, [leaving, null]) !== leaving)
+    : proof.matchingRoots.some(root => nativeFileKey(root.info)
+      === nativeFileKey(proof.files.locate(join(home, sessionStoreOf(row.engine)!.sessions.moved.folder))!.info))
+  if (!inHome) throw new IdentityReadUnavailable('the transcript is not in the home its launch was published with')
+  proof.verify()
+}
+
+/** Which of its two homes a hook proves [row] in while one is pending, as the row spells it: the pending one, asked about
+ *  first, or its own. `undefined`: neither holds the transcript, or not the one Codex [says] it runs in. */
+function homeProven(row: RegisteredSession, pending: HomeFacts, transcriptPath: string, says: string | undefined): string | null | undefined {
+  if (says !== undefined && homeHolding(row.engine, transcriptPath, [says]) === undefined) return undefined
+  return homeHolding(row.engine, transcriptPath, [pending.home, row[homeField(row.engine)] ?? null])
+}
+
+/** [row] with the transcript it knows in whichever of its two homes holds [path], while one is pending: none when neither
+ *  does. [path] itself need not be there. */
+export function rowInHomeOf(row: RegisteredSession | undefined, path: string | undefined): RegisteredSession | undefined {
+  const pending = pendingHome(row)
+  if (!row || !pending || !path) return row
+  const home = homeProven(row, pending, path, undefined)
+  if (home === undefined) return undefined
+  return home === pending.home ? { ...row, transcriptPath: pending.transcriptPath } : row
 }
 
 function checkTranscriptPath(engine: AgentEngine, filePath: string, codexHome: string | undefined, allowMissing: boolean, strict: boolean, snapshot?: EngineHomeSnapshot): boolean {
@@ -1259,6 +1420,9 @@ class Registry {
   private transactionCompletion: Promise<void> = Promise.resolve()
   private transactionDepth = 0
   private savePending = false
+  /** Saves asked for, and how many of them the last write that landed holds. While fewer, one waits its turn or failed. */
+  private savesAsked = 0
+  private savesLanded = 0
   private readonly afterTransactionCallbacks: Array<{ run: () => void; reject: (error: unknown) => void }> = []
   /** Root corruption/unknown schemas are read-only until the operator restores valid bytes. */
   private writeBlocked = false
@@ -1293,6 +1457,7 @@ class Registry {
   onEnter: ((engine: AgentEngine) => void) | null = null
 
   private index(entry: RegisteredSession, notify = true): void {
+    if (!awaitsEngine(entry)) delete entry.awaitsEngine
     this.agents.set(entry.agentId, entry)
     if (entry.sessionId) this.sessionIndex.set(entry.sessionId, entry.agentId)
     for (const runtime of entry.runtimes) this.runtimeIndex.set(terminalRouteKey(runtime), entry.agentId)
@@ -1330,6 +1495,8 @@ class Registry {
     entry.transcriptPath = null
     entry.source = null
     entry.lastTranscriptAt = Date.now()
+    // The copy it was forked as goes with the conversation: the next one here starts on its own.
+    delete entry.forkedFrom
   }
 
   /** Load persisted process agents. Invalid session bindings are released without dropping their agent.
@@ -1507,6 +1674,7 @@ class Registry {
         const now = Date.now()
         const active = !rebooted && raw.active !== false
         const launch = normalizedLaunch(raw.launch)
+        const processIdentity = !rebooted && validProcessIdentity(raw.processIdentity) ? raw.processIdentity : null
         const s: RegisteredSession = {
           schemaVersion: 2,
           active,
@@ -1524,6 +1692,9 @@ class Registry {
           ...storedHermesHomeDerived(raw),
           ...(typeof raw?.openclawStateDir === 'string' && raw.openclawStateDir ? { openclawStateDir: raw.openclawStateDir } : {}),
           ...storedFirstTask(raw),
+          ...storedWordsInBox(raw.wordsInBox, processIdentity),
+          // Not over a reboot: its pane is gone, and its id another's.
+          ...(!rebooted && awaitsEngine(raw) ? { awaitsEngine: raw.awaitsEngine } : {}),
           ...(validCreationId(raw.creationId) ? { creationId: raw.creationId } : {}),
           ...(storedOpenclawLocal(raw.openclawLocal) ? { openclawLocal: storedOpenclawLocal(raw.openclawLocal) } : {}),
           ...(earlierSessionKeys(raw.earlierSessionIds) ? { earlierSessionIds: earlierSessionKeys(raw.earlierSessionIds) } : {}),
@@ -1569,7 +1740,7 @@ class Registry {
           source: bound && typeof raw.source === 'string' ? raw.source : null,
           cliVersion: typeof raw.cliVersion === 'string' ? raw.cliVersion : null,
           model: modelString(raw.model),
-          processIdentity: !rebooted && validProcessIdentity(raw.processIdentity) ? raw.processIdentity : null,
+          processIdentity,
           registeredAt: typeof raw.registeredAt === 'number' ? raw.registeredAt : now,
           touchedAt: savedTouchedAt(raw) ?? now,
           lastHookAt: typeof raw.lastHookAt === 'number' ? raw.lastHookAt : (savedTouchedAt(raw) ?? now),
@@ -1630,7 +1801,7 @@ class Registry {
         return
       }
       if (changed) this.save()
-      if (ownModes) atomicWriteJson(OWN_MODES_FILE, Date.now(), 'trust')
+      if (ownModes) this.markOwnModes()
     } catch (error) {
       // Not the parse error's message: it quotes the rows around the fault, and they hold the person's harness names.
       if (error instanceof SyntaxError) this.quarantine('is not JSON')
@@ -1638,10 +1809,22 @@ class Registry {
         this.writeBlocked = true
         console.error('[registry] registry is unreadable; refusing to overwrite it:', errorKind(error))
       } else {
-        atomicWriteJson(OWN_MODES_FILE, Date.now(), 'trust')
+        this.markOwnModes()
       }
       // A genuinely absent file starts empty. A file that cannot be opened safely (a symlink, another
       // owner, open permissions) is left exactly as it is, and nothing is written over it.
+    }
+  }
+
+  /** A marker that cannot be written (a sandbox, a full disk) only means the next load sweeps the forced modes again:
+   *  no reason to fail the load or refuse the registry. Logged once per process, its kind only. */
+  private markOwnModes(): void {
+    try {
+      atomicWriteJson(OWN_MODES_FILE, Date.now(), 'trust')
+    } catch (error) {
+      if (ownModesMarkerFailureLogged) return
+      ownModesMarkerFailureLogged = true
+      console.error(`[registry] own-modes marker not written · ${errorKind(error)}`)
     }
   }
 
@@ -1765,12 +1948,15 @@ class Registry {
         if (!candidate.sessionId || !candidate.cwd) candidate.cwd = input.cwd ?? candidate.cwd
         candidate.processIdentity = processIdentity
         candidate.active = true
-        if (candidate.launch) candidate.launch = { state: 'ready' }
+        // A home still pending is settled with its transcript, by the engine's own hook: filled here, the row would keep
+        // the old home's transcript beside the new home.
+        const pending = pendingHome(candidate)
+        if (candidate.launch) candidate.launch = { state: 'ready', ...(pending ? { home: pending } : {}) }
         delete candidate.creationId
         if (input.gateway !== undefined) candidate.gateway = input.gateway
         if (input.grid !== undefined) candidate.grid = input.grid
-        if (input.codexHome && !candidate.codexHome) candidate.codexHome = input.codexHome
-        if (input.claudeHome && !candidate.claudeHome) candidate.claudeHome = input.claudeHome
+        if (input.codexHome && !candidate.codexHome && !pending) candidate.codexHome = input.codexHome
+        if (input.claudeHome && !candidate.claudeHome && !pending) candidate.claudeHome = input.claudeHome
         if (input.hermesHome && !candidate.hermesHome) candidate.hermesHome = input.hermesHome
         const fingerprint = rowFingerprint(persistedRow(candidate))
         if (fingerprint !== rowFingerprint(persistedRow(this.byAgent(agentId)!))) candidate.touchedAt = Date.now()
@@ -2000,34 +2186,44 @@ class Registry {
         touchedAt: Date.now(),
       }
       const verify = this.ownerGuard(entry.agentId, authority.current)
+      // Committed inside a reconcile pass's transaction too, as a new pane's admission is: refused there, its pane was
+      // closed and the person answered RESUME_UNCONFIRMED (4 of 20 Copilot resumes on a daemon, 2026-12-03).
       const receipt = await this.persist(deadline, true, false, undefined,
-        { agentId: entry.agentId, candidate: entry, verify, refresh: authority.refresh, resumed: true })
+        { agentId: entry.agentId, candidate: entry, verify, refresh: authority.refresh, resumed: true, allowTransaction: true })
       const committed = this.committedOwner(entry.agentId, receipt)
       if (!committed) return null
       this.terminalAvailableAgents.add(entry.agentId)
       return structuredClone(committed)
-    }).catch((error) => { console.error(`[registry] resume admission failed · ${errorKind(error)}`); return null })
+    }).catch((error) => {
+      // Its kind alone left an identity hold unplaced (`· Error` once, 2026-12-03): which hold, by its label.
+      console.error(`[registry] resume admission failed · ${errorKind(error)}${error instanceof IdentityReadUnavailable
+        ? ` · ${HELD_BY.find(held => held.message === error.message)?.label ?? 'other'}` : ''}`)
+      return null
+    })
   }
 
   /** Readiness, its native process and the launch words are one durable authority change. */
   async confirmLaunch(agentId: string, input: LaunchPublicationInput, authority: RegistryAuthority = {}): Promise<LaunchPublication> {
     this.writer.assertOpen()
-    const selected = this.byAgent(agentId)
+    const selected = structuredClone(this.byAgent(agentId))
     if (!selected || (!isTerminalEngine(selected.engine) && !validProcessIdentity(input.processIdentity))) return { state: 'not-published' }
     // A peer that recorded this same process while this write waited (discovery's pass over the pane: its confirmation,
     // active and ready, or the process and the grid its argv names after a retarget) wrote part of this launch, not
     // another owner's. Read apart, a resume that discovery beat answered RESUME_UNCONFIRMED over its running engine
     // (e2e/eagerOpenCode.e2e.ts, 2026-11-17). Any other process or field still ends the write.
-    const owners = [selected, { ...selected, processIdentity: input.processIdentity }].map(ownershipIdentity)
+    const owners = [selected, { ...selected, processIdentity: input.processIdentity }]
     const grids = input.grid === undefined ? [selected] : [selected, { ...selected, grid: input.grid }]
     const launches = grids.flatMap(row => [row, { ...row, active: true, launch: { state: 'ready' as const } }]).map(launchIdentity)
     const requested = structuredClone(input)
     const expires = Math.min(authority.expires ?? Infinity, performance.now() + REGISTRY_WRITE_DEADLINE_MS)
     const verify = () => {
-      if (authority.current?.() === false || !owners.includes(ownershipIdentity(this.byAgent(agentId)))) {
+      const row = this.byAgent(agentId), to = requested.home
+      // So did the engine's own hook that settled the home this publication names. Settled in another, the engine is there.
+      const as = (owner: RegisteredSession) => to ? settledAs(owner, row, to.home) : owner
+      if (authority.current?.() === false || !owners.some(owner => ownershipIdentity(as(owner)) === ownershipIdentity(row))) {
         throw new RegistryOwnershipChanged('the registry owner changed while its write was being prepared')
       }
-      if (!launches.includes(launchIdentity(this.byAgent(agentId)))) {
+      if (!launches.includes(launchIdentity(row)) || (to && pendingHome(as(selected)) && !pendingHome(row))) {
         throw new RegistryOwnershipChanged('the selected launch changed while its write was being prepared')
       }
     }
@@ -2038,20 +2234,14 @@ class Registry {
         return await this.writer.run(async deadline => {
           verify()
           if (!candidate) {
-            candidate = structuredClone({ ...this.byAgent(agentId)!, processIdentity: requested.processIdentity,
-              active: true, launch: { state: 'ready' as const }, touchedAt: Date.now() })
+            const row = this.byAgent(agentId)!
+            // Discovery can publish a restart's engine first, and knows no home: the engine's own hook settles it.
+            const home = requested.home ? undefined : pendingHome(row)
+            candidate = structuredClone({ ...row, processIdentity: requested.processIdentity,
+              active: true, launch: { state: 'ready' as const, ...(home ? { home } : {}) }, touchedAt: Date.now() })
             delete candidate.creationId
-            if (requested.grid !== undefined) candidate.grid = requested.grid
+            withPaneLaunch(candidate, row, requested)
             if (requested.gateway !== undefined) candidate.gateway = requested.gateway
-            if (requested.launchArgs !== undefined) {
-              if (requested.launchArgs.length) candidate.launchArgs = requested.launchArgs
-              else delete candidate.launchArgs
-            }
-            if (requested.gridLaunchRecord !== undefined) {
-              candidate.gridLaunch = requested.gridLaunchRecord?.override ?? null
-              candidate.gridWebSearch = requested.gridLaunchRecord?.webSearch ?? null
-            }
-            if (requested.subscriptionModel !== undefined) candidate.subscriptionModel = requested.subscriptionModel
             if (requested.runtimes !== undefined) {
               const routes = normalizedRuntimes(requested.runtimes)
               if (!routes.length) return { state: 'not-published' as const }
@@ -2068,8 +2258,13 @@ class Registry {
               return (live ? rowFingerprint(persistedRow(live)) : undefined) !== pending.before.get(id)
             })) throw new RegistryOwnershipChanged('the unconfirmed launch changed before recovery')
           }
+          // The home is looked at last, beside the write itself: the refresh before it can outlast a lookup's time.
+          const { transcriptPath } = candidate
           const receipt = await this.persist(deadline, true, false, undefined,
-            { agentId, candidate, verify, refresh: authority.refresh, allowTransaction: true })
+            { agentId, candidate, verify: () => {
+              verify()
+              if (requested.home) verifyInHome(this.byAgent(agentId)!, { home: requested.home.home, transcriptPath: transcriptPath! })
+            }, refresh: authority.refresh, allowTransaction: true })
           const committed = this.committedOwner(agentId, receipt)
           return { state: 'confirmed' as const,
             entry: committed && launchIdentity(committed) === launchIdentity(candidate) ? structuredClone(committed) : null }
@@ -2153,9 +2348,12 @@ class Registry {
       if (!entry) return null
       if (!entry.sessionId || !entry.transcriptPath) return structuredClone(entry)
       const proof = savedTranscriptEvidence(entry.engine, entry.sessionId, entry.transcriptPath, entry.codexHome ?? undefined)
+      // What was there was not its transcript: with that gone, its transcript may still come back, so the row stays held.
+      if (!proof.path && entry.identityHold === TRANSCRIPT_REPLACED && !existsSync(entry.transcriptPath)) throw new IdentityReadUnavailable('', TRANSCRIPT_REPLACED)
       // Stage the change without releasing the live index. A daemon-down hook may have bound another
       // conversation since load; a three-way save of this repair must never overwrite that newer bind.
       const candidate = { ...entry }
+      const recovering = entry.identityHold === TRANSCRIPT_REPLACED ? TRANSCRIPT_BACK : 'Waiting for transcript interpretation to recover.'
       if (!proof.path) Object.assign(candidate, { sessionId: '', boundAt: null, transcriptPath: null, source: null, lastTranscriptAt: Date.now() })
       else if (proof.path !== entry.transcriptPath) {
         candidate.transcriptPath = proof.path
@@ -2169,7 +2367,7 @@ class Registry {
       if (!saved) return null
       delete saved.identityHold
       saved.evidenceRevision = ++this.evidenceRevision
-      if (saved.sessionId) saved.interpretationHold = 'Waiting for transcript interpretation to recover.'
+      if (saved.sessionId) saved.interpretationHold = recovering
       else delete saved.interpretationHold
       return structuredClone(saved)
     })
@@ -2267,7 +2465,7 @@ class Registry {
         const released = { ...stolenFrom, sessionId: '', boundAt: null, transcriptPath: null,
           source: null, lastTranscriptAt: now }
         delete released.externalResume; delete released.resumeOnly
-        delete released.identityHold; delete released.interpretationHold
+        delete released.identityHold; delete released.interpretationHold; delete released.forkedFrom
         displaced = { agentId: stolenFrom.agentId, candidate: stolenFrom.active ? released : null }
         if (!stolenFrom.active) orphaned = { agentId: stolenFrom.agentId, sessionId }
       }
@@ -2302,19 +2500,32 @@ class Registry {
               ? copilotTranscriptPath(env.COPILOT_HOME, sessionId)
               : null
       const effectiveTranscriptPath = transcriptPath ?? (sameSession ? existing.transcriptPath : null) ?? derived ?? null
+      // A home still pending is settled by a hook of the engine in the row, with the transcript it announces: what any
+      // other look finds may be the copy in the home it left.
+      const homes = { codexHome: existing?.codexHome ?? null, claudeHome: existing?.claudeHome ?? null }
+      const pending = pendingHome(existing)
+      if (pending) {
+        if (!options.verifiedNativeSource || !validProcessIdentity(input.processIdentity)) return null
+        const home = homeProven(existing!, pending, transcriptPath!, input.codexHome)
+        if (home === undefined) {
+          console.log(`[launch] ${sid(agentId)} home still pending · the hook's transcript is in neither home, or not in the one its engine says`)
+          return null
+        }
+        homes[homeField(engine)] = home
+      }
       // Native evidence is staged before terminal adoption, displacement or any live publication.
       const evidenceUnder = (profile: string | undefined) => effectiveTranscriptPath ? transcriptEvidence(engine, effectiveTranscriptPath,
         profile, !transcriptPath && derived === effectiveTranscriptPath ? 'derived' : false) : undefined
       // A home the hook says of its own environment fills a row that has none, and only once this session's transcript
       // is found under it. A home that does not hold it, or cannot be read, is no evidence: the transcript is taken as
       // it would be without it, and the registration goes on.
-      const reportedHome = processAgent?.codexHome ? null : reportedProfileHome(engine, input.codexHome)
+      const reportedHome = pending || homes.codexHome ? null : reportedProfileHome(engine, input.codexHome)
       let proof: ReturnType<typeof evidenceUnder>
       if (reportedHome) {
         try { proof = evidenceUnder(reportedHome) } catch (error) { if (!(error instanceof IdentityReadUnavailable)) throw error }
       }
       const refusedHome = !!reportedHome && !proof?.valid
-      if (!reportedHome || refusedHome) proof = evidenceUnder(processAgent?.codexHome ?? undefined)
+      if (!reportedHome || refusedHome) proof = evidenceUnder(homes.codexHome ?? undefined)
       if (proof && !proof.valid) {
         proof.verify()
         if (!proof.files.file(effectiveTranscriptPath!, true)) throw new IdentityReadUnavailable('the announced transcript is not yet available')
@@ -2345,9 +2556,18 @@ class Registry {
       // is kept when it does, else the transcript names the folder itself (`projectFolder` in Claude Code's
       // discovery contract, engines/kit/projectFolder.ts).
       const project = !sameSession && effectiveTranscriptPath && input.cwd ? transcriptProject(engine) : null
+      // A folder the check has not said answers is not resolved, as one whose real path cannot be read, and is checked
+      // for the next bind, unawaited: a hook has a few seconds (Codex's 5 s on Windows, PowerShell's start included), and
+      // a realpathSync of a share whose computer does not answer holds the core's loop for about 43 s (lib/folderCheck.ts).
+      const belongs = (folder: string): boolean | null => {
+        if (project!.directoryOf(folder) === basename(dirname(effectiveTranscriptPath!))) return true
+        if (folders.answered(folder)) return project!.belongs(folder, effectiveTranscriptPath!)
+        void checkFolder(folder).catch(() => {})
+        return null
+      }
       const cwd = project && effectiveTranscriptPath && input.cwd
-          && project.isProjectTranscript(effectiveTranscriptPath) && !project.belongs(input.cwd, effectiveTranscriptPath)
-        ? (existing?.cwd && project.belongs(existing.cwd, effectiveTranscriptPath) ? existing.cwd
+          && project.isProjectTranscript(effectiveTranscriptPath) && !belongs(input.cwd)
+        ? (existing?.cwd && belongs(existing.cwd) ? existing.cwd
           : project.cwdOf(effectiveTranscriptPath) ?? input.cwd)
         : baseCwd
       const retainEvidence = sameSession && existing.engine === engine && existing.transcriptPath === effectiveTranscriptPath
@@ -2356,6 +2576,7 @@ class Registry {
       // brings marked, never carried onto another home (which a relaunch would then fail to export).
       const hermesHomeDerived = !!hermesHome && (!!input.hermesHome && input.hermesHomeDerived
         || hermesHome === existing?.hermesHome && existing.hermesHomeDerived)
+      const boundProcess = validProcessIdentity(input.processIdentity) ? input.processIdentity : existing?.processIdentity ?? null
       const entry: RegisteredSession = {
         schemaVersion: 2,
         active: existing && isTerminalEngine(existing.engine) ? true : existing?.active ?? true,
@@ -2364,6 +2585,9 @@ class Registry {
         ...(retainEvidence && existing.interpretationHold ? { interpretationHold: existing.interpretationHold } : {}),
         // No `launch`: a hook is the engine reporting for duty, so whatever the launch was — starting,
         // or failed by a watcher that gave up too early — it is over, and the frame reads `ready`.
+        // Nor what a bind ends or never had: `creationId` (the engine ran and has its first task), `previousAgentId` (of
+        // the shell this pane was) and `launcherId` (old records alone). `admissionHold` is live: the commit puts it back.
+        ...(existing?.awaitsEngine ? { awaitsEngine: existing.awaitsEngine } : {}),
         agentId,
         sessionId,
         boundAt: isNew ? now : existing?.boundAt ?? now,
@@ -2411,10 +2635,10 @@ class Registry {
         cliVersion: input.cliVersion ?? existing?.cliVersion ?? null,
         // Chosen at agent_create, or filled once for a row with none: from the home its hook reports, when
         // this session's transcript is under it (above), or from the rollout its process holds open
-        // (openProcessAgent). Never changed once known — a hook-triggered bind must carry it forward or the
-        // very first SessionStart hook would silently wipe the agent's profile.
-        codexHome: existing?.codexHome ?? (refusedHome ? null : reportedHome),
-        claudeHome: existing?.claudeHome ?? null,
+        // (openProcessAgent). Changed once known by a launch into another home alone — a hook-triggered bind must carry
+        // it forward or the very first SessionStart hook would silently wipe the agent's profile.
+        codexHome: homes.codexHome ?? (refusedHome ? null : reportedHome),
+        claudeHome: homes.claudeHome,
         // The home the gate looked this session up in, or whatever the row already knew. Carried
         // forward like every field here: a bind REBUILDS the row, and a home dropped at the first hook
         // would send the mirror back to the default store (openharness#191).
@@ -2429,6 +2653,8 @@ class Registry {
         ...(existing?.firstTask ? { firstTask: existing.firstTask } : {}),
         // And the one typed and not yet confirmed: dropped here, a daemon restarted next would not know it was typed.
         ...(existing?.firstTaskTyped ? { firstTaskTyped: existing.firstTaskTyped } : {}),
+        // And that words may be in its box: a bind clears no box, and the next message would be sent joined to them.
+        ...storedWordsInBox(existing?.wordsInBox, boundProcess),
         dsh: existing?.dsh ?? null,
         dshRuntime: existing?.dshRuntime ?? null,
         agent: existing?.agent ?? null,
@@ -2437,6 +2663,11 @@ class Registry {
         ...(existing?.startedBy ? { startedBy: existing.startedBy } : {}),
         // And who it was, for the same reason: dropped at the first hook, the windows lost which harness started it.
         ...(existing?.parentAgentId ? { parentAgentId: existing.parentAgentId } : {}),
+        // And what it was forked from, while it is on the conversation that began as that copy: after a `/clear` a Change
+        // agent would hand over the history the person cleared, and in an older conversation, or the source's own, the
+        // turns from before the fork would be left out of its count. A row with no conversation is not `rebound` at a
+        // `/clear`: its hook says so (`clear` alone, as a Codex fork's own first hook may say `startup`).
+        ...(existing?.forkedFrom && !rebound && input.source !== 'clear' && existing.forkedFrom.sessionId !== sessionId ? { forkedFrom: existing.forkedFrom } : {}),
         // Whose guest's it is: dropped at the first hook, the guest would lose its own harness to the owner.
         ...(existing?.guest ? { guest: existing.guest } : {}),
         ...(existing?.bypassPermission ? { bypassPermission: true } : {}),
@@ -2445,7 +2676,7 @@ class Registry {
         // Keep alias reservations and profile arguments across the first hook and daemon restart.
         ...(existing?.externalResume && existing.engine === engine ? { externalResume: existing.externalResume } : {}),
         ...(existing?.terminalHost || existing && isTerminalEngine(existing.engine) ? { terminalHost: true } : {}),
-        processIdentity: validProcessIdentity(input.processIdentity) ? input.processIdentity : existing?.processIdentity ?? null,
+        processIdentity: boundProcess,
         registeredAt: existing?.registeredAt ?? now,
         touchedAt: now,
         lastHookAt: now,
@@ -2564,6 +2795,8 @@ class Registry {
       if (this.writeBlocked || !terminal || !holder || isTerminalEngine(archived.engine)
         || this.agents.has(archived.agentId) || (archived.sessionId && this.bySession(archived.sessionId)) || !validProcessIdentity(identity)) return null
       const candidate: RegisteredSession = { ...archived, active: true, launch: { state: 'ready' }, processIdentity: identity,
+        // The terminal row's is the newer, when it adopted this engine: one box, and that row goes.
+        wordsInBox: terminal.wordsInBox ?? archived.wordsInBox,
         runtimes: structuredClone(terminal.runtimes), primaryRuntimeKey: terminal.primaryRuntimeKey, tmuxPane: terminal.tmuxPane, touchedAt: Date.now() }
       // Its own engine ran on: the first launch was delivered, and a later one never reads its receipt again.
       delete candidate.creationId
@@ -2725,12 +2958,15 @@ class Registry {
     console.log(`[launch] ${agentId.slice(0, 8)} ${name(before)} → ${name(after)} · ${where}`)
   }
 
-  setLaunch(agentId: string, launch: AgentLaunch): RegisteredSession | null {
+  /** [home]: where that launch is, for a row that may name another. */
+  setLaunch(agentId: string, launch: AgentLaunch, home?: HomeFacts): RegisteredSession | null {
     this.writer.assertOpen()
     const entry = this.agents.get(agentId)
     if (!entry) return null
+    if (home) { entry[homeField(entry.engine)] = home.home; entry.transcriptPath = home.transcriptPath }
     const before = entry.launch
     entry.launch = normalizedLaunch(launch)
+    if (!awaitsEngine(entry)) delete entry.awaitsEngine
     // A held agent runs no engine yet: it is not active until its launch is.
     entry.active = launch.state !== 'failed' && launch.state !== 'held'
     entry.touchedAt = Date.now()
@@ -2766,7 +3002,9 @@ class Registry {
         Object.assign(next, { sessionId: session.sessionId, cwd: session.cwd, title: session.title || row.title,
           transcriptPath: session.transcriptPath, resumeOnly: true })
       }
-      const receipt = await this.persist(deadline, true, false, agentId, { agentId, candidate: next, verify, refresh: authority.refresh })
+      // Committed inside a reconcile pass's transaction too: refused there, as a resume's admission was (resumePendingAgent).
+      const receipt = await this.persist(deadline, true, false, agentId,
+        { agentId, candidate: next, verify, refresh: authority.refresh, allowTransaction: true })
       const committed = this.committedOwner(agentId, receipt)
       return committed ? structuredClone(committed) : null
     })
@@ -2780,7 +3018,8 @@ class Registry {
       verify()
       const row = this.byAgent(agentId)
       if (row?.externalResume?.phase !== 'cancelled') return false
-      await this.persist(deadline, true, false, agentId, { agentId, candidate: null, verify })
+      // Committed inside a reconcile pass's transaction too: refused there, as a resume's admission was (resumePendingAgent).
+      await this.persist(deadline, true, false, agentId, { agentId, candidate: null, verify, allowTransaction: true })
       if (this.byAgent(agentId)) return false
       this.terminalAvailableAgents.delete(agentId)
       return true
@@ -2797,7 +3036,8 @@ class Registry {
       if (row?.externalResume?.phase !== 'admitted' || row.launch?.state !== 'held') return null
       const next: RegisteredSession = { ...row, launch: { state: 'starting' }, active: true,
         externalResume: { ...row.externalResume, dispatched: true }, ...(firstTask ? { firstTask } : {}) }
-      const receipt = await this.persist(deadline, true, false, agentId, { agentId, candidate: next, verify })
+      // Committed inside a reconcile pass's transaction too: refused there, as a resume's admission was (resumePendingAgent).
+      const receipt = await this.persist(deadline, true, false, agentId, { agentId, candidate: next, verify, allowTransaction: true })
       const committed = this.committedOwner(agentId, receipt)
       if (committed && firstTask) firstTaskKept(agentId)
       return committed ? structuredClone(committed) : null
@@ -2805,7 +3045,18 @@ class Registry {
   }
 
   /** A backend may leave its guarded shell only after this exact native token is durable. */
-  async beginNativeDispatch(agentId: string, nativeToken: string, authority: RegistryAuthority = {}): Promise<RegisteredSession | null> {
+  beginNativeDispatch(agentId: string, nativeToken: string, authority: RegistryAuthority = {}): Promise<RegisteredSession | null> {
+    return this.beginLaunch(agentId, { state: 'starting', nativeToken }, {}, authority)
+  }
+
+  /** Durable before the old engine is stopped: the new launch's token, the pending home, no process, `resumeOnly`. With no
+   *  process, a late hook of the old engine no longer matches the row, and the new engine is found by its pane. */
+  beginHomeRestart(agentId: string, nativeToken: string, home: HomeFacts, authority: RegistryAuthority = {}): Promise<RegisteredSession | null> {
+    return this.beginLaunch(agentId, { state: 'starting', nativeToken, home: structuredClone(home) }, { processIdentity: null, resumeOnly: true }, authority)
+  }
+
+  private async beginLaunch(agentId: string, next: Extract<AgentLaunch, { state: 'starting' }>,
+    fields: Pick<RegisteredSession, 'resumeOnly'> & { processIdentity?: null }, authority: RegistryAuthority): Promise<RegisteredSession | null> {
     this.writer.assertOpen()
     const verifyOwner = this.ownerGuard(agentId, authority.current)
     const before = launchIdentity(this.byAgent(agentId))
@@ -2815,9 +3066,10 @@ class Registry {
         if (launchIdentity(this.byAgent(agentId)) !== before) throw new RegistryOwnershipChanged('the native launch changed before dispatch')
       }
       verify()
-      const row = this.byAgent(agentId), launch = normalizedLaunch({ state: 'starting', nativeToken })
-      if (!row || launch?.state !== 'starting' || launch.nativeToken !== nativeToken) return null
-      const candidate = { ...row, launch, active: true }
+      const row = this.byAgent(agentId), launch = normalizedLaunch(next)
+      // A token or a home that would not be read back is no record.
+      if (!row || launch?.state !== 'starting' || launch.nativeToken !== next.nativeToken || !launch.home !== !next.home) return null
+      const candidate = { ...row, ...fields, launch, active: true }
       const receipt = await this.persist(deadline, true, false, undefined, { agentId, candidate, verify, refresh: authority.refresh, allowTransaction: true })
       const committed = this.committedOwner(agentId, receipt)
       return committed && launchIdentity(committed) === launchIdentity(candidate) ? structuredClone(committed) : null
@@ -2952,6 +3204,7 @@ class Registry {
     const before = rowFingerprint(persistedRow(session))
     this.drop(session)
     session.processIdentity = processIdentity
+    if (!storedWordsInBox(session.wordsInBox, processIdentity).wordsInBox) delete session.wordsInBox
     // A Codex's argv, which cannot change under a running process, is the truth for this pid, and an engine with no
     // gateway Harness can see says null. Undefined (Claude Code, OpenCode and Hermes, whose hook says it, or a
     // relaunch) keeps what the row knew.
@@ -2965,15 +3218,40 @@ class Registry {
     return true
   }
 
-  /** Forget the process an agent was last seen as — its pane is gone, so the pid is gone with it. */
-  clearProcessIdentity(agentId: string): boolean {
+  /** Forget the process an agent was last seen as — its pane is gone, so the pid is gone with it. [awaited]: another is
+   *  about to start in that pane, on that server, and is this agent's (`awaitsEngine`), launched as [launch] says: the row
+   *  takes that in the same write, as what stands in its pane (#6186). */
+  clearProcessIdentity(agentId: string, awaited?: string | true, launch?: PaneLaunch): boolean {
     this.writer.assertOpen()
     const session = this.agents.get(agentId)
     if (!session) return false
-    if (!session.processIdentity) return true
+    if (!session.processIdentity && session.awaitsEngine === awaited && !launch) return true
     this.drop(session)
     session.processIdentity = null
+    if (awaited) session.awaitsEngine = awaited
+    else delete session.awaitsEngine
+    if (awaited && launch) withPaneLaunch(session, structuredClone(session), launch)
+    delete session.wordsInBox
     session.touchedAt = Date.now()
+    this.index(session)
+    this.save()
+    return true
+  }
+
+  /** [agentId]'s row as [before], one of it from before a relaunch, in what that launch would stand for ([PaneLaunch]): the
+   *  launch never ran in its pane, so the row keeps what last did (#6186). Its process is the caller's. */
+  putBackPaneLaunch(agentId: string, before: RegisteredSession): boolean {
+    this.writer.assertOpen()
+    const session = this.agents.get(agentId)
+    if (!session) return false
+    const was = rowFingerprint(persistedRow(session))
+    this.drop(session)
+    const row = session as unknown as Record<string, unknown>
+    for (const field of PANE_LAUNCH_FIELDS) {
+      if (before[field] === undefined) delete row[field]
+      else row[field] = structuredClone(before[field])
+    }
+    if (rowFingerprint(persistedRow(session)) !== was) session.touchedAt = Date.now()
     this.index(session)
     this.save()
     return true
@@ -2987,6 +3265,21 @@ class Registry {
     if (bypassPermission) session.bypassPermission = true
     else delete session.bypassPermission
     session.touchedAt = Date.now()
+    this.save()
+    return true
+  }
+
+  /** Marks that Harness's words may be in this agent's box, or with null that they are not (`wordsInBox`). False, and
+   *  nothing changed, for a mark of a process that is not the row's. `touchedAt` stays: this is nothing the agent did. */
+  setWordsInBox(agentId: string, mark: WordsInBox | null): boolean {
+    this.writer.assertOpen()
+    const session = this.agents.get(agentId)
+    if (!session) return false
+    const { wordsInBox } = storedWordsInBox(mark, session.processIdentity)
+    if (mark && !wordsInBox) return false
+    if (rowFingerprint(session.wordsInBox) === rowFingerprint(wordsInBox)) return true
+    if (wordsInBox) session.wordsInBox = wordsInBox
+    else delete session.wordsInBox
     this.save()
     return true
   }
@@ -3006,6 +3299,9 @@ class Registry {
     return true
   }
 
+  /** Stores a `cliVersion` written on its row by the engine's profile reader (core/engines/runtimeProfiles.ts). */
+  saveVersion(): void { void this.save() }
+
   /** Put a row back in the folder its transcript belongs to (cwdRepair.ts). Any engine, any value:
    *  the caller has already proved the new folder from the transcript. */
   setCwd(agentId: string, cwd: string): boolean {
@@ -3020,11 +3316,11 @@ class Registry {
 
   /** Fill in the profile a row did not know (its CODEX_HOME, which discovery found from the rollout its process holds
    *  open), for an engine whose sessions follow one (its session store's `sessions.profile`). Never overwrites: the
-   *  profile is chosen once, see `codexHome`. */
+   *  profile is chosen once, see `codexHome`. Not while a home is pending: its hook settles it with its transcript. */
   setCodexHome(agentId: string, codexHome: string): boolean {
     this.writer.assertOpen()
     const session = this.agents.get(agentId)
-    if (!session || !sessionStoreOf(session.engine)?.sessions.profile || session.codexHome) return false
+    if (!session || !sessionStoreOf(session.engine)?.sessions.profile || session.codexHome || pendingHome(session)) return false
     session.codexHome = codexHome
     session.touchedAt = Date.now()
     this.save()
@@ -3137,7 +3433,8 @@ class Registry {
     const next = titleDisplayName(title)
     const current = titleDisplayName(session.title)
     if (next === current) return session
-    // Only a title that changed pays for this: the sync reads every agent's title every 5 s, and most are as they were.
+    // Only a title that changed pays for this: each discovery pass works out every Codex and omp agent's title, and most are
+    // as they were.
     const naming = namingTitle(next, session)
     if (naming && (quiet || naming === session.quietTitle)) {
       if (naming === session.quietTitle) return session
@@ -3258,9 +3555,20 @@ class Registry {
     }
   }
 
-  /** Run a durability-sensitive action only after the current discovery batch has committed. */
+  /**
+   * Run a durability-sensitive action only after the current discovery batch has committed. Its write can then wait on the
+   * writer behind others while the next pass opens its transaction, and is refused when its turn comes: having written
+   * nothing, it runs again after that pass commits.
+   */
   async afterTransaction<T>(action: () => T | Promise<T>): Promise<T> {
     this.writer.assertOpen()
+    for (let attempt = 1; ; attempt++) {
+      try { return await this.afterCommit(action) }
+      catch (error) { if (!(error instanceof RegistryTransactionOpen) || attempt === AFTER_TRANSACTION_ATTEMPTS) throw error }
+    }
+  }
+
+  private afterCommit<T>(action: () => T | Promise<T>): Promise<T> {
     if (this.transactionDepth === 0) return this.transactionCompletion.then(action)
     return new Promise<T>((resolve, reject) => {
       this.afterTransactionCallbacks.push({ run: () => {
@@ -3291,7 +3599,17 @@ class Registry {
     return row && receipt !== undefined && ownershipIdentity(row) === receipt ? row : null
   }
 
+  /**
+   * Saves again what a write that failed left unsaved: rows, names, or a binding left unconfirmed, which the file holds
+   * though its caller was told it had failed. Each discovery pass asks, as one over agents that did not change saves
+   * nothing of its own (#5674). With nothing unsaved it does nothing, and a registry that may not be written is left alone.
+   */
+  saveUnsaved(): void {
+    if (!this.writeBlocked && (this.savesLanded < this.savesAsked || this.namesUnsaved || this.unconfirmedBinding)) void this.save()
+  }
+
   private save(): Promise<void> {
+    this.savesAsked++
     if (this.transactionDepth > 0) { this.savePending = true; return Promise.resolve() }
     if (this.pendingObservation) return this.pendingObservation
     let started = false
@@ -3378,7 +3696,7 @@ class Registry {
     // Discovery batches observations, but a recovered binding must be durable before interpretation
     // resumes. Commit a complete batch now; an incomplete batch remains held and retries next pass.
     if (this.transactionDepth > 0 && !exiting && !bindingCommit?.allowTransaction) {
-      if (strict) throw new Error('Cannot acknowledge a close intent inside an uncommitted registry transaction')
+      if (strict) throw new RegistryTransactionOpen()
       this.savePending = true
       return
     }
@@ -3395,6 +3713,7 @@ class Registry {
     let committedOwner: string | undefined
     try {
       deadline.check()
+      const asked = this.savesAsked
       const currentRows = new Map(this.list().map((entry) => {
         const row = structuredClone(persistedRow(entry)) as unknown as Record<string, unknown>
         return [entry.agentId, row] as const
@@ -3442,10 +3761,10 @@ class Registry {
       if (this.namesUnsaved) await this.persistNames(deadline)
       await privateRegistryDirectory(env.ADAPTER_DATA_DIR)
       deadline.check()
-      // Discovery still calls save on an unchanged observation so a daemon-down hook's commit is
+      // A save of rows that did not change still reads the file, so another process's commit is
       // noticed. If neither side changed, avoid the lock's process probe and all three fsyncs.
       // Read through the normal ownership/mode/no-symlink checks; timestamps cannot prove equality.
-      // A concurrent commit after this read is picked up on the next pass, as after a locked save.
+      // A concurrent commit after this read is picked up by the next save, as after a locked one.
       // Close intents always take the durable path, even when an identical request is retried.
       if (strict !== true && this.persistedContents !== null
         && currentRows.size === this.persistedBaseline.size
@@ -3453,7 +3772,10 @@ class Registry {
         && await readPrivateRegistryFile(FILE).catch(error => {
           if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
           throw error
-        }) === this.persistedContents) return
+        }) === this.persistedContents) {
+        this.savesLanded = asked
+        return
+      }
       await registryFileLock(env.ADAPTER_DATA_DIR, deadline, async checkOwner => {
         const latestValues: unknown[] = await (async () => {
           const contents = await readPrivateRegistryFile(FILE).catch(error => {
@@ -3668,6 +3990,7 @@ class Registry {
           throw error
         }
         this.unconfirmedBinding = null
+        this.savesLanded = asked
         this.persistedContents = contents
         for (const [id, intent] of capturedIntents) if (this.intended.get(id) === intent) this.intended.delete(id)
 
@@ -3716,8 +4039,9 @@ class Registry {
   }
 
   /**
-   * A names write that failed, tried again on every save until it lands. The rows heal on their own,
-   * because the next save sees them differ from what is on disk; names are written only on a rename,
+   * A names write that failed, tried again on every save until it lands, the next pass's included
+   * ([saveUnsaved]). The rows heal on their own, because the next save sees them differ from what is
+   * on disk; names are written only on a rename,
    * so a rename the daemon answered while the disk was full was lost to a restart that came before the
    * next rename (found end to end, e2e/diskfull.e2e.ts).
    */

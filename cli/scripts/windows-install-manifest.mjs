@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * An install manifest for `install.ps1 -Manifest`, made from a local build. Its inputs:
- * - the CLI bundle (dist/cli.js, dist/notify.mjs);
+ * - the CLI bundle (dist/cli.js, dist/notify.mjs, dist/inbox.mjs);
  * - a pty payload folder (harness-pty.exe, harness-launch.exe, harness.exe, conpty.dll, OpenConsole.exe, harness-serial.exe);
  * - nodejs.org's Windows zip, as downloaded.
  * It writes <out>/install-manifest.json and puts every file it names beside it, by relative name, so the folder can
@@ -9,7 +9,7 @@
  * (B5). It publishes nothing.
  *
  *   node scripts/windows-install-manifest.mjs --out <dir> --cli-dir dist --pty-dir <dir> \
- *     --node-zip node-v24.22.2-win-arm64.zip --version 0.3.120 [--pty-version 0.3.120]
+ *     --node-zip node-v24.22.3-win-arm64.zip --version 0.3.120 [--pty-version 0.3.120]
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -19,7 +19,7 @@ import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
 
 /** The payload's files, as install.ps1 ($HarnessPtyFiles) and publish-pty-payload.sh (FILES) name them. */
-export const PTY_FILES = ['harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', 'harness-tui.exe']
+export const PTY_FILES = ['harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe']
 const NODE_ZIP = /^node-(v\d+\.\d+\.\d+)-win-(x64|arm64)\.zip$/
 /** What ptyHost/launch.ts currentPtyVersion accepts as a version folder. */
 const PTY_VERSION = /^\d+(\.\d+)*$/
@@ -27,14 +27,14 @@ const PTY_VERSION = /^\d+(\.\d+)*$/
 const fileRef = (name, bytes) => ({ url: name, sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length })
 
 /** The document install.ps1 -Manifest reads: the cli, node and pty keys, each shaped as its published manifest's. */
-export function installManifest({ version, cli, notify, nodeZipName, nodeZip, ptyVersion, ptyZipName, ptyZip }) {
+export function installManifest({ version, cli, notify, inbox, nodeZipName, nodeZip, ptyVersion, ptyZipName, ptyZip }) {
   const match = NODE_ZIP.exec(nodeZipName)
   if (!match) throw new Error(`${nodeZipName} is not nodejs.org's Windows zip (node-vX.Y.Z-win-<x64|arm64>.zip)`)
   if (!PTY_VERSION.test(ptyVersion)) throw new Error(`pty version ${ptyVersion} is not a version folder name (digits and dots)`)
   const [, nodeVersion, arch] = match
   const platform = `win32-${arch}`
   return {
-    cli: { version, cli: fileRef('cli.js', cli), notify: fileRef('notify.mjs', notify) },
+    cli: { version, cli: fileRef('cli.js', cli), notify: fileRef('notify.mjs', notify), inbox: fileRef('inbox.mjs', inbox) },
     node: { [platform]: { version: nodeVersion, ...fileRef(nodeZipName, nodeZip), archiveRoot: nodeZipName.slice(0, -'.zip'.length) } },
     pty: { [platform]: { version: ptyVersion, ...fileRef(ptyZipName, ptyZip) } },
   }
@@ -69,12 +69,13 @@ function main() {
   mkdirSync(out, { recursive: true })
   copyFileSync(join(values['cli-dir'], 'cli.js'), join(out, 'cli.js'))
   copyFileSync(join(values['cli-dir'], 'notify.mjs'), join(out, 'notify.mjs'))
+  copyFileSync(join(values['cli-dir'], 'inbox.mjs'), join(out, 'inbox.mjs'))
   copyFileSync(values['node-zip'], join(out, nodeZipName))
   const zip = zipCommand(join(out, ptyZipName), values['pty-dir'])
   execFileSync(zip.file, zip.args, { cwd: zip.cwd, stdio: 'inherit' })
   const doc = installManifest({
     version,
-    cli: readFileSync(join(out, 'cli.js')), notify: readFileSync(join(out, 'notify.mjs')),
+    cli: readFileSync(join(out, 'cli.js')), notify: readFileSync(join(out, 'notify.mjs')), inbox: readFileSync(join(out, 'inbox.mjs')),
     nodeZipName, nodeZip: readFileSync(join(out, nodeZipName)),
     ptyVersion, ptyZipName, ptyZip: readFileSync(join(out, ptyZipName)),
   })

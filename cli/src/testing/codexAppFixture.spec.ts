@@ -1,12 +1,16 @@
 import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { afterEach, describe, expect, it } from 'vitest'
+import { builtinSqlite } from '../lib/sqliteBuiltin.js'
 import { codexAppFixture } from './codexAppFixture.js'
 
 const REFUSED = 'the Codex app fixture never writes the real ~/.codex'
+/** SQLite's WAL file header, and each frame's ahead of its page. */
+const WAL_HEADER = 32
+const WAL_FRAME_HEADER = 24
 
 // Only the constructor runs on a real place: it writes nothing, so even a fixture that accepted one leaves no trace.
 describe('codexAppFixture', () => {
@@ -41,6 +45,31 @@ describe('codexAppFixture', () => {
     const temp = mkdtempSync(join(tmpdir(), 'codex-app-fixture-'))
     temps.push(temp)
     expect(codexAppFixture(join(temp, '.codex')).home).toBe(join(temp, '.codex'))
+  })
+
+  // A flush a commit: on a host whose disk other processes keep flushing, 2,000 rows a commit each took 16 s (#5099). A
+  // read held open keeps the WAL the writer leaves, whose frames count the pages its commits wrote.
+  it('writes 2,000 rows as one commit', () => {
+    const temp = mkdtempSync(join(tmpdir(), 'codex-app-fixture-'))
+    temps.push(temp)
+    const fixture = codexAppFixture(join(temp, '.codex'))
+    fixture.threads([{ id: 'first', cwd: '/work/api' }])
+    const reader = new (builtinSqlite()!)(join(fixture.home, 'state_5.sqlite'), { readOnly: true })
+    const count = (): unknown => reader.prepare('SELECT count(*) AS n FROM threads').all()
+    try {
+      reader.exec('BEGIN')
+      expect(count()).toEqual([{ n: 1 }])
+      fixture.threads(Array.from({ length: 2_000 }, (_, i) => ({ id: `thread-${i}`, cwd: '/work/api', recencyAtMs: i })))
+      const [{ page_size: pageSize }] = reader.prepare('PRAGMA page_size').all() as Array<{ page_size: number }>
+      const frames = (statSync(join(fixture.home, 'state_5.sqlite-wal')).size - WAL_HEADER) / (WAL_FRAME_HEADER + pageSize)
+      // One commit writes each page it changed once: the rows' and their index's, about 200. A commit a row writes
+      // thousands.
+      expect(frames).toBeLessThan(400)
+      reader.exec('COMMIT')
+      expect(count()).toEqual([{ n: 2_001 }])
+    } finally {
+      reader.close()
+    }
   })
 
   // The daemon's watch reads the store the moment the fixture's open makes it, an empty file: on Linux that read's lock

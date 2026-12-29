@@ -1,0 +1,10 @@
+{
+  "id": "po_7RkW2mXq",
+  "object": "payout",
+  "destination": "ca_41JdPq",
+  "amount": 4200,
+  "currency": "usd",
+  "method": "standard",
+  "status": "pending",
+  "arrival_date": "2026-10-16"
+}

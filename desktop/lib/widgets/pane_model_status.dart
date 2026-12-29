@@ -127,19 +127,9 @@ class PaneModelNote extends StatelessWidget {
       },
       text: pick == null ? sentence : '$sentence —',
       tooltip: pick == null ? sentence : '$sentence — $kPickAnother',
-      action: pick == null
-          ? null
-          : TextButton(
-              onPressed: pick,
-              style: TextButton.styleFrom(
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                padding: _kChipPadding,
-                foregroundColor: AppColors.accent,
-                textStyle: grid.AppType.monoLabel(),
-              ),
-              child: const Text(kPickAnother),
-            ),
+      actions: [
+        if (pick != null) PaneNoteAction(label: kPickAnother, onPressed: pick),
+      ],
     );
   }
 }

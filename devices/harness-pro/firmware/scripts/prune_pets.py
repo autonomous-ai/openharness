@@ -10,7 +10,9 @@ scenes (pod_pet.c). So:
   * alert_scene becomes NULL; whatever only it reached (scenes, overlays, frame arrays) goes; relaxing_scene and
     working_alt (Claude's builder) stay;
   * the small frames only the WORKING / DONE loops use go, the kept frames are renumbered, and the
-    WORKING / DONE rows (never read) become {0,0}.
+    WORKING / DONE rows (never read) become {0,0};
+  * every six-field ht_cell_frame_t gets NULL,NULL for the Pro's two patch fields (pod_types.h; the dial has none),
+    so the host builds' -Wmissing-field-initializers stays on.
 The file is one C statement per line. Anything else unexpected stops the run before the file is touched.
 """
 import re
@@ -19,6 +21,7 @@ import sys
 STEPS, STATES, IDLE, ASKING = 24, 4, 0, 3
 IDENT = re.compile(r"[A-Za-z_]\w*")
 DEF = re.compile(r"static const [\w ]+? \**(\w+)(?:\[[^=]*\])? = \{.*\};$")
+FRAMES = re.compile(r"(static const ht_cell_frame_t \w+(?:\[\d+\])? = )\{(.*)\};")
 
 
 def fail(msg):
@@ -97,11 +100,25 @@ def main(path):
         if l.startswith("_Static_assert("):
             return all(stmts[n] in keep for n in IDENT.findall(l) if n in stmts)
         return True
-    out = "\n".join(l for i, l in enumerate(lines) if live(i, l)) + "\n"
-    removed = len(text) - len(out)
-    if removed:
+    kept = [l for i, l in enumerate(lines) if live(i, l)]
+
+    # 3. Pad each six-field frame with the Pro's patch fields (none of the dial's frames has a patch).
+    padded = 0
+    for i, l in enumerate(kept):
+        fm = FRAMES.fullmatch(l)
+        if not fm:
+            continue
+        fl = re.findall(r"\{[^{}]*\}", fm.group(2))
+        if ",".join(fl) != fm.group(2) or any(f.count(",") not in (5, 7) for f in fl):
+            fail(f"{fm.group(1)}: unexpected frame shape")
+        new = [f[:-1] + ",NULL,NULL}" if f.count(",") == 5 else f for f in fl]
+        padded += sum(a != b for a, b in zip(fl, new))
+        kept[i] = f"{fm.group(1)}{{{','.join(new)}}};"
+    out = "\n".join(kept) + "\n"
+    removed = len(text) - len(out) + len(",NULL,NULL") * padded   # bytes pruned, not counting the padding
+    if out != text:
         open(path, "w").write(out)
-    print(f"prune_pets: removed {removed} B from {path}")
+    print(f"prune_pets: removed {removed} B, padded {padded} frames with NULL,NULL in {path}")
 
 
 if len(sys.argv) != 2:

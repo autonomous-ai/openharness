@@ -1,0 +1,6 @@
+{
+  "currency": "GBP",
+  "deposit_pence": 1000,
+  "cancel_window_hours": "proposed: 24 or 48",
+  "late_return_fee_pence": 1500
+}

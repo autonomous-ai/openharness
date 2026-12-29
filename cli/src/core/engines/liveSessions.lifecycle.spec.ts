@@ -14,6 +14,7 @@ const reply = (ask: LivePull, over: Partial<LivePage> = {}): LivePage => ({ fram
   content: false, more: false, records: 0, turnFrom: 0, profileFrom: 0, end: 10, lastStarted: null, ...over })
 const frame: LiveFrame = { raw: 'record', profile: true, observe: true, events: [], replay: false,
   turn: { identity: 'turn', turnOpen: true, continued: false } }
+const REFUSED = new EngineLiveError('ENGINE_TRANSCRIPT_REFUSED')
 
 function setup(consoleLog = false) {
   const rows = new Map<string, RegisteredSession>()
@@ -48,6 +49,7 @@ describe('live session lifecycle', () => {
     p.live.changed('/unrelated')
     expect(await p.live.hold('a', '/wrong')).toBeNull()
     await p.live.follow(a)
+    p.deps.unwatch.mockClear() // Followed again, its path is watched anew.
     const hold = await p.live.hold('a', a.transcriptPath!)
     a.transcriptPath = '/private/new'
     const replacement = await p.prepare(a)
@@ -258,6 +260,127 @@ describe('live session lifecycle', () => {
     pending.reject(new EngineLiveError('ENGINE_TRANSCRIPT_CHANGED')); await failure
     p.live.setTail(s.sessionId, 3)
     expect(p.deps.reattach).not.toHaveBeenCalled()
+  })
+
+  it('a refused transcript has its row held, says no line of its own, and a held row\'s pulls end', async () => {
+    vi.useFakeTimers()
+    const p = setup(), s = p.session(); await p.attach(s)
+    const refused = vi.fn((row: RegisteredSession) => { row.identityHold = 'held'; row.evidenceRevision = 1 })
+    Object.assign(p.deps, { refused })
+    p.transport.pull.mockRejectedValue(REFUSED)
+    await expect(p.live.pollSession('s')).rejects.toMatchObject({ code: 'ENGINE_TRANSCRIPT_REFUSED' })
+    expect(refused).toHaveBeenCalledExactlyOnceWith(s)
+    const pulls = p.transport.pull.mock.calls.length
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(p.transport.pull).toHaveBeenCalledTimes(pulls)
+    expect(p.deps.log).not.toHaveBeenCalled()
+    expect(p.deps.reattach).not.toHaveBeenCalled()
+  })
+
+  it('a row not held yet is pulled again at its usual second, says no line, and recovers with its cursor', async () => {
+    vi.useFakeTimers()
+    const p = setup(), s = p.session(), refused = vi.fn()
+    const { cursor } = (await p.attach(s)).state.ask
+    Object.assign(p.deps, { refused }) // A Stop owns the row: nothing is held.
+    p.transport.pull.mockRejectedValueOnce(REFUSED).mockRejectedValueOnce(REFUSED)
+    await expect(p.live.pollSession('s')).rejects.toThrow()
+    const before = p.transport.pull.mock.calls.length
+    await vi.advanceTimersByTimeAsync(999)
+    expect(p.transport.pull).toHaveBeenCalledTimes(before)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(p.transport.pull).toHaveBeenCalledTimes(before + 1)
+    expect(refused.mock.calls).toEqual([[s], [s]])
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(p.transport.pull).toHaveBeenCalledTimes(before + 2)
+    expect(p.transport.pull.mock.lastCall![0].cursor).toEqual(cursor)
+    expect(refused).toHaveBeenCalledTimes(2)
+    expect(p.deps.log).not.toHaveBeenCalled()
+    expect(p.deps.reattach).not.toHaveBeenCalled()
+  })
+
+  // Not watched while it was not a regular file, it is heard again only once it is unwatched and watched
+  // (lib/pathToWatch.ts).
+  const watches = (p: ReturnType<typeof setup>) => [...p.deps.unwatch.mock.invocationCallOrder.map(order => [order, 'unwatch'] as const),
+    ...p.deps.watch.mock.invocationCallOrder.map(order => [order, 'watch'] as const)].sort(([a], [b]) => a - b).map(([, what]) => what)
+
+  it.each(['refused', 'changed'])('a transcript whose read was %s is watched anew at its first good page, and read once more then', async kind => {
+    vi.useFakeTimers()
+    const p = setup(), s = p.session(); await p.attach(s)
+    p.transport.pull.mockRejectedValueOnce(kind === 'refused' ? REFUSED : new EngineLiveError('ENGINE_TRANSCRIPT_CHANGED'))
+      .mockRejectedValueOnce(new EngineLiveError('ENGINE_UNAVAILABLE'))
+    await expect(p.live.pollSession('s')).rejects.toThrow()
+    await expect(p.live.pollSession('s')).rejects.toMatchObject({ code: 'ENGINE_UNAVAILABLE' })
+    expect(watches(p)).toEqual(['watch'])
+    if (kind === 'changed') { // As its re-attach does: under a hold, and followed no further.
+      const hold = await p.live.hold('s', s.transcriptPath!), candidate = await p.prepare(s)
+      expect(p.live.install(candidate)).toBe(true)
+      hold!.release()
+    }
+    const pulls = p.transport.pull.mock.calls.length
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(watches(p)).toEqual(['watch', 'unwatch', 'watch'])
+    expect(p.deps.unwatch).toHaveBeenCalledExactlyOnceWith(s.transcriptPath)
+    expect(p.deps.watch).toHaveBeenLastCalledWith(s.transcriptPath)
+    // What was written before it was watched again tells nothing.
+    await vi.advanceTimersByTimeAsync(40)
+    expect(p.transport.pull).toHaveBeenCalledTimes(pulls + 2)
+    await p.live.pollSession('s')
+    expect(watches(p)).toHaveLength(3)
+  })
+
+  it('a transcript whose re-attach was refused is watched anew at its tail\'s first good page', async () => {
+    const p = setup(), s = p.session(); await p.attach(s)
+    p.transport.pull.mockRejectedValueOnce(REFUSED)
+    await expect(p.prepare(s)).rejects.toThrow()
+    await p.live.pollSession('s')
+    expect(watches(p)).toEqual(['watch', 'unwatch', 'watch'])
+  })
+
+  it('a transcript followed again is watched anew; one that was not, or whose read failed otherwise, is not', async () => {
+    const p = setup(), s = p.session(); await p.attach(s)
+    p.transport.pull.mockRejectedValueOnce(new EngineLiveError('ENGINE_UNAVAILABLE'))
+    await p.live.pollAll(); await p.live.pollSession('s')
+    expect(watches(p)).toEqual(['watch'])
+    await p.live.follow(s)
+    expect(watches(p)).toEqual(['watch', 'unwatch', 'watch'])
+  })
+
+  it('an attach refused holds its row too; a binding that moved on, or no one to tell, holds nothing', async () => {
+    const p = setup(), s = p.session(), refused = vi.fn()
+    p.transport.pull.mockRejectedValue(REFUSED)
+    await expect(p.prepare(s)).rejects.toMatchObject({ code: 'ENGINE_TRANSCRIPT_REFUSED' }) // No `refused` given.
+    Object.assign(p.deps, { refused })
+    await expect(p.prepare({ ...s })).rejects.toMatchObject({ code: 'ENGINE_TRANSCRIPT_REFUSED' })
+    expect(refused).toHaveBeenCalledOnce()
+    expect(refused.mock.lastCall![0]).toBe(s) // The row as it is now, not the copy the attach was given.
+    const gone = p.prepare(s); p.rows.delete('s'); await expect(gone).rejects.toThrow()
+    expect(refused).toHaveBeenCalledOnce()
+    expect(p.deps.log).not.toHaveBeenCalled()
+  })
+
+  it('a read or an attach that fails for another reason holds nothing and says its line', async () => {
+    const p = setup(), s = p.session(), refused = vi.fn(); await p.attach(s)
+    Object.assign(p.deps, { refused })
+    p.transport.pull.mockRejectedValueOnce(new EngineLiveError('ENGINE_UNAVAILABLE')).mockRejectedValueOnce(new EngineLiveError('ENGINE_BUSY'))
+    await p.live.pollAll()
+    await expect(p.prepare(s)).rejects.toMatchObject({ code: 'ENGINE_BUSY' })
+    expect(refused).not.toHaveBeenCalled()
+    expect(p.deps.log).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['no one to tell', 'its row gone', 'attached anew', 'its turn closed'])('a refused read holds nothing: %s', async (kind) => {
+    const p = setup(), s = p.session(), refused = vi.fn()
+    const installed = await p.attach(s), candidate = await p.prepare(s)
+    if (kind !== 'no one to tell') Object.assign(p.deps, { refused })
+    const pending = deferred<LivePage>(), asked = p.transport.pull.mock.calls.length
+    p.transport.pull.mockReturnValueOnce(pending.promise)
+    const failure = expect(p.live.pollSession('s')).rejects.toMatchObject({ code: 'ENGINE_TRANSCRIPT_REFUSED' })
+    await vi.waitFor(() => expect(p.transport.pull).toHaveBeenCalledTimes(asked + 1))
+    if (kind === 'its row gone') p.rows.delete('s')
+    if (kind === 'attached anew') expect(p.live.install(candidate)).toBe(true)
+    if (kind === 'its turn closed') installed.state.handle.closeTurn('cancel')
+    pending.reject(REFUSED); await failure
+    expect(refused).not.toHaveBeenCalled()
   })
 
   it('bounds its fair queue and rejects queued work on shutdown', async () => {

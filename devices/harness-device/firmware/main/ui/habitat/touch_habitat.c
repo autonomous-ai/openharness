@@ -17,7 +17,7 @@
 static esp_lcd_touch_handle_t controller;
 static esp_lcd_panel_io_handle_t io;
 static TaskHandle_t touch_task_handle;
-static atomic_uint presses, failures, inferred, last_press;
+static atomic_uint presses, failures, inferred, last_press, last_down;
 static atomic_bool held, controller_ready;
 static void touch_irq(esp_lcd_touch_handle_t tp)
 {
@@ -89,6 +89,7 @@ static void task(void *arg)
             }
             if (down) {
                 last_good = now;
+                atomic_store(&last_down, (uint32_t)(now / 1000));
                 last_x = x;
                 last_y = y;
             }
@@ -172,10 +173,11 @@ void touch_init(void)
 uint32_t touch_activity_generation(void) { return atomic_load(&presses); }
 void touch_stats(touch_stats_t *out)
 {
-    uint32_t pressed_at = atomic_load(&last_press);
+    uint32_t pressed_at = atomic_load(&last_press), down_at = atomic_load(&last_down);
+    uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
     *out = (touch_stats_t){.presses = atomic_load(&presses),
-                           .last_press_ms_ago =
-                               (uint32_t)(esp_timer_get_time() / 1000) - pressed_at,
+                           .last_press_ms_ago = now - pressed_at,
+                           .last_down_ms_ago = now - down_at,
                            .read_failures = atomic_load(&failures),
                            .inferred_releases = atomic_load(&inferred),
                            .controller_ok = atomic_load(&controller_ready),

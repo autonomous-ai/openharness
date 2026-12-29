@@ -315,7 +315,7 @@ function saidAnswers(deps: ClientDeps): (key: string, place: () => Promise<Clien
  * with no Windows table to read, when the hints name no herdr pane in form or the caller is no pid; else the client's
  * place, its process alone (on Windows its window's owner) when no app holds it, `{}` when no client is found or it runs
  * inside a multiplexer; with `nest: 'herdr'` once a herdr server made the caller's terminal, told as soon as that is
- * read (OuterLookup's made). Never rejects.
+ * read (OuterLookup's made), `unread` when that could not be read. Never rejects.
  */
 export function createHerdrOuter(deps: HerdrOuterDeps): OuterLookup {
   const windows = deps.platform === 'win32' ? deps.windows : undefined
@@ -339,18 +339,21 @@ export function createHerdrOuter(deps: HerdrOuterDeps): OuterLookup {
   }
 
   /** The server that made the caller's terminal and the table it was read over; else the answer, said: `{}` when no
-   *  herdr server made it. */
-  const serverOf = async (pid: number): Promise<{ server: number; rows: readonly WindowsProcess[] } | ClientPlace> => {
+   *  herdr server made it, `unread` when that could not be read. */
+  const serverOf = async (pid: number): Promise<{ server: number; rows: readonly WindowsProcess[] } | (ClientPlace & { unread?: true })> => {
+    // A table or a terminal not read is no herdr saying the pane is not its own: an agent on herdr's page stays there
+    // (backlog 2026-11-30, pro-app-swipe point 5).
+    const unread = () => ({ ...said(deps, 'processes'), unread: true as const })
     // One read of the table serves the server's, the clients' and their apps' walks.
     const table: Promise<readonly WindowsProcess[]> = windows ? windows.processes() : deps.processes()
     const rows = await table.catch(() => undefined)
-    if (!rows) return said(deps, 'processes')
+    if (!rows) return unread()
     // The server is the herdr that made the caller's terminal, not the nearest among its parents: a terminal started
     // from a herdr pane has that server among its parents too, and keeps the pane's variables, yet its agents are in no
     // herdr client. The table holds no terminal: the caller's and its parents' are read. Windows names none: its maker
     // is the caller's nearest parent past shells and launchers.
     const maker = windows ? windowsPtyMaker(pid, rows) : await readPtyMaker(pid, rows, deps.tty).catch(() => null)
-    if (maker === null) return said(deps, 'processes')
+    if (maker === null) return unread()
     if (maker?.host !== 'herdr') {
       // Its own word: `none` is a herdr pane whose client was not found.
       deps.log('[device] herdr client · outside')

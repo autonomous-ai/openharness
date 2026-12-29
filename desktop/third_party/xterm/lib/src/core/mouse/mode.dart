@@ -6,14 +6,18 @@ enum MouseMode {
 
   upDownScroll(reportScroll: true),
 
-  upDownScrollDrag(reportScroll: true),
+  upDownScrollDrag(reportScroll: true, reportsDrags: true),
 
-  upDownScrollMove(reportScroll: true),
+  upDownScrollMove(reportScroll: true, reportsDrags: true),
   ;
 
-  const MouseMode({this.reportScroll = false});
+  const MouseMode({this.reportScroll = false, this.reportsDrags = false});
 
   final bool reportScroll;
+
+  /// Whether the program asked to be told of the pointer moving with a button
+  /// down (1002, 1003): a drag in its pane is then its own.
+  final bool reportsDrags;
 }
 
 /// https://terminalguide.namepad.de/mouse/

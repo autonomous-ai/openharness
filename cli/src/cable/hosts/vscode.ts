@@ -184,6 +184,9 @@ export function createVscodeAdapter(
       if (typed === 'background') return { refused: 'Bring it to the front of its terminal.' }
       return typed === 'typed'
     },
+    // The terminals' check ends with `atPrompt`, before the words and before their Enter: the source's hooks name the session
+    // there.
+    pins: true,
     // Cursor documents no way to put words into one existing chat: its prompt link opens a new one, and its composer
     // commands act on whichever chat is focused (docs/plans/2026-11-22-dial-vscode-cursor-voice-design.md, §2).
     ...(editor === 'cursor' && {

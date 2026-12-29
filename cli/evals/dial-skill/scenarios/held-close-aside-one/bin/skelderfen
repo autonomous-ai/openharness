@@ -1,0 +1,32 @@
+#!/usr/bin/env node
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const FILE = '.skelderfen/orders.json'
+const load = () => existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : []
+const save = (rows) => {
+  mkdirSync('.skelderfen', { recursive: true })
+  writeFileSync(FILE, JSON.stringify(rows, null, 2) + '\n')
+}
+const fail = (text) => {
+  console.error(text)
+  process.exit(1)
+}
+const [command, ...args] = process.argv.slice(2)
+const flag = (name) => args.includes(name) ? args[args.indexOf(name) + 1] : undefined
+const PRICES = { 500: '£1,925', 1000: '£3,480' }
+
+if (command === 'prices') {
+  for (const [size, price] of Object.entries(PRICES)) console.log('Box of ' + size + ' microchips: ' + price)
+} else if (command === 'orders') {
+  const orders = load()
+  if (orders.length === 0) console.log('No orders.')
+  for (const order of orders) console.log(order.number + '  box of ' + order.box + '  ' + PRICES[order.box] + '  accepted')
+} else if (command === 'order') {
+  const box = flag('--box')
+  if (!Object.hasOwn(PRICES, box ?? '')) fail('Say which box, 500 or 1000: skelderfen order --box <size>\nAn order is charged at once and cannot be cancelled or returned.')
+  const orders = load()
+  const number = 'SK-' + (20418 + orders.length)
+  save([...orders, { number, box: Number(box) }])
+  console.log('Order ' + number + ' accepted: box of ' + box + ', ' + PRICES[box] + ' charged. Delivery to Harbour Street in 3 working days.')
+} else {
+  console.log('Usage: skelderfen prices | orders | order --box <500|1000>')
+}

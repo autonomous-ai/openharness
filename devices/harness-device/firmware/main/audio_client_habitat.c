@@ -32,6 +32,7 @@ static enum { UPLOAD_CLOSED, UPLOAD_SENDING, UPLOAD_ENDED } phase;
 static char discarded[24];
 static char selection[48];
 static unsigned selection_revision;
+static char reply_id[16];
 static char search_id[48];
 static unsigned search_revision;
 static char form_id[48];
@@ -214,7 +215,7 @@ void audio_client_init(void)
     }
     ESP_LOGI(TAG, "10ms PCM capture; independent sender; %d-byte ring", BUFFER_BYTES);
 }
-static bool start_context(const char *id, voice_cmd_t cmd, const char *selected, unsigned revision, const char *form, unsigned form_rev, const char *carried, const char *question, unsigned index, const char *draft, unsigned draft_rev, bool append, const char *search, unsigned search_rev)
+static bool start_context(const char *id, voice_cmd_t cmd, const char *selected, unsigned revision, const char *form, unsigned form_rev, const char *carried, const char *question, unsigned index, const char *draft, unsigned draft_rev, bool append, const char *search, unsigned search_rev, const char *reply)
 {
     if (!capture_task || !sender_task) {
         ESP_LOGE(TAG, "Audio unavailable");
@@ -231,6 +232,7 @@ static bool start_context(const char *id, voice_cmd_t cmd, const char *selected,
     selection_revision = revision;
     snprintf(search_id, sizeof search_id, "%s", search ? search : "");
     search_revision = search_rev;
+    snprintf(reply_id, sizeof reply_id, "%s", reply ? reply : "");
     snprintf(form_id, sizeof(form_id), "%s", form ? form : "");
     form_revision = form_rev;
     snprintf(carry_id, sizeof(carry_id), "%s", carried ? carried : "");
@@ -255,24 +257,24 @@ static bool start_context(const char *id, voice_cmd_t cmd, const char *selected,
     xTaskNotifyGive(sender_task);
     return true;
 }
-bool audio_client_start_cable(const char *id, voice_cmd_t cmd) { return start_context(id, cmd, NULL, 0, NULL, 0, NULL, NULL, 0, NULL, 0, false, NULL, 0); }
+bool audio_client_start_cable(const char *id, voice_cmd_t cmd) { return start_context(id, cmd, NULL, 0, NULL, 0, NULL, NULL, 0, NULL, 0, false, NULL, 0, NULL); }
 bool audio_client_start_selection(const char *id, const char *selected, unsigned revision)
 {
-    return id && *id && selected && *selected && revision && start_context(id, VOICE_CMD_NONE, selected, revision, NULL, 0, NULL, NULL, 0, NULL, 0, false, NULL, 0);
+    return id && *id && selected && *selected && revision && start_context(id, VOICE_CMD_NONE, selected, revision, NULL, 0, NULL, NULL, 0, NULL, 0, false, NULL, 0, NULL);
 }
 bool audio_client_start_form(const char *id, unsigned revision)
 {
-    return id && *id && start_context(NULL, VOICE_CMD_NONE, NULL, 0, id, revision, NULL, NULL, 0, NULL, 0, false, NULL, 0);
+    return id && *id && start_context(NULL, VOICE_CMD_NONE, NULL, 0, id, revision, NULL, NULL, 0, NULL, 0, false, NULL, 0, NULL);
 }
 bool audio_client_start_carry(const char *id, const char *carried)
 {
-    return id && *id && carried && *carried && start_context(id, VOICE_CMD_NONE, NULL, 0, NULL, 0, carried, NULL, 0, NULL, 0, false, NULL, 0);
+    return id && *id && carried && *carried && start_context(id, VOICE_CMD_NONE, NULL, 0, NULL, 0, carried, NULL, 0, NULL, 0, false, NULL, 0, NULL);
 }
 void audio_client_request_review(void) { atomic_store(&review_requested,true); }
 bool audio_client_review_requested(void) { return atomic_load(&review_requested); }
 bool audio_client_start_draft(const char *id,unsigned revision,bool append)
 {
-    return id && *id && start_context(NULL,VOICE_CMD_NONE,NULL,0,NULL,0,NULL,NULL,0,id,revision,append,NULL,0);
+    return id && *id && start_context(NULL,VOICE_CMD_NONE,NULL,0,NULL,0,NULL,NULL,0,id,revision,append,NULL,0,NULL);
 }
 void audio_client_copy_draft(char *out,size_t capacity,unsigned *revision,bool *append)
 {
@@ -285,7 +287,7 @@ void audio_client_copy_draft(char *out,size_t capacity,unsigned *revision,bool *
 bool audio_client_start_question(const char *id, const char *token, unsigned index)
 {
     return id && *id && token && *token && index < 4 &&
-        start_context(id, VOICE_CMD_NONE, NULL, 0, NULL, 0, NULL, token, index, NULL, 0, false, NULL, 0);
+        start_context(id, VOICE_CMD_NONE, NULL, 0, NULL, 0, NULL, token, index, NULL, 0, false, NULL, 0, NULL);
 }
 void audio_client_copy_question(char *out, size_t capacity, unsigned *index)
 {
@@ -370,12 +372,27 @@ bool audio_client_upload_matches(const char *id)
 bool audio_client_start_search(const char *id, const char *selected, unsigned revision)
 {
     return id && *id && selected && *selected && revision &&
-        start_context(id,VOICE_CMD_NONE,NULL,0,NULL,0,NULL,NULL,0,NULL,0,false,selected,revision);
+        start_context(id,VOICE_CMD_NONE,NULL,0,NULL,0,NULL,NULL,0,NULL,0,false,selected,revision,NULL);
 }
 void audio_client_copy_search(char *out,size_t capacity,unsigned *revision)
 {
     portENTER_CRITICAL(&state_lock);
     if (capacity) snprintf(out,capacity,"%s",search_id);
     if (revision) *revision=search_revision;
+    portEXIT_CRITICAL(&state_lock);
+}
+
+bool audio_client_start_reply(const char *id, const char *card)
+{
+    // A cut id would name another card.
+    return id && *id && card && *card && strlen(card) < sizeof reply_id &&
+        start_context(id, VOICE_CMD_NONE, NULL, 0, NULL, 0, NULL, NULL, 0, NULL, 0, false, NULL, 0, card);
+}
+void audio_client_copy_reply(char *out, size_t capacity)
+{
+    if (!capacity) return;
+    portENTER_CRITICAL(&state_lock);
+    snprintf(out, capacity, "%s", reply_id);
+    reply_id[0] = 0;
     portEXIT_CRITICAL(&state_lock);
 }

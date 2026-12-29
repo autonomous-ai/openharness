@@ -8,7 +8,10 @@ import 'package:xterm/utils.dart' show traceText;
 import 'package:xterm/xterm.dart';
 
 import '../core/crash_log.dart';
+import '../logging/app_log.dart';
 import '../logging/typing_trace.dart';
+import '../state/sent_messages.dart';
+import '../ws/ws_conn.dart' show maxReconnectDelay, reconnectDelay;
 import 'control_chord.dart';
 import 'keyframe_write.dart';
 import 'screen_snapshot.dart';
@@ -121,10 +124,31 @@ class UploadProgress {
       );
 }
 
+/// How an upload ended ([TerminalSession.pasteImage], [TerminalSession.pasteFile]).
+enum UploadEnd {
+  /// The computer pressed the paste key.
+  pasted,
+
+  /// It surely isn't in the prompt: it was never begun, or it ended before its last piece had left the phone.
+  notSent,
+
+  /// Its last piece had left the phone, and then came an error, a lost line, or no answer. An error too: the computer
+  /// may have failed after the paste.
+  unknown,
+}
+
 /// Internal bookkeeping for one in-flight upload — see [TerminalSession._uploadBytes]. Two
 /// Completers rather than one, since "the daemon accepted the announcement" and "the transfer is
 /// over (however it ended)" are resolved at different points and by different frames.
 class _ActiveUpload {
+  _ActiveUpload(this.totalBytes);
+
+  final int totalBytes;
+
+  /// Bytes on their way or there. The daemon names no upload in its answers: one it can't be giving yet, to more than
+  /// this or to all of an upload that isn't all sent, is a late one about the upload before.
+  int sent = 0;
+
   Completer<bool> beginAccepted = Completer<bool>();
   final Completer<bool> finished = Completer<bool>();
 
@@ -152,6 +176,47 @@ class _ActiveUpload {
 const _uploadAlreadyInProgress =
     'an upload is already in progress on this pane';
 
+/// The one way a message goes to an agent: its computer types it, with what its prompt has already. Whether it left; the
+/// box and [sent] are as before where it didn't.
+Future<bool> sendMessage(
+  Future<bool> Function(String type, Map<String, dynamic> payload) send,
+  SentMessages? sent,
+  String machineId,
+  String agentId,
+  String content, {
+  String? engine,
+  Attached? attached,
+  bool marksPuts = false,
+}) async {
+  final box = sent?.attachments(machineId, agentId);
+  final shown = box?.inPrompt;
+  final messageId = sent?.begin(
+    machineId,
+    agentId,
+    content,
+    attached: attached,
+  );
+  var left = false;
+  try {
+    left = await send('message', {
+      'content': content,
+      'agentId': agentId,
+      if (engine != null && engine.isNotEmpty) 'engine': engine,
+      'mode': 'auto',
+      if (sent?.answers(machineId) ?? false) 'messageId': messageId,
+      // This app's own puts are marked: the message may go in with them, and waits for anyone else's.
+      if (marksPuts) 'marksPuts': true,
+    });
+  } finally {
+    if (left) {
+      if (shown != null) box!.leave(shown);
+    } else if (messageId != null) {
+      sent?.notSent(messageId);
+    }
+  }
+  return left;
+}
+
 /// One controller stream for one remote Harness agent.
 ///
 /// Sequence corruption is recovered with bounded resync retries and one clean
@@ -166,7 +231,9 @@ class TerminalSession extends ChangeNotifier {
   final String machineId;
   final String agentId;
   String agentName;
-  final String? engineId;
+
+  /// Follows the daemon's re-labels — see [setEngineId].
+  String? engineId;
 
   /// What the view's scroll mirror knows of this agent's rows — kept by the app
   /// for the agent, not the session, so it outlives every keyframe and every
@@ -216,9 +283,47 @@ class TerminalSession extends ChangeNotifier {
   /// them back, screens kept, once the new socket is up.
   final bool Function()? onTransportSilent;
 
+  /// The daemon closed this stream, driven or [watching], because no heartbeat kept its lease
+  /// ([leaseLapsedReason]), as it does to a phone in a pocket ([pocket]).
+  /// The caller opens it again, politely: a close that lands after the way back comes after the
+  /// return's reattach, and nothing else would at once.
+  final void Function()? onLeaseLapsed;
+
+  /// The daemon's `terminal_closed` reason for a lease nobody renewed (CLI `terminalStreamManager`
+  /// `expireLeases`). Its words are the wire value: the close carries no code for it.
+  static const leaseLapsedReason = 'heartbeat timeout';
+
   /// This client's own introduction, sent with every `terminal_open`; null
   /// for a viewer that never takes control and so is never anyone's taker.
   final TerminalClientDescriptor? client;
+
+  /// A `read` grant's session on another account's agent (#5592): it watches and never types, as
+  /// the Desktop's shared pane (`readOnly: !write`, `desktop/lib/sharing/shared_harness_panel.dart`).
+  ///
+  /// ⚠️ **Its opens never say `takeover`.** An open with no key is read on the owner's read path
+  /// (#5035, answer 3); one that takes is input, which the carrying computer's relay answers
+  /// `VIEW_ONLY` on a read share (`cli/src/sharing/relay.ts`), and the pane would fail. And it
+  /// takes no input whatever a ready says ([acceptsInput]), so no key, size, paste, upload,
+  /// message or scroll leaves the phone.
+  final bool readOnly;
+
+  /// A session on another account's agent, carried by one of this account's own computers (#5592).
+  ///
+  /// Unless [readOnly], every open says `takeover`, `true` included: the owner's daemon takes an
+  /// open as a write guest's only when it says either (`cli/src/sharing/owner.ts`), and absent,
+  /// which the phone's own opens use for `true`, keeps it on the read path. It never takes on an
+  /// arrival ([armArrival]), only when a person asks, and keeps watching whoever takes the
+  /// terminal from it, as the Desktop's shared pane does (`keepWatchingAfterTakeover`).
+  final bool guest;
+
+  /// Whether this session's computer reads the app's marks on what it puts in the agent's box (`marksPuts` in its
+  /// `terminal_capabilities_result`, #6217): then the app's own puts go marked ([appPaste], [appInput], an upload with
+  /// `app`) and each message says `marksPuts`, so it goes in with them and waits for anyone else's. Read at each put, as
+  /// the computer's answer can come or change after the session is made. Elsewhere nothing is marked: an older computer
+  /// would drop the new kinds, and gets exactly what it got before.
+  final bool Function() marksPutsAvailable;
+
+  static bool _readsNoMarks() => false;
 
   TerminalSession({
     required this.machineId,
@@ -231,10 +336,14 @@ class TerminalSession extends ChangeNotifier {
     this.onOpenStalled,
     this.lastHeardFromMachine,
     this.onTransportSilent,
+    this.onLeaseLapsed,
     this.resyncTimeout = const Duration(seconds: 4),
     this.uploadStallTimeout = const Duration(seconds: 30),
-    this.takeover = true,
+    this._takeover = true,
     this.scrollMemory,
+    this.readOnly = false,
+    this.guest = false,
+    this.marksPutsAvailable = _readsNoMarks,
   }) {
     terminal = _newTerminal();
   }
@@ -247,24 +356,92 @@ class TerminalSession extends ChangeNotifier {
   /// for a terminal that is FREE, and is answered `CONTROL_LEASE_HELD` while anyone else holds it.
   ///
   /// Read by every open this session sends, its own recoveries included, so a polite session never
-  /// turns into a takeover behind a reconnect. What raises it is a person ARRIVING on the agent —
-  /// `AppNotifier.selectAgent`, whether that is the app opening, a swipe landing, a card in the
-  /// tabs panel or the "Take control" band — and a refusal that arrives after one asks again,
-  /// properly: see the `terminal_error` branch of [handleFrame].
+  /// turns into a takeover behind a reconnect. What raises it is a person's own take on the page (a
+  /// tap, a scroll, a send: `AttachIntent.takeControl`), an arrival on a pane another app is known
+  /// to hold and no guest does, and an arrival that sends its own open on a daemon without
+  /// `noTakeover`. Any other arrival does not raise it: it opens politely and takes only once answered ([armArrival]). A
+  /// polite open refused after it was raised asks again, properly: see the `terminal_error` branch
+  /// of [handleFrame].
   ///
-  /// ⚠️ **An arrival arms ONE open.** Lowered again as soon as an open it armed is answered (the
+  /// ⚠️ **A claim arms ONE open.** Lowered again as soon as an open it armed is answered (the
   /// `terminal_ready` branch of [handleFrame]), because by then the claim has become a lease this
-  /// session holds and later opens rest on holding it. Left standing it would outlive the arrival:
-  /// a phone in a pocket reconnecting hours later would take the terminal off whoever had it by
-  /// then, with nobody having picked the phone up at all.
+  /// session holds and later opens rest on holding it. Left standing it would outlive the person
+  /// who made it: a phone in a pocket reconnecting hours later would take the terminal off whoever
+  /// had it by then, with nobody having picked the phone up at all.
   ///
   /// ⚠️ Only meaningful against a daemon that advertises `noTakeover`: an older one ignores the key
   /// and takes over regardless. The caller checks — `MachineState.terminalNoTakeoverAvailable`.
-  bool takeover;
+  bool get takeover => _takeover;
+
+  /// ⚠️ **Setting the claim drops a pending arrival ([armArrival]).** The latest write decides what
+  /// the next open claims: every automatic open lowers it (`AttachIntent.automatic`, the session's
+  /// own recovery), as does the reopen after this phone's own takeover, and an arrival kept under
+  /// them took a desktop's terminal off the polite open they meant.
+  set takeover(bool value) {
+    _takeover = value;
+    _arrival = false;
+  }
+
+  bool _takeover;
+
+  /// A chat's session (`AppNotifier.watchingChat`, #6210): every open asks to watch (`watch: true`), so the computer
+  /// never hands this phone the terminal nor its size, whoever holds it, and whoever works there keeps both.
+  ///
+  /// Raised, it lowers [takeover] and an arrival ([armArrival]): neither may ride an open that watches. Only a person's
+  /// own take lowers it (`AppNotifier._armOpen`).
+  bool get watchOnly => _watchOnly;
+
+  set watchOnly(bool value) {
+    _watchOnly = value;
+    if (value) takeover = false;
+  }
+
+  bool _watchOnly = false;
+
+  /// The reopen of a watched stream another app took ([watchOnly], [_watchAgainLater]); null when none waits.
+  Timer? _watchAgain;
+
+  /// The watcher's reopens in a row, each after another app took the stream. Any other open starts the count over
+  /// ([reopen]), and so does a reopened watch that stands for [maxReconnectDelay] ([_watchStood]).
+  int _watchAttempt = 0;
+
+  /// Runs from a reopened watch's `terminal_ready`, and starts [_watchAttempt] over unless a takeover comes first.
+  Timer? _watchStood;
 
   /// What the open now in flight asked for — [takeover] as it was when that `terminal_open` was
   /// built. The two differ when a person lands on the page while its polite open is still out.
   bool _openAskedTakeover = true;
+
+  /// A person arrived on this agent ([armArrival]) and the open that answers it has not been
+  /// answered yet.
+  bool _arrival = false;
+
+  /// A person arrives on this agent (opening the app, a swipe): the next open is polite, and the
+  /// session takes the terminal once that open is answered, unless a guest of a write-shared
+  /// harness holds it (#5035), or this session is a guest's ([guest]), which only watches. A guest
+  /// is only ever taken from by the owner's own Take control, never by the owner's phone coming to
+  /// the page.
+  ///
+  /// ⚠️ **It rides only an open a person's gesture sent**: one still out with no answer yet, or one
+  /// about to go. Every automatic open lowers it ([takeover], `AppNotifier._reattachPane`,
+  /// `_recoverByReopen`), so one whose open never answered, or one armed where no open followed,
+  /// cannot wait for the next open nobody asked for, a recovery, and take the terminal then.
+  ///
+  /// ⚠️ **Polite first, then a takeover: one more round trip, only when another app holds it.**
+  /// The phone cannot know the holder before it asks, and it never asks Share's process
+  /// (`harness_share_list`), which would start it on every daemon: the watcher's `heldBy` is what
+  /// it keys on. A free terminal is controlled by the polite open itself.
+  void armArrival() {
+    _takeover = false;
+    _arrival = true;
+  }
+
+  /// Whether a guest of a write-shared harness holds this terminal: it took this stream, or it
+  /// drives the terminal this session watches.
+  bool get heldByGuest =>
+      (status == TerminalSessionStatus.takenOver &&
+          takenOverBy?.kind == 'guest') ||
+      (watching && heldBy?.kind == 'guest');
 
   /// Whether the stream this session holds is a WATCHER: it renders the terminal, live, but does
   /// not hold it — another app does, and the daemon refuses anything this one tries to type (see
@@ -272,7 +449,8 @@ class TerminalSession extends ChangeNotifier {
   ///
   /// ⚠️ **This is a normal, useful state, not a failure.** The page shows real output and the
   /// header offers "Take control"; pressing it is what asks for the terminal itself. Reset by every
-  /// open, so it can never outlive the stream it describes.
+  /// open and every end of a stream ([_endStream]), so it can never outlive the stream it
+  /// describes.
   bool watching = false;
 
   late Terminal terminal;
@@ -300,10 +478,19 @@ class TerminalSession extends ChangeNotifier {
   /// Who is driving this terminal while this session only [watching] it — the daemon's
   /// `terminal_ready.heldBy`, so the banner can say "MacBook Pro is using this terminal" as the
   /// desktop names a taker. Null when not watching, from an older daemon, or when the holder never
-  /// introduced itself — "another app", then.
+  /// introduced itself — "another app", then — and once the holder let go (`terminal_free`).
   TerminalClientDescriptor? heldBy;
+
+  /// The holder of a watched terminal let it go (`terminal_free`), so nobody controls it until
+  /// someone takes it, and the band says so (the desktop's). Reset by every open and every end of
+  /// a stream ([_endStream]): a taker is somebody, and only the next open says who holds it now.
+  bool holderLeft = false;
   int cols = 80;
   int rows = 24;
+
+  /// The computer's own width, as its last keyframe came: [cols] is held to [minCols], so a pane narrower than that is
+  /// drawn on a wider screen here, and a row of it ends at this column, not at the screen's edge. Null before one came.
+  int? keyframeCols;
 
   /// Set while an image/file upload is in flight ([pasteImage]/[pasteFile]); `null` otherwise. The
   /// terminal panel's overlay shows a progress pill exactly when this is non-null.
@@ -386,8 +573,7 @@ class TerminalSession extends ChangeNotifier {
   /// — the one `error` the app repairs by itself, by reopening once the machine's socket is up.
   /// Other errors stay until somebody acts on them.
   bool get lostWithTransport =>
-      status == TerminalSessionStatus.error &&
-      errorCode == transportLostCode;
+      status == TerminalSessionStatus.error && errorCode == transportLostCode;
 
   /// The [errorCode] [transportLost] leaves.
   static const transportLostCode = 'TERMINAL_DISCONNECTED';
@@ -541,7 +727,19 @@ class TerminalSession extends ChangeNotifier {
       streamId != null &&
       // A watcher draws the terminal but never types into it — the daemon would refuse the frame
       // anyway, and a keystroke that vanishes reads as a broken pane. See [watching].
-      !watching;
+      !watching &&
+      // Nor does a read grant, even on a ready that says it controls. See [readOnly].
+      !readOnly;
+
+  /// What a chat's stream takes ([watchOnly]): a message, which the computer types itself, where [acceptsInput] takes
+  /// keys too. A watched terminal refuses keys, and its computer still takes a message for it.
+  bool get acceptsMessages =>
+      acceptsInput ||
+      (watchOnly &&
+          watching &&
+          status == TerminalSessionStatus.controlling &&
+          streamId != null &&
+          !readOnly);
 
   /// Whether this session is the one driving the far terminal right now — the claim [takeover] is
   /// about, held rather than asked for. A session opening or resyncing is on its way to it and is
@@ -558,6 +756,13 @@ class TerminalSession extends ChangeNotifier {
   /// (`sendScrollCommand`/`terminal_scroll`) instead of the raw `mouseInput` path every other
   /// engine already uses correctly.
   bool get scrollViaTmuxCopyMode => engineId == 'grok';
+
+  /// The daemon re-labelled this pane's engine: one started in a terminal, or ended there. The stream stays open.
+  void setEngineId(String? engine) {
+    if (engine == engineId) return;
+    engineId = engine;
+    notifyListeners();
+  }
 
   void renameAgent(String name) {
     final cleanName = name.trim();
@@ -593,6 +798,9 @@ class TerminalSession extends ChangeNotifier {
             status == TerminalSessionStatus.resyncing)) {
       return;
     }
+    // Any open but the watcher's own after a takeover ([_watchAgainLater]) ends the reopens in a row: a person's above
+    // all.
+    _watchAttempt = 0;
     await _open(
       initialCols: _measuredViewport?.cols ?? cols,
       initialRows: _measuredViewport?.rows ?? rows,
@@ -622,10 +830,7 @@ class TerminalSession extends ChangeNotifier {
     _lastResizeFlushAt = null;
     _renderTail = Future<void>.value();
     _inputSendTail = Future<void>.value();
-    streamId = null;
-    linkMode = null;
-    watching = false;
-    heldBy = null;
+    _endStream();
     errorCode = null;
     errorMessage = null;
     takenOverBy = null;
@@ -699,8 +904,11 @@ class TerminalSession extends ChangeNotifier {
       'cols': cols,
       'rows': rows,
       'compression': const ['zlib', 'none'],
-      // Only ever sent as `false`: absent is the takeover every daemon understands — see [takeover].
-      if (!takeover) 'takeover': false,
+      // The phone's own opens send it only as `false`: absent is the takeover every daemon
+      // understands — see [takeover]. A guest's say it either way ([guest]), and a read grant's
+      // never ([readOnly]).
+      if (!readOnly && (guest || !takeover)) 'takeover': takeover,
+      if (watchOnly) 'watch': true,
       if (client != null) 'client': client!.toJson(),
     };
     var sent = await send('terminal_open', openPayload);
@@ -890,19 +1098,23 @@ class TerminalSession extends ChangeNotifier {
         heldBy = watching
             ? TerminalClientDescriptor.fromJson(payload['heldBy'])
             : null;
-        // ⚠️ **The press is spent here.** A takeover was asked for and ANSWERED, so the claim it
-        // was making is now a lease this session holds — and holding it is what later opens should
-        // rest on, not the press that won it.
+        if (watching) scrollMemory?.handedOver();
+        // ⚠️ **The press is spent here, read only or not.** The open the claim rode has been
+        // answered: read-write, the claim is now a lease this session holds, and holding it is what
+        // later opens rest on; read only, the claim lost, and nothing but a person asks again.
         //
         // Left standing, the flag outlived the moment: an app backgrounded for hours would come
         // back through a reconnect and take the terminal again, off whoever was working in it by
         // then, with nobody having asked for it since the morning. That is exactly the silent
         // takeover a press is supposed to be the only cause of. See [takeover].
         //
-        // Nothing is lost by lowering it. A reconnect that finds the terminal still free opens
-        // normally; one that finds it taken is refused and lands on [takenOver], where the button
-        // is — a person asks again, which is the whole rule.
-        if (!watching) takeover = false;
+        // The arrival and a take raised while this open was out are decided on the flags as they
+        // came in, before they are lowered, and each raises the claim again for the one forced
+        // open it sends below.
+        final arrival = _arrival;
+        final takeAfterSend =
+            !arrival && watching && takeover && !_openAskedTakeover;
+        takeover = false;
         _resyncTimer?.cancel();
         _resyncTimer = null;
         // ⚠️ Cancelled first: a second `terminal_ready` for this same open is
@@ -914,11 +1126,31 @@ class TerminalSession extends ChangeNotifier {
         _heartbeat?.cancel();
         _quietBeats = 0;
         _lastHeardOnStream = DateTime.now();
-        _heartbeat = Timer.periodic(
-          const Duration(seconds: 5),
-          (_) => unawaited(_sendHeartbeat()),
-        );
+        _armHeartbeat();
         _armInitialKeyframeWatchdog();
+        if (watching && _watchAttempt > 0) {
+          _watchStood?.cancel();
+          _watchStood = Timer(maxReconnectDelay, () {
+            _watchStood = null;
+            _watchAttempt = 0;
+          });
+        }
+        if (arrival) {
+          // A guest's arrival watches whoever holds the owner's terminal: only a person's take takes
+          // it ([guest]).
+          if (!guest && watching && heldBy?.kind != 'guest') {
+            takeover = true;
+            unawaited(reopen(force: true));
+          }
+        } else if (takeAfterSend) {
+          // A take raised after this open went out politely rode no open. Left standing, it would
+          // be lost: the next reopen nobody asked for — a dropped socket, a lease close — lowers
+          // it. Taken now instead, from a guest too: what raises it in place on a daemon that
+          // answers politely is a person's own take (`AppNotifier.selectAgent`). The forced open
+          // asks for the takeover, so a read-only answer to it does not come back here.
+          takeover = true;
+          unawaited(reopen(force: true));
+        }
         return true;
       case 'terminal_keyframe':
       case 'terminal_output':
@@ -951,10 +1183,14 @@ class TerminalSession extends ChangeNotifier {
         if (!_matchesStream(payload)) return true;
         final bytesWritten = (payload['bytesWritten'] as num?)?.toInt();
         final totalBytes = (payload['totalBytes'] as num?)?.toInt();
-        if (bytesWritten != null) _activeUpload?.ack(bytesWritten);
-        if (bytesWritten != null &&
-            totalBytes != null &&
-            uploadProgress != null) {
+        final upload = _activeUpload;
+        if (upload == null ||
+            bytesWritten == null ||
+            bytesWritten > upload.sent) {
+          return true;
+        }
+        upload.ack(bytesWritten);
+        if (totalBytes != null && uploadProgress != null) {
           uploadProgress = uploadProgress!.copyWith(
             bytesWritten: bytesWritten,
             totalBytes: totalBytes,
@@ -965,8 +1201,10 @@ class TerminalSession extends ChangeNotifier {
       case 'terminal_paste_image_result':
       case 'terminal_paste_file_result':
         if (!_matchesStream(payload)) return true;
-        if (_activeUpload?.finished.isCompleted == false) {
-          _activeUpload!.finished.complete(true);
+        if (_activeUpload case final upload?
+            when upload.sent == upload.totalBytes &&
+                !upload.finished.isCompleted) {
+          upload.finished.complete(true);
         }
         return true;
       case 'terminal_link_mode':
@@ -980,10 +1218,22 @@ class TerminalSession extends ChangeNotifier {
           notifyListeners();
         }
         return true;
+      case 'terminal_free':
+        // The holder of the terminal this session watches let it go — a guest closed their pane,
+        // or the owner moved them to Can view (#5035). Still read only, but nobody's: kept naming
+        // the guest, [heldByGuest] spared them every later arrival, and the free terminal stayed
+        // read only. The desktop's rule.
+        if (!_matchesStream(payload) || !watching) return true;
+        heldBy = null;
+        holderLeft = true;
+        notifyListeners();
+        return true;
       case 'terminal_closed':
         if (!_matchesStream(payload)) return true;
         _generation++;
         _cancelTimers();
+        // Taken, or let go for anyone to take: see [RemoteScrollMemory.handedOver].
+        scrollMemory?.handedOver();
         final code = payload['code']?.toString();
         final takenOver = code == 'TERMINAL_TAKEN_OVER';
         status = takenOver
@@ -993,17 +1243,34 @@ class TerminalSession extends ChangeNotifier {
         takenOverBy = takenOver
             ? TerminalClientDescriptor.fromJson(payload['takenBy'])
             : null;
-        heldBy = null;
         errorMessage = takenOver
             ? (takenOverBy == null
                   ? 'Another client connected to this terminal.'
                   : '${takenOverBy!.name} connected to this terminal.')
             : payload['reason']?.toString();
-        streamId = null;
-        linkMode = null;
+        _endStream();
         _abortActiveUpload();
         notifyListeners();
-        if (takenOver && _takenBySelf(takenOverBy)) _reopenAfterOwnTakeover();
+        if (takenOver && watchOnly) {
+          // A chat that watches, closed by another app's open as every stream is: it watches again by itself, and
+          // its open closes nobody. Whoever took it, a guest or this phone itself.
+          _watchAgainLater();
+        } else if (takenOver &&
+            (takenOverBy?.kind == 'guest' || (guest && !readOnly))) {
+          // A guest of a write-shared harness took it: the owner keeps watching what the guest
+          // does rather than a blank pane (#5035). And a guest keeps watching whoever took it
+          // ([guest]). Polite, so it takes nothing and needs no cooldown; a person's Take control
+          // is what takes the terminal back.
+          takeover = false;
+          unawaited(reopen());
+        } else if (takenOver && _takenBySelf(takenOverBy)) {
+          _reopenAfterOwnTakeover();
+        } else if (!takenOver && payload['reason'] == leaseLapsedReason) {
+          // A watched stream too: it beats like a driven one ([_sendHeartbeat], #5319), so its lease
+          // lapses only in a pocket, never in front, and reopening it cannot loop. The reopen is
+          // automatic, so it claims nothing: a watcher stays a watcher.
+          onLeaseLapsed?.call();
+        }
         return true;
       case 'terminal_error':
         final errorStream = payload['streamId'];
@@ -1296,16 +1563,26 @@ class TerminalSession extends ChangeNotifier {
   ///
   /// ⚠️ Not Ctrl+C: to Claude Code an empty prompt's Ctrl+C is the first half
   /// of quitting.
-  void clearPrompt() {
+  ///
+  /// [app]: the app empties the prompt itself (for a first task), not a person: the keys are [appInput]'s.
+  void clearPrompt({bool app = false}) {
     if (!acceptsInput) return;
     final kills = 2 * promptRowsBound(terminal.buffer);
-    for (var i = 0; i < kills; i++) {
-      terminal.keyInput(TerminalKey.keyK, ctrl: true);
-    }
-    for (var i = 0; i < kills; i++) {
-      terminal.keyInput(TerminalKey.keyU, ctrl: true);
+    if (app && marksPutsAvailable()) {
+      // Ctrl+K and Ctrl+U as the terminal would send them for the keys.
+      appInput([...List.filled(kills, 0x0b), ...List.filled(kills, 0x15)]);
+    } else {
+      for (var i = 0; i < kills; i++) {
+        terminal.keyInput(TerminalKey.keyK, ctrl: true);
+      }
+      for (var i = 0; i < kills; i++) {
+        terminal.keyInput(TerminalKey.keyU, ctrl: true);
+      }
     }
     resetInputBuffer();
+    _attached = null;
+    final box = sent?.attachments(machineId, agentId);
+    box?.leave(box.inPrompt);
   }
 
   /// Empties the keyboard's own buffer after a key sent from outside it — Tab
@@ -1445,6 +1722,7 @@ class TerminalSession extends ChangeNotifier {
     _drewScreen = true;
     cols = _clampCols(nextCols);
     rows = _clampRows(nextRows);
+    keyframeCols = nextCols;
     _utf8Tail = decoded.tail;
     _remoteCursorVisible = terminal.cursorVisibleMode;
     _cursorBlinkPhaseVisible = true;
@@ -1570,6 +1848,9 @@ class TerminalSession extends ChangeNotifier {
       // ⌥⏎ has to become a Meta-prefixed Return before it reaches the pty, or the engine's prompt
       // reads it as the submit it is byte-identical to. See [MetaEnterInputHandler].
       inputHandler: harnessInputHandler,
+      // The no-break space Claude Code draws after its prompt's glyph ends a word too: a selected
+      // word would hold the glyph (#6137).
+      wordSeparators: {...Buffer.defaultWordSeparators, 0xA0},
       // The remote pane owns its grid and redraws after resize. Reflowing TUI
       // rows locally both changes their geometry and exercises an xterm.dart
       // circular-buffer bug when a remote/local switch changes viewport size.
@@ -1623,48 +1904,91 @@ class TerminalSession extends ChangeNotifier {
   /// Where a finished voice take goes instead of [sendComposerText], while the page has a reason
   /// to route it — an agent's question dialog is open, and a paste-and-Return would answer it
   /// blind. Set and cleared by the page; null the rest of the time.
-  Future<bool> Function(String text)? voiceDeliver;
-
-  /// While this pane is the onboarding's first session, its mic's takes pretend: no microphone, no
-  /// permission prompt, each heard as what this says when it ends — the task in the prompt
-  /// (`VoiceInputController.startListening`). Null from it means an ordinary recording: the first send
-  /// has gone, or a question is open that a spoken answer is for. Set and cleared by the page; read
-  /// only by this pane's own mic (`voice_mic_action.dart`), never by Find's or New's.
-  String? Function()? voicePretend;
+  Future<bool> Function(String text, {String? engine})? voiceDeliver;
 
   /// Called each time this pane sends a line on the person's behalf: a Return typed or pressed —
   /// it crosses [_onTerminalOutput] — or a composed message that went ([sendComposerText]). Set by
-  /// the page showing the pane, which asks for notifications after the phone's first send
-  /// (`phone/terminal_page.dart`); null the rest of the time.
+  /// the page showing the pane, which counts the onboarding's first message (`phone/terminal_page.dart`);
+  /// null the rest of the time.
   VoidCallback? onLineSent;
 
-  Future<bool> sendComposerText(String text) async {
-    if (!acceptsInput) return false;
+  /// The task the phone typed into this new session's prompt, until a line goes from here. Kept here, as it outlives
+  /// the page that typed it (`phone/terminal_page.dart`).
+  String? typedTask;
+
+  /// Whether [typedTask] still stands in the prompt, unsent and as it was typed. Leaving the page spends the line, not
+  /// the task: words sent after that would join it.
+  bool get typedTaskLeft =>
+      typedTask != null &&
+      typedTask == typedPromptText(terminal.buffer, engineId);
+
+  /// Hears of each message this pane sends, to tell what became of it. Set by the app as it makes the session; null for
+  /// a harness somebody shared, whose agent isn't this app's.
+  SentMessages? sent;
+
+  /// Put in the agent's own prompt since the last line went: the next message goes with it.
+  Attached? _attached;
+
+  /// [engine]: what [text] was meant for, from a caller that waited before this: the pane's may have ended meanwhile, and
+  /// a terminal runs what it is sent. Empty where that isn't known; a terminal refuses a message that names none.
+  Future<bool> sendComposerText(String text, {String? engine}) async {
+    if (!acceptsMessages) return false;
+    final named = engine ?? engineId;
     final content = text.trimRight();
     if (content.trim().isEmpty) return false;
-    final sent = await send('message', {
-      'content': content,
-      'agentId': agentId,
-      'mode': 'auto',
-    });
-    if (sent) onLineSent?.call();
-    return sent;
+    // Taken now: what lands while this is on its way out goes with the next one.
+    final attached = _attached;
+    _attached = null;
+    var left = false;
+    try {
+      left = await sendMessage(
+        send,
+        sent,
+        machineId,
+        agentId,
+        content,
+        engine: named,
+        attached: attached,
+        marksPuts: marksPutsAvailable(),
+      );
+    } finally {
+      if (left) {
+        typedTask = null;
+        onLineSent?.call();
+      } else {
+        _attached ??= attached;
+      }
+    }
+    return left;
+  }
+
+  /// Ends the agent's turn by the computer's own `cancel`: it presses that engine's own key there, and nothing when no
+  /// turn runs. So a chat that only watches its terminal ([watchOnly]) stops a turn without a key of its own.
+  Future<bool> cancelTurn() async {
+    if (!acceptsMessages) return false;
+    return send('cancel', {'agentId': agentId});
   }
 
   /// First-task suggestions replace the prompt rather than appending to it.
-  /// Wait for the clear's ordered input queue before the separate message frame:
-  /// otherwise a fast message could arrive before its clear. These are the
-  /// engines whose clear-prompt keys we support; never guess for another TUI.
   Future<bool> sendFirstTask(String text) async {
+    final engine = engineId;
+    if (!await clearFirstTask()) return false;
+    return sendComposerText(text, engine: engine);
+  }
+
+  /// Clears the prompt for what is to take the first task's place there. Waits
+  /// for the clear's ordered input queue before the separate frames of a message
+  /// or an upload: otherwise a fast one could arrive before its clear. These are
+  /// the engines whose clear-prompt keys we support; never guess for another TUI.
+  Future<bool> clearFirstTask() async {
     if (!acceptsInput ||
         !const ['claude', 'codex', 'opencode'].contains(engineId)) {
       return false;
     }
-    clearPrompt();
+    clearPrompt(app: true);
     await _flushInput();
     await _inputSendTail;
-    if (!acceptsInput) return false;
-    return sendComposerText(text);
+    return acceptsInput;
   }
 
   /// A clipboard paste made directly into this pane, delivered as one atomic unit instead of going
@@ -1708,6 +2032,46 @@ class TerminalSession extends ChangeNotifier {
     return sent;
   }
 
+  /// What the app pastes into the prompt itself (the space after a file it attached), not a person. On a computer that
+  /// reads marks ([marksPutsAvailable]) it is one [TerminalBinaryKind.appPaste] frame, sent behind whatever was typed
+  /// before it, so the computer records it as this app's put (#6217). Elsewhere it is [pasteText], as before.
+  Future<bool> appPaste(String text) async {
+    if (!marksPutsAvailable()) return pasteText(text);
+    if (!acceptsInput || text.isEmpty) return false;
+    final currentStreamId = streamId;
+    if (currentStreamId == null) return false;
+    final generation = _generation;
+    final frame = TerminalBinaryFrame(
+      kind: TerminalBinaryKind.appPaste,
+      streamId: currentStreamId,
+      // A paste has no place in the keys' seqs, as for [pasteText]: the computer counts none for it.
+      seq: 0,
+      bytes: Uint8List.fromList(utf8.encode(text)),
+      compressed: false,
+    );
+    // Behind the keys typed before it, on their tail: ahead of them it would land among them.
+    unawaited(_flushInput());
+    final went = Completer<bool?>();
+    _inputSendTail = _inputSendTail
+        .then((_) async {
+          if (!_isCurrent(generation) ||
+              !acceptsInput ||
+              streamId != currentStreamId) {
+            return went.complete(null);
+          }
+          went.complete(await sendBinary(frame));
+        })
+        .catchError((_) {
+          if (!went.isCompleted) went.complete(false);
+        });
+    // Null: the stream moved on while it waited, which says so itself.
+    final sent = await went.future;
+    if (sent == false && _isCurrent(generation)) {
+      transportLost('Terminal paste was not sent');
+    }
+    return sent ?? false;
+  }
+
   /// A clipboard IMAGE paste (raw PNG bytes) made directly into this pane, sent as a chunked
   /// upload (see [_uploadBytes]) over [TerminalBinaryKind.imagePaste] frames — the daemon's
   /// text-paste handler requires valid UTF-8 and would reject PNG bytes outright, hence its own
@@ -1716,14 +2080,20 @@ class TerminalSession extends ChangeNotifier {
   /// The caller must check [MachineState.terminalImagePasteAvailable] first, same reason
   /// [pasteText] checks `terminalPasteRawAvailable`: an older CLI does not know this binary kind
   /// at all, so sending it there would silently go nowhere.
-  Future<bool> pasteImage(Uint8List pngBytes) async {
-    if (pngBytes.isEmpty) return false;
-    return _uploadBytes(
+  ///
+  /// [app]: the app puts it itself (a picture picked in the chat or on the key bar), not a person's paste: marked
+  /// where the computer reads marks ([marksPutsAvailable]).
+  Future<UploadEnd> pasteImage(Uint8List pngBytes, {bool app = false}) async {
+    if (pngBytes.isEmpty) return UploadEnd.notSent;
+    final end = await _uploadBytes(
       uploadKind: 'image',
       filename: null,
       bytes: pngBytes,
       binaryKind: TerminalBinaryKind.imagePaste,
+      app: app,
     );
+    if (end == UploadEnd.pasted) _attached = Attached.picture;
+    return end;
   }
 
   /// A dropped (non-image) FILE — sent as a chunked upload (see [_uploadBytes]) so the daemon can
@@ -1735,14 +2105,23 @@ class TerminalSession extends ChangeNotifier {
   /// The caller must check [MachineState.terminalPasteFileAvailable] first, same reason
   /// [pasteImage] checks `terminalImagePasteAvailable`: an older CLI does not know this binary kind
   /// at all, so sending it there would silently go nowhere.
-  Future<bool> pasteFile(String filename, Uint8List content) async {
-    if (filename.isEmpty || content.isEmpty) return false;
-    return _uploadBytes(
+  ///
+  /// [app]: as for [pasteImage], a file the app puts itself (one picked, or attached to a new agent).
+  Future<UploadEnd> pasteFile(
+    String filename,
+    Uint8List content, {
+    bool app = false,
+  }) async {
+    if (filename.isEmpty || content.isEmpty) return UploadEnd.notSent;
+    final end = await _uploadBytes(
       uploadKind: 'file',
       filename: filename,
       bytes: content,
       binaryKind: TerminalBinaryKind.pasteFile,
+      app: app,
     );
+    if (end == UploadEnd.pasted) _attached = Attached.file;
+    return end;
   }
 
   /// Cancels whatever image/file upload is currently in flight on this pane, if any — the user's
@@ -1775,24 +2154,26 @@ class TerminalSession extends ChangeNotifier {
   /// pane — a second call while one is active is refused immediately, matching the daemon's own
   /// "an upload is already in progress" rejection.
   ///
-  /// The same ACKs pace the chunks: at most [terminalUploadWindowBytes] go out ahead of them. A
+  /// The same ACKs pace the chunks: at most [terminalUploadWindowBytes] go out ahead of them, on a
+  /// [guest] session [terminalGuestUploadWindowBytes], as its ACKs come far fewer. A
   /// chunk lost on the way (a P2P link dropped with chunks in its buffer, say) is never asked for
   /// again, and the daemon waits for it for as long as the stream lives; without an ACK for
   /// [uploadStallTimeout], the upload is given up rather than left showing its last percentage.
   /// Every upload given up is cancelled on the daemon too: one it still held refused every later
   /// upload on the pane.
-  Future<bool> _uploadBytes({
+  Future<UploadEnd> _uploadBytes({
     required String uploadKind,
     required String? filename,
     required Uint8List bytes,
     required TerminalBinaryKind binaryKind,
+    required bool app,
   }) async {
-    if (!acceptsInput) return false;
-    if (_activeUpload != null) return false;
+    if (!acceptsInput) return UploadEnd.notSent;
+    if (_activeUpload != null) return UploadEnd.notSent;
     final currentStreamId = streamId;
-    if (currentStreamId == null) return false;
+    if (currentStreamId == null) return UploadEnd.notSent;
 
-    final upload = _ActiveUpload();
+    final upload = _ActiveUpload(bytes.length);
     final generation = _generation;
     bool current() =>
         _isCurrent(generation) && identical(_activeUpload, upload);
@@ -1814,44 +2195,55 @@ class TerminalSession extends ChangeNotifier {
         await send('terminal_chunked_upload_cancel', {
           'streamId': currentStreamId,
         });
-        if (!current()) return false;
+        if (!current()) return UploadEnd.notSent;
       }
       final sentBegin = await send('terminal_chunked_upload_begin', {
         'streamId': currentStreamId,
         'uploadKind': uploadKind,
         'totalBytes': bytes.length,
         'filename': ?filename,
+        // The app's own put, once pasted (#6217).
+        if (app && marksPutsAvailable()) 'put': 'app',
       });
-      if (!current()) return false;
+      if (!current()) return UploadEnd.notSent;
       if (!sentBegin) {
         transportLost('Terminal upload request was not sent');
         _clearUpload();
-        return false;
+        return UploadEnd.notSent;
       }
       accepted = await upload.beginAccepted.future.timeout(
         const Duration(seconds: 10),
         onTimeout: () => false,
       );
-      if (!current()) return false;
+      if (!current()) return UploadEnd.notSent;
       // An unanswered begin may still have been accepted.
       if (!accepted && !upload.beginAccepted.isCompleted) {
-        return _abandonUpload(currentStreamId);
+        await _abandonUpload(currentStreamId);
+        return UploadEnd.notSent;
       }
       if (upload.refusal != _uploadAlreadyInProgress) break;
     }
     if (!accepted) {
       _clearUpload();
-      return false;
+      return UploadEnd.notSent;
     }
 
+    final window = guest
+        ? terminalGuestUploadWindowBytes
+        : terminalUploadWindowBytes;
     var offset = 0;
     var seq = 0;
+    // What it is as it ends unpasted: [offset] counts what the line has taken.
+    UploadEnd over() =>
+        offset < bytes.length ? UploadEnd.notSent : UploadEnd.unknown;
     while (offset < bytes.length && !upload.finished.isCompleted) {
-      while (offset - upload.acked >= terminalUploadWindowBytes &&
-          !upload.finished.isCompleted) {
+      while (offset - upload.acked >= window && !upload.finished.isCompleted) {
         final moved = await _awaitUploadAck(upload);
-        if (!current()) return false;
-        if (!moved) return _abandonUpload(currentStreamId, stalled: true);
+        if (!current()) return over();
+        if (!moved) {
+          await _abandonUpload(currentStreamId, stalled: true);
+          return over();
+        }
       }
       if (upload.finished.isCompleted) break;
       final end = min(offset + terminalUploadChunkBytes, bytes.length);
@@ -1862,31 +2254,38 @@ class TerminalSession extends ChangeNotifier {
         bytes: Uint8List.sublistView(bytes, offset, end),
         compressed: false,
       );
+      upload.sent = end;
       final sentChunk = await sendBinary(frame);
-      if (!current()) return false;
+      if (sentChunk) offset = end;
+      if (!current()) return over();
       if (!sentChunk) {
         transportLost('Terminal upload chunk was not sent');
         _clearUpload();
-        return false;
+        return over();
       }
-      offset = end;
       seq++;
     }
 
     while (upload.acked < bytes.length && !upload.finished.isCompleted) {
       final moved = await _awaitUploadAck(upload);
-      if (!current()) return false;
-      if (!moved) return _abandonUpload(currentStreamId, stalled: true);
+      if (!current()) return over();
+      if (!moved) {
+        await _abandonUpload(currentStreamId, stalled: true);
+        return over();
+      }
     }
     // Every byte is there: what remains is the daemon's own paste (a clipboard write, a file).
     final finished = await upload.finished.future.timeout(
       const Duration(minutes: 2),
       onTimeout: () => false,
     );
-    if (!current()) return false;
-    if (!finished) return _abandonUpload(currentStreamId);
+    if (!current()) return over();
+    if (!finished) {
+      await _abandonUpload(currentStreamId);
+      return over();
+    }
     _clearUpload();
-    return true;
+    return UploadEnd.pasted;
   }
 
   /// True once the daemon confirms more of [upload] or it ends; false after [uploadStallTimeout]
@@ -1903,7 +2302,7 @@ class TerminalSession extends ChangeNotifier {
 
   /// Gives up the active upload here and on the daemon. The cancel is queued before the upload is
   /// cleared, so it reaches the daemon ahead of any upload this pane starts next.
-  Future<bool> _abandonUpload(
+  Future<void> _abandonUpload(
     String uploadStreamId, {
     bool stalled = false,
   }) async {
@@ -1920,7 +2319,6 @@ class TerminalSession extends ChangeNotifier {
     });
     _clearUpload();
     await cancelled;
-    return false;
   }
 
   void _clearUpload() {
@@ -1939,7 +2337,13 @@ class TerminalSession extends ChangeNotifier {
       );
     }
     if (!acceptsInput || data.isEmpty) return;
-    if (data.contains('\r')) onLineSent?.call();
+    if (data.contains('\r')) {
+      _attached = null;
+      typedTask = null;
+      // Enter alone: ⌥⏎ breaks the line, and a paste has its own.
+      if (data == '\r') sent?.entered(machineId, agentId);
+      onLineSent?.call();
+    }
     data = _spendArmedControl(data);
     final bytes = utf8.encode(data);
     final isBoundary =
@@ -1994,6 +2398,27 @@ class TerminalSession extends ChangeNotifier {
     }
     final bytes = List<int>.from(_inputBytes);
     _inputBytes.clear();
+    await _sendKeys(bytes, TerminalBinaryKind.input);
+  }
+
+  /// What the app types into the prompt itself (a first task's clear keys), not a person. On a computer that reads marks
+  /// ([marksPutsAvailable]) these are [TerminalBinaryKind.appInput] frames, so the computer records them as this app's
+  /// put (#6217); elsewhere typing's own. Either way in the same line of seqs as typing, behind whatever was typed
+  /// before them.
+  void appInput(List<int> bytes) {
+    if (!acceptsInput || bytes.isEmpty) return;
+    unawaited(_flushInput());
+    final kind = marksPutsAvailable()
+        ? TerminalBinaryKind.appInput
+        : TerminalBinaryKind.input;
+    for (var at = 0; at < bytes.length; at += kInputFrameMaxBytes) {
+      final end = min(at + kInputFrameMaxBytes, bytes.length);
+      unawaited(_sendKeys(bytes.sublist(at, end), kind));
+    }
+  }
+
+  /// [bytes], at most one frame's, sent as [kind] on the tail every key goes out on, numbered there.
+  Future<void> _sendKeys(List<int> bytes, TerminalBinaryKind kind) async {
     _lastInputFlushAt = DateTime.now();
     final currentStreamId = streamId;
     if (currentStreamId == null) {
@@ -2034,7 +2459,7 @@ class TerminalSession extends ChangeNotifier {
       // tail runs one closure at a time, which is what keeps the numbers in
       // order.
       final frame = TerminalBinaryFrame(
-        kind: TerminalBinaryKind.input,
+        kind: kind,
         streamId: currentStreamId,
         seq: _inputSeq++,
         bytes: Uint8List.fromList(bytes),
@@ -2216,6 +2641,39 @@ class TerminalSession extends ChangeNotifier {
     }
   }
 
+  /// The app went into a pocket (`AppNotifier.handleAppPaused`): no heartbeat goes out until it is
+  /// back ([backFromPocket]). Android keeps an app there running, and the beat kept the lease of a
+  /// terminal nobody was looking at, a send every five seconds for as long as the phone was away.
+  /// Without it the daemon closes the stream when the lease runs out (30 s), and the app opens it
+  /// again on the way back. [_quietBeats] stays as it was: a gap is no beat ([_sendHeartbeat]).
+  void pocket() {
+    _inPocket = true;
+    _heartbeat?.cancel();
+    _heartbeat = null;
+  }
+
+  /// Back from [pocket]: a stream this session still holds gets a beat at once, which keeps the
+  /// lease if the daemon has not closed it meanwhile and asks it to say so if it has, and then the
+  /// five-second beat again.
+  void backFromPocket() {
+    if (!_inPocket) return;
+    _inPocket = false;
+    if (_disposed || streamId == null || !holdsTerminal) return;
+    _armHeartbeat();
+    unawaited(_sendHeartbeat());
+  }
+
+  bool _inPocket = false;
+
+  /// The five-second beat of a stream the daemon answered — none in a pocket ([pocket]).
+  void _armHeartbeat() {
+    if (_inPocket) return;
+    _heartbeat = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => unawaited(_sendHeartbeat()),
+    );
+  }
+
   /// Keeps the lease, and notices a stream that went quiet without a word.
   ///
   /// ⚠️ **A send that succeeds proves only that the socket takes bytes, not that THIS stream is
@@ -2236,8 +2694,14 @@ class TerminalSession extends ChangeNotifier {
   ///   skipping the resync tries and the open's patience that only a live socket could answer.
   /// - **The socket still hears the machine** (another agent's output, its sync frames, a reply):
   ///   only this stream is gone, and the daemon can repair it — the resync, then a reopen.
+  ///
+  /// ⚠️ **Every stream this session holds beats, a watched one too.** The beat is the stream's lease:
+  /// the daemon closes a stream that sends none for 30 s, a watcher's included (`expireLeases`), and a
+  /// watched terminal went half a minute after it opened (#5317). Only the quiet check below is for a
+  /// stream that takes input; a watcher's stream that is gone is reported by `reportMissing` and opened
+  /// again.
   Future<void> _sendHeartbeat() async {
-    if (!acceptsInput) return;
+    if (status != TerminalSessionStatus.controlling || streamId == null) return;
     final generation = _generation;
     final sent = await send('terminal_alive', {
       'streamId': streamId,
@@ -2367,6 +2831,8 @@ class TerminalSession extends ChangeNotifier {
     if (previousStream != null) {
       unawaited(send('terminal_close', {'streamId': previousStream}));
     }
+    // No person asked for this open, so it claims nothing. See [takeover].
+    takeover = false;
     await _open(
       initialCols: cols,
       initialRows: rows,
@@ -2381,8 +2847,8 @@ class TerminalSession extends ChangeNotifier {
     final closingStream = streamId;
     _cancelTimers();
     _inputBytes.clear();
-    streamId = null;
-    linkMode = null;
+    _endStream();
+    scrollMemory?.handedOver();
     status = TerminalSessionStatus.closed;
     _abortActiveUpload();
     notifyListeners();
@@ -2406,8 +2872,10 @@ class TerminalSession extends ChangeNotifier {
     _generation++;
     _cancelTimers();
     _inputBytes.clear();
-    streamId = null;
-    linkMode = null;
+    _endStream();
+    // Another app may take the terminal and give it back before this one is
+    // back, and nothing here says so: see [RemoteScrollMemory.handedOver].
+    scrollMemory?.handedOver();
     status = TerminalSessionStatus.error;
     errorCode = transportLostCode;
     errorMessage = message;
@@ -2424,6 +2892,31 @@ class TerminalSession extends ChangeNotifier {
     final mine = me.machineId;
     final theirs = by.machineId;
     return mine == null || theirs == null || mine == theirs;
+  }
+
+  /// A chat's stream another app took ([watchOnly]): opened again as a watcher, so the chat never sits on a dead stream.
+  /// One reopen at a time, after [reconnectDelay] of the reopens in a row ([_watchAttempt]). A pending one goes with
+  /// any other open, a person's take included, and with [dispose] ([_cancelTimers]).
+  void _watchAgainLater() {
+    // One at a time without a guard: a close is taken only for the stream open now ([_matchesStream]), and none is
+    // open while a reopen waits or is still unanswered.
+    //
+    // ⚠️ **Never at once, the first one included.** Two apps that keep opening the terminal would otherwise have
+    // this phone asking for it again as fast as the line goes; it waits as a dropped connection does.
+    final delay = reconnectDelay(++_watchAttempt);
+    appLog.info('chat', 'terminal taken, watched again in ${delay.inSeconds}s');
+    _watchAgain = Timer(delay, () {
+      _watchAgain = null;
+      unawaited(
+        _open(
+          initialCols: _measuredViewport?.cols ?? cols,
+          initialRows: _measuredViewport?.rows ?? rows,
+          waitForViewportSize: false,
+          resetRecovery: true,
+          preserveTerminal: true,
+        ),
+      );
+    });
   }
 
   /// Taken over by an open of this same device: open again, politely, once.
@@ -2457,8 +2950,8 @@ class TerminalSession extends ChangeNotifier {
     _generation++;
     _cancelTimers();
     _inputBytes.clear();
-    streamId = null;
-    linkMode = null;
+    _endStream();
+    scrollMemory?.handedOver();
     status = TerminalSessionStatus.takenOver;
     errorCode = code;
     errorMessage = 'Another client controls this terminal.';
@@ -2471,13 +2964,26 @@ class TerminalSession extends ChangeNotifier {
     _generation++;
     _cancelTimers();
     _inputBytes.clear();
-    streamId = null;
-    linkMode = null;
+    _endStream();
+    scrollMemory?.handedOver();
     status = TerminalSessionStatus.error;
     errorCode = code;
     errorMessage = message;
     _abortActiveUpload();
     notifyListeners();
+  }
+
+  /// Forgets what described the stream that just ended, on every way one ends: nobody watches a
+  /// stream that is gone. Left standing, [watching], [heldBy] and [holderLeft] outlived it: a
+  /// closed pane a guest held read as held by nobody's guest, a failed one still named the desktop
+  /// after a guest took the terminal, and either way a plain pick took it from the guest
+  /// (`AppNotifier.selectAgent`). Only the next open can say who holds it now.
+  void _endStream() {
+    streamId = null;
+    linkMode = null;
+    watching = false;
+    heldBy = null;
+    holderLeft = false;
   }
 
   /// A safety net for any path that resets the stream (transport loss, a real failure) while an
@@ -2517,13 +3023,19 @@ class TerminalSession extends ChangeNotifier {
     _resyncTimer = null;
     _scrollTimer?.cancel();
     _scrollTimer = null;
+    _watchAgain?.cancel();
+    _watchAgain = null;
+    _watchStood?.cancel();
+    _watchStood = null;
   }
 
   @override
   void dispose() {
     _disposed = true;
     _generation++;
+    scrollMemory?.handedOver();
     _cancelTimers();
+    _abortActiveUpload();
     outputTicks.dispose();
     super.dispose();
   }

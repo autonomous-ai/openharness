@@ -2,6 +2,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AccountCounts } from '../cable/accountUsage.js'
+import { createDialUsage, type DialUsage } from '../cable/dialUsage.js'
+import { DialUsageFile } from '../cable/dialUsageFile.js'
 import { DIAL_USAGE_FILE, DIAL_USAGE_FILE_MAX_BYTES, DIAL_USAGE_MAX_COUNT } from '../lib/dialUsageContract.js'
 import { cleanDialRecord, freshDialRecord, mergeDial, readDialFile, type DialAdd, type DialFileRead,
   type DialRecord } from './dialUsage.js'
@@ -27,6 +30,9 @@ const totals = (adds: DialAdd[], only?: RegExp): Record<string, number> => {
   return result
 }
 
+/** Nothing is counted by account here: accountUsage.spec.ts has that file. */
+const NO_ACCOUNT: AccountCounts = { dial: () => undefined, attached: () => [], connected: () => {}, count: () => {}, agent: () => {}, turn: () => {} }
+
 describe('the devices\' file, read by the gateway', () => {
   let dir: string, path: string
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'harness-dial-usage-')); path = join(dir, DIAL_USAGE_FILE) })
@@ -38,6 +44,8 @@ describe('the devices\' file, read by the gateway', () => {
     write({ version: 1, series: 7, connectedBefore: true, usedBefore: true, days: {
       [TODAY]: { dial_connected_installation_days: 1, dial_open_ok: 3, dial_wait_none: 2,
         dial_not_a_name: 1, PRIVATE_PROJECT_CANARY: 5, constructor: 1, dial_connected_outside_app_installation_days: 1,
+        // Retired: an older CLI's.
+        dial_notice_answered_10m: 4,
         dial_open_failed: 1.5, dial_voice_delivered: -1, dial_voice_failed: 0, dial_voice_held: DIAL_USAGE_MAX_COUNT + 1,
         dial_voice_cancelled: '3', dial_used_installation_days: 2 },
       [shift(TODAY, -1)]: [1],
@@ -101,7 +109,8 @@ describe('the gateway\'s merge of the dial\'s day', () => {
   it('a second merge of the same file adds nothing', () => {
     const file = fileOf({ [TODAY]: { dial_connected_installation_days: 1, dial_open_ok: 2 } })
     const one = merge(freshDialRecord(false), file, TODAY)
-    expect(totals(one.adds)).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 2 })
+    expect(totals(one.adds)).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 2 })
     expect(merge(one.record, file, TODAY).adds).toEqual([])
     // The gateway restarted: its record came back from its queue file.
     const restarted = cleanDialRecord(JSON.parse(JSON.stringify(one.record)), within(TODAY))
@@ -155,6 +164,7 @@ describe('the gateway\'s merge of the dial\'s day', () => {
     const closed = merge(base.record, fileOf({ [TODAY]: { ...used, dial_first_use_installations: 1,
       dial_wait_elsewhere_under_30s: 2 }, [next]: used }), next)
     expect(totals(closed.adds)).toEqual({ [`${next} dial_connected_installation_days`]: 1,
+      [`${next} dial_connected_gap_7plus_installation_days`]: 1,
       [`${next} dial_used_installation_days`]: 1 })
     // The next day is the baseline's first to derive, and it returns to no day before it.
     expect(totals(merge(closed.record, fileOf({ [next]: used }), shift(next, 1)).adds)).toEqual({
@@ -198,9 +208,166 @@ describe('the gateway\'s merge of the dial\'s day', () => {
     })
   })
 
+  // A day as the devices that count active leave it, and a computer's first plug-in ever.
+  const active = { dial_funnel_connected_installation_days: 1, dial_active_installation_days: 1 }
+  const first = { dial_first_attach_installations: 1 }
+
+  it('active returns from D−1, D−7, D−28 go on D, from active days alone (#5604)', () => {
+    const day = shift(TODAY, -1)
+    const days = [shift(day, -28), shift(day, -7), shift(day, -1), day]
+    const { record, adds } = merge(freshDialRecord(false), fileOf(Object.fromEntries(days.map(d => [d, active]))), TODAY)
+    expect(totals(adds, /^dial_active_d/)).toEqual({
+      [`${day} dial_active_d1_returning_installations`]: 1,
+      [`${day} dial_active_d7_returning_installations`]: 1,
+      [`${day} dial_active_d28_returning_installations`]: 1,
+    })
+    expect(record.activeDays).toEqual(days)
+    // An older CLI's used day is not active.
+    const older = fileOf({ [shift(day, -1)]: { dial_used_installation_days: 1 }, [day]: active })
+    expect(totals(merge(freshDialRecord(false), older, TODAY).adds, /^dial_active_d/)).toEqual({})
+  })
+
+  it('a new dial: its first plug-in on a day with the funnel base (#5604)', () => {
+    const day = shift(TODAY, -1)
+    const close = (counts: DialFileRead['days'][string]) => merge(freshDialRecord(false), fileOf({ [day]: counts }), TODAY)
+    const both = close({ ...active, ...first })
+    expect(totals(both.adds, /^dial_new_/))
+      .toEqual({ [`${day} dial_new_installations`]: 1, [`${day} dial_new_active_installations`]: 1 })
+    expect(both.record.newDialDay).toBe(day)
+    expect(totals(close({ dial_funnel_connected_installation_days: 1, ...first }).adds, /^dial_new_/))
+      .toEqual({ [`${day} dial_new_installations`]: 1 })
+    // Older devices set no funnel base: their first connection is no new dial, and no date is kept.
+    const older = close({ dial_connected_installation_days: 1, dial_used_installation_days: 1, ...first })
+    expect(totals(older.adds, /^dial_new_/)).toEqual({})
+    expect(older.record.newDialDay).toBeNull()
+    expect(totals(close(active).adds, /^dial_new_/)).toEqual({})
+    // A first agent is no longer the new dial's day.
+    const firstAgent = close({ ...active, dial_first_agent_first_1m_to_3m_installations: 1 })
+    expect(totals(firstAgent.adds, /^dial_new_/)).toEqual({})
+    expect(firstAgent.record.newDialDay).toBeNull()
+  })
+
+  it('a new dial active again on exactly N+1, N+7 and N+28, across a restart (#5604)', () => {
+    const n = shift(TODAY, -29)
+    const one = merge(freshDialRecord(false), fileOf({ [n]: { ...active, ...first }, [shift(n, 1)]: active,
+      [shift(n, 2)]: active }), shift(n, 3))
+    const restarted = cleanDialRecord(JSON.parse(JSON.stringify(one.record)), within(shift(n, 8)))
+    const two = merge(restarted, fileOf({ [shift(n, 7)]: active }), shift(n, 8))
+    const three = merge(two.record, fileOf({ [shift(n, 28)]: active }), TODAY)
+    expect(totals([...one.adds, ...two.adds, ...three.adds], /^dial_new_d/)).toEqual({
+      [`${shift(n, 1)} dial_new_d1_returning_installations`]: 1,
+      [`${shift(n, 7)} dial_new_d7_returning_installations`]: 1,
+      [`${shift(n, 28)} dial_new_d28_returning_installations`]: 1,
+    })
+  })
+
+  it('a baseline keeps the active days and the new-dial day, and derives no funnel row (#5604)', () => {
+    const day = shift(TODAY, -1)
+    const { record } = merge(freshDialRecord(false), fileOf({ [day]: { ...active, ...first } }), TODAY)
+    const file = fileOf({ [TODAY]: { ...active, ...first } })
+    const base = merge({ ...record, baseline: true }, file, TODAY)
+    expect(base.record.activeDays).toEqual([day])
+    expect(base.record.newDialDay).toBe(day)
+    // The day open at the baseline closes with no derivation: no return to D−1, no second new dial.
+    expect(merge(base.record, file, shift(TODAY, 1)).adds.filter(({ metric }) => /^dial_(active_d|new_)/.test(metric))).toEqual([])
+  })
+
+  // docs/product-measurement.md, "How many dials are active, or plugged in, in any 7 days?": the names written out from it.
+  describe.each([
+    ['active', 'dial_active_installation_days', active],
+    ['connected', 'dial_connected_installation_days', { dial_connected_installation_days: 1 }],
+  ] as const)('the %s gaps (#6012)', (kind, dayFlag, flagged) => {
+    const GAPS = ['1', '2', '3', '4', '5', '6', '7plus'].map(gap => `dial_${kind}_gap_${gap}_installation_days`)
+    const gaps = (adds: DialAdd[]) => totals(adds, /_gap_/)
+
+    it('add up to the distinct computers of any 7 days', () => {
+      // A fixed seed: the same random days at every run.
+      let seed = 6012
+      const random = (): number => { seed = (seed * 48_271) % 2_147_483_647; return seed / 2_147_483_647 }
+      const length = 35, day = (n: number): string => shift(TODAY, n)
+      const sums: Record<string, number> = {}
+      const computers = [0.03, 0.1, 0.2, 0.4, 0.7, 1].flatMap(odds => [0, 1, 2].map(() =>
+        Array.from({ length }, () => random() < odds)))
+      for (const activeOn of computers) {
+        let record = freshDialRecord(false)
+        const days: DialFileRead['days'] = {}
+        activeOn.forEach((isActive, n) => {
+          if (isActive) days[day(n)] = flagged
+          // Yesterday closes at every other merge only, so its flag is read from an open day too.
+          const { record: next, adds } = mergeDial(record, fileOf(days), { closeBefore: day(n % 2 ? n : n - 1), desktopDays: [],
+            validDay: within(day(n)) })
+          for (const [name, value] of Object.entries(gaps(adds))) sums[name] = (sums[name] ?? 0) + value
+          record = next
+        })
+      }
+      const over = (n: number, k: number): number => GAPS.slice(k).reduce((sum, name) => sum + (sums[`${day(n)} ${name}`] ?? 0), 0)
+      for (let last = 6; last < length; last++) {
+        const byFormula = [0, 1, 2, 3, 4, 5, 6].reduce((sum, k) => sum + over(last - 6 + k, k), 0)
+        expect(byFormula, day(last)).toBe(computers.filter(activeOn => activeOn.slice(last - 6, last + 1).includes(true)).length)
+      }
+    })
+
+    it('a day counts its gap that same day, once, across restarts and a file made again', () => {
+      const on = (n: number): string => shift(TODAY, n)
+      const reread = (record: DialRecord, today: string): DialRecord => cleanDialRecord(JSON.parse(JSON.stringify(record)), within(today))
+      // A first ever day. It is still open: nothing waits for its close.
+      const one = merge(freshDialRecord(false), fileOf({ [TODAY]: flagged }), TODAY)
+      expect(gaps(one.adds)).toEqual({ [`${TODAY} dial_${kind}_gap_7plus_installation_days`]: 1 })
+      let record = reread(one.record, TODAY)
+      const again = merge(record, fileOf({ [TODAY]: flagged }), TODAY)
+      expect(gaps(again.adds)).toEqual({})
+      expect(gaps(merge(again.record, fileOf({ [TODAY]: flagged }, 2), TODAY).adds)).toEqual({})
+      expect(gaps(merge(again.record, fileOf({ [TODAY]: flagged }), on(1)).adds)).toEqual({})
+      // Then 1, 6, 7 and 8 days later, with a restart before each.
+      for (const [n, gap] of [[1, '1'], [7, '6'], [14, '7plus'], [22, '7plus']] as const) {
+        const next = merge(reread(record, on(n)), fileOf({ [on(n)]: flagged }), on(n))
+        expect(gaps(next.adds), on(n)).toEqual({ [`${on(n)} dial_${kind}_gap_${gap}_installation_days`]: 1 })
+        record = next.record
+      }
+      // A day without the flag has no gap.
+      expect(gaps(merge(record, fileOf({ [on(23)]: { dial_used_installation_days: 1 } }), on(23)).adds)).toEqual({})
+    })
+
+    it('a clock set back a day counts no gap twice', () => {
+      const tomorrow = shift(TODAY, 1)
+      const reread = (record: DialRecord, today: string): DialRecord => cleanDialRecord(JSON.parse(JSON.stringify(record)), within(today))
+      const one = merge(freshDialRecord(false), fileOf({ [tomorrow]: flagged }), tomorrow)
+      expect(gaps(one.adds)).toEqual({ [`${tomorrow} dial_${kind}_gap_7plus_installation_days`]: 1 })
+      // Back a day, active there too, then the first day again.
+      const back = merge(reread(one.record, TODAY), fileOf({ [TODAY]: flagged }), TODAY)
+      expect(gaps(back.adds)).toEqual({})
+      const returned = merge(reread(back.record, tomorrow), fileOf({ [TODAY]: flagged, [tomorrow]: flagged }), tomorrow)
+      expect(gaps(returned.adds)).toEqual({})
+      // Back within the minute the day before is still open, so its other flags still go.
+      const open = mergeDial(freshDialRecord(false), fileOf({ [tomorrow]: flagged }),
+        { closeBefore: TODAY, desktopDays: [], validDay: within(tomorrow) })
+      const early = merge(open.record, fileOf({ [TODAY]: flagged }), TODAY)
+      expect(totals(early.adds, new RegExp(`^dial_${kind}_`))).toEqual({ [`${TODAY} ${dayFlag}`]: 1 })
+    })
+
+    it('a day taken as sent at a baseline is no earlier day', () => {
+      const base = merge(freshDialRecord(true), fileOf({ [TODAY]: flagged }), TODAY)
+      expect(gaps(base.adds)).toEqual({})
+      const next = shift(TODAY, 1)
+      expect(gaps(merge(base.record, fileOf({ [TODAY]: flagged, [next]: flagged }), next).adds))
+        .toEqual({ [`${next} dial_${kind}_gap_7plus_installation_days`]: 1 })
+    })
+  })
+
+  it('a day plugged in but not active counts a connected gap alone, each from its own last day (#6012)', () => {
+    const plugged = { dial_connected_installation_days: 1 }, both = { ...plugged, ...active }, day = (n: number) => shift(TODAY, n)
+    const { adds } = merge(freshDialRecord(false), fileOf({ [day(0)]: both, [day(2)]: plugged, [day(3)]: both }), day(3))
+    expect(totals(adds, /_gap_/)).toEqual({
+      [`${day(0)} dial_connected_gap_7plus_installation_days`]: 1, [`${day(0)} dial_active_gap_7plus_installation_days`]: 1,
+      [`${day(2)} dial_connected_gap_2_installation_days`]: 1,
+      [`${day(3)} dial_connected_gap_1_installation_days`]: 1, [`${day(3)} dial_active_gap_3_installation_days`]: 1,
+    })
+  })
+
   it('waits go to the used or the unused day, with its flag', () => {
-    const usedDay = shift(TODAY, -3), unusedDay = shift(TODAY, -2), noWait = shift(TODAY, -1)
+    const elsewhereDay = shift(TODAY, -4), usedDay = shift(TODAY, -3), unusedDay = shift(TODAY, -2), noWait = shift(TODAY, -1)
     const file = fileOf({
+      [elsewhereDay]: { dial_connected_installation_days: 1, dial_used_installation_days: 1, dial_wait_elsewhere_under_30s: 1 },
       [usedDay]: { dial_connected_installation_days: 1, dial_used_installation_days: 1, dial_wait_dial_under_30s: 2,
         dial_wait_elsewhere_over_10m: 1, dial_wait_none: 1 },
       [unusedDay]: { dial_connected_installation_days: 1, dial_wait_elsewhere_30s_to_2m: 3, dial_wait_none: 2 },
@@ -208,10 +375,52 @@ describe('the gateway\'s merge of the dial\'s day', () => {
     })
     const adds = merge(freshDialRecord(false), file, TODAY).adds
     expect(totals(adds, /^dial_wait_/)).toEqual({
+      [`${elsewhereDay} dial_wait_used_day_installation_days`]: 1, [`${elsewhereDay} dial_wait_used_day_elsewhere_under_30s`]: 1,
       [`${usedDay} dial_wait_used_day_installation_days`]: 1, [`${usedDay} dial_wait_used_day_dial_under_30s`]: 2,
       [`${usedDay} dial_wait_used_day_elsewhere_over_10m`]: 1, [`${usedDay} dial_wait_used_day_none`]: 1,
       [`${unusedDay} dial_wait_unused_day_installation_days`]: 1, [`${unusedDay} dial_wait_unused_day_elsewhere_30s_to_2m`]: 3,
       [`${unusedDay} dial_wait_unused_day_none`]: 2,
+    })
+  })
+
+  // A voice or a tap late in a UTC day, whose wait ended past midnight, or an unplug before the send returned.
+  it('an answer on the dial on a day with no other use is a used day\'s, its other waits with it', () => {
+    const day = shift(TODAY, -1)
+    const answered = { dial_connected_installation_days: 1, dial_wait_dial_under_30s: 1, dial_wait_elsewhere_over_10m: 1, dial_wait_none: 1 }
+    const expected = { [`${day} dial_wait_used_day_installation_days`]: 1, [`${day} dial_wait_used_day_dial_under_30s`]: 1,
+      [`${day} dial_wait_used_day_elsewhere_over_10m`]: 1, [`${day} dial_wait_used_day_none`]: 1 }
+    const closed = merge(freshDialRecord(false), fileOf({ [day]: answered }), TODAY)
+    expect(totals(closed.adds, /^dial_(wait|used)_/)).toEqual(expected)
+    expect(closed.record.usedDays).toEqual([])
+    // The same from a series the file had before it was made again.
+    const one = merge(freshDialRecord(false), fileOf({ [day]: answered }, 1), day)
+    const two = merge(one.record, fileOf({ [day]: { dial_connected_installation_days: 1 } }, 2), TODAY)
+    expect(totals(two.adds, /^dial_(wait|used)_/)).toEqual(expected)
+  })
+
+  describe('every kind of day closed', () => {
+    const DIAL_WAITS = { dial_wait_dial_under_30s: 1, dial_wait_dial_over_10m: 2 }
+    const ELSEWHERE_WAITS = { dial_wait_elsewhere_under_30s: 4, dial_wait_elsewhere_2m_to_10m: 8 }
+    const NO_ANSWER = { dial_wait_none: 16 }
+    const kinds = [false, true].flatMap(used => [false, true].flatMap(dial => [false, true].flatMap(elsewhere => [false, true].map(none => ({
+      name: [used && 'used', dial && 'dial', elsewhere && 'elsewhere', none && 'none'].filter(Boolean).join(', '),
+      used: used ? { dial_used_installation_days: 1 } : {},
+      waits: { ...(dial ? DIAL_WAITS : {}), ...(elsewhere ? ELSEWHERE_WAITS : {}), ...(none ? NO_ANSWER : {}) },
+    })))))
+    const day = shift(TODAY, -1)
+    const closedWaits = ({ used, waits }: typeof kinds[number]) =>
+      merge(freshDialRecord(false), fileOf({ [day]: { dial_connected_installation_days: 1, ...used, ...waits } }), TODAY).adds
+        .filter(({ metric }) => /^dial_wait_(used|unused)_day_/.test(metric))
+
+    it.each(kinds)('is in one group only: $name', (kind) => {
+      const groups = new Set(closedWaits(kind).map(({ metric }) => metric.split('_')[2]))
+      expect(groups.size).toBe(Object.keys(kind.waits).length ? 1 : 0)
+    })
+
+    it.each(kinds)('reports the waits it held: $name', (kind) => {
+      const held: number[] = Object.values(kind.waits)
+      const reported = closedWaits(kind).filter(({ metric }) => !metric.endsWith('_installation_days')).map(({ value }) => value)
+      expect(reported.sort((a, b) => a - b)).toEqual(held.sort((a, b) => a - b))
     })
   })
 
@@ -279,16 +488,139 @@ describe('the gateway\'s merge of the dial\'s day', () => {
   it('a record read back keeps only what a record holds, and a clock set back reopens no day', () => {
     const ahead = shift(TODAY, 2)
     expect(cleanDialRecord({ series: 3, baseline: true, closedThrough: ahead, PRIVATE_PROJECT_CANARY: 'x',
-      sent: { [TODAY]: { dial_open_ok: 2, dial_not_a_name: 1, dial_used_installation_days: 2 },
+      sent: { [TODAY]: { dial_open_ok: 2, dial_not_a_name: 1, dial_used_installation_days: 2, dial_notice_answered_10m: 4 },
         [shift(TODAY, -40)]: { dial_open_ok: 1 }, PRIVATE_PROJECT_CANARY: { dial_open_ok: 1 } },
       earlierWaits: { [TODAY]: { dial_wait_none: 3, PRIVATE_PROJECT_CANARY: 1 }, [shift(TODAY, -40)]: { dial_wait_none: 1 } },
       usedDays: [TODAY, shift(TODAY, -40), 'PRIVATE_PROJECT_CANARY', TODAY, 5], usedOutsideDays: 'no',
-      valueDays: [TODAY, TODAY, shift(TODAY, -40), 'PRIVATE_PROJECT_CANARY'] }, within(TODAY)))
+      valueDays: [TODAY, TODAY, shift(TODAY, -40), 'PRIVATE_PROJECT_CANARY'],
+      activeDays: [TODAY, TODAY, shift(TODAY, -40), 'PRIVATE_PROJECT_CANARY', 5], newDialDay: TODAY, gapDays: { active: ahead, connected: 'PRIVATE_PROJECT_CANARY', PRIVATE_PROJECT_CANARY: TODAY } }, within(TODAY)))
       .toEqual({ series: 3, baseline: true, closedThrough: ahead, sent: { [TODAY]: { dial_open_ok: 2 } },
-        earlierWaits: { [TODAY]: { dial_wait_none: 3 } }, usedDays: [TODAY], usedOutsideDays: [], valueDays: [TODAY] })
+        earlierWaits: { [TODAY]: { dial_wait_none: 3 } }, usedDays: [TODAY], usedOutsideDays: [], valueDays: [TODAY],
+        activeDays: [TODAY], newDialDay: TODAY, gapDays: { active: ahead } })
     expect(cleanDialRecord(undefined, within(TODAY))).toEqual(freshDialRecord(false))
-    expect(cleanDialRecord({ closedThrough: '2026-02-30', series: 1.5 }, within(TODAY))).toEqual(freshDialRecord(false))
+    expect(cleanDialRecord({ closedThrough: '2026-02-30', gapDays: 'PRIVATE_PROJECT_CANARY', series: 1.5 }, within(TODAY))).toEqual(freshDialRecord(false))
+    // A new-dial day past the window, or not a day, is none.
+    expect(cleanDialRecord({ newDialDay: shift(TODAY, -40) }, within(TODAY)).newDialDay).toBeNull()
+    expect(cleanDialRecord({ newDialDay: 'PRIVATE_PROJECT_CANARY' }, within(TODAY)).newDialDay).toBeNull()
+    // A queue file from before the active funnel has neither.
+    expect(cleanDialRecord({ series: 1, usedDays: [] }, within(TODAY))).toMatchObject({ activeDays: [], newDialDay: null })
+    expect(merge({ ...freshDialRecord(false), newDialDay: shift(TODAY, -40) }, fileOf({}), TODAY).record.newDialDay).toBeNull()
     const { record } = merge(freshDialRecord(false), fileOf({ [TODAY]: { dial_open_ok: 1 } }), shift(TODAY, 1))
     expect(merge(record, fileOf({ [TODAY]: { dial_open_ok: 4 } }), TODAY).adds).toEqual([])
+  })
+})
+
+// The devices' own counts and file, then the gateway's merge: the day before a Monday that starts a week and a 28-day
+// period, so a second day taken as used would add a return and both period flags.
+describe('an answer on the dial whose wait is counted past UTC midnight', () => {
+  const first = shift(TODAY, -1)
+  let dir: string
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'harness-dial-usage-'))
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.parse(`${first}T23:59:50Z`))
+  })
+  afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true, force: true }) })
+
+  const voice = (usage: DialUsage, since = Date.now()): void => usage.voiceEnded({ outcome: 'sent', agentId: 'a', since, spoken: since })
+  /** Its agent closes the card, as the devices say it. */
+  const closed = (usage: DialUsage): void => usage.waitEnded('k', 'answered')
+  it.each<[string, string[], (usage: DialUsage) => void]>([
+    ['a voice delivered before it, the card closed after it', [first], (usage) => {
+      voice(usage)
+      usage.turnStarted('a', true)
+      vi.advanceTimersByTime(20_000)
+      closed(usage)
+    }],
+    ['a tap before it, the card closed after it', [first], (usage) => {
+      usage.used()
+      usage.tapped('a')
+      vi.advanceTimersByTime(20_000)
+      closed(usage)
+    }],
+    ['a voice and the card\'s close before it, the turn\'s start after it', [first], (usage) => {
+      vi.advanceTimersByTime(4_000)
+      voice(usage)
+      closed(usage)
+      vi.advanceTimersByTime(7_000)
+      usage.turnStarted('a', true)
+    }],
+    // An unplug before the send returned: no use on either day.
+    ['a card closed and an unplug before it, the send\'s return after it', [], (usage) => {
+      const since = Date.now()
+      vi.advanceTimersByTime(4_000)
+      closed(usage)
+      usage.attached(false)
+      vi.advanceTimersByTime(7_000)
+      voice(usage, since)
+      usage.turnStarted('a', true)
+      usage.attached(true)
+    }],
+  ])('%s', (_, usedDays, play) => {
+    const file = join(dir, DIAL_USAGE_FILE)
+    const after = (ms: number, run: () => void) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer) }
+    const sink = new DialUsageFile({ file, now: Date.now, after, signedIn: () => true, hadDial: () => false, log: () => {} })
+    const usage = createDialUsage({ sink, account: NO_ACCOUNT, guest: () => false, now: Date.now, after, describe: () => undefined, working: () => false,
+      away: () => false, log: () => {}, skills: () => [] })
+    usage.attached(true)
+    usage.waitOpened('k', 'a', true)
+    play(usage)
+    // The second day's other waits: one answered elsewhere, one gone.
+    vi.advanceTimersByTime(60_000)
+    for (const [key, end] of [['k2', 'answered'], ['k3', 'gone']] as const) {
+      usage.waitOpened(key, 'b')
+      usage.waitEnded(key, end)
+    }
+    vi.advanceTimersByTime(20_000)
+    usage.stop()
+    sink.close()
+
+    const { read } = readDialFile(file, within(TODAY))
+    if (read.state !== 'ok') throw new Error(read.state)
+    const { record, adds } = merge(freshDialRecord(false), read.file, shift(TODAY, 1))
+    expect(totals(adds, /^dial_wait_/)).toEqual({ [`${TODAY} dial_wait_used_day_installation_days`]: 1,
+      [`${TODAY} dial_wait_used_day_dial_under_30s`]: 1, [`${TODAY} dial_wait_used_day_elsewhere_under_30s`]: 1,
+      [`${TODAY} dial_wait_used_day_none`]: 1 })
+    // The waits alone: the second day is no day of use, no return, and starts no week or 28-day period.
+    const secondDay = adds.filter(add => add.day === TODAY)
+    expect(totals(secondDay, /^dial_(used|first_use|d\d+)_|outside_app/))
+      .toEqual({ [`${TODAY} dial_connected_outside_app_installation_days`]: 1 })
+    expect(record).toMatchObject({ usedDays, usedOutsideDays: usedDays })
+    expect(merge(record, read.file, shift(TODAY, 1)).adds).toEqual([])
+  })
+})
+
+// The devices' own counts and file, then the gateway's merge.
+describe('a day\'s gaps, from what the dial did (#6012)', () => {
+  let dir: string
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'harness-dial-usage-'))
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.parse(`${TODAY}T10:00:00Z`))
+  })
+  afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true, force: true }) })
+
+  it.each<[string, (usage: DialUsage) => void]>([
+    ['no hand and no notice', () => {}],
+    ['hand use only', usage => usage.used()],
+    ['a notice only', usage => usage.noticed('claude', 'shown', 'waiting')],
+    ['two notices', usage => { usage.noticed('claude', 'shown', 'waiting'); usage.noticed('codex', 'shown', 'proceeding') }],
+    ['hand use and a notice', usage => { usage.used(); usage.noticed('claude', 'shown', 'waiting') }],
+  ])('%s: one gap each', (name, act) => {
+    const path = join(dir, DIAL_USAGE_FILE)
+    const after = (ms: number, run: () => void) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer) }
+    const file = new DialUsageFile({ file: path, now: Date.now, after, signedIn: () => true, hadDial: () => false, log: () => {} })
+    const usage = createDialUsage({ sink: file, account: NO_ACCOUNT, guest: () => false, now: Date.now, after, describe: () => undefined, working: () => false,
+      away: () => false, log: () => {}, skills: () => [] })
+    usage.attached(true)
+    act(usage)
+    usage.stop()
+    file.close()
+    const { read } = readDialFile(path, within(TODAY))
+    if (read.state !== 'ok') throw new Error(read.state)
+    expect(totals(merge(freshDialRecord(false), read.file, TODAY).adds, /^dial_(active|connected)_/)).toEqual({
+      [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1,
+      ...name === 'no hand and no notice' ? {} : {
+        [`${TODAY} dial_active_installation_days`]: 1, [`${TODAY} dial_active_gap_7plus_installation_days`]: 1 } })
   })
 })

@@ -1,0 +1,9 @@
+$ORIGIN almonerby.io.
+$TTL 3600
+@       MX     10 mx1.mail.recordcrook.dev.
+@       MX     20 mx2.mail.recordcrook.dev.
+@       TXT    "v=spf1 include:spf.recordcrook.dev ~all"
+@       ALIAS  almonerby.sites.recordcrook.dev.
+www     CNAME  almonerby.sites.recordcrook.dev.
+book    CNAME  almonerby.sites.recordcrook.dev.
+_dmarc  TXT    "v=DMARC1; p=quarantine; rua=mailto:dmarc@almonerby.io"

@@ -9,12 +9,13 @@ import { join } from 'node:path'
 import type { LessonRecord, LessonStore } from './store.js'
 import { projectHash } from './types.js'
 import { LessonUsage, USAGE_GAP_MS, lessonReads } from './usage.js'
+import { removeRootSync } from '../../../../cli/src/testing/removeRoot.js'
 
 const DAY = 24 * 60 * 60_000
 const T0 = Date.UTC(2026, 0, 10)
 let dir: string
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'learn-usage-more-')) })
-afterEach(() => { vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true }) })
+afterEach(() => { vi.restoreAllMocks(); removeRootSync(dir) })
 
 const record = (id: string, kind: 'skill' | 'note', name: string, project: string | null = null, approved: string | null = '2026-01-10'): LessonRecord => ({
   id, kind, name, description: name, body: '', hash: id, signal: { kind: 'repeat-steps', key: id }, project, projectName: null,

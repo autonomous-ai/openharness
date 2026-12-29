@@ -15,6 +15,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { ServiceRequests } from '../../core/api.js'
 import type { EngineTranscript, TranscriptSession } from '../facets/transcript.js'
+import { TranscriptRefused } from '../kit/transcriptOpen.js'
 import { isOtherEngine, readWaitMs, type OtherEngine } from '../otherEngines.js'
 import {
   EngineReadError, record, READER_HISTORY, READER_IN_FLIGHT, READER_LAST_TURN, READER_PART, READER_PART_BYTES,
@@ -135,9 +136,9 @@ export function otherReaderRequests(deps: OtherReaderDeps = {}): ServiceRequests
         answer = type === READER_HISTORY ? await reader.historyPage(session, ask, NO_PAGER) : await reader.lastTurnText(session)
       } catch (error) {
         // A store that cannot be read (locked past its wait, or no way to read SQLite here): said, and answered as
-        // unavailable, which the core reports as an error it can retry.
+        // unavailable, which the core reports as an error it can retry. A refused transcript is its own answer.
         log(`[engine ${engine}] ${type === READER_HISTORY ? 'HISTORY_READ_FAILED' : 'LAST_TURN_READ_FAILED'} · ${errorKind(error)}`)
-        return failure('ENGINE_UNAVAILABLE')
+        return failure(error instanceof TranscriptRefused ? error.code : 'ENGINE_UNAVAILABLE')
       }
       // A read the core has already been answered for is not kept for parts nobody will ask for.
       if (closed?.aborted || late) return failure('ENGINE_UNAVAILABLE')

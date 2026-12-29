@@ -26,6 +26,11 @@ const PLAN_LINE = (() => {
 })()
 const ROLLOUT = 'rollout-2026-11-26T14-59-40-019abc00-0000-7000-8000-000000000001.jsonl'
 const SECRET = 'sk-live-0123456789'
+/** Fake keys, joined at run time: GitHub's push protection refuses a token-shaped literal on one line. */
+const fake = (...parts: string[]) => parts.join('')
+const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+const LONG_KEY = fake('sk-', 'F4keKey0'.repeat(5))
+const KEY_QUESTION = { id: 'q1', header: 'Key', question: `Rotate ${KEY} now?`, options: [{ label: 'Yes', description: 'Now' }] }
 
 const roots: string[] = []
 afterEach(() => {
@@ -61,6 +66,15 @@ const QUESTION = {
   tool_input: { questions: [{ id: 'q1', header: 'Probe', question: 'Which color?', options: [{ label: SECRET, description: SECRET }] }] },
 }
 
+/** A question Codex queued and goes on working (request_user_input_async), as its PostToolUse hook gives it on 0.175.0
+ *  (engines/codex/__fixtures__/async-question-hook-post-one-0.175.0.json). */
+const QUEUED = {
+  tool_name: 'request_user_input_async', hook_event_name: 'PostToolUse', tool_use_id: 'c1',
+  tool_input: { questions: [{ title: 'Which database should I use?', options: ['Postgres', 'SQLite', 'MySQL'] },
+    { title: 'Ship it today?', options: ['Yes', 'No'] }] },
+  tool_response: '{"accepted":true}',
+}
+
 async function* chunks(...parts: Array<Buffer | string>): AsyncIterable<Buffer | string> {
   yield* parts
 }
@@ -92,11 +106,28 @@ describe('codexAskedSummary', () => {
     ['request_user_input', { questions: [] }, 'request_user_input'],
     ['request_user_input', { questions: [{ id: 'q1', question: 7 }] }, 'request_user_input'],
     ['request_user_input', null, 'request_user_input'],
+    ['request_user_input_async', { questions: [{ title: 'Which database?', options: ['Postgres'] }] }, 'Which database?'],
+    ['request_user_input_async', { questions: [{ title: 7, options: [] }] }, 'request_user_input_async'],
     ['write_stdin', { session_id: 3, chars: 'y\n' }, 'write_stdin'],
     ['request_permissions', { permissions: ['network'] }, 'request_permissions'],
     ['mcp__github__create_issue', { title: 'A bug' }, 'mcp__github__create_issue'],
   ])('the summary per tool: %s %j is %j', (tool, input, summary) => {
     expect(codexAskedSummary(tool, input)).toBe(summary)
+  })
+
+  it.each([
+    ['a Bearer token', 'Bash', { command: 'curl -H "Authorization: Bearer F4keT0kenF4keT0ken" https://api.example.dev/v1' },
+      'curl -H "Authorization: Bearer [secret]" https://api.example.dev/v1'],
+    ['an exported key', 'Bash', { command: `export OPENAI_API_KEY=${KEY} && npm test` }, 'export OPENAI_API_KEY=[secret] && npm test'],
+    ['a question', 'request_user_input', { questions: [KEY_QUESTION] }, 'Rotate [secret] now?'],
+  ])('masks a key in %s', (_case, tool, input, summary) => {
+    expect(codexAskedSummary(tool, input)).toBe(summary)
+  })
+
+  // The key spans bytes 185 to 228: cut first, a piece of it would be sent.
+  it('masks a key the 200-byte cut would split, whole', () => {
+    expect(codexAskedSummary('request_user_input', { questions: [{ question: `Use ${'a'.repeat(180)} ${LONG_KEY}` }] }))
+      .toBe(`Use ${'a'.repeat(180)} [secret]`)
   })
 
   it('cuts 300 bytes of multi-byte text to at most 200 on a character', () => {
@@ -119,6 +150,53 @@ describe('runCodexAsked', () => {
     const { home, transcript } = codexHome([PLAN_LINE])
     expect(await posted(home, hookInput(transcript, QUESTION)))
       .toStrictEqual([{ ...BODY, tool: 'request_user_input', summary: 'Which color?' }])
+  })
+
+  it('posts a Plan-mode question holding a key with [secret], never the key', async () => {
+    const { home, transcript } = codexHome([PLAN_LINE])
+    const bodies = await posted(home, hookInput(transcript, { ...QUESTION, tool_input: { questions: [KEY_QUESTION] } }))
+    expect(bodies).toStrictEqual([{ ...BODY, tool: 'request_user_input', summary: 'Rotate [secret] now?' }])
+    expect(JSON.stringify(bodies)).not.toContain(KEY)
+  })
+
+  // Codex goes on working, so the question waits in any mode: no turn setting is read (#5621).
+  it('posts an accepted request_user_input_async PostToolUse with its first question\'s title, in Default mode and with no turn_context', async () => {
+    const { home, transcript } = codexHome()
+    const body = { ...BODY, tool: 'request_user_input_async', summary: 'Which database should I use?' }
+    expect(await posted(home, hookInput(transcript, QUEUED))).toStrictEqual([body])
+    expect(await posted(home, hookInput(transcript, { ...QUEUED, turn_id: '01a21899-0000-7000-8000-000000000000' }))).toStrictEqual([body])
+  })
+
+  it('posts a queued question holding a key with [secret], never the key', async () => {
+    const { home, transcript } = codexHome()
+    const bodies = await posted(home, hookInput(transcript, { ...QUEUED, tool_input: { questions: [{ title: `Rotate ${KEY} now?`, options: ['Yes'] }] } }))
+    expect(bodies).toStrictEqual([{ ...BODY, tool: 'request_user_input_async', summary: 'Rotate [secret] now?' }])
+    expect(JSON.stringify(bodies)).not.toContain(KEY)
+  })
+
+  // Codex queued nothing (hook/notify.mjs codexAccepted), or nothing the pane's path would ring (notify.mjs queuedQuestions).
+  it.each([
+    ['a refused call', { tool_response: '{"accepted":false}' }],
+    ['a response that is not JSON', { tool_response: 'accepted' }],
+    ['a response that is not text', { tool_response: { accepted: true } }],
+    ['no response', { tool_response: undefined }],
+    ['no questions', { tool_input: {} }],
+    ['an empty list of questions', { tool_input: { questions: [] } }],
+    ['a question that is not a record', { tool_input: { questions: ['Which database?'] } }],
+    ['a title that is not text', { tool_input: { questions: [{ title: 7, options: ['Yes'] }] } }],
+    ['options that are not a list', { tool_input: { questions: [{ title: 'Which database?', options: 'Yes' }] } }],
+    ['an empty list of options', { tool_input: { questions: [{ title: 'Which database?', options: [] }] } }],
+    ['an option that is not text', { tool_input: { questions: [{ title: 'Which database?', options: [{ label: 'Yes' }] }] } }],
+    ['its PreToolUse', { hook_event_name: 'PreToolUse', tool_response: undefined }],
+  ])('posts nothing for a request_user_input_async with %s', async (_case, fields) => {
+    const { home, transcript } = codexHome()
+    expect(await posted(home, hookInput(transcript, { ...QUEUED, ...fields }))).toEqual([])
+  })
+
+  it('posts nothing for a PostToolUse of another tool', async () => {
+    const { home, transcript } = codexHome([PLAN_LINE])
+    expect(await posted(home, hookInput(transcript, { ...QUESTION, hook_event_name: 'PostToolUse', tool_response: '{"accepted":true}' }))).toEqual([])
+    expect(await posted(home, hookInput(transcript, { hook_event_name: 'PostToolUse', tool_response: '{"accepted":true}' }))).toEqual([])
   })
 
   it('posts nothing for a turn its automatic review approves', async () => {

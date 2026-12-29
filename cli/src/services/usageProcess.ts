@@ -3,7 +3,8 @@ import { createAgentUsage } from './agentUsage.js'
 /**
  * Account usage in its own process (`harness __service usage`, in the edge host): `usage_read`, the same
  * handler as in the core's process (services/usage.ts). It asks the core nothing. The `codex app-server` it starts
- * for Codex's read is this process's alone.
+ * for Codex's read is no other process's to ask, and can outlive this one: nothing of Harness's ends it
+ * (lib/engineProcess.ts).
  */
 import { runServiceProcess, type ServiceProcess } from './process.js'
 import { processCoreApi } from './processCoreApi.js'

@@ -37,7 +37,8 @@ async function daemon(): Promise<void> {
   delete process.env.HARNESS_MACHINE_ID
   const started = await startHookServer(0, {
     onStatus: () => ({ version: '9.9.9', pid: 1, computerId: 'c1', machineId: 'm1', signedIn: true, localWs: { path: '/api/local-ws' }, localSocket: null }),
-  } as Partial<HookServerHandlers> as HookServerHandlers)
+    // Who is calling answers at once: the real lookup is lsof, which on a busy Mac passes its limit (#6138).
+  } as Partial<HookServerHandlers> as HookServerHandlers, { peerAccount: async () => true })
   server = started.server
   process.env.HARNESS_PORT = String(started.port)
 }

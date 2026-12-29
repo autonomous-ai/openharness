@@ -14,7 +14,7 @@ import type { FastifyInstance } from 'fastify'
 import type { MachineShare } from '@prisma/client'
 import { z } from 'zod'
 import { prisma, machineAlive } from '../lib/prisma.js'
-import { upsertRacing } from '../lib/upsertRace.js'
+import { saveChoice } from '../lib/saveChoice.js'
 import { publishDeviceMachineListChanged, publishMachineShareChanged } from '../lib/bus.js'
 import { machinesSharedWith, shareMembers, sharedVia } from '../lib/machineAccess.js'
 import { emailDomain, isPublicEmailDomain } from '../lib/publicEmailDomains.js'
@@ -54,25 +54,18 @@ async function policyView(share: MachineShare | null, user: AuthUser) {
 
 /** The policy before and after, read and written in one transaction, so each edit tells the people it changed for. */
 async function writePolicy(machineId: string, user: AuthUser, emails: string[], domain: string | null) {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await prisma.$transaction(async tx => {
-        const before = await tx.machineShare.findUnique({ where: { machineId } })
-        let after: MachineShare | null = null
-        if (!emails.length && !domain) {
-          await tx.machineShare.deleteMany({ where: { machineId } })
-          await tx.machineShareAdd.deleteMany({ where: { machineId } })
-        } else {
-          const data = { ownerId: user.sub, autonomousEnv: user.autonomousEnv, emails, domain }
-          after = await tx.machineShare.upsert({ where: { machineId }, create: { machineId, ...data }, update: data })
-        }
-        return { before, after }
-      })
-    } catch (error) {
-      const code = error && typeof error === 'object' && 'code' in error ? error.code : null
-      if (attempt >= 4 || (code !== 'P2034' && code !== 'P2002')) throw error
+  return saveChoice(async tx => {
+    const before = await tx.machineShare.findUnique({ where: { machineId } })
+    let after: MachineShare | null = null
+    if (!emails.length && !domain) {
+      await tx.machineShare.deleteMany({ where: { machineId } })
+      await tx.machineShareAdd.deleteMany({ where: { machineId } })
+    } else {
+      const data = { ownerId: user.sub, autonomousEnv: user.autonomousEnv, emails, domain }
+      after = await tx.machineShare.upsert({ where: { machineId }, create: { machineId, ...data }, update: data })
     }
-  }
+    return { before, after }
+  })
 }
 
 /** Whether two policies share the machine with the same people: the same addresses, in any order, and the same domain. */
@@ -156,7 +149,7 @@ export async function machineShareRoutes(app: FastifyInstance): Promise<void> {
       const via = share && machine ? sharedVia(share, user.email) : null
       if (!share || !via) return sendError(reply, 'This machine is not shared with you.', 'NOT_SHARED', 404)
       if (via === 'domain') {
-        await upsertRacing(() => prisma.machineShareAdd.upsert({ where: { machineId_userId: { machineId, userId: user.sub } },
+        await saveChoice(tx => tx.machineShareAdd.upsert({ where: { machineId_userId: { machineId, userId: user.sub } },
           create: { machineId, userId: user.sub }, update: {} }))
       }
       // The owner's daemon reads who uses the machine again and trusts this account's machines.

@@ -1,0 +1,50 @@
+
+[38;5;220m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m [1m[38;5;220mAdding[0m [1m[38;5;220ma[0m [1m[38;5;220mnew[0m [1m[38;5;220mdirectory:
+
+[0m [1m/tmp/x-adddir-220x50/work/tools
+
+[0m This session hasn't worked here before. Is this a directory you created or one you trust?
+ Claude Code'll be able to read, edit, and execute files here. Its skills, commands, and agents load and can run commands, and so can the git settings of its repository. Your answer holds for this session. Starting
+ Claude Code in this directory and trusting it there lasts, and covers its whole repository or everything below it.
+
+ [38;5;248m]8;id=tq3bj3;https://code.claude.com/docs/en/permissions#project-allow-rules-and-workspace-trust\Learn more]8;;\
+
+[39m [38;5;153m❯[39m [38;5;153mNo, start without it
+[39m   Yes, add it
+
+ [38;5;248menter[39m [38;5;248mto[39m [38;5;248mconfirm[39m [38;5;248m·[39m [38;5;248mesc[39m [38;5;248mto[39m [38;5;248mexit
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

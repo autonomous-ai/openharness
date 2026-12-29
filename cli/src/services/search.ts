@@ -42,12 +42,13 @@ export function searchRequests(index: Pick<SessionSearchIndex, 'search' | 'tail'
       }) }
     },
     // A session's latest rows, newest last; `beforeTurn` pages up from the first row the client has.
-    // The same index as `session_search`, so it reads no transcript for a preview.
+    // The same index as `session_search`, so it reads no transcript for a preview. `now`: this computer's clock, for the app
+    // to tell a row asked before it sent a message from one asked after, whatever its own clock says (#6057).
     session_tail: async (payload) => {
       const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.slice(0, 200) : ''
       if (!sessionId) return { error: 'BAD_SESSION' }
       const tail = await index.tail(sessionId, { beforeTurn: integer(payload.beforeTurn), maxChars: integer(payload.maxChars) })
-      return tail ? { ...tail } : { error: 'NOT_INDEXED', sessionId }
+      return tail ? { ...tail, now: Date.now() } : { error: 'NOT_INDEXED', sessionId }
     },
   }
 }
@@ -84,8 +85,14 @@ function openIndex(core: CoreApi, readers: ReturnType<typeof createExternalSessi
       catalogMetadata: () => {
         const entries = new Map<string, ExternalHit>(readers.sessions.list().flatMap(s =>
           [s.sessionId, ...(s.aliases ?? [])].map(id => [id, { title: s.title, cwd: s.cwd, origin: s.origin }] as const)))
-        for (const s of core.agents.all()) if (s.sessionId) entries.set(s.sessionId,
-          { title: titleOf(s), cwd: s.cwd || '', origin: 'harness' })
+        // The running rows come first, then the saved stopped records: a resumed harness is in both, and the running
+        // row says what it is now (#5730).
+        const harness = new Set<string>()
+        for (const s of core.agents.all()) {
+          if (!s.sessionId || harness.has(s.sessionId)) continue
+          harness.add(s.sessionId)
+          entries.set(s.sessionId, { title: titleOf(s), cwd: s.cwd || '', origin: 'harness' })
+        }
         return entries
       },
       sources: () => {

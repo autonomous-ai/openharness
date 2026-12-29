@@ -1,0 +1,50 @@
+Tip: Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra performance at a lower cost.
+
+
+› hello there
+
+
+• Done.
+
+  Worked for 1s • 13:02
+
+
+› hello there
+
+
+• Done.
+
+  Worked for <1s • 13:02
+
+• Model changed to stub-model medium for Plan mode.
+
+
+› DO:request_user_input {"questions":[{"id":"c","header":"Page","question":"Which colour should the page header have from now on?","options":[{"label":"Keep the one we have now","description":"made up: keep the one we
+  have now"},{"label":"A dark blue, as in the logo of the page","description":"made up: a dark blue, as in the logo of the page"},{"label":"No colour at all","description":"made up: no colour at all"}]}]}
+
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+• Model changed to stub-model default for Default mode.
+
+
+› DO:exec_command {"cmd":"touch a-made-up-file-with-a-long-name.txt","yield_time_ms":1000,"sandbox_permissions":"require_escalated","justification":"Make a made-up file for the page?"}
+
+
+• Running touch a-made-up-file-with-a-long-name.txt
+
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: Make a made-up file for the page?
+
+  $ touch a-made-up-file-with-a-long-name.txt
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `touch a-made-up-file-with-a-long-name.txt` (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

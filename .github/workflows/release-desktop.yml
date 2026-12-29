@@ -1,5 +1,5 @@
 name: Release desktop
-run-name: Desktop ${{ inputs.prepare_only && 'candidate' || inputs.test_candidate_reuse && 'promotion check' || inputs.test_publication && 'publication check' || 'release' }} ${{ inputs.version || github.ref_name }}
+run-name: Desktop ${{ inputs.test_installer && 'installer check' || inputs.prepare_only && 'candidate' || inputs.test_candidate_reuse && 'promotion check' || inputs.test_publication && 'publication check' || 'release' }} ${{ inputs.version || github.ref_name }}
 
 # Cut a release by pushing a tag:  git tag -a v1.0.51_desktop -F notes.md && git push origin v1.0.51_desktop
 # (or `make release-desktop` from the repo root, which does exactly that).
@@ -21,17 +21,22 @@ run-name: Desktop ${{ inputs.prepare_only && 'candidate' || inputs.test_candidat
 # Linux is three jobs, so no job that runs build code holds the bucket write or the signing key: build-linux builds
 # and packages each architecture with neither; sign-linux signs both AppImages with Harness Device's Tauri key, running
 # nothing but the pinned minisign, and checks them against the key the apps pin; upload-linux uploads them and writes
-# their parts, with the bucket write and no key. build-linux, sign-linux and build-windows get no id-token.
+# their parts, with the bucket write and no key. build-linux, sign-linux, build-windows and windows-installer get no
+# id-token.
+#
+# Tim-install.exe is not built by every release (#6348): windows-installer decides whether the last signed one goes out
+# again, byte for byte, under the new version. RELEASE.md, "Windows", says when a new one is made and how to ask for it.
 #
 # The tag IS the version — CI never auto-bumps. The scripts bump by reading the current version out
 # of the remote metadata.json, so four jobs left to bump on their own would read the same number
 # and publish four different versions under one tag.
 #
-# Publishes the keys running apps poll (desktop/lib/update/desktop_updater.dart): desktop-macos and
-# desktop-macos-dmg (the Intel build, on Skia — also what every older install and the website read),
-# desktop-macos-arm64 and desktop-macos-arm64-dmg (Apple Silicon, on Impeller), desktop-linux-x64 and
-# desktop-linux-arm64, and Windows's desktop-windows-x64, desktop-windows-arm64 (the install-shaped zips the Windows
-# updater and install.ps1 -App take) and desktop-windows-installer (harness-install.exe, which the website serves).
+# Publishes the keys Tim polls (desktop/lib/update/desktop_updater.dart): tim-macos and tim-macos-dmg (the Intel
+# build, on Skia — also what the website reads), tim-macos-arm64 and tim-macos-arm64-dmg (Apple Silicon, on
+# Impeller), tim-linux-x64 and tim-linux-arm64, and Windows's tim-windows-x64, tim-windows-arm64 (the install-shaped
+# zips the Windows updater and install.ps1 -App take) and tim-windows-installer (Tim-install.exe, which the website
+# serves; its `built` names the release that built the file). The old desktop-* keys stay frozen at the bridge release,
+# 1.4.77 (RELEASE.md, "Tim: the bridge release").
 # A MINOR bump (1.0.x -> 1.1.1) is a forced update — running apps block until it
 # is installed. See RELEASE.md, "Two macOS builds" for why macOS is published twice.
 #
@@ -70,6 +75,10 @@ on:
         description: 'Promote a matching candidate to disposable paths, verify and delete it; no product release'
         type: boolean
         default: false
+      test_installer:
+        description: 'Only say whether a release would keep the last Tim-install.exe; nothing is built, signed or published'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -79,7 +88,7 @@ permissions:
 concurrency:
   # Different versions build concurrently. Only publish+verification takes the
   # shared manifest lock below; a whole-workflow lock added 4m35s to 1.2.47.
-  group: desktop-release-${{ github.ref }}-${{ inputs.version }}-${{ inputs.prepare_only }}-${{ inputs.test_candidate_reuse }}
+  group: desktop-release-${{ github.ref }}-${{ inputs.version }}-${{ inputs.prepare_only }}-${{ inputs.test_candidate_reuse }}-${{ inputs.test_installer }}
   cancel-in-progress: false
 
 env:
@@ -100,7 +109,7 @@ jobs:
   # Resolve and validate before anything expensive starts. A malformed tag fails here in seconds
   # rather than 25 minutes into a notarized build.
   version:
-    if: ${{ github.event_name != 'schedule' && !inputs.test_publication }}
+    if: ${{ github.event_name != 'schedule' && !inputs.test_publication && !inputs.test_installer }}
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.resolve.outputs.version }}
@@ -163,23 +172,66 @@ jobs:
           echo "test_prefix=$test_prefix" >> "$GITHUB_OUTPUT"
           echo "Desktop **$ver** · candidate=$PREPARE_ONLY · disposable promotion=$TEST_REUSE" >> "$GITHUB_STEP_SUMMARY"
 
-  # Reject duplicate/older versions and broken credentials before expensive builds.
-  preflight:
-    needs: version
-    runs-on: ubuntu-latest
-    timeout-minutes: 24  # follows an existing candidate for at most its 20-minute budget
+  # Whether the last signed Tim-install.exe goes out again or a new one is made (scripts/desktop-windows-installer.py).
+  # Windows' reputation gathers per file, so a new one is made only for a reason. On Windows, whose own check says if
+  # the signature holds; it only reads, and has no environment: WINDOWS_SIGNING_PUBLISHER is a repository variable.
+  # preflight waits for it: a stop here comes before anything is uploaded, so the same version can be run again.
+  windows-installer:
+    if: ${{ github.event_name != 'schedule' && (inputs.test_installer || !inputs.test_publication) }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
     outputs:
-      reused: ${{ steps.candidate.outputs.reused }}
-      candidate_prefix: ${{ steps.candidate.outputs.candidate_prefix }}
+      keep: ${{ steps.choose.outputs.keep }}
+      built: ${{ steps.choose.outputs.built }}
+      sha256: ${{ steps.choose.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
           sparse-checkout: |
+            /scripts/desktop-windows-installer.py
+            /installer/
+            /desktop/windows/runner/resources/app_icon.ico
+          sparse-checkout-cone-mode: false
+      - name: Keep the last Tim-install.exe, or ask for a new one
+        id: choose
+        env:
+          WINDOWS_SIGNING: ${{ vars.WINDOWS_SIGNING }}
+          PUBLISHER: ${{ vars.WINDOWS_SIGNING_PUBLISHER || 'AUTONOMOUS INC.' }}
+        # Windows runners have python, not python3.
+        run: python -I scripts/desktop-windows-installer.py
+      # Not a desktop-windows-* name: sign-windows takes those, and a kept file is never signed again.
+      - uses: actions/upload-artifact@v4
+        if: steps.choose.outputs.keep == 'true'
+        with:
+          name: kept-windows-installer
+          path: kept-installer/Tim-install.exe
+          if-no-files-found: error
+          overwrite: true
+
+  # Reject duplicate/older versions and broken credentials before expensive builds.
+  preflight:
+    needs: [version, windows-installer]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30  # follows an existing candidate for at most its 20-minute budget, then checks its nine files
+    outputs:
+      reused: ${{ steps.candidate.outputs.reused }}
+      candidate_prefix: ${{ steps.candidate.outputs.candidate_prefix }}
+      recorded: ${{ steps.candidate.outputs.recorded }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # tauri.conf.json: the key a reused candidate's Linux signatures are checked against, the one the apps pin.
+          sparse-checkout: |
             /.github/actions/setup-gcloud/
             /scripts/publish-desktop-manifest.py
+            /scripts/gcs_manifest.py
             /scripts/verify-desktop-release.py
+            /device-app/src-tauri/tauri.conf.json
             /scripts/desktop-release-candidate.py
             /scripts/record-ci-validation.py
+            /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false
       # GCP auth, WITHOUT a long-lived key — the same pattern release.yml and production-be-build.yaml
       # already run. A service-account JSON key is a bearer credential with no expiry: it is only as
@@ -211,7 +263,7 @@ jobs:
           if [[ "$METADATA_PATH" != harness/desktop/metadata.json ]]; then
             args+=(--allow-initialize)
           fi
-          python3 scripts/publish-desktop-manifest.py "$VERSION" \
+          python3 -I scripts/publish-desktop-manifest.py "$VERSION" \
             "gs://${GCS_BUCKET}/${METADATA_PATH}" --check-only "${args[@]}"
       - name: Verify GCS write access
         run: |
@@ -233,7 +285,7 @@ jobs:
         run: |
           args=()
           [[ "$TEST_REUSE" != true ]] || args+=(--require-candidate)
-          python3 scripts/desktop-release-candidate.py reuse --version "$VERSION" \
+          python3 -I scripts/desktop-release-candidate.py reuse --version "$VERSION" \
             --destination "$DESTINATION" --scratch "$SCRATCH_PREFIX" "${args[@]}"
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('desktop-candidate-reuse.json') != '' }}
@@ -242,12 +294,15 @@ jobs:
           path: desktop-candidate-reuse.json
 
   # Compile the universal app once, then derive the two renderer bundles. Both
-  # retain arm64+x86_64; their packaging/notarization/uploads run in parallel.
+  # retain arm64+x86_64; they package and notarize in parallel, and upload only once both have packaged.
   build-macos:
     needs: [version, preflight]
     if: needs.preflight.outputs.reused != 'true'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60   # two notarization submissions per build (zip, then dmg) — see RELEASE.md
+    # publish and candidate take only the files recorded here, in sign-windows's form.
+    outputs:
+      recorded: ${{ steps.record.outputs.recorded }}
     env:
       MACOS_METADATA_PREFIX: ${{ needs.version.outputs.scratch_prefix }}
       ARTIFACT_PREFIX: ${{ needs.version.outputs.artifact_prefix }}
@@ -266,6 +321,9 @@ jobs:
             /scripts/validate-change.py
             /scripts/verify-desktop-release.py
             /mobile/pubspec.lock
+            /scripts/gcs_put_once.py
+            /scripts/gcs_manifest.py
+            /cli/scripts/lib/gcs.sh
           sparse-checkout-cone-mode: false
 
       # main prepares shared caches. A release only restores: per-tag uploads cannot
@@ -306,8 +364,50 @@ jobs:
         run: |
           set -euo pipefail
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          python3 scripts/build-macos-variants.py "$VERSION" \
+          python3 -I scripts/build-macos-variants.py "$VERSION" \
             --metadata-prefix "$MACOS_METADATA_PREFIX" --artifact-prefix "$ARTIFACT_PREFIX"
+
+      # The build's Dart symbols, kept for a stall's or a crash's function names: the runner is gone when the job ends,
+      # and a build elsewhere is another build (#6256). Both variants are copies of this one build, and its dSYM holds
+      # both chips. Its UUIDs are checked against the built App's first; neither check nor keep ever stops a release.
+      - name: Check the Dart symbols are the built app's
+        run: |
+          release=build/macos/Build/Products/Release
+          # Run as bash -e: a missing file is a warning below, never the step's failure.
+          uuids() { { dwarfdump --uuid "$1" 2>/dev/null || true; } | awk '{print $2, $3}' | sort | tr '\n' ' '; }
+          symbols=$(uuids "$release/App.framework.dSYM")
+          app=$(uuids "$release/Harness.app/Contents/Frameworks/App.framework/App")
+          if [ -z "$symbols" ] || [ "$symbols" != "$app" ]; then
+            echo "::warning title=Dart symbols::App.framework.dSYM is not the built App's: dSYM ${symbols:-missing}, App ${app:-missing}"
+          else
+            echo "Dart symbols match the built App: $symbols"
+          fi
+
+      # The versioned files are uploaded by now: a failed upload here must not fail the job, whose rerun's new
+      # bytes the same paths refuse (gcs_put_once.py).
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: macos-dart-symbols-${{ needs.version.outputs.version }}
+          path: desktop/build/macos/Build/Products/Release/App.framework.dSYM
+          if-no-files-found: warn
+
+      # The sums upload-desktop.sh wrote when it packaged the four files, and held them to when it uploaded them.
+      - name: Record the four files
+        id: record
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          recorded=
+          for pair in intel:macos apple-silicon:macos-arm64; do
+            packaged="build/macos-variants/${pair%%:*}/tim/Tim-macos-$VERSION.packaged"
+            for kind in zip dmg; do
+              sum="$(awk -v name="Tim-macos-$VERSION.$kind" '$2 == name { print $1 }' "$packaged" | sed 's/./&./g')"
+              recorded+=" Tim-${pair#*:}.$kind=$sum"
+            done
+          done
+          echo "recorded=${recorded# }" >>"$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -329,6 +429,10 @@ jobs:
     # Build code runs here (pub packages, CMake, appimagetool): it must not mint the token the GCP federation accepts.
     permissions:
       contents: read
+    # sign-linux takes only the file recorded here. The legs share the job's outputs: each leg gives its own name only.
+    outputs:
+      x64: ${{ matrix.arch == 'x64' && steps.record.outputs.x64 || '' }}
+      arm64: ${{ matrix.arch == 'arm64' && steps.record.outputs.arm64 || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -349,13 +453,13 @@ jobs:
             /desktop/
             /.github/actions/
             /mobile/pubspec.lock
+            /scripts/apt-install.sh
           sparse-checkout-cone-mode: false
 
       - name: Install the Linux desktop toolchain
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            clang cmake ninja-build pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev liblzma-dev libstdc++-12-dev
+        run: >-
+          sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash ../scripts/apt-install.sh clang cmake ninja-build
+          pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev liblzma-dev libstdc++-12-dev
 
       # Flutter has no Linux ARM64 SDK archive. Its action installs the same
       # pinned SDK from Git, verifies the revision, and reuses main's native cache.
@@ -391,6 +495,16 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: bash scripts/package-desktop-linux.sh "$VERSION"
 
+      - name: Record the AppImage
+        id: record
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          name="Tim-linux-$ARCH.AppImage"
+          sum="$(sha256sum <"build/linux-release/$name" | cut -d' ' -f1 | sed 's/./&./g')"
+          echo "$ARCH=$name=$sum" >>"$GITHUB_OUTPUT"
+
       # The AppImage and its .sha256, which sign-linux and upload-linux check before they use it.
       - uses: actions/upload-artifact@v4
         with:
@@ -407,12 +521,15 @@ jobs:
     # It holds the signing key: no bucket write, and no token to mint one.
     permissions:
       contents: read
+    outputs:
+      signed: ${{ steps.compare.outputs.signed }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
           sparse-checkout: |
+            /scripts/check-recorded.sh
             /desktop/scripts/sign-desktop-linux.sh
             /scripts/verify-desktop-release.py
             /device-app/scripts/release-setup.sh
@@ -420,11 +537,21 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Install minisign
         run: bash device-app/scripts/release-setup.sh minisign
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: desktop-linux-*
           path: linux-release
           merge-multiple: true
+      # Before the key: the AppImages are the ones build-linux recorded. What it compared goes on as this job's output,
+      # which publish and candidate hold the parts to.
+      - name: Check the AppImages are the ones build-linux recorded
+        id: compare
+        env:
+          RECORDED: ${{ needs.build-linux.outputs.x64 }} ${{ needs.build-linux.outputs.arm64 }}
+        run: |
+          set -euo pipefail
+          bash scripts/check-recorded.sh build-linux signed linux-release Tim-linux-x64.AppImage Tim-linux-arm64.AppImage
+          echo "signed=$RECORDED" >>"$GITHUB_OUTPUT"
       # The key's only step.
       - name: Sign the AppImages
         env:
@@ -434,8 +561,8 @@ jobs:
       # What a Linux Desktop checks before it installs: the key it pins, this file and this version.
       - name: Check the signatures
         run: |
-          python3 scripts/verify-desktop-release.py "$VERSION" \
-            --signed linux-release/Harness-linux-x64.AppImage linux-release/Harness-linux-arm64.AppImage
+          python3 -I scripts/verify-desktop-release.py "$VERSION" \
+            --signed linux-release/Tim-linux-x64.AppImage linux-release/Tim-linux-arm64.AppImage
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-linux-signatures
@@ -458,20 +585,28 @@ jobs:
         with:
           sparse-checkout: |
             /.github/actions/setup-gcloud/
+            /scripts/check-recorded.sh
             /desktop/scripts/upload-desktop-linux.sh
             /scripts/verify-desktop-release.py
             /device-app/src-tauri/tauri.conf.json
+            /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: desktop-linux-*
           path: linux-release
           merge-multiple: true
+      # This job takes the files that were signed.
+      - name: Check the AppImages are the ones sign-linux recorded
+        env:
+          RECORDED: ${{ needs.sign-linux.outputs.signed }}
+        run: |
+          bash scripts/check-recorded.sh sign-linux uploaded linux-release Tim-linux-x64.AppImage Tim-linux-arm64.AppImage
       # The merge holds build-linux's artifact too, which build code made: sign-linux's check, on the files that go up.
       - name: Check the signatures
         run: |
-          python3 scripts/verify-desktop-release.py "$VERSION" \
-            --signed linux-release/Harness-linux-x64.AppImage linux-release/Harness-linux-arm64.AppImage
+          python3 -I scripts/verify-desktop-release.py "$VERSION" \
+            --signed linux-release/Tim-linux-x64.AppImage linux-release/Tim-linux-arm64.AppImage
       - name: Authenticate to GCP (workload identity federation)
         uses: google-github-actions/auth@v2
         with:
@@ -483,17 +618,23 @@ jobs:
 
   # Each architecture on its own runner, like Linux (docs/superpowers/specs/2026-10-19-windows-installer-design.md
   # §2.2). sign-windows signs what these build. The x64 job also builds harness-install.exe, one x64
-  # program for every PC. upload-windows publishes the files from ubuntu, so these runners need no gcloud.
+  # program for every PC, when windows-installer does not keep the last one. upload-windows publishes the files from
+  # ubuntu, so these runners need no gcloud.
   build-windows:
     # The name desktop-release-candidate.py's check_jobs requires: without it GitHub would add the target too.
     name: build-windows (${{ matrix.runner }}, ${{ matrix.arch }})
-    needs: [version, preflight]
+    needs: [version, preflight, windows-installer]
     if: needs.preflight.outputs.reused != 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     # Its build code must not mint the token the GCP federation accepts.
     permissions:
       contents: read
+    # sign-windows takes only the files recorded here. The legs share the job's outputs: each leg gives its own name
+    # only.
+    outputs:
+      x64: ${{ matrix.arch == 'x64' && steps.record.outputs.x64 || '' }}
+      arm64: ${{ matrix.arch == 'arm64' && steps.record.outputs.arm64 || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -551,9 +692,10 @@ jobs:
           pwsh desktop/scripts/package-windows.ps1 -Version $env:VERSION -Arch ${{ matrix.arch }} -Launcher pty/target/${{ matrix.target }}/release/harness-desktop-launcher.exe
           if ($LASTEXITCODE -ne 0) { throw "Windows package failed ($LASTEXITCODE)" }
           New-Item -ItemType Directory -Force -Path windows-release | Out-Null
-          Move-Item -LiteralPath "desktop/build/windows-zip/harness-desktop-$env:VERSION-windows-${{ matrix.arch }}.zip" -Destination 'windows-release/Harness-windows-${{ matrix.arch }}.zip'
+          Move-Item -LiteralPath "desktop/build/windows-zip/harness-desktop-$env:VERSION-windows-${{ matrix.arch }}.zip" -Destination 'windows-release/Tim-windows-${{ matrix.arch }}.zip'
+      # A change to this step makes no new installer by itself: a test holds it as it is.
       - name: Build harness-install.exe
-        if: matrix.arch == 'x64'
+        if: matrix.arch == 'x64' && needs.windows-installer.outputs.keep != 'true'
         working-directory: installer
         env:
           HARNESS_INSTALL_BASE: https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/
@@ -561,7 +703,18 @@ jobs:
         run: |
           cargo build --locked --release --target ${{ matrix.target }}
           if ($LASTEXITCODE -ne 0) { throw "harness-install build failed ($LASTEXITCODE)" }
-          Copy-Item -LiteralPath 'target/${{ matrix.target }}/release/harness-install.exe' -Destination '../windows-release/harness-install.exe'
+          Copy-Item -LiteralPath 'target/${{ matrix.target }}/release/harness-install.exe' -Destination '../windows-release/Tim-install.exe'
+      - name: Record the files
+        id: record
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $names = @('Tim-windows-${{ matrix.arch }}.zip')
+          if (Test-Path -LiteralPath 'windows-release/Tim-install.exe') { $names += 'Tim-install.exe' }
+          $recorded = foreach ($name in $names) {
+            $sha = (Get-FileHash -LiteralPath "windows-release/$name" -Algorithm SHA256).Hash.ToLowerInvariant() -replace '.', '$0.'
+            "$name=$sha"
+          }
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "${{ matrix.arch }}=$($recorded -join ' ')" -Encoding utf8NoBOM
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-windows-${{ matrix.arch }}
@@ -572,13 +725,18 @@ jobs:
   # WINDOWS_SIGNING is `required`; until then this is skipped and Windows ships unsigned, as before. One x64 job for
   # both architectures: the signing action does not run on Windows Arm. Each zip is opened, its .exe and .dll files
   # signed, and written again in package-windows.ps1's layout under the same artifact name, so upload-windows and
-  # check-windows-zip.py see the shape they always have, and the published sha256 is the signed bytes'.
+  # check-windows-zip.py see the shape they always have, and the published sha256 is the signed bytes'. A kept
+  # Tim-install.exe never comes here.
   sign-windows:
-    needs: [version, build-windows]
+    needs: [version, build-windows, windows-installer]
     if: vars.WINDOWS_SIGNING == 'required'
     runs-on: windows-latest
     timeout-minutes: 20
     environment: release
+    # The upload takes only the files the signing job recorded: `<name>=<sha256>` of each, on one line. A dot follows
+    # each character of a sum: GitHub may drop an output.
+    outputs:
+      signed: ${{ steps.write.outputs.signed }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     defaults:
@@ -590,20 +748,42 @@ jobs:
           sparse-checkout: |
             /.github/actions/windows-signing/
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: desktop-windows-*
           path: windows-release
+      # Before any file is opened: they are the ones build-windows recorded, with nothing beside them.
+      - name: Check the files are the ones build-windows recorded
+        env:
+          INSTALLER_KEPT: ${{ needs.windows-installer.outputs.keep }}
+          RECORDED: ${{ needs.build-windows.outputs.x64 }} ${{ needs.build-windows.outputs.arm64 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @('desktop-windows-x64/Tim-windows-x64.zip')
+          if ($env:INSTALLER_KEPT -ne 'true') { $files += 'desktop-windows-x64/Tim-install.exe' }
+          $files += 'desktop-windows-arm64/Tim-windows-arm64.zip'
+          foreach ($name in $files | Split-Path -Leaf) {
+            if (" $env:RECORDED" -cnotlike "* $name=[0-9a-f]*") { throw "build-windows handed on no sha256 of $name; nothing was signed: start a new run; a release goes out as the next version" }
+          }
+          # A file that isn't there is left out, so the line differs.
+          $taken = foreach ($file in $files | Where-Object { Test-Path -LiteralPath "windows-release/$_" -PathType Leaf }) {
+            $sha = (Get-FileHash -LiteralPath "windows-release/$file" -Algorithm SHA256).Hash.ToLowerInvariant() -replace '.', '$0.'
+            "$(Split-Path -Leaf $file)=$sha"
+          }
+          $there = @(Get-ChildItem -LiteralPath windows-release -Recurse -File -Force)
+          if ($there.Count -ne $files.Count -or ($taken -join ' ') -cne $env:RECORDED) { throw 'The artifacts are not the files build-windows recorded; nothing was signed: start a new run; a release goes out as the next version' }
       - name: Open the zips
+        env:
+          INSTALLER_KEPT: ${{ needs.windows-installer.outputs.keep }}
         run: |
           $ErrorActionPreference = 'Stop'
           foreach ($arch in 'x64', 'arm64') {
-            $zip = "windows-release/desktop-windows-$arch/Harness-windows-$arch.zip"
+            $zip = "windows-release/desktop-windows-$arch/Tim-windows-$arch.zip"
             if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw "$zip is missing" }
             Expand-Archive -LiteralPath $zip -DestinationPath "windows-sign/$arch"
             Remove-Item -LiteralPath $zip
           }
-          Move-Item -LiteralPath 'windows-release/desktop-windows-x64/harness-install.exe' -Destination 'windows-sign/harness-install.exe'
+          if ($env:INSTALLER_KEPT -ne 'true') { Move-Item -LiteralPath 'windows-release/desktop-windows-x64/Tim-install.exe' -Destination 'windows-sign/Tim-install.exe' }
       - uses: ./.github/actions/windows-signing
         with:
           path: windows-sign
@@ -649,15 +829,19 @@ jobs:
             if ($result.Signature.Status -ne 'Valid') { throw "$arch catalog signature: $($result.Signature.Status)" }
             Write-Host "$arch catalog valid: $($result.CatalogItems.Count) files, signed by $($result.Signature.SignerCertificate.Subject)"
           }
-      # The same entries package-windows.ps1 writes: files only, relative, with forward slashes.
+      # The same entries package-windows.ps1 writes: files only, relative, with forward slashes. The job's last change to
+      # any file, so the files are recorded here: no step after it may change one.
       - name: Write the signed zips
+        id: write
+        env:
+          INSTALLER_KEPT: ${{ needs.windows-installer.outputs.keep }}
         run: |
           $ErrorActionPreference = 'Stop'
           Add-Type -AssemblyName System.IO.Compression
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           foreach ($arch in 'x64', 'arm64') {
             $stage = (Resolve-Path -LiteralPath "windows-sign/$arch").Path.TrimEnd([char[]]@('\', '/')) + '\'
-            $zip = Join-Path (Resolve-Path -LiteralPath "windows-release/desktop-windows-$arch").Path "Harness-windows-$arch.zip"
+            $zip = Join-Path (Resolve-Path -LiteralPath "windows-release/desktop-windows-$arch").Path "Tim-windows-$arch.zip"
             $archive = [System.IO.Compression.ZipFile]::Open($zip, [System.IO.Compression.ZipArchiveMode]::Create)
             try {
               foreach ($file in Get-ChildItem -LiteralPath $stage -Recurse -File -Force) {
@@ -669,9 +853,16 @@ jobs:
             } finally {
               $archive.Dispose()
             }
-            Write-Output "$zip $((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant())"
           }
-          Move-Item -LiteralPath 'windows-sign/harness-install.exe' -Destination 'windows-release/desktop-windows-x64/harness-install.exe'
+          if ($env:INSTALLER_KEPT -ne 'true') { Move-Item -LiteralPath 'windows-sign/Tim-install.exe' -Destination 'windows-release/desktop-windows-x64/Tim-install.exe' }
+          $files = @('desktop-windows-x64/Tim-windows-x64.zip', 'desktop-windows-arm64/Tim-windows-arm64.zip')
+          if ($env:INSTALLER_KEPT -ne 'true') { $files += 'desktop-windows-x64/Tim-install.exe' }
+          $signed = foreach ($file in $files) {
+            $sha = (Get-FileHash -LiteralPath "windows-release/$file" -Algorithm SHA256).Hash.ToLowerInvariant() -replace '.', '$0.'
+            "$(Split-Path -Leaf $file)=$sha"
+          }
+          Write-Output $signed
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "signed=$($signed -join ' ')" -Encoding utf8NoBOM
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-windows-x64
@@ -686,9 +877,9 @@ jobs:
           overwrite: true
 
   upload-windows:
-    needs: [version, build-windows, sign-windows]
+    needs: [version, build-windows, sign-windows, windows-installer]
     # Signed when WINDOWS_SIGNING is `required`, and then never without it; unsigned only while signing is off.
-    if: ${{ !cancelled() && needs.build-windows.result == 'success' && (needs.sign-windows.result == 'success' || (needs.sign-windows.result == 'skipped' && vars.WINDOWS_SIGNING != 'required')) }}
+    if: ${{ !cancelled() && needs.windows-installer.result == 'success' && needs.build-windows.result == 'success' && (needs.sign-windows.result == 'success' || (needs.sign-windows.result == 'skipped' && vars.WINDOWS_SIGNING != 'required')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -703,25 +894,39 @@ jobs:
             /.github/actions/setup-gcloud/
             /desktop/scripts/check-windows-zip.py
             /desktop/scripts/upload-desktop-windows.sh
+            /scripts/gcs_put_once.py
+            /scripts/verify-desktop-release.py
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: desktop-windows-*
           path: windows-release
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.windows-installer.outputs.keep == 'true'
+        with:
+          name: kept-windows-installer
+          path: windows-release
       - name: Authenticate to GCP (workload identity federation)
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
       - uses: ./.github/actions/setup-gcloud
+      # The upload takes only the files the signing job recorded, and a kept Tim-install.exe only as the file
+      # windows-installer checked. INSTALLER_BUILT is empty for a new one, FILES_SHA256 only when sign-windows was skipped.
       - name: Upload the Windows files and write their parts
+        env:
+          SIGN_RESULT: ${{ needs.sign-windows.result }}
+          FILES_SHA256: ${{ needs.sign-windows.outputs.signed }}${{ needs.windows-installer.outputs.keep == 'true' && format(' Tim-install.exe={0}', needs.windows-installer.outputs.sha256) || '' }}
+          INSTALLER_KEPT: ${{ needs.windows-installer.outputs.keep }}
+          INSTALLER_BUILT: ${{ needs.windows-installer.outputs.built }}
         run: bash desktop/scripts/upload-desktop-windows.sh "$VERSION" windows-release
 
   # The only job that touches the REAL manifest, and the only one that can, because it is the only
   # one that runs after every build has finished.
   publish:
-    needs: [version, preflight, build-macos, build-linux, sign-linux, upload-linux, build-windows, upload-windows]
+    needs: [version, preflight, build-macos, build-linux, sign-linux, upload-linux, windows-installer, build-windows, sign-windows, upload-windows]
     if: ${{ always() && !inputs.prepare_only && needs.version.result == 'success' && needs.preflight.result == 'success' && (needs.preflight.outputs.reused == 'true' || (needs.build-macos.result == 'success' && needs.upload-linux.result == 'success' && needs.upload-windows.result == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -744,6 +949,8 @@ jobs:
           sparse-checkout: |
             /.github/actions/setup-gcloud/
             /scripts/publish-desktop-manifest.py
+            /scripts/gcs_manifest.py
+            /scripts/gcs_put_once.py
             /scripts/verify-desktop-release.py
             /device-app/src-tauri/tauri.conf.json
           sparse-checkout-cone-mode: false
@@ -754,7 +961,19 @@ jobs:
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
       - uses: ./.github/actions/setup-gcloud
 
+      # FILES_SHA256: what the job that made each file recorded, which the parts are held to. A reused candidate has no
+      # build jobs in this run: its receipt's sums come from preflight.
+      # ADDRESS: where promote and every upload of this run wrote the files.
       - name: Merge every platform's key into the manifest in one write
+        env:
+          ADDRESS: ${{ needs.version.outputs.artifact_base_url }}/${{ needs.version.outputs.artifact_prefix }}
+          FILES_SHA256: >-
+            ${{ needs.preflight.outputs.recorded }}
+            ${{ needs.build-macos.outputs.recorded }}
+            ${{ needs.sign-linux.outputs.signed }}
+            ${{ needs.sign-windows.result == 'skipped' && needs.build-windows.outputs.x64 || needs.sign-windows.outputs.signed }}
+            ${{ needs.sign-windows.result == 'skipped' && needs.build-windows.outputs.arm64 || '' }}
+            ${{ needs.preflight.outputs.reused != 'true' && needs.windows-installer.outputs.keep == 'true' && format('Tim-install.exe={0}', needs.windows-installer.outputs.sha256) || '' }}
         run: |
           set -euo pipefail
           mkdir -p parts
@@ -763,15 +982,15 @@ jobs:
           if [[ "$METADATA_PATH" != harness/desktop/metadata.json ]]; then
             args+=(--allow-initialize)
           fi
-          python3 scripts/publish-desktop-manifest.py "$VERSION" \
-            "gs://${GCS_BUCKET}/${METADATA_PATH}" --parts parts "${args[@]}"
+          python3 -I scripts/publish-desktop-manifest.py "$VERSION" \
+            "gs://${GCS_BUCKET}/${METADATA_PATH}" --parts parts --address "$ADDRESS" "${args[@]}"
           echo "Published to \`${METADATA_PATH}\`" >> "$GITHUB_STEP_SUMMARY"
 
       # Same worker and publication lock: no extra runner startup and no chance
       # of another workflow changing the live version during this verification.
       - name: Verify all public artifacts as the updater
         run: |
-          python3 scripts/verify-desktop-release.py "$VERSION" \
+          python3 -I scripts/verify-desktop-release.py "$VERSION" \
             --manifest-url "https://storage.googleapis.com/${GCS_BUCKET}/${METADATA_PATH}" \
             --receipt desktop-release-verification.json
       - uses: actions/upload-artifact@v4
@@ -836,7 +1055,7 @@ jobs:
               | { grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)_desktop$' || true; } \
               | grep -vx "$REF_NAME" | sort -V | tail -1)"
             {
-              printf 'Harness Desktop %s\n\n' "$VERSION"
+              printf 'Tim %s\n\n' "$VERSION"
               if [ -n "$prev" ]; then
                 git log --no-merges --pretty='- %s' "${prev}..${REF_NAME}"
               else
@@ -855,15 +1074,15 @@ jobs:
 
           | | |
           |---|---|
-          | macOS — Apple Silicon (M1 and later) | [Harness-macos-arm64.dmg](${base}/Harness-macos-arm64.dmg) |
-          | macOS — Intel (also runs on Apple Silicon) | [Harness-macos.dmg](${base}/Harness-macos.dmg) |
-          | Linux x64 | [Harness-linux-x64.AppImage](${base}/Harness-linux-x64.AppImage) |
-          | Linux arm64 | [Harness-linux-arm64.AppImage](${base}/Harness-linux-arm64.AppImage) |
-          | Windows — installer (x64 and ARM64) | [harness-install.exe](${base}/harness-install.exe) |
-          | Windows x64 | [Harness-windows-x64.zip](${base}/Harness-windows-x64.zip) |
-          | Windows ARM64 | [Harness-windows-arm64.zip](${base}/Harness-windows-arm64.zip) |
+          | macOS — Apple Silicon (M1 and later) | [Tim-macos-arm64.dmg](${base}/Tim-macos-arm64.dmg) |
+          | macOS — Intel (also runs on Apple Silicon) | [Tim-macos.dmg](${base}/Tim-macos.dmg) |
+          | Linux x64 | [Tim-linux-x64.AppImage](${base}/Tim-linux-x64.AppImage) |
+          | Linux arm64 | [Tim-linux-arm64.AppImage](${base}/Tim-linux-arm64.AppImage) |
+          | Windows — installer (x64 and ARM64) | [Tim-install.exe](${base}/Tim-install.exe) |
+          | Windows x64 | [Tim-windows-x64.zip](${base}/Tim-windows-x64.zip) |
+          | Windows ARM64 | [Tim-windows-arm64.zip](${base}/Tim-windows-arm64.zip) |
 
-          Already running Harness? It updates itself — no download needed.
+          Already running Tim? It updates itself — no download needed.
           EOF
           echo "::group::RELEASE_NOTES.md"; cat RELEASE_NOTES.md; echo "::endgroup::"
 
@@ -875,7 +1094,7 @@ jobs:
         if: github.event_name == 'push'
         with:
           # Three products release from this repo; a raw "v1.2.3_desktop" title reads worse than this.
-          name: Harness Desktop ${{ needs.version.outputs.version }}
+          name: Tim ${{ needs.version.outputs.version }}
           body_path: RELEASE_NOTES.md
 
   # Its own job, not a step in `publish`: `publish` is SKIPPED when any build fails, which is
@@ -893,7 +1112,9 @@ jobs:
             /scripts/desktop-release-candidate.py
             /scripts/record-ci-validation.py
             /scripts/publish-desktop-manifest.py
+            /scripts/gcs_manifest.py
             /scripts/verify-desktop-release.py
+            /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false
       - name: Authenticate to GCP (workload identity federation)
         uses: google-github-actions/auth@v2
@@ -915,10 +1136,10 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "$OWN_CANDIDATE" && "$CANDIDATE_RESULT" != success ]]; then
-            python3 scripts/desktop-release-candidate.py remove --prefix "$OWN_CANDIDATE" || true
+            python3 -I scripts/desktop-release-candidate.py remove --prefix "$OWN_CANDIDATE" || true
           fi
           if [[ -n "$REUSED_CANDIDATE" && "$PUBLISH_RESULT" = success ]]; then
-            python3 scripts/desktop-release-candidate.py remove --prefix "$REUSED_CANDIDATE"
+            python3 -I scripts/desktop-release-candidate.py remove --prefix "$REUSED_CANDIDATE"
           fi
           if [[ -n "$TEST_PREFIX" ]]; then
             [[ "$TEST_PREFIX" = "harness/desktop/.candidate-check/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ]]
@@ -929,7 +1150,7 @@ jobs:
   # destination differs. A successful receipt binds nine verified generations to
   # its full producer source tree, Desktop build inputs, version, run and attempt.
   candidate:
-    needs: [version, build-macos, upload-linux, upload-windows]
+    needs: [version, build-macos, sign-linux, upload-linux, windows-installer, build-windows, sign-windows, upload-windows]
     # Explicit results: an implicit success() also inspects skipped ancestors, and sign-windows is skipped while
     # WINDOWS_SIGNING is off.
     if: ${{ !cancelled() && inputs.prepare_only && needs.version.result == 'success' && needs.build-macos.result == 'success' && needs.upload-linux.result == 'success' && needs.upload-windows.result == 'success' }}
@@ -944,8 +1165,10 @@ jobs:
             /scripts/desktop-release-candidate.py
             /scripts/record-ci-validation.py
             /scripts/publish-desktop-manifest.py
+            /scripts/gcs_manifest.py
             /scripts/verify-desktop-release.py
             /device-app/src-tauri/tauri.conf.json
+            /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false
       - uses: google-github-actions/auth@v2
         with:
@@ -957,10 +1180,17 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           PREFIX: ${{ needs.version.outputs.candidate_prefix }}
           SCRATCH_PREFIX: ${{ needs.version.outputs.scratch_prefix }}
+          # As publish's.
+          FILES_SHA256: >-
+            ${{ needs.build-macos.outputs.recorded }}
+            ${{ needs.sign-linux.outputs.signed }}
+            ${{ needs.sign-windows.result == 'skipped' && needs.build-windows.outputs.x64 || needs.sign-windows.outputs.signed }}
+            ${{ needs.sign-windows.result == 'skipped' && needs.build-windows.outputs.arm64 || '' }}
+            ${{ needs.windows-installer.outputs.keep == 'true' && format('Tim-install.exe={0}', needs.windows-installer.outputs.sha256) || '' }}
         run: |
           mkdir -p parts
           gcloud storage cp "gs://${GCS_BUCKET}/${SCRATCH_PREFIX}/*.json" parts/
-          python3 scripts/desktop-release-candidate.py seal --version "$VERSION" --prefix "$PREFIX" --parts parts
+          python3 -I scripts/desktop-release-candidate.py seal --version "$VERSION" --prefix "$PREFIX" --parts parts
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-release-candidate-${{ github.run_attempt }}
@@ -980,19 +1210,21 @@ jobs:
             /scripts/desktop-release-candidate.py
             /scripts/record-ci-validation.py
             /scripts/publish-desktop-manifest.py
+            /scripts/gcs_manifest.py
             /scripts/verify-desktop-release.py
+            /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false
       - uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
       - uses: ./.github/actions/setup-gcloud
-      - run: python3 scripts/desktop-release-candidate.py expire
+      - run: python3 -I scripts/desktop-release-candidate.py expire
 
   # This mode exercises actual GCS generation preconditions using tiny fixture
   # artifacts under its own run prefix. All product build/publish jobs are skipped.
   publication-test:
-    if: ${{ inputs.test_publication }}
+    if: ${{ inputs.test_publication && !inputs.test_installer }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -1001,15 +1233,17 @@ jobs:
           sparse-checkout: |
             /.github/actions/setup-gcloud/
             /scripts/publish-desktop-manifest.py
+            /scripts/gcs_manifest.py
             /scripts/verify-desktop-release.py
             /scripts/check-desktop-publication-gcs.py
             /scripts/check-desktop-candidate-gcs.py
             /scripts/desktop-release-candidate.py
             /scripts/record-ci-validation.py
-            /scripts/tests/desktop_publication_fixture.py
+            /scripts/desktop_publication_fixture.py
             /desktop/scripts/upload-desktop.sh
             /desktop/scripts/upload-desktop-linux.sh
             /desktop/scripts/upload-desktop-windows.sh
+            /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false
       - uses: google-github-actions/auth@v2
         with:
@@ -1017,6 +1251,6 @@ jobs:
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
       - uses: ./.github/actions/setup-gcloud
       - name: Exercise publication against a disposable GCS prefix
-        run: python3 scripts/check-desktop-publication-gcs.py "$GCS_BUCKET"
+        run: python3 -I scripts/check-desktop-publication-gcs.py "$GCS_BUCKET"
       - name: Exercise candidate sealing, promotion and expiration against disposable objects
-        run: python3 scripts/check-desktop-candidate-gcs.py
+        run: python3 -I scripts/check-desktop-candidate-gcs.py

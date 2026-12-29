@@ -4,7 +4,7 @@
 // panel. It drives the Chrome the person also sees, over CDP, with public playwright-core API only.
 import { createInterface } from 'node:readline'
 import { chromium } from 'playwright-core'
-import { answer, connectWithRetry, navigable, roleSnapshot, setWindow, withTimeout } from './browser-tools-lib.mjs'
+import { answer, connectWithRetry, navigable, roleSnapshot, windowWithin, withTimeout } from './browser-tools-lib.mjs'
 import { CHALLENGE_ELEMENTS, detectChallenge, frameKind, withChallenge } from './challenge.mjs'
 import { humanInput, modeOf } from './human-input.mjs'
 
@@ -166,15 +166,10 @@ async function call({ name, arguments: args = {}, _harness }) {
 
 /** Chrome's window takes the panel's size, through a CDP session of its own that ends with the call. */
 async function window({ width, height }) {
-  return withTimeout((async () => {
+  return windowWithin(async () => {
     const p = await page()
-    const session = await p.context().newCDPSession(p)
-    try {
-      return await setWindow((method, params) => session.send(method, params), { width, height })
-    } finally {
-      await session.detach().catch(() => {})
-    }
-  })(), TOOL_MS, 'window')
+    return p.context().newCDPSession(p)
+  }, { width, height }, TOOL_MS)
 }
 
 const send = message => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)

@@ -1,4 +1,5 @@
 /** Exact-resume lifecycle shared by the daemon and its isolated acceptance tests. */
+import { homeRefusal, inItsHome } from '../core/agents/restartHome.js'
 import { transcriptSize, type RelaunchMarks } from '../core/transcripts/relaunch.js'
 import { isTerminalEngine } from '../engines/types.js'
 import { installedDsh } from '../dsh/installed.js'
@@ -15,7 +16,7 @@ import { engineBin, enginePathOverride } from './engineBin.js'
 import { engineInstallRecipe } from './engineInstall.js'
 import type { ClearBackgroundJob } from '../engines/facets/backgroundJob.js'
 import { buildEngineLaunchArgv, dropPermissionFlagIfUnsupported, engineLaunchEnv, permissionModeApproves, permissionModeFlags, refusePermissionFlagIfUnsupported } from './engineLaunch.js'
-import { workspaceMissing } from './workspaceCheck.js'
+import { folderNotAnswering, workspaceMissing } from './workspaceCheck.js'
 import { buildHarnessSessionLabel } from './harnessSessionLabel.js'
 import { createAndRegisterPane, type CreateAgentPaneDeps } from './createAgentPane.js'
 import type { LaunchOverrides, LaunchOverridesResult } from './launchOverrides.js'
@@ -24,6 +25,7 @@ import type { AgentRestartCoordinator } from './restartAgent.js'
 import { missingBackendCode, terminalTargetOf, type TerminalBackend } from './terminalBackend.js'
 import { windowsLaunchRefusal } from './windows/launch.js'
 import { isWindowsHeldPane, windowsPaneLaunch } from './windows/engineStart.js'
+import { paneServers } from './paneServers.js'
 import { sameProcessIdentity, sameTerminalPlacement } from './terminalRuntime.js'
 import type { TerminalRuntimeRef } from './terminalTypes.js'
 import { harnessPermissionEnvironment } from './harnessDefaults.js'
@@ -133,6 +135,7 @@ export function createResumeAgentService(deps: ResumeAgentServiceDeps) {
     const target = terminalTargetOf(saved, backendFor)
     if (!target) return { ok: false as const, error: missingBackendCode(saved) }
     const { backend: terminal, runtime } = target
+    const paneState = () => terminal.paneState(runtime, paneServers.of(saved.agentId, runtime))
     // A second look at an unconfirmed resume: the verdict is withdrawn before the check, or the
     // readiness probe would return it straight back. The desk sees the tile leave "Start failed".
     const unconfirmed = ownsRoute() ? registry.byAgent(saved.agentId) : undefined
@@ -145,11 +148,11 @@ export function createResumeAgentService(deps: ResumeAgentServiceDeps) {
       current: ownsRoute,
       session: () => registry.byAgent(saved.agentId),
       process: async () => {
-        const found = await resolvePaneEngineProcess(terminal, runtime, saved.engine)
+        const found = await resolvePaneEngineProcess(terminal, runtime, saved.engine, paneServers.of(saved.agentId, runtime))
         if (found) seen = found
         return found
       },
-      pane: () => terminal.paneState(runtime),
+      pane: paneState,
       sleep: ms => new Promise(resolve => { const timer = setTimeout(resolve, ms); timer.unref?.() }),
     })
     if (!ownsRoute()) return resumeChanged
@@ -163,13 +166,13 @@ export function createResumeAgentService(deps: ResumeAgentServiceDeps) {
           ? await registry.confirmLaunch(saved.agentId, { processIdentity: null, grid, launchArgs }, {
             current: ownsRoute,
             refresh: async () => {
-              const pane = await terminal.paneState(runtime)
+              const pane = await paneState()
               if (pane === 'gone' || pane === 'unknown' || pane.dead || pane.engineExit != null) {
                 throw new IdentityReadUnavailable('the resumed terminal could not be confirmed')
               }
             },
           })
-          : await publishEngine(process!, () => resolvePaneEngineProcess(terminal, runtime, saved.engine),
+          : await publishEngine(process!, () => resolvePaneEngineProcess(terminal, runtime, saved.engine, paneServers.of(saved.agentId, runtime)),
             { gone: changed, changed }, (identity, refresh, expires) => {
               if (identity !== process) console.log(`[resume] publication · engine renamed · ${sid(saved.agentId)}`)
               return registry.confirmLaunch(saved.agentId, { processIdentity: identity, grid, launchArgs }, { current: ownsRoute, refresh, expires })
@@ -181,7 +184,7 @@ export function createResumeAgentService(deps: ResumeAgentServiceDeps) {
         throw error
       }
       if (!ready || !ownsRoute() || !confirmedResume(ready)) return resumeChanged
-      await terminal.releaseHold(runtime, () => ownsRoute() && confirmedResume(ready!))
+      await terminal.releaseHold(runtime, () => ownsRoute() && confirmedResume(ready!), paneServers.of(saved.agentId, runtime))
       if (!ownsRoute() || !confirmedResume(ready)) return resumeChanged
       stoppedAgents.finishResume(saved.agentId)
       // The row as it is now: one its own process moved onto another conversation is announced on that one.
@@ -215,7 +218,7 @@ export function createResumeAgentService(deps: ResumeAgentServiceDeps) {
       // keeps both runtime and reservation; another Enter cannot launch a duplicate process.
       if (result.error === 'RESUME_FAILED' && (await checkPidRuntime(row)).state === 'gone') {
         if (!ownsRoute()) return resumeChanged
-        const pane = await terminal.paneState(runtime)
+        const pane = await paneState()
         if (!ownsRoute()) return resumeChanged
         // Only a pane known to be gone or dead loses its row. One tmux could not read keeps it, as a
         // terminal: the reconciler removes it once its scans agree the pane is gone.
@@ -291,8 +294,16 @@ export function createResumeAgentService(deps: ResumeAgentServiceDeps) {
       if (saved.dsh && !installedDsh(saved.dsh)) return { ok: false, error: 'INVALID_DSH', detail: 'Install this harness from the Harness Store before resuming it.' }
       if (!saved.cwd) return { ok: false, error: 'CWD_NOT_FOUND', detail: 'The saved project folder is no longer available.' }
       const cwd = saved.cwd
+      // Opened in the home its conversation is in, which a Claude Code started by hand has no word of in its row (#5751).
+      // Asked before the folder's own look: the one check after both says whether this resume is still current.
+      const own = await inItsHome(saved, 'resume')
+      const refused = await folderNotAnswering(cwd)
+      if (!current()) return resumeChanged
+      if (refused) return refused
       const missing = workspaceMissing(cwd)
       if (missing) return missing
+      if (typeof own === 'string') return homeRefusal(own, 'resume')
+      saved = own
       // Only for an engine whose conversation IS a file. opencode, kilo, hermes and devin keep
       // theirs in a database, so they have no transcript to point at and demanding one here refused
       // a resume that works — after the harness had already been paused.
@@ -431,7 +442,7 @@ export function createResumeAgentService(deps: ResumeAgentServiceDeps) {
             const result = await createBackend.create(request)
             if (result.dispatch !== 'not_started') allocationAttempted = true
             return result
-          }, kill: runtime => createBackend.kill(runtime) },
+          }, kill: (...args) => createBackend.kill(...args) },
           registry: { openPendingAgent: async input => sourceCurrent()
             ? registry.resumePendingAgent(saved, input.runtimes, input.nativeToken, { current: sourceCurrent }) : null },
           maxAttempts: 1,
@@ -454,7 +465,7 @@ export function createResumeAgentService(deps: ResumeAgentServiceDeps) {
         if (!current()) {
           // Stop may have completed while allocation was awaiting its tmux reply.
           // The newly claimed runtime still belongs to this cancelled operation.
-          const killed = await createBackend.kill(spawned.runtime)
+          const killed = await createBackend.kill(spawned.runtime, undefined, spawned.server)
           if (killed.state === 'succeeded') {
             const selected = structuredClone(pending)
             const retained = await retainExitedSession(pending, false, { current: () => matchesLaunchReceipt(registry.byAgent(agentId), selected) })

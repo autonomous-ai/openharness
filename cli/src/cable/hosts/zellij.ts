@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { binaryOnPath } from '../../lib/binaryOnPath.js'
 import { binaryFinder } from '../../lib/binaryFinder.js'
 import { resolveViaLoginShell, tmuxInstallDirectories, type TmuxPathOutcome } from '../../lib/tmuxOnPath.js'
-import type { HostAdapter, Pane, Place } from './adapter.js'
+import { type HostAdapter, type Pane, type Place, stillThere } from './adapter.js'
 import { CONTROL, MAX_TEXT, RUN_TIMEOUT_MS, type OrcaDeps } from './orca.js'
 import type { OuterLookup } from './outer.js'
 import { parentChain, readPtyOwner, scannedApps, type ProcessName } from './scannedApp.js'
@@ -55,10 +55,12 @@ export function zellijFinder(env: NodeJS.ProcessEnv = process.env): () => Promis
   }, () => binaryOnPath('zellij', env) || installed(env) !== undefined)
 }
 
-/** One `zellij --session <session> action …` where zellij was found; nothing when none was. */
-async function action(deps: ZellijDeps, session: string, args: string[]): Promise<{ code: number | null; stdout: string } | undefined> {
+/** One `zellij --session <session> action …` where zellij was found; nothing when none was, or [still] said no once it was. */
+async function action(
+  deps: ZellijDeps, session: string, args: string[], still: () => boolean = () => true,
+): Promise<{ code: number | null; stdout: string } | undefined> {
   const found = await deps.zellij()
-  if (found.state === 'absent') return undefined
+  if (found.state === 'absent' || !still()) return undefined
   return deps.run(found.state === 'adopted' ? found.path : 'zellij', ['--session', session, 'action', ...args], RUN_TIMEOUT_MS)
 }
 
@@ -111,20 +113,23 @@ export function createZellijAdapter(deps: ZellijDeps): HostAdapter & Required<Pi
       return (await action(deps, session, ['focus-pane-id', id]))?.code === 0
     },
     canType: (pane) => OWN_PANE.test(pane.id),
-    async type(pane, text) {
+    async type(pane, text, _engine, atPrompt, agentSession) {
       const found = OWN_PANE.exec(pane.id)
       if (text === '' || text.length > MAX_TEXT || !found || sending.has(pane.id)) return false
       const [, session, id] = found
+      const still = stillThere(agentSession, atPrompt)
       sending.add(pane.id)
       try {
         // `--` keeps words that start with a dash from being read as flags; Enter, sent on its own, submits them.
         return await isTerminal(session, id)
-          && (await action(deps, session, ['write-chars', '--pane-id', id, '--', text.replace(CONTROL, ' ')]))?.code === 0
-          && (await action(deps, session, ['send-keys', '--pane-id', id, 'Enter']))?.code === 0
+          && (await action(deps, session, ['write-chars', '--pane-id', id, '--', text.replace(CONTROL, ' ')], still))?.code === 0
+          && (await action(deps, session, ['send-keys', '--pane-id', id, 'Enter'], still))?.code === 0
       } finally {
         sending.delete(pane.id)
       }
     },
+    // Zellij names no agent's session: the source's hooks do.
+    pins: true,
   }
 }
 

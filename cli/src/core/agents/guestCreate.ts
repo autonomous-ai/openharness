@@ -17,7 +17,7 @@ import { MAX_FIRST_PROMPT_CHARS, permissionModeApproves, permissionModeFlags } f
 import { DEFAULT_HARNESS_PERMISSION } from '../../lib/harnessDefaults.js'
 import { buildHarnessSessionLabel } from '../../lib/harnessSessionLabel.js'
 import type { RegisteredSession } from '../../lib/registry.js'
-import { windowsAfterExit } from '../../lib/windows/engineStart.js'
+import { shellValues, windowsAfterExit } from '../../lib/windows/engineStart.js'
 import { ensureGuestEngine, guestNodeDir, type GuestEngineBackend, type GuestEngineResult } from '../../lib/windows/guestEngine.js'
 import { guestHostHome, WINDOWS_GUEST_SETUP_VERSION } from '../../lib/windows/guestTree.js'
 import { windowsEngineArgv, windowsLaunchRefusal } from '../../lib/windows/launch.js'
@@ -32,9 +32,9 @@ export interface GuestCreateDeps {
   /** The tmux backend; null where the configuration lists no tmux. */
   tmuxBackend: () => CreateAgentPaneDeps['tmuxBackend'] | null
   /** The pane backend of a guest's own host, for a launch that must not be made by this account (Windows: the
-   *  guest's `harness-pty` host, lib/windows/guestHostBackend.ts); absent where the platform has no such host.
-   *  Resolves null when that host cannot be reached: the owner's backend is never a fallback. */
-  guestBackend?: (user: string) => Promise<(CreateAgentPaneDeps['tmuxBackend'] & GuestEngineBackend) | null>
+   *  guest's `harness-pty` host, lib/windows/guestHostBackend.ts). Asked only for a launch that names its host
+   *  (`guestHostUser`). Null when that host cannot be reached: the owner's backend is never a fallback. */
+  guestBackend: (user: string) => Promise<(CreateAgentPaneDeps['tmuxBackend'] & GuestEngineBackend) | null>
     | (CreateAgentPaneDeps['tmuxBackend'] & GuestEngineBackend) | null
   /** Makes sure the guest's engine is installed for its account first (Windows: lib/windows/guestEngine.ts); a seam
    *  for tests. Only called for a launch on a guest's own host. */
@@ -108,7 +108,7 @@ export function createGuestCreate(deps: GuestCreateDeps) {
     let argv = launch.argv
     const hostUser = launch.guestHostUser
     if (hostUser) {
-      const host = await deps.guestBackend?.(hostUser) ?? null
+      const host = await deps.guestBackend(hostUser)
       if (!host) {
         return { ok: false, error: 'GUEST_HOST_UNAVAILABLE',
           detail: 'The guest\'s own terminal host is not running on this computer. Turn sharing on again for it.' }
@@ -142,8 +142,8 @@ export function createGuestCreate(deps: GuestCreateDeps) {
       spawnCwd: launch.workspace,
       // Windows: the guest's host makes the pane in the workspace; when the engine exits it becomes the guest's
       // shell, as an owner's pane does. Nothing of this account's environment goes in (no `windowsPaneLaunch`:
-      // its PATH is the owner's, which the guest may not read).
-      ...(launch.guestHostUser ? { paneLaunch: { cwd: launch.workspace, afterExit: windowsAfterExit(engine) } } : {}),
+      // its PATH is the owner's, which the guest may not read), so its shell gets no value of the engine's run either.
+      ...(launch.guestHostUser ? { paneLaunch: { cwd: launch.workspace, afterExit: windowsAfterExit(engine, undefined, shellValues(engine as AgentEngine, {})) } } : {}),
       sessionLabel: label,
       argv: () => argv,
       env: launch.env,

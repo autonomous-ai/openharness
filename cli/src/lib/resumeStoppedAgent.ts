@@ -1,6 +1,6 @@
 import { sameProcessIdentity, terminalRouteKey } from './terminalRuntime.js'
 import { isTerminalEngine } from '../engines/types.js'
-import type { RegisteredSession, ProcessIdentity } from './registry.js'
+import { matchesLaunchReceipt, settledAs, type ProcessIdentity, type RegisteredSession } from './registry.js'
 import { resumesConversation } from './resumeCapability.js'
 import type { RestartAgentReply } from './restartAgent.js'
 import { ENGINE_SETTLE_MS, type RuntimeCheck } from './paneEngineProcess.js'
@@ -36,6 +36,15 @@ export const reconfirmed = (error: string) => error === 'RESUME_UNCONFIRMED' || 
 export function holdsResumedConversation(row: RegisteredSession, sessionId: string, process: ProcessIdentity | null | undefined): boolean {
   return row.sessionId === sessionId
     || sameProcessIdentity(row.processIdentity, process) && (!sessionId || !!row.earlierSessionIds?.includes(sessionId))
+}
+
+/** [row] is the launch [receipt] published, or that one once its engine's own hook has spoken: it settled a home the launch
+ *  left pending, or moved onto another conversation, which and the evidence of which are then all that changed. */
+export function holdsLaunch(row: RegisteredSession | undefined, receipt: RegisteredSession): boolean {
+  const from = settledAs(receipt, row)
+  return matchesLaunchReceipt(row, from) || !!row && row.sessionId !== from.sessionId
+    && holdsResumedConversation(row, from.sessionId, from.processIdentity)
+    && matchesLaunchReceipt({ ...row, sessionId: from.sessionId, transcriptPath: from.transcriptPath, evidenceRevision: from.evidenceRevision }, from)
 }
 
 /** Enter means attach or exact resume. A route, shell or allocated pane alone is not success. */

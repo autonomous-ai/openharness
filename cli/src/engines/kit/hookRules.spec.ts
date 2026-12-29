@@ -1,7 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { inChild } from '../../testing/inChild.js'
+import { notAFile } from '../../testing/notAFile.js'
 import { sessionMetaOf } from '../sessionFiles.js'
 import { hooks as codex } from '../codex/hookContract.js'
 import { isChildSession, knownTranscript } from './hookRules.js'
@@ -72,6 +74,22 @@ describe('Codex\'s declared child rule', () => {
     }
   })
 
+  it.skipIf(process.platform === 'win32')('a transcript that is not a regular file is no delegated session', () => {
+    const file = join(root, 'not-a-file.jsonl')
+    notAFile(file)
+    const run = inChild(`const { isChildSession } = await src('engines/kit/hookRules.ts'), { hooks } = await src('engines/codex/hookContract.ts')
+      say({ child: isChildSession(args[0], hooks.children) })`, [file], 8_000)
+    expect(run).toMatchObject({ ended: true, said: { child: false } })
+  })
+
+  // On POSIX `//tmp/x` is `/tmp/x`: a share's shape with a child's record there. Read, it would be a child.
+  it.skipIf(process.platform === 'win32')('on Windows a hook\'s path on a share is not read, and is no delegated session', () => {
+    const file = join(root, 'share.jsonl')
+    writeFileSync(file, meta({ source: { subagent: 'review' } }) + '\n')
+    const child = (path: string, platform: NodeJS.Platform) => isChildSession(path, codex.children!, platform)
+    expect([child(`/${file}`, 'linux'), child(file, 'win32'), child(`/${file}`, 'win32')]).toEqual([true, true, false])
+  })
+
   it('reads any declared path, needing an object at every step before the field', () => {
     const file = join(root, 'other.jsonl')
     writeFileSync(file, JSON.stringify({ type: 'start', a: { b: { c: 'yes' } } }) + '\n')
@@ -100,5 +118,22 @@ describe('the declared session file naming', () => {
     expect(knownTranscript({ sessionId, transcriptPath: announced }, undefined, suffix)).toBe(announced)
     expect(knownTranscript({ sessionId, transcriptPath: null }, row, suffix)).toBeUndefined()
     expect(knownTranscript({ transcriptPath: announced }, row, suffix)).toBe(announced)
+  })
+
+  // On POSIX each names a file that is there: answered as missing, it was not asked for.
+  it.skipIf(process.platform === 'win32').each<[string, (file: string, folder: string) => string]>([
+    ['a share', (file) => `/${file}`],
+    ['a device', (file) => `//.${file}`],
+    ['a stream', (file, folder) => join(folder, 'of:stream', basename(file))],
+  ])('on Windows a path that is %s is as one that is not there', (_, named) => {
+    const sessionId = '84a1bcdb-0000-4000-8000-000000000000', folder = mkdtempSync(join(root, 'shapes-'))
+    const plain = join(folder, `${sessionId}.jsonl`), missing = join(folder, 'elsewhere', `${sessionId}.jsonl`), path = named(plain, folder)
+    mkdirSync(join(folder, 'of:stream'))
+    for (const file of [plain, join(folder, 'of:stream', `${sessionId}.jsonl`)]) writeFileSync(file, '{}\n')
+    const known = (announced: string, row: string, platform: NodeJS.Platform) =>
+      knownTranscript({ sessionId, transcriptPath: announced }, { sessionId, transcriptPath: row }, suffix, platform)
+    expect([known(path, plain, 'linux'), known(path, plain, 'win32')]).toEqual([path, plain])
+    expect([known(missing, path, 'linux'), known(missing, path, 'win32')]).toEqual([path, missing])
+    expect([known(plain, missing, 'win32'), known(missing, plain, 'win32')]).toEqual([plain, plain])
   })
 })

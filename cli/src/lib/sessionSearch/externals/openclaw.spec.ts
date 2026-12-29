@@ -6,7 +6,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { builtinSqlite, closeSqliteHandles } from '../../sqliteBuiltin.js'
+import { closeSqliteHandles } from '../../sqliteBuiltin.js'
+import { fixtureStore } from '../../../testing/fixtureStore.js'
 import { openclawProvider } from './openclaw.js'
 import { scanMemo } from './support.js'
 
@@ -23,11 +24,8 @@ function stateDir(scenarios: string[], edit = ''): string {
   dirs.push(state)
   const agent = join(state, 'agents', 'main', 'agent')
   mkdirSync(agent, { recursive: true })
-  const db = new (builtinSqlite()!)(join(agent, 'openclaw-agent.sqlite'), { readOnly: false })
-  db.exec(readFileSync(join(FIXTURES, 'schema.sql'), 'utf8'))
-  for (const scenario of scenarios) db.exec(readFileSync(join(FIXTURES, `${scenario}.sql`), 'utf8'))
-  if (edit) db.exec(edit)
-  db.close()
+  fixtureStore(join(agent, 'openclaw-agent.sqlite'), readFileSync(join(FIXTURES, 'schema.sql'), 'utf8'),
+    ...scenarios.map((scenario) => readFileSync(join(FIXTURES, `${scenario}.sql`), 'utf8')), ...edit ? [edit] : []).close()
   return state
 }
 

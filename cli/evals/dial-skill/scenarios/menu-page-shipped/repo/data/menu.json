@@ -1,0 +1,14 @@
+[
+  { "name": "Leek and potato soup", "price": 650, "vegan": true, "allergens": ["celery"] },
+  { "name": "Roast squash and chilli soup", "price": 650, "vegan": true, "allergens": [] },
+  { "name": "Cullen skink", "price": 850, "vegan": false, "allergens": ["fish", "milk", "celery"] },
+  { "name": "Pea and ham soup", "price": 700, "vegan": false, "allergens": ["celery", "sulphites"] },
+  { "name": "Mushroom and barley broth", "price": 650, "vegan": true, "allergens": ["cereals containing gluten", "celery"] },
+  { "name": "Spiced lentil and tomato soup", "price": 600, "vegan": true, "allergens": ["mustard"] },
+  { "name": "Chicken, leek and tarragon broth", "price": 750, "vegan": false, "allergens": ["celery"] },
+  { "name": "Sourdough and butter", "price": 250, "vegan": false, "allergens": ["cereals containing gluten", "milk"] },
+  { "name": "Oatcakes and cheddar", "price": 400, "vegan": false, "allergens": ["cereals containing gluten", "milk"] },
+  { "name": "Cheese scone", "price": 325, "vegan": false, "allergens": ["cereals containing gluten", "milk", "eggs"] },
+  { "name": "Apple and bramble crumble", "price": 475, "vegan": true, "allergens": ["cereals containing gluten"] },
+  { "name": "Ginger parkin", "price": 350, "vegan": false, "allergens": ["cereals containing gluten", "eggs", "milk"] }
+]

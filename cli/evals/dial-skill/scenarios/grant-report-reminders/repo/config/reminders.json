@@ -1,0 +1,9 @@
+{
+  "send_to": "grants@almsbrook.io",
+  "assignee": "Nell Ashgrove",
+  "reminders": [
+    { "grant": "GTL-1043", "funder": "Millrace Trust", "report": "interim", "due": "2027-01-15", "days_before": [14, 2] },
+    { "grant": "GTL-1043", "funder": "Millrace Trust", "report": "final", "due": "2027-07-15", "days_before": [14, 2] },
+    { "grant": "GTL-1987", "funder": "Kestrel Community Fund", "report": "final", "due": "2027-02-12", "days_before": [14, 2] }
+  ]
+}

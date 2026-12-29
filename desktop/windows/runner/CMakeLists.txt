@@ -12,8 +12,8 @@ add_executable(${BINARY_NAME} WIN32
   "flutter_window.cpp"
   "fonts.cpp"
   "main.cpp"
+  "session_lock.cpp"
   "single_instance.cpp"
-  "tray.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
@@ -40,7 +40,7 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
 # The single instance reads the user's SID (advapi32); the shell gives the
-# AUMID, the tray and CF_HDROP (shell32). Both are in MSVC's default set and
+# AUMID and CF_HDROP (shell32). Both are in MSVC's default set and
 # are named so the runner says what it uses.
 target_link_libraries(${BINARY_NAME} PRIVATE "advapi32.lib" "shell32.lib")
 # Toasts (notifications.cpp) through C++/WinRT. Its headers ship with the
@@ -57,6 +57,8 @@ target_link_libraries(harness_notifications PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE harness_notifications "windowsapp.lib")
 # WIC encodes/decodes clipboard PNGs and keeps them in a COM stream.
 target_link_libraries(${BINARY_NAME} PRIVATE "windowscodecs.lib" "ole32.lib")
+# The session's lock and unlock, and whether it is locked now (session_lock.cpp).
+target_link_libraries(${BINARY_NAME} PRIVATE "wtsapi32.lib")
 set_source_files_properties("notifications.cpp" PROPERTIES COMPILE_OPTIONS "/bigobj;/permissive-")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 

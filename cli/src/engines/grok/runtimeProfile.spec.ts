@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import { parseGrokFooterProfile, parseGrokModelsOutput } from './runtimeProfile.js'
 
@@ -45,6 +46,50 @@ describe('Grok runtime profile', () => {
       '  ╰──── DeepSeek-V4-Flash-0731 ─╯',
     ].join('\n'))).toEqual({ model: 'deepseek-v4-flash-0731', effort: 'auto' })
   })
+
+  it.each([
+    ['a name of several words', '╰── Some Model 4.5 beta ─╯', 'some-model-4.5-beta', 'auto'],
+    ['wide space in the name', '╰── Some   Model ─╯', 'some-model', 'auto'],
+    ['an effort in capitals', '╰── Grok 4.6 (HIGH) ─╯', 'grok-4.6', 'high'],
+    ['an effort right after the name', '╰── Grok 4.6(low)─╯', 'grok-4.6', 'low'],
+    ['an effort and more after it', '╰── Grok 4.6 (medium) · always-approve · 2 ─╯', 'grok-4.6', 'medium'],
+    ['nothing in the last part', '╰── Grok 4.6 ·╯', 'grok-4.6', 'auto'],
+    ['a dash that ends the name', '╰── Grok- ─╯', 'grok-', 'auto'],
+    ['a dashed rule', '╰╌╌ Grok 4.6 ╌╯', 'grok-4.6', 'auto'],
+    ['no rule at all', '╰Grok╯', 'grok', 'auto'],
+    ['space around the box', ' \t╰─ Grok 4.6 ─╯ \r', 'grok-4.6', 'auto'],
+  ])('reads a box edge with %s', (_name, edge, model, effort) => {
+    expect(parseGrokFooterProfile(edge)).toEqual({ model, effort })
+  })
+
+  it.each([
+    ['no name', '╰────────╯'],
+    ['an effort alone', '╰── (high) ─╯'],
+    ['an effort it does not know', '╰── Grok 4.6 (max) ─╯'],
+    ['two efforts', '╰── Grok 4.6 (high) (low) ─╯'],
+    ['words after the effort', '╰── Grok 4.6 (high) fast ─╯'],
+    ['a name with a sign in it', '╰── Esc:cancel ─╯'],
+    ['a name that starts with a dash', '╰── -Grok ─╯'],
+    ['a tab in the name', '╰── Some\tModel ─╯'],
+    ['a rule and then more', '╰── Grok 4.6 ──· more ─╯'],
+    ['no end', '╰── Grok 4.6 ──'],
+    ['words after its end', '╰── Grok 4.6 ─╯ x'],
+    ['words before its start', 'x ╰── Grok 4.6 ─╯'],
+    ['two ends', '╰── Grok 4.6 · a ╯ b ╯'],
+  ])('reads nothing off a box edge with %s', (_name, edge) => {
+    expect(parseGrokFooterProfile(edge)).toBeNull()
+  })
+
+  it('answers for a long text', () => {
+    // The read runs on the test's own thread, where only vm can hold it to a limit. The limit is generous: the case
+    // asks for an answer, not how fast this computer is.
+    const read = (edge: string): unknown =>
+      runInNewContext('read(edge)', { read: parseGrokFooterProfile, edge }, { timeout: 5_000 })
+    const space = ' '.repeat(4_000)
+    expect(read(`╰─ Grok${space}4.6${space}(high)${space}·${space}─╯`)).toEqual({ model: 'grok-4.6', effort: 'high' })
+    expect(read(`╰─ Grok${space}`)).toBeNull()
+    expect(read(`╰─ ${'Model '.repeat(1_000)}${space}·${space}`)).toBeNull()
+  }, 30_000)
 
   it('does not mistake prose that mentions a Grok version for the footer', () => {
     // With no box edge to anchor on, the vendor's name plus `(effort)` is the only thing separating

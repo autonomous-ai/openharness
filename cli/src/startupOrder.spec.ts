@@ -148,9 +148,24 @@ describe('the core\'s start-up order (core/main.ts)', () => {
     expect(source).toContain('installedHooks?.close()')
   })
 
+  it('looks at the saved folders\' roots before the cwd repair, waits for that look after it, and ends it once the boot restored', () => {
+    // The repair's own asks join the look's calls; a root the look got no answer from is asked again only after
+    // `endWarm` (lib/folderCheck.ts): dropped, those roots would read not answering for good.
+    const source = code(SOURCE)
+    const at = (needle: string): number => {
+      const index = source.indexOf(needle)
+      expect(index, `core/main.ts still contains \`${needle}\``).toBeGreaterThan(-1)
+      return index
+    }
+    const repair = at('await repairProjectCwds({')
+    expect(at('const warmed = folders.warm(')).toBeLessThan(repair)
+    expect(at('\n  await warmed\n')).toBeGreaterThan(repair)
+    expect(at('\n  folders.endWarm()\n')).toBeGreaterThan(at('await heldLaunches.boot('))
+  })
+
   it('settles the installed copy\'s Node record, and leaves the launcher and the service to the master', () => {
-    // A core on Node 24 has nothing left holding it back (lib/nodeMigration.ts `settleNodeMigration`). Pointing the
-    // launcher and the service definition at the Node it runs on is the master's, once this core is up
+    // A core on the pinned Node has nothing left holding it back (lib/nodeMigration.ts `settleNodeMigration`).
+    // Pointing the launcher and the service definition at the Node it runs on is the master's, once this core is up
     // (masterProcess.ts `coreUp`, lib/nodeReferences.ts): the core loaded the platform's launchd, systemd and Task
     // Scheduler code for it, 1,100 lines it ran once a start (the audit of 2026-11-12).
     const source = code(SOURCE)
@@ -191,6 +206,23 @@ describe('the core\'s start-up order (core/main.ts)', () => {
       expect(flushed).toBeGreaterThan(-1)
       expect(teardown.indexOf('dataFolderClaim?.release()')).toBeGreaterThan(flushed)
       expect(teardown.indexOf('localSocket?.close()')).toBeGreaterThan(flushed)
+    }
+    // A stop exits only once that flush settled (lib/registry.exitFlush.spec.ts: it does with the pool threads held).
+    expect(shutdown).toContain('await registry.flush({ exiting: true })')
+    expect(shutdown.lastIndexOf('leave()')).toBeGreaterThan(shutdown.indexOf('registry.flush({ exiting: true })'))
+  })
+
+  // A Terminal's messages wait outside the agents' controller (core/input.ts): the step is the one that answers both.
+  it('answers every message that waits before it closes anything, at a stop and at an update', () => {
+    const source = code(SOURCE)
+    const update = source.slice(source.indexOf('const updateTeardown ='), source.indexOf('daemonBoot.applyStagedUpdate ='))
+    const shutdown = source.slice(source.indexOf('const shutdown ='), source.indexOf('daemonBoot.stopHere = (why)'))
+    for (const teardown of [update, shutdown]) {
+      const answered = teardown.indexOf('inputs.answerWaiting()')
+      expect(answered).toBeGreaterThan(-1)
+      for (const closed of ['ports.devices?.stop()', 'agentReconciler.stop()', 'localWsServer.close()', 'backend.stop()']) {
+        expect(teardown.indexOf(closed), closed).toBeGreaterThan(answered)
+      }
     }
   })
 
@@ -302,7 +334,7 @@ describe('the core\'s request gate (core/main.ts)', () => {
     // `publishStoppedAgent` reads these while restoring agents and in the first reconcile, and those
     // frames go out whether or not requests are open.
     const restore = at('await restoreAgents({')
-    for (const provider of ['activityFrameProvider', 'runtimeProfileProvider', 'framePartsProvider']) {
+    for (const provider of ['activityFrameProvider', 'runtimeProfileProvider', 'modelNamesProvider', 'framePartsProvider']) {
       expect(at(`backend.${provider} =`), `backend.${provider} must be bound before restoreAgents`).toBeLessThan(restore)
     }
   })
@@ -321,8 +353,10 @@ describe('the core\'s request gate (core/main.ts)', () => {
     const logged = at("console.log('[cli] ready')", ready)
     const tail = source.slice(opened, from + text.length).split('\n').map((line) => line.trim()).filter(Boolean)
     // Readiness never waits on a service: held agents and saved manual requests
-    // start their dependency recovery only after the master knows core is ready.
+    // start their dependency recovery only after the master knows core is ready. The Windows folder pass is
+    // background work too: it is never awaited, so nothing before ready or after it waits on a folder.
     expect(tail).toEqual(['backend.openRequests()', 'daemonBoot.openRequests = null', 'coreLink.ready()', "console.log('[cli] ready')",
+      'void checkListedFolders(registry.list().map((row) => row.cwd))',
       'installedHooks = env.DISABLE_HOOK_INSTALL ? undefined',
       ': installEngineHooks(hookPort, { only: env.HOOK_INSTALL_ENGINES, loginShell: loginShellEnvPromise })',
       'void heldLaunches.restoreHeld()', 'externalResumes.open()', 'launches.open()'])

@@ -13,10 +13,15 @@
 // Paging: the TABS frame's scroll is the tab index, POD_HOME_NOTICES the Notices card (only while notices exist) and POD_HOME_WORKING the Working card (only
 // while an agent works): the page list is pod_home_pages, so a card coming or going never moves the person to another tab: it only adds or drops a page before
 // tab 0 (and when the card shown goes, Home settles on the next page to its right).
-// The Tabs | Apps pill (home_pill) sits under every page while another app has agents (pod_home_switch).
+// Two levels while a window and another app have agents (pod_home_switch): level 1 lists the Harness card then the other apps' cards, with no
+// pill; level 2 lists Harness's tabs with the Tabs | Apps pill (home_pill) under every page, the wordmark too, its Tabs cell filled.
 // App cards (the pages POD_HOME_APP0 + k, Home listing apps): the tab card's body, drawn from the same card description, filled from the app's
 // m->apps row: its own colours (pod_app_style) or the Pro's dark, its 72 px icon at the top right, no "All done" (a daemon without app cards sends
 // no `working`), marks only for the app shown's agents. One POD_A_PICK_APP hit over the card (arg = the row in m->apps, id = the app id).
+// The Harness card (POD_HOME_HARNESS, level 1): made from the tabs, whatever the daemon's apps frame sends: every tab agent of the window,
+// from every machine, counted once. The app cards beside it skip any `harness` row the apps frame may carry (pod_apps.c other_app). The
+// Pro's dark, no icon, "Harness", the agents with their working and asking pills, no "All done", no marks; shown also with 0 agents.
+// One POD_A_HOME_TABS hit over it (arg 0, id POD_APP_HARNESS): level 2.
 // Also here: the small helpers the other Pets screens share (the pet / logo art).
 #include <stdio.h>
 #include <string.h>
@@ -62,7 +67,7 @@ void ph_card_art(ht_scene_t *s, int cx, int cy, int side, const pod_model_t *m, 
 
 
 // What Home shows: the top frame's scroll (a TAB frame, which Pets never reaches, shows its own tab; one that is not a tab, such as an app's ring,
-// Home's page), clamped to the page list (pod_home_pages): the tab index or app page, POD_HOME_NOTICES / POD_HOME_WORKING for those cards,
+// Home's page), clamped to the page list (pod_home_pages): the tab index, the Harness card or an app page, POD_HOME_NOTICES / POD_HOME_WORKING for those cards,
 // HOME_NONE with no page at all.
 enum { HOME_NONE = -3 };
 static int home_at(const pod_nav_t *nav, const pod_model_t *m)
@@ -104,14 +109,39 @@ static int tab_asking(const pod_model_t *m, int t)
     return n;
 }
 
+// The Harness card's numbers: the agents of every tab, each once (one agent can sit in two tabs), and how many of them work and ask.
+static int harness_agents(const pod_model_t *m, int *working, int *asking)
+{
+    bool seen[POD_AGENTS_MAX] = {0};
+    int n = 0, w = 0, q = 0;
+    for (int t = 0; t < m->tab_count; t++)
+        for (int k = 0; k < m->tabs[t].count && k < POD_PANES_MAX; k++) {
+            const int ai = m->tabs[t].agent[k];
+            if (ai < 0 || ai >= m->agent_count || seen[ai]) continue;
+            seen[ai] = true;
+            n++;
+            const pod_state_t st = pod_model_eff(m, &m->agents[ai]);
+            w += st == POD_WORKING;
+            q += st == POD_ASKING;
+        }
+    *working = w;
+    *asking = q;
+    return n;
+}
+
 // What moves on Home: a working agent's equaliser, bob and an asking agent's pulse. Nothing else, so a still tab wakes once a second.
 bool ph_home_brand(const pod_nav_t *nav, const pod_model_t *m) { return home_at(nav, m) == HOME_NONE; }
 
 bool ph_home_moves(const pod_nav_t *nav, const pod_model_t *m)
 {
     int t = home_at(nav, m), working = 0;
-    if (t == HOME_NONE) return true;   // the first screen's shimmer and bar
+    if (t == HOME_NONE) return !m->linked;   // the first screen's shimmer and bar, only while waiting for the computer
     if (t == POD_HOME_WORKING) return true;   // the pets
+    if (t == POD_HOME_HARNESS) {
+        int asking = 0;
+        harness_agents(m, &working, &asking);
+        return working > 0 || asking > 0;
+    }
     if (t >= POD_HOME_APP0) {   // an app card: its row's numbers drive the pills, its ring agents the marks (an older daemon's row has no `working`)
         const int row = app_row(m, t);
         if (row < 0) return false;
@@ -134,15 +164,6 @@ uint32_t ph_home_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t no
     return ph_home_moves(nav, m) ? POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS : 1000;
 }
 
-// An engine's card colours.
-void ph_engine_tint(const char *best, unsigned *c1, unsigned *c2)
-{
-    if (best && !strcmp(best, "codex")) { *c1 = PH_TINT_CODEX1; *c2 = PH_TINT_CODEX2; }
-    else if (best && !strcmp(best, "claude")) { *c1 = PH_TINT_CLAUDE1; *c2 = PH_TINT_CLAUDE2; }
-    else if (best && !strcmp(best, "muse")) { *c1 = PH_TINT_MUSE1; *c2 = PH_TINT_MUSE2; }
-    else if (best && !strcmp(best, "kilo")) { *c1 = PH_TINT_KILO1; *c2 = PH_TINT_KILO2; }
-    else { *c1 = PH_TINT_OTHER1; *c2 = PH_TINT_OTHER2; }
-}
 
 int ph_working_list(const pod_model_t *m, const pod_agent_t **out, int cap, uint32_t now_ms)
 {
@@ -161,27 +182,6 @@ void ph_working_tint(const pod_model_t *m, unsigned *c1, unsigned *c2)
 {
     (void)m;   // the owner's pick: Codex's blue, whoever works
     ph_engine_tint("codex", c1, c2);
-}
-
-// The card's two colours by its main engine (the one with the most agents in the tab, a tie to the first in pane order).
-static void tint(const pod_model_t *m, int t, unsigned *c1, unsigned *c2)
-{
-    const pod_tab_t *tab = &m->tabs[t];
-    const char *best = NULL;
-    int best_n = 0;
-    for (int k = 0; k < tab->count && k < POD_PANES_MAX; k++) {
-        if (tab->agent[k] < 0 || tab->agent[k] >= m->agent_count) continue;
-        const char *e = m->agents[tab->agent[k]].engine;
-        int n = 0;
-        for (int j = 0; j < tab->count && j < POD_PANES_MAX; j++)
-            if (tab->agent[j] >= 0 && tab->agent[j] < m->agent_count && !strcmp(m->agents[tab->agent[j]].engine, e)) n++;
-        if (n > best_n) { best_n = n; best = e; }
-    }
-    if (best && !strcmp(best, "codex")) { *c1 = PH_TINT_CODEX1; *c2 = PH_TINT_CODEX2; }
-    else if (best && !strcmp(best, "claude")) { *c1 = PH_TINT_CLAUDE1; *c2 = PH_TINT_CLAUDE2; }
-    else if (best && !strcmp(best, "muse")) { *c1 = PH_TINT_MUSE1; *c2 = PH_TINT_MUSE2; }
-    else if (best && !strcmp(best, "kilo")) { *c1 = PH_TINT_KILO1; *c2 = PH_TINT_KILO2; }
-    else { *c1 = PH_TINT_OTHER1; *c2 = PH_TINT_OTHER2; }
 }
 
 // The characters ph_sb_48 bakes (gen_fonts.CONSOLE_CUT): a name with any other falls to the full 34 px face.
@@ -225,17 +225,27 @@ static void on_baseline(ht_scene_t *s, int x, int base, const ht_pro_font_t *f, 
 }
 
 // The first screen (mockup harness-pro-boot.html, option 5 "Shimmer"): the round dial's wordmark, larger, on its own navy ground, with a
-// light sweeping across the letters and a sliding pill in a short track. Shown for Home with no tabs (and no notices): before the first swarms
-// of a link, after a link drop, or a machine with none. No hits but the pill's two while it shows (pod_home_switch). It moves, so Home wakes on the 66 ms beat while it shows (ph_home_moves).
+// light sweeping across the letters and a sliding pill in a short track. Shown for Home with no page (pod_home_pages): unlinked, as the round
+// dial's Home while not connected (the tabs stay for the link back), before the first swarms of a link, or a machine with none. No hits but
+// the pill's two while it shows (level 2: pod_home_switch and Home listing the tabs).
+// The light and the bar show only while unlinked: they read as "waiting for the computer", so a Pro linked with nothing to show draws the
+// letters still in the plain ink and no track (owner, 2026-12-07). Unlinked it moves, so Home wakes on the 66 ms beat (ph_home_moves).
+// Unlinked, the animation alone never says why nothing comes: pro_cable's hint (the round dial's wordmark line) is one muted line centred under
+// the track, "Check the USB cable." with no USB host, "Open Harness on your computer." once a host has gone 5 s with no welcome.
 // Geometry is the mockup's 720 px screen: word box top 300, 84 px, line-height 1 (baseline 373), letter-spacing -0.02em; track 260,430 200x6.
 enum { BR_BG = 0x0E1B2C, BR_INK = 0xF2F7FC, BR_LIGHT = 0x9CC6FF, BR_TRACK = 0x1B2A3D, BR_PILL = 0x5F8FD6,
        BR_BASE = 373, BR_SPACE_X100 = 168, BR_SHINE_MS = 2400, BR_SLIDE_MS = 1400,
-       BR_BAR_X = 260, BR_BAR_Y = 430, BR_BAR_W = 200, BR_BAR_H = 6, BR_PILL_W = 70 };
+       BR_BAR_X = 260, BR_BAR_Y = 430, BR_BAR_W = 200, BR_BAR_H = 6, BR_PILL_W = 70, BR_HINT_Y = 490 };
+
+const char *ph_link_hint_line(pod_link_hint_t hint)
+{
+    return hint == POD_HINT_NO_COMPUTER ? "Check the USB cable." : hint == POD_HINT_OPEN_APP ? "Open Harness on your computer." : NULL;
+}
 
 // Each letter is its own text run in one solid colour, so a frame damages only the letters whose colour changed plus the pill's old and new
 // place. The band is the mockup's gradient: 3x the word wide, the highlight at its middle, easing back to the ink over a tenth of it each side
 // (0.3 word widths), its centre running linearly from -0.5 to 2.5 word widths every 2.4 s (left to right). The 100deg slant is dropped.
-static void wordmark(ht_scene_t *s, uint32_t now_ms)
+static void wordmark(ht_scene_t *s, bool moving, pod_link_hint_t hint, uint32_t now_ms)
 {
     static const char word[] = "Harness";
     const int n = (int)sizeof word - 1;
@@ -249,15 +259,20 @@ static void wordmark(ht_scene_t *s, uint32_t now_ms)
         memcpy(head, word, (size_t)i); head[i] = 0;
         const int x = x0 + ht_pro_width(&ph_bd_84, head) - (i * BR_SPACE_X100 + 50) / 100, mid = x - x0 + ht_pro_width(&ph_bd_84, one) / 2;
         int d = mid - centre; if (d < 0) d = -d;
-        const unsigned lit = d >= reach ? 0 : (unsigned)(100 - d * 100 / reach);
+        const unsigned lit = !moving || d >= reach ? 0 : (unsigned)(100 - d * 100 / reach);
         on_baseline(s, x, BR_BASE, &ph_bd_84, ph_mix(BR_LIGHT, BR_INK, lit), one);
     }
+    if (!moving) return;
     // The loading bar: a 70 px pill slides from -70 to 200 along the track (ease-in-out), clipped to it, every 1.4 s.
     ht_pro_rect_aa(s, BR_BAR_X, BR_BAR_Y, BR_BAR_W, BR_BAR_H, 3, C(BR_TRACK));
     const int t = (int)(now_ms % BR_SLIDE_MS * 1000 / BR_SLIDE_MS), e = t * t * (3000 - 2 * t) / 1000000;   // smoothstep, 0..1000
     const int px = -BR_PILL_W + (BR_BAR_W + BR_PILL_W) * e / 1000;
     const int a = px < 0 ? 0 : px, b = px + BR_PILL_W > BR_BAR_W ? BR_BAR_W : px + BR_PILL_W;
     if (b > a) ht_pro_rect_aa(s, BR_BAR_X + a, BR_BAR_Y, b - a, BR_BAR_H, b - a >= 6 ? 3 : (b - a) / 2, C(BR_PILL));
+    const char *line = ph_link_hint_line(hint);
+    if (!line) return;
+    const int tw = ht_pro_width(&ph_rg_28, line);
+    ph_text(s, (POD_W - tw) / 2, BR_HINT_Y, tw + 2, &ph_rg_28, PH_MUTED, line);
 }
 
 static int st_of(const pod_model_t *m, const pod_agent_t *a)
@@ -272,18 +287,15 @@ static bool slot_logo(ht_scene_t *s, int x, int y, const char *engine, unsigned 
     return pod_logo_draw_faded(s, x, y, LOGO, engine, opacity) || pod_logo_draw_faded(s, x + (LOGO - 44) / 2, y + (LOGO - 44) / 2, 44, engine, opacity);
 }
 
+
 // One status pill at (x, y): fill (black 28 % over the card), a mark (equaliser, dot or none), the text. Returns its width.
 static int pill(ht_scene_t *s, int x, int y, unsigned fill, int kind, unsigned ink, const char *text, uint32_t now_ms)
 {
-    const int mark = kind == 1 ? 32 : kind == 2 ? 11 : 0, tw = ht_pro_width(&ph_sb_22, text), w = PILL_PAD * 2 + (mark ? mark + 10 : 0) + tw;
+    const int mark = kind == 1 ? PH_EQ_W : kind == 2 ? 11 : 0, tw = ht_pro_width(&ph_sb_22, text), w = PILL_PAD * 2 + (mark ? mark + 10 : 0) + tw;
     ht_pro_rect_aa(s, x, y, w, PILL_H, PILL_H / 2, C(fill));
     int tx = x + PILL_PAD;
-    if (kind == 1) {   // four bars, 5 px wide 4 px apart, 30..100 % of 22 px, anchored at the bottom
-        static const int phase[4] = {0, -300, -600, -150};
-        for (int i = 0; i < 4; i++) {
-            int h = 22 * (30 + 70 * tri((uint32_t)((int)(now_ms % 1000u) + phase[i] + 1000), 1000) / 100) / 100;
-            ht_pro_rect(s, tx + i * 9, y + PILL_H / 2 + 11 - h, 5, h, 2, C(ink));
-        }
+    if (kind == 1) {
+        ph_working_mark(s, tx, y + PILL_H / 2 + PH_EQ_H / 2, ink, now_ms);
     } else if (kind == 2) {   // a dot that pulses between 25 and 100 %
         ht_pro_rect_aa(s, tx, y + PILL_H / 2 - 5, 11, 11, 5, C(ph_mix(ink, fill, 25 + 75 * (unsigned)tri(now_ms, 1200) / 100)));
     }
@@ -356,8 +368,12 @@ static void notices_card(pod_out_frame_t *f, const pod_model_t *m, int x, int y,
         if (k) ht_pro_rect(s, x + NAME_X, ry, w - 2 * NAME_X, 2, 0, C(PH_LETTER_RULE));
         ph_engine_logo(s, x + NAME_X, ry + LT_ROW / 2 - NOTE_LOGO / 2, NOTE_LOGO, line[k].engine, paper);
         const bool who = line[k].name && line[k].name[0];
-        if (who) ph_text(s, tx, ry + 38, tw, &ph_sb_22, PH_LETTER_WHO, line[k].name);
-        ph_text(s, tx, ry + (who ? 74 : LT_ROW / 2), tw, &ph_rg_24, PH_LETTER_INK, line[k].text);
+        // How long ago (#5735) at the name line's right, the name cut 16 px short of it; with an age the text keeps the
+        // line under it, a name or not, so nothing touches it.
+        const int aw = line[k].age[0] ? ht_pro_width(&ph_sb_22, line[k].age) : 0;
+        if (aw) ph_text(s, x + w - NAME_X - aw, ry + 38, aw + 2, &ph_sb_22, PH_LETTER_MORE, line[k].age);
+        if (who) ph_text(s, tx, ry + 38, aw ? tw - aw - 16 : tw, &ph_sb_22, PH_LETTER_WHO, line[k].name);
+        ph_text(s, tx, ry + (who || aw ? 74 : LT_ROW / 2), tw, &ph_rg_24, PH_LETTER_INK, line[k].text);
     }
     char foot[40];
     if (count > n) snprintf(foot, sizeof foot, "+%d more \xc2\xb7 tap to read", count - n);
@@ -365,7 +381,7 @@ static void notices_card(pod_out_frame_t *f, const pod_model_t *m, int x, int y,
     ph_text(s, x + NAME_X, y + LT_FOOT_CY, w - 2 * NAME_X, &ph_sb_22, PH_LETTER_MORE, foot);
 }
 
-// What a Home card shows, a tab's or an app's: card() draws only from this, so both are one body.
+// What a Home card shows, a tab's, the Harness card's or an app's: card() draws only from this, so all are one body.
 typedef struct {
     const char *name;
     unsigned c1, c2;                          // the gradient's top and bottom, 0xRRGGBB
@@ -379,7 +395,7 @@ typedef struct {
 static void tab_card(const pod_model_t *m, int t, card_t *d)
 {
     memset(d, 0, sizeof *d);
-    tint(m, t, &d->c1, &d->c2);
+    ph_engine_tint(ph_tab_engine(m, &m->tabs[t]), &d->c1, &d->c2);
     d->name = m->tabs[t].name;
     d->count = tab_agents(m, t, &d->working);
     d->asking = tab_asking(m, t);
@@ -412,9 +428,22 @@ static void app_card(const pod_model_t *m, int row, card_t *d)
     d->icon = st ? st->icon72 : NULL;
 }
 
-// The card of Home page p (a tab, or an app while Home lists apps); false for any other page.
+static void harness_card(const pod_model_t *m, card_t *d)
+{
+    memset(d, 0, sizeof *d);   // no "All done", no marks, no icon
+    d->c1 = PH_RAISED;
+    d->c2 = PH_GROUND;
+    d->name = "Tim";   // the Desktop app, whose agents are the tabs
+    d->count = harness_agents(m, &d->working, &d->asking);
+}
+
+// The card of Home page p (a tab, the Harness card, or an app while Home lists apps); false for any other page.
 static bool card_of(const pod_model_t *m, int p, card_t *d)
 {
+    if (p == POD_HOME_HARNESS) {
+        harness_card(m, d);
+        return true;
+    }
     if (p >= POD_HOME_APP0) {
         const int row = app_row(m, p);
         if (row < 0) return false;
@@ -560,29 +589,29 @@ static void peek(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m,
     }
 }
 
-// The Tabs | Apps pill at Home's foot: a 252 x 46 band, the cell of the list Home shows filled. The edge is two fills, as the canvas's stroke is
-// 1 px. Its two hits are the halves of the band x 180..540, y 624..720, wider than the pill so a thumb at the glass's edge still lands.
+// The Tabs | Apps pill at Home's foot, on level 2 only: a 252 x 46 band, the Tabs cell filled (level 1 has none). The edge is two fills, as the
+// canvas's stroke is 1 px. Its two hits are the halves of the band x 180..540, y 624..720, wider than the pill so a thumb at the glass's edge still lands.
 enum { HP_X = 234, HP_Y = 640, HP_W = 252, HP_H = 46, HP_CELL = (HP_W - 8) / 2, HP_HIT_X = 180, HP_HIT_Y = 624, HP_HIT_W = 180, HP_HIT_H = 96 };
-static void home_pill(pod_out_frame_t *f, bool apps)
+static void home_pill(pod_out_frame_t *f)
 {
     ht_scene_t *s = f->scene;
     ht_pro_rect_aa(s, HP_X, HP_Y, HP_W, HP_H, HP_H / 2, C(PH_BORDER));
     ht_pro_rect_aa(s, HP_X + 2, HP_Y + 2, HP_W - 4, HP_H - 4, HP_H / 2 - 2, C(PH_GROUND));
-    ht_pro_rect_aa(s, HP_X + 4 + (apps ? HP_CELL : 0), HP_Y + 4, HP_CELL, HP_H - 8, HP_H / 2 - 4, C(PH_TRACK));
+    ht_pro_rect_aa(s, HP_X + 4, HP_Y + 4, HP_CELL, HP_H - 8, HP_H / 2 - 4, C(PH_TRACK));
     static const char *const label[2] = {"Tabs", "Apps"};
     for (int k = 0; k < 2; k++) {
         const int tw = ht_pro_width(&ph_sb_22, label[k]), cx = HP_X + 4 + k * HP_CELL + HP_CELL / 2;
-        ph_text(s, cx - tw / 2, HP_Y + HP_H / 2, tw + 2, &ph_sb_22, k == (int)apps ? PH_INK : PH_MUTED, label[k]);
+        ph_text(s, cx - tw / 2, HP_Y + HP_H / 2, tw + 2, &ph_sb_22, k ? PH_MUTED : PH_INK, label[k]);
         pod_hit_add(f, HP_HIT_X + k * HP_HIT_W, HP_HIT_Y, HP_HIT_W, HP_HIT_H, k ? POD_A_HOME_APPS : POD_A_HOME_TABS, 0);
     }
 }
 
-// One page of Home: the wordmark, the Working or Notices card, or a tab's or an app's card, each with its neighbours.
+// One page of Home: the wordmark, the Working or Notices card, or a tab's, the Harness or an app's card, each with its neighbours.
 static void home_page(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)
 {
     ht_scene_t *s = f->scene;
     const int t = home_at(nav, m);
-    if (t == HOME_NONE) { wordmark(s, now_ms); return; }
+    if (t == HOME_NONE) { wordmark(s, !m->linked, m->hint, now_ms); return; }
     const int pw = CARD_W * PEEK_PCT / 100, ph = CARD_H * PEEK_PCT / 100, py = CARD_Y + CARD_H / 2 - ph / 2;
     const int lx = CARD_X + CARD_W / 2 - PEEK_DX - pw / 2, rx = CARD_X + CARD_W / 2 + PEEK_DX - pw / 2, pr = CARD_R * PEEK_PCT / 100;
     // The page t's neighbours are the adjacent entries of the page list.
@@ -605,7 +634,8 @@ static void home_page(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, 
     card_t d;
     if (!card_of(m, t, &d)) return;
     card(f, m, &d, CARD_X, CARD_Y, CARD_W, CARD_H, CARD_R, 0, true, now_ms);
-    if (t >= POD_HOME_APP0) {   // every app card has agents (pod_home_app_cards)
+    if (t == POD_HOME_HARNESS) pod_hit_add_id(f, CARD_X, CARD_Y, CARD_W, CARD_H, POD_A_HOME_TABS, 0, POD_APP_HARNESS);
+    else if (t >= POD_HOME_APP0) {   // every app card has agents (pod_home_app_cards)
         const int row = app_row(m, t);
         pod_hit_add_id(f, CARD_X, CARD_Y, CARD_W, CARD_H, POD_A_PICK_APP, row, m->apps[row].id);
     } else if (d.count > 0) pod_hit_add_id(f, CARD_X, CARD_Y, CARD_W, CARD_H, POD_A_ENTER_TAB, t, m->tabs[t].id);
@@ -615,5 +645,5 @@ void ph_view_home(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
 {
     f->scene->background = C(PH_HOME_BG);
     home_page(f, nav, m, now_ms);
-    if (pod_home_switch(m)) home_pill(f, pod_home_apps(nav, m));   // under every page, the wordmark too: the person can always turn to Apps
+    if (pod_home_switch(m) && !pod_home_apps(nav, m)) home_pill(f);   // level 2, under every page, the wordmark too: Apps always leads back
 }

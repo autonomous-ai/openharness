@@ -1,0 +1,29 @@
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;246mv2.1.339
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;246mOpus 5.5 · API Usage Billing
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;246m/tmp/htmux-whqQ7J/projects/real
+
+
+[48;5;237m❯ [38;5;231mDO:WebSearch {"query":"green tea"}[39m                                            
+
+[38;5;246m[49m●[39m [1mWeb Search[0m("green tea")
+
+
+
+
+
+
+
+
+
+[38;5;153m────────────────────────────────────────────────────────────────────────────────
+[39m [1m[38;5;153mTool use
+[0m [2m│[0m [38;5;246mClaude wants to search the web for: green tea
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m Web Search("green tea")                                                        
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m Do you want to proceed?                                                        
+ [38;5;153m❯[39m [38;5;246m1. [38;5;153mYes[39m               
+   [38;5;246m2. [39mYes, and don't ask again for Web Search commands in /tmp/htmux-wh…
+   [38;5;246m3. [39mNo
+
+ [38;5;246mTab to amend · Esc to cancel

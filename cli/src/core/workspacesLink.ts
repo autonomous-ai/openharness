@@ -8,16 +8,18 @@
  * bounded data, or as not answered: the process down, slow, or too old to know the question. A process says it makes
  * folders (`folders`) each time it connects; one from before never does, and is asked nothing it would leave unanswered.
  *
- * Branch naming is a command: each terminal-title pass (every few seconds) tells the process to name branches, with the
+ * Branch naming is a command: each discovery pass, once it has read the titles, tells the process to name branches, with the
  * live agents, and one it misses is followed by the next. After a rename the process asks the core to send the agent's
  * frame again (`branchNamed`), and the frame shows the new name now rather than when the core's read of the folder
  * expires.
  */
 import { isAbsolute } from 'node:path'
 import type { WorkspaceInspection, WorktreeReview } from '../lib/worktreeDeletion.js'
+import { fileId } from '../lib/transcriptBoundary.js'
 import { safeSshAlias } from '../lib/githubRepository.js'
 import { parseScmLaunchRecord } from '../scm/types.js'
 import { WORKSPACES_OFF, type CoreApi, type PreparedFolder, type WorkspacesPort, type WorktreeAnswer } from './api.js'
+import { answerCount } from './agentQueries.js'
 import type { ServiceFrame } from './serviceLinks.js'
 
 type Payload = Record<string, unknown>
@@ -30,8 +32,9 @@ export type CallWorkspaces = (type: string, payload: Payload, waitMs: number) =>
 /** How long a create waits for its folder. A backstop, never the work's own limit: the process ends a clone that stops
  *  making progress within two minutes and a worktree's checkout within ten (lib/gitProjectFolder.ts, lib/gitProject.ts),
  *  and its process going (killed, or hung and killed by the master's heartbeat watch) answers at once. A clone that keeps
- *  progressing may take long on a slow connection. */
-export const PREPARE_FOLDER_MS = 60 * 60_000
+ *  progressing may take long on a slow connection, and a clone queued behind three others waits its turn inside this
+ *  wait too: an hour cut off large clones still making progress (#5664), so four. */
+export const PREPARE_FOLDER_MS = 4 * 60 * 60_000
 /** How long a worktree's review waits: under the 30 s Desktop gives a purge's review, so it hears why. A review is several
  *  git reads and a `du`; `git status` alone takes seconds on a large repository. */
 export const WORKTREE_REVIEW_MS = 25_000
@@ -51,9 +54,6 @@ const MAX_PATH = 4096
 const path = (value: unknown): value is string =>
   typeof value === 'string' && isAbsolute(value) && value.length <= MAX_PATH && !/[\x00-\x1f\x7f]/.test(value)
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length > 0 && value.length <= max
-/** A file's device or inode number: Windows gives ones past 2^53, which a number holds only roughly, but the same way
- *  each time the same file is read, which is all a review's check needs. */
-const fileId = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0
 
 /** A folder the process says git made, or why not, held to the shape a create reads. Anything else is not answered. */
 export function folderAnswer(answer: Payload): PreparedFolder | null {
@@ -87,12 +87,12 @@ export function reviewAnswer(answer: Payload): WorktreeAnswer | null {
     || !Array.isArray(r.changes) || r.changes.length > 12 || !r.changes.every((line) => text(line, MAX_PATH))
     || !text(r.signature, 128) || !fileId(r.dev) || !fileId(r.ino)) return null
   const review: WorktreeReview = { path: r.path, main: r.main, branch: r.branch as string | null, head: r.head, bytes: r.bytes as number | null,
-    dirty: r.dirty, changes: [...r.changes as string[]], signature: r.signature, dev: r.dev as number, ino: r.ino as number }
+    dirty: r.dirty, changes: [...r.changes as string[]], signature: r.signature, dev: r.dev as string, ino: r.ino as string }
   return { ok: true, review }
 }
 
 export function createWorkspacesLink(
-  core: Pick<CoreApi, 'agents'>,
+  core: Pick<CoreApi, 'agents' | 'count'>,
   notify: NotifyWorkspaces,
   call: CallWorkspaces,
 ) {
@@ -154,6 +154,8 @@ export function createWorkspacesLink(
     answer(query: string, payload: Payload): Payload {
       if (query === 'branchNamed') return branchNamed(payload)
       if (query === 'folders') { folders = true; return { ok: true } }
+      // A clone's measures, by the same check every service's counter is (core/agentQueries.ts `answerCount`).
+      if (query === 'count') return answerCount(core, payload)
       return { error: 'UNKNOWN_QUERY' }
     },
     /** The process's connection ended: the next one says again whether it makes folders. */

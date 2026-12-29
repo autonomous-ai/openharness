@@ -15,7 +15,7 @@ enum { PAD_Y = 22, PAD_X = 28, MAX_ROWS = 6, MUTED_GAP = 6, TAIL_W = 21, TAIL_H 
 static const struct { unsigned fill, edge, ink, muted; } LOOK[] = {
     [PH_SPEECH]     = {0xF7F2EA, 0, 0x1B1918, 0x7B746C},
     [PH_SPEECH_BAD] = {0xF3D9DA, 0, 0x9B5A5F, 0x9B5A5F},
-    [PH_THOUGHT]    = {0x2C2826, 0x47413C, 0xEFE7DE, 0xADA6AD},
+    [PH_THOUGHT]    = {0x2C2826, 0x6A625B, 0xEFE7DE, 0xADA6AD},   // edge lifted to 3.5:1 on the room's black (#4900); only the room draws it
     [PH_YOU]        = {0xC6AAEF, 0, 0x1D1426, 0x1D1426},
 };
 
@@ -180,13 +180,16 @@ int ph_bubble(ht_scene_t *s, ph_bubble_kind_t kind, int x, int y, int w, int tai
     return h;
 }
 
+void ph_thought_disc(ht_scene_t *s, int cx, int cy, int d, bool inked)
+{
+    ht_pro_rect_aa(s, cx - d / 2, cy - d / 2, d, d, d / 2, C(inked ? LOOK[PH_THOUGHT].ink : LOOK[PH_THOUGHT].edge));
+    ht_pro_rect_aa(s, cx - d / 2 + 2, cy - d / 2 + 2, d - 4, d - 4, d / 2 - 2, C(LOOK[PH_THOUGHT].fill));
+}
+
 void ph_thought_dots(ht_scene_t *s, int x0, int y0, int x1, int y1)
 {
-    const int d[2] = {28, 16}, cx[2] = {x0, x1}, cy[2] = {y0, y1};
-    for (int i = 0; i < 2; i++) {
-        ht_pro_rect_aa(s, cx[i] - d[i] / 2, cy[i] - d[i] / 2, d[i], d[i], d[i] / 2, C(LOOK[PH_THOUGHT].edge));
-        ht_pro_rect_aa(s, cx[i] - d[i] / 2 + 2, cy[i] - d[i] / 2 + 2, d[i] - 4, d[i] - 4, d[i] / 2 - 2, C(LOOK[PH_THOUGHT].fill));
-    }
+    ph_thought_disc(s, x0, y0, 28, false);
+    ph_thought_disc(s, x1, y1, 16, false);
 }
 
 void ph_bell(ht_scene_t *s, int x, int y, int count)

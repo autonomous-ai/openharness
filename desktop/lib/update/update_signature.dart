@@ -35,13 +35,13 @@ class UpdateRefused implements Exception {
 
 /// The update is not from whoever made the running app.
 UpdateRefused notFromPublisher(String publisher) => UpdateRefused(
-  'it is not signed by $publisher, who made the Harness you are using, so it '
+  'it is not signed by $publisher, who made the Tim you are using, so it '
   'may not be genuine. You are still on your current version.',
 );
 
-/// Harness could not find out who signed the update or itself.
+/// The app could not find out who signed the update or itself.
 const cannotCheckSignature = UpdateRefused(
-  'Harness could not check who signed it. You are still on your current '
+  'Tim could not check who signed it. You are still on your current '
   'version; try again later.',
 );
 
@@ -256,7 +256,7 @@ String? windowsUpdateRefusal(
   }
   final staged = report.stagedVersion?.split('+').first.trim();
   if (staged != version) {
-    return 'the update is Harness ${staged == null || staged.isEmpty ? '(no version)' : staged}, '
+    return 'the update is Tim ${staged == null || staged.isEmpty ? '(no version)' : staged}, '
         'not $version';
   }
   return null;

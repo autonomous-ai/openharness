@@ -23,9 +23,10 @@ Each row has **Stop Harness** and **Delete Harness** buttons:
   options start checked. Nothing is removed until the person confirms; neither option selected
   disables Delete. Main project folders and worktrees used by another harness cannot be selected.
 - **Session data** removes only this conversation's verified native history and Harness checkpoints,
-  search history, saved metadata and retained harness. Unchecked worktree files stay. Some native
-  stores have unsupported schemas or dependent conversations; their session option is unavailable.
-  Shared database space becomes reusable but its file may not shrink immediately. Engine-wide
+  search history, saved metadata and retained harness. Unchecked worktree files stay. A native
+  conversation Harness cannot prove safe to erase (data it does not know refers to it, another
+  conversation or harness uses it, it changed since the review) stays untouched, and the result says
+  what stayed and where. Shared database space becomes reusable but its file may not shrink immediately. Engine-wide
   caches and older conversations from `/clear` are not removed.
 - **Worktree data** removes the exact reviewed checkout folder, including ignored dependencies and
   build output. Dirty worktrees require explicit consent to discard uncommitted and untracked files.
@@ -85,7 +86,7 @@ to verify the per-process counters. Stats' whole-device percentages are never in
 `npm test` uses isolated policy/state fixtures. `node test/preview.mjs` serves synthetic sessions and
 simulated stops and deletions, without a daemon bridge or model call. Daemon checks live in harnessResources,
 harnessTelemetry, agentTokenUsage and backendSocket specs. Desktop tests cover footer scope,
-count-only behavior, layout and tab reuse; `tool/check_swarm_titlebar.sh` checks native clicks/layout.
+count-only behavior, layout and tab reuse; `tool/check_native_window.sh` checks native clicks/layout.
 Real Linux NVIDIA counters still require hardware validation; parser fixtures do not establish
 support for every driver.
 On macOS, `cd cli && RUN_MACOS_GPU=1 npm test -- src/lib/macosProcessGpu.integration.spec.ts`

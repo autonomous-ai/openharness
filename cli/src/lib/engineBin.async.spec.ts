@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, mkdirSync, renameSync, symlinkSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, mkdirSync, renameSync, symlinkSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -95,7 +95,9 @@ it('refuses an in-flight answer when PATH changes', async () => {
 it('does not repeat missing-command filesystem probes while PATH directories are unchanged', async () => {
  const { root } = fixture()
  const directories = Array.from({ length: 48 }, (_, index) => join(root, `bin${index}`))
- for (const directory of directories) mkdirSync(directory)
+ // A fresh folder sits inside the racy window and is listed at every pass (#4924); dated in the past, it is cached.
+ const past = new Date(Date.now() - 60_000)
+ for (const directory of directories) { mkdirSync(directory); utimesSync(directory, past, past) }
  vi.stubEnv('PATH', directories.join(process.platform === 'win32' ? ';' : ':'))
  await engineBin.agentCommandOwnershipSnapshotAsync()
  reads.calls = 0
@@ -132,6 +134,8 @@ it('finds a directory created after a negative lookup', async () => {
 
 it('stops a huge PATH directory at its bound and uses fixed command probes instead', async () => {
  const { root, file } = fixture(); reads.large = root
+ // A fresh folder sits inside the racy window and is listed at every pass (#4924); dated in the past, it is cached.
+ const past = new Date(Date.now() - 60_000); utimesSync(root, past, past)
  expect((await engineBin.agentCommandOwnershipSnapshotAsync()).engineCandidates?.get('codex')?.[0]?.path).toBe(file)
  expect(reads.entries).toBe(16_385)
  reads.entries = 0

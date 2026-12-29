@@ -9,13 +9,14 @@
  * and nothing of Dee's, not even her harnesses' events. Neither joins the other's trust group. Dee stopping
  * sharing ends the session and takes the trust back on both sides.
  */
+import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import WebSocket from 'ws'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { b64e, newIdentity } from '../src/lib/e2ee/core.js'
 import { LocalClient } from './harness/client.js'
-import { until, type IsolatedDaemon } from './harness/daemon.js'
+import { sourcesCli, until, type IsolatedDaemon } from './harness/daemon.js'
 import { FakeBackend, type FakeMachine } from './harness/fakeBackend.js'
 import { signedInDaemon, writeE2ee } from './harness/fleet.js'
 
@@ -39,6 +40,21 @@ function e2eFile(daemon: IsolatedDaemon, name: string): unknown[] {
 }
 const roster = (daemon: IsolatedDaemon): string => {
   try { return readFileSync(join(daemon.dataDir, 'e2e', 'group.json'), 'utf-8') } catch { return '' }
+}
+
+/** `harness <args>` in a terminal of [daemon]'s person. */
+const harness = (daemon: IsolatedDaemon, ...args: string[]) => new Promise<{ code: number | null; out: string; err: string }>((done) => {
+  const child = spawn(process.execPath, [...sourcesCli(), ...args], { env: { ...daemon.env, TMUX_PANE: '' }, stdio: ['ignore', 'pipe', 'pipe'] })
+  let out = '', err = ''
+  child.stdout.on('data', (chunk) => { out += chunk })
+  child.stderr.on('data', (chunk) => { err += chunk })
+  child.on('close', (code) => done({ code, out, err }))
+})
+/** The computers `harness accounts` lists on [daemon]'s. */
+async function accountsOn(daemon: IsolatedDaemon): Promise<string[]> {
+  const { code, out, err } = await harness(daemon, 'accounts', '--json')
+  expect(code, err).toBe(0)
+  return JSON.parse(out).machines.map(({ machine }: { machine: string }) => machine)
 }
 
 describe('a machine shared across accounts', () => {
@@ -77,6 +93,9 @@ describe('a machine shared across accounts', () => {
 
     // Not shared: Kim's computer has no way to Dee's machine.
     expect(await select(kim, deeSpec.machineId)).toBe(4404)
+    // Nor do the agents' commands there know it.
+    expect(await accountsOn(kim)).toEqual(['kim-mac'])
+    expect(await harness(kim, 'switch', 'anyone', '--account', 'Work', '--machine', 'dee-studio')).toEqual({ code: 1, out: '', err: expect.stringContaining('No machine called “dee-studio”') })
 
     // Dee shares it with everyone at acme.io, from her own window.
     const onDee = await LocalClient.connect(dee, { machineId: deeSpec.machineId })
@@ -105,9 +124,12 @@ describe('a machine shared across accounts', () => {
     expect((await viaKim.request<{ agents?: unknown[] }>('agents_list', {}, 30_000)).agents).toEqual([])
     expect(await viaKim.request('terminal_open', { agentId: deeAgent }, 30_000)).toMatchObject({ error: 'NOT_YOUR_HARNESS' })
     for (const [type, payload] of [['shared_machines', { action: 'get' }], ['e2ee_pairings_list', {}], ['fs_list_dir', { path: '/' }],
-      ['sessions_list', {}], ['agent_resume', { agentId: deeAgent }]] as const) {
+      ['sessions_list', {}], ['agent_resume', { agentId: deeAgent }], ['accounts_list', { labels: true }], ['accounts_list', { labels: true, agents: 'all' }],
+      ['accounts_switch', { agentId: deeAgent, label: 'System default', by: 'agent' }]] as const) {
       expect(await viaKim.request(type, payload, 30_000), type).toMatchObject({ error: 'GUEST_NOT_ALLOWED' })
     }
+    // Nor do the agents' commands on Kim's computer list Dee's, or any of her accounts.
+    expect(await accountsOn(kim)).toEqual(['kim-mac'])
     // A harness of its own runs as its own OS account, which this machine's owner has not allowed yet.
     expect(await viaKim.request('agent_create', { engine: 'claude', cwd: '/' }, 60_000)).toMatchObject({ error: 'GUEST_HELPER_REQUIRED' })
     expect(viaKim.frames.some((frame) => JSON.stringify(frame).includes(deeAgent))).toBe(false)

@@ -5,10 +5,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:path/path.dart' as p;
 
 import 'harness_home.dart';
 import 'host_platform.dart';
 import 'posix_file_mode.dart';
+import 'test_run.dart';
 import 'viewer_mode.dart';
 import 'local_key_value_store.dart';
 
@@ -40,6 +42,12 @@ class HarnessFileStore implements BatchLocalKeyValueStore {
   @visibleForTesting
   static Future<ProcessResult> Function(String executable, List<String> args)
   runProcess = Process.run;
+
+  /// What names the person's folders a store refuses under `flutter test`: this
+  /// process's own environment, which a test home never changes. A test hands
+  /// in stand-ins to prove the refusal.
+  @visibleForTesting
+  static Map<String, String> realEnvironment = Platform.environment;
 
   final Directory directory;
 
@@ -118,6 +126,8 @@ class HarnessFileStore implements BatchLocalKeyValueStore {
   }
 
   Future<T> _serialized<T>(Future<T> Function() operation) {
+    final refused = _refusedUnderTest();
+    if (refused != null) return Future.error(refused);
     final result = Completer<T>();
     final path = directory.absolute.path;
     final previous = _pathTails[path] ?? Future<void>.value();
@@ -136,6 +146,29 @@ class HarnessFileStore implements BatchLocalKeyValueStore {
       }),
     );
     return result.future;
+  }
+
+  /// Under `flutter test` a store in the person's home, or another folder of
+  /// theirs ([personalFolders]), would read and overwrite their sign-in and
+  /// keys, so it refuses before touching anything (#5923). The system temp
+  /// folder is a test's scratch where it lies in such a folder (the home, on
+  /// Windows), never where it holds one (a HOME under TMPDIR).
+  StateError? _refusedUnderTest() {
+    if (!kUnderTest) return null;
+    final path = p.absolute(directory.path);
+    final temp = Directory.systemTemp.path;
+    bool inside(String folder) =>
+        p.equals(folder, path) || p.isWithin(folder, path);
+    final reached = personalFolders(realEnvironment).any(
+      (folder) =>
+          inside(folder) &&
+          !(p.isWithin(folder, temp) && p.isWithin(temp, path)),
+    );
+    if (!reached) return null;
+    return StateError(
+      'A test reached the real Harness state in $path: '
+      "inject a store or use the test's own home",
+    );
   }
 
   Future<T> _withFileLock<T>(Future<T> Function() operation) async {

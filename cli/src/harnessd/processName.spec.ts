@@ -11,7 +11,7 @@ const node = `${runtime}/node-v22/bin/node`
 const libexec = `${runtime}/node-v22/libexec/harnessd`
 
 /** An in-memory folder: path → identity. */
-function memFs(files: Record<string, { dev: number; ino: number }>, fail: Partial<Record<keyof NamedNodeFs, Error>> = {}) {
+function memFs(files: Record<string, { dev: bigint; ino: bigint }>, fail: Partial<Record<keyof NamedNodeFs, Error>> = {}) {
   const calls: string[] = []
   const fs: NamedNodeFs = {
     realpath: (path) => { if (fail.realpath) throw fail.realpath; return path },
@@ -28,18 +28,18 @@ afterEach(() => resetNamedNodeReports())
 
 describe('namedNode', () => {
   it('links the managed node under the name, beside bin/ and never in it', () => {
-    const { fs, calls } = memFs({ [node]: { dev: 1, ino: 7 } })
+    const { fs, calls } = memFs({ [node]: { dev: 1n, ino: 7n } })
     expect(namedNode(node, 'harnessd-core', runtime, { fs, pid: 9, platform: 'darwin' })).toBe(`${libexec}/harnessd-core`)
     expect(calls).toEqual([`mkdir ${libexec}`, `link ${libexec}/harnessd-core.9.tmp`, `rename ${libexec}/harnessd-core`])
   })
 
   it('reuses a link that is still this node, and replaces one left to another binary', () => {
-    const same = memFs({ [node]: { dev: 1, ino: 7 }, [`${libexec}/harnessd`]: { dev: 1, ino: 7 } })
+    const same = memFs({ [node]: { dev: 1n, ino: 7n }, [`${libexec}/harnessd`]: { dev: 1n, ino: 7n } })
     expect(namedNode(node, 'harnessd', runtime, { fs: same.fs, platform: 'linux' })).toBe(`${libexec}/harnessd`)
     expect(same.calls).toEqual([])
-    const stale = memFs({ [node]: { dev: 1, ino: 7 }, [`${libexec}/harnessd`]: { dev: 1, ino: 3 }, [`${libexec}/harnessd.5.tmp`]: { dev: 1, ino: 3 } })
+    const stale = memFs({ [node]: { dev: 1n, ino: 7n }, [`${libexec}/harnessd`]: { dev: 1n, ino: 3n }, [`${libexec}/harnessd.5.tmp`]: { dev: 1n, ino: 3n } })
     expect(namedNode(node, 'harnessd', runtime, { fs: stale.fs, pid: 5, platform: 'linux' })).toBe(`${libexec}/harnessd`)
-    expect(stale.files[`${libexec}/harnessd`]).toEqual({ dev: 1, ino: 7 })
+    expect(stale.files[`${libexec}/harnessd`]).toEqual({ dev: 1n, ino: 7n })
   })
 
   it('leaves any node outside the managed runtime alone, and Windows too', () => {
@@ -52,7 +52,7 @@ describe('namedNode', () => {
   })
 
   it('resolves runtime aliases too, and refuses a path resolving to the runtime root', () => {
-    const { fs, calls } = memFs({ [node]: { dev: 1, ino: 7 } })
+    const { fs, calls } = memFs({ [node]: { dev: 1n, ino: 7n } })
     fs.realpath = path => path.replace(runtime, '/resolved/runtime')
     expect(namedNode(node, 'harnessd', runtime, { fs, platform: 'darwin' })).toBe(`${libexec}/harnessd`)
     calls.length = 0
@@ -62,7 +62,7 @@ describe('namedNode', () => {
   })
 
   it('leaves the executable alone when resolving its path fails', () => {
-    const { fs, calls } = memFs({ [node]: { dev: 1, ino: 7 } }, { realpath: new Error('EACCES') })
+    const { fs, calls } = memFs({ [node]: { dev: 1n, ino: 7n } }, { realpath: new Error('EACCES') })
     expect(namedNode(node, 'harnessd', runtime, { fs, platform: 'darwin' })).toBe(node)
     expect(calls).toEqual([])
   })
@@ -71,10 +71,10 @@ describe('namedNode', () => {
     const log = vi.fn()
     const missing = memFs({})
     expect(namedNode(node, 'harnessd', runtime, { fs: missing.fs, platform: 'darwin', log })).toBe(node)
-    const crossDevice = memFs({ [node]: { dev: 1, ino: 7 } }, { link: new Error('EXDEV') })
+    const crossDevice = memFs({ [node]: { dev: 1n, ino: 7n } }, { link: new Error('EXDEV') })
     expect(namedNode(node, 'harnessd-core', runtime, { fs: crossDevice.fs, platform: 'darwin', log })).toBe(node)
     expect(namedNode(node, 'harnessd-core', runtime, { fs: crossDevice.fs, platform: 'darwin', log })).toBe(node)
-    const readOnly = memFs({ [node]: { dev: 1, ino: 7 } }, { mkdir: 'EROFS' as unknown as Error })
+    const readOnly = memFs({ [node]: { dev: 1n, ino: 7n } }, { mkdir: 'EROFS' as unknown as Error })
     expect(namedNode(node, 'harnessd-messages', runtime, { fs: readOnly.fs, platform: 'darwin' })).toBe(node)
     expect(log.mock.calls.map(([line]) => line)).toEqual([
       '[harnessd] harnessd runs as node (no node binary)',
@@ -83,7 +83,7 @@ describe('namedNode', () => {
   })
 
   it('cleans up a link it made but could not rename into place', () => {
-    const { fs, files } = memFs({ [node]: { dev: 1, ino: 7 } }, { rename: new Error('EPERM') })
+    const { fs, files } = memFs({ [node]: { dev: 1n, ino: 7n } }, { rename: new Error('EPERM') })
     expect(namedNode(node, 'harnessd-viewers', runtime, { fs, pid: 4, platform: 'darwin' })).toBe(node)
     expect(Object.keys(files)).toEqual([node])
   })

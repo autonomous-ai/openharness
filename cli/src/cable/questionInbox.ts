@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto'
+import { maskSecrets } from '../lib/secretMask.js'
 import { CABLE_MAX_PAYLOAD } from './cableFrame.js'
 import { noticeSummary } from './dialText.js'
+
+/** The id of a question the dial only shows: a permission prompt waiting in its agent's own app (services/devices.ts),
+ *  which is where it is answered. Nothing the dial sends for it reaches its host. */
+export const SHOWN_ONLY_PREFIX = 'shown:'
 
 export interface ReviewQuestion {
   key: string
@@ -17,13 +22,19 @@ export interface ReviewedAnswer {
   selections: Record<string, string[]>
   freeTextKeys?: string[]
 }
-export type AnswerReceipt = { ok: true; pending?: boolean } | { ok: false; error: string }
+/** `unsent`: refused before anything was handed on (services/fleetRouter.ts), so the question is still unanswered. */
+export type AnswerReceipt = { ok: true; pending?: boolean } | { ok: false; error: string; unsent?: true }
 export type QuestionSpeech = { agentId: string; token: string; index: number }
-type Draft = { id: string; text: string }
+/** `at`: when it was recorded, by performance.now(). */
+type Draft = { id: string; text: string; at: number }
 type Entry = {
   agentId: string; id: string; token: string; signature: string; questions: ReviewQuestion[]
+  /** The questions in the words the agent asked (see the class). */
+  original: ReviewQuestion[]
   drafts: Map<number, Draft>
   submitted?: Promise<AnswerReceipt>
+  /** Its answer was handed on: no spoken one waits any more. */
+  answered?: boolean
   /** The dial holds this question now, as a row. */
   asked?: boolean
   /** The dial has had this question since it last lost everything, by a ring or as a drawer row: a person who could
@@ -44,11 +55,19 @@ function frameJson(raw: unknown): string | undefined {
   } catch { return undefined }
 }
 
+const maskText = (text: string) => maskSecrets(text).text
+
+/** A pane question as the dial shows it: its keys masked, wherever they stand. */
+const masked = (question: ReviewQuestion): ReviewQuestion =>
+  ({ ...question, key: maskText(question.key), q: maskText(question.q), options: question.options.map(maskText) })
+
 /** A refused question as the dial can file it: its first question's words, cut as a drawer row's are, so the row and
- *  the question it opens read the same. Only a string `q` is read: `raw` may hold anything, a BigInt included. */
-function summaryOnly(raw: unknown): ReviewQuestion[] {
+ *  the question it opens read the same. A pane's are masked before the cut, so a key across it is masked whole. Only a
+ *  string `q` is read: `raw` may hold anything, a BigInt included. */
+function summaryOnly(raw: unknown, pane: boolean): ReviewQuestion[] {
   const first: unknown = Array.isArray(raw) ? raw[0] : undefined
-  const text = first && typeof first === 'object' && 'q' in first && typeof first.q === 'string' ? noticeSummary(first.q) : ''
+  const text = first && typeof first === 'object' && 'q' in first && typeof first.q === 'string'
+    ? noticeSummary(pane ? maskText(first.q) : first.q) : ''
   return [{ key: '', q: text || 'Needs your answer', options: [], multi: false }]
 }
 
@@ -57,11 +76,29 @@ function summaryOnly(raw: unknown): ReviewQuestion[] {
  * An entry may be one the dial cannot answer (too many questions or options, none, a repeated key, past 6500 bytes): it
  * is kept as its summary alone, so it stays a row on the dial's drawer until the agent closes it, instead of ringing
  * once and vanishing. It is read like any other; `submit`, `canSpeak` and `draft` refuse it by its shape: no mask is
- * valid for an empty option list, and it has no `canText`. */
+ * valid for an empty option list, and it has no `canText`.
+ * An entry has two forms. A key an agent put in a pane question would leave its terminal on a dial, so the dial is shown
+ * `questions`, each key masked as `[secret]` (lib/secretMask.ts), in every frame, read and drawer row. The pane matches
+ * an answer against the words it asked, so an answer is picked by position from `original`, those words, and goes back
+ * in them; a dial plugged in beside this one is handed `original`, and its own inbox masks them again. A summary has one
+ * form, masked before its cut. */
 export class QuestionInbox {
   private readonly entries = new Map<string, Entry>()
   /** The questions each agent asked last, as they came (JSON), reviewable or not: the dial's answer is read against them. */
   private readonly latest = new Map<string, { id: string; json?: string }>()
+
+  /** [changed]: a spoken answer came, was sent, or went with its question. */
+  constructor(private readonly changed: () => void = () => {}) {}
+
+  /** When the last spoken answer still waiting to be submitted was recorded; undefined with none. */
+  waitingSince(): number | undefined {
+    const since = [...this.entries.values()].flatMap(({ drafts, answered }) => answered ? [] : [...drafts.values()].map(({ at }) => at))
+    return since.length > 0 ? Math.max(...since) : undefined
+  }
+
+  private drop(agentId: string): void {
+    if (this.entries.delete(agentId)) this.changed()
+  }
 
   /** Holds that agent's question: as it came when the dial can answer it, else its summary alone (see the class). */
   set(agentId: string, id: string, raw: unknown, held = false): void {
@@ -69,7 +106,7 @@ export class QuestionInbox {
     if (!agentId || !id) return
     if (this.latest.size >= 64 && !this.latest.has(agentId)) {
       const oldest = this.latest.keys().next().value!
-      this.latest.delete(oldest); this.entries.delete(oldest)
+      this.latest.delete(oldest); this.drop(oldest)
     }
     this.latest.set(agentId, { id, json: frameJson(raw) })
     const valid = Array.isArray(raw) && raw.length > 0 && raw.length <= 4 &&
@@ -79,26 +116,39 @@ export class QuestionInbox {
       new Set(raw.map(q => q.key)).size === raw.length
     const reviewable: ReviewQuestion[] | undefined = valid ? raw.map(q => ({ key: q.key, q: q.q,
       options: [...q.options], multi: q.multi === true, ...(q.canText === true ? { canText: true } : {}) })) : undefined
-    const whole = !!reviewable && Buffer.byteLength(JSON.stringify([id, reviewable]), 'utf8') <= 6500
-    const questions = whole ? reviewable! : summaryOnly(raw)
-    const signature = JSON.stringify([id, questions])
+    // A shown-only question was masked by its producer before its cut: masked again here, its words could change and
+    // read apart from its drawer row (cable/notices.ts).
+    const pane = !id.startsWith(SHOWN_ONLY_PREFIX)
+    const fits = (questions: ReviewQuestion[]) => Buffer.byteLength(JSON.stringify([id, questions]), 'utf8') <= 6500
+    const shown = reviewable && fits(reviewable) ? (pane ? reviewable.map(masked) : reviewable) : undefined
+    // Both forms are bound: a mask is longer than a short password it hides.
+    const whole = !!shown && fits(shown)
+    const original = whole ? reviewable! : summaryOnly(raw, pane)
+    const questions = whole ? shown! : original
+    // Named by the words asked, from which the shown ones follow: the same id asked again with only a key changed reads
+    // the same on the dial, but is a new entry, as its answer goes back in the new words.
+    const signature = JSON.stringify([id, original])
     // A summary is small, but its id is not bounded by it: an id of kilobytes, or of control characters six bytes each
     // as JSON, made every frame of it too big, sent and dropped at each drawer. Its own signature is held to the 6500
     // bytes an answerable one is, which keeps its frame under the cap; past them it replaces the agent's last question
     // with nothing, as a refused one did before it was kept.
-    if (Buffer.byteLength(signature, 'utf8') > 6500) { this.entries.delete(agentId); return }
+    if (Buffer.byteLength(signature, 'utf8') > 6500) { this.drop(agentId); return }
     if (this.entries.get(agentId)?.signature === signature) return
-    if (this.entries.size >= 64 && !this.entries.has(agentId)) this.entries.delete(this.entries.keys().next().value!)
-    for (const question of questions) { Object.freeze(question.options); Object.freeze(question) }
-    Object.freeze(questions)
-    this.entries.set(agentId, { agentId, id, token: randomUUID(), signature, questions, drafts: new Map(),
+    if (this.entries.size >= 64 && !this.entries.has(agentId)) this.drop(this.entries.keys().next().value!)
+    for (const form of [questions, original]) {
+      for (const question of form) { Object.freeze(question.options); Object.freeze(question) }
+      Object.freeze(form)
+    }
+    this.entries.set(agentId, { agentId, id, token: randomUUID(), signature, questions, original, drafts: new Map(),
       ...(held ? { held: true as const, told: true } : {}) })
+    // It may have taken the place of one with a spoken answer.
+    this.changed()
   }
 
-  /** Every question still open, for a resync. */
-  open(): Array<{ agentId: string; id: string; questions: ReviewQuestion[]; held?: true }> {
-    return [...this.entries.values()].map(({ agentId, id, questions, held }) =>
-      ({ agentId, id, questions, ...(held ? { held } : {}) }))
+  /** Every question still open, for a resync: as shown, and in the words asked for a dial plugged in beside this one. */
+  open(): Array<{ agentId: string; id: string; questions: ReviewQuestion[]; original: ReviewQuestion[]; held?: true }> {
+    return [...this.entries.values()].map(({ agentId, id, questions, original, held }) =>
+      ({ agentId, id, questions, original, ...(held ? { held } : {}) }))
   }
 
   /** Whether the dial is to be asked that agent's open question, marking it asked and told: the dial beeps at each ask,
@@ -108,6 +158,15 @@ export class QuestionInbox {
     if (!entry || entry.id !== id || entry.asked || entry.held) return false
     entry.asked = entry.told = true
     return true
+  }
+
+  /** That open question rang on this dial before the devices restarted (dial-rang.json, #6157): it is told and not
+   *  asked, so giveQuestion gives it back as a row with no ring (refile). Nothing when [id] is not the open one, or it
+   *  was asked already. */
+  rang(agentId: string, id: string): void {
+    const entry = this.entries.get(agentId)
+    if (!entry || entry.id !== id || entry.asked) return
+    entry.told = true
   }
 
   /** Whether the dial was told that agent's open question since it last lost everything. */
@@ -132,6 +191,17 @@ export class QuestionInbox {
     return true
   }
 
+  /** Whether that agent's open question, told, is to be held from now on, marking it held and asked: the dial lost it
+   *  while it stays open, and gets it back as a drawer row, never rung again. False when it was never told (it is rung
+   *  instead), is held already, or is no longer the open one. */
+  rehold(agentId: string, id: string): boolean {
+    const entry = this.entries.get(agentId)
+    if (!entry || entry.id !== id || !entry.told || entry.held) return false
+    entry.held = true
+    entry.asked = true
+    return true
+  }
+
   /** With `kept`, a drawer replaced whole: the dial holds, and so was told, the questions of the agents it names as
    *  rows, and holds no other; it was still told those. Without, a greeting: its RAM is gone, so each open question it
    *  is not given as a row is to be rung again. */
@@ -145,7 +215,7 @@ export class QuestionInbox {
   close(agentId: string, id: string): boolean {
     const current = this.latest.get(agentId)?.id
     if (current !== undefined && current !== id) return false
-    this.latest.delete(agentId); this.entries.delete(agentId)
+    this.latest.delete(agentId); this.drop(agentId)
     return true
   }
 
@@ -174,8 +244,9 @@ export class QuestionInbox {
     // Keep the complete answer reviewable on the device; never truncate a submission.
     if (!text.trim() || Buffer.byteLength(text, 'utf8') > 1200 || /[\x00-\x09\x0b-\x1f\x7f]/.test(text))
       return { ok: false, error: 'Say a shorter answer, or use the terminal.' }
-    const draft = { id: randomUUID(), text }
+    const draft = { id: randomUUID(), text, at: performance.now() }
     this.entries.get(pin.agentId)!.drafts.set(pin.index, draft)
+    this.changed()
     return { ok: true, draftId: draft.id, text: draft.text }
   }
 
@@ -186,14 +257,16 @@ export class QuestionInbox {
     if (!entry || entry.token !== token) return fail('This question changed. Open it again.')
     // A receipt, including uncertainty after keys may have been sent, never retries input.
     if (entry.submitted) return entry.submitted
-    if (!Array.isArray(masks) || masks.length !== entry.questions.length) return fail('Review every answer first.')
+    // Read in the words asked, by position: the pane matches its answer against them, and two the dial reads the same
+    // once masked are each answered under its own key.
+    if (!Array.isArray(masks) || masks.length !== entry.original.length) return fail('Review every answer first.')
     if (drafts !== undefined && (!Array.isArray(drafts) || drafts.length !== masks.length ||
         drafts.some(id => typeof id !== 'string'))) return fail('Review every answer first.')
     const freeTextKeys: string[] = []
     const answers: Record<string, string> = Object.create(null)
     const selections: Record<string, string[]> = Object.create(null)
     for (let i = 0; i < masks.length; i++) {
-      const mask = masks[i], q = entry.questions[i]
+      const mask = masks[i], q = entry.original[i]
       const draftId = Array.isArray(drafts) ? drafts[i] : ''
       if (draftId) {
         const draft = entry.drafts.get(i)
@@ -208,10 +281,22 @@ export class QuestionInbox {
       answers[q.key] = selections[q.key].join(', ')
     }
     // Install the receipt before invoking any asynchronous terminal work.
-    entry.submitted = Promise.resolve().then(() => this.entries.get(agentId) === entry
-      ? send({ agentId, requestId: entry.id, questions: entry.questions, answers, selections, ...(freeTextKeys.length ? { freeTextKeys } : {}) })
+    const submitted: Promise<AnswerReceipt> = Promise.resolve().then(() => this.entries.get(agentId) === entry
+      ? send({ agentId, requestId: entry.id, questions: entry.original, answers, selections, ...(freeTextKeys.length ? { freeTextKeys } : {}) })
       : { ok: false as const, error: 'This question changed. Open it again.' })
       .catch(() => ({ ok: false as const, error: 'Could not confirm the answer. Check the terminal.' }))
-    return entry.submitted
+      .then((receipt: AnswerReceipt): AnswerReceipt => {
+        if (receipt.ok || !receipt.unsent) {
+          entry.answered = true
+          this.changed()
+          return receipt
+        }
+        // Refused before anything was sent (its machine could not be reached): no answer, so none is kept, and the
+        // dial answers the same question again once the machine is back (#5598). The dial is told the words alone.
+        if (entry.submitted === submitted) entry.submitted = undefined
+        return { ok: false, error: receipt.error }
+      })
+    entry.submitted = submitted
+    return submitted
   }
 }

@@ -1,0 +1,76 @@
+diff --git a/articles/account/two-step-sign-in.md b/articles/account/two-step-sign-in.md
+index cb698a4..269070d 100644
+--- a/articles/account/two-step-sign-in.md
++++ b/articles/account/two-step-sign-in.md
+@@ -1,9 +1,8 @@
+ ---
++title: Turn on two-step sign-in
+ slug: two-step-sign-in
+ category: account
+ ---
+-# Turn on two-step sign-in
+-
+ Two-step sign-in asks for a code from an app on your phone as well as your password.
+ 
+ {% steps %}
+diff --git a/articles/getting-started/inviting-your-team.md b/articles/getting-started/inviting-your-team.md
+index 3f2cf12..c7b6179 100644
+--- a/articles/getting-started/inviting-your-team.md
++++ b/articles/getting-started/inviting-your-team.md
+@@ -6,4 +6,4 @@ category: getting-started
+ Everyone on your farm can have their own sign-in. Go to **Settings → Team → Invite**, and choose what each person
+ may do: **Owner**, **Manager** or **Worker**. Workers can log records but cannot see invoices.
+ 
+-To bring in field maps first, see [Importing field maps](/articles/field-boundaries-import).
++To bring in field maps first, see [Importing field maps](/articles/importing-field-maps).
+diff --git a/articles/invoicing/payment-reminders.md b/articles/invoicing/payment-reminders.md
+index af2efff..f168bb5 100644
+--- a/articles/invoicing/payment-reminders.md
++++ b/articles/invoicing/payment-reminders.md
+@@ -1,9 +1,9 @@
+ ---
+ title: Payment reminders
+ slug: payment-reminders
+-category: billing
++category: invoicing
+ ---
+ Quiet Furrow can email a customer when an invoice is overdue. Turn reminders on in **Invoicing → Settings →
+ Reminders**, and choose how many days after the due date they go out.
+ 
+-More on invoices: [Invoicing](/categories/billing).
++More on invoices: [Invoicing](/categories/invoicing).
+diff --git a/articles/invoicing/vat-on-invoices.md b/articles/invoicing/vat-on-invoices.md
+index 0585416..06c8c9e 100644
+--- a/articles/invoicing/vat-on-invoices.md
++++ b/articles/invoicing/vat-on-invoices.md
+@@ -6,7 +6,7 @@ category: invoicing
+ Each invoice line has its own VAT rate, so one invoice can hold zero-rated produce and standard-rated contracting.
+ Set a default rate for each item in **Invoicing → Items**.
+ 
+-![An invoice with a zero-rated and a standard-rated line](/images/invoice-vat-line.png)
++![An invoice with a zero-rated and a standard-rated line](/images/invoice-vat-lines.png)
+ 
+ {% callout %}
+ Quiet Furrow does not file your VAT return; export the VAT report from **Invoicing → Reports** for your accountant.
+diff --git a/articles/records/logging-a-spray-from-the-app.md b/articles/records/logging-a-spray-from-the-app.md
+index d3d8332..60705b8 100644
+--- a/articles/records/logging-a-spray-from-the-app.md
++++ b/articles/records/logging-a-spray-from-the-app.md
+@@ -4,4 +4,4 @@ slug: logging-a-spray-from-the-app
+ category: records
+ ---
+ In the app, press **Record → Application** while you are in the field: the app fills in the field from where you
+-are. The rest is as on the web: see [Logging a spray application](/articles/spray-records).
++are. The rest is as on the web: see [Logging a spray application](/articles/chemical-applications).
+diff --git a/articles/records/moving-animals.md b/articles/records/moving-animals.md
+index c750a9a..62198f2 100644
+--- a/articles/records/moving-animals.md
++++ b/articles/records/moving-animals.md
+@@ -1,6 +1,6 @@
+ ---
+ title: Recording animal moves between holdings
+-slug: livestock-movements
++slug: moving-animals
+ category: records
+ ---
+ Record a move when animals come onto your holding or leave it.

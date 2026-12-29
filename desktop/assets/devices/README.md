@@ -17,6 +17,11 @@ the firmware's `round: false` setting or the explicit `harness-pro` hardware ID
 when settings are unavailable. Resolution and user-selected model labels do
 not determine the enclosure artwork. This photograph is not a live display.
 
+The Harness Max has no photograph: `DeviceArtwork(bar: true)` draws its bar in
+Flutter (a near-black 4:1 body, thin rim, dark glass screen, no live content).
+Its board (`max`) selects it, not its model label, and it wins over the square
+photograph a Max's `round: false` would otherwise choose.
+
 ## Devices navigation mark
 
 `harness-mark.png` is a transparent product illustration generated with the

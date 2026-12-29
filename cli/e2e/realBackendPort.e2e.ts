@@ -10,16 +10,18 @@
  *
  * Needs the backend's in-memory Mongo and Redis (HARNESS_E2E_SERVICES_DIR, see harness/realBackend.ts).
  */
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { dirname } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { startRealBackend, type RealBackend } from './harness/realBackend.js'
 
 /** The port every `node:net` listener of the harness is told it got, while one is set. */
 const pick = vi.hoisted(() => ({ port: 0 }))
 vi.mock('node:net', async (original) => {
-  const net = await original<typeof import('node:net')>()
+  // A default import of node:net reads `default`, which the ESM namespace has and @types/node does not declare.
+  const net = await original<typeof import('node:net') & { default: typeof import('node:net') }>()
   const createServer = (...args: Parameters<typeof net.createServer>) => {
     const server = net.createServer(...args)
     const address = server.address.bind(server)
@@ -61,9 +63,21 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('the real backend\'s port
     expect(heard).toEqual([])
   }, 300_000)
 
+  it('leaves no folder of its own once stopped: each run left its log folder in TMPDIR (#5592)', async () => {
+    backend = await startRealBackend([], () => {})
+    const folder = dirname(backend.logPath)
+    expect(existsSync(folder)).toBe(true)
+    await backend.stop()
+    backend = undefined
+    expect(existsSync(folder)).toBe(false)
+  }, 300_000)
+
   it('ends the wait at once, in the backend\'s own words, when the backend exits before it says its port', async () => {
     // Refused by the backend's own check of its settings (backend/src/config/env.ts): it exits as it starts.
     process.env.ROUTE_RATE_LIMIT_PER_CALLER_SECOND = '-1'
-    await expect(startRealBackend([], () => {})).rejects.toThrow(/the backend exited \(1\) while starting; backend log [^]*Invalid environment variables/)
+    const failed = await startRealBackend([], () => {}).then(() => null, (error: Error) => error)
+    expect(failed?.message).toMatch(/the backend exited \(1\) while starting; backend log [^]*Invalid environment variables/)
+    // The log is in the error: its folder goes with the failed start.
+    expect(existsSync(dirname(/backend log (\S+):\n/.exec(failed!.message)![1]))).toBe(false)
   }, 300_000)
 })

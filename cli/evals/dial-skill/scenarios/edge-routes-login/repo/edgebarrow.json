@@ -1,0 +1,5 @@
+{
+  "project": "gorsemantle-www",
+  "zone": "www.gorsemantle.com",
+  "rules": "edge/rules.json"
+}

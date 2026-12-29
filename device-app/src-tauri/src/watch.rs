@@ -59,7 +59,7 @@ impl Watch {
         });
     }
 
-    /// A change of the dial's voice language on the child's stdin: one of six fixed lines, its code static text.
+    /// A change of the dial's voice language on the child's stdin: one of seven fixed lines, its code static text.
     pub fn voice(&self, lang: VoiceLang) {
         self.write(&format!(r#"{{"voiceLang":"{}"}}"#, lang.code()));
     }
@@ -506,6 +506,7 @@ mod tests {
             r#"{"voiceLang":"fr"}"#,
             r#"{"voiceLang":"ja"}"#,
             r#"{"voiceLang":"it"}"#,
+            r#"{"voiceLang":"de"}"#,
         ];
         let fake = Fake::new();
         fake.script("hardware watch --json", &[r#"{"attached":true}"#, "@record"]);

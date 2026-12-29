@@ -1,0 +1,16 @@
+[
+  { "id": "The Moon", "magnitude": -12, "note": "Too bright to look at for long." },
+  { "id": "Jupiter", "magnitude": -2.4, "note": "Four moons, in a line." },
+  { "id": "Vega", "magnitude": 0, "note": "25 light years away." },
+  { "id": "Saturn", "magnitude": 0.7, "note": "The one that makes people gasp." },
+  { "id": "M45", "magnitude": 1.6, "note": "The Seven Sisters. Most people count six." },
+  { "id": "Castor", "magnitude": 1.6, "note": "Looks like two stars, is six." },
+  { "id": "Mizar", "magnitude": 2.2, "note": "The one in the bend of the Plough's handle." },
+  { "id": "Albireo", "magnitude": 3.1, "note": "One gold, one blue." },
+  { "id": "M31", "magnitude": 3.4, "note": "The Andromeda galaxy, 2.5 million light years away." },
+  { "id": "M42", "magnitude": 4, "note": "New stars are made in there." },
+  { "id": "M13", "magnitude": 5.8, "note": "About 300,000 stars in a ball." },
+  { "id": "M15", "magnitude": 6.2, "note": "About 100,000 stars, very close together in the middle." },
+  { "id": "M92", "magnitude": 6.4, "note": "One of the oldest things in the sky." },
+  { "id": "M27", "magnitude": 7.5, "note": "What a star like ours leaves behind." }
+]

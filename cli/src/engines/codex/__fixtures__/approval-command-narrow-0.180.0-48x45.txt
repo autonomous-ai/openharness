@@ -1,0 +1,34 @@
+
+  [38;5;75m>_ [1m[39mOpenAI Codex[0;2m (v0.180.0)[0m
+     [2m/tmp/htmux-tyvOPl/projects/pond[0m
+
+  [1m[38;5;211mTip:[0m Maximize usage with GPT-6.1 Sol. Try it
+  on complex work for near-Astra performance at
+  a lower cost.
+
+[48;5;237m
+[1;2m[38;5;255m› [0m[38;5;255m[48;5;237mDO:exec_command {"cmd":"touch[39m
+[38;5;255m  notes.txt","yield_time_ms":1000,"sandbox_perm[39m
+[38;5;255m  issions":"require_escalated","justification":[39m
+[38;5;255m  "Make a made-up notes file?"}[39m
+
+[49m
+• [1mRunning[0m [38;2;137;180;250mtouch[38;2;205;214;244m notes.txt[39m
+
+[48;5;236m
+  [1mWould you like to run the following command?[0m[48;5;236m
+
+  Environment: [1mlocal[0m[48;5;236m
+
+  Reason: [3mMake a made-up notes file?[0m[48;5;236m
+
+  $ [38;2;137;180;250mtouch[38;2;205;214;244m notes.txt[39m
+
+
+[1m[38;5;232m[48;5;75m› 1. Yes, proceed ([38;5;237my[38;5;232m)
+[0m[48;5;236m  2. Yes, and don't ask again for commands that
+     start with `touch notes.txt` ([1m[38;5;255mp[0m[48;5;236m)
+  3. No, and tell Codex what to do differently
+     ([1m[38;5;255mesc[0m[48;5;236m)
+
+[49m  [2mPress [0;1m[38;5;255menter[0;2m to confirm or [0;1m[38;5;255mesc[0;2m to cancel

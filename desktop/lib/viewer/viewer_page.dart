@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../shared/theme/app_icons.dart';
 import '../shared/widgets/empty_state.dart';
 import '../state/app_state.dart';
+import '../state/machine_reach.dart';
 import '../state/terminal_pane.dart';
 import '../widgets/link_machine_screen.dart';
 import '../widgets/web_pane_panel.dart';
@@ -75,9 +76,9 @@ class _ViewerPageState extends State<ViewerPage> {
           child: LinkMachineScreen(notifier: app, machineState: machine),
         );
       }
-      if (machine.nodeOnline == false) {
+      if (machineReach(app, machine) case final reach?) {
         return _message(
-          '${machine.machine.name} is offline.',
+          reachLine(reach, machine.machine.displayName),
           retry: () {
             app.retryOfflineMachine(location.machineId);
           },

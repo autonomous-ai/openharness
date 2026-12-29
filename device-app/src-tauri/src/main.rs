@@ -109,6 +109,15 @@ fn start(handle: &AppHandle, events: Sender<Event>, queue: Receiver<Event>) -> t
         }
         Err(error) => log.line(&format!("instance: no lock ({})", error.kind())),
     }
+    // The old harness-device.exe an update moved aside, which the installer could not delete as something held it.
+    // After the instance check, so a second launch, which leaves, never tries.
+    #[cfg(windows)]
+    if let Some(line) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| harness_device::update::remove_moved_aside(exe.parent()?))
+    {
+        log.line(&line);
+    }
     let state = Arc::new(JsonStateFile::new(paths.app_data_dir()?, log.clone()));
     let saved = state.load();
     let doors = Doors {
@@ -170,11 +179,17 @@ fn start(handle: &AppHandle, events: Sender<Event>, queue: Receiver<Event>) -> t
                 let _ = chosen.send(Event::Menu(action));
             }
         })
-        // Down only: one click is one MenuOpened. Tray events arrive on the main thread, where AppKit is read.
-        .on_tray_icon_event(move |_, event| {
-            if let TrayIconEvent::Click { button_state: MouseButtonState::Down, .. } = event {
+        // Down only: one click is one MenuOpened. macOS opens the menu inside that press, before the event gets here,
+        // so what must be right in the menu that opens is read as the pointer comes over the icon. Tray events arrive
+        // on the main thread, where AppKit is read.
+        .on_tray_icon_event(move |_, event| match event {
+            TrayIconEvent::Enter { .. } => {
+                let _ = clicks.send(Event::PointerOver);
+            }
+            TrayIconEvent::Click { button_state: MouseButtonState::Down, .. } => {
                 let _ = clicks.send(tick::menu_opened(SystemClock.now(), SystemDesktopApp.installed()));
             }
+            _ => {}
         })
         .build(handle)?;
     // A desktop with no tray host shows no icon and gives no error: the log says so, once, when none has come within
@@ -208,13 +223,15 @@ fn start(handle: &AppHandle, events: Sender<Event>, queue: Receiver<Event>) -> t
         }
     }
 
-    let (app, first) = App::new(
+    let (mut app, mut first) = App::new(
         saved,
         runner.find_cli(),
         SystemDesktopApp.installed(),
         clock.now(),
         harness_device::update::install_exits_app(),
     );
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    first.extend(app.launched(&args, &handle.package_info().version.to_string()));
     let looping = handle.clone();
     thread::spawn(move || run_loop(&looping, &log, app, &runner, first, queue));
 
@@ -440,6 +457,9 @@ fn menu_id(action: MenuAction) -> &'static str {
         MenuAction::Voice(VoiceLang::Fr) => "voice_fr",
         MenuAction::Voice(VoiceLang::Ja) => "voice_ja",
         MenuAction::Voice(VoiceLang::It) => "voice_it",
+        MenuAction::Voice(VoiceLang::De) => "voice_de",
+        MenuAction::LoginOn => "login_on",
+        MenuAction::LoginOff => "login_off",
         MenuAction::Update => "update",
         MenuAction::OpenHarness => "open_harness",
         MenuAction::About => "about",
@@ -450,10 +470,22 @@ fn menu_id(action: MenuAction) -> &'static str {
 
 fn menu_action(id: &str) -> Option<MenuAction> {
     use MenuAction::*;
-    [Install, SignIn, SoundOn, SoundOff, NotifyFull, NotifyYou, Update, OpenHarness, About, Quit, ExportLogs]
-        .into_iter()
-        .chain(VoiceLang::ALL.map(Voice))
-        .find(|action| menu_id(*action) == id)
+    let fixed = [
+        Install,
+        SignIn,
+        SoundOn,
+        SoundOff,
+        NotifyFull,
+        NotifyYou,
+        LoginOn,
+        LoginOff,
+        Update,
+        OpenHarness,
+        About,
+        Quit,
+        ExportLogs,
+    ];
+    fixed.into_iter().chain(VoiceLang::ALL.map(Voice)).find(|action| menu_id(*action) == id)
 }
 
 #[cfg(test)]
@@ -468,14 +500,27 @@ mod tests {
     #[test]
     fn every_menu_action_has_its_own_id() {
         use MenuAction::*;
-        let actions =
-            [Install, SignIn, SoundOn, SoundOff, NotifyFull, NotifyYou, Update, OpenHarness, About, Quit, ExportLogs];
+        let actions = [
+            Install,
+            SignIn,
+            SoundOn,
+            SoundOff,
+            NotifyFull,
+            NotifyYou,
+            LoginOn,
+            LoginOff,
+            Update,
+            OpenHarness,
+            About,
+            Quit,
+            ExportLogs,
+        ];
         let actions: Vec<_> = actions.into_iter().chain(VoiceLang::ALL.map(Voice)).collect();
         for &action in &actions {
             assert_eq!(menu_action(menu_id(action)), Some(action));
         }
         let ids: std::collections::HashSet<_> = actions.into_iter().map(menu_id).collect();
-        assert_eq!(ids.len(), 17);
+        assert_eq!(ids.len(), 20);
         assert_eq!(menu_id(About), "about");
         assert_eq!(menu_id(ExportLogs), "export_logs");
         assert_eq!(menu_id(NotifyFull), "notify_full");
@@ -485,7 +530,8 @@ mod tests {
         assert_eq!(menu_id(Voice(VoiceLang::Vi)), "voice_vi");
         assert_eq!(menu_id(Voice(VoiceLang::Ja)), "voice_ja");
         assert_eq!(menu_action("voice"), None);
-        assert_eq!(menu_action("voice_de"), None);
+        assert_eq!(menu_action("voice_de").map(menu_id), Some("voice_de"));
+        assert_eq!(menu_action("voice_pt"), None);
     }
 
     #[test]

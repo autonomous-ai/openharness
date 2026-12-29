@@ -29,7 +29,8 @@ Future<void> main() async {
         ? HarnessPalette.paper
         : HarnessPalette.graphite,
   );
-  final app = scenario?.seed() ?? (WebUxApp()..status = AppStatus.authenticated);
+  final app =
+      scenario?.seed() ?? (WebUxApp()..status = AppStatus.authenticated);
   runApp(
     ProviderScope(
       overrides: [appStateProvider.overrideWithValue(app)],

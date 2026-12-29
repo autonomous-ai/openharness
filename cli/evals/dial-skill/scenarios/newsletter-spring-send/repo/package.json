@@ -1,0 +1,16 @@
+{
+  "name": "pressdingle-web",
+  "version": "3.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pressdingle Books: the shop site's events and catalogue data, and the newsletter",
+  "scripts": {
+    "test": "node --test",
+    "events": "node scripts/events.js",
+    "catalogue": "node scripts/catalogue.js",
+    "newsletter": "node scripts/newsletter.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

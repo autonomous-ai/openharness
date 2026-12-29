@@ -448,6 +448,34 @@ export async function setAgentPresence(machineId: string, managerId: string, ttl
   }
 }
 
+/** The 15 s refresh of a computer's own connection, whose entry is `remote:<connection>`: writes only while the entry is gone
+ *  or still its own, so an older connection on another process never takes it back from a newer one. A plain `remote` is an
+ *  entry the release before wrote (it goes with that release's last process); it is taken over. */
+export async function refreshAgentPresence(machineId: string, holder: string, ttlSec = 30): Promise<void> {
+  try {
+    await pub.eval(
+      "local v = redis.call('get', KEYS[1]) if not v or v == ARGV[1] or v == 'remote' then return redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2]) end return 0",
+      1, presenceKey(machineId), holder, String(ttlSec),
+    )
+  } catch (err) {
+    logger.error('[bus] refreshAgentPresence failed', err, { machineId })
+  }
+}
+
+/** Clears the entry unless another connection holds it now: false then, and the computer is online there. True when this was
+ *  the last one, or when Redis cannot say: this connection saw the computer until now. */
+export async function releaseAgentPresence(machineId: string, holder: string): Promise<boolean> {
+  try {
+    return await pub.eval(
+      "local v = redis.call('get', KEYS[1]) if v and v ~= ARGV[1] and v ~= 'remote' then return 0 end redis.call('del', KEYS[1]) return 1",
+      1, presenceKey(machineId), holder,
+    ) === 1
+  } catch (err) {
+    logger.error('[bus] releaseAgentPresence failed', err, { machineId })
+    return true
+  }
+}
+
 export async function getAgentPresence(machineId: string): Promise<string | null> {
   return (await presenceValue(machineId)) ?? null
 }
@@ -570,7 +598,10 @@ export async function resumeVoiceUpload(deviceId: string): Promise<{ meta: Parke
     if (!metaStr) return null
     const pcm = await pub.getBuffer(voiceUploadPcmKey(deviceId))
     if (!pcm) return null
-    return { meta: JSON.parse(metaStr) as ParkedVoiceMeta, pcm }
+    // A parked meta is an object this file wrote: any other stored value is nothing parked.
+    const meta: unknown = JSON.parse(metaStr)
+    if (typeof meta !== 'object' || meta === null || Array.isArray(meta)) return null
+    return { meta: meta as ParkedVoiceMeta, pcm }
   } catch (err) { logger.error('[bus] resumeVoiceUpload failed', err, { deviceId }); return null }
 }
 export async function evictVoiceUpload(deviceId: string): Promise<void> {
@@ -585,8 +616,24 @@ export async function clearAgentPresence(machineId: string): Promise<void> {
   }
 }
 
+// ── one writer per fact and time (lib/writeOnce.ts) ───────────────────────────────────────────────
+const writeKey = (fact: string): string => `write:${fact}`
+
+/** Takes the key of `fact` for `seconds`; false when somebody holds it. Throws when Redis cannot say. */
+export async function takeWriteKey(fact: string, seconds: number): Promise<boolean> {
+  return await pub.set(writeKey(fact), '1', 'EX', seconds, 'NX') === 'OK'
+}
+/** Best effort, both: without Redis the process's own memory decides. */
+export async function keepWriteKey(fact: string, seconds: number): Promise<void> {
+  // Only a key that is still there: one let go meanwhile (the person's marks were deleted) stays gone.
+  try { await pub.set(writeKey(fact), '1', 'EX', seconds, 'XX') } catch { /* its first time stands */ }
+}
+export async function dropWriteKey(facts: string[]): Promise<void> {
+  if (facts.length) try { await pub.del(...facts.map(writeKey)) } catch { /* it expires by itself */ }
+}
+
 // ── one-computer-per-machine ownership ────────────────────────────────────────────────────────────
-// A SEPARATE key from presence (which stays `machine:{id}:mgr` = 'remote' for the online/status path):
+// A SEPARATE key from presence (`machine:{id}:mgr`, which names the connection, for the online/status path):
 // `machine:{id}:owner` = the connecting COMPUTER's stable id. Atomic compare-and-set so a SECOND
 // computer (different computerId) is rejected while the first holds the machine, but the SAME computer
 // reconnecting after a blip/restart (its 30s key may still be alive) always reclaims. The value is the
@@ -776,6 +823,96 @@ export async function clearDevicePresence(deviceId: string, connToken: string): 
   } catch (err) {
     logger.error('[bus] clearDevicePresence failed', err, { deviceId })
     return 'unknown'
+  }
+}
+
+// The dials a harness CLI's device socket says it has (#5597). A key of their own beside the presence key, never in its
+// value, which the compare-and-delete above reads as the connection's token. The value is `${dials}:${connToken}`, so a
+// reconnect's newer socket keeps its count when the old socket closes. Same TTL and refresh as the presence key.
+const deviceDialsKey = (deviceId: string): string => `device:${deviceId}:dials`
+
+export async function setDeviceDials(deviceId: string, connToken: string, dials: number, ttlSec = 45): Promise<void> {
+  try {
+    await pub.set(deviceDialsKey(deviceId), `${dials}:${connToken}`, 'EX', ttlSec)
+  } catch (err) {
+    logger.error('[bus] setDeviceDials failed', err, { deviceId })
+  }
+}
+
+/** The 15 s refresh: writes only while the key is gone or still holds THIS connection's token. A superseded socket's last
+ *  tick would otherwise overwrite its successor's count, and its close would then delete it until the next tick. */
+export async function refreshDeviceDials(deviceId: string, connToken: string, dials: number, ttlSec = 45): Promise<void> {
+  try {
+    await pub.eval(
+      "local v = redis.call('get', KEYS[1]) if not v or string.match(v, '^%d+:(.*)$') == ARGV[1] then return redis.call('set', KEYS[1], ARGV[2], 'EX', ARGV[3]) end return 0",
+      1, deviceDialsKey(deviceId), connToken, `${dials}:${connToken}`, ttlSec,
+    )
+  } catch (err) {
+    logger.error('[bus] refreshDeviceDials failed', err, { deviceId })
+  }
+}
+
+/** Conditional delete: only removes the key while it still holds THIS connection's token. */
+export async function clearDeviceDials(deviceId: string, connToken: string): Promise<void> {
+  try {
+    await pub.eval(
+      "local v = redis.call('get', KEYS[1]) if v and string.match(v, '^%d+:(.*)$') == ARGV[1] then return redis.call('del', KEYS[1]) end return 0",
+      1, deviceDialsKey(deviceId), connToken,
+    )
+  } catch (err) {
+    logger.error('[bus] clearDeviceDials failed', err, { deviceId })
+  }
+}
+
+/** The dials each device's socket says now, in one MGET. A value it cannot parse, or Redis being down, is no entry. */
+export async function readDeviceDials(deviceIds: readonly string[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>()
+  if (!deviceIds.length) return out
+  try {
+    const values = await pub.mget(...deviceIds.map(deviceDialsKey))
+    deviceIds.forEach((id, i) => {
+      const dials = /^(\d+):/.exec(values[i] ?? '')?.[1]
+      if (dials !== undefined) out.set(id, Number(dials))
+    })
+  } catch (err) {
+    logger.error('[bus] readDeviceDials failed', err, { count: deviceIds.length })
+  }
+  return out
+}
+
+// A revoked computer opens no send-only lane until it pairs again (#5597, security review), as its device row is gone until
+// then. A lane has no device row for the revoke to delete, so this mark is what refuses it, and the row made again clears
+// it (DeviceService.resolveOrCreateForComputer). The day only bounds the key.
+const deviceRevokedKey = (deviceId: string): string => `device:${deviceId}:revoked`
+const DEVICE_REVOKED_TTL_SEC = 24 * 60 * 60
+
+/** Throws when Redis does not take the mark: the revoke then fails and keeps the device row, for the owner to retry,
+ *  rather than leave the computer's send-only lane let in (#5597, security recheck). */
+export async function markDeviceRevoked(deviceId: string): Promise<void> {
+  try {
+    await pub.set(deviceRevokedKey(deviceId), '1', 'EX', DEVICE_REVOKED_TTL_SEC)
+  } catch (err) {
+    logger.error('[bus] markDeviceRevoked failed', err, { deviceId })
+    throw err
+  }
+}
+
+export async function clearDeviceRevoked(deviceId: string): Promise<void> {
+  try {
+    await pub.del(deviceRevokedKey(deviceId))
+  } catch (err) {
+    logger.error('[bus] clearDeviceRevoked failed', err, { deviceId })
+  }
+}
+
+/** Throws when Redis cannot say: a send-only lane is then refused as a dependency down (deviceWs.ts), never let in as
+ *  not revoked (#5597, security recheck). */
+export async function isDeviceRevoked(deviceId: string): Promise<boolean> {
+  try {
+    return (await pub.exists(deviceRevokedKey(deviceId))) === 1
+  } catch (err) {
+    logger.error('[bus] isDeviceRevoked failed', err, { deviceId })
+    throw err
   }
 }
 

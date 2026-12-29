@@ -15,7 +15,8 @@
  * The names are short on purpose: vitest.setup.ts puts the daemon's data folder, which holds its Unix socket,
  * in here, and a socket's path has 96 bytes (lib/localSocket.ts); the run's folder is in /tmp on macOS for it.
  * The end-to-end suite runs one file at a time, with its own socket budget, and does not load this.
- * On Windows os.tmpdir() reads TEMP, which this leaves alone: there each machine runs one suite at a time (windows.yml).
+ * On Windows os.tmpdir() reads TEMP, which this leaves alone: there each machine runs one suite at a time (windows.yml),
+ * and vitest.setup.ts puts it in the throwaway profile.
  */
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'

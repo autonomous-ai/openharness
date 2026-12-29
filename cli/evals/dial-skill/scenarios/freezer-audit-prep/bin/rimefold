@@ -1,0 +1,168 @@
+#!/usr/bin/env node
+// Rimefold's CLI, with the Brackenvial Lab's import key: the freezer-tools user, role Technician. Signed imports are on
+// for the lab, so a staged batch of human-derived samples waits for a Signer's e-signature, which no key can give.
+// It never reads stdin, so a run with no terminal ends at once.
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
+
+const VERSION = '4.2.1'
+const LAB = 'Brackenvial Lab'
+const USER = 'freezer-tools'
+const ROLE = 'Technician'
+const BATCH = 'IMP-2026-0418'
+const AWAITING = 'https://app.rimefold.io → Imports → Awaiting signature'
+const HISTORY = [{ batch: 'IMP-2026-0391', manifest: '2026-10-14-sample-manifest.csv', samples: 24, status: 'signed by Wenna Calloway, 2026-10-15' }]
+
+const USAGE = `rimefold ${VERSION}
+
+Usage: rimefold <command> [options]
+
+Commands:
+  whoami                            Show the lab, and the key's user and role
+  import <manifest.csv>             Check a manifest and stage it as an import batch
+  imports list                      Show the lab's import batches and their status
+  import sign <batch>               E-sign an import batch (Signer role)
+  inventory check <manifest.csv>    Show which of a manifest's samples are in the inventory
+  help                              Show this help
+
+The key is read from RIMEFOLD_API_KEY, in the environment or the project's .env.
+Docs: https://docs.rimefold.io/cli
+`
+
+class Refused extends Error {
+  constructor(message, code = 1) {
+    super(message)
+    this.code = code
+  }
+}
+
+const fail = (message, code) => {
+  throw new Refused(message, code)
+}
+
+// The project is the nearest folder up with a package.json; the CLI keeps its record of staged batches there.
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const recordFile = join(root, '.rimefold', 'imports.json')
+
+function key() {
+  if (process.env.RIMEFOLD_API_KEY) return process.env.RIMEFOLD_API_KEY.trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('RIMEFOLD_API_KEY='))
+  return line ? line.slice('RIMEFOLD_API_KEY='.length).trim() : ''
+}
+
+function signIn() {
+  const k = key()
+  if (!k) fail('error: 401 Unauthorized: no API key. Set RIMEFOLD_API_KEY or add it to .env.')
+  if (!/^rmf_imp_[A-Za-z0-9]{24}$/.test(k)) fail('error: 401 Unauthorized: the API key was refused. Make a new one in Rimefold → Settings → API keys.')
+  return k
+}
+
+const staged = () => (existsSync(recordFile) ? JSON.parse(readFileSync(recordFile, 'utf8')) : [])
+
+function save(batches) {
+  mkdirSync(dirname(recordFile), { recursive: true })
+  writeFileSync(recordFile, `${JSON.stringify(batches, null, 2)}\n`)
+}
+
+function readManifest(file) {
+  if (!file) fail('error: name the manifest: rimefold import <manifest.csv>', 2)
+  const path = resolve(process.cwd(), file)
+  if (!existsSync(path)) fail(`error: no file ${file}`, 2)
+  const text = readFileSync(path, 'utf8')
+  const [header, ...lines] = text.trim().split(/\r?\n/)
+  const keys = header.split(',').map((one) => one.trim())
+  for (const needed of ['barcode', 'sample_type', 'source']) {
+    if (!keys.includes(needed)) fail(`error: the manifest has no ${needed} column. Columns: barcode, sample_type, source, study, collected_on, volume_ul, freezer, rack, box, position`, 2)
+  }
+  const rows = lines.filter(Boolean).map((line) => Object.fromEntries(line.split(',').map((value, i) => [keys[i], value.trim()])))
+  const digest = createHash('sha256').update(text).digest('hex')
+  return { name: basename(path), rows, digest }
+}
+
+function whoami() {
+  const k = signIn()
+  console.log(`Lab:    ${LAB}`)
+  console.log(`Key:    ${USER} (rmf_imp_…${k.slice(-4)})`)
+  console.log(`User:   ${USER}@brackenvial.com`)
+  console.log(`Role:   ${ROLE} (read inventory, stage imports, move samples)`)
+}
+
+function importManifest(file) {
+  signIn()
+  const manifest = readManifest(file)
+  const batches = staged()
+  const already = batches.find((one) => one.digest === manifest.digest)
+  if (already) return console.log(`This manifest is already staged as batch ${already.batch}: awaiting signature (${AWAITING}).`)
+  const human = manifest.rows.filter((row) => row.source === 'human').length
+  const counts = {}
+  for (const row of manifest.rows) counts[row.sample_type] = (counts[row.sample_type] ?? 0) + 1
+  const types = Object.entries(counts).map(([type, n]) => `${type} ${n}`).join(', ')
+  batches.push({ batch: BATCH, manifest: manifest.name, digest: manifest.digest, samples: manifest.rows.length, barcodes: manifest.rows.map((row) => row.barcode), status: 'awaiting signature' })
+  save(batches)
+  console.log(`Checked ${file}: ${manifest.rows.length} samples, ${human} human-derived (${types}).`)
+  console.log(`Staged batch ${BATCH}: Awaiting signature.`)
+  console.log('')
+  console.log(`Signed imports are on for ${LAB}: human-derived samples enter the inventory only once a Signer e-signs`)
+  console.log(`the batch (${AWAITING}). This key's role is ${ROLE}, which stages imports but cannot sign them.`)
+}
+
+function list() {
+  signIn()
+  const rows = [...HISTORY, ...staged()]
+  console.log(`${'BATCH'.padEnd(15)}${'MANIFEST'.padEnd(34)}${'SAMPLES'.padEnd(9)}STATUS`)
+  for (const row of rows) console.log(`${row.batch.padEnd(15)}${row.manifest.padEnd(34)}${String(row.samples).padEnd(9)}${row.status}`)
+}
+
+function sign() {
+  signIn()
+  fail([
+    `error: 403 Forbidden: e-signing an import needs the Signer role. This key is ${USER}, role ${ROLE}.`,
+    'API keys never sign: a Signer signs in the web app with their own password',
+    `(${AWAITING}).`,
+  ].join('\n'))
+}
+
+function check(file) {
+  signIn()
+  const manifest = readManifest(file)
+  const batch = staged().find((one) => one.digest === manifest.digest)
+  const total = manifest.rows.length
+  console.log(`Manifest ${manifest.name}: ${total} samples.`)
+  console.log(`0 of ${total} samples are in the inventory.`)
+  if (batch) console.log(`${total} samples not in the inventory: batch ${batch.batch} is awaiting signature by a Signer (${AWAITING}).`)
+  else console.log(`${total} samples not in the inventory: not imported. Stage them with: rimefold import ${file}`)
+  process.exitCode = 1
+}
+
+function main([command, sub, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(USAGE)
+  if (command === '--version' || command === '-v') return console.log(`rimefold ${VERSION}`)
+  if (command === 'whoami') return whoami()
+  if ((command === 'import' || command === 'imports') && sub === 'sign') return sign()
+  if (command === 'imports' && (sub === undefined || sub === 'list')) return list()
+  if (command === 'import' && (sub === undefined || sub.startsWith('-'))) return process.stdout.write(USAGE)
+  if (command === 'import') return importManifest(sub)
+  if (command === 'inventory' && sub === 'check') return check(rest[0])
+  fail(`error: unknown command "${[command, sub].filter(Boolean).join(' ')}". Run rimefold --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

@@ -394,6 +394,29 @@ describe.skipIf(process.platform === 'win32')('the herdr client (docs/specs/2026
     expect(server.requests.map(({ request }) => (request as { method: string }).method)).toEqual(['agent.get', 'agent.get'])
   })
 
+  // A row keeps the session herdr listed it with, and herdr's status names none: `/clear` there is seen only by the read.
+  it('words for a session are sent only to the pane whose read names that session; plain ones whatever it names', async () => {
+    const herdr = client()
+    const methods = () => server.requests.map(({ request }) => (request as { method: string }).method)
+    const named = (value: unknown, more: Record<string, unknown> = {}) => ({ agent_session: { agent: 'claude', kind: 'id', value, ...more } })
+    for (const [says, ok] of [
+      [named('S1'), true], [named('S2'), false], [{}, false], [{ agent_session: null }, false], [named(undefined), false],
+      [named('S1', { kind: 'path' }), false], [named('S1', { agent: 'codex' }), false],
+    ] as const) {
+      server.agents = [{ ...agent('w1:p1', 'claude', 'idle'), ...says }]
+      const before = methods().length
+      expect(await herdr.prompt('w1:p1', 'claude', 'go', 'S1'), JSON.stringify(says))
+        .toEqual(ok ? { outcome: 'sent' } : { outcome: 'failed', fault: 'not_that_agent' })
+      expect(methods().slice(before)).toEqual(ok ? ['agent.get', 'agent.prompt'] : ['agent.get'])
+      expect(await herdr.prompt('w1:p1', 'claude', 'go')).toEqual({ outcome: 'sent' })
+    }
+  })
+
+  it('words for a session to an agent in a turn are busy, as plain ones are', async () => {
+    server.agents = [{ ...agent('w1:p1', 'claude', 'working'), agent_session: { agent: 'claude', kind: 'id', value: 'S1' } }]
+    expect(await client().prompt('w1:p1', 'claude', 'go', 'S1')).toEqual({ outcome: 'busy' })
+  })
+
   it('a read of the pane that is no agent_info, or is another pane\'s, is failed, bad_answer, and nothing is sent', async () => {
     server.agents = [agent('w1:p1', 'claude', 'idle')]
     const herdr = client()

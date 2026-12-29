@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -159,7 +161,10 @@ void main() {
   testWidgets(
     'words left in the prompt are said, and Clear prompt picks again once it is empty',
     (tester) async {
-      final connection = _ModelsConn(catalog: catalog, refusal: 'BUSY');
+      final connection = _ModelsConn(
+        catalog: catalog,
+        failure: _refused('BUSY'),
+      );
       var cleared = 0;
       await open(
         tester,
@@ -167,7 +172,7 @@ void main() {
         onClearPrompt: () async {
           cleared++;
           // The prompt is empty now: the machine takes the pick.
-          connection.refusal = null;
+          connection.failure = null;
           return true;
         },
       );
@@ -200,6 +205,130 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'an agent Harness is reconnecting to says so, with nothing to clear',
+    (tester) async {
+      await open(
+        tester,
+        app(
+          _ModelsConn(catalog: catalog, failure: _refused('ENGINE_RESTARTING')),
+        ),
+        onClearPrompt: () async => true,
+      );
+
+      await tester.tap(find.text('Haiku 4.5'));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.text(
+          'Harness is reconnecting to the agent. Try again in a moment.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Clear prompt'), findsNothing);
+    },
+  );
+
+  /// The one model ticked.
+  void expectTicked(String name) {
+    final tick = find.byIcon(LucideIcons.check);
+    expect(tick, findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.ancestor(of: find.text(name), matching: find.byType(InkWell)),
+        matching: tick,
+      ),
+      findsOneWidget,
+      reason: name,
+    );
+  }
+
+  /// The agent's row reaches the phone, on [model].
+  Future<void> rowArrives(
+    WidgetTester tester,
+    AppNotifier notifier,
+    String model,
+  ) async {
+    await notifier.handleEventForTest('m', {
+      'type': 'agent_synced',
+      'payload': {
+        'agent': {
+          'id': 'a',
+          'name': 'a',
+          'engine': 'claude',
+          'selectedModel': 'runtime-v1:a:claude:$model@auto',
+          'terminalAvailable': true,
+        },
+      },
+    });
+    await tester.pump();
+  }
+
+  for (final (name, failure, said) in [
+    (
+      'a restart cut off',
+      _refused('ENGINE_RESTARTING'),
+      'Harness is reconnecting to the agent. Try again in a moment.',
+    ),
+    (
+      'the engine did not confirm',
+      _refused('CONFIRM_TIMEOUT'),
+      "Couldn't change the model.",
+    ),
+    (
+      'whose answer never came',
+      TimeoutException('no answer'),
+      "Couldn't reach the computer.",
+    ),
+  ]) {
+    testWidgets('a pick $name may have taken: the agent\'s row has the tick', (
+      tester,
+    ) async {
+      final connection = _ModelsConn(catalog: catalog);
+      final notifier = app(connection);
+      await open(tester, notifier);
+
+      await tester.tap(find.text('Haiku 4.5'));
+      await tester.pump();
+      await tester.pump();
+      expectTicked('Haiku 4.5');
+
+      connection.failure = failure;
+      await tester.tap(find.text('Fable 5.1'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(said), findsOneWidget);
+      expectTicked('Opus 5.5');
+
+      // It took after all: the row says so.
+      await rowArrives(tester, notifier, 'claude-fable-5-1');
+      expectTicked('Fable 5.1');
+    });
+  }
+
+  testWidgets('a pick refused outright leaves the tick to the row too', (
+    tester,
+  ) async {
+    final connection = _ModelsConn(catalog: catalog);
+    final notifier = app(connection);
+    await open(tester, notifier);
+
+    await tester.tap(find.text('Haiku 4.5'));
+    await tester.pump();
+    await tester.pump();
+    await rowArrives(tester, notifier, 'haiku');
+
+    connection.failure = _refused('MODEL_UNAVAILABLE');
+    await tester.tap(find.text('Fable 5.1'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text("That model isn't available here."), findsOneWidget);
+    expectTicked('Haiku 4.5');
+
+    await rowArrives(tester, notifier, 'opus');
+    expectTicked('Opus 5.5');
+  });
 
   testWidgets(
     'a list the chat asked for as it opened is there the moment the sheet is',
@@ -427,13 +556,19 @@ void main() {
   });
 }
 
-/// A machine answering `models_list` with a catalog, remembering every request, and refusing `agent_update` with
-/// [refusal] when set — thrown, as [WsConn] does with a reply carrying `error`.
+/// The machine's refusal of a change, as [WsConn] throws a reply carrying `error`.
+WsRequestFailure _refused(String code) =>
+    WsRequestFailure(responseType: 'agent_update_result', code: code);
+
+/// A machine answering `models_list` with a catalog, remembering every request, and failing `agent_update` with
+/// [failure] when set.
 class _ModelsConn extends PagerConn {
-  _ModelsConn({required this.catalog, this.refusal});
+  _ModelsConn({required this.catalog, this.failure});
 
   final List<Map<String, Object>>? catalog;
-  String? refusal;
+
+  /// What a model change fails with: the machine's refusal, or a connection that gave no answer.
+  Exception? failure;
   final List<(String, Map<String, dynamic>)> requests = [];
 
   @override
@@ -446,12 +581,7 @@ class _ModelsConn extends PagerConn {
     if (type == 'models_list') {
       return catalog == null ? {'models': <Object>[]} : {'catalog': catalog};
     }
-    if (type == 'agent_update' && refusal != null) {
-      throw WsRequestFailure(
-        responseType: 'agent_update_result',
-        code: refusal!,
-      );
-    }
+    if (failure case final failure? when type == 'agent_update') throw failure;
     return {};
   }
 }

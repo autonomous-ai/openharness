@@ -433,6 +433,12 @@ describe('an agent in VS Code\'s integrated terminal (docs/plans/2026-11-17-dial
     expect(windows.sends).toEqual([])
   })
 
+  // The terminals' checks end with `atPrompt`, before the words and before their Enter: what the source holds a card's
+  // words to.
+  it('a card\'s words are held to their session by the check it makes last, in either editor', () => {
+    expect([recorder().adapter.pins, recorder({}, [], 'cursor').adapter.pins]).toEqual([true, true])
+  })
+
   it('it declares VS Code\'s bundle', () => {
     expect(recorder().adapter.bundle).toBe('com.microsoft.VSCode')
   })

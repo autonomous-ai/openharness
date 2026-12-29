@@ -1,11 +1,12 @@
-//! Command line: `serve`, `version`, `ps --json`, and the Windows helpers `peer-account`, `raise`
-//! and `open-link`.
+//! Command line: `serve`, `version`, `ps --json`, `files --json`, and the Windows helpers
+//! `peer-account`, `raise`, `open-link` and `read-file`.
 //!
 //! The protocol is fixed at build time (`protocol::PROTOCOL`); `version` prints it.
 
 use std::path::{Path, PathBuf};
 
 use crate::protocol::{FEATURES, PROTOCOL};
+use crate::read_file::{MAX_BYTES, namespaced, windows_absolute};
 
 /// How many random pipe names a Windows host tries before it gives up.
 #[cfg(windows)]
@@ -14,7 +15,7 @@ const PIPE_NAME_TRIES: usize = 3;
 /// tmux's default `history-limit`.
 const DEFAULT_HISTORY_LIMIT: usize = 2000;
 
-const USAGE: &str = "usage: harness-pty serve --home <dir> [--history-limit N] | version | ps --json [--ancestors <pid>]";
+const USAGE: &str = "usage: harness-pty serve --home <dir> [--history-limit N] | version | ps --json [--ancestors <pid>] | files --json <pid>… | read-file --max <bytes> -- <path>";
 
 /// The version this host reports. A release stamps it with the CLI's version (`HARNESS_PTY_VERSION`, set by
 /// windows.yml's release mode) instead of editing Cargo.toml, which would put the lockfile out of date for
@@ -51,11 +52,20 @@ pub enum Command {
         /// `--ancestors <pid>`: that process's row and its parents' alone (`ps::ancestors`), not every process.
         ancestors: Option<u32>,
     },
+    Files {
+        /// Each process once, in the order first named, at most `open_files::MAX_PIDS`.
+        pids: Vec<u32>,
+    },
     Raise {
         target: RaiseTarget,
     },
     OpenLink {
         url: String,
+    },
+    ReadFile {
+        /// The most bytes read, from 1 to `read_file::MAX_BYTES`.
+        max: u64,
+        path: String,
     },
 }
 
@@ -79,6 +89,14 @@ fn program_file_name(exe: &str) -> bool {
         && exe.chars().count() <= 255
 }
 
+/// `read-file`'s `--max`: ASCII digits alone, no sign, from 1 to `MAX_BYTES`.
+fn read_file_max(max: &str) -> Option<u64> {
+    if max.is_empty() || !max.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    max.parse().ok().filter(|max| (1..=MAX_BYTES).contains(max))
+}
+
 /// One of the four apps' links, within a URL's usual limit, with nothing that could split it.
 fn app_link(url: &str) -> bool {
     LINK_SCHEMES.iter().any(|scheme| url.starts_with(scheme))
@@ -100,6 +118,27 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             },
             _ => Err("ps takes --json [--ancestors <pid>]".into()),
         },
+        Some("files") => {
+            if args.next() != Some("--json") {
+                return Err("files takes --json <pid>…".into());
+            }
+            let mut pids = Vec::new();
+            for pid in args {
+                let Ok(pid @ 1..) = pid.parse::<u32>() else {
+                    return Err("files: --json takes process ids".into());
+                };
+                if !pids.contains(&pid) {
+                    pids.push(pid);
+                }
+                if pids.len() > crate::open_files::MAX_PIDS {
+                    return Err("files: too many processes".into());
+                }
+            }
+            if pids.is_empty() {
+                return Err("files takes --json <pid>…".into());
+            }
+            Ok(Command::Files { pids })
+        }
         Some("raise") => {
             let target = match (args.next(), args.next(), args.next()) {
                 (Some("--pid"), Some(pid), None) => match pid.parse() {
@@ -116,6 +155,28 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         Some("open-link") => match (args.next(), args.next()) {
             (Some(url), None) if app_link(url) => Ok(Command::OpenLink { url: url.into() }),
             _ => Err("open-link takes one claude://, codex://, vscode:// or cursor:// link".into()),
+        },
+        // Its errors never echo an argument: it may be a path.
+        Some("read-file") => match (
+            args.next(),
+            args.next(),
+            args.next(),
+            args.next(),
+            args.next(),
+        ) {
+            (Some("--max"), Some(max), Some("--"), Some(path), None) => {
+                let max = read_file_max(max).ok_or("read-file: --max takes 1 to 20971521 bytes")?;
+                // A device or raw path is let through, for read-file to refuse as outside the
+                // folder rather than as usage, which reads as an older host.
+                if !(windows_absolute(path) || namespaced(path)) {
+                    return Err("read-file takes one absolute path".into());
+                }
+                Ok(Command::ReadFile {
+                    max,
+                    path: path.into(),
+                })
+            }
+            _ => Err("read-file takes --max <bytes> -- <path>".into()),
         },
         Some("peer-account") => {
             let (mut peer_port, mut own_port, mut daemon_pid) = (None, None, None);
@@ -148,9 +209,12 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                 match arg {
                     "--no-reexec" => reexec = false,
                     "--home" => {
-                        home = Some(PathBuf::from(
-                            args.next().ok_or("--home needs a directory")?,
-                        ))
+                        let dir = args.next().ok_or("--home needs a directory")?;
+                        // Never a folder off this computer (#5070): the host keeps its runtime files there.
+                        if crate::local_path::refused_on(dir, cfg!(windows)) {
+                            return Err(crate::local_path::refusal("--home"));
+                        }
+                        home = Some(PathBuf::from(dir))
                     }
                     "--history-limit" => {
                         history_limit = args
@@ -172,12 +236,19 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
 }
 
 pub fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match parse(&args) {
+    // An argument that is no Unicode is usage, and never echoed: it may be a path.
+    let args: Option<Vec<String>> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.into_string().ok())
+        .collect();
+    let parsed = args.ok_or_else(|| "arguments must be Unicode".to_owned());
+    match parsed.and_then(|args| parse(&args)) {
         Ok(Command::Version) => println!("{}", version_line()),
         Ok(Command::Ps { ancestors }) => ps(ancestors),
+        Ok(Command::Files { pids }) => files(&pids),
         Ok(Command::Raise { target }) => raise(target),
         Ok(Command::OpenLink { url }) => open_link(&url),
+        Ok(Command::ReadFile { max, path }) => read_file(max, &path),
         Ok(Command::PeerAccount {
             peer_port,
             own_port,
@@ -251,6 +322,19 @@ fn open_link(url: &str) {
     }
 }
 
+/// `read-file`: one answer line and the file's bytes on Windows (read_file.rs); elsewhere exit 3,
+/// where the CLI reads the file itself.
+fn read_file(max: u64, path: &str) {
+    #[cfg(windows)]
+    std::process::exit(crate::read_file::run(max, path));
+    #[cfg(not(windows))]
+    {
+        let _ = (max, path);
+        println!("{{\"unsupported\":true}}");
+        std::process::exit(3);
+    }
+}
+
 /// `ps --json`: `{"rows":[…]}` on Windows, every process, or with `--ancestors` one process and its
 /// parents; elsewhere `{"unsupported":true}`, exit 3 (the daemon reads `ps` there).
 fn ps(ancestors: Option<u32>) {
@@ -265,6 +349,23 @@ fn ps(ancestors: Option<u32>) {
     #[cfg(not(windows))]
     {
         let _ = ancestors;
+        println!("{{\"unsupported\":true}}");
+        std::process::exit(3);
+    }
+}
+
+/// `files --json`: `{"rows":[…]}` on Windows, each process's open disk files and folder
+/// (open_files.rs); elsewhere `{"unsupported":true}`, exit 3 (the daemon reads `lsof` and `/proc`
+/// there).
+fn files(pids: &[u32]) {
+    #[cfg(windows)]
+    println!(
+        "{}",
+        serde_json::json!({ "rows": crate::open_files::read(pids) })
+    );
+    #[cfg(not(windows))]
+    {
+        let _ = pids;
         println!("{{\"unsupported\":true}}");
         std::process::exit(3);
     }
@@ -570,6 +671,15 @@ mod tests {
             ]))
             .is_err()
         );
+        // A home off this computer is refused on Windows, by the flag's name (#5070).
+        for home in [r"\\127.0.0.1\x", "//127.0.0.1/x", "C:x"] {
+            let parsed = parse(&args(&["serve", "--home", home]));
+            if cfg!(windows) {
+                assert_eq!(parsed, Err("--home must be a full path on this computer.".into()));
+            } else {
+                assert!(parsed.is_ok());
+            }
+        }
         assert_eq!(
             parse(&args(&["serve", "--home", "/h"])),
             Ok(Command::Serve {
@@ -599,6 +709,79 @@ mod tests {
         assert!(parse(&args(&["serve", "--home", "/h", "--x"])).is_err());
         assert!(parse(&args(&["ps"])).is_err());
         assert!(parse(&args(&[])).is_err());
+    }
+
+    #[test]
+    fn parses_files() {
+        assert_eq!(
+            parse(&args(&["files", "--json", "7", "8"])),
+            Ok(Command::Files { pids: vec![7, 8] })
+        );
+        // Each process once, in the order first named.
+        assert_eq!(
+            parse(&args(&["files", "--json", "8", "7", "8"])),
+            Ok(Command::Files { pids: vec![8, 7] })
+        );
+        let distinct = |n: u32| -> Vec<String> {
+            let pids = (1..=n).map(|pid| pid.to_string());
+            args(&["files", "--json"]).into_iter().chain(pids).collect()
+        };
+        assert_eq!(
+            parse(&distinct(32)),
+            Ok(Command::Files {
+                pids: (1..=32).collect()
+            })
+        );
+        assert!(parse(&distinct(33)).is_err());
+        for bad in [
+            &["files"][..],
+            &["files", "--json"],
+            &["files", "7"],
+            &["files", "--json", "0"],
+            &["files", "--json", "x"],
+            &["files", "--json", "7", "--x"],
+        ] {
+            assert!(parse(&args(bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn parses_read_file() {
+        for (max, path, want) in [
+            ("1", r"C:\x", 1),
+            ("20971521", "c:/x", 20_971_521),
+            ("5", r"\\srv\share\x", 5),
+            ("5", r"\??\C:\x", 5),
+        ] {
+            assert_eq!(
+                parse(&args(&["read-file", "--max", max, "--", path])),
+                Ok(Command::ReadFile {
+                    max: want,
+                    path: path.into()
+                }),
+                "{max} {path}"
+            );
+        }
+        let path = r"C:\x";
+        for bad in [
+            &["read-file"][..],
+            &["read-file", "--max", "5", "--"],
+            &["read-file", "--max", "0", "--", path],
+            &["read-file", "--max", "20971522", "--", path],
+            &["read-file", "--max", "", "--", path],
+            &["read-file", "--max", "x", "--", path],
+            &["read-file", "--max", "-1", "--", path],
+            &["read-file", "--max", "+5", "--", path],
+            &["read-file", "--max", "99999999999999999999", "--", path],
+            &["read-file", "--max", "5", path],
+            &["read-file", "--", path],
+            &["read-file", "--max", "5", "--", path, path],
+            &["read-file", "--max", "5", "--", r"secret\file"],
+            &["read-file", "--max", "5", "--", "C:x"],
+            &["read-file", "--max", "5", "--", r"\x"],
+        ] {
+            assert!(parse(&args(bad)).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

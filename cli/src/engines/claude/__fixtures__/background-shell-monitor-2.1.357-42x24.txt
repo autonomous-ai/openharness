@@ -1,0 +1,24 @@
+
+  [38;5;248mRan [1m1[0m[38;5;248m shell command[39m
+
+[38;5;231m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mBrewed for 0s · done 8:41 AM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:Monitor {"command":"sleep 200; echo [39m
+  [38;5;231mtick","description":"m","timeout_ms":25[39m
+  [38;5;231m0000,"persistent":false}[39m
+
+[38;5;114m[49m●[39m [1mMonitor[0m(m)
+[38;5;248m  ⎿  [39mMonitor started [38;5;248m· task b00000000[39m
+     [38;5;248m· timeout 4m 10s[39m
+
+[38;5;231m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mBaked for 0s · done 8:41 AM · 1 shell, 1
+[39m  [38;5;248mmonitor still running[39m
+
+[38;5;244m──────────────────────────────────────────
+[39m❯ [7m [0m
+[38;5;244m──────────────────────────────────────────
+[39m  [38;5;248m⏸ manual mode on · [38;5;44m1 shell, 1 monitor[38;5;248m [39m

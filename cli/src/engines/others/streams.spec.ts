@@ -7,18 +7,33 @@
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { open as openTranscript } from 'node:fs/promises'
+import * as fsp from 'node:fs/promises'
+import { open as openTranscript, type FileHandle } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LiveEvent } from '../kit/events.js'
-import { STREAM_OP, STREAM_OPEN, STREAM_STORE, STREAM_VERSION, STREAMS_WAIT } from '../worker/otherStreamProtocol.js'
+import { STREAM_OP, STREAM_OPEN, STREAM_STORE, STREAM_VERSION, STREAMS_WAIT, streamFrame, streamOpened } from '../worker/otherStreamProtocol.js'
 import { otherStreamRequests } from './streamRequests.js'
 import { createOtherStreams } from './streams.js'
 import { stampAt } from '../worker/liveFiles.js'
 import { PENDING_TASKS_FILE } from '../cursor/contract.js'
 import { Watcher } from '../../watcher/watcher.js'
 import { env } from '../../config/env.js'
+import { inChild } from '../../testing/inChild.js'
+import { inoHandle, LARGE_INO, NEAR_INO } from '../../testing/largeFileId.js'
+import { notAFile } from '../../testing/notAFile.js'
 import { forgetHermesHomes, hermesDbPath } from '../hermes/home.js'
+
+// Spied below, so a transcript's handle answers a file id above 2^53 here too, where the system's own ids stay far below it.
+vi.mock('node:fs/promises', async original => ({ ...await original<object>() }))
+const realOpen = fsp.open
+/** Each handle on [path], whoever opens it, answers the inode [ino]. */
+const ids = (path: string, ino: bigint): void => {
+  vi.spyOn(fsp, 'open').mockImplementation((async (file: string, ...rest: unknown[]) => {
+    const handle = await Reflect.apply(realOpen, fsp, [file, ...rest]) as FileHandle
+    return file === path ? inoHandle(handle, ino) : handle
+  }) as typeof fsp.open)
+}
 
 const started = (userMessage: string): LiveEvent => ({ type: 'turn_started', payload: { userMessage } })
 /** A file engine's normalizer that reads JSON lines: `{"events":[…],"open":true|false}`. */
@@ -55,6 +70,7 @@ const code = {
   KiloReader: class extends FakeReader { constructor(opts: never) { super(opts); readers.push(this) } },
   HermesReader: class extends FakeReader { constructor(opts: never) { super(opts); readers.push(this) } },
   DevinReader: class extends FakeReader { constructor(opts: never) { super(opts); readers.push(this) } },
+  waitingCommands: async (path: string, id: string, rows: number | null) => [`${path} ${id} ${rows}`],
   loadCursorPendingTasks: async () => [], removeCursorPendingTasks: async () => {},
 }
 
@@ -78,7 +94,7 @@ function setup(over: { waitMs?: number; answerBytes?: number; dataDir?: string; 
   const CORE = { owner: true, local: true }
   const ask = async (type: string, payload: Record<string, unknown>) => await requests[type]({ version: STREAM_VERSION, ...payload }, CORE) as Record<string, any>
   const open = (token: string, engine: string, transcriptPath: string | null, over: Record<string, unknown> = {}) => ask(STREAM_OPEN, {
-    token, live: false, abandon: false, held: false, ...over,
+    token, live: false, held: false, ...over,
     session: { agentId: `a-${token}`, sessionId: `s-${token}`, engine, transcriptPath, store: ['opencode', 'kilo', 'hermes', 'devin'].includes(engine) ? '/db/x.db' : null } })
   const line = (sessionId: string, engine: string, record: unknown, next?: number) =>
     listeners.get('line')!({ sessionId, engine, text: JSON.stringify(record), ...(next !== undefined ? { next } : {}) })
@@ -86,22 +102,46 @@ function setup(over: { waitMs?: number; answerBytes?: number; dataDir?: string; 
 }
 
 describe('the other engines\' live streams, in their worker', () => {
+  it('says which commands wait in the session a stream follows', async () => {
+    const run = setup()
+    const path = join(mkdtempSync(join(tmpdir(), 'agy-waits-')), 'x.jsonl')
+    writeFileSync(path, '')
+    await run.open('t', 'agy', path)
+    expect((await run.ask(STREAM_OP, { op: 'waiting', token: 't', rows: 24 })).answer).toMatchObject({ waiting: [`${path} s-t 24`], frames: [] })
+    // A core of an older build says no height, and nothing else is one.
+    for (const rows of [undefined, null, '24']) {
+      expect((await run.ask(STREAM_OP, { op: 'waiting', token: 't', rows })).answer).toMatchObject({ waiting: [`${path} s-t null`] })
+    }
+    expect(await run.ask(STREAM_OP, { op: 'waiting', token: 'nobody' })).toMatchObject({ error: 'ENGINE_STREAM_GONE' })
+  })
+
   it('answers only the core\'s own call, and checks what it is sent', async () => {
     const run = setup()
     for (const type of [STREAM_OPEN, STREAM_OP, STREAMS_WAIT]) {
       expect(await run.requests[type]({ version: STREAM_VERSION }, { owner: true, local: true, connection: 'c' })).toEqual({ version: STREAM_VERSION, error: 'ENGINE_INVALID_REQUEST' })
       expect(await run.requests[type]({ version: 99 }, run.CORE)).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
     }
-    for (const bad of [{ token: '' }, { token: 't', session: { agentId: 'a', sessionId: 's', engine: 'claude', transcriptPath: null, store: null }, live: false, abandon: false, held: false },
-      { token: 't', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: 'relative', store: null }, live: false, abandon: false, held: false },
-      { token: 't', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: null, store: null }, live: 'no', abandon: false, held: false },
-      { token: 't', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: null, store: null }, live: false, abandon: false, held: false, resume: { turnOpen: 'no' } }]) {
-      expect(await run.ask(STREAM_OPEN, bad)).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
+    for (const bad of [{ token: '' }, { token: 't', session: { agentId: 'a', sessionId: 's', engine: 'claude', transcriptPath: null, store: null }, live: false, held: false },
+      { token: 't', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: 'relative', store: null }, live: false, held: false },
+      { token: 't', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: null, store: null }, live: 'no', held: false },
+      { token: 't', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: null, store: null }, live: false, held: false, resume: { turnOpen: 'no' } },
+      ...[{ end: -1 }, { end: 1.5 }, { abandonAt: -1 }, { abandonAt: '4' }].map(byte => ({ token: 't',
+        session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: null, store: null }, live: false, held: false, ...byte }))]) {
+      expect(await run.ask(STREAM_OPEN, bad), JSON.stringify(bad)).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
     }
     expect(await run.ask(STREAM_OP, { op: 'explode', token: 't' })).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
     expect(await run.ask(STREAM_OP, { op: 'drain' })).toEqual({ version: STREAM_VERSION, answer: { frames: [] } })
     expect(await run.ask(STREAM_OP, { op: 'close', token: 'nobody' })).toMatchObject({ error: 'ENGINE_STREAM_GONE' })
     expect(await run.ask(STREAMS_WAIT, { acks: 'no' })).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
+  })
+
+  it.each([1, 2])('refuses a core that asks in stream protocol %i', async version => {
+    const run = setup()
+    const session = { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: null, store: null }
+    expect(await run.ask(STREAM_OPEN, { version, token: 't', session, live: false, held: false }))
+      .toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
+    expect(await run.ask(STREAM_OP, { version, op: 'drain' })).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
+    expect(await run.ask(STREAMS_WAIT, { version, acks: {} })).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
   })
 
   it('folds a transcript silently, starts its tail after, and hands each later line to the core as a frame', async () => {
@@ -119,6 +159,19 @@ describe('the other engines\' live streams, in their worker', () => {
       events: [{ type: 'text_delta', payload: { content: 'hi' } }] })] }])
     // Acknowledged, it is not sent again; the wait then holds until its own end.
     expect((await run.ask(STREAMS_WAIT, { acks: { t1: 1 } })).answer).toEqual({ pages: [], lost: [] })
+  })
+
+  // By each engine's own code: a Stop presses its one Ctrl-C by this (#6216).
+  it.each([
+    ['cursor', [{ role: 'user', message: { content: [{ type: 'text', text: 'go' }] } }, { role: 'assistant', message: { content: [{ type: 'text', text: 'on it' }] } }]],
+    ['copilot', [{ type: 'user.message', data: { content: 'go' } }, { type: 'assistant.turn_start', data: {} }, { type: 'tool.execution_start', data: { toolCallId: 'c1', toolName: 'bash' } }]],
+    ['muse', [{ record_type: 'event', payload: { kind: 'run', event: { kind: 'started', prompt: 'go' } } }]],
+  ])('%s: a turn running when its transcript is first read is open, and its start is told', async (engine, records) => {
+    const streams = createOtherStreams({ watcher: setup().watcher as never, warn: vi.fn(), log: vi.fn(), dataDir: '/no/such/data' })
+    const answer = await streams.open({ token: 't', live: false, held: false,
+      session: { agentId: 'a', sessionId: 's', engine, transcriptPath: file(records), store: null } } as never)
+    expect(answer).toMatchObject({ historyTurnOpen: true, turn: { turnOpen: true }, lastStarted: { type: 'turn_started', payload: { userMessage: 'go' } } })
+    streams.clear()
   })
 
   it.each(['forget', 'clear', 'request'])('does not finish a worker open after %s while its engine loads', async (change) => {
@@ -141,8 +194,8 @@ describe('the other engines\' live streams, in their worker', () => {
     let loaded!: (value: typeof code) => void
     run.load.mockImplementationOnce(() => new Promise(resolve => { loaded = resolve }))
     const session = { agentId: 'a', sessionId: 'same', engine: 'pi', transcriptPath: path, store: null }
-    const older = run.ask(STREAM_OPEN, { token: 'older', session, live: false, abandon: false, held: false })
-    await run.ask(STREAM_OPEN, { token: 'newer', session, live: false, abandon: false, held: false })
+    const older = run.ask(STREAM_OPEN, { token: 'older', session, live: false, held: false })
+    await run.ask(STREAM_OPEN, { token: 'newer', session, live: false, held: false })
     loaded(code)
     expect(await older).toMatchObject({ error: 'ENGINE_UNAVAILABLE' })
     expect(run.streams.all().map(stream => stream.token)).toEqual(['newer'])
@@ -162,7 +215,7 @@ describe('the other engines\' live streams, in their worker', () => {
       return add(session, options)
     })
     const streams = createOtherStreams({ watcher, load: (async () => code) as never, log: vi.fn(), dataDir: '/no/such/data' })
-    const ask = { token: 't1', session: { agentId: 'a', sessionId: 's1', engine: engine as 'pi', transcriptPath: path, store: null }, live: false, abandon: false, held: false }
+    const ask = { token: 't1', session: { agentId: 'a', sessionId: 's1', engine: engine as 'pi', transcriptPath: path, store: null }, live: false, held: false }
     try {
       const initial = await streams.open(ask)
       expect(initial?.offset).toBe(boundary)
@@ -198,7 +251,7 @@ describe('the other engines\' live streams, in their worker', () => {
     const adding = vi.spyOn(watcher, 'addSession').mockImplementation(async (session, options) => { await paused; await add(session, options) })
     const streams = createOtherStreams({ watcher, load: (async () => code) as never, log: vi.fn(), dataDir: '/no/such/data' })
     try {
-      const opening = streams.open({ token: 'old', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: path, store: null }, live: false, abandon: false, held: false })
+      const opening = streams.open({ token: 'old', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: path, store: null }, live: false, held: false })
       await vi.waitFor(() => expect(adding).toHaveBeenCalledOnce())
       streams.clear()
       release()
@@ -216,10 +269,298 @@ describe('the other engines\' live streams, in their worker', () => {
     })
     const streams = createOtherStreams({ watcher, load: (async () => code) as never, log: vi.fn(), dataDir: '/no/such/data' })
     try {
-      await expect(streams.open({ token: 't', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: path, store: null }, live: false, abandon: false, held: false }))
+      await expect(streams.open({ token: 't', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: path, store: null }, live: false, held: false }))
         .rejects.toThrow('ENGINE_TRANSCRIPT_CHANGED')
       expect(watcher.tails('s', path)).toBe(false)
     } finally { streams.clear(); await watcher.stop() }
+  })
+
+  const win = process.platform === 'win32'
+  /** One session's streams over the real tailer: opened by token, and read to where its transcript is now. */
+  const tailing = (engine: string, path: string | null) => {
+    const watcher = new Watcher()
+    // Read by its drains alone. A watch of a folder (a transcript not there yet, or a folder at its path) is an FSEvents
+    // stream on macOS, and closing one holds the thread until fseventsd answers: past this case's 30 s on a loaded Mac.
+    vi.spyOn(watcher, 'start').mockImplementation(() => {})
+    const streams = createOtherStreams({ watcher, load: (async () => code) as never, log: vi.fn(), dataDir: '/no/such/data' })
+    const requests = otherStreamRequests({ streams })
+    const ask = async (type: string, payload: Record<string, unknown>) => await requests[type]({ version: STREAM_VERSION, ...payload }, { owner: true, local: true }) as Record<string, any>
+    const open = (token: string, from = path, held = false) => ask(STREAM_OPEN, { token, live: false, held,
+      session: { agentId: 'a', sessionId: 's', engine, transcriptPath: from, store: null } })
+    const drained = async (token: string) => { await streams.drain(streams.stream(token)!); return streams.stream(token)!.frames() }
+    return { watcher, streams, ask, open, drained, close: async () => { streams.clear(); await watcher.stop() } }
+  }
+  const written = (...messages: string[]): string => messages.map(message => `${JSON.stringify({ events: [started(message)], open: true })}\n`).join('')
+  const end = expect.objectContaining({ events: [], refused: true })
+
+  it.skipIf(win)('a transcript that is not a regular file refuses its open, and no tail starts', () => {
+    const path = file([])
+    notAFile(path)
+    const run = inChild(`const { createOtherStreams } = await src('engines/others/streams.ts'), { otherStreamRequests } = await src('engines/others/streamRequests.ts')
+      const { Watcher } = await src('watcher/watcher.ts'), p = await src('engines/worker/otherStreamProtocol.ts'), watcher = new Watcher()
+      const requests = otherStreamRequests({ streams: createOtherStreams({ watcher, log: () => {}, warn: () => {}, dataDir: '/no/such/data' }) })
+      const reply = await within(() => requests[p.STREAM_OPEN]({ version: p.STREAM_VERSION, token: 't', live: false, held: false,
+        session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: args[0], store: null } }, { owner: true, local: true }), 5_000)
+      say({ reply, tailed: watcher.tails('s', args[0]) })`, [path])
+    expect({ ended: run.ended, said: run.said }).toEqual({ ended: true, said: {
+      reply: { value: { version: STREAM_VERSION, error: 'ENGINE_TRANSCRIPT_REFUSED' } }, tailed: false,
+    } })
+  })
+
+  it.skipIf(win).each(['pi', 'cursor'])('%s: a transcript refused between its fold and its tail refuses its open, and no tail starts', async engine => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const path = file([])
+    writeFileSync(path, written('old'))
+    const run = tailing(engine, path), add = run.watcher.addSession.bind(run.watcher)
+    vi.spyOn(run.watcher, 'addSession').mockImplementation(async (session, options) => {
+      rmSync(path)
+      mkdirSync(path)
+      await add(session, options)
+    })
+    try {
+      expect(await run.open('t')).toEqual({ version: STREAM_VERSION, error: 'ENGINE_TRANSCRIPT_REFUSED' })
+      expect(run.watcher.tails('s', path)).toBe(false)
+      expect(run.streams.stream('t')).toBeUndefined()
+    } finally { await run.close() }
+  })
+
+  it.skipIf(win).each(['pi', 'cursor'])('%s: an empty transcript refused between its fold and its tail ends its stream, and none of what it holds is live', async engine => {
+    const path = file([]), run = tailing(engine, path), add = run.watcher.addSession.bind(run.watcher)
+    vi.spyOn(run.watcher, 'addSession').mockImplementationOnce(async (session, options) => {
+      rmSync(path)
+      mkdirSync(path)
+      await add(session, options)
+    })
+    try {
+      expect((await run.open('t1')).answer.frames).toEqual([end])
+      rmSync(path, { recursive: true })
+      writeFileSync(path, written('one'))
+      expect(await run.drained('t1')).toEqual([end])
+      await run.ask(STREAM_OP, { op: 'forget', token: 't1' })
+      expect((await run.open('t2')).answer).toMatchObject({ lines: 1, lastStarted: started('one'), frames: [] })
+    } finally { await run.close() }
+  })
+
+  it.skipIf(win)('a refused open says no line of its own: the hold it ends in does. Any other failed one is still said', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const path = file([]), run = tailing('pi', path)
+    rmSync(path)
+    mkdirSync(path)
+    try {
+      expect(await run.open('t1')).toEqual({ version: STREAM_VERSION, error: 'ENGINE_TRANSCRIPT_REFUSED' })
+      expect(warn).not.toHaveBeenCalled()
+      expect(run.streams.stream('t1')).toBeUndefined()
+      vi.spyOn(run.streams, 'open').mockRejectedValueOnce(new Error('ENGINE_TRANSCRIPT_CHANGED'))
+      expect(await run.open('t2')).toEqual({ version: STREAM_VERSION, error: 'ENGINE_TRANSCRIPT_CHANGED' })
+      expect(warn.mock.calls).toEqual([['[engine pi] LIVE_OPEN_FAILED']])
+    } finally { await run.close() }
+  })
+
+  // What is empty, or not there yet, is not what is refused.
+  it.each(['pi', 'cursor'])('%s: an empty transcript opens its stream and is tailed, never refused', async engine => {
+    const path = file([]), run = tailing(engine, path)
+    try {
+      expect((await run.open('t')).answer).toMatchObject({ lines: 0, offset: 0, historyTurnOpen: false, frames: [] })
+      expect(run.watcher.tails('s', path)).toBe(true)
+      expect(await run.drained('t')).toEqual([])
+      appendFileSync(path, written('one'))
+      const frames = await run.drained('t')
+      expect(frames).toEqual([expect.objectContaining({ events: [started('one')] })])
+      expect(frames[0]).not.toHaveProperty('refused')
+    } finally { await run.close() }
+  })
+
+  it('a fresh, empty transcript whose id is above 2^53 opens, and its first line is a frame the core takes, stamped exactly', async () => {
+    const path = file([]), run = tailing('pi', path)
+    ids(path, LARGE_INO)
+    try {
+      const { answer } = await run.open('t')
+      expect(answer).toMatchObject({ offset: 0 })
+      expect(streamOpened(JSON.parse(JSON.stringify(answer)))).toBe(true)
+      appendFileSync(path, written('one'))
+      const frames = await run.drained('t')
+      expect(frames.map(frame => frame.events)).toEqual([[started('one')]])
+      for (const frame of frames) expect(streamFrame(JSON.parse(JSON.stringify(frame)))).toBe(true)
+      expect(frames.at(-1)!.stamp).toMatchObject({ inode: '10414574138342295' })
+    } finally { await run.close() }
+  })
+
+  it('refuses a resume whose stamp names another file of the same bytes, whose id differs only past 2^53', async () => {
+    const path = file([{ events: [started('old')], open: true }]), run = tailing('pi', path)
+    ids(path, LARGE_INO)
+    try {
+      const { offset, stamp } = (await run.open('t1')).answer
+      run.streams.clear()
+      ids(path, NEAR_INO)
+      expect(await run.ask(STREAM_OPEN, { token: 't2', live: false, held: false, resume: { turnOpen: false, offset, stamp },
+        session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: path, store: null } }))
+        .toEqual({ version: STREAM_VERSION, error: 'ENGINE_TRANSCRIPT_CHANGED' })
+    } finally { await run.close() }
+  })
+
+  it.each([['pi', 'empty', true], ['pi', 'empty', false], ['pi', 'missing', true], ['pi', 'missing', false],
+    ['cursor', 'empty', true], ['cursor', 'missing', false]] as const)('%s: a transcript found later and %s is tailed, never refused (from its start: %s)', async (engine, is, fromStart) => {
+    const path = file([]), run = tailing(engine, null)
+    if (is === 'missing') rmSync(path)
+    try {
+      await run.open('t')
+      expect((await run.ask(STREAM_OP, { op: 'tail', token: 't', path, fromStart })).answer).toMatchObject({ frames: [] })
+      expect(await run.drained('t')).toEqual([])
+      appendFileSync(path, written('one'))
+      const frames = await run.drained('t')
+      expect(frames).toEqual([expect.objectContaining({ events: [started('one')] })])
+      expect(frames[0]).not.toHaveProperty('refused')
+    } finally { await run.close() }
+  })
+
+  it('a refused tail ends its stream in one frame, its last whatever it is told again, and the core ends the stream', async () => {
+    const run = setup(), path = file([])
+    await run.open('t1', 'pi', path)
+    const refused = { sessionId: 's-t1', engine: 'pi', transcriptPath: path }
+    run.listeners.get('refused')!({ ...refused, transcriptPath: '/another' })
+    run.listeners.get('refused')!({ ...refused, sessionId: 'nobody' })
+    expect(run.streams.stream('t1')!.frames()).toEqual([])
+    run.listeners.get('refused')!(refused)
+    run.listeners.get('refused')!(refused)
+    run.listeners.get('rewritten')!(refused)
+    run.line('s-t1', 'pi', { events: [started('after')] }, 10)
+    run.listeners.get('history')!({ sessionId: 's-t1', engine: 'pi', lines: [{ text: JSON.stringify({ events: [started('after')] }), next: 10 }] })
+    expect((await run.ask(STREAMS_WAIT, { acks: {} })).answer).toEqual({ pages: [{ token: 't1', frames: [end] }], lost: [] })
+    expect(run.streams.all().map(stream => stream.token)).toEqual(['t1'])
+    await run.ask(STREAM_OP, { op: 'forget', token: 't1' })
+    expect(run.streams.all()).toEqual([])
+  })
+
+  // An older core takes the last frame as one with nothing in it, and follows a stream that has ended.
+  it('a refused stream is lost once its last frame is taken, and a core that did not know opens it again', async () => {
+    const run = setup(), path = file([])
+    await run.open('t1', 'pi', path)
+    run.line('s-t1', 'pi', { events: [started('before')] }, 10)
+    run.listeners.get('refused')!({ sessionId: 's-t1', engine: 'pi', transcriptPath: path })
+    expect((await run.ask(STREAMS_WAIT, { acks: { t1: 1 } })).answer).toEqual({ pages: [{ token: 't1', frames: [end] }], lost: [] })
+    expect((await run.ask(STREAMS_WAIT, { acks: { t1: 2 } })).answer).toEqual({ pages: [], lost: ['t1'] })
+    expect(run.streams.all()).toEqual([])
+    expect(await run.ask(STREAM_OP, { op: 'close', token: 't1' })).toMatchObject({ error: 'ENGINE_STREAM_GONE' })
+  })
+
+  it.skipIf(win)('the stream it opens then is refused, and nothing is tailed', async () => {
+    const path = file([])
+    writeFileSync(path, written('one'))
+    const run = tailing('pi', path)
+    try {
+      await run.open('t1')
+      rmSync(path)
+      mkdirSync(path)
+      expect(await run.drained('t1')).toEqual([end])
+      expect((await run.ask(STREAMS_WAIT, { acks: { t1: 1 } })).answer).toEqual({ pages: [], lost: ['t1'] })
+      expect(await run.open('t2')).toEqual({ version: STREAM_VERSION, error: 'ENGINE_TRANSCRIPT_REFUSED' })
+      expect(run.streams.all()).toEqual([])
+      expect(run.watcher.tails('s', path)).toBe(false)
+    } finally { await run.close() }
+  })
+
+  it('a refused stream the core forgets is not lost to it', async () => {
+    const run = setup(), path = file([])
+    await run.open('t1', 'pi', path)
+    await run.open('t2', 'pi', path)
+    run.listeners.get('refused')!({ sessionId: 's-t1', engine: 'pi', transcriptPath: path })
+    run.line('s-t2', 'pi', { events: [started('two')] }, 10)
+    expect((await run.ask(STREAMS_WAIT, { acks: {} })).answer.pages.map((page: { token: string }) => page.token)).toEqual(['t1', 't2'])
+    await run.ask(STREAM_OP, { op: 'forget', token: 't1' })
+    expect((await run.ask(STREAMS_WAIT, { acks: { t1: 1, t2: 1 } })).answer).toEqual({ pages: [], lost: [] })
+    expect(run.streams.all().map(stream => stream.token)).toEqual(['t2'])
+  })
+
+  it('a refused stream is not tailed again, wherever its transcript is said to be', async () => {
+    const run = setup(), path = file([]), other = file([])
+    await run.open('t1', 'pi', path)
+    run.listeners.get('refused')!({ sessionId: 's-t1', engine: 'pi', transcriptPath: path })
+    run.watcher.addSession.mockClear()
+    for (const found of [path, other]) {
+      expect((await run.ask(STREAM_OP, { op: 'tail', token: 't1', path: found, fromStart: true })).answer.frames).toEqual([end])
+    }
+    expect(run.watcher.addSession).not.toHaveBeenCalled()
+  })
+
+  it.skipIf(win).each(['pi', 'cursor'])('%s: a held stream whose transcript is refused ends once it is let go', async engine => {
+    const path = file([])
+    writeFileSync(path, written('one'))
+    const run = tailing(engine, path)
+    try {
+      await run.open('t', path, true)
+      rmSync(path)
+      mkdirSync(path)
+      expect(await run.drained('t')).toEqual([])
+      expect((await run.ask(STREAM_OP, { op: 'release', token: 't' })).answer.frames).toEqual([end])
+    } finally { await run.close() }
+  })
+
+  // In a process of its own, bounded: a drain that never returns must not stop this one. Only what is said goes to its
+  // output, so the tail's own log line is not read as what it said.
+  it.each(['pi', 'cursor'])('%s: a held stream\'s drain returns, and its release delivers what was written meanwhile, once', engine => {
+    const run = inChild(`const { createOtherStreams } = await src('engines/others/streams.ts'), { otherStreamRequests } = await src('engines/others/streamRequests.ts')
+      const { Watcher } = await src('watcher/watcher.ts'), p = await src('engines/worker/otherStreamProtocol.ts'), fs = await import('node:fs'), [file, engine] = args
+      console.log = () => {}
+      class Fake {
+        turnOpen = false
+        ingest(line) { const record = JSON.parse(line); if (record.open !== undefined) this.turnOpen = record.open; return record.events ?? [] }
+        closeTurn() { const was = this.turnOpen; this.turnOpen = false; return was ? [{ type: 'turn_ended', payload: {} }] : [] }
+      }
+      const code = { PiNormalizer: Fake, CursorNormalizer: Fake, loadCursorPendingTasks: async () => [], removeCursorPendingTasks: async () => {} }
+      const watcher = new Watcher(), warned = []
+      const streams = createOtherStreams({ watcher, load: async () => code, log() {}, warn: (line) => warned.push(line), dataDir: '/no/such/data' })
+      const requests = otherStreamRequests({ streams })
+      const ask = async (type, payload) => (await requests[type]({ version: p.STREAM_VERSION, ...payload }, { owner: true, local: true })).answer
+      const events = async (op) => (await ask(p.STREAM_OP, { op, token: 't' })).frames.map((frame) => frame.events)
+      const write = (message) => fs.appendFileSync(file, JSON.stringify({ events: [{ type: 'turn_started', payload: { userMessage: message } }], open: true }) + '\\n')
+      await ask(p.STREAM_OPEN, { token: 't', live: false, held: true, session: { agentId: 'a', sessionId: 's', engine, transcriptPath: file, store: null } })
+      write('one')
+      watcher.watcher.emit('unlink', file)
+      const drained = await events('drain')
+      write('two')
+      const released = await events('release')
+      const again = await events('drain')
+      say({ drained, released, again, warned })`, [file([]), engine], 10_000)
+    expect(run.ended, 'the drain did not return').toBe(true)
+    expect(run.said).toEqual({ drained: [], released: [[started('one')], [started('two')]], again: [[started('one')], [started('two')]], warned: [] })
+  })
+
+  it.skipIf(win).each(['pi', 'cursor'])('%s: once a refused transcript is a regular file again, what it holds is history to the stream opened next, and none of it live', async engine => {
+    const path = file([])
+    writeFileSync(path, written('one'))
+    const run = tailing(engine, path)
+    try {
+      await run.open('t1')
+      rmSync(path)
+      mkdirSync(path)
+      expect(await run.drained('t1')).toEqual([end])
+      expect(run.watcher.tails('s', path)).toBe(false)
+      rmSync(path, { recursive: true })
+      writeFileSync(path, written('one', 'two'))
+      expect(await run.drained('t1')).toEqual([end])
+      await run.ask(STREAM_OP, { op: 'forget', token: 't1' })
+      expect((await run.open('t2')).answer).toMatchObject({ lines: 2, lastStarted: started('two'), frames: [] })
+      expect(await run.drained('t2')).toEqual([])
+      appendFileSync(path, written('three'))
+      expect((await run.drained('t2')).map(frame => frame.events)).toEqual([[started('three')]])
+    } finally { await run.close() }
+  })
+
+  it.skipIf(win).each([['pi', true], ['pi', false], ['cursor', true], ['cursor', false]] as const)('%s: a transcript found later and refused ends its stream, and none of what it holds is live (from its start: %s)', async (engine, fromStart) => {
+    const path = file([]), run = tailing(engine, null)
+    rmSync(path)
+    mkdirSync(path)
+    try {
+      await run.open('t1')
+      expect((await run.ask(STREAM_OP, { op: 'tail', token: 't1', path, fromStart })).answer.frames).toEqual([end])
+      rmSync(path, { recursive: true })
+      writeFileSync(path, written('one'))
+      expect(await run.drained('t1')).toEqual([end])
+      await run.ask(STREAM_OP, { op: 'forget', token: 't1' })
+      expect((await run.open('t2', path)).answer).toMatchObject({ lines: 1, lastStarted: started('one'), frames: [] })
+      appendFileSync(path, written('two'))
+      expect((await run.drained('t2')).map(frame => frame.events)).toEqual([[started('two')]])
+    } finally { await run.close() }
   })
 
   it('logs named failures without parser, store, or task error content', async () => {
@@ -317,7 +658,7 @@ describe('the other engines\' live streams, in their worker', () => {
   it('keeps a replacement reader when the retired reader drains and its final acknowledgement releases budget', async () => {
     const run = setup({ limits: { totalBytes: 2_000 } })
     const session = { agentId: 'a', sessionId: 'same', engine: 'devin', transcriptPath: null, store: '/db/x.db' }
-    const open = (token: string) => run.ask(STREAM_OPEN, { token, session, live: false, abandon: false, held: false })
+    const open = (token: string) => run.ask(STREAM_OPEN, { token, session, live: false, held: false })
     const events: LiveEvent[] = [{ type: 'text_delta', payload: { content: 'x'.repeat(900) } }]
     await open('old')
     const old = readers[0]
@@ -363,7 +704,7 @@ describe('the other engines\' live streams, in their worker', () => {
     const streams = createOtherStreams({ watcher, load: async () => code as never, dataDir: dirname(path), limits: { foldBytes: 128 } })
     const requests = otherStreamRequests({ streams })
     try {
-      const reply = await requests[STREAM_OPEN]({ version: STREAM_VERSION, token: 'capped', live: false, abandon: false, held: false,
+      const reply = await requests[STREAM_OPEN]({ version: STREAM_VERSION, token: 'capped', live: false, held: false,
         session: { agentId: 'a', sessionId: 'cursor', engine: 'cursor', transcriptPath: path, store: null } }, { owner: true, local: true })
       if (!reply.error) {
         appendFileSync(path, JSON.stringify({ events: [started('fresh')] }) + '\n')
@@ -386,7 +727,7 @@ describe('the other engines\' live streams, in their worker', () => {
     } })
     const streams = createOtherStreams({ watcher, load: async () => code as never, dataDir: dirname(path), limits: { foldBytes: 128 } })
     try {
-      await streams.open({ token: 'grows', live: false, abandon: false, held: false,
+      await streams.open({ token: 'grows', live: false, held: false,
         session: { agentId: 'a', sessionId: 'cursor', engine: 'cursor', transcriptPath: path, store: null } })
       appendFileSync(path, JSON.stringify({ events: [started('past-the-limit')], padding: 'x'.repeat(300) }) + '\n')
       await watcher.pollSession('cursor')
@@ -483,11 +824,69 @@ describe('the other engines\' live streams, in their worker', () => {
   it('closes a turn the fold leaves open when its engine started again, unless its pane must say, and copilot\'s by its records', async () => {
     const run = setup()
     const open = [{ events: [started('old')], open: true }]
-    expect((await run.open('t1', 'pi', file(open), { abandon: true })).answer).toMatchObject({ historyTurnOpen: true, abandoned: true, turn: { turnOpen: false } })
-    expect((await run.open('t2', 'agy', file(open), { abandon: true })).answer).toMatchObject({ historyTurnOpen: true, abandoned: false, paneCheck: true })
+    const atItsEnd = (path: string) => ({ abandonAt: readFileSync(path).length })
+    const pi = file(open), agy = file(open), copilot = file(open)
+    expect((await run.open('t1', 'pi', pi, atItsEnd(pi))).answer).toMatchObject({ historyTurnOpen: true, abandoned: true, turn: { turnOpen: false } })
+    expect((await run.open('t2', 'agy', agy, atItsEnd(agy))).answer).toMatchObject({ historyTurnOpen: true, abandoned: false, paneCheck: true })
     expect((await run.open('t3', 'copilot', file(open))).answer).toMatchObject({ historyTurnOpen: false })
+    // A turn its records say was over is no turn that died with its engine.
+    expect((await run.open('t5', 'copilot', copilot, atItsEnd(copilot))).answer).toMatchObject({ historyTurnOpen: false, abandoned: false })
     // A live first turn is emitted as the fold, and is no history.
     expect((await run.open('t4', 'pi', file(open), { live: true })).answer).toMatchObject({ historyTurnOpen: false, initial: [started('old')] })
+  })
+
+  const reply = { events: [{ type: 'text_delta', payload: { content: 'part' } }] }
+  const relaunchedAt = (session: { engine: string; transcriptPath: string }) => ({ agentId: 'a', sessionId: 's', store: null, ...session })
+
+  it('folds a relaunched conversation only up to its mark, closes the turn open there, and tails what the new engine wrote after it', async () => {
+    const path = file([{ events: [started('old')], open: true }, reply])
+    const mark = readFileSync(path).length
+    appendFileSync(path, written('new'))
+    const run = tailing('pi', path)
+    try {
+      const { answer } = await run.ask(STREAM_OPEN, { token: 't', live: false, held: false, end: mark, abandonAt: mark,
+        session: relaunchedAt({ engine: 'pi', transcriptPath: path }) })
+      expect(answer).toMatchObject({ abandoned: true, historyTurnOpen: true, lastStarted: started('old'), offset: mark, lines: 2, turn: { turnOpen: false } })
+      expect((await run.drained('t')).map(frame => frame.events)).toEqual([[started('new')]])
+    } finally { await run.close() }
+  })
+
+  it('closes the turn open at a kept boundary again on a later open, and folds on past it as history', async () => {
+    const run = setup()
+    const path = file([{ events: [started('old')], open: true }])
+    const boundary = readFileSync(path).length
+    appendFileSync(path, `${JSON.stringify(reply)}\n`)
+    const { answer } = await run.open('t1', 'pi', path, { abandonAt: boundary })
+    expect(answer).toMatchObject({ abandoned: true, historyTurnOpen: true, lastStarted: started('old'), offset: readFileSync(path).length, lines: 2, turn: { turnOpen: false } })
+    expect(answer.frames.flatMap((frame: { events: LiveEvent[] }) => frame.events)).toEqual([])
+  })
+
+  it('leaves open a turn begun after the boundary: it is the new engine\'s', async () => {
+    const run = setup()
+    const path = file([{ events: [started('old')], open: true }])
+    const boundary = readFileSync(path).length
+    appendFileSync(path, written('new'))
+    expect((await run.open('t1', 'pi', path, { abandonAt: boundary })).answer)
+      .toMatchObject({ abandoned: false, historyTurnOpen: true, lastStarted: started('new'), turn: { turnOpen: true } })
+  })
+
+  it('says nothing died at a kept boundary once the new engine\'s own turn came after it: that turn is the history\'s last', async () => {
+    const run = setup()
+    const path = file([{ events: [started('old')], open: true }])
+    const boundary = readFileSync(path).length
+    appendFileSync(path, written('new') + `${JSON.stringify({ events: [{ type: 'turn_ended', payload: {} }], open: false })}\n`)
+    expect((await run.open('t1', 'pi', path, { abandonAt: boundary })).answer)
+      .toMatchObject({ abandoned: false, historyTurnOpen: false, lastStarted: started('new'), lastEnded: { aborted: false }, turn: { turnOpen: false } })
+  })
+
+  it('opened again after its worker restarted, a turn closed at the boundary stays closed', async () => {
+    const path = file([{ events: [started('old')], open: true }, reply]), run = tailing('pi', path)
+    try {
+      const { answer } = await run.ask(STREAM_OPEN, { token: 't', live: false, held: false,
+        resume: { turnOpen: false, offset: readFileSync(path).length }, session: relaunchedAt({ engine: 'pi', transcriptPath: path }) })
+      expect(answer).toMatchObject({ turn: { turnOpen: false }, frames: [] })
+      expect(await run.drained('t')).toEqual([])
+    } finally { await run.close() }
   })
 
   it('makes the turn ops a Stop, a cancel and a message make, each fenced to the turn it names', async () => {
@@ -522,6 +921,18 @@ describe('the other engines\' live streams, in their worker', () => {
     expect(run.watcher.removeSession).toHaveBeenCalledWith('s-t1')
   })
 
+  // #6170: Command Code's failed turn ends in the same read as its error row: that end says it failed.
+  it('ends a Command Code turn its run error closed as failed, and a plain one as before', async () => {
+    const run = setup()
+    await run.open('t1', 'commandcode', file([]))
+    const ended = { type: 'turn_ended', payload: {} }
+    run.listeners.get('line')!({ sessionId: 's-t1', engine: 'commandcode', text: JSON.stringify({ events: [ended] }) })
+    run.listeners.get('line')!({ sessionId: 's-t1', engine: 'commandcode', text: JSON.stringify({ events: [ended], failed: true }) })
+    const frames = (await run.ask(STREAMS_WAIT, { acks: {} })).answer.pages[0].frames
+    expect(frames.map((f: { events: LiveEvent[]; failure?: string }) => [f.events, f.failure]))
+      .toEqual([[[ended], undefined], [[{ type: 'turn_ended', payload: { error: true } }], 'Error: 500']])
+  })
+
   it('reads a store through its reader, polls it on a drain, and says a Devin turn its provider ended', async () => {
     const run = setup()
     hydrate.open = true
@@ -532,7 +943,7 @@ describe('the other engines\' live streams, in their worker', () => {
     await run.open('t2', 'devin', null)
     readers[1].opts.onTurnAborted!('provider error')
     const frames = (await run.ask(STREAMS_WAIT, { acks: { t1: 1 } })).answer.pages[0].frames
-    expect(frames.at(-1)).toMatchObject({ failure: 'provider error', events: [{ type: 'turn_ended', payload: {} }] })
+    expect(frames.at(-1)).toMatchObject({ failure: 'provider error', events: [{ type: 'turn_ended', payload: { error: true } }] })
     expect((await run.ask(STREAM_OP, { op: 'close', token: 't1' })).answer).toMatchObject({ closed: true, events: [], turn: { turnOpen: false } })
   })
 
@@ -572,7 +983,7 @@ describe('the other engines\' live streams, in their worker', () => {
     const run = setup()
     await run.open('old', 'pi', null)
     run.line('s-old', 'pi', { events: [started('old')] })
-    await run.ask(STREAM_OPEN, { token: 'new', live: false, abandon: false, held: false, session: { agentId: 'a', sessionId: 's-old', engine: 'pi', transcriptPath: null, store: null } })
+    await run.ask(STREAM_OPEN, { token: 'new', live: false, held: false, session: { agentId: 'a', sessionId: 's-old', engine: 'pi', transcriptPath: null, store: null } })
     run.line('s-old', 'pi', { events: [started('new')] })
     const pages = (await run.ask(STREAMS_WAIT, { acks: {} })).answer.pages
     expect(pages.map((page: { token: string }) => page.token).sort()).toEqual(['new', 'old'])

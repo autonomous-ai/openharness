@@ -7,9 +7,9 @@ and creates a Notice with the recap. Job-hunt emails also update the `GLANCE …
 [Sample 1](../01-fo-glance/README.md) screen can draw the numbers.
 
 ```
-Gmail ──IMAP/TLS──▶ mail_to_fo.py ──ws://127.0.0.1:18473/api/local-ws──▶ Harness daemon ──▶ Fo (cloud)
-                                                                              │
-                                                 round device ◀── recap ──────┘
+Gmail ──IMAP/TLS──▶ mail_to_fo.py ──Unix socket──▶ Harness daemon ──▶ Fo (cloud)
+                                                        │
+                           round device ◀── recap ──────┘
 ```
 
 What you'll see on the device (rendered by the firmware's own drawing code):
@@ -108,7 +108,8 @@ python3 mail_to_fo.py --mark-read  # marks the emails sent to Fo as read
 seconds you get `New mail 1234: <subject>`, then Fo's answer. On the first run, **every** unread email in the folder is
 sent, so start with a folder that has few unread emails.
 
-Other options: `--env PATH`, `--state PATH`, `--port N` (default 18473, or the `HARNESS_PORT` variable), `--help`.
+Other options: `--env PATH`, `--state PATH`, `--port N` (the daemon's configured port, which names its socket: default
+18473, or the `HARNESS_PORT` variable), `--help`.
 
 ### When Fo isn't available: `--engine claude`
 
@@ -138,10 +139,10 @@ device.
 ## 6. How the script talks to Harness
 
 No CLI command sends text to an existing harness from a regular terminal (`harness send` is only for agents in the
-same tab), so the script talks to the daemon directly over the loopback WebSocket, like `harness new` does:
+same tab), so the script talks to the daemon directly over its socket, like `harness new` does:
 
-1. Open `ws://127.0.0.1:18473/api/local-ws` (no `Origin` header, no token needed; it accepts connections from this
-   machine only).
+1. Open the daemon's socket, `daemon-<port>.sock` in its data folder (`~/.harness/cli/data` on macOS), and upgrade
+   `/api/local-ws` on it (no `Origin` header, no token; only your account can open it).
 2. Send `{"type":"machine_select","payload":{"machineId":"<id>","localProtocolVersion":1,"tool":true}}`. Get the
    `machineId` from `harness machines list --json` (the `"current":true` row). Wait for the `connected` frame.
 3. Each request is `{"type":"<name>","payload":{…,"requestId":"<uuid>"}}`. The answer is `<name>_result` with the same
@@ -167,7 +168,7 @@ handshake), `cli/src/cloud/service.ts` (`cloud_*`), `cli/src/cloud/fo.ts` (Fo ov
 | You see | What to do |
 |---|---|
 | `NOT_CONNECTED: Fo is not connected` | Connect Fo: Harness Desktop ▸ Settings ▸ Connectors ▸ **Add custom**, URL `https://mcp.api.wajo.ai/fo`, sign in to Wajo in the browser. Run `--check` again. In the meantime you can use `--engine claude`. |
-| `DAEMON_UNREACHABLE: Harness is not running on port 18473` | The daemon isn't running: `harness start` (or open Harness Desktop). `harness status` should say `● running`. |
+| `DAEMON_UNREACHABLE: Harness is not running: …` | The daemon isn't running: `harness start` (or open Harness Desktop). `harness status` should say `● running`. |
 | `NOT_SIGNED_IN` | `harness login`, then `harness start`. |
 | `DISCONNECTED: closed 4404 NO_PEER_LINK` (or `4403 machine mismatch`) | Wrong `machineId`: check that `harness machines list --json` has a `"current":true` row. |
 | `Poll failed: b'[AUTHENTICATIONFAILED] Invalid credentials …'` | Wrong app password, or you used your regular password. Create a new app password (step 2). |

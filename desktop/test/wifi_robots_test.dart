@@ -184,9 +184,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.text(
-          'Harness CLI keeps the connection running when you close Desktop.',
-        ),
+        find.text('Harness keeps the connection running when you close Tim.'),
         findsOneWidget,
       );
     } finally {
@@ -318,7 +316,13 @@ void main() {
       await open(tester, cli, openLocalNetworkSettings: () => opened++);
       final notice = find.byKey(const Key('autonomous-device-network-blocked'));
       expect(notice, findsOneWidget);
-      expect(find.text('Allow Harness on your local network'), findsOneWidget);
+      expect(find.text('Allow Tim on your local network'), findsOneWidget);
+      expect(
+        find.textContaining(
+          'Turn on Tim in Privacy & Security › Local Network',
+        ),
+        findsOneWidget,
+      );
       expect(find.textContaining('No Autonomous robots found'), findsNothing);
       await tester.tap(find.text('Open Settings'));
       expect(opened, 1);

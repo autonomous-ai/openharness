@@ -89,6 +89,8 @@ jobs:
   # Resolve and validate before anything else starts. A malformed tag fails here in seconds.
   version:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       version: ${{ steps.resolve.outputs.version }}
       metadata_path: ${{ steps.resolve.outputs.metadata_path }}
@@ -164,10 +166,21 @@ jobs:
     needs: version
     runs-on: macos-15
     timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      recorded: ${{ steps.record.outputs.recorded }}
     steps:
       - uses: actions/checkout@v7
       - name: Build and verify universal process probe and /dev watch helper
         run: python3 cli/scripts/build-process-images.py --output "$RUNNER_TEMP/process-images.json"
+      # publish takes only this file. A dot after each character: GitHub may drop an output.
+      - name: Record the file
+        id: record
+        run: |
+          set -euo pipefail
+          sum="$(shasum -a 256 <"$RUNNER_TEMP/process-images.json" | cut -d' ' -f1 | sed 's/./&./g')"
+          echo "recorded=process-images.json=$sum" >>"$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: process-images
@@ -178,9 +191,9 @@ jobs:
   # No vitest gate here. The full suite (ci.yml) runs on demand — but NOTE that ci.yml has no
   # `push` trigger and main also takes direct pushes, so a tagged commit has NOT necessarily been
   # through it. What stands between a tag and the fleet is exactly what `publish` runs itself:
-  # `tsc --noEmit` below (esbuild only strips types, it never checks them) and upload-cli.sh's own
+  # `npm run typecheck` below (esbuild only strips types, it never checks them) and upload-cli.sh's own
   # bundle/version checks. The vitest run was dropped on 2026-09-11 after v0.2.16_cli was held up
-  # by a slow test on a cold runner rather than by a bug; typecheck stays because it is ~15s and is
+  # by a slow test on a cold runner rather than by a bug; typecheck stays because it is
   # the one thing cheap enough to keep in front of a publish that every daemon installs within a
   # minute and that cannot be undone.
   publish:
@@ -200,16 +213,22 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: process-images
           path: .process-images
 
+      - name: Check the file is the one process-images recorded
+        env:
+          RECORDED: ${{ needs.process-images.outputs.recorded }}
+        run: |
+          bash scripts/check-recorded.sh process-images uploaded .process-images process-images.json
+
       - uses: actions/setup-node@v7
         with:
-          # THE runtime pin — the managed Node the shipped CLI actually executes on (see the same
-          # pin and its full rationale in ci.yml's `pin` step). Bump the two together, never one.
-          node-version: 24.22.2
+          # THE runtime pin, the root .node-version: the managed Node the shipped CLI actually executes on.
+          # test_node_pin.py holds each copy of it (ci.yml's CLI_NODE_VERSION and the rest) to it.
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: cli/package-lock.json
 
@@ -218,7 +237,7 @@ jobs:
 
       # Typecheck only — see the note above `publish` for why this one check stays and vitest does
       # not. Before auth on purpose: a type error should fail the release without ever touching GCP.
-      - run: npx tsc --noEmit
+      - run: npm run typecheck
         working-directory: cli
 
       # Same two-step auth as `preflight` above, and the same cutover note applies: delete the key
@@ -232,7 +251,7 @@ jobs:
 
       # From the repo root, the way `make upload-cli` calls it. The script bundles with
       # ADAPTER_VERSION="$VERSION" baked in, refuses to upload if `node dist/cli.js version` does
-      # not read back that exact string, uploads cli.js + notify.mjs to harness/cli/$VERSION/, then
+      # not read back that exact string, uploads cli.js + notify.mjs + inbox.mjs to harness/cli/$VERSION/, then
       # merges the `cli` key into $METADATA_PATH.
       #
       # Expect `>> could not read remote metadata` on a dry run: METADATA_PATH points at a file that
@@ -281,7 +300,7 @@ jobs:
               if (!entry) throw new Error("manifest has no `cli` key")
               if (entry.version !== want) throw new Error(`manifest says ${entry.version}, expected ${want}`)
 
-              for (const [key, file] of [["cli", "cli.js"], ["notify", "notify.mjs"]]) {
+              for (const [key, file] of [["cli", "cli.js"], ["notify", "notify.mjs"], ["inbox", "inbox.mjs"]]) {
                 const ref = entry[key]
                 if (!ref || !ref.url || !ref.sha256) throw new Error(`${key}: manifest entry has no url/sha256`)
                 const res = await fetch(ref.url, { cache: "no-store" })
@@ -347,16 +366,32 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     environment: release
+    outputs:
+      signed: ${{ steps.record.outputs.signed }}
     steps:
       - uses: actions/checkout@v7
         with:
           sparse-checkout: |
             /.github/actions/windows-signing/
+            /scripts/check-recorded.sh
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: harness-pty-windows-*
           path: .pty
+      # The signing action signs every program under the folder: only pty-build's files, with nothing beside them.
+      - name: Check the files are the ones pty-build recorded
+        shell: bash
+        env:
+          RECORDED: ${{ needs.pty-build.outputs.x64 }} ${{ needs.pty-build.outputs.arm64 }}
+        run: |
+          set -euo pipefail
+          files=(harness-pty-windows-{x64,arm64}/{harness-pty.exe,harness-launch.exe,harness.exe,conpty.dll,OpenConsole.exe,harness-serial.exe})
+          bash scripts/check-recorded.sh pty-build signed .pty "${files[@]}"
+          if [[ "$(find .pty -type f | wc -l)" -ne "${#files[@]}" ]]; then
+            echo "::error::The artifacts hold a file pty-build did not record; nothing was signed: start a new run; a release goes out as the next version"
+            exit 1
+          fi
       - uses: ./.github/actions/windows-signing
         with:
           path: .pty
@@ -367,6 +402,17 @@ jobs:
           endpoint: ${{ vars.SIGNING_ENDPOINT }}
           account: ${{ vars.SIGNING_ACCOUNT }}
           profile: ${{ vars.SIGNING_PROFILE }}
+      # After the last change to a file: windows-staging takes only these.
+      - name: Record the signed files
+        id: record
+        shell: bash
+        run: |
+          set -euo pipefail
+          recorded=
+          for name in harness-pty-windows-{x64,arm64}/{harness-pty.exe,harness-launch.exe,harness.exe,conpty.dll,OpenConsole.exe,harness-serial.exe}; do
+            recorded+=" $name=$(sha256sum <".pty/$name" | cut -d' ' -f1 | sed 's/./&./g')"
+          done
+          echo "signed=${recorded# }" >>"$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: harness-pty-windows-x64
@@ -394,11 +440,18 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.22.2
-      - uses: actions/download-artifact@v4
+          node-version-file: .node-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: harness-pty-windows-*
           path: .pty
+      # pty-sign's files, or pty-build's while signing is off.
+      - name: Check the files are the ones the job before recorded
+        env:
+          MAKER: ${{ needs.pty-sign.result == 'skipped' && 'pty-build' || 'pty-sign' }}
+          RECORDED: ${{ needs.pty-sign.result == 'skipped' && format('{0} {1}', needs.pty-build.outputs.x64, needs.pty-build.outputs.arm64) || needs.pty-sign.outputs.signed }}
+        run: |
+          bash scripts/check-recorded.sh "$MAKER" uploaded .pty harness-pty-windows-{x64,arm64}/{harness-pty.exe,harness-launch.exe,harness.exe,conpty.dll,OpenConsole.exe,harness-serial.exe}
       - name: Authenticate to GCP (workload identity federation)
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
         with:
@@ -417,15 +470,12 @@ jobs:
             const fs = require("node:fs")
             const cli = JSON.parse(fs.readFileSync("released.json", "utf8")).cli
             if (!cli || cli.version !== process.env.VERSION) throw new Error(`the released manifest is not ${process.env.VERSION}`)
-            fs.writeFileSync("cli-entry.json", JSON.stringify(cli))
+            fs.writeFileSync("cli-entry.json", JSON.stringify({ cli }))
           JS
-          # The existing staging manifest, or {} only when it is confirmed absent: any other failure aborts, so the
-          # merge never drops the keys of a manifest it could not read (cli/scripts/lib/gcs.sh).
-          source cli/scripts/lib/gcs.sh
-          fetch_manifest "gs://${GCS_BUCKET}/${STAGING_PREFIX}/cli/metadata.json" staging.json "${STAGING_PREFIX}/cli/metadata.json"
-          node cli/scripts/lib/runtimeManifest.mjs key staging.json staging.next.json cli cli-entry.json
-          gcloud storage cp --cache-control="no-cache, no-store, must-revalidate" --content-type=application/json \
-            staging.next.json "gs://${GCS_BUCKET}/${STAGING_PREFIX}/cli/metadata.json"
+          # The one manifest write (#5421): read at a generation ({} only when gcloud says it is not there), the cli
+          # entry merged, every other key kept, and written over that generation; another publish in between is read
+          # and merged again.
+          python3 -I scripts/gcs_manifest.py "gs://${GCS_BUCKET}/${STAGING_PREFIX}/cli/metadata.json" keys cli-entry.json
       - name: Publish install.ps1 to staging
         run: bash cli/scripts/upload-install-ps1.sh
       - name: Read staging back the way install.ps1 will
@@ -442,6 +492,13 @@ jobs:
             const main = async () => {
               const cli = (await json("cli/metadata.json")).cli
               if (!cli || cli.version !== process.env.VERSION) throw new Error(`staging cli is ${cli && cli.version}`)
+              // install.ps1 downloads inbox.mjs from this entry: the dial's follower starts on it, not on cli.js.
+              const inbox = cli.inbox
+              if (!inbox || !inbox.url) throw new Error("staging cli has no inbox")
+              const served = await fetch(inbox.url, { cache: "no-store" })
+              if (!served.ok) throw new Error(`inbox: GET ${inbox.url} -> ${served.status}`)
+              const inboxBytes = Buffer.from(await served.arrayBuffer())
+              if (crypto.createHash("sha256").update(inboxBytes).digest("hex") !== String(inbox.sha256).toLowerCase() || inboxBytes.length !== inbox.size) throw new Error("inbox: served inbox bytes differ")
               const pty = (await json("pty/metadata.json")).pty || {}
               for (const key of ["win32-x64", "win32-arm64"]) {
                 const entry = pty[key]
@@ -456,7 +513,7 @@ jobs:
               if (!node["win32-x64"] || !node["win32-arm64"]) console.log("::warning::staging has no Windows Node yet: run the Node runtime for Windows workflow")
               const script = await (await fetch(`https://cdn.autonomous.ai/${process.env.STAGING_PREFIX}/cli/install.ps1`, { cache: "no-store" })).text()
               if (!script.includes(`$HarnessManifestBase = '${base}'`)) console.log("::warning::the CDN does not serve the staging install.ps1 yet")
-              console.log(`staging ${process.env.VERSION}: cli, pty x64 + arm64 verified`)
+              console.log(`staging ${process.env.VERSION}: cli, inbox, pty x64 + arm64 verified`)
             }
             main().catch((error) => { console.error(`::error::${error.message}`); process.exit(1) })
           JS
@@ -515,7 +572,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.22.2
+          node-version-file: .node-version
       - name: Authenticate to GCP (workload identity federation)
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
         with:
@@ -643,6 +700,7 @@ jobs:
           |---|---|
           | \`cli.js\` | [download](${base}/cli.js) |
           | \`notify.mjs\` | [download](${base}/notify.mjs) |
+          | \`inbox.mjs\` | [download](${base}/inbox.mjs) |
           EOF
           echo "::group::RELEASE_NOTES.md"; cat RELEASE_NOTES.md; echo "::endgroup::"
 

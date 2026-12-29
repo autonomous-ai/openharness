@@ -11,6 +11,8 @@
 
 #include "cable/cable_machines.h"   // cable_machine_t
 #include "cable/cable_types.h"      // cable_app_t, cable_swarm_t, cable_swarm_members_t, cable_tile_t
+#include "pod/needs.h"              // ht_need_t
+#include "pod/pod_model.h"          // pod_link_hint_t
 
 // ---- caps (bytes, NUL included) ----
 #define PRO_VERB_BYTES     128   // turn.started / turn.activity `text`
@@ -22,9 +24,15 @@
 // ---- link ----
 // The session came up (`welcome`) or went down (cable gone, 15 s of silence). `machine` is the cabled computer's name
 // (never NULL when up; NULL when down). Called on the transition, and again if a welcome names another computer: that
-// one forgets the last computer's apps.
+// one forgets the last computer's apps. Either way up, the computer's lock is forgotten (#5553).
 // A drop clears everything the daemon told us: pro_app must forget busy agents, abort a sweep and a recording.
 void pro_app_link(bool up, const char *machine);
+// The same computer back inside the screen's 15 s hold: what the link knew stays, but the library request the unplug
+// dropped is gone, so the next tick asks for the library again. A new session: the computer's lock is forgotten.
+void pro_app_relink(void);
+// What the first screen tells a person while no session is up: POD_HINT_NO_COMPUTER with no USB host on the cable for
+// 300 ms, POD_HINT_OPEN_APP once a host has gone 5 s with no welcome, else POD_HINT_NONE. Called only on a change.
+void pro_app_link_hint(pod_link_hint_t hint);
 
 // ---- roster ----
 // `host`: the app the agent lives in ("codex", "vscode", ...), NULL or "" when not said, always shorter than 16 B.
@@ -94,17 +102,63 @@ void pro_app_notif_seen(const char *id, const char *token);
 // request is the question's request id: with the prompt it tells a re-sent question from a new one. list: the daemon tells
 // it again (`tier: "list"`), so it is filed as an open question with no beep, no wake and no toast.
 void pro_app_question(const char *id, const char *request, const char *text, bool list);
-void pro_app_question_close(const char *id);
+// request (1..63 B) is the closed question's: the daemon also closes a card's or a wait's question of the same agent, so a
+// close that names another request leaves the stored one asking.
+void pro_app_question_close(const char *id, const char *request);
 
 // The daemon's surface moved to this agent.
 void pro_app_focus(const char *id);
+
+// A `toast`: one line the daemon says to every device (#5364), non-empty; the cable hands at most PRO_VERB_BYTES - 1 B, and
+// the notice and its waiting slot hold 79 B of it, cut on a codepoint. It never interrupts the person: shown as the
+// notice while no Needs you card or Talk is up, else it waits for them to close, in one slot (a newer toast replaces it);
+// one that waited longer than PRO_TOAST_WAIT_MS is stale and never shown. A card or Talk that comes up ends it.
+#define PRO_TOAST_WAIT_MS 10000
+void pro_app_toast(const char *text);
+
+// ---- Needs you (`needs: "v1"`, cable.md section 2) ----
+// Whether the welcome listed `needs` and, with it, `needsText`. Called on every welcome, a keepalive one too, and before the
+// link callback of a first one: off forgets the rows, the texts and the screen. The Pro's also reads `needsIgnore` from the
+// cable here, so a later welcome without it turns the card's ✕ back to a set-aside.
+void pro_app_needs_on(bool needs, bool text);
+// The whole list of a `needs` frame, newest first, replacing the last one: 0..HT_NEEDS_MAX rows, each whole (a row with a
+// field missing or too long is not delivered), state and scroll 0. A frame whose list is not an array is
+// not delivered.
+void pro_app_needs(const ht_need_t *rows, int count);
+// A card's whole text (`needs.text`): id 1..15 B, text 1..959 B, never cut. Only with both features.
+void pro_app_needs_text(const char *id, const char *text);
+// `clarify.result`: id 1..15 B, request 1..23 B. message NULL: none, or one too long for the page's line (120 B).
+void pro_app_clarify_result(const char *id, const char *request, bool ok, const char *message);
+
+// ---- the two asks (#5643, cable.md) ----
+// Whether the welcome lists `ask`: the pet's hold opens Status and Needs me (pod_ui_asks_on). Called on every welcome,
+// a keepalive one too.
+void pro_app_asks_on(bool on);
+// `ask.done`, checked whole: agentId 1..47 B, ask "status" or "needs", ok a bool.
+void pro_app_ask_done(const char *agent, const char *ask, bool ok);
+
+// ---- the wall clock (`clock` in the hello: cable.md section 2) ----
+// A `clock` frame, checked whole: epoch_s is UTC seconds, offset_min is -720..840 minutes east of UTC.
+void pro_app_wall(uint32_t epoch_s, int offset_min);
+
+// ---- the computer locked and unlocked (`wake` and `glass` in the hello, #5553) ----
+// A `wake` frame: the person is back at the computer, so a dark glass lights, with no beep, to the card that is up or
+// the rest screen, ready to be glanced at; a lit one stays as it is, with no count. Only inside a session.
+void pro_app_host_wake(void);
+// A `sleep` frame: the computer locked, so a lit glass goes dark, with no beep, as the button's hold darkens it; a dark
+// one stays dark; a voice under way (a recording, or its start or send) keeps it lit, and it goes dark 1 min after the
+// voice ends. Until the next `wake`, the session's end or a new session, a glass lit again goes dark after 1 min with
+// no touch. Only inside a session.
+void pro_app_host_sleep(void);
 
 // ---- voice ----
 enum { PRO_VOICE_OK = 0, PRO_VOICE_ERROR = 1 };
 // The reply to the recording pro_cable_voice_begin started (a reply for another upload id is dropped).
 // PRO_VOICE_OK: `text` is the agent id it was routed to ("" if none). pro_cable already sent voice.confirm when the
 // daemon asked for one. PRO_VOICE_ERROR: `text` is the daemon's message ("" if none). Either ends the voice state.
-void pro_app_voice_result(int kind, const char *text);
+// `upload_id`: the reply's (NULL: none named). One that names another recording than the one opened last is dropped:
+// the cable holds the last turn's id until the next voice.begin goes out, and that turn's late reply must not end the next.
+void pro_app_voice_result(int kind, const char *text, const char *upload_id);
 
 // ---- machines ----
 // The machine list as applied (after `machines.end` or a `machine.updated` that changed a row), only when it

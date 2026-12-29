@@ -1,0 +1,12 @@
+{
+  "id": "pbs_Rk7vT2qLx9Wm",
+  "object": "shipment",
+  "reference": "TC-2050",
+  "service": "standard",
+  "status": "label_created",
+  "tracking_no": "PB4185520937",
+  "eta": null,
+  "label": { "url": "https://files.parcelbrae.com/labels/pbs_Rk7vT2qLx9Wm.pdf", "format": "pdf" },
+  "parcel": { "weight_g": 640 },
+  "created": "2026-11-28T09:14:52Z"
+}

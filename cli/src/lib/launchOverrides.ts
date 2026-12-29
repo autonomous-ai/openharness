@@ -45,6 +45,7 @@ import type { publishGridConfigDir } from './publishedGridConfig.js'
 import { nativeHookLocations } from '../engines/kit/nativeLocations.js'
 import { hooksHeldDetail } from '../engines/kit/hooksHeldDetail.js'
 import { OPENCLAW_LOCAL } from '../engines/openclaw/contract.js'
+import { WindowsLaunchRefused } from './windows/launch.js'
 
 export interface LaunchOverrides {
   native?: NativeLaunch
@@ -397,7 +398,8 @@ async function prepareBaseLaunchOverrides(
           args.push(...handOff.args)
         } catch (error) {
           const detail = `could not write ${engine}'s grid configuration · ${error instanceof Error ? error.message : error}`
-          return { ok: false, error: 'GRID_CONFIG_FAILED', detail, ...(deps.native ? { unavailable: 'native' } : {}) }
+          // A launch Windows cannot make is refused, never held: no retry makes it (lib/windows/launch.ts).
+          return { ok: false, error: 'GRID_CONFIG_FAILED', detail, ...(deps.native && !(error instanceof WindowsLaunchRefused) ? { unavailable: 'native' } : {}) }
         }
       }
       // Derived from what this launch actually provides (the config-dir variable included), so an

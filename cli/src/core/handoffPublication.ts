@@ -4,13 +4,16 @@ import { performance } from 'node:perf_hooks'
 import { controlTranscriptEvidence, transcriptEvidence } from '../engines/transcriptBindings.js'
 import { NativeFiles } from '../engines/kit/nativeFiles.js'
 import { nativeFileKey, verifyNativePathFacts } from '../engines/kit/nativePaths.js'
-import { HANDOFF_DEADLINE_MS, HandoffError, handoffExcludeText, handoffSessionFact, nativeContentVersion,
+import { HANDOFF_DEADLINE_MS, HandoffError, forkHolders, handoffExcludeText, handoffSessionFact, nativeContentVersion,
   type HandoffPermit, type PreparedHandoff } from '../lib/handoffAuthority.js'
 import { handoffGitRoute } from '../lib/handoffGit.js'
 import { verifyHandoffVersion } from '../lib/handoffFiles.js'
 import { isSubagentTranscript } from '../lib/subagentTranscript.js'
-import { SQLITE_BACKED_ENGINES } from '../lib/sqliteRead.js'
+import { STORE_ENGINES } from '../engines/otherEngines.js'
 import { publishHandoff } from '../lib/handoffPublication.js'
+import { runGuestCommand } from '../lib/guestRunner.js'
+import { privateFolders } from '../lib/windows/privateFolder.js'
+import { hostPlatform } from '../engines/kit/windowsFiles.js'
 import { validateHandoff } from '../lib/handoffValidation.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { TurnSource } from '../lib/sessionSearch/sessionTurns.js'
@@ -23,12 +26,22 @@ export interface HandoffPublicationDeps {
   now?(): number
   /** How long a discovery or a selection is kept for its request: the request's deadline. */
   deadlineMs?: number
+  /** Makes the project's handoff folder owner-only before [until], the request's end by [now]; by default
+   *  handoffPrivateFolder's. */
+  privateFolder?: (path: string, until: number) => Promise<void>
+}
+/** On Windows, where a POSIX mode is ignored and a folder inherits its repository's access, the core runs icacls (and
+ *  whoami, once) for each handoff (#4946); elsewhere the modes the files are made with suffice. */
+export function handoffPrivateFolder(platform: NodeJS.Platform = hostPlatform(), now: () => number = () => performance.now())
+  : ((path: string, until: number) => Promise<void>) | undefined {
+  return platform === 'win32' ? privateFolders({ runner: runGuestCommand, log: line => console.warn(line), now }) : undefined
 }
 const hold = (): never => { throw new HandoffError('IDENTITY_UNAVAILABLE') }
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 export function createHandoffPublisher(deps: HandoffPublicationDeps) {
   const now = deps.now ?? (() => performance.now())
   const keptMs = deps.deadlineMs ?? HANDOFF_DEADLINE_MS
+  const privateFolder = deps.privateFolder ?? handoffPrivateFolder(hostPlatform(), now)
   const discoveries = new Map<string, { found: Pick<TurnSource, 'engine' | 'sessionId' | 'transcriptPath'> | null; until: number }>()
   const located = new Map<string, { path: string | null; until: number }>()
   const locatorKey = (engine: string, id: string, profile?: string) => JSON.stringify([engine, id, profile ?? null])
@@ -45,6 +58,9 @@ export function createHandoffPublisher(deps: HandoffPublicationDeps) {
       engine: source.engine, sessionId: source.sessionId, transcriptPath: source.transcriptPath }, until: now() + keptMs })
   }
   const publish = async (prepared: PreparedHandoff, permit: HandoffPermit) => {
+    // A request's span from when the core is asked to publish: the request began a little earlier at its caller, which
+    // may give up first; a late write is still stopped by the permit.
+    const until = now() + keptMs
     try {
       validateHandoff(prepared)
       prepared = structuredClone(prepared)
@@ -70,7 +86,7 @@ export function createHandoffPublisher(deps: HandoffPublicationDeps) {
         for (let index = 0; index < records.length; index++) {
           const owner = records[index], reads = facts.reads.filter(read => read.ownerAgentId === owner.agentId)
           if (reads.length > 1) return hold()
-          let id = owner.sessionId, selectedPath = owner.transcriptPath
+          let id = owner.sessionId, selectedPath = owner.transcriptPath, profile = owner.codexHome ?? undefined
           if (index > 0) {
             const child = records[index - 1], link = child.forkedFrom
             if (!link || typeof link !== 'object' || link.agentId !== owner.agentId
@@ -82,15 +98,20 @@ export function createHandoffPublisher(deps: HandoffPublicationDeps) {
             if (id) {
               const candidates = link.sessionId ? [link.transcriptPath?.includes(id) ? link.transcriptPath : null,
                 owner.sessionId === id ? owner.transcriptPath : null] : [owner.transcriptPath]
-              selectedPath = candidates.find(path => {
-                if (!path || isSubagentTranscript(path)) return false
-                const proof = transcriptEvidence(owner.engine, path, owner.codexHome ?? undefined)
-                proof.verify(); return proof.valid
-              }) ?? null
-              if (!selectedPath) {
-                const found = located.get(locatorKey(owner.engine, id, owner.codexHome ?? undefined))
-                if (found && found.until >= now()) selectedPath = found.path
+              // The same homes, in the same order, as the preparation asked (lib/agentHandoff.ts inheritHistory).
+              const homes = forkHolders(id, owner, child).map(row => row.codexHome ?? undefined)
+              const found = (home?: string) => {
+                const kept = located.get(locatorKey(owner.engine, id, home))
+                return kept && kept.until >= now() ? kept.path : null
               }
+              const chosen = [...candidates.flatMap(path => homes.map(home => ({ home, path }))),
+                ...homes.map(home => ({ home, path: found(home) }))].find(({ home, path }) => {
+                if (!path || isSubagentTranscript(path)) return false
+                const proof = transcriptEvidence(owner.engine, path, home)
+                proof.verify(); return proof.valid
+              })
+              selectedPath = chosen?.path ?? null
+              if (chosen) profile = chosen.home
             }
           }
           const discovered = discoveries.get(facts.sessions[index].fingerprint)
@@ -102,12 +123,12 @@ export function createHandoffPublisher(deps: HandoffPublicationDeps) {
           if (!reads.length) {
             // A known file must be observed even when its body is empty. An unbound root needs an
             // actual core discovery result; a worker cannot manufacture an empty conversation.
-            if (id && (!(SQLITE_BACKED_ENGINES as readonly string[]).includes(owner.engine) || index > 0)
+            if (id && (!(STORE_ENGINES as readonly string[]).includes(owner.engine) || index > 0)
               || index === 0 && !id && !root.forkedFrom && (!discovered || discovered.until < now() || discovered.found)) return hold()
             continue
           }
           const read = reads[0]
-          if (!id || read.sessionId !== id || read.engine !== owner.engine || read.profile !== (owner.codexHome ?? undefined)
+          if (!id || read.sessionId !== id || read.engine !== owner.engine || read.profile !== profile
             || read.cwd !== owner.cwd || (index > 0 || owner.sessionId) && read.path !== selectedPath
             || deps.ownedByOther(id, owner.agentId) || deps.isRecentlyDeleted(id)) return hold()
           const proof = controlTranscriptEvidence(read.engine, read.sessionId, read.path, read.profile, read.cwd)
@@ -120,13 +141,14 @@ export function createHandoffPublisher(deps: HandoffPublicationDeps) {
           verifyHandoffVersion(read, reserved ? nativeContentVersion(file.info) : read.version)
         }
         const last = records.at(-1)!
-        if (last.forkedFrom && !facts.reads.some(read => read.ownerAgentId === last.agentId)) return hold()
+        // A fork bound to a conversation of its own needs no source: a database engine's names no file read.
+        if (last.forkedFrom && !last.sessionId && !facts.reads.some(read => read.ownerAgentId === last.agentId)) return hold()
         if (facts.reads.some(read => !records.some(owner => owner.agentId === read.ownerAgentId))) return hold()
         if (!permit.current(request)) throw new HandoffError('HANDOFF_UNAVAILABLE')
       }
       return await publishHandoff(join(deps.directory, 'handoff-receipts'), prepared, verify, () => {
         if (!permit.current(request)) throw new HandoffError('HANDOFF_UNAVAILABLE')
-      })
+      }, privateFolder && (path => privateFolder(path, until)))
     } catch (error) {
       if (error instanceof HandoffError) throw error
       return hold()

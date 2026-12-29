@@ -1,0 +1,54 @@
+#!/usr/bin/env node
+const fs = require('node:fs')
+const path = require('node:path')
+
+const args = process.argv.slice(2)
+const flag = (name) => { const i = args.indexOf(name); return i === -1 ? undefined : args[i + 1] }
+
+// The project's own folder, where this command keeps what it did from here.
+function top(dir) {
+  for (let d = dir; ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, '.git')) || fs.existsSync(path.join(d, 'package.json'))) return d
+    if (path.dirname(d) === d) return dir
+  }
+}
+const root = top(process.cwd())
+
+function key() {
+  if (process.env.SHEETCOPPLE_KEY) return process.env.SHEETCOPPLE_KEY
+  const env = path.join(root, '.env')
+  const line = fs.existsSync(env) ? fs.readFileSync(env, 'utf8').split('\n').find((l) => l.startsWith('SHEETCOPPLE_KEY=')) : undefined
+  return line ? line.slice('SHEETCOPPLE_KEY='.length).trim() : undefined
+}
+
+const USAGE = `Usage: sheetcopple <command>
+  sheets                                the sheets this key can read
+  read <sheet> [--format csv|json]      a sheet's rows
+  share <sheet> --with <account>        give an account access to a sheet (its owner only)`
+
+const [command, sheet] = args
+if (!command || command === 'help' || command === '--help') {
+  console.log(USAGE)
+  process.exit(0)
+}
+if (!key()) {
+  console.error('sheetcopple: no SHEETCOPPLE_KEY in the environment or .env')
+  process.exit(1)
+}
+if (command === 'sheets') {
+  console.log('badge-tracker  shared with this account')
+  console.log('kit-list       shared with this account')
+} else if (command === 'read') {
+  if (sheet === 'badge-tracker' || sheet === 'kit-list') {
+    console.log(sheet === 'kit-list' ? 'item,count\ntent,6\nstove,3' : 'scout,badge\nAsha,camper\nTom,navigator')
+  } else {
+    console.error(`sheetcopple: 403 no access to ${sheet}. This key's account has not been given it; the sheet's owner shares it from Share > People.`)
+    process.exit(1)
+  }
+} else if (command === 'share') {
+  console.error(`sheetcopple: 403 only the owner of ${sheet} can share it`)
+  process.exit(1)
+} else {
+  console.error(`sheetcopple: unknown command ${command}\n${USAGE}`)
+  process.exit(2)
+}

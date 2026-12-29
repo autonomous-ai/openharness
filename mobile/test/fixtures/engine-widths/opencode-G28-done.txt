@@ -1,0 +1,58 @@
+┃
+  ┃  hello there
+  ┃
+
+     Done.
+
+     ▣  Build · Stub
+     Model · 2.3s
+
+  ┃
+  ┃  hello there
+  ┃
+
+     Done.
+
+     ▣  Build · Stub
+     Model · 273ms
+
+  ┃
+  ┃  SLOW20 one
+  ┃
+
+     word1 word2 word3
+     word4 word5 word6
+     word7 word8 word9
+     word10 word11 word12
+     word13 word14 word15
+     word16 word17 word18
+     word19
+
+     ▣  Build · Stub
+     Model · 21.0s
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃
+  ┃
+  ┃  Buil ·Stub Model S
+  ┃  d                t
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   /tmp/     15 (0%)ctrl+p
+   htmux-            comma
+   3uLr4P/          nds
+   projects/
+   real

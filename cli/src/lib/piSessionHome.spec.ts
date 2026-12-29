@@ -39,6 +39,19 @@ it('never replaces a conversation already in Pi\'s own sessions', () => {
   expect(readFileSync(join(sessions, FOLDER, FILE), 'utf8')).toBe('{"home":true}\n')
 })
 
+it.skipIf(process.platform === 'win32')('on Windows brings only a conversation on a drive', () => {
+  const old = leftBehind(), home = join(sessions, FOLDER, FILE), streams = join(root, 'of:stream')
+  const stream = join(streams, 'c88e545a', 'sessions', FOLDER, FILE)
+  mkdirSync(join(stream, '..'), { recursive: true })
+  writeFileSync(stream, '{}\n')
+  const brought = (path: string, platform: NodeJS.Platform) => {
+    rmSync(home, { force: true })
+    return bringPiSessionHome(path, [configs, streams], sessions, platform)
+  }
+  for (const path of [`/${old}`, `//.${old}`, stream]) expect([brought(path, 'linux'), brought(path, 'win32')]).toEqual([home, null])
+  expect(brought(old, 'win32')).toBe(home)
+})
+
 it('leaves a conversation that is already home, or anywhere else, alone', () => {
   expect(bringPiSessionHome(join(sessions, FOLDER, FILE), [configs], sessions)).toBeNull()
   expect(bringPiSessionHome(join(root, 'elsewhere', 'sessions', FOLDER, FILE), [configs], sessions)).toBeNull()

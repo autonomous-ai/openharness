@@ -1,18 +1,53 @@
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
+import 'package:harness_mobile/ws/ws_conn.dart';
 
 import '../phone_edge/edge_fixture.dart';
 
-/// A machine's socket as the app holds it, with the three things a stale-socket redial reads made
-/// settable: whether it is up, whether it can dial again, and when it last heard its machine. A
-/// redial is counted, never dialled.
+/// A machine's socket as the app holds it, with what a stale-socket redial reads made settable:
+/// whether it is up, whether it can dial again, when it last heard its machine, and how a question
+/// down it ends. A redial is counted, never dialled.
 class _HeldConn extends EdgeConn {
   bool ready = true;
   bool redials = true;
   DateTime? heard;
+
+  /// When the relay last carried something from the machine ([WsConn.lastHeardOverRelayAt]).
+  DateTime? heardOverRelay;
   int redialled = 0;
   int parkedRechecksPaused = 0;
+
+  /// The line died under an open socket: every question runs out its time.
+  bool dead = false;
+
+  /// Thrown at every question instead of an answer.
+  Object? refuses;
+
+  /// How long each question was willing to wait for its answer.
+  final List<Duration> waits = [];
+
+  /// The questions a return asked, by their payloads.
+  List<Map<String, dynamic>> get questions =>
+      payloads['terminal_capabilities'] ?? const [];
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    if (type == 'terminal_capabilities') waits.add(timeout);
+    if (!dead && refuses == null) {
+      return super.request(type, payload: payload, timeout: timeout);
+    }
+    (payloads[type] ??= []).add(payload);
+    if (refuses case final refusal?) throw refusal;
+    await Future<void>.delayed(timeout);
+    throw WsRequestTimeout(type);
+  }
 
   @override
   bool get isReady => ready;
@@ -27,13 +62,17 @@ class _HeldConn extends EdgeConn {
   DateTime? get lastHeardFromMachineAt => heard;
 
   @override
+  DateTime? get lastHeardOverRelayAt => heardOverRelay;
+
+  @override
   Future<void> forceReconnect() async => redialled++;
 }
 
 /// A socket that still calls itself open but brings nothing from its machine — Wi-Fi giving way to
 /// 4G under a phone in a pocket — is dialled again, and the terminals on it are put back once the
-/// new one is up: on the way back from the background (`handleAppResumed`), and when a terminal
-/// stream goes quiet with its socket quiet too (`TerminalSession.onTransportSilent`).
+/// new one is up: on the way back from the background (`handleAppResumed`), at once or as its
+/// question goes unanswered, and when a terminal stream goes quiet with its socket quiet too
+/// (`TerminalSession.onTransportSilent`).
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -75,6 +114,8 @@ void main() {
         expect(app.stateOf('m')!.pendingOfflineAgentId, 'a');
         // The phone's line went, not the machine: nothing reads "Offline".
         expect(app.stateOf('m')!.nodeOnline, isNot(false));
+        // At once: asking it first would cost a dead line three seconds more.
+        expect(conn.questions, isEmpty);
       },
     );
 
@@ -89,19 +130,6 @@ void main() {
         expect(conn.redialled, 1);
       },
     );
-
-    test('a socket that heard its machine while the phone was away is left '
-        'alone, terminal and all', () async {
-      final session = await attached();
-      app.resumeRedialAfter = Duration.zero;
-      app.handleAppPaused();
-      // The OS let it run (Android often does): sync frames kept arriving.
-      conn.heard = DateTime.now().add(const Duration(seconds: 1));
-      app.handleAppResumed();
-
-      expect(conn.redialled, 0);
-      expect(session.status, TerminalSessionStatus.controlling);
-    });
 
     test('a glance at another app keeps the socket: shorter than the '
         "daemon's lease, nothing is dialled again", () async {
@@ -123,6 +151,7 @@ void main() {
       app.handleAppResumed();
 
       expect(conn.redialled, 0);
+      expect(conn.questions, isEmpty);
     });
 
     test(
@@ -150,6 +179,7 @@ void main() {
       awayAndBack();
 
       expect(conn.redialled, 0);
+      expect(conn.questions, isEmpty);
       expect(session.status, TerminalSessionStatus.controlling);
     });
 
@@ -166,25 +196,19 @@ void main() {
     });
 
     test(
-      'a machine with no terminal attached is left to its own repairs',
+      'a phone not signed in dials nothing again, and asks nothing',
       () async {
+        await attached();
         conn.heard = DateTime(2000);
+        app.status = AppStatus.unauthenticated;
 
         awayAndBack();
+        awayAndBack(threshold: const Duration(seconds: 30));
 
         expect(conn.redialled, 0);
+        expect(conn.questions, isEmpty);
       },
     );
-
-    test('a phone not signed in dials nothing again', () async {
-      await attached();
-      conn.heard = DateTime(2000);
-      app.status = AppStatus.unauthenticated;
-
-      awayAndBack();
-
-      expect(conn.redialled, 0);
-    });
 
     test('a terminal another app took stays taken while the socket is dialled '
         'again', () async {
@@ -212,6 +236,242 @@ void main() {
       app.handleAppPaused();
       expect(conn.parkedRechecksPaused, 2);
       expect(conn.redialled, 0);
+    });
+  });
+
+  // What a socket heard after the app left proves nothing: iOS lets an app run for some seconds
+  // before it freezes it, and the line can die after. So each line that is up is asked.
+  group('the question of a return', () {
+    /// [attached], on a fake clock.
+    TerminalSession terminal(FakeAsync async) {
+      late final TerminalSession session;
+      attached().then((opened) => session = opened);
+      async.flushMicrotasks();
+      return session;
+    }
+
+    /// Away and back at once, with a frame heard in the first second away.
+    void awayWithAFrame({Duration threshold = Duration.zero}) {
+      app.resumeRedialAfter = threshold;
+      app.handleAppPaused();
+      conn.heard = DateTime.now().add(const Duration(seconds: 1));
+      app.handleAppResumed();
+    }
+
+    test('a frame in the first second away, then silence: dialled anew once '
+        'the question goes unanswered for 3 s, and the terminal marked '
+        'lost', () {
+      fakeAsync((async) {
+        final session = terminal(async);
+        conn.dead = true;
+
+        awayWithAFrame();
+        async.elapse(const Duration(milliseconds: 2999));
+        expect(conn.redialled, 0);
+        expect(session.status, TerminalSessionStatus.controlling);
+
+        async.elapse(const Duration(milliseconds: 1));
+        expect(conn.redialled, 1);
+        expect(session.status, TerminalSessionStatus.error);
+        expect(session.errorMessage, 'Connection lost. Reconnecting…');
+        expect(app.stateOf('m')!.pendingOfflineAgentId, 'a');
+        expect(app.stateOf('m')!.nodeOnline, isNot(false));
+      });
+    });
+
+    // The system keeps what came before the line died, and hands it over on the return.
+    test('a frame from before the line died, read on the return, costs one '
+        'question more', () {
+      fakeAsync((async) {
+        final session = terminal(async);
+        conn.dead = true;
+
+        awayWithAFrame();
+        conn.heardOverRelay = DateTime.now();
+        async.elapse(const Duration(milliseconds: 5999));
+        expect(conn.waits, const [Duration(seconds: 3), Duration(seconds: 3)]);
+        expect(conn.redialled, 0);
+        expect(session.status, TerminalSessionStatus.controlling);
+
+        async.elapse(const Duration(milliseconds: 1));
+        expect(conn.redialled, 1);
+        expect(session.status, TerminalSessionStatus.error);
+        async.elapse(const Duration(seconds: 10));
+        expect(conn.questions, hasLength(2));
+      });
+    });
+
+    test("what the relay carried before the question, and what the terminal's "
+        'own link carries after it, say nothing of the line', () {
+      fakeAsync((async) {
+        terminal(async);
+        conn
+          ..dead = true
+          ..heardOverRelay = DateTime.now();
+
+        awayAndBack(threshold: const Duration(seconds: 30));
+        conn.heard = DateTime.now();
+        async.elapse(const Duration(seconds: 3));
+
+        expect(conn.questions, hasLength(1));
+        expect(conn.redialled, 1);
+      });
+    });
+
+    for (final (away, threshold) in [
+      ('short', const Duration(seconds: 30)),
+      ('long', Duration.zero),
+    ]) {
+      test('an answer keeps the line, terminal and all, after a $away look '
+          'away', () {
+        fakeAsync((async) {
+          final session = terminal(async);
+
+          awayWithAFrame(threshold: threshold);
+          async.elapse(const Duration(seconds: 10));
+
+          expect(conn.questions, [
+            {'protocolVersion': TerminalSession.protocolVersion},
+          ]);
+          expect(conn.waits, [const Duration(seconds: 3)]);
+          expect(conn.redialled, 0);
+          expect(session.status, TerminalSessionStatus.controlling);
+        });
+      });
+    }
+
+    test("an older computer's error is an answer", () {
+      fakeAsync((async) {
+        final session = terminal(async);
+        conn.refuses = const WsRequestFailure(
+          responseType: 'terminal_capabilities_result',
+          code: 'UNSUPPORTED',
+        );
+
+        awayWithAFrame();
+        async.elapse(const Duration(seconds: 10));
+
+        expect(conn.questions, hasLength(1));
+        expect(conn.redialled, 0);
+        expect(session.status, TerminalSessionStatus.controlling);
+      });
+    });
+
+    test('a line that went under the question is left to its dial', () {
+      fakeAsync((async) {
+        final session = terminal(async);
+        conn.refuses = Exception('WS disconnected');
+
+        awayWithAFrame();
+        async.elapse(const Duration(seconds: 10));
+
+        expect(conn.questions, hasLength(1));
+        expect(conn.redialled, 0);
+        expect(session.status, TerminalSessionStatus.controlling);
+      });
+    });
+
+    test('a line that came up meanwhile is not taken down for the question '
+        'of the one before', () {
+      fakeAsync((async) {
+        terminal(async);
+        conn.dead = true;
+
+        awayWithAFrame();
+        async.elapse(const Duration(seconds: 1));
+        app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+        app.connectionStatusForTest('m', ConnectionStatus.connected);
+        async.elapse(const Duration(seconds: 3));
+
+        expect(conn.redialled, 0);
+      });
+    });
+
+    test('a short look away on a line that heard nothing is asked too', () {
+      fakeAsync((async) {
+        terminal(async);
+        conn
+          ..heard = DateTime(2000)
+          ..dead = true;
+
+        awayAndBack(threshold: const Duration(seconds: 30));
+        expect(conn.redialled, 0);
+        async.elapse(const Duration(seconds: 3));
+
+        expect(conn.redialled, 1);
+      });
+    });
+
+    test('a machine with no terminal attached is asked, and dialled anew '
+        'only as it does not answer', () {
+      fakeAsync((async) {
+        conn.heard = DateTime(2000);
+
+        awayAndBack();
+        async.elapse(const Duration(seconds: 3));
+        expect(conn.questions, hasLength(1));
+        expect(conn.redialled, 0);
+
+        conn.dead = true;
+        awayAndBack();
+        expect(conn.redialled, 0);
+        async.elapse(const Duration(seconds: 3));
+        expect(conn.questions, hasLength(2));
+        expect(conn.redialled, 1);
+      });
+    });
+
+    test('paused again before the answer: nothing is dialled in the '
+        'pocket', () {
+      fakeAsync((async) {
+        final session = terminal(async);
+        conn.dead = true;
+
+        awayWithAFrame();
+        async.elapse(const Duration(seconds: 1));
+        app.handleAppPaused();
+        async.elapse(const Duration(minutes: 1));
+
+        expect(conn.redialled, 0);
+        expect(session.status, TerminalSessionStatus.controlling);
+      });
+    });
+
+    test('three returns in a row leave one question that counts, and one '
+        'dial', () {
+      fakeAsync((async) {
+        terminal(async);
+        conn.dead = true;
+
+        for (var back = 0; back < 3; back++) {
+          awayWithAFrame();
+          async.elapse(const Duration(seconds: 1));
+        }
+        expect(conn.questions, hasLength(3));
+        // The first two run out here, two and one second after the third was asked.
+        async.elapse(const Duration(milliseconds: 1999));
+        expect(conn.redialled, 0);
+
+        async.elapse(const Duration(milliseconds: 1));
+        expect(conn.redialled, 1);
+        async.elapse(const Duration(seconds: 10));
+        expect(conn.redialled, 1);
+      });
+    });
+
+    test('the app switcher alone asks nothing', () {
+      fakeAsync((async) {
+        terminal(async);
+        conn.dead = true;
+        app.resumeRedialAfter = Duration.zero;
+
+        app.handleAppInactive();
+        app.handleAppResumed();
+        async.elapse(const Duration(seconds: 10));
+
+        expect(conn.questions, isEmpty);
+        expect(conn.redialled, 0);
+      });
     });
   });
 

@@ -24,6 +24,9 @@ const opencode = await load('engines/opencode/reader.ts') as typeof import('../s
 const binding = builtin.builtinSqlite()
 if (!binding) throw new Error('this benchmark needs node:sqlite (Node 24)')
 const Database = binding
+// The same class with node:sqlite's own types, for writing the fixtures: they bind zstd blobs, which the readers'
+// `SqliteParam` leaves out. builtinSqlite has loaded the module already, so this warns nothing.
+const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
 
 const KIB = 1024
 const MIB = 1024 * KIB
@@ -56,7 +59,7 @@ class CountingDatabase extends Database {
 
 /** OpenClaw's recorded `plain` scenario, then 4,000 more rows on its window: 2 MiB on every 100th, 2 KiB on the rest. */
 function buildOpenclaw(path: string): void {
-  const db = new Database(path, { readOnly: false })
+  const db = new DatabaseSync(path)
   try {
     const fixtures = join(src, 'engines/openclaw/__fixtures__')
     db.exec(readFileSync(join(fixtures, 'schema.sql'), 'utf8'))
@@ -79,7 +82,7 @@ function buildOpenclaw(path: string): void {
  *  stays near 512 KiB. A compressed row's size and hidden check are stored after its blob, so sizing one reads the
  *  blob's whole overflow chain. */
 function buildOpenclawCompressed(path: string): void {
-  const db = new Database(path, { readOnly: false })
+  const db = new DatabaseSync(path)
   try {
     const fixtures = join(src, 'engines/openclaw/__fixtures__')
     db.exec(readFileSync(join(fixtures, 'schema.sql'), 'utf8'))
@@ -103,7 +106,7 @@ function buildOpenclawCompressed(path: string): void {
 /** An OpenCode 1 store (opencode 1.18.31's DDL, lib/sessionSearch/externals/opencode.spec.ts): 2,000 messages of
  *  10 parts of 2 KiB, one part of message 700 being 6 MiB, and an empty `session_message`, as a 1.x store has. */
 function buildOpencode(path: string): void {
-  const db = new Database(path, { readOnly: false })
+  const db = new DatabaseSync(path)
   try {
     db.exec(`
 CREATE TABLE \`message\` (
@@ -197,7 +200,7 @@ try {
     console.log(`${store} threads: ${threads.count === null ? 'refused' : `read ${threads.count} ${unit}`} · ` +
       `median ${threads.medianMs.toFixed(1)} ms`)
   }
-  const memory = new Database(':memory:', { readOnly: false })
+  const memory = new DatabaseSync(':memory:')
   const sqlite = String(memory.prepare('SELECT sqlite_version() AS v').all()[0]?.v)
   memory.close()
   const result = { kind: 'synthetic-store-pages', src, node: process.version, sqlite, platform: process.platform,

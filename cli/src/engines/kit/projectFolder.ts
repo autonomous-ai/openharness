@@ -8,10 +8,11 @@
  * transcript's location alone: the mapping is lossy, but exact in one direction, so a cwd either maps to the
  * directory name or it does not.
  */
-import { closeSync, openSync, readSync, realpathSync } from 'node:fs'
+import { closeSync, readSync, realpathSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import type { DiscoveryContract } from '../facets/discovery.js'
+import { openTranscriptSync } from './transcriptOpen.js'
 
 type Rule = NonNullable<DiscoveryContract['projectFolder']>
 
@@ -28,11 +29,14 @@ export function isProjectTranscript(rule: Rule, transcriptPath: string): boolean
 
 /** Whether `cwd` is the folder this transcript belongs to. Checked as given and as its real path: the
  *  transcript carries `process.cwd()` (physical, `/private/tmp/…`) while a row written from a picker may say
- *  `/tmp/…`. */
-export function projectMatches(rule: Rule, cwd: string, transcriptPath: string): boolean {
+ *  `/tmp/…`. Null when its real path cannot be read but for ENOENT (EACCES above it, a link to a share that does not
+ *  answer): nothing tells it from the transcript's folder, so the cwd repair moves no row on it. Falsy, as before. */
+export function projectMatches(rule: Rule, cwd: string, transcriptPath: string): boolean | null {
   const project = basename(dirname(transcriptPath))
   if (projectDirectoryName(rule, cwd) === project) return true
-  try { return projectDirectoryName(rule, realpathSync(cwd)) === project } catch { return false }
+  try { return projectDirectoryName(rule, realpathSync(cwd)) === project } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? false : null
+  }
 }
 
 /**
@@ -46,7 +50,7 @@ export function transcriptFolder(rule: Rule, transcriptPath: string, limit = rul
   if (!isProjectTranscript(rule, transcriptPath)) return null
   const project = basename(dirname(transcriptPath))
   let fd: number
-  try { fd = openSync(transcriptPath, 'r') } catch { return null }
+  try { fd = openTranscriptSync(transcriptPath) } catch { return null }
   try {
     const chunk = Buffer.allocUnsafe(64 * 1024)
     // A multi-byte character split across two chunks must not become U+FFFD: a cwd with one in it

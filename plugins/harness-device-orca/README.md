@@ -7,7 +7,7 @@ Shows the Harness dial's state inside Orca: whether a dial is attached, and whic
 A panel, "Harness Device", in Orca's right sidebar shows one state at a time:
 
 - "Dial attached." while a dial is attached and shows no agent.
-- The agent's name while it shows one, with the app it runs in on a second line ("Orca", "Claude", "Harness", …).
+- The agent's name while it shows one, with the app it runs in on a second line ("Orca", "Claude", "Tim", …).
 - "Dial unplugged." while no dial is attached.
 - "Harness isn't running." while the Harness daemon is not running.
 - "Harness isn't installed." and a **Get Harness** button, which opens `https://harness.autonomous.ai/desktop`, when
@@ -17,7 +17,8 @@ A panel, "Harness Device", in Orca's right sidebar shows one state at a time:
 A status bar item shows `Dial`, or the agent's name, while a dial is attached, and nothing otherwise. The panel and the
 item change as the dial moves, with no refresh.
 
-While Orca is in front, a swipe on the dial stays among the agents of the worktree on screen.
+While Orca is in front, a swipe on the dial stays among the agents of the worktree on screen, unless you picked Orca on
+a Harness Pro: then a swipe there goes through every Orca agent until another app comes forward.
 
 ## What it never does
 

@@ -1,9 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:harness_mobile/usage/usage_pressure.dart';
 import 'package:harness_mobile/usage/usage_window.dart';
 
 /// The one model both vendors are read into, and the two parsers every figure
-/// on the Usage page passes through. A figure here is only ever as right as
+/// on the phone passes through. A figure here is only ever as right as
 /// these are, so the edges are pinned rather than trusted.
 void main() {
   final now = DateTime(2026, 9, 27, 12);
@@ -22,56 +21,28 @@ void main() {
     );
   });
 
-  group('resetsInLabel', () {
-    UsageWindow resetting(Duration? after) => UsageWindow(
-      label: 'Session',
-      usedPercent: 10,
-      resetsAt: after == null ? null : now.add(after),
-    );
+  group('countdownLabel', () {
+    String? resetting(Duration? after) =>
+        countdownLabel(after == null ? null : now.add(after), now);
 
     test('says nothing when the vendor gave no reset time', () {
       // Null is not zero: "resets in 0m" for an answer never given would be a
       // measurement invented out of a silence.
-      expect(resetting(null).resetsInLabel(now: now), isNull);
+      expect(resetting(null), isNull);
     });
 
     test(
       'says nothing once the reset has passed, or is under a minute off',
       () {
-        expect(
-          resetting(const Duration(minutes: -5)).resetsInLabel(now: now),
-          isNull,
-        );
-        expect(
-          resetting(const Duration(seconds: 59)).resetsInLabel(now: now),
-          isNull,
-        );
+        expect(resetting(const Duration(minutes: -5)), isNull);
+        expect(resetting(const Duration(seconds: 59)), isNull);
       },
     );
 
     test('minutes under an hour, hours and minutes under a day, then days', () {
-      expect(
-        resetting(const Duration(minutes: 43)).resetsInLabel(now: now),
-        '43m',
-      );
-      expect(
-        resetting(const Duration(hours: 4, minutes: 34))
-            .resetsInLabel(now: now),
-        '4h 34m',
-      );
-      expect(
-        resetting(const Duration(days: 5, hours: 11)).resetsInLabel(now: now),
-        '5d 11h',
-      );
-    });
-
-    test('reads the wall clock when no time is passed in', () {
-      final window = UsageWindow(
-        label: 'Weekly',
-        usedPercent: 1,
-        resetsAt: DateTime.now().add(const Duration(hours: 2, minutes: 30)),
-      );
-      expect(window.resetsInLabel(), anyOf('2h 29m', '2h 30m'));
+      expect(resetting(const Duration(minutes: 43)), '43m');
+      expect(resetting(const Duration(hours: 4, minutes: 34)), '4h 34m');
+      expect(resetting(const Duration(days: 5, hours: 11)), '5d 11h');
     });
   });
 
@@ -88,7 +59,7 @@ void main() {
       expect(loading.fetchedAt, isNull);
       expect(loading.account, isNull);
       expect(loading.hasFigures, isFalse);
-      expect(loading.tightest, isNull);
+      expect(loading.figure, isNull);
     });
 
     test('has figures only when it answered AND reported a window', () {
@@ -109,32 +80,42 @@ void main() {
       );
     });
 
-    test('the tightest window is the one closest to being spent', () {
+    test("an account's figure is its week, however full its session", () {
       const reading = ProviderUsage(
         provider: UsageProvider.claude,
         status: UsageStatus.ok,
-        windows: [weekly, session, fable],
+        windows: [session, weekly, fable],
       );
-      expect(reading.tightest, same(session));
+      expect(reading.figure, same(weekly));
+      expect(reading.figure!.usedLabel, '40% used');
     });
 
-    test(
-      'a healthy weekly window does not stand in for a spent shorter one',
-      () {
-        // The weekly window used to head the Usage page while the model sheet
-        // printed the tightest — one account, two different figures.
-        const reading = ProviderUsage(
-          provider: UsageProvider.claude,
-          status: UsageStatus.ok,
-          windows: [
-            weekly,
-            UsageWindow(label: 'Session', usedPercent: 97),
-          ],
-        );
-        expect(reading.tightest!.label, 'Session');
-        expect(reading.tightest!.remainingLabel, '3% remaining');
-      },
-    );
+    test('with no week, the one window there is', () {
+      const reading = ProviderUsage(
+        provider: UsageProvider.codex,
+        status: UsageStatus.ok,
+        windows: [session],
+      );
+      expect(reading.figure, same(session));
+    });
+
+    // Every screen calls a figure that is not the week "Session", whatever the lab calls the window (#6267).
+    test('a figure that is not the week says Session, whatever its window is called', () {
+      expect(
+        figureUsed(
+          const UsageWindow(label: kWeeklyWindowLabel, usedPercent: 8),
+        ),
+        '8% used',
+      );
+      expect(
+        figureUsed(const UsageWindow(label: 'Session', usedPercent: 9)),
+        'Session 9% used',
+      );
+      expect(
+        figureUsed(const UsageWindow(label: '5h', usedPercent: 9)),
+        'Session 9% used',
+      );
+    });
   });
 
   group('parseResetTimestamp', () {
@@ -212,42 +193,20 @@ void main() {
     });
   });
 
-  group('usage pressure', () {
-    // The desktop's thresholds, on what is LEFT: neutral above 20%, amber from
-    // 20% down to 6%, red at 5% and below.
-    UsageWindow left(double remaining) =>
-        UsageWindow(label: 'Weekly', usedPercent: 100 - remaining);
+  group('used', () {
+    UsageWindow used(double percent) =>
+        UsageWindow(label: 'Weekly', usedPercent: percent);
 
-    test('calm at 21% left, amber at 20% and at 6%, red at 5%', () {
-      expect(left(21).pressure, UsagePressure.calm);
-      expect(left(kUsageLowRemaining.toDouble()).pressure, UsagePressure.warn);
-      expect(left(6).pressure, UsagePressure.warn);
-      expect(
-        left(kUsageCriticalRemaining.toDouble()).pressure,
-        UsagePressure.critical,
-      );
-      expect(left(0).pressure, UsagePressure.critical);
-      expect(left(100).pressure, UsagePressure.calm);
-    });
-
-    test('judged on the whole percent it prints, as the desktop judges it', () {
-      // 20.5% left prints as 20%, and a figure printed as 20% is amber.
-      expect(left(20.5).remainingLabel, '20% remaining');
-      expect(left(20.5).pressure, UsagePressure.warn);
-      expect(left(5.9).remainingLabel, '5% remaining');
-      expect(left(5.9).pressure, UsagePressure.critical);
-    });
-
-    test('remaining is worded as the desktop words it, never rounded away', () {
-      expect(left(80).remainingLabel, '80% remaining');
-      expect(left(0.4).remainingLabel, '<1% remaining');
-      expect(left(0).remainingLabel, '0% remaining');
-      // A partly spent window never reads as untouched.
-      expect(left(99.6).remainingLabel, '99% remaining');
-      expect(
-        const UsageWindow(label: 'Weekly', usedPercent: double.nan).pressure,
-        UsagePressure.calm,
-      );
+    test('worded on the whole percent, as the desktop words it, never rounded '
+        'away', () {
+      expect(used(79.5).usedLabel, '80% used');
+      expect(used(79.4).usedLabel, '79% used');
+      expect(used(20).usedLabel, '20% used');
+      expect(used(0).usedLabel, '0% used');
+      expect(used(100).usedLabel, '100% used');
+      // A partly spent window reads neither untouched nor gone.
+      expect(used(0.4).usedLabel, '<1% used');
+      expect(used(99.6).usedLabel, '99% used');
     });
   });
 }

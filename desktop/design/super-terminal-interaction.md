@@ -174,7 +174,12 @@ side sees this machine's name.
 
 **Only a person at this window may take a terminal.** Every `terminal_open`
 this app sends says whether a hand on THIS Mac asked for it (`AttachIntent`):
-a click, a key, a menu item, the band's button. Everything else — a tab another
+a click, a key, a menu item, the band's button. Where the machine supports
+`noTakeover`, a person's open of a tile whose holder nobody here can see (a new
+tile, one whose stream ended, or one another app took without saying who) asks
+politely first and takes once the answer names who holds it, unless that is a
+guest of a shared harness, who keeps it until Take control. Take control, or a
+click in a tile another app took, takes it at once. Everything else — a tab another
 Mac opened arriving over the desk, a reconnect, a machine answering its agent
 list, a push about an agent created elsewhere, the dial turning, `harness
 remote` handing a session over — opens with `takeover: false` and is answered
@@ -187,7 +192,9 @@ while somebody is typing in it.
 Opening the app is itself a gesture, so the tiles a launch restores may claim
 their terminals on their FIRST attach — the window comes back the way it was
 left, typing where it was typing, even if another screen picked one of them up
-meanwhile. That claim is spent on the attach it pays for and dropped from every
+meanwhile. Where the machine supports `noTakeover`, that claim asks first as
+any person's open does, and leaves a guest of a shared harness typing. That
+claim is spent on the attach it pays for and dropped from every
 tile a few minutes after launch, so a machine that only comes back in the
 afternoon is met by the ordinary rule rather than by a gesture made at
 breakfast. Tiles that arrive later — over the desk, from a push — never carry
@@ -290,13 +297,13 @@ Tab completes the current argument without accepting it or switching fields.
 Project paths retain common-prefix completion, candidate cycling, and Escape's
 restoration of the original stem. Cmd-Enter can still launch an explicitly
 highlighted agent/project; inside Machine it chooses and returns to Project.
-Inside Agent, select **Permissions** or **Codex profile** to open a
+Inside Agent, select **Permissions** or **Account** to open a
 searchable picker. Enter commits and returns to Agent; Escape returns without
-changing the choice. Profile discovery never selects an account automatically.
-Profiles, refresh, and linking a profile folder use the selected machine;
-switching machine clears the profile, and late responses from the old machine
+changing the choice. Account lists that machine's Codex accounts by name,
+System default first, never a folder, and never picks one automatically;
+switching machine clears the account, and late responses from the old machine
 are ignored. Cmd-period retains the full creation form as a compatibility path.
-Auto-approve remains the default; explicit profiles/nondefault modes get a
+Auto-approve remains the default; explicit accounts/nondefault modes get a
 compact summary beside the launch Agent value.
 Option-Enter inserts a task newline; Ctrl-W/U/H/D/Y retain line editing.
 
@@ -348,9 +355,9 @@ Opening advanced options preserves the first task, permission mode, named new
 project, existing folder, or repository. A per-machine choice is retained when
 switching away and back. Successful creation consumes the saved first task.
 Escape/back from advanced options returns to the compact prompt with edits
-intact, including the chosen Codex profile. Default remains an explicit choice
-when selected. The profile is displayed beside the other creation defaults and
-is cleared when the target machine or agent changes.
+intact, including the chosen account. System default remains an explicit choice
+when picked. The account is shown by its name beside the other creation defaults
+and is cleared when the target machine or agent changes.
 Outside-click and keyboard dismissal share the compact prompt's pending-request
 guard, so a lost creation receipt cannot be silently discarded by a click.
 An unresolved advanced creation can return to the prompt with that receipt;
@@ -540,7 +547,7 @@ not across app restarts.
 context: another agent of the focused pane's kind with a fresh conversation.
 There is no prompt, as with ⇧⌘T — every answer is already on the agent's
 frame: its machine (its own or a relayed one), project folder, engine or
-harness, Codex profile, named agent, and permission mode. The clone is named
+harness, Codex account, named agent, and permission mode. The clone is named
 `<source> - clone`, opens as another tile in the current tab, and takes
 focus; the source is not touched, so a clone works while the source is busy
 or has no session yet, where a fork would wait or refuse. A terminal clones

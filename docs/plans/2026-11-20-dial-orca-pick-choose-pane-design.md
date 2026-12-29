@@ -1,5 +1,7 @@
 # A ring that replaces a full one reaches the dial whole
 
+A Harness Pro is not sent a split since [2026-11-30](2026-11-30-pro-app-swipe-design.md) §4.
+
 ## The report
 
 Diego, 2026-11-20 about 17:32 (UTC+7), CLI 0.6.78, round dial firmware 0.1.4, Harness Device 0.1.11: the dial shows

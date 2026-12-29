@@ -40,6 +40,20 @@ describe('the change-agent handoff service', () => {
     log.mockRestore()
   })
 
+  // Change agent asks the target engine's sign-in (services/sessionMigrate.ts): a `codex login status` of it that Harness
+  // ends past its bound (lib/engineAccount.ts) is counted under one name, with nothing of the agent or the run.
+  it('counts a status run of Change agent\'s that Harness ended, by name alone (#5995)', () => {
+    const count = vi.fn()
+    let ended: (() => void) | undefined
+    startHandoff(fakeCore({ count }), emptyPorts(), undefined, {}, (reads, statusEndedByHarness) => {
+      ended = statusEndedByHarness
+      return { conversations: reads, probe: async () => ({ installed: true }), home: async () => '/nowhere', version: async () => null }
+    })
+    expect(count).not.toHaveBeenCalled()
+    ended!()
+    expect(count.mock.calls).toEqual([['account_status_codex_ended_by_harness']])
+  })
+
   it('uses the real provider by default and preserves its unknown-agent answer', async () => {
     const handlers = startHandoff(fakeCore())
     expect(Object.keys(handlers)).toEqual([...HANDOFF_REQUESTS])

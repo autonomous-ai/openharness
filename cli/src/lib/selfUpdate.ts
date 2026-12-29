@@ -5,12 +5,16 @@
  * newer build is published it downloads `cli.js` + `notify.mjs`, verifies sha256 IN MEMORY (so a bad
  * download never touches disk), canary-runs the new bundle, then atomically swaps them into the install
  * dir (keeping a `.prev` for rollback). Firing the restart, supervising the new process, and rolling
- * back are all the CALLER's job (`restartForUpdate` in cli.ts) — this module only stages.
+ * back are all the CALLER's job (`restartForUpdate` in cli.ts) — this module only stages. On Windows it also
+ * downloads, canaries and stages `inbox.mjs` when the manifest names one: the dial's inbox follower, which harness.exe
+ * starts instead of cli.js (docs/plans/2026-11-27-windows-follower-ram-design.md, section 5).
  *
  * Manifest entry shape (key = ADAPTER_UPDATE_KEY, coexists with the device `commander` key):
  *   { "adapter": { "version": "0.0.2",
  *                  "cli":    { "url": "…/cli.js",    "sha256": "…", "size": N },
- *                  "notify": { "url": "…/notify.mjs","sha256": "…", "size": M } } }
+ *                  "notify": { "url": "…/notify.mjs","sha256": "…", "size": M },
+ *                  "inbox":  { "url": "…/inbox.mjs", "sha256": "…", "size": K } } }
+ *   `inbox` is optional, and only Windows downloads it: one manifest serves every OS.
  */
 
 import { createHash } from 'crypto'
@@ -20,11 +24,12 @@ import { dirname, join, sep } from 'path'
 import { env } from '../config/env.js'
 import { SpawnLockBusyError, describeSpawnLockOwner } from './daemonSpawnLock.js'
 import { errorKind } from './log.js'
-import { MINIMUM_NODE_MAJOR, managedNodePath, nodeMajorOf } from './nodeRuntime.js'
+import { MINIMUM_NODE_MAJOR, managedNodePath, nodeMajorOf, nodeVersionOf } from './nodeRuntime.js'
 import { atomicWriteFile, jsonArray, readState, requireState } from './secureState.js'
-import { failedNode, recordNodeMigration, type NodeMigration } from './nodeMigration.js'
+import { NODE_TRIES, failedNode, nodeTries, recordNodeMigration, recordNodePin, type NodeMigration } from './nodeMigration.js'
 import type { NodeMigrationReason } from './runtimeInstall.js'
-import { patientDeadline } from './patientExec.js'
+import { endHeldOutput, patientDeadline } from './patientExec.js'
+import { removeQuietly } from './removePath.js'
 import { PTY_PROTOCOL } from './ptyHost/protocol.js'
 import { currentCli } from './windows/installLayout.js'
 import { isVersionFolder, retireUnused, switchTo, versionsOnDisk, writeVersionFolder, type RetireDeps } from './windows/cliVersions.js'
@@ -38,10 +43,13 @@ export interface UpdateEntry {
   version: string
   cli: FileRef
   notify: FileRef
+  /** The build's inbox.mjs; absent from a manifest from before it, and then the follower runs on cli.js. */
+  inbox?: FileRef
 }
 
 const CLI = 'cli.js'
 const NOTIFY = 'notify.mjs'
+const INBOX = 'inbox.mjs'
 const PACKAGE = 'package.json'
 const RUNTIME_PACKAGE = `${JSON.stringify({ type: 'module' })}\n`
 /** The version a staged update put in place, until it is kept (`confirm`) or rolled back (`restore`). */
@@ -258,7 +266,8 @@ export async function fetchManifest(url: string, key: string, limits: TransferLi
   const okFile = (f: unknown): f is FileRef =>
     !!f && typeof (f as FileRef).url === 'string' && typeof (f as FileRef).sha256 === 'string'
   if (!entry || typeof entry.version !== 'string' || !okFile(entry.cli) || !okFile(entry.notify)) return null
-  return { version: entry.version, cli: entry.cli, notify: entry.notify }
+  // An inbox of any other shape is read as none, never as a bad entry: the build still updates, its follower on cli.js.
+  return { version: entry.version, cli: entry.cli, notify: entry.notify, ...(okFile(entry.inbox) ? { inbox: entry.inbox } : {}) }
 }
 
 /** The whole download arrived, and it is not what the manifest names. */
@@ -276,6 +285,23 @@ export async function downloadVerified(ref: FileRef, limits: TransferLimits = DO
   return res.body
 }
 
+/** A build's files, downloaded and verified in memory. `inboxBuf`: its inbox.mjs, or null where none is staged. */
+export interface CliBuild { cliBuf: Buffer; notifyBuf: Buffer; inboxBuf: Buffer | null }
+
+/** The manifest's inbox.mjs [platform] stages: only harness.exe runs it, so only Windows fetches it. */
+function inboxOf(entry: UpdateEntry, platform: NodeJS.Platform): FileRef | undefined {
+  return platform === 'win32' ? entry.inbox : undefined
+}
+
+/** Download [entry]'s build for [platform], one file after another; throws as `downloadVerified` does, a
+ *  DigestMismatchError for any file that is not what the manifest names. */
+export async function downloadBuild(entry: UpdateEntry, platform: NodeJS.Platform, limits: TransferLimits = DOWNLOAD_LIMITS): Promise<CliBuild> {
+  const cliBuf = await downloadVerified(entry.cli, limits)
+  const notifyBuf = await downloadVerified(entry.notify, limits)
+  const inbox = inboxOf(entry, platform)
+  return { cliBuf, notifyBuf, inboxBuf: inbox ? await downloadVerified(inbox, limits) : null }
+}
+
 /**
  * What the canary found. `unwritable`: it could not be set up (a full disk, a folder it may not write),
  * which says nothing about the build; `failed`: the build ran and failed; `wrong-version`: it ran and
@@ -289,9 +315,11 @@ export type CanaryResult = { ok: true; ptyProtocol: number } | { ok: false; prob
 /** The protocol a build that prints only its version speaks: every build from before `version --json`. */
 const PLAIN_VERSION_PTY_PROTOCOL = 2
 
-/** What a build's last `version --json` line says: a G build's `{"version","ptyProtocol"}`, or, for any other line (a
- *  build from before, which ignores the flag and prints its version alone), that line as its version, at protocol 2. */
-function readVersionAnswer(line: string): { version: string; ptyProtocol: number } {
+/** A build's last line of output. */
+const lastLine = (stdout: string): string => stdout.trim().split('\n').at(-1)!.trim()
+
+/** A G build's `version --json` line, `{"version","ptyProtocol"}`; null for any other line. */
+function versionJson(line: string): { version: string; ptyProtocol: number } | null {
   try {
     const parsed: unknown = JSON.parse(line)
     const { version, ptyProtocol } = (parsed ?? {}) as { version?: unknown; ptyProtocol?: unknown }
@@ -299,7 +327,13 @@ function readVersionAnswer(line: string): { version: string; ptyProtocol: number
       return { version, ptyProtocol: ptyProtocol as number }
     }
   } catch { /* plain output */ }
-  return { version: line, ptyProtocol: PLAIN_VERSION_PTY_PROTOCOL }
+  return null
+}
+
+/** What a build's last `version --json` line says: a G build's `{"version","ptyProtocol"}`, or, for any other line (a
+ *  build from before, which ignores the flag and prints its version alone), that line as its version, at protocol 2. */
+function readVersionAnswer(line: string): { version: string; ptyProtocol: number } {
+  return versionJson(line) ?? { version: line, ptyProtocol: PLAIN_VERSION_PTY_PROTOCOL }
 }
 
 /** What a version a canary says looks like, to be said in the log as it is. */
@@ -309,6 +343,43 @@ const VERSION_SHAPE = /^\d+\.\d+\.\d+[\w.+-]*$/
 export const CANARY_TIMEOUT_MS = 15_000
 /** How long a canary that outlived its deadline has between SIGTERM and SIGKILL. */
 export const CANARY_KILL_GRACE_MS = 2_000
+/** What the inbox follower prints, exiting 0, for a session id it refuses (../deviceClaude/inbox.ts). */
+const INBOX_OFF = '{"off":true}'
+
+/** Run [args] on [node] within [timeoutMs]: its stdout once it exits 0, else how it ended (an exit code, a signal, no
+ *  answer in time, or an error's kind), with no output. [whole] says whether what was read of an answer is all of it. */
+function runWithin(node: string, args: string[], timeoutMs: number, whole: (stdout: string) => boolean): Promise<{ failure: string | null; stdout: string }> {
+  // The deadline counts only time this process's event loop ran (patientDeadline): Node's own timeout,
+  // fired late after a held loop, threw a build's answer away and took it for no answer. A build that
+  // outlives it is sent SIGTERM, and SIGKILL [CANARY_KILL_GRACE_MS] later: one that ignores SIGTERM held
+  // the check open for good, and with it every later check (`checking`), a fixed release's included.
+  return new Promise<{ failure: string | null; stdout: string }>((resolve) => {
+    let timedOut = false, held = false
+    let grace: ReturnType<typeof setTimeout> | undefined
+    let cancel = (): void => {}
+    const child = execFile(node, args, { encoding: 'utf8' }, (error, stdout) => {
+      cancel()
+      clearTimeout(grace)
+      // An answer is an answer, even one that raced the kill. One whose output another process held may not all have been
+      // read (#5749): it is an answer only where [whole] proves it is all the build said.
+      if (!error && (!held || whole(stdout))) { resolve({ failure: null, stdout }); return }
+      const failed = error as NodeJS.ErrnoException & { signal?: NodeJS.Signals | null; code?: number | string }
+      resolve({
+        failure: timedOut ? `no answer within ${timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)} s` : `${timeoutMs} ms`}`
+          : typeof failed.code === 'number' ? `exit ${failed.code}`
+          : failed.signal ? `signal ${failed.signal}`
+          : errorKind(failed),
+        stdout: '',
+      })
+    })
+    cancel = patientDeadline(timeoutMs, () => {
+      timedOut = true
+      child.kill('SIGTERM')
+      grace = setTimeout(() => child.kill('SIGKILL'), CANARY_KILL_GRACE_MS)
+      endHeldOutput(node, child, () => { held = true })
+    })
+  })
+}
 
 /** Cheap runnability check: write the new bundle into a temp install-shaped dir and run
  *  `node cli.js version --json`. This catches broken ESM/CJS packaging before the live install is touched,
@@ -319,11 +390,18 @@ export const CANARY_KILL_GRACE_MS = 2_000
  *  was otherwise installed, came up, still reported the older version, found the newer one in the
  *  manifest again and installed it again: a restart a minute on every machine until it was fixed.
  *
+ *  Given [inboxBuf] (Windows: the build's inbox.mjs), once cli.js passed it runs that too, as harness.exe starts the
+ *  follower, with `canary` for a session id it refuses: it must answer `{"off":true}` and exit 0, on the same Node,
+ *  within a time limit of its own as long as cli.js's, with the same kill. The dial's mod has no fallback of its own:
+ *  a follower that fails is not started again (device.js `restartAfter`), so a build whose follower does not run is
+ *  refused as one whose cli.js does not (docs/plans/2026-11-27-windows-follower-ram-design.md, section 5).
+ *
  *  Asynchronous. It ran with `spawnSync` inside the daemon's own updater, on the core's event loop: for
  *  as long as the new build took to load and answer, up to its 15 s timeout, no terminal byte, hook,
  *  heartbeat or request was handled, and the master kills a core that stops beating as hung. */
 export async function runCanary(
   cliBuf: Buffer, dir: string, version?: string, timeoutMs = CANARY_TIMEOUT_MS, node: string = managedNodePath(),
+  inboxBuf: Buffer | null = null,
 ): Promise<CanaryResult> {
   const tmpDir = join(dir, `.canary-${process.pid}-${Date.now()}`)
   const tmpCli = join(tmpDir, CLI)
@@ -339,45 +417,30 @@ export async function runCanary(
     // The interpreter the NEXT daemon will run on — managedNodePath(), or the Node an update moves it to
     // (`startSelfUpdater`'s `node`). Canarying on this process's interpreter would assert about a Node the
     // new build may never be started with.
-    // The deadline counts only time this process's event loop ran (patientDeadline): Node's own timeout,
-    // fired late after a held loop, threw a build's answer away and took it for no answer. A build that
-    // outlives it is sent SIGTERM, and SIGKILL [CANARY_KILL_GRACE_MS] later: one that ignores SIGTERM held
-    // the check open for good, and with it every later check (`checking`), a fixed release's included.
-    const r = await new Promise<{ failure: string | null; stdout: string }>((resolve) => {
-      let timedOut = false
-      let grace: ReturnType<typeof setTimeout> | undefined
-      let cancel = (): void => {}
-      const child = execFile(node, [tmpCli, 'version', '--json'], { encoding: 'utf8' }, (error, stdout) => {
-        cancel()
-        clearTimeout(grace)
-        // An answer is an answer, even one that raced the kill.
-        if (!error) { resolve({ failure: null, stdout }); return }
-        const failed = error as NodeJS.ErrnoException & { signal?: NodeJS.Signals | null; code?: number | string }
-        resolve({
-          failure: timedOut ? `no answer within ${timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)} s` : `${timeoutMs} ms`}`
-            : typeof failed.code === 'number' ? `exit ${failed.code}`
-            : failed.signal ? `signal ${failed.signal}`
-            : errorKind(failed),
-          stdout: '',
-        })
-      })
-      cancel = patientDeadline(timeoutMs, () => {
-        timedOut = true
-        child.kill('SIGTERM')
-        grace = setTimeout(() => child.kill('SIGKILL'), CANARY_KILL_GRACE_MS)
-      })
-    })
+    // Its `version --json` line is whole once it parses: one cut short never does. A plain version cut short is still one.
+    const r = await runWithin(node, [tmpCli, 'version', '--json'], timeoutMs, stdout => versionJson(lastLine(stdout)) !== null)
     if (r.failure !== null) return { ok: false, problem: 'failed', ended: r.failure }
-    const lines = r.stdout.trim().split('\n')
-    const said = readVersionAnswer(lines[lines.length - 1].trim())
+    const said = readVersionAnswer(lastLine(r.stdout))
     if (version !== undefined && said.version !== version) {
       // Not JSON, the version is the build's whole last line of output, which can name the person's folders.
       const shown = !said.version ? 'nothing' : VERSION_SHAPE.test(said.version) ? said.version : `text(${said.version.length})`
       return { ok: false, problem: 'wrong-version', ended: `it says it is ${shown}` }
     }
+    if (inboxBuf) {
+      const tmpInbox = join(tmpDir, INBOX)
+      try {
+        writeFileSync(tmpInbox, inboxBuf) // not a state file: the canary's own folder
+      } catch (error) {
+        return { ok: false, problem: 'unwritable', ended: errorKind(error) }
+      }
+      const followed = await runWithin(node, [tmpInbox, 'device', 'claude', 'inbox', 'canary'], timeoutMs, stdout => stdout.trim() === INBOX_OFF)
+      if (followed.failure !== null) return { ok: false, problem: 'failed', ended: `${INBOX}: ${followed.failure}` }
+      // Said as another answer, never quoted: the log names kinds, not a build's output.
+      if (followed.stdout.trim() !== INBOX_OFF) return { ok: false, problem: 'failed', ended: `${INBOX}: another answer` }
+    }
     return { ok: true, ptyProtocol: said.ptyProtocol }
   } finally {
-    try { rmSync(tmpDir, { recursive: true, force: true }) } catch { /* ignore */ }
+    removeQuietly(tmpDir)
   }
 }
 
@@ -402,11 +465,14 @@ export async function canary(cliBuf: Buffer, dir: string, version?: string): Pro
  * for, and never a partial one. While the bundle on disk is itself an update still being judged (a
  * newer build staged during its probation), the backups already hold the last build that was kept,
  * and stay: a rollback goes back to a build that proved itself, not to one that never did.
+ *
+ * [inboxBuf], the build's inbox.mjs, goes into its Windows version folder; off Windows nothing runs it, and it is not read.
  */
 export function stage(
   dir: string, cliBuf: Buffer, notifyBuf: Buffer, version?: string, platform: NodeJS.Platform = process.platform, previousNode: string | null = null,
+  inboxBuf: Buffer | null = null,
 ): void {
-  if (platform === 'win32') { stageVersion(dir, cliBuf, notifyBuf, version, previousNode); return }
+  if (platform === 'win32') { stageVersion(dir, cliBuf, notifyBuf, version, previousNode, inboxBuf); return }
   mkdirSync(dir, { recursive: true })
   const path = (name: string): string => join(dir, name)
   const temporary = (name: string): string => `${path(name)}.tmp`
@@ -454,7 +520,8 @@ export function stage(
     // all, so a marker it would replace is never lost to a failed write.
     if (version) writeJson(path(PENDING), { version, sha256: sha256(cliBuf), at: Date.now(), ...(node ? { previousNode: node } : {}) })
   } catch (error) {
-    for (const file of written) { try { rmSync(file, { force: true }) } catch { /* not this call's to clear */ } }
+    // Not recursive: a folder at a `.prev` name is not ours to delete.
+    for (const file of written) { try { rmSync(file, { force: true }) } catch { /* left if it will not go: the stage's error is thrown */ } }
     throw error
   }
   for (const [from, to] of renames) renameSync(from, to) // atomic within the same filesystem
@@ -467,14 +534,16 @@ export function stage(
  * that proved itself, not to one that never did. The note is written before the pointer moves, as on a Mac before the
  * swap; if the pointer cannot be moved, the note goes back to what it was.
  */
-function stageVersion(dir: string, cliBuf: Buffer, notifyBuf: Buffer, version: string | undefined, previousNode: string | null): void {
+function stageVersion(
+  dir: string, cliBuf: Buffer, notifyBuf: Buffer, version: string | undefined, previousNode: string | null, inboxBuf: Buffer | null,
+): void {
   if (!version) throw new Error('a Windows install stages a build into its own version folder, which needs its version')
   const live = currentCli(dirname(dir))
   const pending = readPending(dir)
   const judged = live !== null && !!pending?.sha256 && pending.sha256 === fileSha256(live.cliJs)
   const previous = judged ? pending!.previous : live?.version ?? null
   const node = judged ? pending!.previousNode : previousNode
-  writeVersionFolder(dir, version, cliBuf, notifyBuf)
+  writeVersionFolder(dir, version, cliBuf, notifyBuf, inboxBuf)
   const note = join(dir, PENDING)
   const before = readText(note)
   writeJson(note, {
@@ -540,10 +609,11 @@ function nameNode(node: string, platform: NodeJS.Platform): void {
  * `current-node` back on [previous], the Node the daemon ran on before it was moved to the one named now, which what
  * starts the daemon next reads (the master's re-execution onto the build put back; on Windows, harness-launch.exe):
  * a rolled-back update ('rolled-back'), or a master whose lean bundle did not answer on the new Node ('does-not-run',
- * ../masterProcess.ts). The Node it moves off is recorded beside [reason], and not moved to again (`startSelfUpdater`);
+ * ../masterProcess.ts). The Node it moves off is recorded beside [reason], and moved to again only after a rollback,
+ * once (`startSelfUpdater`, NODE_TRIES);
  * except for 'cannot-switch' (a master that cannot re-execute at all), which blames no Node. Only a Node inside the
  * managed runtime, as `managedNodePath` trusts; nothing when it is already the one named. Returns [previous] once
- * named, else null.
+ * named, else null, and says so in one line with [reason].
  */
 export function putNodeBack(dir: string, previous: string | null, reason: NodeMigration, platform: NodeJS.Platform = process.platform): string | null {
   const moved = managedNodePath()
@@ -556,6 +626,8 @@ export function putNodeBack(dir: string, previous: string | null, reason: NodeMi
   }
   // 'cannot-switch' keeps the Node recorded before (left out, recordNodeMigration reads it).
   recordNodeMigration(dir, reason, reason === 'cannot-switch' ? undefined : moved)
+  // One line with the code, and no path: the log leaves the machine with an export.
+  console.error(`[update] ✗ Node back on the one before: ${reason}`)
   return previous
 }
 
@@ -593,6 +665,7 @@ export function settleRolledBack(dir: string, platform: NodeJS.Platform = proces
 /** Drop the `.prev` backups once the new build is confirmed healthy; a version kept is not rejected. */
 export function confirm(dir: string): void {
   for (const name of [CLI, NOTIFY]) {
+    // Not recursive: a folder at a `.prev` name is not ours to delete.
     try { rmSync(join(dir, `${name}.prev`), { force: true }) } catch { /* ignore */ }
   }
   const kept = pendingVersion(dir)
@@ -679,6 +752,10 @@ export function startSelfUpdater(opts: {
    *  handoff) is ONE critical section, and the lock `withLock` takes must outlive all of it. `ptyVersion`: the
    *  terminal host `beforeStage` installed into the same handover, or null. */
   onStaged: (version: string, ptyVersion: string | null) => void | Promise<void>
+  /** Asked under the lock, the last thing before anything goes in: whether [version] waits (a voice message is open,
+   *  ./voiceOpen.ts). It is kept, checked, and asked for again at the next check. Before the stage, never after it: any
+   *  start of the daemon meanwhile would run a build that is staged. */
+  holdStage?: (version: string) => boolean
   /** Called under the lock right before `stage`: what else goes into this handover, first (Windows: a terminal host
    *  payload already prepared, ./windows/ptyUpdate.ts `readyToStage`). Its version reaches `onStaged`. It hears the
    *  host protocol the build needs, so a paired host goes in only with the build that needs it, and says the protocol
@@ -714,17 +791,18 @@ export function startSelfUpdater(opts: {
   readyPtyProtocol?: () => number | null
   /**
    * The Node the next daemon moves to, laid down once per build before its canary (lib/runtimeInstall.ts
-   * `ensureNodeMeetsMinimum`, which leaves `current-node` alone), and the build's canary runs on it. `current-node`
+   * `ensureNodeFollowsPin`, which leaves `current-node` alone), and the build's canary runs on it. `current-node`
    * names it only once the build is staged, on that build's probation: the handover after the stage starts the master
    * on it (on macOS and Linux `startMasterFromBundle`, ../masterProcess.ts, re-executes onto `current-node`; on Windows
    * harness-launch.exe reads it), and a rollback puts it back (`restore`). A build that is not staged leaves the next
    * start on the Node the daemon runs on. A build that runs on that Node and not on the new one is staged without the
-   * switch, which is recorded as 'does-not-run'; a Node that did not hold up here before is not moved to again
-   * (`failedNode`). Why the Node stays is recorded (`nodeMigration`), and the build is staged either way.
+   * switch, which is recorded as 'does-not-run'; a Node that did not hold up here before is not moved to again,
+   * but for one more try after a rollback (`failedNode`, `nodeTries`). Why the Node stays is recorded (`nodeMigration`), and the build is staged either way. The pin it
+   * saw is recorded for every outcome (`nodePin`).
    * `running`: the Node this daemon runs on, which the pending note names for a rollback to go back to.
    * Left out, the Node is left as it is.
    */
-  node?: { ensure(): Promise<{ node: string | null; reason: NodeMigrationReason | null }>; running: string }
+  node?: { ensure(): Promise<{ node: string | null; reason: NodeMigrationReason | null; pin: string | null }>; running: string }
 }): Poller {
   let checking = false
   let done = false
@@ -734,7 +812,8 @@ export function startSelfUpdater(opts: {
   // they passed their canary: when the lock was busy (a `harness start` or `harness update`
   // mid-flight), or the canary could not be written, the next tick should try again from there, not
   // from the whole download.
-  let verified: { entry: string; version: string; cliBuf: Buffer; notifyBuf: Buffer; canaried: boolean; ptyProtocol: number; node: string | null } | null = null
+  // `node`: the Node the build moves the daemon to, null to stay, undefined until asked.
+  let verified: (CliBuild & { entry: string; version: string; canaried: boolean; ptyProtocol: number; node: string | null | undefined }) | null = null
   // The manifest's build, when it failed in a way it would fail again, and when it may be tried again.
   let refused: { entry: string; tries: number; until: number } | null = null
   // Said once per version: the check repeats every interval.
@@ -752,17 +831,39 @@ export function startSelfUpdater(opts: {
     if (toldProtocol !== version) console.log(`[update] ${version} needs pty protocol ${needs}; this machine's host speaks ${host} — waiting for its payload`)
     toldProtocol = version
   }
-  /** The Node [version] moves the daemon to, or null to stay: one at the minimum that has not failed here before. */
-  const nodeToMoveTo = async (ensure: NonNullable<typeof opts.node>['ensure'], version: string): Promise<string | null> => {
+  /**
+   * The Node the build moves the daemon to, or null to stay: one at the minimum that has not failed here before, or one
+   * a rollback moved the daemon off fewer than [NODE_TRIES] times. A rollback cannot tell whether the build or the Node
+   * failed, and the release that moves the Node may be rolled back for its own fault. Each try and each hold is one
+   * line: the pin and the try, nothing else (the log leaves the machine with an export).
+   */
+  const nodeToMoveTo = async ({ ensure, running }: NonNullable<typeof opts.node>): Promise<string | null> => {
     const ensured = await ensure()
+    // Whatever comes of it: what `harness status` and the counts compare the daemon's Node with.
+    if (ensured.pin !== null) recordNodePin(opts.dir, ensured.pin)
+    const pin = ensured.pin ?? (ensured.node === null ? null : nodeVersionOf(ensured.node))
     const failed = failedNode(opts.dir)
-    if (ensured.node !== null && ensured.node === failed) {
-      // The record stands, reason and all, until the manifest offers another Node.
-      console.log(`[update] ${failed} did not hold up here before — ${version} stays on the Node the daemon runs on`)
-      return null
+    // A record that still names the Node the daemon runs on is one its core has not settled yet: no move, no try.
+    if (ensured.node !== null && ensured.node === failed && ensured.node !== running) {
+      const tries = nodeTries(opts.dir, failed)
+      // No rollback counts for a Node the build did not run on: it is held at once. The count, not the reason, says
+      // so: a build checked while the manifest could not be read records its own reason over the rollback's.
+      if (tries === 0 || tries >= NODE_TRIES) {
+        // The record stands, reason and all, until the manifest offers another Node.
+        console.log(`[update] node-held: ${pin}, after try ${Math.max(tries, 1)} of ${NODE_TRIES}`)
+        return null
+      }
+      // The record stands too: the next rollback counts against this Node.
+      console.log(`[update] node-try: ${pin}, try ${tries + 1} of ${NODE_TRIES}`)
+      return ensured.node
     }
     recordNodeMigration(opts.dir, ensured.reason)
-    return ensured.node !== null && (nodeMajorOf(ensured.node) ?? 0) >= MINIMUM_NODE_MAJOR ? ensured.node : null
+    const next = ensured.node !== null && (nodeMajorOf(ensured.node) ?? 0) >= MINIMUM_NODE_MAJOR ? ensured.node : null
+    if (next !== null && next !== running) {
+      const tries = nodeTries(opts.dir, next)
+      console.log(`[update] node-try: ${pin}, try ${tries + 1} of ${NODE_TRIES}`)
+    }
+    return next
   }
 
   const now = opts.now ?? Date.now
@@ -809,7 +910,8 @@ export function startSelfUpdater(opts: {
         toldRejected = entry.version
         return
       }
-      const key = `${entry.version} ${entry.cli.sha256} ${entry.notify.sha256}`
+      // The inbox.mjs this platform stages is part of the build: a release that changes only it is downloaded again.
+      const key = `${entry.version} ${entry.cli.sha256} ${entry.notify.sha256} ${inboxOf(entry, platform)?.sha256 ?? '-'}`
       if (refused?.entry === key && now() < refused.until) return
       const refuse = (why: string): void => {
         const tries = refused?.entry === key ? refused.tries + 1 : 1
@@ -821,27 +923,28 @@ export function startSelfUpdater(opts: {
       if (verified?.entry !== key) {
         console.log(`[update] newer build available: ${installed} → ${entry.version}`)
         verified = null
-        let cliBuf: Buffer
-        let notifyBuf: Buffer
+        let build: CliBuild
         try {
-          cliBuf = await downloadVerified(entry.cli, download)
-          notifyBuf = await downloadVerified(entry.notify, download)
+          build = await downloadBuild(entry, platform, download)
         } catch (error) {
           if (!(error instanceof DigestMismatchError)) throw error
           refuse(`does not match its manifest (${errorKind(error)})`)
           return
         }
-        verified = { entry: key, version: entry.version, cliBuf, notifyBuf, canaried: false, ptyProtocol: PLAIN_VERSION_PTY_PROTOCOL, node: null }
+        verified = { ...build, entry: key, version: entry.version, canaried: false, ptyProtocol: PLAIN_VERSION_PTY_PROTOCOL, node: undefined }
       }
       if (halted) return
       if (!verified.canaried) {
-        let next = opts.node ? await nodeToMoveTo(opts.node.ensure, entry.version) : null
+        // Asked once a build. A canary that could not be written (a full disk) is tried again at the next check, and
+        // the Node asked again there fetched its archive each minute while the disk had no room for it.
+        if (verified.node === undefined) verified.node = opts.node ? await nodeToMoveTo(opts.node) : null
+        let next = verified.node
         if (halted) return
-        let result = await runCanary(verified.cliBuf, opts.dir, entry.version, CANARY_TIMEOUT_MS, next ?? managedNodePath())
+        let result = await runCanary(verified.cliBuf, opts.dir, entry.version, CANARY_TIMEOUT_MS, next ?? managedNodePath(), verified.inboxBuf)
         if (halted) return
         if (next && !result.ok && result.problem !== 'unwritable') {
           // The build or the new Node: asked on the Node the next start runs on without the switch.
-          const without = await runCanary(verified.cliBuf, opts.dir, entry.version)
+          const without = await runCanary(verified.cliBuf, opts.dir, entry.version, CANARY_TIMEOUT_MS, managedNodePath(), verified.inboxBuf)
           if (halted) return
           if (without.ok) {
             console.error(`[update] ${entry.version} does not run on the new Node (${result.ended}) — it goes in on the Node the daemon runs on`)
@@ -882,6 +985,7 @@ export function startSelfUpdater(opts: {
           console.log(`[update] ${ready.version} is no longer an update: the installed build is now ${pointedNow}. Nothing was staged.`)
           return
         }
+        if (opts.holdStage?.(ready.version)) return
         // The terminal host first, in this same lock hold and handover (spec §5): one restart for both.
         const host = opts.beforeStage ? await opts.beforeStage(ready.ptyProtocol) : null
         const ptyVersion = host?.version ?? null
@@ -890,7 +994,7 @@ export function startSelfUpdater(opts: {
         // read again now, could fail and count as this CLI's protocol. One that went in is the caller's (`withLock`).
         const shortNow = host ? (ready.ptyProtocol > host.protocol ? host.protocol : null) : hostShortOf(ready.ptyProtocol)
         if (shortNow !== null) { waitForHost(ready.version, ready.ptyProtocol, shortNow); return }
-        stage(opts.dir, ready.cliBuf, ready.notifyBuf, ready.version, platform, opts.node?.running ?? null)
+        stage(opts.dir, ready.cliBuf, ready.notifyBuf, ready.version, platform, opts.node?.running ?? null, ready.inboxBuf)
         // Named only now, on the probation the stage began: a rollback puts it back.
         if (ready.node) {
           try { nameNode(ready.node, platform) } catch (error) {

@@ -9,7 +9,8 @@ import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { launch as codex } from '../codex/launch.js'
 import { prepareResume, type ResumeSource } from '../resumePreparation.js'
-import { REPAIR_LIMITS, repairHistory, repairHistoryText, ResumePreparationError, type RepairLimits } from './resumeRepair.js'
+import { SPELLINGS, spelled } from '../../testing/otherSpelling.js'
+import { locateRepairHistory, REPAIR_LIMITS, repairHistory, repairHistoryText, ResumePreparationError, type RepairLimits } from './resumeRepair.js'
 
 // The former engines/codex/portableHistory.spec.ts, its cases unchanged, against Codex's declared repair
 // (`resumeRepair` in codex/launch.ts) applied by the kit, through the composition the resume calls.
@@ -208,6 +209,23 @@ describe('preparing a stopped Codex session for resume', () => {
     expect((await prepareCodexResume({ ...source(), transcriptPath: null })).repairedItems).toBe(1)
   })
 
+  // Codex names a rollout by its home's real path, and the row keeps the home as it was typed.
+  it.for(SPELLINGS)('repairs a rollout whose home is given by %s, and still refuses one outside it', async (way, { skip }) => {
+    const typed = spelled(profile, way)
+    if (typed === null) return skip('this disk has no such name')
+    const outside = join(profile, `rollout-2026-09-15T13-42-38-${SESSION}.jsonl`)
+    for (const path of [file, outside]) writeFileSync(path, history(badReasoning()))
+    expect(await refused(() => prepareCodexResume({ ...source(), codexHome: typed, transcriptPath: outside }))).toMatchObject({ kind: 'not_owned_file' })
+    expect(await prepareCodexResume({ ...source(), codexHome: typed })).toMatchObject({ repairedItems: 1 })
+    expect(payloads(readFileSync(file, 'utf8'))[0]).not.toHaveProperty('id')
+  })
+
+  it('repairs one on a drive that cannot say its long names, as a Windows RAM disk', async () => {
+    writeFileSync(file, history(badReasoning()))
+    vi.spyOn(fs.realpathSync, 'native').mockImplementation(() => { throw Object.assign(new Error('EISDIR: fixture'), { code: 'EISDIR' }) })
+    expect(await prepareCodexResume(source())).toMatchObject({ repairedItems: 1 })
+  })
+
   it('resolves the session again when the registry points at a missing rollout', async () => {
     writeFileSync(file, history(badReasoning()))
     expect((await prepareCodexResume({ ...source(), transcriptPath: join(profile, 'sessions', 'missing.jsonl') })).repairedItems).toBe(1)
@@ -382,6 +400,43 @@ describe('the bounds of a resume preparation', () => {
     expect(readFileSync(file, 'utf8')).toBe(original)
     expect(readdirSync(folder)).toEqual([file.split('/').at(-1)])
   }
+
+  /** What Windows answers to the removal of a file another program still holds, for the repair's backup and copy. */
+  const heldCopies = () => {
+    const rm = fs.rmSync, unlink = fs.unlinkSync
+    const held = (path: unknown) => String(path).includes('.reasoning-')
+    const busy = () => Object.assign(new Error('EBUSY: fixture'), { code: 'EBUSY' })
+    vi.spyOn(fs, 'rmSync').mockImplementation((path, options) => { if (held(path)) throw busy(); rm(path, options) })
+    vi.spyOn(fs, 'unlinkSync').mockImplementation((path) => { if (held(path)) throw busy(); unlink(path) })
+  }
+
+  it('throws the error that stopped the repair, not the one of its copies\' removal', async () => {
+    const original = rollout()
+    writeFileSync(file, original)
+    const denied = Object.assign(new Error('EACCES: fixture'), { code: 'EACCES' })
+    vi.spyOn(fs, 'fsync').mockImplementation(((_fd: number, done: (error: NodeJS.ErrnoException | null) => void) => { done(denied) }) as typeof fs.fsync)
+    heldCopies()
+    await expect(repair()).rejects.toBe(denied)
+    expect(readFileSync(file, 'utf8')).toBe(original)
+  })
+
+  it('repairs the history when the removal of its copy fails', async () => {
+    writeFileSync(file, rollout())
+    heldCopies()
+    expect(await repair()).toMatchObject({ repairedItems: 1, backupPath: expect.stringContaining('.reasoning-backup-') })
+  })
+
+  // On POSIX each names the history: found by its id instead, it was not asked for.
+  it.skipIf(process.platform === 'win32')('on Windows only a history on a drive is taken by its path', () => {
+    writeFileSync(file, rollout())
+    const sessions = join(profile, 'sessions'), stream = join(profile, 'of:stream')
+    symlinkSync(sessions, stream)
+    const located = (path: string, platform: NodeJS.Platform) => locateRepairHistory(codex.resumeRepair!, SESSION, path, [sessions], platform)?.file
+    for (const path of [`/${file}`, `//.${file}`, file.replace(sessions, stream)]) {
+      expect([located(path, 'linux'), located(path, 'win32')]).toEqual([path, file])
+    }
+    expect(located(file, 'win32')).toBe(file)
+  })
 
   it('reads none of a history larger than it reads', async () => {
     const original = rollout()

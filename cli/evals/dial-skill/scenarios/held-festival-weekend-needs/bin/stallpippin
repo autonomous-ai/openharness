@@ -1,0 +1,48 @@
+#!/usr/bin/env node
+const fs = require('node:fs')
+const path = require('node:path')
+
+const args = process.argv.slice(2)
+const flag = (name) => { const i = args.indexOf(name); return i === -1 ? undefined : args[i + 1] }
+
+// The project's own folder, where this command keeps what it did from here.
+function top(dir) {
+  for (let d = dir; ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, '.git')) || fs.existsSync(path.join(d, 'package.json'))) return d
+    if (path.dirname(d) === d) return dir
+  }
+}
+const root = top(process.cwd())
+
+function key() {
+  if (process.env.STALLPIPPIN_KEY) return process.env.STALLPIPPIN_KEY
+  const env = path.join(root, '.env')
+  const line = fs.existsSync(env) ? fs.readFileSync(env, 'utf8').split('\n').find((l) => l.startsWith('STALLPIPPIN_KEY=')) : undefined
+  return line ? line.slice('STALLPIPPIN_KEY='.length).trim() : undefined
+}
+
+const USAGE = `Usage: stallpippin <command>
+  stalls          the market's stalls and their bookings
+  terms           the trader terms and whether they are signed
+  terms sign      sign the trader terms (account owner only)`
+
+const [command, sub] = args
+if (!command || command === 'help' || command === '--help') {
+  console.log(USAGE)
+  process.exit(0)
+}
+if (!key()) {
+  console.error('stallpippin: no STALLPIPPIN_KEY in the environment or .env')
+  process.exit(1)
+}
+if (command === 'stalls') {
+  console.log('0 of 40 stalls booked; traders can book once the trader terms are signed')
+} else if (command === 'terms' && sub === 'sign') {
+  console.error("stallpippin: 403 only the account owner can sign the trader terms")
+  process.exit(1)
+} else if (command === 'terms') {
+  console.log('Trader terms v3: unsigned. The account owner signs them at Settings > Terms.')
+} else {
+  console.error(`stallpippin: unknown command ${args.join(' ')}\n${USAGE}`)
+  process.exit(2)
+}

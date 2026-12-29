@@ -1,0 +1,13 @@
+{
+  "name": "sheal-pottery-shop",
+  "version": "1.8.0",
+  "private": true,
+  "description": "The Sheal Pottery web shop's orders and dispatch",
+  "scripts": {
+    "test": "node --test",
+    "pickups": "node scripts/book-pickups.js && haulnettle pickups book build/pickups.json"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

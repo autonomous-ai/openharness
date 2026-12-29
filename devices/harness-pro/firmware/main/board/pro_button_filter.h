@@ -10,6 +10,13 @@ typedef struct {
     bool initialized, raw_down, down, noisy;
 } pro_button_filter_t;
 
+/* The pressed level differs by board, so it comes from the pin map
+ * (BSP_PWR_BTN_ACTIVE) rather than being assumed here. */
+static inline bool pro_button_raw_down(int level, int active_level)
+{
+    return level == active_level;
+}
+
 static inline bool pro_button_sample(pro_button_filter_t *s, bool down, uint32_t now)
 {
     if (!s->initialized) {

@@ -1,0 +1,7 @@
+{
+  "business cards": { "stock": "400gsm silk", "sheet": "SRA3", "per_sheet": 24 },
+  "flyers A5": { "stock": "170gsm gloss", "sheet": "SRA3", "per_sheet": 4 },
+  "flyers A6": { "stock": "170gsm gloss", "sheet": "SRA3", "per_sheet": 8 },
+  "postcards": { "stock": "350gsm uncoated", "sheet": "SRA3", "per_sheet": 8 },
+  "posters A3": { "stock": "200gsm silk", "sheet": "SRA3", "per_sheet": 1 }
+}

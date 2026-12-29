@@ -178,11 +178,11 @@ Security reports go through [SECURITY.md](SECURITY.md).
    still need the checks relevant to the change; report those separately.
 5. **Merge and release.** After review and required checks pass, squash-merge the reviewed PR
    with the [merge helper](docs/validation-and-release.md#merge-an-already-reviewed-pr).
-   No merge queue is required. If the helper refuses only because `main` moved, and the required
-   checks are green on the head and GitHub shows the PR mergeable with no conflict and
-   no unresolved review conversation, merge with
-   `gh pr merge <PR> --squash --admin --match-head-commit <head>`. On a conflict, integrate
-   `main`, review the combined change and rerun only the affected checks. Harness catalog
+   No merge queue is required. If the helper refuses only because `main` moved and says the
+   direct path is clear for main's current commit, and the required checks are green on the
+   head and GitHub shows the PR mergeable with no conflict and no unresolved review conversation,
+   merge with the command its answer gives (it checks `main` just before it merges). On a
+   conflict, integrate `main`, review the combined change and rerun only the affected checks. Harness catalog
    changes publish after merge; app, CLI and firmware releases keep their schedules.
 
 ## Conventions across this repository
@@ -202,7 +202,7 @@ while developing. Shared state, authentication, protocols, dependencies, and cha
 with an unclear impact also need the full CLI suite. A passing CI run on the tested
 source satisfies that full-suite check; do not run it again locally before release.
 Manual CI offers `cli`, `tui`, `backend`, `desktop`, and `full` scopes; `full` remains the default.
-CLI scope runs the typecheck and the default Vitest suite in four Linux shards.
+CLI scope runs the typecheck and the default Vitest suite in five Linux shards.
 Desktop scope runs the VM suite in four Linux shards. PR CI runs only the suites of
 the components a PR changes. Coverage gates, serial/PTY specs, macOS Desktop tests and
 end to end are not part of PR CI: run the ones your change touches yourself (see

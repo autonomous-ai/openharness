@@ -150,6 +150,9 @@ export const LAUNCH_ERROR_CODES = [
   'invalid_launch_model', 'launch_model_unsupported',
   // A new project's folder (lib/projectFolder.ts) and the launch's durable receipt (lib/agentCreationReceipt.ts).
   'project_exists', 'invalid_repository', 'clone_failed', 'clone_timeout', 'git_unavailable', 'project_preparation_failed',
+  // A clone's own refusals, from the workspaces' clone registry (lib/projectClones.ts, #5664): cancelled, GitHub not
+  // reached, too many clones at once, the disk full.
+  'clone_cancelled', 'clone_unreachable', 'clone_busy', 'clone_disk_full',
   'git_project_unavailable', 'branch_exists', 'invalid_branch', 'branch_switch_failed', 'branch_in_use', 'worktree_failed',
   'creation_conflict', 'creation_storage_failed', 'launch_authority_changed', 'internal',
   // The engine itself: preparing it (engines/nativeLaunch.ts) and its start (core/agents/newPane.ts).
@@ -177,6 +180,8 @@ export const LAUNCH_ERROR_CODES = [
   'restart_failed', 'restart_unsupported_backend', 'retarget_unsupported_backend', 'fork_on_grid_unsupported',
   'fork_unsupported', 'no_active_process', 'opencode_sqlite_missing', 'unavailable', 'missing_name', 'missing_update',
   'invalid_close_request', 'invalid_delete_request', 'close_failed', 'delete_failed',
+  // A restart into another home of its engine (core/agents/restartHome.ts, launches.ts).
+  'invalid_home', 'home_unsupported', 'conversation_not_copied', 'session_not_idle',
   // A Stop (`agent_delete`) the machine could not confirm, or whose harness changed while it saved
   // (lib/stopAgentService.ts): 3 of the phone's 4 stops on 2026-10-19 were refused as `other`, the kind it falls under.
   'stop_unconfirmed',
@@ -231,30 +236,95 @@ export const AGENT_BROWSER_FAILED_STATES = ['needs_setup', 'podman_install_faile
   'device_failed'] as const
 export const AGENT_BROWSER_CLOSE_REASONS = ['closed', 'agent', 'rate', 'backlog', 'route'] as const
 /** The agent browser's outcomes, each a counter of its own (`browser_open` already counts a pane opening an address):
- * from the daemon's service and core, and `agent_browser_opened` from the Desktop. Never an id, URL, host or reason. */
+ * from the daemon's service and core, and `agent_browser_opened` from the Desktop; `agent_browser_agent_started` and
+ * `agent_browser_agent_stopped` the agent's own start and stop (`harness browser`, #5080). Never an id, URL, host or
+ * reason. */
 export const PRODUCT_USAGE_AGENT_BROWSER_METRICS = ['agent_browser_enabled', 'agent_browser_setup_ok', 'agent_browser_setup_failed',
   'agent_browser_start_ok', 'agent_browser_start_failed', ...AGENT_BROWSER_FAILED_STATES.map(state => `agent_browser_failed_${state}` as const),
   'agent_browser_limit_dropped', 'agent_browser_proxy_set', 'agent_browser_proxy_removed',
   'agent_browser_proxy_test_ok', 'agent_browser_proxy_test_failed', 'agent_browser_stream_opened',
   ...AGENT_BROWSER_CLOSE_REASONS.map(reason => `agent_browser_stream_closed_${reason}` as const), 'agent_browser_opened',
-  'agent_browser_started', 'agent_browser_stopped', 'agent_browser_command_ok', 'agent_browser_command_failed',
+  'agent_browser_started', 'agent_browser_stopped', 'agent_browser_agent_started', 'agent_browser_agent_stopped',
+  'agent_browser_command_ok', 'agent_browser_command_failed',
   'agent_browser_notice_failed'] as const
-/** Hachi's counters (docs/design/2026-11-12-hachi.md, Measures), named here before the App and the daemon send them.
- * Counts only, no goal text, harness, machine, project or id. A Hachi launch is a twin of the launch counters, by the
- * started harness's engine, so Hachi's share of all launches reads off them as the `launch_agent_*` twins' does. How soon a
- * harness Hachi started got the person's answer is bucketed beside the same buckets for the person's own harnesses. */
-export const PRODUCT_USAGE_HACHI_LAUNCH_ENGINES = ['claude', 'codex', 'other'] as const
-export const PRODUCT_USAGE_HACHI_METRICS = [
-  'ui_desktop_hachi_switch_on', 'ui_desktop_hachi_switch_off', 'hachi_person_turn_days',
-  ...(['shortcut', 'tab', 'palette', 'welcome'] as const).map(opening => `ui_desktop_hachi_open_${opening}` as const),
-  ...(['started', 'created', 'failed', 'refused'] as const).flatMap(outcome =>
-    PRODUCT_USAGE_HACHI_LAUNCH_ENGINES.map(engine => `launch_hachi_${outcome}_${engine}` as const)),
-  'hachi_goal_opened', 'hachi_goal_done', 'hachi_goal_left', 'hachi_closed_started', 'hachi_handed_to_person',
-  'hachi_turns_person', 'hachi_turns_wake', 'hachi_wake_needs_person', 'hachi_wake_done', 'hachi_wake_stopped',
-  'hachi_wake_dropped_limit', 'hachi_wake_dropped_off', 'hachi_notice_goal_done',
-  ...(['under_1m', '1m_to_15m', 'over_15m'] as const).map(bucket => `hachi_needs_person_answer_${bucket}` as const),
-  'hachi_open_failed_home_asleep', 'hachi_open_failed_create_failed', 'hachi_mailbox_failed',
-] as const
+/** `harness keys`' commands (docs/plans/2026-12-08-leader-sends-keys-design.md, section 6): one counter per command that
+ * reaches the sending computer's Agent Messages, sent or refused by reason (a command line with no teammate or key is
+ * refused before it). Never a key, a name, a tab or an id. `not_leader` and `leads_tab` went with the tab leader
+ * (docs/plans/2026-12-11-remove-tab-leader-design.md): an older CLI's report naming them keeps its other counters. */
+export const AGENT_KEYS_REFUSALS = ['usage', 'bad_key', 'digits', 'too_many', 'rate', 'not_in_tab', 'not_yours',
+  'too_old', 'changed', 'offline', 'unconfirmed', 'not_running', 'not_taken', 'busy', 'off', 'other'] as const
+export const PRODUCT_USAGE_AGENT_KEYS_METRICS = ['agent_keys_sent',
+  ...AGENT_KEYS_REFUSALS.map(reason => `agent_keys_refused_${reason}` as const)] as const
+/** Agent Messages across the whole account (docs/plans/2026-12-10-account-agent-messages-design.md), counted on the
+ * computer that asked, once each: a message or a key command to a harness that shares no tab with its sender, a `show`
+ * by name, and a refusal by its code (`not_yours` on the computer that refused it). Never a name, a tab or an id. */
+export const AGENT_MESSAGES_REFUSALS = ['unknown', 'ambiguous', 'other_account', 'not_yours', 'too_old'] as const
+export const PRODUCT_USAGE_AGENT_MESSAGES_METRICS = ['agent_messages_sent_across_tabs', 'agent_messages_show_by_name',
+  'agent_keys_sent_across_tabs', ...AGENT_MESSAGES_REFUSALS.map(reason => `agent_messages_refused_${reason}` as const)] as const
+/** A repository cloned in its own pane (docs/plans/2026-12-18-clone-pane-design.md, Measures), counted by the workspaces'
+ * clone registry (lib/projectClones.ts): each clone's start, end and how long a finished one took, a failure by its kind,
+ * the way in that answered, and whether it queued or shared another start's clone. Never a URL, repository, alias, path
+ * or git's words. */
+export const CLONE_FAILURE_KINDS = ['access', 'host_key', 'unreachable', 'stalled', 'git_missing', 'exists', 'disk_full',
+  'busy', 'other'] as const
+export const PRODUCT_USAGE_CLONE_METRICS = ['clone_started', 'clone_ok', 'clone_failed', 'clone_cancelled',
+  'clone_ok_under_1m', 'clone_ok_1m_to_5m', 'clone_ok_5m_to_15m', 'clone_ok_over_15m',
+  ...CLONE_FAILURE_KINDS.map(kind => `clone_failed_${kind}` as const),
+  'clone_via_https', 'clone_via_ssh', 'clone_via_alias', 'clone_waited', 'clone_joined'] as const
+/** Why a switch did not go over (cli/src/accounts/types.ts `SwitchWhy`): the one list the CLI, the Desktop and the phone
+ * read from the daemon (#5993). */
+export const ACCOUNT_SWITCH_WHYS = ['draft', 'commands', 'other_copy', 'two_panes', 'signed_out', 'busy', 'asks', 'waited',
+  'disk', 'went_back', 'lab_refused', 'unsure', 'stopped', 'no_room', 'history_apart', 'not_ready', 'paused', 'home_unknown',
+  'login_expired'] as const
+/** Switches between the person's own accounts (#5661), counted by the accounts service: each switch once, by engine, by who
+ * asked (the person's tap, an agent, the automatic setting) and by how it ended: `refused` before the agent was restarted,
+ * `went_back` after it, `server_refused` by the lab in the new account, `no_account` with none to go to. One its agent's
+ * row says was refused is counted once more by why (#5993). And each stop at a limit once: `offered` with another account
+ * offered, `all_limited` with every account at its own. A Codex switch that went back once more, by why (#5900):
+ * `active_writer` another app writes its conversation, `account_check` another account made it, `launch` its engine ended.
+ * `limit_menu_unknown`: a switch met a menu at a limit that no form knows (cli/src/cable/limitMenu.ts), once a stop (#6023).
+ * Never an id, a name, an email, a path or a menu's words. */
+export const PRODUCT_USAGE_ACCOUNT_METRICS = [
+  'account_switch_claude_tap_done', 'account_switch_claude_tap_went_back', 'account_switch_claude_tap_refused',
+  'account_switch_claude_tap_server_refused', 'account_switch_claude_tap_no_account',
+  'account_switch_claude_agent_done', 'account_switch_claude_agent_went_back', 'account_switch_claude_agent_refused',
+  'account_switch_claude_agent_server_refused', 'account_switch_claude_agent_no_account',
+  'account_switch_claude_auto_done', 'account_switch_claude_auto_went_back', 'account_switch_claude_auto_refused',
+  'account_switch_claude_auto_server_refused', 'account_switch_claude_auto_no_account',
+  'account_switch_codex_tap_done', 'account_switch_codex_tap_went_back', 'account_switch_codex_tap_refused',
+  'account_switch_codex_tap_server_refused', 'account_switch_codex_tap_no_account',
+  'account_switch_codex_agent_done', 'account_switch_codex_agent_went_back', 'account_switch_codex_agent_refused',
+  'account_switch_codex_agent_server_refused', 'account_switch_codex_agent_no_account',
+  'account_switch_codex_auto_done', 'account_switch_codex_auto_went_back', 'account_switch_codex_auto_refused',
+  'account_switch_codex_auto_server_refused', 'account_switch_codex_auto_no_account',
+  ...ACCOUNT_SWITCH_WHYS.map((why) => `account_switch_refused_${why}` as const),
+  'account_offered_claude', 'account_offered_codex', 'account_all_limited_claude', 'account_all_limited_codex',
+  'account_codex_went_back_active_writer', 'account_codex_went_back_account_check', 'account_codex_went_back_launch',
+  'account_limit_menu_unknown'] as const
+/** Account adds, sign-ins and removals (#5944), counted by the daemon once per attempt as it ends, by engine and by how
+ * it ended. Add: `ok` when a new account folder was made, `too_many` at the account limit, `failed` otherwise. Sign-in
+ * (an account's or System default's alike): `done` on exit 0, `failed` on a non-zero exit or a redirect not handed
+ * back, `refused` when the page was not the engine's own or none came, `expired` at 15 minutes, `cancelled` on a cancel
+ * or Try again, `not_started` when the engine could not start. Remove: `ok` when the account is gone, `in_use` when an
+ * agent uses it or is switching to it, `failed` when its sign-out failed or on a throw. Never an id, a name, an email
+ * or a path. */
+export const PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS = [
+  'account_add_claude_ok', 'account_add_claude_too_many', 'account_add_claude_failed',
+  'account_add_codex_ok', 'account_add_codex_too_many', 'account_add_codex_failed',
+  'account_sign_in_claude_done', 'account_sign_in_claude_failed', 'account_sign_in_claude_refused',
+  'account_sign_in_claude_expired', 'account_sign_in_claude_cancelled', 'account_sign_in_claude_not_started',
+  'account_sign_in_claude_already_added',
+  'account_sign_in_codex_done', 'account_sign_in_codex_failed', 'account_sign_in_codex_refused',
+  'account_sign_in_codex_expired', 'account_sign_in_codex_cancelled', 'account_sign_in_codex_not_started',
+  'account_sign_in_codex_already_added',
+  'account_remove_claude_ok', 'account_remove_claude_in_use', 'account_remove_claude_failed',
+  'account_remove_codex_ok', 'account_remove_codex_in_use', 'account_remove_codex_failed'] as const
+/** A Codex status run Harness ended (#5995): a `codex login status` still running a minute after its answer, counted once
+ * as it ends, by the process that ran it. Claude Code's is never ended. Never a pid, an id, a name, an email or a path. */
+export const PRODUCT_USAGE_ACCOUNT_STATUS_METRICS = ['account_status_codex_ended_by_harness'] as const
+/** The Layout palette's choice (docs/plans/2026-12-11-desktop-list-layout-design.md, Design): one count per choice
+ * applied, List or a grid shape. Names only: never a pane count, a tab or a shape. */
+export const PRODUCT_USAGE_LAYOUT_METRICS = ['ui_desktop_layout_chosen_list', 'ui_desktop_layout_chosen_grid'] as const
 export const PRODUCT_USAGE_METRICS = [
   ...PRODUCT_HEALTH_METRICS,
   'active_installation_days', 'working_installation_days', 'first_work_installations',
@@ -294,7 +364,16 @@ export const PRODUCT_USAGE_METRICS = [
   ...PRODUCT_USAGE_ADD_PHONE_PAIRED_METRICS,
   'ui_phone_first_open',
   ...PRODUCT_USAGE_AGENT_BROWSER_METRICS,
-  ...PRODUCT_USAGE_HACHI_METRICS,
+  ...PRODUCT_USAGE_AGENT_KEYS_METRICS,
+  ...PRODUCT_USAGE_AGENT_MESSAGES_METRICS,
+  ...PRODUCT_USAGE_LAYOUT_METRICS,
+  ...PRODUCT_USAGE_CLONE_METRICS,
+  ...PRODUCT_USAGE_ACCOUNT_METRICS,
+  ...PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS,
+  ...PRODUCT_USAGE_ACCOUNT_STATUS_METRICS,
+  ...(['claude', 'codex'] as const).flatMap(engine => (['sent', 'refused', 'cancelled', 'unknown', 'in_prompt', 'left_in_box'] as const)
+    .map(end => `message_pictures_${engine}_${end}` as const)),
+  'paste_drops_refused_full', 'paste_drops_kept_png', 'paste_drops_kept_jpeg', 'paste_drops_kept_file', 'paste_drops_message_gone',
   // Written by the backend itself: a report that named counters this backend does not know yet, which
   // it kept without them (routes/productUsage.ts). One per report, never the names.
   'health_cli_report_unknown_metric', 'health_desktop_report_unknown_metric', 'health_phone_report_unknown_metric',

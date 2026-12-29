@@ -18,6 +18,7 @@ import 'find_models.dart';
 import 'tty.dart';
 import 'tty_controls.dart';
 import 'voice_input_controller.dart';
+import 'voice_mic_action.dart' show beginWords;
 import 'phone_search_actions.dart';
 import 'phone_search_controller.dart';
 import 'phone_search_results.dart';
@@ -267,12 +268,12 @@ class _TerminalSearchOverlayState extends State<TerminalSearchOverlay>
   /// one (the row only); else on the machine of the harness on screen; else the command's first
   /// ready machine.
   ///
-  /// ⚠️ **Into the tab the chips are narrowed to, not the tab Find was opened over.** A harness
-  /// made here joins the tab the phone is in ([AppNotifier.activeDeskTabId]), and that is the
-  /// tab of the harness on screen — `AgentHome` re-derives it on every build, so selecting the
-  /// picked tab before the form opens would be undone while the form is up. The picked tab
-  /// travels with the request instead (`NewAgentPage.deskTabId`); on All it is null and the tab
-  /// the phone is in still decides.
+  /// ⚠️ **Into the tab the chips are narrowed to, not the tab Find was opened over.** The chip is
+  /// the phone's kept pick ([AppNotifier.activeDeskTabId]), which `AgentHome` no longer re-derives
+  /// while the form is up, and its tab travels with the request (`NewAgentPage.deskTabId`), so the
+  /// harness joins the tab that was lit when it was asked for. On All, the tab of the harness on
+  /// screen goes with the request instead ([AppNotifier.deskTabHolding]), as the phone did before
+  /// the pick, and the pick stays All.
   ///
   /// [newTab] — the `+` after the last tab chip — puts it in a tab of its own instead, the desktop's
   /// New Tab (`NewAgentPage.newDeskTab`); the tab the chips are narrowed to is not read then.
@@ -282,9 +283,11 @@ class _TerminalSearchOverlayState extends State<TerminalSearchOverlay>
   })?
   _newAgent() {
     final showing = widget.showing;
+    // The account's own machines only: another account's harness on screen is never a place to
+    // start one (#5592), so the command's own pick goes instead.
     final here = showing == null
         ? null
-        : widget.notifier.stateOf(showing.machineId);
+        : widget.notifier.machineStates[showing.machineId];
     final ready = here != null && here.nodeOnline != false && !here.needsLink;
     // The `New Harness` command's own pick (`phoneSearchCommands`), opened here rather than
     // through the command so the picked tab goes with it.
@@ -299,7 +302,12 @@ class _TerminalSearchOverlayState extends State<TerminalSearchOverlay>
     if (!ready && first == null) return null;
     return (place, {newTab = false}) {
       // Read before Find goes away with the chips.
-      final deskTabId = newTab ? null : _results.currentState?.deskTabId;
+      final deskTabId = newTab
+          ? null
+          : (_results.currentState?.deskTabId ??
+                (showing == null
+                    ? null
+                    : widget.notifier.deskTabHolding(showing)));
       _close();
       if (place != null) {
         unawaited(
@@ -486,7 +494,11 @@ class _TerminalSearchOverlayState extends State<TerminalSearchOverlay>
               final newAgent = _newAgent();
               final hasText = _controller.text.isNotEmpty;
               // `:` — the models of the harness on screen, not harnesses: no New Harness under them.
-              final models = _search.isModelMode && widget.showing != null;
+              // None for another account's harness: its models are the owner's, as on the Desktop.
+              final models =
+                  _search.isModelMode &&
+                  widget.showing != null &&
+                  !widget.notifier.isSharedMachine(widget.showing!.machineId);
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -514,14 +526,18 @@ class _TerminalSearchOverlayState extends State<TerminalSearchOverlay>
                               else if (widget.voice case final voice?)
                                 ListenableBuilder(
                                   listenable: voice,
-                                  builder: (context, _) => TtyFieldMic(
-                                    live:
-                                        voice.status ==
-                                            VoiceInputStatus.listening ||
-                                        voice.status ==
-                                            VoiceInputStatus.starting,
-                                    onTap: () => _talk(voice),
-                                  ),
+                                  // Nothing it could do with words said to an agent is right.
+                                  builder: (context, _) => voice.holdsAgentWords
+                                      ? const SizedBox.shrink()
+                                      : TtyFieldMic(
+                                          live:
+                                              voice.status ==
+                                                  VoiceInputStatus.listening ||
+                                              voice.status ==
+                                                  VoiceInputStatus.starting,
+                                          retry: voice.kept != null,
+                                          onTap: () => _talk(voice),
+                                        ),
                                 ),
                             ],
                           ),
@@ -620,28 +636,34 @@ class _TerminalSearchOverlayState extends State<TerminalSearchOverlay>
   /// The field's mic: talk, and what was said becomes the query.
   void _talk(VoiceInputController voice) {
     if (voice.status == VoiceInputStatus.listening) {
-      unawaited(
-        voice.submit((text) async {
-          if (!mounted) return false;
-          final query = text.trim().replaceAll(RegExp(r'[.!?]+$'), '');
-          // ⚠️ A search started by voice is a search, field tapped or not. The field no longer
-          // takes focus on opening, so without this a spoken query left [_searching] off: a row
-          // that then narrowed the search (a project, a machine) moved the query without the
-          // field following, and Back closed Find instead of stepping out of the narrowing.
-          if (!_searching) setState(() => _searching = true);
-          _controller.value = TextEditingValue(
-            text: query,
-            selection: TextSelection.collapsed(offset: query.length),
-          );
-          _search.setQuery(query);
-          return true;
-        }),
-      );
+      unawaited(voice.submit(_searchFor, forAgent: false));
+      return;
+    }
+    // A take said here and kept: the tap sends it into the search. A new take would drop it.
+    if (voice.kept != null) {
+      unawaited(voice.retryKept(_searchFor, forAgent: false));
       return;
     }
     if (voice.status == VoiceInputStatus.idle) {
+      beginWords(voice);
       unawaited(voice.startListening());
     }
+  }
+
+  Future<bool> _searchFor(String text) async {
+    if (!mounted) return false;
+    final query = text.trim().replaceAll(RegExp(r'[.!?]+$'), '');
+    // ⚠️ A search started by voice is a search, field tapped or not. The field no longer
+    // takes focus on opening, so without this a spoken query left [_searching] off: a row
+    // that then narrowed the search (a project, a machine) moved the query without the
+    // field following, and Back closed Find instead of stepping out of the narrowing.
+    if (!_searching) setState(() => _searching = true);
+    _controller.value = TextEditingValue(
+      text: query,
+      selection: TextSelection.collapsed(offset: query.length),
+    );
+    _search.setQuery(query);
+    return true;
   }
 }
 

@@ -21,10 +21,11 @@ function manager() {
       stop,
       isLookedAt: vi.fn(() => false),
       retarget: vi.fn(async (agentId: string, to: unknown) => { retargeted.push([agentId, to]) }),
+      end: vi.fn(async (agentId: string, on: unknown) => { ended.push([agentId, on]) }),
     }
   }
-  const retargeted: Array<[string, unknown]> = []
-  return { built, handled, closed, stop, make, retargeted }
+  const retargeted: Array<[string, unknown]> = [], ended: Array<[string, unknown]> = []
+  return { built, handled, closed, stop, make, retargeted, ended }
 }
 
 const setup = (over: Partial<TerminalWatchDeps> = {}) => {
@@ -35,6 +36,7 @@ const setup = (over: Partial<TerminalWatchDeps> = {}) => {
     terminals: { openStream: vi.fn() } as never,
     resolve: (id) => (id === 'agent-1' ? agent : undefined),
     tell,
+    onPaneOutput: () => {},
     watchers: new Set(['sharing']),
     manager: m.make as never,
     ...over,
@@ -66,6 +68,15 @@ describe('a read-only view of agents\' terminals', () => {
     expect(m.retargeted).toEqual([['agent-1', pane]])
   })
 
+  it('ends its viewers\' streams on a pane that is another agent\'s', async () => {
+    const { watch, m } = setup(), pane = { backend: 'tmux', paneId: '%7' } as const
+    await watch.end('agent-1', pane)
+    expect(m.built).toHaveLength(0)
+    await watch.watch.frame('observer:ken', 'terminal_open', { agentId: 'agent-1' })
+    await watch.end('agent-1', pane)
+    expect(m.ended).toEqual([['agent-1', pane]])
+  })
+
   it('builds no stream manager until its first viewer, and a read-only one then', async () => {
     const { watch, m, agent } = setup()
     expect(m.built).toHaveLength(0)
@@ -80,6 +91,15 @@ describe('a read-only view of agents\' terminals', () => {
     expect(m.built).toHaveLength(1)
     await watch.stop()
     expect(m.stop).toHaveBeenCalledOnce()
+  })
+
+  it('says a pane a viewer alone watches printed, as any stream of it does (core/main.ts brings a pass)', async () => {
+    const onPaneOutput = vi.fn()
+    const { watch, m } = setup({ onPaneOutput })
+    await watch.watch.frame('observer:ken', 'terminal_open', { agentId: 'agent-1' })
+    expect(onPaneOutput).not.toHaveBeenCalled()
+    m.built[0]!.onOutput!('agent-1')
+    expect(onPaneOutput).toHaveBeenCalledOnce()
   })
 
   it('shows a viewer in this process what it is shown, frames and bytes, through each listener until it stops', async () => {
@@ -136,7 +156,7 @@ describe('a read-only view of agents\' terminals', () => {
   })
 
   it('builds the real stream manager when given none', async () => {
-    const watch = createTerminalWatch({ terminals: { openStream: vi.fn() } as never, resolve: () => undefined, tell: () => true, watchers: new Set(['sharing']) })
+    const watch = createTerminalWatch({ terminals: { openStream: vi.fn() } as never, resolve: () => undefined, tell: () => true, onPaneOutput: () => {}, watchers: new Set(['sharing']) })
     const sink: TerminalStreamSink[] = []
     await watch.watch.frame('observer:ken', 'terminal_capabilities', {})
     await watch.stop()

@@ -166,7 +166,6 @@ void main() {
     bool focused = false,
     bool visible = true,
     ValueNotifier<({int above, int total})?>? scrollback,
-    bool Function(String line)? onLineTap,
     VoidCallback? onInputTap,
     TerminalLinkOpener? linkOpener,
     RemoteMediaDownloader? mediaDownloader,
@@ -186,7 +185,6 @@ void main() {
                 focused: focused,
                 visible: visible,
                 scrollback: scrollback,
-                onLineTap: onLineTap,
                 onInputTap: onInputTap,
                 linkOpener: linkOpener,
                 mediaDownloader: mediaDownloader,
@@ -504,6 +502,66 @@ void main() {
 
   // On a pane whose host gave it no paste of its own (`TerminalPanel.onPaste`): the clipboard's text
   // and nothing else. With the phone page's paste hooked up, ⌘V is `terminal_panel_paste_test.dart`.
+  group('a long press on the prompt Claude Code draws', () {
+    /// Claude Code's prompt with [typed] in it: a no-break space after its glyph.
+    Future<TerminalSession> prompt(WidgetTester tester, String typed) async {
+      final pane = session();
+      pane.terminal.write(
+        '$_blank────────────\r\n❯\u00a0$typed\r\n────────────'
+        '\x1b[1A\x1b[${3 + typed.length}G',
+      );
+      await pumpPanel(tester, pane);
+      return pane;
+    }
+
+    Future<void> press(WidgetTester tester, TerminalSession pane) async {
+      await tester.longPressAt(cellOf(tester, pane, 'fix', offset: 1));
+      await pumpMenu(tester);
+    }
+
+    String selected(WidgetTester tester, TerminalSession pane) => pane
+        .terminal
+        .buffer
+        .getText(view(tester).controller!.selection!.normalized);
+
+    testWidgets('Select All takes the words alone', (tester) async {
+      final pane = await prompt(tester, 'fix the login');
+      await press(tester, pane);
+      await tester.tap(find.text('Select all'));
+      await pumpMenu(tester);
+      expect(selected(tester, pane), 'fix the login');
+    });
+
+    testWidgets('Select takes the word alone, not the glyph before it', (
+      tester,
+    ) async {
+      final pane = await prompt(tester, 'fix the login');
+      await press(tester, pane);
+      await tester.tap(find.text('Select'));
+      await pumpMenu(tester);
+      expect(selected(tester, pane), 'fix');
+    });
+
+    testWidgets('Remove is there while words are, and clears the prompt', (
+      tester,
+    ) async {
+      final pane = await prompt(tester, 'fix the login');
+      await press(tester, pane);
+      await tester.tap(find.text('Remove'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(wire.input, matches(RegExp('^\x0b+\x15+\$')));
+    });
+
+    testWidgets('an empty one has nothing to select or remove', (tester) async {
+      final pane = await prompt(tester, '');
+      await tester.longPressAt(cellOf(tester, pane, '❯', offset: 3));
+      await pumpMenu(tester);
+      expect(find.text('Select'), findsNothing);
+      expect(find.text('Select all'), findsNothing);
+      expect(find.text('Remove'), findsNothing);
+    });
+  });
+
   group('a hardware keyboard\'s ⌘V', () {
     Future<void> commandV(WidgetTester tester, {bool shift = false}) async {
       await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
@@ -763,28 +821,6 @@ void main() {
   });
 
   group('a thumb on the output', () {
-    testWidgets('a row the host takes is not a prompt tap', (tester) async {
-      final tapped = <String>[];
-      var inputTaps = 0;
-      final pane = session();
-      pane.terminal.write('$_blank❯ 1. Yes\r\n  2. No');
-      await pumpPanel(
-        tester,
-        pane,
-        onLineTap: (line) {
-          tapped.add(line.trimRight());
-          return line.contains('Yes');
-        },
-        onInputTap: () => inputTaps++,
-      );
-
-      await tester.tapAt(cellOf(tester, pane, '1. Yes'));
-      await tester.pump(kDoubleTapTimeout);
-
-      expect(tapped, ['❯ 1. Yes']);
-      expect(inputTaps, 0);
-    });
-
     testWidgets('a link opens on a tap alone — a phone has no ⌘ to hold', (
       tester,
     ) async {

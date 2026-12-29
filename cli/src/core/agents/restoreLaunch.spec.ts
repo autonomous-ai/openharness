@@ -1,6 +1,12 @@
-import { describe, expect, it, vi } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LINKED_FILE } from '../../lib/claudeHomes.js'
+import { linkClaudeProfile } from '../../lib/claudeProfiles.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import type { LaunchOverridesResult } from '../../lib/launchOverrides.js'
+import type { RestartAnswer } from '../../engines/worker/restartProtocol.js'
 import { createRestoreLaunch } from './restoreLaunch.js'
 import { WindowsBatchLaunchRefused } from '../../lib/windows/launch.js'
 import { createLaunchHelpers } from './launch.js'
@@ -8,15 +14,26 @@ import { createLaunchAuthority } from './launchAuthority.js'
 import type { NativeLaunch } from '../../engines/nativeLaunch.js'
 import { buildEngineCommandArgv } from '../../lib/engineLaunch.js'
 import { DID_NOT_START } from '../../lib/restoreAgents.js'
+import type { FolderAnswer } from '../../lib/folderCheck.js'
+import { FOLDER_HELD, folderNotAnswering, FOLDER_NOT_ANSWERING, WORKSPACE_GONE } from '../../lib/workspaceCheck.js'
+
+/** The login shell's environment, as a launch reads it. */
+const shell = vi.hoisted(() => ({ environment: {} as Record<string, string> }))
+vi.mock('../../lib/workspaceCheck.js', async (real) => {
+  const actual = await real<typeof import('../../lib/workspaceCheck.js')>()
+  return { ...actual, folderNotAnswering: vi.fn(actual.folderNotAnswering) }
+})
+vi.mock('../../engines/kit/launchExecutable.js', async (real) => ({ ...await real<object>(), launchEnvironment: async () => ({ ...shell.environment }) }))
 
 const entry = { agentId: 'agent', sessionId: 'conversation', cwd: '/workspace' } as RegisteredSession
 const built: Extract<LaunchOverridesResult, { ok: true }> = { ok: true, overrides: { env: {}, extraArgs: [], clearEnv: [] } }
 const setup = () => {
   const deps = {
-    workspaceMissing: vi.fn((): { error: string; detail: string } | null => null),
+    checkFolder: vi.fn(async (_path: string): Promise<FolderAnswer> => 'folder'),
     relaunchOverrides: vi.fn(async (): Promise<LaunchOverridesResult> => built),
     downgradedPermission: vi.fn(async () => ({ bypassPermission: false })),
     prepareSessionResume: vi.fn(async (_entry: RegisteredSession, _current: () => boolean) => {}), refreshGridWebSearch: vi.fn(),
+    askRunning: vi.fn(async (_entry: RegisteredSession, _launch: object): Promise<RestartAnswer | null> => null),
     launch: vi.fn((_entry: RegisteredSession, _opts: object, ..._rest: unknown[]): { argv: string[] } => ({ argv: ['engine'] })),
     receipts: { firstLaunchTask: vi.fn((_id: string, _agentId: string, _kind: 'create' | 'fork'): { task: string | null } | null => ({ task: 'fix it' })) },
   }
@@ -28,7 +45,7 @@ describe('a guest\'s harness at boot', () => {
     const { deps, build } = setup()
     expect(await build({ ...entry, guest: 'kim@acme.io' } as RegisteredSession, { current: () => true }))
       .toEqual({ error: 'GUEST_HARNESS', detail: expect.stringContaining('shared with you') })
-    expect(deps.workspaceMissing).not.toHaveBeenCalled()
+    expect(deps.checkFolder).not.toHaveBeenCalled()
     expect(deps.launch).not.toHaveBeenCalled()
   })
 })
@@ -118,6 +135,80 @@ describe('a launch built without preparation', () => {
   })
 })
 
+// The restore after a reboot is a restart (#6038): once its conversation is prepared, the engine's worker is asked what
+// that conversation ran, and the launch passes it in place of the launch model's words.
+describe('the restore after a reboot keeps what each agent ran', () => {
+  const claude = { ...entry, engine: 'claude', transcriptPath: '/fixture/conversation.jsonl' } as RegisteredSession
+  const launchModel = { ...built.overrides, extraArgs: ['--model', 'claude-opus-4-1', '--effort', 'high', '--add-dir', '/fixture/notes'] }
+
+  it('a restore asks after the conversation is prepared, and launches with the answer', async () => {
+    const answers: Array<[RestartAnswer, string[]]> = [
+      [{ args: ['--effort', 'xhigh'], rule: 'command' }, ['--add-dir', '/fixture/notes', '--effort', 'xhigh']],
+      // `/effort auto` with no reply since: the launch model's words go, and none come in their place.
+      [{ args: [], rule: 'auto' }, ['--add-dir', '/fixture/notes']],
+    ]
+    for (const [answer, extraArgs] of answers) {
+      const { deps, build } = setup()
+      const order: string[] = []
+      deps.relaunchOverrides.mockResolvedValue({ ok: true, overrides: launchModel })
+      deps.prepareSessionResume.mockImplementation(async () => { order.push('prepared') })
+      deps.askRunning.mockImplementation(async () => { order.push('asked'); return answer })
+      expect(await build(claude, { resumeSessionId: 'conversation', current: () => true })).toEqual({ argv: ['engine'], grid: null })
+      expect(order).toEqual(['prepared', 'asked'])
+      expect(deps.askRunning).toHaveBeenCalledWith(claude, launchModel)
+      expect(deps.launch).toHaveBeenCalledWith(claude, { resumeSessionId: 'conversation', agentId: 'agent' }, { ...launchModel, extraArgs }, { bypassPermission: false })
+    }
+    // Codex's remembered -m and effort pair go the same way.
+    const { deps, build } = setup()
+    const codex = { ...claude, engine: 'codex', transcriptPath: '/fixture/rollout-1-conversation.jsonl' } as RegisteredSession
+    deps.relaunchOverrides.mockResolvedValue({ ok: true, overrides: { ...built.overrides, extraArgs: ['-m', 'gpt-5.4-mini', '-c', 'model_reasoning_effort="low"'] } })
+    deps.askRunning.mockResolvedValue({ args: ['-m', 'gpt-5.5', '-c', 'model_reasoning_effort="xhigh"'], rule: 'thread' })
+    await build(codex, { resumeSessionId: 'conversation', current: () => true })
+    expect(deps.launch.mock.lastCall![2]).toMatchObject({ extraArgs: ['-m', 'gpt-5.5', '-c', 'model_reasoning_effort="xhigh"'] })
+  })
+
+  it('no answer: the launch as built', async () => {
+    const { deps, build } = setup()
+    deps.relaunchOverrides.mockResolvedValue({ ok: true, overrides: launchModel })
+    await build(claude, { resumeSessionId: 'conversation', current: () => true })
+    expect(deps.askRunning).toHaveBeenCalledTimes(1)
+    expect(deps.launch).toHaveBeenCalledWith(claude, { resumeSessionId: 'conversation', agentId: 'agent' }, launchModel, { bypassPermission: false })
+    // A launch that resumes no conversation has none to ask of.
+    await build(claude, { current: () => true })
+    expect(deps.askRunning).toHaveBeenCalledTimes(1)
+    expect(deps.launch.mock.lastCall![2]).toEqual(launchModel)
+  })
+
+  it('a host move\'s launch (prepare: false) asks nothing', async () => {
+    const { deps, build } = setup()
+    deps.askRunning.mockResolvedValue({ args: ['--effort', 'xhigh'], rule: 'command' })
+    deps.relaunchOverrides.mockResolvedValue({ ok: true, overrides: launchModel })
+    const launch = await build(claude, { resumeSessionId: 'conversation', current: () => true, prepare: false })
+    if (!('argv' in launch) || !launch.deferred) throw new Error('expected a deferred launch')
+    await launch.deferred.prepare()
+    expect(deps.askRunning).not.toHaveBeenCalled()
+    expect(deps.launch.mock.lastCall![2]).toEqual(launchModel)
+    expect(launch.deferred.overrides).toBe(launchModel)
+  })
+
+  it('a restore cancelled while it asks launches nothing', async () => {
+    const { deps, build } = setup()
+    let current = true
+    deps.askRunning.mockImplementation(async () => { current = false; return { args: ['--effort', 'xhigh'], rule: 'command' } })
+    expect(await build(claude, { resumeSessionId: 'conversation', current: () => current })).toEqual({ cancelled: true })
+    expect(deps.refreshGridWebSearch).not.toHaveBeenCalled()
+    expect(deps.launch).not.toHaveBeenCalled()
+  })
+
+  it('a restore cancelled while its conversation is prepared asks nothing', async () => {
+    const { deps, build } = setup()
+    let current = true
+    deps.prepareSessionResume.mockImplementationOnce(async () => { current = false })
+    expect(await build(claude, { resumeSessionId: 'conversation', current: () => current })).toEqual({ cancelled: true })
+    expect(deps.askRunning).not.toHaveBeenCalled()
+  })
+})
+
 describe('restore preparation keeps session authority in core', () => {
   it.each(['unknown flags', 'changed executable', 'ready'] as const)('preserves native preparation evidence through restore: %s', async stage => {
     const { deps, build } = setup()
@@ -145,7 +236,7 @@ describe('restore preparation keeps session authority in core', () => {
     const apiNotes = vi.fn()
     const helpers = createLaunchHelpers({
       authority: createLaunchAuthority({ byAgent: () => live, revision: () => 1, cancelled: () => false }),
-      prepareApiTools: apiNotes, setGridLaunch: vi.fn(), prepareResume: async () => ({ repairedItems: 0 }),
+      prepareApiTools: apiNotes, setGridLaunch: vi.fn(), prepareResume: async () => ({ repairedItems: 0 }), readRunning: async () => null, runningHosted: () => false,
       launchOverridesDeps: { machine: () => ({ hermesSystemManaged: false }), gridLaunch: vi.fn(),
         capabilities: async () => ({ sessionEnv: true }), writeGridConfigDir: vi.fn(), installCodexHooks: vi.fn(async () => true), readCodexConfig: () => null },
     })
@@ -163,7 +254,7 @@ describe('restore preparation keeps session authority in core', () => {
     const apiNotes = vi.fn()
     const helpers = createLaunchHelpers({
       authority: createLaunchAuthority({ byAgent: () => live, revision: () => 1, cancelled: () => false }),
-      prepareApiTools: apiNotes, setGridLaunch: vi.fn(), prepareResume: async () => ({ repairedItems: 0 }),
+      prepareApiTools: apiNotes, setGridLaunch: vi.fn(), prepareResume: async () => ({ repairedItems: 0 }), readRunning: async () => null, runningHosted: () => false,
       launchOverridesDeps: { machine: () => ({ hermesSystemManaged: false }), gridLaunch: vi.fn(),
         capabilities: async () => ({ sessionEnv: true }), writeGridConfigDir: vi.fn(), installCodexHooks: vi.fn(async () => true), readCodexConfig: () => null,
         dshLaunch: async () => { live.permissionMode = 'ask'; return { ok: true, launch: { env: {}, args: [] } } } },
@@ -205,11 +296,38 @@ describe('restore preparation keeps session authority in core', () => {
     expect(deps.launch).not.toHaveBeenCalled()
   })
 
-  it('refuses a missing workspace before asking any service', async () => {
+  it('a missing folder fails with today\'s code and words, before asking any service', async () => {
     const { deps, build } = setup()
-    deps.workspaceMissing.mockReturnValue({ error: 'WORKSPACE_MISSING', detail: 'folder gone' })
-    expect(await build(entry, { current: () => true })).toEqual({ error: 'WORKSPACE_MISSING', detail: 'folder gone' })
+    deps.checkFolder.mockResolvedValue('missing')
+    expect(await build(entry, { current: () => true })).toEqual({ error: 'CWD_NOT_FOUND', detail: WORKSPACE_GONE })
+    expect(deps.checkFolder).toHaveBeenCalledWith('/workspace')
     expect(deps.relaunchOverrides).not.toHaveBeenCalled()
+  })
+
+  it('a row whose folder\'s computer does not answer is held for its folder, with the words, before anything else is asked', async () => {
+    const { deps, build } = setup()
+    deps.checkFolder.mockResolvedValue('not-answering')
+    // Its own hold, never its pass's: the other rows' folders may answer.
+    // True as well when its computer answers and only the share is gone: either is a network error, held alike.
+    expect(await build(heldCreate, { current: () => true })).toEqual({ held: 'folder', holdScope: 'workspace',
+      detail: 'The network folder this agent works in is unavailable. It starts by itself when the folder is back.' })
+    expect(deps.receipts.firstLaunchTask).not.toHaveBeenCalled()
+    expect(deps.relaunchOverrides).not.toHaveBeenCalled()
+    expect(deps.launch).not.toHaveBeenCalled()
+  })
+
+  it('a row stopped while its folder was asked is cancelled', async () => {
+    const { deps, build } = setup()
+    let current = true
+    deps.checkFolder.mockImplementationOnce(async () => { current = false; return 'folder' })
+    expect(await build(entry, { current: () => current })).toEqual({ cancelled: true })
+    expect(deps.relaunchOverrides).not.toHaveBeenCalled()
+  })
+
+  it.each([null, ''])('a row with no folder asks nothing: %j', async cwd => {
+    const { deps, build } = setup()
+    expect(await build({ ...entry, cwd } as RegisteredSession, { current: () => true })).toEqual({ argv: ['engine'], grid: null })
+    expect(deps.checkFolder).not.toHaveBeenCalled()
   })
 
   it.each([false, true])('preserves refusal or the specific held reason: held %s', async held => {
@@ -249,11 +367,21 @@ it('keeps unadmitted external work held before workspace checks, service prepara
       const { deps, build } = setup()
       const pending = { ...entry, sessionId: '', externalResume: { phase }, launch } as RegisteredSession
       expect(await build(pending, { current: () => true })).toMatchObject({ held: 'search', holdScope: 'workspace' })
-      expect(deps.workspaceMissing).not.toHaveBeenCalled()
+      expect(deps.checkFolder).not.toHaveBeenCalled()
       expect(deps.relaunchOverrides).not.toHaveBeenCalled()
       expect(deps.prepareSessionResume).not.toHaveBeenCalled()
     }
   }
+})
+
+// The adoption holds it for its folder when its computer does not answer (externalResume.ts): a held pass rewriting it
+// as held for search would drop it from the start's count of rows held for a folder, and its restart's call.
+it('keeps unadmitted external work its adoption held for its folder held for it, asking nothing', async () => {
+  const { deps, build } = setup()
+  const launch = { state: 'held', service: 'folder', detail: FOLDER_HELD }
+  const pending = { ...entry, sessionId: '', externalResume: { phase: 'waiting' }, launch } as RegisteredSession
+  expect(await build(pending, { current: () => true })).toEqual({ held: 'folder', holdScope: 'workspace', detail: FOLDER_HELD })
+  expect(deps.checkFolder).not.toHaveBeenCalled()
 })
 
 // A first launch the guard held (no conversation, `startsAgain`): its own pane is the held shell, and its request is
@@ -336,5 +464,50 @@ describe('a held first launch', () => {
     if (!('argv' in launched)) throw new Error('expected a launch')
     expect(launched.argv.filter(word => word.includes('rm -rf'))).toEqual([task])
     expect(launched.argv.at(-1)).toBe(task)
+  })
+})
+
+describe('a Claude Code started by hand on an account of its own, at boot (#5751)', () => {
+  let root: string
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'restore-own-home-'))
+    shell.environment = { HOME: join(root, 'home') }
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+  })
+  afterEach(() => {
+    vi.restoreAllMocks(); vi.mocked(folderNotAnswering).mockReset()
+    rmSync(root, { recursive: true, force: true })
+    rmSync(LINKED_FILE, { force: true })
+  })
+  /** Its row names no home, and its conversation is in [home]. */
+  const byHand = (home: string): RegisteredSession => {
+    const transcriptPath = join(home, 'projects', '-work', 'conversation.jsonl')
+    mkdirSync(dirname(transcriptPath), { recursive: true })
+    writeFileSync(transcriptPath, '{}\n')
+    return { ...entry, engine: 'claude', transcriptPath } as RegisteredSession
+  }
+
+  it('is launched in the home the person added that holds its conversation', async () => {
+    const { deps, build } = setup(), a = join(root, 'a'), row = byHand(a), current = () => true
+    await linkClaudeProfile(a)
+    expect(await build(row, { resumeSessionId: 'conversation', current })).toMatchObject({ argv: ['engine'] })
+    expect(deps.relaunchOverrides).toHaveBeenCalledWith(row, { ...row, claudeHome: a }, current)
+  })
+
+  it('in a home nobody added: fails in words, and nothing is launched', async () => {
+    const { deps, build } = setup()
+    expect(await build(byHand(join(root, 'stranger')), { resumeSessionId: 'conversation', current: () => true })).toEqual({ error: 'HOME_UNSUPPORTED',
+      detail: 'This conversation is in a Claude Code folder that isn\'t one of your accounts, so Harness can\'t resume it. Open it there by hand.' })
+    expect(deps.relaunchOverrides).not.toHaveBeenCalled()
+    expect(deps.launch).not.toHaveBeenCalled()
+  })
+
+  it('whose conversation is on a computer that does not answer: held for its account folder, in words that name it, and nothing is launched', async () => {
+    const { deps, build } = setup(), row = byHand(join(root, 'a'))
+    vi.mocked(folderNotAnswering).mockImplementation(async (path) => path === dirname(row.transcriptPath!)
+      ? { ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING } : null)
+    expect(await build(row, { resumeSessionId: 'conversation', current: () => true })).toEqual({ held: 'folder', holdScope: 'workspace',
+      detail: 'The computer this agent\'s account folder is on does not answer. It starts by itself once it does.' })
+    expect(deps.relaunchOverrides).not.toHaveBeenCalled()
   })
 })

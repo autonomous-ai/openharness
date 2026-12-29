@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -25,11 +26,18 @@ import {
   CLAUDE_PROMPT, CLAUDE_REWIND_CONFIRM, CLAUDE_REWIND_EMPTY, CLAUDE_REWIND_LIST, CLAUDE_REWIND_LIST_MESSAGE_FOCUSED,
   CODEX_BROWSING_FULLSCREEN, CODEX_BROWSING_SCROLLBACK, CODEX_PROMPT,
 } from './__fixtures__/rewindPickers.js'
-import { CLAUDE_HISTORY_SEARCH, CLAUDE_TRUST_PROMPT, CODEX_TRANSCRIPT_FIND, CODEX_TRANSCRIPT_OVERLAY, CODEX_UPDATE_PROMPT } from './__fixtures__/takeoverScreens.js'
+import {
+  CLAUDE_HISTORY_SEARCH, CLAUDE_TRUST_PROMPT, CODEX_TRANSCRIPT_FIND, CODEX_TRANSCRIPT_OVERLAY,
+} from './__fixtures__/takeoverScreens.js'
 import {
   CODEX_0160_ADVANCED, CODEX_0160_ALL_MODELS, CODEX_0160_ALL_MODELS_REFRESHED, CODEX_0160_ALL_MODELS_SPACED, CODEX_0160_COMPOSER, CODEX_0160_QUICK_MENU,
   CODEX_0160_REASONING, CODEX_0160_REASONING_SPACED, CODEX_0160_RESERVE, CODEX_0160_RESERVE_REASONING,
+  CODEX_0180_ALL_MODELS, CODEX_0180_NAMES,
 } from './__fixtures__/codexModelPickers.js'
+
+/** Codex 0.178.0's update prompt, as captured (#5623). */
+const UPDATE_0178 =
+  readFileSync(new URL('../engines/codex/__fixtures__/update-prompt-0.178.0-100x30.txt', import.meta.url), 'utf8')
 
 /**
  * Codex's own catalog, where the controller reads the display names its picker shows. Every Codex
@@ -127,7 +135,7 @@ describe('runtime pane parsing', () => {
     expect(paneModal('codex', CODEX_TRANSCRIPT_FIND)).toBe('search')
     expect(inspectRuntimePane('claude', CLAUDE_HISTORY_SEARCH)).toMatchObject({ dialog: true, idle: false })
     expect(paneModal('codex', CODEX_TRANSCRIPT_OVERLAY)).toBe('transcript')
-    expect(paneModal('codex', CODEX_UPDATE_PROMPT)).toBe('update')
+    expect(paneModal('codex', UPDATE_0178)).toBe('update')
     expect(paneModal('claude', CLAUDE_TRUST_PROMPT)).toBe('trust')
     // Codex browsing its transcript in its scrollback mode draws the same header: a rewind picker still.
     expect(paneModal('codex', CODEX_BROWSING_SCROLLBACK)).toBe('rewind')
@@ -894,6 +902,24 @@ describe('RuntimeProfileController', () => {
       expect(manager.selectedModel(value)).toBe(target)
     })
 
+    // 0.180 draws GPT-6.2-Sol, its catalog's name, as GPT-6.2 Sol (#6279).
+    it.each([['as the row does', 'GPT-6.2 Sol'], ['as the catalog does', 'GPT-6.2-Sol']])('switches on 0.180, its reasoning list naming the model %s', async (_how, title) => {
+      const home = await codexHome(CODEX_0180_NAMES.map(([slug, display_name]) => ({ slug, display_name, visibility: 'list',
+        default_reasoning_level: 'low', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'high' }] })))
+      const { value, manager } = agent('gpt-6.1-terra', 'low', home)
+      const target = encodeRuntimeProfile({ sessionId: 'h1', engine: 'codex', model: 'gpt-6.2-sol', effort: 'high' })
+      const { controller, keys } = drive(manager, value, CODEX_0180_ALL_MODELS, (screen, key) => {
+        if (screen === CODEX_0180_ALL_MODELS && key === '2') return reasoningFor(title)
+        if (screen === reasoningFor(title) && key === '3') { applied(manager, value, 'gpt-6.2-sol', 'high'); return CODEX_0160_COMPOSER }
+        throw new Error(`unexpected ${key}`)
+      })
+
+      await controller.setProfile('s1', target)
+
+      expect(keys).toEqual(['2', '3'])
+      expect(manager.selectedModel(value)).toBe(target)
+    })
+
     it('applies a quick preset with one press, and presses nothing for an effort it cannot give', async () => {
       const home = await codexHome([
         { slug: 'codex-auto-fast', display_name: 'Auto Fast', visibility: 'list', default_reasoning_level: 'high',
@@ -1120,5 +1146,100 @@ describe('RuntimeProfileController', () => {
     expect(loadEngine).toHaveBeenCalledWith('opencode')
     expect(acquireInput).not.toHaveBeenCalled()
     expect(sendKey).not.toHaveBeenCalled()
+  })
+})
+
+describe('a model change and its engine worker\'s link (#6061)', () => {
+  const target = encodeRuntimeProfile({ sessionId: 'h1', engine: 'claude', model: 'opus', effort: 'high' })
+  function setup(opts: { lost?: number; ready?: () => Promise<boolean>; apply?: () => Promise<void> } = {}) {
+    const row = { value: session('claude') as RegisteredSession | undefined }, manager = new RuntimeProfileManager()
+    manager.hydrate(row.value!, [])
+    manager.ingestPane(row.value!, 'Sonnet 5 with low effort\n❯ ', true)
+    const link = { lost: opts.lost ?? 0 }
+    const engineLinks = { lost: vi.fn(() => link.lost), ready: vi.fn(opts.ready ?? (async () => true)) }
+    const apply = vi.fn(opts.apply ?? (async () => {})), release = vi.fn(), acquireInput = vi.fn(() => release)
+    const modelControlFor = vi.fn(() => ({ validate: async () => {}, apply }))
+    const cancelled = vi.spyOn(manager, 'cancelControl')
+    const controller = new RuntimeProfileController({
+      manager, engineLinks, modelControlFor, acquireInput, getSession: () => row.value, validateRuntime: async () => true,
+      capture: async () => CLAUDE_PROMPT, sendText: vi.fn(async () => true), sendLiteral: vi.fn(async () => true), sendKey: vi.fn(async () => true),
+    })
+    return { row, manager, link, engineLinks, apply, release, acquireInput, modelControlFor, cancelled, controller }
+  }
+  afterEach(() => vi.restoreAllMocks())
+
+  it('waits for a worker that is restarting before it binds anything, then makes the change', async () => {
+    let back!: (linked: boolean) => void
+    const s = setup({ lost: 1, ready: () => new Promise(resolve => { back = resolve }) })
+    const change = s.controller.setProfile('h1', target)
+    await Promise.resolve()
+    expect(s.engineLinks.ready).toHaveBeenCalledExactlyOnceWith('claude', 10_000)
+    expect(s.modelControlFor).not.toHaveBeenCalled()
+    back(true)
+    await change
+    expect(s.apply).toHaveBeenCalledOnce()
+  })
+
+  it('refuses with ENGINE_RESTARTING, nothing typed, when the worker is not back in time', async () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const s = setup({ lost: 1, ready: async () => false })
+    await expect(s.controller.setProfile('h1', target)).rejects.toMatchObject({ code: 'ENGINE_RESTARTING' })
+    expect(s.modelControlFor).not.toHaveBeenCalled()
+    expect(s.acquireInput).not.toHaveBeenCalled()
+    expect(warned.mock.calls.flat().join('\n')).toContain('ENGINE_RESTARTING (not back)')
+  })
+
+  it('does not wait for a worker that never lost its link: its first start is on demand', async () => {
+    const s = setup({ ready: () => new Promise(() => {}) })
+    await s.controller.setProfile('h1', target)
+    expect(s.engineLinks.ready).not.toHaveBeenCalled()
+    expect(s.apply).toHaveBeenCalledOnce()
+  })
+
+  it('answers for an agent that is not here, or left during the wait', async () => {
+    const s = setup({ lost: 1, ready: async () => { s.row.value = undefined; return true } })
+    await expect(s.controller.setProfile('h1', target)).rejects.toMatchObject({ code: 'AGENT_NOT_FOUND' })
+    expect(s.engineLinks.ready).toHaveBeenCalledOnce()
+    await expect(s.controller.setProfile('h1', target)).rejects.toMatchObject({ code: 'AGENT_NOT_FOUND' })
+    expect(s.engineLinks.ready).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['its refusal', new RuntimeProfileControlError('BUSY'), 'BUSY'],
+    ['any other error', new Error('private words'), 'TMUX_FAILED'],
+  ])('answers ENGINE_RESTARTING for a change whose link was lost while it ran, whatever came out: %s', async (_name, error, logged) => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const s = setup({ apply: async () => { s.link.lost++; throw error } })
+    await expect(s.controller.setProfile('h1', target)).rejects.toMatchObject({ code: 'ENGINE_RESTARTING' })
+    // Never made again by itself, and nothing of it left behind.
+    expect(s.apply).toHaveBeenCalledOnce()
+    expect(s.cancelled).toHaveBeenCalledExactlyOnceWith('s1')
+    expect(s.release).toHaveBeenCalledOnce()
+    const lines = warned.mock.calls.flat().join('\n')
+    expect(lines).toContain(`failed: ${logged}`)
+    expect(lines).toContain('ENGINE_RESTARTING (link lost)')
+    expect(lines).not.toContain('private words')
+  })
+
+  it('answers ENGINE_RESTARTING for a link lost under a read, before the pane is taken', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const s = setup()
+    vi.spyOn(s.manager, 'modelsForSession').mockImplementation(async () => { s.link.lost++; throw new Error('ENGINE_UNAVAILABLE') })
+    await expect(s.controller.setProfile('h1', target)).rejects.toMatchObject({ code: 'ENGINE_RESTARTING' })
+    expect(s.acquireInput).not.toHaveBeenCalled()
+  })
+
+  it('keeps the change\'s own reason while the link holds, a real BUSY too', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    for (const code of ['BUSY', 'CONFIRM_TIMEOUT'] as const) {
+      const s = setup({ lost: 1, apply: async () => { throw new RuntimeProfileControlError(code) } })
+      await expect(s.controller.setProfile('h1', target)).rejects.toMatchObject({ code })
+    }
+  })
+
+  it('is a success when the change completed before the link went', async () => {
+    const s = setup({ apply: async () => { s.link.lost++ } })
+    await s.controller.setProfile('h1', target)
+    expect(s.cancelled).not.toHaveBeenCalled()
   })
 })

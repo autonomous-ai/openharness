@@ -2,9 +2,10 @@ import { bounded, isRecord, minuteCounts } from './observedHook.js'
 
 /**
  * The mod's inbox call, checked and bounded here and then handed to the devices process, which owns the voice inbox; with
- * no dial watching, held here until one does, so the mod's next poll reaches the devices at once. The
- * core keeps only the open polls themselves, so a forged or flooding hook costs it a small parse and a bounded map, never
- * state that outlives the call. Nothing here answers a prompt: the dial only shows one.
+ * no dial watching, held here until one does, so the mod's next poll, within a second (at random, so the held polls do
+ * not all come back together), reaches the devices. The core keeps only the open polls themselves, so a forged or
+ * flooding hook costs it a small parse and a bounded map, never state that outlives the call. Nothing here answers a
+ * prompt: the dial only shows one.
  */
 export interface InboxPoll {
   pollId: string
@@ -26,8 +27,13 @@ const MAX_SESSION_ID = 128
  * taken, so the two must not differ.
  */
 const MAX_TEXT = 20_000
-/** One poll per session, so this bounds the sessions whose mod is held at once. */
-const MAX_POLLS = 64
+/**
+ * One poll per session, so this bounds the sessions whose mod is held at once. The field saw ~87 polling at once
+ * (#4826); tech limits design for 10x (870), and 1024 is the next power of two. A poll costs the core one local
+ * request, one map entry and one timer, so the load follows the real sessions, each polling again every 25 s, not this
+ * bound, which only caps the map.
+ */
+const MAX_POLLS = 1024
 /**
  * With no dial watching, the core holds the poll itself, as long as the devices would (cable/hosts/inbox.ts HOLD_MS):
  * answered at once, the mod would ask again only a minute later, and a dial plugged in meanwhile would find no poll.
@@ -129,7 +135,8 @@ export function createDeviceHookCalls(deps: DeviceHookCallsDeps) {
       return call.result
     },
 
-    /** A dial started watching: each poll held here ends with {}, so its mod asks again at once and reaches the devices. */
+    /** A dial started watching: each poll held here ends with {}, so its mod asks again within a second, at random (at once
+     *  only after a text), and reaches the devices. */
     watching(): void {
       for (const end of held.values()) end()
     },
