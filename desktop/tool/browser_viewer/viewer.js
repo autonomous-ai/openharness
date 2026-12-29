@@ -11,7 +11,16 @@
 import { createKeyTarget } from './composition.js';
 
 const XK_Control_L = 0xffe3;
+const XK_Shift_L = 0xffe1;
 const XK_v = 0x76;
+// What a Mac browser does with Cmd and an arrow, as the remote's own keys: the
+// keysym, its code, and whether Ctrl is held around it (#6414 took Cmd from them).
+const CMD_ARROWS = {
+  ArrowLeft: [0xff50, 'Home', false],
+  ArrowRight: [0xff57, 'End', false],
+  ArrowUp: [0xff50, 'Home', true],
+  ArrowDown: [0xff57, 'End', true],
+};
 
 // HARNESS_TEXT, the CLI's private RFB client message: u8 type, u8 padding,
 // u16 big-endian length, then that many bytes of UTF-8 text, at most 4096.
@@ -256,6 +265,18 @@ export function startViewer(RFB, win) {
     // Cmd+V: unprevented, so the webview fires the paste event below.
     if (e.code === 'KeyV') return;
     e.preventDefault();
+    // noVNC sends a Shift pressed while Cmd is held as a press and release at
+    // once (a Mac sends no keyup then), so Shift is held here around the key.
+    const arrow = CMD_ARROWS[e.code];
+    if (arrow && rfb) {
+      const [keysym, code, ctrl] = arrow;
+      const held = [ctrl && [XK_Control_L, 'ControlLeft'], e.shiftKey && [XK_Shift_L, 'ShiftLeft']].filter(Boolean);
+      for (const [sym, name] of held) rfb.sendKey(sym, name, true);
+      rfb.sendKey(keysym, code, true);
+      rfb.sendKey(keysym, code, false);
+      for (const [sym, name] of held.reverse()) rfb.sendKey(sym, name, false);
+      return;
+    }
     const letter = /^Key([A-Z])$/.exec(e.code);
     if (letter && !e.repeat && rfb) ctrlCombo(letter[1].toLowerCase().charCodeAt(0), e.code);
   }, true);

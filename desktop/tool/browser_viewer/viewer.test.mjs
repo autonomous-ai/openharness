@@ -322,6 +322,48 @@ test('cmd+letter is sent as ctrl+letter on mac, and cmd never reaches the remote
   ]);
 });
 
+test('cmd+arrows on mac are home and end, and ctrl+home and ctrl+end, as in a mac browser; shift stays held', () => {
+  const XK_Home = 0xff50;
+  const XK_End = 0xff57;
+  const XK_Shift_L = 0xffe1;
+  const { win, rfb } = page({ mac: true });
+  const arrow = (code, extra = {}) => {
+    const down = key('keydown', { key: code, code, metaKey: true, ...extra });
+    const up = key('keyup', { key: code, code, metaKey: true, ...extra });
+    win.dispatchEvent(down);
+    win.dispatchEvent(up);
+    assert.deepEqual([down.stopped, down.defaultPrevented, up.stopped], [true, true, true]);
+  };
+  win.dispatchEvent(key('keydown', { key: 'Meta', code: 'MetaLeft', metaKey: true }));
+  arrow('ArrowLeft');
+  arrow('ArrowRight');
+  arrow('ArrowUp');
+  arrow('ArrowDown');
+  // With Shift: Shift+End and Ctrl+Shift+Home select, also as the key repeats.
+  arrow('ArrowRight', { shiftKey: true, repeat: true });
+  arrow('ArrowUp', { shiftKey: true });
+  assert.deepEqual(rfb.log, [
+    ['key', XK_Home, 'Home', true], ['key', XK_Home, 'Home', false],
+    ['key', XK_End, 'End', true], ['key', XK_End, 'End', false],
+    ['key', XK_Control_L, 'ControlLeft', true], ['key', XK_Home, 'Home', true],
+    ['key', XK_Home, 'Home', false], ['key', XK_Control_L, 'ControlLeft', false],
+    ['key', XK_Control_L, 'ControlLeft', true], ['key', XK_End, 'End', true],
+    ['key', XK_End, 'End', false], ['key', XK_Control_L, 'ControlLeft', false],
+    ['key', XK_Shift_L, 'ShiftLeft', true],
+    ['key', XK_End, 'End', true], ['key', XK_End, 'End', false],
+    ['key', XK_Shift_L, 'ShiftLeft', false],
+    ['key', XK_Control_L, 'ControlLeft', true], ['key', XK_Shift_L, 'ShiftLeft', true],
+    ['key', XK_Home, 'Home', true], ['key', XK_Home, 'Home', false],
+    ['key', XK_Shift_L, 'ShiftLeft', false], ['key', XK_Control_L, 'ControlLeft', false],
+  ]);
+
+  // Elsewhere Cmd is no key of the remote's: an arrow with it stays what it was.
+  const linux = page({ mac: false });
+  const down = key('keydown', { key: 'ArrowLeft', code: 'ArrowLeft', metaKey: true });
+  linux.win.dispatchEvent(down);
+  assert.equal(down.stopped, false);
+});
+
 test('ctrl+v on windows and linux becomes a paste', () => {
   const { win, doc, rfb } = page({ mac: false });
   const down = key('keydown', { key: 'v', code: 'KeyV', ctrlKey: true });
