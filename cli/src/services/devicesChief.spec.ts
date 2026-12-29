@@ -85,6 +85,14 @@ describe('what happens here', () => {
     sharing.stop()
   })
 
+  it('a fault of the engine\'s stops no answer of the person\'s', async () => {
+    vi.spyOn(Share.prototype, 'take').mockRejectedValue(Object.assign(new Error('SECRET'), { code: 'EIO' }))
+    const { sharing, logged } = setup()
+    expect(await sharing.take('d1-aaa')).toBe(true)
+    expect(logged.join()).toMatch(/EIO/)
+    expect(logged.join()).not.toContain('SECRET')
+  })
+
   it('a fault of the engine\'s is said by its kind, and no more', async () => {
     vi.spyOn(Share.prototype, 'proCame').mockImplementation(() => { throw Object.assign(new Error('SECRET'), { code: 'EIO' }) })
     const { sharing, logged } = setup()
@@ -114,6 +122,21 @@ describe('forget', () => {
     expect(sharing.isWaiting()).toBe(true)
     expect(changed).toHaveBeenCalled()
     sharing.stop()
+  })
+
+  it('names one that left the account meanwhile as another computer, and none while the list is not known', async () => {
+    const rows = [row('b', { state: 'offline' })], list = () => ({ machines: rows, source: 'backend' as const })
+    const gone = setup({ machines: { list, find: () => undefined, refresh: async () => null } })
+    // Not in the list any more, it cannot be known to be off: it is asked, and does not answer.
+    expect(await gone.sharing.forget()).toEqual({ ok: true, later: [] })
+    gone.sharing.stop()
+    const silent = setup({ machines: { list, find: () => undefined, refresh: async () => null }, ask: async () => { throw new Error('notice_post timed out') } })
+    expect(await silent.sharing.forget()).toEqual({ ok: true, later: ['Another computer'] })
+    silent.sharing.stop()
+    const out = setup({}, [row('b')], 'signed-out')
+    expect(await out.sharing.forget()).toEqual({ ok: true, later: [] })
+    expect(out.asked).toEqual([])
+    out.sharing.stop()
   })
 
   it('does not wait for a list that does not come', async () => {
