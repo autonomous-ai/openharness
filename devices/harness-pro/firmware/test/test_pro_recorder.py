@@ -146,8 +146,8 @@ static unsigned frames, short_frames;
 static size_t pcm_bytes;
 // How many of the next voice.end / voice.abort "discarded" sends the cable cannot take (#5475): each try is counted.
 static unsigned end_fails, cancel_fails;
-static bool pro_cable_voice_end(const char *upload) {
-    assert(!strcmp(upload, expected)); ends++;
+static bool pro_cable_voice_end(const char *upload, bool heard) {
+    assert(!strcmp(upload, expected) && heard == pro_rec_heard()); ends++;
     if (end_fails) { end_fails--; return false; }
     return true;
 }

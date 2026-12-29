@@ -425,7 +425,7 @@ const BIGGER = 'more|less|fewer|better|worse|shorter|longer|faster|slower|cheape
 /** Words before which no "the" can stand, or that say no thing but what is done or asked: "how to pay", "two buttons", "moving the shop". */
 const NO_THE = new RegExp(`^(?:the|a|an|my|your|our|his|her|its|their|this|that|these|those|how|what|when|where|who|why|which|whether|if|no|not|all|both|every|each|any|some|one|two|three|four|five|six|seven|eight|nine|ten|\\d+|to|in|on|at|with|without|for|after|before|by|from|yes|${BIGGER}) |^\\p{L}{2,}ing(?:$| (?:the|a|an|my|your|our|his|her|its|their|this|that|to|in|on|at|with|without|for|from|by|up|out|off|over|again)(?: |$))`, 'iu')
 /** More than one: "phone prices", "prices of the button". A "lens" and a "status" are one. */
-const isMany = (topic: string): boolean => { const head = topic.split(/ (?:of|for|in|on|with|to|from|at|by|after|before|and|or) /)[0]; return /(?<![sui])s$/.test(head) && !/(?:^| )(?:gas|lens|canvas|atlas|bias|alias|series)$/i.test(head) }
+export const isMany = (topic: string): boolean => { const head = topic.split(/ (?:of|for|in|on|with|to|from|at|by|after|before|and|or) /)[0]; return /(?<![sui])s$/.test(head) && !/(?:^| )(?:gas|lens|canvas|atlas|bias|alias|series)$/i.test(head) }
 /** A topic as it stands in a sentence: "the button edge", "phone prices", "shorter answers", "Mac 5", "Site's question". */
 export function inWords(topic: string, tongue: Tongue): string {
   // As it is said: "shorter-answers" is two words, and "UTF-8" is one.

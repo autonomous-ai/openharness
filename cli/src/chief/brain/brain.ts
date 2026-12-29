@@ -13,6 +13,7 @@ import { openPast, type Past } from './past.js'
 import { prompt } from './prompts.js'
 import { pickBeside } from './recall.js'
 import { holdLooks, reason, untilFree } from './reason.js'
+import { REPORT_TOKENS, SENTENCE_MS } from './report.js'
 import { SECOND_MS, SECOND_TOKENS } from './second.js'
 import { bareOption } from './speech.js'
 import { openSession, type Session } from './session.js'
@@ -95,6 +96,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()),
     behind: () => think?.think.behind() ?? { agents: 0, starting: isMine !== false },
     reason: (asked) => reason({ ...asked, ...SECOND_TOKENS, access: model, timeoutMs: SECOND_MS, theirs: true }),
+    report: (asked) => reason({ ...asked, ...REPORT_TOKENS, access: model, timeoutMs: SENTENCE_MS, first: true }),
   })
   let shown: string | undefined
   /** DECISIONS on the Pro, sent again when a row came, went or moved; and with why each stands there, for whoever watches. */

@@ -4,10 +4,11 @@
 
 void ph_chief_sleep(ht_scene_t *s);
 typedef enum { PH_LIGHT_IDLE, PH_LIGHT_LISTEN, PH_LIGHT_THINK, PH_LIGHT_SPEAK } ph_motion_t;
-typedef enum { PH_BLUE, PH_AMBER, PH_SILVER, PH_GREEN, PH_OFF } ph_colour_t;
+typedef enum { PH_BLUE, PH_DIM, PH_SILVER, PH_GREEN, PH_OFF } ph_colour_t;   // DIM: the blue at rest and while he thinks
 enum { PH_DOT = 84 };   // the small light's picture; its ring is 61 px wide
-void ph_light(ht_scene_t *, uint32_t now, bool muted, bool news, ph_motion_t, int energy);
-void ph_small_light(ht_scene_t *, int x, int y, uint32_t now, ph_colour_t, bool news, ph_motion_t, int energy);
+void ph_light(ht_scene_t *, uint32_t now, ph_colour_t, ph_motion_t, int energy, int gain);
+void ph_small_light(ht_scene_t *, int x, int y, uint32_t now, ph_colour_t, ph_motion_t, int energy);
+void ph_time_left(ht_scene_t *, int left);
 void ph_note_light(ht_scene_t *, int x, int y, int columns, uint32_t now, int energy);
 void ph_sent_light(ht_scene_t *, uint32_t now, uint32_t age);
 void ph_off_light(ht_scene_t *, uint32_t age);
@@ -23,7 +24,7 @@ enum { PH_INK2 = 0xEFE7DE, PH_ROOM_INK = 0xF2F7FF, PH_MUTED = 0x9EADBD,
        PH_TINT_MUSE1 = 0xC2A684, PH_TINT_MUSE2 = 0x56442F, PH_TINT_OTHER1 = 0x55555C, PH_TINT_OTHER2 = 0x1D1D21,
        PH_TINT_KILO1 = 0x8F8A2A, PH_TINT_KILO2 = 0x2C2A0C };
 
-enum { CHIEF_SENT_HOLD_MS = 260, CHIEF_SENT_MS = 900, CHIEF_NO_MS = 420 };
+enum { CHIEF_SENT_HOLD_MS = 260, CHIEF_SENT_MS = 900, CHIEF_NO_MS = 420, CHIEF_FADE_MS = 600 };
 
 void ph_title(ht_scene_t *, const char *, int cy);
 bool ph_has_recap(const pod_agent_t *);

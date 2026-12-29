@@ -73,6 +73,8 @@ export interface Stands {
   again?: Again[]
   /** It asked for a minute, for these. */
   opens?: string[]
+  /** It told what came of an order of theirs, and asked nothing. */
+  tells?: true
   /** What it had come for, where it had to ask something else first: told after that. */
   cameFor?: string[]
   /** It named what waits, these first, and asked which. */

@@ -277,7 +277,7 @@ static void rec_finish(void)
 {
     g_rec.recording = false;
     g_rec.phase = g_rec.aborted ? UPLOAD_CLOSED : UPLOAD_ENDED;
-    if (!g_rec.aborted) pro_cable_voice_end(g_rec.upload);
+    if (!g_rec.aborted) pro_cable_voice_end(g_rec.upload, g_rec.activity.heard);
     else if (!g_rec.quiet) pro_cable_voice_abort(g_rec.upload, "capture or cable interrupted");
     g_rec.active = false;
 }
@@ -325,6 +325,7 @@ bool pro_rec_mic_tried(void) { return g_rec.mic_tried; }
 bool pro_rec_speaking(void) { return g_rec.speaking; }
 bool pro_rec_heard(void) { return g_rec.activity.heard; }
 unsigned pro_rec_level(void) { return g_rec.level; }
+unsigned pro_rec_loudness(void) { return g_rec.activity.loudness; }
 bool audio_capture_init(void) { return true; }
 // Only the simulated clock advances the speaker: how much of the clip there is, how far it is, and for how long it has been
 // dry. No PCM leaves the simulator.

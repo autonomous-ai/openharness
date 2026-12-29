@@ -32,7 +32,7 @@ function lastFolder(path: string): string {
   return parts.toReversed().find((part) => !PLAIN_FOLDERS.has(part.toLowerCase())) ?? ''
 }
 
-export function tidy(title: string): string {
+export const tidy = kept((title: string): string => {
   let text = title.normalize('NFC').trim()
   // A shell's title is who and where it is; only the folder says what for.
   text = /^[\w.-]+@[\w.-]+(?:\s*:\s*|\s+)(\S.*)$/.exec(text)?.[1] ?? text
@@ -53,12 +53,12 @@ export function tidy(title: string): string {
   const words = text.split(/\s+/).filter((word) => word && !/^(?=.*\d)[0-9a-f]{4,}$/i.test(word) || /^(?:19|20)\d\d$/.test(word)).filter((word) => !/^\d{3}$/.test(word))
   const name = words.join(' ').slice(0, FULL_CHARS).trim()
   return UNNAMED.test(name) ? '' : name
-}
+})
 
 const full = (agent: ChiefAgent): string => tidy(agent.name) || tidy(lastFolder(agent.folder)) || `the ${agent.engine || 'unnamed'} one`
 
 /** At most four words of it: what is done for a title that begins with doing something, else what it is, which comes last. */
-export function shorten(name: string): string {
+export const shorten = kept((name: string): string => {
   // "Find out why the pumps restart at night" is about the pumps.
   const words = name.replace(/^(?:find out|figure out|investigate|look into|check|see|debug|explain|understand) (?:why|how|what|if|whether) (?:the |our |my )?/i, '').split(' ')
   if (words.length <= SPOKEN_WORDS) return words.join(' ')
@@ -71,10 +71,10 @@ export function shorten(name: string): string {
   }
   const first = trimmed(words.slice(0, SPOKEN_WORDS))
   return first.filter(says).length >= 3 ? first.join(' ') : words.filter(says).slice(0, SPOKEN_WORDS).join(' ')
-}
+})
 
 /** A text by its letters alone: "atlas OS" is "atlasOS". */
-export const letters = (text: string): string => text.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, '')
+export const letters = kept((text) => text.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, ''))
 const computer = (agent: ChiefAgent): string => agent.machineName.replace(/\.local$/i, '').replace(/[-_]+/g, ' ').trim() || 'another computer'
 const project = (agent: ChiefAgent): string => tidy(lastFolder(agent.folder))
 const runs = (agent: ChiefAgent): boolean => agent.state !== 'stopped' && agent.state !== 'gone'

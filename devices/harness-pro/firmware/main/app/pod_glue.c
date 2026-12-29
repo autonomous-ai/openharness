@@ -318,6 +318,7 @@ void pod_ui_talk_over(pod_ui_t *u, const char *by)
 {
     struct pod_chief *c = &u->model.chief;
     const bool on = c->talk;
+    c->over_at = on && hears_chief(c) ? (u->model.clock_ms ? u->model.clock_ms : 1) : 0;
     pod_ui_shut(u);
     hush(u);
     c->talk = c->thinking = c->led = false;
@@ -360,7 +361,8 @@ void pod_ui_listen(pod_ui_t *u, uint32_t now_ms)
     c->direct[0] = 0;
     c->sent_at = 0;   // the green would hide the open microphone
     c->first_sound = c->last_sound = c->said_at = 0;
-    c->heard = c->noise = false;
+    c->heard_at = 0;
+    c->worded = c->noise = false;
     c->doubted = NULL;
     c->started = now_ms;
     if (c->led) c->turn_at = now_ms;   // it may have waited for a note
@@ -411,9 +413,9 @@ static void light_tap(pod_ui_t *u, uint32_t now)
         break;
     case POD_LIGHT_LISTENS:
         if (!hears_chief(c)) break;
-        if (c->heard || c->noise) {
+        if (c->heard_at || c->noise) {
             pod_ui_said(u, now);
-            if (!c->heard) c->doubted = "tap";
+            if (!c->heard_at) c->doubted = "tap";
         } else if (c->led || u->down_ms - c->started >= LIGHT_OPENED_MS) pod_ui_talk_over(u, "tap");
         break;
     case POD_LIGHT_THINKS:
@@ -542,7 +544,8 @@ static void tile_tap(pod_ui_t *u, const pod_agent_t *a, uint32_t now)
     c->recording = true;
     c->sending = c->hushed = false;
     c->sent_until = c->first_sound = c->last_sound = 0;
-    c->heard = c->noise = false;
+    c->heard_at = 0;
+    c->worded = c->noise = false;
     c->started = now;
     put(u, POD_FX_VOICE_BEGIN, a->id, "");
 }

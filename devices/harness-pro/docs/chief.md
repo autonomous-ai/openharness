@@ -86,18 +86,21 @@ biggest feature"). `brain/opening.ts`:
   time within the hour.
 
 **Chief reports back** (`brain/report.ts`): what came of an order that went through it, or of an answer, in one sentence:
-"Shelf is done: the new photo is up." So nobody goes from terminal to terminal to see.
+"Shelf is done: the new photo is up.", or "Shelf could not do it: none of the sizes fits." So nobody goes from terminal to
+terminal to see.
 
 - Once the agent's turn is over, its newest order is that one, and nothing it started still runs: no command (one that is
-  left on, a server, holds it back for ten minutes) and no agent of its own at work. Never of a failure or a question of the
-  agent's own, which are decisions, nor where it says that more is to come, nor of "stop" and "wait". What they typed
-  themselves they are looking at: that stays for "Welcome back".
+  left on, a server, holds it back for ten minutes) and no agent of its own at work. Never of a failed turn or a question of
+  the agent's own, which are decisions, nor where it says that more is to come, nor of "stop" and "wait". What they typed
+  themselves they are looking at: that stays for "Welcome back". A newer order to the same agent takes its place.
+- It begins a talk under the rules above, together with what opened meanwhile: "Shelf is done: the new photo is up. And the
+  logo needs you. Got a minute?" It asks for nothing, so it is told once, and once more as they come back where nobody had
+  said a word; after a day it is no news. Several are one: "Two are done. Shelf: … Porch: …". "Good" is met with silence.
 - The sentence is the model's, held to the agent's own words by code: its numbers and names stand there, it hides nothing
   that was left undone, and it holds no file, id or builders' word. With none in 20 s it is the agent's own first sentence
   about the order, or the order itself.
-- Each once, on every computer: the line of the talk that told it keeps its id (`reported`), and all else follows from the
-  talk's lines and the agents, so nothing new is stored. A newer order to the same agent takes its place. After one was told
-  the next wait ten minutes and come together: "Two are done. Shelf: … Porch: …". After a day it is no news.
+- Nothing new is stored: it follows from the talk's lines and the agents, and that it was told is on the line that told it
+  (`began`), as for a decision.
 
 **DECISIONS | LIGHT | LIVE**, side by side, one swipe apart. The Pro starts on the light, in the middle.
 

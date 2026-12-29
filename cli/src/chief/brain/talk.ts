@@ -21,15 +21,16 @@ import { alike, isOpen } from './check.js'
 import { LATER_MS, type Decisions } from './decisions.js'
 import type { Again, Delivery, Sent, Turn } from './deliver.js'
 import {
-  asksAgain, asksAPerson, asksBackground, asksBeside, asksDecided, asksElse, asksOptions, asksPicture, asksSent, asksStatus, asksView, asksViewOf, asksWhy, beginsNo, content, doubts, chosenOf, forbidden, isAnswer, isBareHum, isForChief, isHum, isNo, isNoise, isOrder, isOwnAnswer, isQuestion, isShaky, isRetry, isTold, isYes, isYesOrNo, letsItBe, meant, misheard, needsThought, optionOf, ordersIt, plain, readsAsAnswer, saidOfIt, saysBye, saysThanks, saysTheRest, saysWhat, shares, shortOf, stopsShort, takenBack, tongueOf, understood, viewOf, wantsAsked, wantsMore, within, wrongTongue,
+  asksAgain, asksAPerson, asksBackground, asksBeside, asksDecided, asksElse, asksOptions, asksPicture, asksSent, asksStatus, asksView, asksViewOf, asksWhy, beginsNo, content, doubts, chosenOf, forbidden, isAnswer, isBareHum, isForChief, isGlad, isHum, isNo, isNoise, isOrder, isOwnAnswer, isQuestion, isShaky, isRetry, isTold, isYes, isYesOrNo, letsItBe, meant, misheard, needsThought, optionOf, ordersIt, plain, readsAsAnswer, saidOfIt, saysBye, saysThanks, saysTheRest, saysWhat, shares, shortOf, stopsShort, takenBack, tongueOf, understood, viewOf, wantsAsked, wantsMore, within, wrongTongue,
   type Choice, type Put, type Tongue,
 } from './heard.js'
 import { openFeelings } from './feeling.js'
 import { handles, mentioned, named, namedIn, type Mention } from './names.js'
 import type { Notes } from './notes.js'
-import { BUSY_MS, busyUntil, greetSaid, isBusy, isGreeting, isNear, isWait, openingSaid, quietSaid, openOpening, restMs, wantsIt, type Begun, type Raised } from './opening.js'
+import { BUSY_MS, busyUntil, greetSaid, isBusy, isGreeting, isNear, isWait, newsAndSaid, openingSaid, quietSaid, openOpening, restMs, wantsIt, type Begun, type Raised } from './opening.js'
 import { asksLimits, limitsSaid } from './limits.js'
 import { holdLooks } from './reason.js'
+import { openReports, reportSaid, type Report } from './report.js'
 import { openSecond, type Reason } from './second.js'
 import { SessionFailed, type Run, type Session } from './session.js'
 import { aloud, arrivedSaid, askSaid, asksEither, backSaid, bareOption, behindSaid, bothSaid, countSaid, crowdSaid, decidedSaid, doneSaid, few, glanceSaid, heardSaid, inTongue, isBehind, lostSaid, nothingSaid, notPlain, offersLater, offersToAsk, onlyThisSaid, optionsSaid, outcomeSaid, plainest, questionsIn, sayable, saysAgain, saysUnseen, sentences, takesYes, tellSaid, toSaid, viewSaid, whySaid, tellsNothingNew, whichSaid, wholeSoFar, withoutClaims, BYES, FEW, MOMENTS, MORE, MOST_LETTERS, SAID, type Behind } from './speech.js'
@@ -156,9 +157,9 @@ interface Before extends Stands { text: string; at: number; step: string }
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
 interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; keeps?: Before }
 /** What of a line stands for their next words. */
-const standsOf = ({ put, asks, offer, isBack, later, crowd, again, opens, cameFor, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, offer, isBack, later, crowd, again, opens, cameFor, picks, rest, queue }).filter(([, one]) => one !== undefined))
+const standsOf = ({ put, asks, offer, isBack, later, crowd, again, opens, tells, cameFor, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, offer, isBack, later, crowd, again, opens, tells, cameFor, picks, rest, queue }).filter(([, one]) => one !== undefined))
 
-export function openTalk({ book, reader, decisions, notes, delivery, devices, session, reason, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false }: {
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, reason, report, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false }: {
   book: Book
   reader: Reader
   decisions: Decisions
@@ -168,6 +169,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   session: Session
   /** A call with room to think, for the second thought behind an answer (second.ts). Left out, there is none. */
   reason?: Reason
+  /** The same for the sentence of what came of an order (report.ts). Left out, code has its own. */
+  report?: Reason
   log: Log
   now?: () => number
   limits?: Limits
@@ -205,6 +208,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
    *  computers' lines the last is known: by their clocks alone, a yes went to the question before it. */
   let lastAt: string | undefined
   /** What the file holds that this Chief did not write, oldest first. */
+  /** What came of the orders that went through Chief. */
+  const reports = openReports({ reader, waits: () => decisions.open(), ...(report && { reason: report }), log, now, changed: () => opening.changed() })
   const readOn = (): Exchange[] => {
     const all: Array<Exchange & { w: string }> = []
     book.news('talk', (line) => { all.push(line as unknown as Exchange & { w: string }) })
@@ -238,6 +243,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const underWay = new Map<string, NonNullable<Exchange['sent']>[number]>()
   const heed = (one: Exchange): void => {
     const at = Date.parse(one.t)
+    reports.line(one)
     for (const to of one.sent ?? []) if (to.id) underWay.set(to.id, to)
     if (one.landed) {
       const to = underWay.get(one.landed.id)
@@ -594,23 +600,28 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     keep({ t: iso(now()), heard: '', said: feelings.words(text), stands, began: [key] }, false)
   }
 
+  /** What came of their orders and they were not told, or not when it was said to an empty room: that once more (opening.ts). */
+  const news = (): Report[] => reports.rows().filter(({ id }) => { const was = begun.raised.get(id); return !was || (was.isMissed === true && was.times < 2) })
   /** Chief has begun with each of these before. */
   const isAgain = (ids: string[]): boolean => ids.length > 0 && ids.every((id) => begun.raised.get(id)?.times)
   const opening = openOpening({
-    waits: () => [...lostRows(), ...waits()], now, isUrgent: (id) => { const d = decisions.get(id); return lost.has(id) || (d !== undefined && isUrgent(d)) },
+    waits: () => [...lostRows(), ...news().map(({ id, agent }) => ({ id, topic: nameOf(agent), agent: nameOf(agent) })), ...waits()], now, isNews: (id) => reports.rows().some((one) => one.id === id), isUrgent: (id) => { const d = decisions.get(id); return lost.has(id) || (d !== undefined && isUrgent(d)) },
     around: () => ({ pro: pro?.pro === true, quiet: pro?.quiet === true, locked: isLocked, there: isNear(reader.presence(), now()), isTalking: talking !== undefined || speaking !== undefined || current !== undefined, endedAt }),
     begun: () => begun,
     async begin(all, back) {
       // What did not arrive comes first, by itself.
       const gone = all.filter((id) => lost.has(id)), ids = gone.length ? gone : all, again = gone.length ? await askAgain(gone) : undefined
-      const rows = waits(), text = again?.text ?? openingSaid(ids.flatMap((id) => rows.filter((one) => one.id === id)), { isBack: back !== undefined, isAgain: isAgain(ids), finished: back?.finished, times: begun.times, tongue })
+      const told = gone.length ? [] : news().filter(({ id }) => ids.includes(id)), asks = ids.filter((id) => !told.some((one) => one.id === id))
+      const rows = waits(), needs = asks.flatMap((id) => rows.filter((one) => one.id === id)), isBack = back !== undefined
+      const also = told.length ? newsAndSaid('', needs, { isBack, tongue }).length : 0
+      const text = again?.text ?? (told.length ? newsAndSaid(reportSaid(told, handles(reader.agents()), tongue, MOST_LETTERS - also), needs, { isBack, tongue }) : openingSaid(needs, { isBack, isAgain: isAgain(ids), finished: back?.finished, times: begun.times, tongue }))
       const from = ids.map((id) => about(id)).filter((one) => one !== undefined)
-      const { clip, taken } = voice.say({ text, from, decision: ids.length === 1 ? decisions.get(ids[0])?.id : undefined })
+      const { clip, taken } = voice.say({ text, from, decision: asks.length === 1 ? decisions.get(asks[0])?.id : undefined })
       // One that was not taken has said nothing: what they were asked before still stands.
       if (!await taken) return undefined
-      talkBegins('chief', again ? 'words of theirs never reached their agent' : back ? 'they came back, and something waits for them' : `${ids.length === 1 ? 'a decision' : `${ids.length} decisions`} ${isAgain(ids) ? 'still waited' : 'opened'}`, from)
+      talkBegins('chief', again ? 'words of theirs never reached their agent' : told.length ? `${told.length === 1 ? 'an order' : `${told.length} orders`} of theirs ${told.length === 1 ? 'has' : 'have'} ended${asks.length ? ', and something needs them' : ''}` : back ? 'they came back, and something waits for them' : `${ids.length === 1 ? 'a decision' : `${ids.length} decisions`} ${isAgain(ids) ? 'still waited' : 'opened'}`, from)
       write({ id: clip.step, talk: talking!.step })
-      const its: Stands = again?.stands ?? { opens: ids }
+      const its: Stands = again?.stands ?? (asks.length ? { opens: asks } : { tells: true })
       if (its.asks) table = { id: its.asks, at: now() }
       for (const id of gone) lost.delete(id)
       before = { ...its, text: clip.text, at: now(), step: clip.step }
@@ -618,10 +629,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       return ids
     },
     held(id, why) {
-      const d = decisions.get(id), step = heldSteps.get(id)
-      if (!d || heldWhy.get(id) === why) return
+      const d = decisions.get(id), one = d ? undefined : news().find((row) => row.id === id), step = heldSteps.get(id), agent = d?.agent ?? one?.agent
+      if (!agent || heldWhy.get(id) === why) return
       heldWhy.set(id, why)
-      heldSteps.set(id, write({ ...(step && { id: step }), kind: 'held', title: `Chief began no talk with this yet: ${d.topic ?? d.question}`, agent: d.agent, decision: id, code: [why] }))
+      heldSteps.set(id, write({ ...(step && { id: step }), kind: 'held', title: d ? `Chief began no talk with this yet: ${d.topic ?? d.question}` : `Chief has not told this yet: ${reportSaid([one!], handles(reader.agents()), tongue)}`, agent, ...(d && { decision: id }), code: [why] }))
     },
   })
   const heldSteps = new Map<string, string>(), heldWhy = new Map<string, string>()
@@ -1009,6 +1020,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       const last = gone.findLast((one) => one.agent === id), wrote = last && (await reader.read(id, { limit: 14 })).findLast((one) => one.from === 'agent' && one.at > last.at)?.text
       return { who: nameOf(id), state: reader.agent(id)?.state ?? 'gone', ...(last && { sent: { ok: last.ok, held: last.held } }), ...(wrote && { wrote }) }
     })), tongue)))
+    // "Good", to news: they heard it. What they want done now they say.
+    if (turn.stands.tells && (isYes(heard) || isGlad(heard))) return did('they have heard the news, and want nothing: nothing is said', () => finish(turn, ''))
     const short = shortOf(heard)
     if (short === 'next') { turn.spoken = true; return did('they ask for the next one', () => next(turn)) }
     if (short === 'later' && asked) {
@@ -1498,9 +1511,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const unfollow = reader.followPresence(({ there, wentAt }) => {
     if (!there) return
     if (!wentAt) return opening.poke()
-    void newSince(reader, decisions.all(), wentAt).then((news) => {
-      finished = news.finished
-      opening.back(news.finished.length)
+    void newSince(reader, decisions.all(), wentAt).then((since) => {
+      // What went through Chief is told with what came of it.
+      const told = reports.rows()
+      finished = since.finished.filter(({ agent }) => !told.some((one) => one.agent === agent.id))
+      opening.back(finished.length)
     }).catch((error) => log(`talk: what is new since they went was not read: ${errorKind(error)}`))
   })
   return {
@@ -1560,6 +1575,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         spoke()?.()
         if (isHum(heard)) {
           heardStep({ title: `They said: ${heard}`, in: heard, code: ['they heard it, and were asked nothing: nothing is answered'] }, line.heard.ms)
+          // Written down, as news that nobody heard is told once more.
+          if (last?.tells) keep({ t: iso(now()), heard, said: '' }, false)
           return go(devices.end(true))
         }
         heardStep({ title: `They said: ${heard}`, in: heard, code: ['a sound and no word: nothing is answered, and they are not listened to for longer'] }, line.heard.ms)
@@ -1593,6 +1610,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       letGo()
       unfollow()
       opening.close()
+      reports.close()
       spoke()?.()
       brief.close()
     },

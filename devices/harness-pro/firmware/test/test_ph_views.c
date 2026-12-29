@@ -62,8 +62,8 @@ static void the_light_has_no_words(void)
             C->ready = !(state & 1); C->quiet = state & 2; C->recording = state & 4; C->thinking = state & 8; C->speaking = state & 16;
             C->sent_at = state & 32 ? NOW - 300 : 0;
             C->refused_at = state & 64 ? NOW - 100 : 0;
-            C->waiting = (uint8_t)(k / 3 * 7);
-            F.mic_level = state % 5; F.speech_level = state % 101;
+            C->talk = k / 3 == 1; C->hushed = k / 3 == 2; C->over_at = k == 3 ? NOW - 200 : 0; C->turn_at = NOW - 700 * (unsigned)state;
+            F.mic_level = state % 101; F.speech_level = state % 101;
             for (uint32_t t = 0; t < 2000; t += 331) {
                 render(NOW + t);
                 CHECK(texts() == 0);
@@ -230,7 +230,7 @@ static void a_note_is_its_tiles(void)
         CHECK(was.w);
         for (int step = 0; step < 3; step++) {
             C->recording = step < 2; C->sending = step == 1; C->sent_until = step == 2 ? NOW + 900 : 0;
-            F.mic_level = step ? 0 : 4;
+            F.mic_level = step ? 0 : 100;
             render(NOW);
             CHECK(drawn("Sending") == (step == 1) && drawn("Sent") == (step == 2));
             const pod_hit_t *h = NULL;

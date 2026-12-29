@@ -1,5 +1,6 @@
 #include "voice_buffer.h"
 #include <assert.h>
+#include <math.h>
 #include <string.h>
 void voice_buffer_init(voice_buffer_t *b, uint8_t *storage, uint32_t capacity)
 {
@@ -96,7 +97,7 @@ enum { ROOM_FIRST = 250, ROOM_MOST = 400, VOICE_LEAST = 130, HUM_LOW = 100, VALL
 // hums: its sound comes back 67 to 360 times a second, as good as the same. A knock, a key and paper do not, or not for long.
 // 80 ms of it, six tenths of the sound and half above the room: ten of ten sentences and nine of ten single short words as low as
 // 5 dB over the floor and with a room's echo in them, no typing, no paper, and one in twenty of the knocks that ring.
-enum { HUM_NOW = 96, HUM_LEAST = 11, HUM_MOST = 60, HEARD = 16 * 80, HUM_GAP = 3 };
+enum { HUM_NOW = 96, HUM_LEAST = 11, HUM_MOST = 60, HEARD = 16 * 80, HUM_GAP = 3, VOICE_TAIL = 30 };
 _Static_assert(HUM_NOW + HUM_MOST <= VOICE_HUM, "the longest period is looked back to");
 
 static bool hums(const int16_t *low)
@@ -161,12 +162,17 @@ bool voice_activity_feed(voice_activity_t *state, const int16_t *pcm, size_t sam
     } else if (++state->gap > HUM_GAP) {
         state->hum = 0;
     }
+    // Nothing to see up to a fifth over the room, all of it at eight times the room.
+    const float times = (float)level / (float)(room > 40 ? room : 40), over = times > 1.2f ? 38.f * log2f(times / 1.2f) : 0.f;
+    const unsigned shows = over > 100.f ? 100 : (unsigned)over, falls = state->loudness * 6 / 7;
+    state->loudness = shows > falls ? shows : falls;
     // Require 100 ms of activity, allowing brief gaps within a word. It is over 20 ms after the last.
     if (loud || hum) {
         state->energy += (unsigned)samples;
         if (state->energy > 16 * 120) state->energy = 16 * 120;
     } else state->energy = state->energy > samples ? state->energy - (unsigned)samples : 0;
-    return state->energy >= 16 * 100;
+    // After a voice only what is within 300 ms of its hum is of it: keys and paper right after the words do not go on for them.
+    return state->energy >= 16 * 100 && (!state->heard || state->gap <= VOICE_TAIL);
 }
 
 unsigned voice_level_feed(voice_level_t *meter, const int16_t *pcm, size_t samples)

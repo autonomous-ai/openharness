@@ -18,7 +18,7 @@ typedef struct { int16_t x, y, w, h; pod_action_t action; int16_t arg; char id[I
 typedef struct { ht_scene_t *scene; pod_hit_t hits[32]; uint8_t hit_count;
                  int filters_max;    // horizontal travel of the team names, in pixels
                  int speech_level;   // 0..100 from the current speaker block
-                 int mic_level;   // 0..4, pro_rec_level(): set by the app layer before rendering; the Pets voice wave reads it
+                 int mic_level;   // 0..100, how loud they speak over the room (pro_rec_loudness)
                } pod_out_frame_t;
 
 // Layout, in px on the 720 x 720 glass. POD_TRANSPORT_Y: the notice pill sits above it.

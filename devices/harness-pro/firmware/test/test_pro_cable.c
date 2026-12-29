@@ -181,7 +181,6 @@ static struct { uint32_t id; bool ok; const char *by; } chief_over;   // a clip 
 static ev_t *chief(const char *what) { return add(EV_CHIEF, what); }
 bool pro_app_chief_ready(void) { chief("ready"); return chief_quiet; }
 void pro_app_chief_gone(void) { chief("gone"); }
-void pro_app_chief_light(int waiting) { chief("light")->n1 = waiting; }
 static char chief_about[32], chief_took[32];
 void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends)
 {
@@ -869,7 +868,7 @@ static void test_session_machines_library_voice(void)
     CHECK(pro_cable_request_library(0, 77) && nowait_sent == 3 && strstr(sent[nsent - 1], "player.library.get"));
     voice_sent = 0;
     CHECK(pro_cable_voice_begin("a", NULL, 16000, "up1", NULL) && pro_cable_voice_pcm((const uint8_t *)"ab", 2) &&
-          pro_cable_voice_end("up1") && pro_cable_voice_abort("up1", "short") && pro_cable_voice_cancel("up1"));
+          pro_cable_voice_end("up1", true) && pro_cable_voice_abort("up1", "short") && pro_cable_voice_cancel("up1"));
     CHECK(voice_sent == 5);   // all on the voice sender's own path, never the queue: no PCM frame overtakes its voice.begin
 
     // the link goes quiet for SILENCE_MS: the session ends, and everything the daemon said is withdrawn
@@ -3325,26 +3324,27 @@ static void chief_frames_in(void)
     reset();
     feed("{\"t\":\"chief.light\",\"waiting\":0}");
     feed("{\"t\":\"chief.light\",\"p\":{\"waiting\":49}}");
-    CHECK(nev == 2 && is_chief(0, "light") && evs[0].n1 == 0 && evs[1].n1 == 49);
+    CHECK(nev == 0);   // the light says nothing of what waits
     feed("{\"t\":\"chief.say\",\"id\":1,\"answer\":true,\"about\":\"d142-k3f\",\"ends\":false}");
     CHECK(!strcmp(chief_about, "d142-k3f"));
     feed("{\"t\":\"chief.say\",\"id\":4294967295,\"answer\":false,\"ends\":true}");
-    CHECK(!chief_about[0] && nev == 4 && is_chief(2, "say") && evs[2].n1 == 1 && evs[2].n2 && !evs[2].n3 && evs[3].n1 == 4294967295 && !evs[3].n2 && evs[3].n3);
+    CHECK(!chief_about[0] && nev == 2 && is_chief(0, "say") && evs[0].n1 == 1 && evs[0].n2 && !evs[0].n3 && evs[1].n1 == 4294967295 && !evs[1].n2 && evs[1].n3);
     feed("{\"t\":\"chief.end\",\"renews\":true}");
     feed("{\"t\":\"chief.end\"}");
     feed("{\"t\":\"chief.sent\",\"id\":\"d142-k3f\"}");
     CHECK(!strcmp(chief_took, "d142-k3f"));
     feed("{\"t\":\"chief.gone\"}");
-    CHECK(nev == 8 && is_chief(4, "end") && evs[4].n1 && is_chief(5, "end") && !evs[5].n1 && is_chief(6, "sent") && is_chief(7, "gone"));
+    CHECK(nev == 6 && is_chief(2, "end") && evs[2].n1 && is_chief(3, "end") && !evs[3].n1 && is_chief(4, "sent") && is_chief(5, "gone"));
     feed("{\"t\":\"chief.sent\"}");
     feed("{\"t\":\"chief.over\"}");
-    CHECK(nev == 10 && is_chief(8, "sent") && !chief_took[0] && is_chief(9, "over"));
+    CHECK(nev == 8 && is_chief(6, "sent") && !chief_took[0] && is_chief(7, "over"));
+    feed("{\"t\":\"chief.heard\"}");
+    CHECK(nev == 9 && is_chief(8, "heard"));
     // Out of the contract: dropped, and counted.
     pro_cable_counters(&bad0, &unknown0);
     reset();
     static const char *const wrong[] = {
-        "{\"t\":\"chief.light\"}", "{\"t\":\"chief.light\",\"waiting\":-1}", "{\"t\":\"chief.light\",\"waiting\":50}",
-        "{\"t\":\"chief.light\",\"waiting\":1.5}", "{\"t\":\"chief.light\",\"waiting\":\"1\"}", "{\"t\":\"chief.say\",\"answer\":true}",
+        "{\"t\":\"chief.say\",\"answer\":true}",
         "{\"t\":\"chief.say\",\"id\":0}", "{\"t\":\"chief.say\",\"id\":4294967296}", "{\"t\":\"chief.keys\"}", "{\"t\":\"chief.keys\",\"ids\":[1]}",
         "{\"t\":\"chief.keys\",\"ids\":[\"a1\",\"\"]}"};
     const uint32_t n = sizeof wrong / sizeof wrong[0];

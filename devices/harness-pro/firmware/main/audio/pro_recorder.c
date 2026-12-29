@@ -38,6 +38,7 @@ static atomic_bool s_active, s_recording, s_stop, s_abort, s_quiet, s_capture_do
 static atomic_uint s_level;
 static atomic_bool s_speaking;
 static atomic_bool s_settled;   // the microphone's own start is over: what is in the ring may go
+static atomic_uint s_loudness;
 static atomic_uint s_envelope;   // the meter's, beside its 0..4 level: one read, both published
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static char s_agent[ID_MAX], s_upload[24], s_reply[16], s_lang[CFG_VLANG_MAX];   // s_reply: a Needs you row's id
@@ -106,6 +107,7 @@ static void capture(void *unused)
                 atomic_store_explicit(&s_level, voice_level_feed(&meter, pcm, (size_t)n / 2), memory_order_relaxed);
                 atomic_store_explicit(&s_envelope, meter.envelope, memory_order_relaxed);
                 atomic_store(&s_heard, gate.heard || s_activity.heard);
+                atomic_store_explicit(&s_loudness, s_activity.loudness, memory_order_relaxed);
                 if (!voice_buffer_write(&s_buffer, (uint8_t *)pcm, (size_t)n)) {
                     ESP_LOGE(TAG, "cable stalled beyond the PCM buffer; discarding utterance");
                     atomic_store(&s_abort, true);
@@ -121,6 +123,7 @@ static void capture(void *unused)
         }
         atomic_store(&s_speaking, false);
         atomic_store_explicit(&s_level, 0, memory_order_relaxed);
+        atomic_store_explicit(&s_loudness, 0, memory_order_relaxed);
         atomic_store_explicit(&s_envelope, 0, memory_order_relaxed);
         atomic_store(&s_recording, false);
         atomic_store_explicit(&s_capture_done, true, memory_order_release);
@@ -185,7 +188,8 @@ static void sender(void *unused)
         portEXIT_CRITICAL(&s_mux);
         // A voice.end the cable did not take (the port held past its wait, #5475) is tried once more; taken by neither,
         // the clip ends as a refused frame ends it, with voice.abort, which a cancel meanwhile needs no second of.
-        if (!aborted && !pro_cable_voice_end(upload) && !pro_cable_voice_end(upload)) {
+        const bool heard = atomic_load(&s_heard);
+        if (!aborted && !pro_cable_voice_end(upload, heard) && !pro_cable_voice_end(upload, heard)) {
             portENTER_CRITICAL(&s_mux);
             s_phase = UPLOAD_CLOSED;
             s_discarded[0] = 0;
@@ -256,6 +260,7 @@ bool pro_rec_start(const char *agent_id, const char *lang, const char *upload_id
     atomic_store(&s_speaking, false);
     atomic_store(&s_settled, false);
     atomic_store(&s_level, 0);
+    atomic_store(&s_loudness, 0);
     atomic_store(&s_envelope, 0);
     atomic_store(&s_stop, false);
     atomic_store(&s_abort, false);
@@ -305,5 +310,6 @@ bool pro_rec_recording(void) { return atomic_load(&s_recording); }
 bool pro_rec_mic_tried(void) { return atomic_load(&s_mic_tried); }
 bool pro_rec_heard(void) { return atomic_load(&s_heard); }
 bool pro_rec_speaking(void) { return atomic_load(&s_speaking); }
+unsigned pro_rec_loudness(void) { return atomic_load_explicit(&s_loudness, memory_order_relaxed); }
 unsigned pro_rec_level(void) { return atomic_load_explicit(&s_level, memory_order_relaxed); }
 uint32_t pro_rec_envelope(void) { return atomic_load_explicit(&s_envelope, memory_order_relaxed); }

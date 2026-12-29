@@ -4,11 +4,14 @@
  * all), and again for one that still waits: at the time they said, else after an hour, then two, four and so on, and as they
  * come back after ten minutes away when nobody had answered. It never begins one where they are busy. The devices have the last
  * word: of the Chiefs on their computers one is let through, and one that is not has said nothing.
+ *
+ * What came of an order of theirs (report.ts) begins one too, under the same rules and together with what else came up. It is
+ * news and asks for nothing: it is told once, and once more as they come back where nobody had answered.
  */
 import { isHum, isNo, isYes, plain, type Tongue } from './heard.js'
 import { COUNTS } from './speech.js'
 import { timeIn } from './when.js'
-import { inWords, type Waits } from './picking.js'
+import { inWords, isMany, type Waits } from './picking.js'
 import type { Presence } from '../types.js'
 
 /** Others that open within this are told in the same opening. */
@@ -72,10 +75,12 @@ export interface Opening {
   close(): void
 }
 
-export function openOpening({ waits, isUrgent, around, begun, begin, held, now = Date.now }: {
+export function openOpening({ waits, isUrgent, isNews = () => false, around, begun, begin, held, now = Date.now }: {
   /** What waits for them, the most pressing first. */
   waits: () => Waits[]
   isUrgent: (id: string) => boolean
+  /** It is no decision, but what came of an order of theirs. */
+  isNews?: (id: string) => boolean
   around: () => Around
   begun: () => Begun
   /** Says it, and tells for which of these. Undefined: it was not taken, and nothing was said. */
@@ -104,6 +109,11 @@ export function openOpening({ waits, isUrgent, around, begun, begin, held, now =
   }
   /** From when on Chief may begin with it. */
   const dueAt = (id: string): number => {
+    if (isNews(id)) {
+      const told = begun().raised.get(id)
+      if (told) return returned && told.isMissed && told.times < 2 ? 0 : Infinity
+      return returned ? 0 : came.get(id)! + GATHER_MS
+    }
     const was = raised(id)
     // Once: whoever goes for a coffee every half an hour is not asked the same each time.
     if (returned && (!was || (was.isMissed && was.times < 2))) return 0
@@ -125,7 +135,7 @@ export function openOpening({ waits, isUrgent, around, begun, begin, held, now =
     clearTimeout(timer)
     if (!isClosed) timer = setTimeout(() => { void attempt() }, Math.max(0, ms))
   }
-  const rest = (): void => { const all = open(); if (all.length) wait(Math.min(...all.map(dueAt)) - now()); else clearTimeout(timer) }
+  const rest = (): void => { const next = Math.min(...open().map(dueAt)); if (Number.isFinite(next)) wait(next - now()); else clearTimeout(timer) }
   const attempt = async (): Promise<void> => {
     if (isBeginning || isClosed) return
     const all = open(), at = now()
@@ -134,7 +144,7 @@ export function openOpening({ waits, isUrgent, around, begun, begin, held, now =
       return rest()
     }
     // With the first of them goes all that came up meanwhile.
-    const ids = all.filter((id) => !raised(id) || dueAt(id) <= at)
+    const ids = all.filter((id) => (isNews(id) ? dueAt(id) < Infinity : !raised(id)) || dueAt(id) <= at)
     const no = hold(ids)
     if (no) {
       for (const id of ids) held(id, no.why)
@@ -192,6 +202,13 @@ const STILL: Ways = {
 export function openingSaid(all: Waits[], { finished, isBack, isAgain, times, tongue }: { finished?: number; isBack?: boolean; isAgain?: boolean; times: number; tongue: Tongue }): string {
   const n = all.length, ways = n ? isBack ? BACK : isAgain ? STILL : n === 1 ? ONE : MANY : DONE, total = n || finished || 0
   return ways[tongue][times % ways[tongue].length](n ? inWords(all[0].topic, tongue) : '', total === 1 ? '1' : count(total, tongue))
+}
+
+/** What came of an order of theirs, [news], and then what of [all] needs them, if anything does. */
+export function newsAndSaid(news: string, all: Waits[], { isBack, tongue }: { isBack?: boolean; tongue: Tongue }): string {
+  const n = all.length, topic = n ? inWords(all[0].topic, tongue) : ''
+  if (tongue === 'vi') return `${isBack ? 'Về rồi à! ' : ''}${news}${n ? n === 1 ? ` Còn ${topic} đang chờ. Rảnh không?` : ` Còn ${count(n, tongue)} việc đang chờ, ${topic} trước. Rảnh không?` : ''}`
+  return `${isBack ? 'Welcome back. ' : ''}${news}${n ? n === 1 ? ` And ${topic} ${isMany(topic) ? 'need' : 'needs'} you. Got a minute?` : ` And ${count(n, tongue)} things need you, ${topic} first. Got a minute?` : ''}`
 }
 
 const HI: Record<Tongue, string[]> = { en: ['[happy] Hi!', '[cheerful] Hey!', '[happy] Hello!'], vi: ['[happy] Chào!', '[cheerful] Đây rồi!'] }

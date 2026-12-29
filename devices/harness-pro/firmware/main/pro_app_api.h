@@ -142,8 +142,6 @@ void pro_app_ask_done(const char *agent, const char *ask, bool ok);
 bool pro_app_chief_ready(void);
 // chief.gone: Chief ended while the session goes on. The light is dim and still until the next chief.ready.
 void pro_app_chief_gone(void);
-// chief.light: 0..49 decisions wait.
-void pro_app_chief_light(int waiting);
 // chief.keys: Live's order, at most POD_FAMILIAR_MAX ids.
 void pro_app_chief_keys(const char *const ids[], int n);
 // chief.list: one page of DECISIONS, `at` its first row's place among `total`.
