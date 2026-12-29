@@ -362,17 +362,19 @@ function compare(runs) {
     shownRows.map(([name, key]) => h(differ(key) ? 'tr.differs' : 'tr', h('th', name), runs.map((run, i) => h('td', { 'data-look': names[i] }, cell(run, key)))))))
 }
 
+let marksGoing = Promise.resolve()
 function marking(step) {
   const { mark } = step
   const note = h('input', { id: 'note', type: 'text', placeholder: 'Why, for whoever fixes it', 'aria-label': 'Note', value: mark?.note ?? '', maxLength: 2000, hidden: !mark })
   const say = async (right) => {
     // First: with the person in the note, what comes meanwhile does not draw this again.
     if (note.hidden) { note.hidden = false; note.focus() }
-    const answer = await ask({ mark: { step: step.id, right, note: note.value } }).catch((error) => ({ error: error.message }))
-    if (answer.error) { told.textContent = answer.error; return }
-    told.textContent = 'Kept'
-    yes.setAttribute('aria-pressed', right); no.setAttribute('aria-pressed', !right)
+    // As they said it, before the answer is back: the note that follows is about this. And one after another.
     step.mark = { right, note: note.value }
+    yes.setAttribute('aria-pressed', right); no.setAttribute('aria-pressed', !right)
+    const said = { step: step.id, right, note: note.value }
+    const answer = await (marksGoing = marksGoing.catch(() => {}).then(() => ask({ mark: said }))).catch((error) => ({ error: error.message }))
+    told.textContent = answer.error ?? 'Kept'
   }
   const yes = h('button.button.right', { id: 'right', 'aria-pressed': mark?.right === true, onclick: () => say(true) }, 'Right')
   const no = h('button.button.wrong', { id: 'wrong', 'aria-pressed': mark?.right === false, onclick: () => say(false) }, 'Wrong')
