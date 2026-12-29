@@ -434,7 +434,8 @@ Chief to devices:
   Chief with a touch or says it twice is likelier meant in an office. Until it has answered nothing is said, no "Let me look that up." either.
   A yes or an order from much farther away than theirs mostly come from is said back before it sends anything, as soon as anybody
   else was heard within those ten minutes, and in a full office so is the first of somebody whose voice is not known yet; the yes to that
-  is one from anywhere. Chief never says the room back to it. A hum may be anybody's: it is a yes to "Got a minute?" alone, and what else
+  is one from anywhere. A bare yes or no is to whoever asked last: after a question of somebody else ("Lunch?" "Yes.") it is said back first
+  too, however near the voice, and one that names what it is to ("Yes, open it.") goes at once. Chief never says the room back to it. A hum may be anybody's: it is a yes to "Got a minute?" alone, and what else
   was asked is asked once more in a few words.
 - **Several Pros in one office**, each with its own person and its own Chief: what one Chief says aloud, the open microphone beside it hears.
   "Okay.", which each said as an order went, was sent as the yes to what the next had just asked, and two Chiefs could go on answering each

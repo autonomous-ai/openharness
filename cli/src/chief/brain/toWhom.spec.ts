@@ -211,9 +211,9 @@ describe('in a talk', () => {
     const n = overheard.length
     expect(await say(words)).toBe('')
     expect([overheard.length - n, devices.sends]).toEqual([1, []])
-    // It is before them all the same.
+    // It is before them all the same: a yes to what somebody else had asked is said back first.
     odds = 3
-    expect(await say('yes')).toMatch(/^Sent/)
+    expect(await say('yes')).toMatch(words.startsWith('could') ? /^Open it, yes\?$/ : /^Sent/)
   })
   it('asks nobody of an answer to its own beginning, of a word that stops it, and of a change of mind right after it sent something', async () => {
     odds = -6

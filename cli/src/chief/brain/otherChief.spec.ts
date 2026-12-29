@@ -74,8 +74,9 @@ describe('what another Chief says beside this one', () => {
     doesNothing()
     if (isAnybodys(words)) return
     expect([answer, asks]).toEqual(['', 0])
-    // The question stands, and their own word is heard as ever.
-    expect(await heard(tongue === 'vi' ? 'Ừ.' : 'Okay.')).not.toBe('')
+    // The question stands, and their own word is heard as ever: at once, or said back where the other had asked something.
+    const yes = tongue === 'vi' ? 'Ừ.' : 'Okay.', back = await heard(yes)
+    if (words.includes('?')) { expect([back.endsWith('?'), devices.sends]).toEqual([true, []]); await heard(yes) }
     expect(devices.sends).toHaveLength(1)
   })
   it.each(ALL)('nor right after it asked them to do something: "%s"', async (words, tongue) => {
