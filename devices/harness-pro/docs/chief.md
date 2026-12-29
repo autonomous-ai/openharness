@@ -332,6 +332,15 @@ Chief to devices:
   session. Code keeps it only when it is twelve words at most, with no id and no version number, names no number and no day
   that the lines do not, calls nothing done, live or mended that is not, and leaves out nothing that is stuck. It is told all
   that is wrong and asked once more; after that code says the line of the page that matters most. No model reads these.
+- **A second reader of every answer** (`brain/reads.ts`). One word of the model, two seconds at most, says which way they chose, or
+  that they want something of their own, want time, call it over, or said nothing to it at all. An answer goes to an agent only where
+  that and code, or that and the model that talks, take their words the same; else Chief says back what it would send, and their yes
+  sends it. A plain yes or no and the option's own words wait for nobody. How often it reads as a person would:
+  `brain/testing/readsScore.ts`.
+- **"I settled that already"** (`brain/letgo.ts`) closes a question at once, and its agent is told that it is settled, where "we do not
+  need that" tells it that it is not needed. Where the question looks like one they did settle, what is different about this one is
+  said once more first: "That was another one. This is a second one, for the tests. Get it?" That others did something ("they opened
+  the beta") closes nothing.
 - **The clock of a turn** runs from their last word, and a slow model is never stopped for being slow: asked again it stands at
   the end of the same line. Nothing said by the fourth second: a few words by code ("One moment."), as the first piece of the
   answer's clip, so no microphone opens in between, and only where the words were surely for Chief. An agent takes about three
