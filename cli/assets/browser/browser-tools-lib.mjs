@@ -176,8 +176,8 @@ const TOOLBARS_MAX = 3 * 48
 /**
  * Run in the tab's isolated world, where nothing the page defines reaches: how tall Chrome's toolbars are above the
  * page, in screen pixels, or null unless the page is the whole width of its window under bars Chrome's own could be
- * (a size it cannot tell is null too); and whether the focus is in a field a person types into, through open shadow
- * roots. A field inside a frame is not seen from here.
+ * (a size it cannot tell is null too); the page's own height in screen pixels; and whether the focus is in a field a
+ * person types into, through open shadow roots. A field inside a frame is not seen from here.
  */
 const LOOK = `(() => {
   let e = document.activeElement
@@ -189,7 +189,7 @@ const LOOK = `(() => {
   const told = [outerWidth, outerHeight, width, height].every(size => Number.isFinite(size) && size > 0)
   const toolbars = outerHeight - height
   const whole = told && outerWidth - width >= 0 && outerWidth - width <= ${BORDERS} && toolbars >= 0 && toolbars <= ${TOOLBARS_MAX}
-  return { toolbars: whole ? toolbars : null, field }
+  return { toolbars: whole ? toolbars : null, height, field }
 })()`
 
 /**
@@ -255,8 +255,9 @@ export function typeWithin({ targets, pages, open, cancelled }, text, at, ms) {
         return { bounds: windows[0].bounds, ...result.value }
       })())
       if (!seen || seen.toolbars === null) return 'refused'
-      const { bounds: b, toolbars, field } = seen
-      const inPage = at.x >= b.left && at.x < b.left + b.width && at.y >= b.top + toolbars && at.y < b.top + b.height
+      const { bounds: b, toolbars, height, field } = seen
+      // The page ends at its own height below the bars: what lies under it in the window (DevTools docked low) is not it.
+      const inPage = at.x >= b.left && at.x < b.left + b.width && at.y >= b.top + toolbars && at.y < b.top + toolbars + height
       const inFind = at.findOpen && at.y < b.top + toolbars + FIND_STRIP
       const p = at.previous
       const afterBars = p && p.x >= b.left && p.x < b.left + b.width && p.y >= b.top && p.y < b.top + toolbars
