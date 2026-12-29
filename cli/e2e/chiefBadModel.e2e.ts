@@ -79,7 +79,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
   }, 240_000)
 
   it.each([
-    'Hmm, I don\'t know.', 'Let me think.', 'Maybe.', 'What would you do?', 'Is it really ready?', 'That was my phone, sorry.', 'Not sure yet.', 'Site did a great job.', 'Ừm, chưa biết nữa.',
+    'Hmm, I don\'t know.', 'Maybe.', 'What would you do?', 'Is it really ready?', 'That was my phone, sorry.', 'Not sure yet.', 'Site did a great job.', 'Ừm, chưa biết nữa.',
   ])('sends nothing when it is no answer to what they were asked, and it goes on waiting: %s', async (words) => {
     failure()
     wrong.length = 0

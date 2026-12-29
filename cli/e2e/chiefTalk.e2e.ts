@@ -235,11 +235,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await again('begun again with the clock set back')
     it.later(40 * MINUTE)
     // Forty minutes in which they are there all the time: who comes back after ten minutes away may hear it again.
-    for (let n = 0; n < 8; n++) {
-      it.later(5 * MINUTE)
-      it.pro.swipe(n % 2 ? 'light' : 'live')
-      await sleep(1_500)
-    }
+    for (let n = 0; n < 8; n++) await it.back(5 * MINUTE)
     await again('begun again after forty minutes')
   }, { clock: true, ms: 420_000 })
 

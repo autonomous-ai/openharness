@@ -43,8 +43,7 @@ const LEAD_MS = 2_500
 /** A light that thinks for so long is answered by nobody; and a tap so soon after a pause ended their words means only that pause. */
 const THINK_MS = 60_000
 const LATE_TAP_MS = 1_000
-/** What it draws beside Chief, none of which comes in a talk; and so long after one began, or a computer that knows of none said hello, what comes was on its
- *  way. */
+/** What it draws beside Chief, none of which comes in a talk; and so long after one began, what comes was on its way. */
 const LISTS = new Set(['machines.begin', 'machine', 'machines.end', 'machine.updated', 'swarms', 'agents.begin', 'agent', 'agents.end', 'apps', 'notif.replace', 'needs', 'clock'])
 const ON_ITS_WAY_MS = 2_000
 /** A tap while Chief is away is a wish to know: for so long after it one sentence may come. */
@@ -128,7 +127,7 @@ export class ChiefPro {
   private clip: Clip | null = null
   /** Clips that are over: nothing more of one is taken. */
   private readonly over = new Set<number>()
-  private welcomedAt = 0
+  private readyAt = 0
   private shutBy: Over | null = null
   /** The computer made out a word in the recording that is open, or was last. */
   private hasWords = false
@@ -473,10 +472,10 @@ export class ChiefPro {
     }
     if (message.t === 'fw.offer') return this.offered(message)
     // Too much at once resets the real one, and a talk is over with that (#4851).
-    if (message.t === 'welcome') this.welcomedAt = Date.now()
+    if (message.t === 'chief.ready') this.readyAt = Date.now()
     const { talk } = this
-    // A frame alone is one the computer stopped after, as it heard of the talk.
-    if (this.isTalker && talk && Date.now() - Math.max(talk.at, this.welcomedAt) > ON_ITS_WAY_MS && LISTS.has(String(message.t))) setTimeout(() => { if (this.talk === talk && ++this.strays % 3 === 0) this.broken.push(`${message.t} in the middle of a talk`) }, 500)
+    // A frame alone is one the computer stopped after, as it heard of the talk. Of one from before it started again it never does.
+    if (this.isTalker && talk && talk.at > this.readyAt && Date.now() - talk.at > ON_ITS_WAY_MS && LISTS.has(String(message.t))) setTimeout(() => { if (this.talk === talk && ++this.strays % 3 === 0) this.broken.push(`${message.t} in the middle of a talk`) }, 500)
     // Words for the glass are in no frame of Chief's but DECISIONS.
     if (typeof message.t === 'string' && message.t.startsWith('chief.') && ['text', 'say', 'question'].some((key) => key in message)) this.broken.push(`${message.t} carries text`)
     if (message.t === 'chief.list') this.listed(message)
