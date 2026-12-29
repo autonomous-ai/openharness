@@ -496,6 +496,8 @@ server has it until a release.
 - **Renewed with no restart.** Claude Code runs its `apiKeyHelper`, `harness __chief-key`, every 20 minutes and whenever the
   key is refused, and goes on in the same conversation. Chief's own process holds one in memory (`ModelAccess.key`). A key
   file goes the same two ways.
+- **The relay is asked for words alone.** Only the format's own fields go on, words and the caller's own tools in them. A field
+  or a picture that names an address would be an order to the relay: a server to call, a thing to fetch.
 - **The server chooses** the model and the voice, and alone holds the relay's address and key (`CHIEF_RELAY_URL`,
   `CHIEF_RELAY_KEY`). The voice is Jessica, one of ElevenLabs' own, with a key file too. A feeling is a tag in the words
   (`[cheerful]`): she plays it and does not say it.
@@ -517,7 +519,8 @@ the relay's ElevenLabs account has zero retention, which ElevenLabs gives enterp
 computer asks the relay itself, and the voice without that setting: ElevenLabs keeps those words as it does by default.
 
 **Limits a person:** 32 questions and 4 clips at once; 2 billion tokens and 100,000 letters a UTC day; 4 MB a question; 90 s
-without a byte and ten minutes in all for an answer, 10 s and 30 s for a clip. A server holds 256 MB of questions.
+without a byte and ten minutes in all for an answer, 10 s and 30 s for a clip. A question has come whole within 30 s. A server
+holds 256 MB of them, 16 MB of one person's, by what has come of each and not by what it says is coming.
 
 **The design check** ([rules](../../../docs/feature-design-rules.md)):
 

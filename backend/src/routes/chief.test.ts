@@ -6,7 +6,8 @@
 // in anything this process logged or measures.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import Fastify, { type FastifyInstance } from 'fastify'
-import type { AddressInfo } from 'node:net'
+import { once } from 'node:events'
+import { connect, type AddressInfo, type Socket } from 'node:net'
 import type { ServerResponse } from 'node:http'
 
 const fakes = vi.hoisted(() => {
@@ -45,7 +46,7 @@ const fakes = vi.hoisted(() => {
 vi.mock('../lib/bus.js', () => ({ pub: fakes.pub }))
 vi.mock('../lib/prisma.js', () => ({ prisma: { harnessSession: fakes.harnessSession } }))
 vi.mock('../services/UserService.js', () => ({
-  userService: { get: vi.fn(async (id: string) => (id === fakes.user.id ? fakes.user : null)), findByEmail: vi.fn() },
+  userService: { get: vi.fn(async (id: string) => (/^u\d$/.test(id) ? { ...fakes.user, id } : null)), findByEmail: vi.fn() },
   normalizeUserEmail: (email: string) => email.trim().toLowerCase(),
   isProvisionalUserEmail: () => false,
 }))
@@ -104,10 +105,10 @@ afterEach(async () => {
 })
 
 /** A computer signed in: its access token, its refresh token and its session. */
-function signIn(kind = 'computer', id = `s${fakes.sessions.length + 1}`) {
+function signIn(kind = 'computer', id = `s${fakes.sessions.length + 1}`, userId = 'u1') {
   const token = newHarnessToken('hna_'), refreshToken = newHarnessToken('hnr_')
-  fakes.sessions.push({ id, userId: 'u1', kind, refreshHash: harnessTokenHash(refreshToken) })
-  fakes.redis.set(`hnauth:access:${harnessTokenHash(token)}`, JSON.stringify({ sessionId: id, userId: 'u1' }))
+  fakes.sessions.push({ id, userId, kind, refreshHash: harnessTokenHash(refreshToken) })
+  fakes.redis.set(`hnauth:access:${harnessTokenHash(token)}`, JSON.stringify({ sessionId: id, userId }))
   return { token, refreshToken, id }
 }
 const post = (path: string, token: string | undefined, body: unknown, headers: Record<string, string> = {}, signal?: AbortSignal) =>
@@ -195,6 +196,29 @@ describe('POST /api/chief/v1/messages', () => {
     expect(JSON.parse(asked!.body)).toEqual({ model: 'qwen/qwen4-35b-a3b', stream: true, system: 'S', thinking: { type: 'adaptive' }, messages: [{ role: 'user', content: PROMPT }] })
     expect(asked!.headers).toMatchObject({ authorization: `Bearer ${KEY}`, 'anthropic-version': '2023-06-01', 'anthropic-beta': 'a-1,b-2' })
     expect(JSON.stringify(asked)).not.toMatch(new RegExp(`${token}|claude-cli|device_1|c=1|x-api-key`))
+  })
+
+  it('gives the relay no field that could be an order to it, and no content that it would fetch', async () => {
+    const token = await chiefToken()
+    const tools = [{ name: 'mcp__chief__decide', description: 'D', input_schema: { type: 'object' }, cache_control: { type: 'ephemeral' } }]
+    const said = { max_tokens: 100, temperature: 0.7, system: [{ type: 'text', text: 'S' }], tools, tool_choice: { type: 'auto' }, output_config: { effort: 'low' },
+      messages: [{ role: 'user', content: PROMPT }, { role: 'assistant', content: [{ type: 'thinking', thinking: 'T', signature: '' }, { type: 'tool_use', id: 't1', name: 'mcp__chief__decide', input: { url: 'http://10.0.0.1/' } }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: 'ok' }] }] }] }
+    expect((await ask(token, { ...said, mcp_servers: [{ type: 'url', url: 'http://10.0.0.1/' }], api_base: 'http://10.0.0.1/', container: 'c' })).status).toBe(200)
+    expect(JSON.parse(relay.asked[0]!.body)).toEqual({ model: 'qwen/qwen4-35b-a3b', stream: true, ...said })
+    const image = { type: 'image', source: { type: 'url', url: 'http://10.0.0.1/' } }, counted = fakes.pub.eval.mock.calls.length
+    for (const over of [
+      { messages: [{ role: 'user', content: [{ type: 'text', text: PROMPT }, image] }] },
+      { messages: [{ role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: [image] }] }] },
+      { system: [image] }, { messages: [null] }, { messages: [{ role: 'user', content: [null] }] }, { messages: [{ role: 'user', content: { type: 'text' } }] },
+      { tools: [{ type: 'web_fetch_20250910', name: 'web_fetch' }] }, { tools: 'all' }, { tools: [null] },
+    ]) {
+      const answer = await ask(token, over)
+      expect([JSON.stringify(over), answer.status, (await answer.json() as any).error.type]).toEqual([JSON.stringify(over), 400, 'invalid_request_error'])
+    }
+    expect(relay.asked).toHaveLength(1)
+    // Nor is any of it of their day.
+    expect(fakes.pub.eval).toHaveBeenCalledTimes(counted)
   })
 
   it('takes its token in either of the headers Claude Code sends, and no other', async () => {
@@ -287,6 +311,72 @@ describe('POST /api/chief/v1/messages', () => {
     await vi.waitFor(async () => expect((await ask(token)).status).toBe(200))
     for (const res of waiting.slice(1)) answerWords(res, [ANSWER])
     for (const answer of await Promise.all(running)) expect(answer.status).toBe(200)
+  })
+
+  describe('a request that does not come', () => {
+    const sockets: Socket[] = []
+    /** One that says it has [declares] bytes, and sends only [gives] of them. */
+    const begin = (token: string, gives = 0, declares = 4 * 1024 * 1024): Promise<Socket> => new Promise((done) => {
+      const socket = connect((app.server.address() as AddressInfo).port, '127.0.0.1', () => {
+        socket.write(`POST /api/chief/v1/messages HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\nauthorization: Bearer ${token}\r\ncontent-length: ${declares}\r\n\r\n`)
+        if (gives) socket.write(`{"messages":"${'x'.repeat(gives - 13)}`, () => done(socket))
+        else done(socket)
+      })
+      socket.on('error', () => { /* the server let go of it */ })
+      sockets.push(socket)
+    })
+    const tokenOf = (userId: string) => chiefToken(signIn('computer', undefined, userId))
+    const places = async () => { for (let i = 0; i < 200 && [...fakes.redis.keys()].length === 0; i++) await new Promise((done) => setTimeout(done, 5)) }
+    /** Once the server has read what was sent. */
+    const settled = async () => { await places(); await new Promise((done) => setTimeout(done, 300)) }
+    afterEach(async () => {
+      vi.useRealTimers()
+      const gone = sockets.map((socket) => (socket.destroyed ? undefined : once(socket, 'close')))
+      for (const socket of sockets.splice(0)) socket.destroy()
+      await Promise.all(gone)
+      await settled()
+    })
+
+    it('takes nobody\'s room for what it only says is coming', async () => {
+      const mine = await tokenOf('u1')
+      for (const token of await Promise.all(['u2', 'u3'].map(tokenOf))) await Promise.all(Array.from({ length: MODEL_AT_ONCE }, () => begin(token)))
+      await settled()
+      expect((await ask(mine)).status).toBe(200)
+    })
+
+    it('takes what it has sent, of one person\'s part: past that they wait, and nobody else does', async () => {
+      const [mine, theirs] = await Promise.all(['u1', 'u2'].map(tokenOf))
+      // Four of the longest, and nearly a fifth.
+      await Promise.all(Array.from({ length: 4 }, () => begin(theirs!, 4 * 1024 * 1024 - 1_000)))
+      await settled()
+      const late = await ask(theirs!, { messages: [{ role: 'user', content: PROMPT + 'x'.repeat(100_000) }] })
+      expect([late.status, late.headers.get('retry-after'), (await late.json() as any).error.type]).toEqual([529, '2', 'overloaded_error'])
+      expect((await ask(theirs!)).status).toBe(200)
+      expect((await ask(mine!, { messages: [{ role: 'user', content: PROMPT + 'x'.repeat(100_000) }] })).status).toBe(200)
+      // A length nobody said is found out as it comes.
+      const unsaid = await fetch(`${base}/api/chief/v1/messages`, { method: 'POST', duplex: 'half', headers: { 'content-type': 'application/json', authorization: `Bearer ${theirs}` },
+        body: new Blob([JSON.stringify({ messages: [{ role: 'user', content: PROMPT + 'x'.repeat(100_000) }] })]).stream() } as RequestInit)
+      expect(unsaid.status).toBe(529)
+      for (const socket of sockets) socket.destroy()
+      await settled()
+      expect((await ask(theirs!, { messages: [{ role: 'user', content: PROMPT + 'x'.repeat(100_000) }] })).status).toBe(200)
+    })
+
+    it('is over when it has not come in half a minute, and gives back its place', async () => {
+      const token = await tokenOf('u1')
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const slow = await Promise.all(Array.from({ length: MODEL_AT_ONCE }, () => begin(token, 1_000)))
+      const closed = Promise.all(slow.map((socket) => once(socket, 'close')))
+      for (let i = 0; i < 400 && vi.getTimerCount() < MODEL_AT_ONCE; i++) await new Promise((done) => setImmediate(done))
+      await vi.advanceTimersByTimeAsync(29_000)
+      expect(slow.some((socket) => socket.destroyed)).toBe(false)
+      await vi.advanceTimersByTimeAsync(1_000)
+      await closed
+      vi.useRealTimers()
+      await settled()
+      expect((await ask(token)).status).toBe(200)
+      expect(written.filter((line) => line.includes('did not arrive'))).toHaveLength(MODEL_AT_ONCE)
+    })
   })
 
   it('stops the relay when its caller leaves, before a byte or in the middle, and counts what the relay had done', async () => {

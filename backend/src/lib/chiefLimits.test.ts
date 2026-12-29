@@ -11,7 +11,7 @@ vi.mock('./bus.js', () => ({ get pub() { return bus.pub } }))
 const log = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }))
 vi.mock('../utils/logger.js', () => ({ logger: log }))
 
-import { holdBytes, secondsLeftToday, takeModelSlot, takeSpeechSlot, takeToday } from './chiefLimits.js'
+import { openRoom, secondsLeftToday, takeModelSlot, takeSpeechSlot, takeToday } from './chiefLimits.js'
 import { redisVoiceSlots } from './redisVoiceSlots.js'
 import { takeVoiceSlot, useSharedVoiceSlots } from './voiceSlots.js'
 
@@ -107,15 +107,23 @@ describe.skipIf(!url)('Chief\'s limits over a real Redis', () => {
     expect(secondsLeftToday(NOON)).toBe(12 * 3_600)
     expect(secondsLeftToday(NOON + 12 * 3_600_000 - 1)).toBe(1)
   })
+})
 
-  it('holds 256 MB of requests in one process, each given back once', () => {
-    const half = 128 * 1024 * 1024
-    const first = holdBytes(half)!, second = holdBytes(half)!
-    expect(holdBytes(1)).toBeNull()
-    first()
-    first()
-    const again = holdBytes(half)!
-    expect(holdBytes(1)).toBeNull()
-    for (const done of [second, again]) done()
+describe('the room this process has for requests', () => {
+  const MB = 1024 * 1024
+
+  it('is 16 MB for a person and 256 MB for all, by what has come of each, and given back once', () => {
+    const open = Array.from({ length: 16 }, (_, i) => [openRoom(`u${i}`), openRoom(`u${i}`)]).flat()
+    for (const room of open) expect(room.take(8 * MB)).toBe(true)
+    const [first] = open, another = openRoom('another')
+    // Neither one of theirs nor anybody's.
+    expect([first!.fits(1), another.fits(1), another.take(1)]).toEqual([false, false, false])
+    first!.letGo()
+    first!.letGo()
+    expect([openRoom('u0').take(8 * MB + 1), another.take(8 * MB), another.fits(1)]).toEqual([false, true, false])
+    for (const room of [...open, another]) room.letGo()
+    const alone = openRoom('u0')
+    expect([alone.take(16 * MB), alone.take(1), openRoom('u0').take(1), openRoom('u1').take(1)]).toEqual([true, false, false, true])
+    alone.letGo()
   })
 })

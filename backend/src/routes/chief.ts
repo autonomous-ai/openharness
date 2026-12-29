@@ -19,7 +19,7 @@
  * WHAT BOUNDS IT is in lib/chiefLimits.ts, and below: the size of a request and how long one may take.
  */
 import { once } from 'node:events'
-import { PassThrough } from 'node:stream'
+import { PassThrough, Transform, type Readable } from 'node:stream'
 import { finished } from 'node:stream/promises'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
@@ -28,7 +28,7 @@ import {
   type Refusal,
 } from '../lib/chiefRelay.js'
 import {
-  CHARACTERS_A_DAY, holdBytes, MODEL_AT_ONCE, secondsLeftToday, takeModelSlot, takeSpeechSlot, takeToday, TOKENS_A_DAY,
+  CHARACTERS_A_DAY, MODEL_AT_ONCE, openRoom, secondsLeftToday, takeModelSlot, takeSpeechSlot, takeToday, TOKENS_A_DAY, type Room,
 } from '../lib/chiefLimits.js'
 import { authenticateChiefToken, CHIEF_TOKEN_TTL_SEC, issueChiefToken } from '../lib/harnessSession.js'
 import { metrics } from '../lib/metrics.js'
@@ -41,6 +41,9 @@ import { logger } from '../utils/logger.js'
 
 /** The model holds 262,144 tokens, which are about 1.3 MB as they are sent. */
 const MODEL_MAX_BYTES = 4 * 1024 * 1024
+/** The whole of it has come by then: the longest there is at 400 kbit a second. A laptop that slept in the middle, or one that
+ *  sends nothing, does not keep its place. */
+const MODEL_COMES_MS = 30_000
 /** A long conversation takes the relay a while to read, and an answer that is not a stream comes all at once. Cloudflare, in
  *  front of this server, answers for it with a page of its own after 100 s of silence; Claude Code gives up after 10 minutes. */
 const MODEL_WAITS = { silenceMs: 90_000, wholeMs: 600_000 }
@@ -139,12 +142,12 @@ const REFUSED: Record<Refusal, (reply: FastifyReply) => FastifyReply> = {
 async function modelRoutes(app: FastifyInstance): Promise<void> {
   app.setErrorHandler(async (error: Error & { statusCode?: number; code?: string }, req, reply) => {
     const status = error.statusCode ?? 500
-    if (status === 413) {
+    if (status === 413 || status === NO_ROOM) {
       // Answered while it is still being sent, the caller hears only that the connection broke, and sends it all again.
-      req.raw.resume()
+      req.raw.unpipe().resume()
       await finished(req.raw).catch(() => { /* its caller left */ })
       // Not the format's 413, which Claude Code takes for too many pictures.
-      return REFUSED.too_long(reply)
+      return status === 413 ? REFUSED.too_long(reply) : noRoom(reply)
     }
     if (status >= 400 && status < 500) return refuse(reply, 400, 'invalid_request_error', 'That request could not be read.')
     return errorHandler(error as Parameters<typeof errorHandler>[0], req, reply)
@@ -163,11 +166,13 @@ async function modelRoutes(app: FastifyInstance): Promise<void> {
   // What Claude Code may ask for beside the messages (counting tokens, a list of models): it does without each on a 404.
   app.route({ method: ['GET', 'POST'], url: '/api/chief/v1/*', handler: async (_req, reply) => refuse(reply, 404, 'not_found_error', 'Chief has only its messages.') })
 
-  app.post('/api/chief/v1/messages', { bodyLimit: MODEL_MAX_BYTES, onRequest: room }, async (req, reply) => {
+  const rooms = new WeakMap<FastifyRequest, Room>()
+  app.post('/api/chief/v1/messages', { bodyLimit: MODEL_MAX_BYTES, onRequest: place, preParsing: counted }, async (req, reply) => {
     const userId = req.user!.sub
     const body = req.body as Record<string, unknown> | null | undefined
     if (!body || typeof body !== 'object' || !Array.isArray(body.messages)) return refuse(reply, 400, 'invalid_request_error', 'A request needs its messages.')
     const sent = modelRequest(body)
+    if (sent === null) return refuse(reply, 400, 'invalid_request_error', 'Chief\'s model takes words and the caller\'s own tools.')
     // It can be megabytes: held as it is sent, and not a second time as it was read, for the minutes an answer may take.
     req.body = undefined
     let settle
@@ -197,19 +202,46 @@ async function modelRoutes(app: FastifyInstance): Promise<void> {
     return reply
   })
 
-  /** Room for the request before a byte of it is read: a request of the person's at once, and of this process's memory. */
-  async function room(req: FastifyRequest, reply: FastifyReply): Promise<unknown> {
+  /** A place for the request before a byte of it is read: among the person's at once, and one that is not to be had is said
+   *  before they send it. */
+  async function place(req: FastifyRequest, reply: FastifyReply): Promise<unknown> {
     const userId = req.user!.sub
     if (!chiefRelayConfigured()) return refuse(reply, 503, 'api_error', `${NOT_SET_UP}.`, { again: false })
     if (!await asksAMinute.allows(userId)) return refuse(reply, 429, 'rate_limit_error', 'Too many requests.', { retryAfter: 30 })
     const release = await takeModelSlot(userId)
     if (!release) return refuse(reply, 429, 'rate_limit_error', 'Chief is already asking as much as it can at once.', { retryAfter: 1 })
     afterwards(reply, release)
-    const declared = Number(req.headers['content-length'])
-    const letGo = holdBytes(Number.isFinite(declared) && declared > 0 ? Math.min(declared, MODEL_MAX_BYTES) : MODEL_MAX_BYTES)
-    if (!letGo) return refuse(reply, 529, 'overloaded_error', 'Harness is busy.', { retryAfter: 2 })
-    afterwards(reply, letGo)
+    const room = openRoom(userId)
+    if (!room.fits(Math.min(Number(req.headers['content-length']) || 0, MODEL_MAX_BYTES))) return noRoom(reply)
+    rooms.set(req, room)
+    afterwards(reply, () => { room.letGo() })
+    const late = setTimeout(() => {
+      logger.warn('chief: a request did not arrive in time', { user: userId })
+      metrics.chief('model', 'late_request', undefined, {})
+      req.raw.destroy()
+    }, MODEL_COMES_MS)
+    req.raw.once('end', () => { clearTimeout(late) })
+    afterwards(reply, () => { clearTimeout(late) })
   }
+
+  /** The request as it comes, each piece taking its room: past the last of it the rest is let by unread. */
+  async function counted(req: FastifyRequest, _reply: FastifyReply, payload: Readable): Promise<Readable> {
+    const room = rooms.get(req)!
+    const pieces = new Transform({
+      transform(piece: Buffer, _encoding, next) {
+        if (room.take(piece.length)) next(null, piece)
+        else next(Object.assign(new Error('no room'), { statusCode: NO_ROOM }))
+      },
+    })
+    payload.once('error', (error) => { pieces.destroy(error) })
+    return payload.pipe(pieces)
+  }
+}
+
+const NO_ROOM = 529
+const noRoom = (reply: FastifyReply): FastifyReply => {
+  metrics.chief('model', 'no_room', undefined, {})
+  return refuse(reply, NO_ROOM, 'overloaded_error', 'Harness is busy.', { retryAfter: 2 })
 }
 
 /** The format's own headers, which say how the request is to be read: nothing else of the caller's goes to the relay. */

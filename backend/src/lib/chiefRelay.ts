@@ -21,10 +21,25 @@ export const chiefRelayConfigured = (): boolean => !!env.CHIEF_RELAY_URL && !!en
 
 const relay = (path: string): string => `${env.CHIEF_RELAY_URL.replace(/\/+$/, '')}${path}`
 
-/** A request as the relay gets it: the model is ours to choose, whatever was named, and `metadata`, in which Claude Code
- *  names the computer and the session, stays here. */
-export const modelRequest = (body: Record<string, unknown>): string =>
-  JSON.stringify({ ...body, model: CHIEF_MODEL, metadata: undefined })
+/** The format's fields that say how to answer. Any other stays here: a relay may take one as an order to itself, such as a
+ *  server to call or an address to send to, and in `metadata` Claude Code names the computer and the session. */
+const FIELDS = ['max_tokens', 'messages', 'output_config', 'context_management', 'stop_sequences', 'stream', 'system', 'temperature', 'thinking', 'tool_choice', 'tools', 'top_k', 'top_p']
+/** What Chief's conversations are made of. A picture or a document may be an address, which whoever answers would fetch. */
+const CONTENT = new Set(['text', 'thinking', 'redacted_thinking', 'tool_use', 'tool_result'])
+
+type Part = { type?: unknown; content?: unknown } | null | undefined
+const isWords = (content: unknown): boolean => content === undefined || typeof content === 'string'
+  || (Array.isArray(content) && content.every((part: Part) => CONTENT.has(part?.type as string) && isWords(part!.content)))
+/** One of the caller's own: any other kind is a thing the relay would do by itself. */
+const isTheirTool = (tool: Part): boolean => typeof tool === 'object' && tool !== null && (tool.type === undefined || tool.type === 'custom')
+
+/** A request as the relay gets it, of the model that is ours to choose, whatever was named. Null for one that Chief makes none of. */
+export function modelRequest(body: Record<string, unknown>): string | null {
+  const { messages, system, tools } = body
+  if (!Array.isArray(messages) || !messages.every((message: Part) => message && isWords(message.content)) || !isWords(system)) return null
+  if (tools !== undefined && !(Array.isArray(tools) && tools.every(isTheirTool))) return null
+  return JSON.stringify({ model: CHIEF_MODEL, ...Object.fromEntries(FIELDS.map((field) => [field, body[field]])) })
+}
 
 /** [headers] are the format's own (`anthropic-version`, `anthropic-beta`). A redirect would carry the key elsewhere. */
 export const askModel = (body: string, headers: Record<string, string>, signal: AbortSignal): Promise<Response> =>

@@ -63,7 +63,14 @@ describe('what an answer used', () => {
 describe('a request, as the relay gets it', () => {
   it('names our model whatever was asked for, and nothing of whose it is', () => {
     const sent = modelRequest({ model: 'claude-opus', metadata: { user_id: 'device_1' }, messages: [{ role: 'user', content: 'hi' }], stream: true })
-    expect(JSON.parse(sent)).toEqual({ model: 'qwen/qwen4-35b-a3b', messages: [{ role: 'user', content: 'hi' }], stream: true })
+    expect(JSON.parse(sent!)).toEqual({ model: 'qwen/qwen4-35b-a3b', messages: [{ role: 'user', content: 'hi' }], stream: true })
+  })
+
+  it('is none that would have the relay do or fetch a thing of its own', () => {
+    const says = (content: unknown) => ({ messages: [{ role: 'user', content }] })
+    expect(modelRequest(says([{ type: 'tool_result', tool_use_id: 't', content: 'ok' }, { type: 'text', text: 'and?' }]))).not.toBeNull()
+    for (const body of [says([{ type: 'document', source: { type: 'url', url: 'http://10.0.0.1/' } }]), says([{ type: 'tool_result', content: [{ type: 'image' }] }]), says(7), { messages: {} },
+      { ...says('hi'), system: [{ type: 'image' }] }, { ...says('hi'), tools: [{ type: 'bash_20250124', name: 'bash' }] }]) expect(modelRequest(body as Record<string, unknown>)).toBeNull()
   })
 })
 

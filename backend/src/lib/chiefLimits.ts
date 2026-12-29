@@ -60,15 +60,38 @@ export const secondsLeftToday = (now = Date.now()): number => Math.ceil((DAY_MS 
 /** What the requests this process has in hand came to. It also carries people's terminals: past this, one more waits at
  *  its own computer. */
 const HELD_MAX_BYTES = 256 * 1024 * 1024
+/** Of it one person's: four of the longest requests. Think, Talk and 24 looks at once come to 3 MB. */
+const HELD_A_PERSON_BYTES = 16 * 1024 * 1024
 let held = 0
+const heldBy = new Map<string, number>()
 
-/** Room for [bytes], given back by calling the answer (once or more), or null when there is none. */
-export function holdBytes(bytes: number): (() => void) | null {
-  if (held + bytes > HELD_MAX_BYTES) return null
-  held += bytes
-  let holding = true
-  return () => {
-    if (holding) held -= bytes
-    holding = false
+export interface Room {
+  /** Whether [bytes] more would have room now. */
+  fits(bytes: number): boolean
+  /** Takes room for what came of the request, or tells that there is none. */
+  take(bytes: number): boolean
+  /** Gives back all of it. */
+  letGo(): void
+}
+
+/** One request's room in this process, taken as its bytes come: what a caller only says is coming takes none. */
+export function openRoom(userId: string): Room {
+  let mine = 0
+  const fits = (bytes: number): boolean => held + bytes <= HELD_MAX_BYTES && (heldBy.get(userId) ?? 0) + bytes <= HELD_A_PERSON_BYTES
+  const add = (bytes: number): void => {
+    mine += bytes
+    held += bytes
+    const theirs = (heldBy.get(userId) ?? 0) + bytes
+    if (theirs > 0) heldBy.set(userId, theirs)
+    else heldBy.delete(userId)
+  }
+  return {
+    fits,
+    take(bytes) {
+      if (!fits(bytes)) return false
+      add(bytes)
+      return true
+    },
+    letGo: () => add(-mine),
   }
 }
