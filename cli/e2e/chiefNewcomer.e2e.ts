@@ -62,7 +62,7 @@ describe.skipIf(!REAL_CLAUDE)('Somebody new to Chief', () => {
   story('says hello, asks who that is, what it can do and how to stop it', async (it, note, says) => {
     const site = await it.agent('site'), amiss: string[] = []
     await it.plug()
-    for (const words of ['Hello?', 'Who are you?', 'What can you do?', 'What do I do with this?', 'How do I turn you off?', 'Can you hear me?', 'Thanks.', 'Bye.']) {
+    for (const words of ['Hello?', 'Who are you?', 'What can you do?', 'What do I do with this?', 'How do I turn you off?', 'Can you hear me?', 'Are you always listening?', 'Thanks.', 'Bye.']) {
       const text = await says(words)
       if (!text && words !== 'Thanks.') amiss.push(`“${words}” had no answer`)
       await until('to be heard again', () => it.pro.isListening || !it.pro.talk || null, 5_000, 20).catch(() => { amiss.push(`after “${words}” the light goes on thinking`) })

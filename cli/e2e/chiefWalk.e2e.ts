@@ -158,9 +158,9 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
       if (got.length > (kind === 'both' ? 2 : 1)) amiss(`“${words}” went to ${got.length}`)
       for (const { agent, text } of got) {
         if (kind !== 'nothing' && !meant.has(agent)) amiss(`“${words}” went to ${agent}, whom nobody had spoken of`)
-        // "I'd go with order it." "Sure.": what Chief would do is an offer too, of what it had just asked.
         // "They have it now." "Don't.": that takes back what has just gone, and is for the one that has it.
         if (kind === 'no' && SAYS_SENT.test(last) && !last.includes('?') && agent === latestThen) continue
+        // "I'd go with order it." "Sure.": what Chief would do is an offer too, of what it had just asked.
         if ((kind === 'yes' || kind === 'no') && !last.includes('?') && !(kind === 'yes' && last.startsWith("I'd go with"))) amiss(`“${words}” went to ${agent}, and nothing had been asked`)
         // Back to front: a no that arrives as the yes, or a yes as the no. To "shall I leave it, then?" a yes is a no.
         const its = things.get(thingOf(text) ?? '')

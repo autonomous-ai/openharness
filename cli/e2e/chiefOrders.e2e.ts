@@ -26,6 +26,7 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
   afterAll(async () => { await world?.close() })
   const failure = () => onTestFailed(() => {
     console.log(`---- the Pro heard\n${world.pro.heard.slice(-6).map(({ text }) => text).join('\n')}\n---- why\n${world.why(6)}`)
+    console.log(`---- what the model was asked last\n${world.relay.of('talk').slice(-3).map(({ asked }) => asked.slice(-500)).join('\n-----\n')}`)
     console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /\[chief\]|\[inject\]/.test(line)).slice(-24).join('\n')}`)
   })
   /** What each agent was given so far that no story typed. */

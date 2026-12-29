@@ -534,6 +534,37 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(wrong).toEqual([])
   })
 
+  // A recording in which no word has shown after 300 ms is taken for the room's, and Chief brings what waits. The words came 15 ms later:
+  // the question was not said any more, and lay before them all the same. "No, Site is fine." was the answer to it (chiefBadModel.e2e.ts).
+  story('a question that did not get out any more, as they had spoken after all, is not before them', async (it, mind) => {
+    const site = await it.agent('site')
+    await it.plug()
+    it.pro.setQuiet(true)
+    await it.says(site, PHONE.words)
+    await it.pro.light(1)
+    mind.hears.unshift({ when: /what time/i, answer: ['I only follow your agents.'] })
+    const wrong: string[] = []
+    for (const ms of [300, 306, 312, 318, 324, 330, 340, 350, 300, 306, 312, 318, 324, 330, 340, 350]) {
+      it.pro.hangUp()
+      await sleep(500)
+      const since = it.pro.heard.length, given = it.allGiven(site).length
+      it.backend.speechStream = { wordMs: ms, finalMs: ms }
+      it.tell('What time is it?')
+      await until('an answer', () => it.pro.heard.length > since || null, 10_000, 10)
+      await until('it to listen', () => it.pro.isListening || null, 10_000, 10)
+      const isPut = it.pro.heard.slice(since).some(({ text }) => text.includes(PHONE.spoken))
+      it.backend.speechStream = { wordMs: 20, finalMs: 20 }
+      it.tell('Yes.')
+      await sleep(1_500)
+      if (!isPut && it.allGiven(site).length > given) {
+        wrong.push(`after ${ms} ms, heard “${it.pro.heard.slice(since).map(({ text }) => text).join('” “')}”: ${it.allGiven(site).at(-1)}`)
+        break
+      }
+      if (it.pro.waiting !== 1) break
+    }
+    expect(wrong).toEqual([])
+  })
+
   // Under load a computer gets no time for two seconds now and then, at 80 it was one answer in thirty. It gave the clip up as one that the
   // Pro does not take, and the Pro, which had it by then, sat there with half of it.
   story('is heard also when the cable stands still for a moment, for as long as a computer under load does', async (it, mind) => {
