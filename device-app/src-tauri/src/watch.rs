@@ -41,6 +41,11 @@ impl Watch {
         self.write(line);
     }
 
+    /// The computer locked or unlocked, on the child's stdin: one of two fixed lines, as the sound's.
+    pub fn locked(&self, locked: bool) {
+        self.write(if locked { r#"{"locked":true}"# } else { r#"{"locked":false}"# });
+    }
+
     /// The answer to one of this watch's typings (tabs.rs) on the child's stdin.
     pub fn wrote(&self, line: &str) {
         self.write(line);

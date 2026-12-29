@@ -4,6 +4,7 @@ use crate::account::{self, Login, NO_RESULT};
 use crate::cli::{self, Cli, HarnessCli, START_DEADLINE};
 use crate::front::{FrontFeed, FrontSource};
 use crate::install::{self, Shell};
+use crate::lock::{LockFeed, LockSource};
 use crate::loginitem::LoginItem;
 use crate::logs;
 use crate::open::Opener;
@@ -34,6 +35,8 @@ pub struct Doors {
     pub open: Arc<dyn Opener>,
     /// Which app is in front (`front::system`), started once with the runner.
     pub front: Arc<dyn FrontSource>,
+    /// Whether the computer is locked (`lock::system`), started once with the runner.
+    pub lock: Arc<dyn LockSource>,
     /// The terminal apps' tab scripts (`tabs::system`), which only the runner's tab thread calls.
     pub tabs: Arc<dyn TabScripts>,
     /// None where the app does not update itself.
@@ -57,6 +60,8 @@ struct Shared {
     login: Mutex<Option<Login>>,
     /// What the watches have been told of the app in front. Taken inside `watch`, never around it.
     front: Mutex<FrontFeed>,
+    /// What the watches have been told of the computer's lock. Taken inside `watch`, as `front` is.
+    lock: Mutex<LockFeed>,
     /// The tab rules, apart: a watch's thread tells them too, and must not keep the runner.
     tabs: Arc<Tabs>,
 }
@@ -187,14 +192,21 @@ impl Runner {
             watching: Arc::default(),
             login: Mutex::new(None),
             front: Mutex::default(),
+            lock: Mutex::default(),
             tabs: Arc::new(Tabs::new(clock)),
         });
         shared.refresh_login_item();
-        // Weakly: the source keeps its callback for as long as it runs, and the runner must still go.
+        // Weakly: a source keeps its callback for as long as it runs, and the runner must still go.
         let weak = Arc::downgrade(&shared);
+        let locks = weak.clone();
         shared.doors.front.start(Box::new(move |value| {
             if let Some(shared) = weak.upgrade() {
                 shared.front_changed(&value);
+            }
+        }));
+        shared.doors.lock.start(Box::new(move |locked| {
+            if let Some(shared) = locks.upgrade() {
+                shared.lock_changed(locked);
             }
         }));
         let following = shared.clone();
@@ -430,10 +442,13 @@ impl Shared {
         );
         match spawned {
             Ok(started) => {
-                // A change meanwhile waits on `watch`, held here: this watch is told the app in front once, by one of
-                // the two.
+                // A change meanwhile waits on `watch`, held here: this watch is told the app in front, and the
+                // lock, once, by one of the two.
                 if let Some(line) = self.front.lock().unwrap().current() {
                     started.front(&line);
+                }
+                if let Some(locked) = self.lock.lock().unwrap().current() {
+                    started.locked(locked);
                 }
                 *watch = Some(started);
             }
@@ -461,6 +476,17 @@ impl Shared {
         let Some(line) = self.front.lock().unwrap().changed(value) else { return };
         if let Some(watch) = watch.as_ref() {
             watch.front(&line);
+        }
+    }
+
+    /// Each state the source tells, on its thread: to the watch running now, when it is new.
+    fn lock_changed(&self, locked: bool) {
+        // `watch` first, as spawn_watch takes them.
+        let watch = self.watch.lock().unwrap();
+        if self.lock.lock().unwrap().changed(locked)
+            && let Some(watch) = watch.as_ref()
+        {
+            watch.locked(locked);
         }
     }
 
@@ -625,6 +651,8 @@ mod tests {
     const GHOSTTY: &str = "com.mitchellh.ghostty";
     const VSCODE: &str = "com.microsoft.VSCode";
     const GHOSTTY_LINE: &str = r#"{"front":"com.mitchellh.ghostty"}"#;
+    const LOCKED: &str = r#"{"locked":true}"#;
+    const UNLOCKED: &str = r#"{"locked":false}"#;
     const VSCODE_LINE: &str = r#"{"front":"com.microsoft.VSCode"}"#;
     /// What the app first tells every watch on its stdin: it answers each write and Enter line.
     const WRITES: &str = r#"{"writes":true}"#;
@@ -763,6 +791,34 @@ mod tests {
     impl FrontSource for Fronts {
         fn start(&self, changed: Box<dyn Fn(String) + Send + Sync>) {
             changed(self.now.clone());
+            *self.changed.lock().unwrap() = Some(changed);
+        }
+    }
+
+    /// A lock no source can hear.
+    struct NoLock;
+
+    impl LockSource for NoLock {
+        fn start(&self, _changed: Box<dyn Fn(bool) + Send + Sync>) {}
+    }
+
+    /// The computer's lock, as a test tells it: `now` at start, when it is known, then each `tell`.
+    struct Locks {
+        now: Option<bool>,
+        changed: Mutex<Option<Box<dyn Fn(bool) + Send + Sync>>>,
+    }
+
+    impl Locks {
+        fn tell(&self, locked: bool) {
+            (self.changed.lock().unwrap().as_ref().expect("started"))(locked);
+        }
+    }
+
+    impl LockSource for Locks {
+        fn start(&self, changed: Box<dyn Fn(bool) + Send + Sync>) {
+            if let Some(locked) = self.now {
+                changed(locked);
+            }
             *self.changed.lock().unwrap() = Some(changed);
         }
     }
@@ -1032,7 +1088,16 @@ mod tests {
         (w, fronts)
     }
 
-    /// The same, with the tab scripts a test answers.
+    /// A world with the CLI found, whose computer is locked or not as `now` says when the runner starts.
+    fn world_locked(now: Option<bool>) -> (World, Arc<Locks>) {
+        let locks = Arc::new(Locks { now, changed: Mutex::default() });
+        let source = locks.clone();
+        let w = world_where(move |doors| doors.lock = source);
+        assert!(w.runner.find_cli());
+        (w, locks)
+    }
+
+    /// The same as `world_in_front_of`, with the tab scripts a test answers.
     fn world_with_tabs(now: &str, scripts: &Arc<Scripts>) -> (World, Arc<Fronts>) {
         let fronts = Arc::new(Fronts { now: now.into(), changed: Mutex::default() });
         let (source, tabs) = (fronts.clone(), scripts.clone());
@@ -1073,6 +1138,7 @@ mod tests {
             log: fake.log(),
             open: doubles.clone(),
             front: Arc::new(NoFront),
+            lock: Arc::new(NoLock),
             tabs: Arc::new(NoTabs),
             updater: None,
         }
@@ -1448,6 +1514,53 @@ mod tests {
         fronts.tell("");
         assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
         assert_eq!(w.fake.stdin(), [WRITES, GHOSTTY_LINE, VSCODE_LINE, r#"{"front":""}"#]);
+    }
+
+    #[test]
+    fn a_lock_and_an_unlock_are_written_to_the_watch_once_each() {
+        let (w, locks) = world_locked(Some(false));
+        w.fake.script("hardware watch --json", &RECORDING);
+        assert_eq!(w.answer(Effect::SpawnWatch), no_dial());
+        for locked in [false, true, true, false] {
+            locks.tell(locked);
+        }
+        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
+        assert_eq!(w.fake.stdin(), [WRITES, UNLOCKED, LOCKED, UNLOCKED]);
+        // With no watch running there is nothing to write to, and the log says nothing of it.
+        locks.tell(true);
+        assert_eq!(w.fake.stdin(), [WRITES, UNLOCKED, LOCKED, UNLOCKED]);
+        let lines = w.fake.log().lines();
+        assert!(lines.iter().all(|line| !line.contains("lock")), "{lines:?}");
+        assert_eq!(w.rest(), []);
+    }
+
+    // A daemon that starts again ends the watch: the next one tells a devices process that knows nothing.
+    #[test]
+    fn a_new_watch_is_told_whether_the_computer_is_locked() {
+        let (w, locks) = world_locked(Some(false));
+        w.fake.script("hardware watch --json", &RECORDING);
+        assert_eq!(w.answer(Effect::SpawnWatch), no_dial());
+        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
+        // Locked while no watch ran.
+        locks.tell(true);
+        assert_eq!(w.answer(Effect::SpawnWatch), no_dial());
+        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
+        assert_eq!(w.fake.stdin(), [WRITES, UNLOCKED, WRITES, LOCKED]);
+    }
+
+    // Told as unlocked, a dial would stay lit all night on a computer whose lock nobody hears.
+    #[test]
+    fn a_state_that_is_not_known_is_never_told_as_unlocked() {
+        let (w, locks) = world_locked(None);
+        w.fake.script("hardware watch --json", &RECORDING);
+        assert_eq!(w.answer(Effect::SpawnWatch), no_dial());
+        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
+        assert_eq!(w.fake.stdin(), [WRITES]);
+        // The first event is the first word.
+        assert_eq!(w.answer(Effect::SpawnWatch), no_dial());
+        locks.tell(true);
+        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
+        assert_eq!(w.fake.stdin(), [WRITES, WRITES, LOCKED]);
     }
 
     #[test]
