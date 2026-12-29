@@ -66,6 +66,14 @@ signed in, and they are one Chief to the person ([One Chief, every computer](#on
    more. What is for the room gets silence.
 14. What only leads up to a sentence or ends it ("um, okay so, …", "…, please", `brain/lead.ts`) is taken off once, before anything
    reads it. Right after a question "okay" is a yes, and stays. The agent, the model and the record have what was said whole.
+   Which words those are stands in one place, by kind (`brain/words.ts`).
+15. Two things in one breath: the end counts. "Open it, wait, no" and "open it, but never mind" send nothing, and "open it, but I'm
+   not sure" is asked back. An order for another agent is no part of an answer ("yes, and tell the price page to use title 2"):
+   each has its own. `brain/pairs.spec.ts` holds each meaning before each other.
+16. An answer is to what stood before them when they stopped speaking, however late their words are made out, and to nothing once
+   something else came in between, unless they name a thing of it: then they are asked, by its name.
+17. An agent may be called as a word is that people say all day ("1", "fix", "Later"). It is meant only where somebody is spoken of
+   ("tell Later to wait", "how is fix doing"), and Chief calls it "agent 1". Of several with one name Chief asks which.
 
 ## A talk, and three screens
 
@@ -97,6 +105,10 @@ The owner's words, 2026-12-29.
 agent to agent to see what waits, is what it is there for (the owner, 2026-12-29: "proactively reaching out is gonna be the
 biggest feature"). `brain/opening.ts`:
 
+- To who has never said a word to it, first of all who it is (`introSaid`): "Hi, I'm Chief. I've read your 30 agents. Three things
+  need you, phone prices first. Got a minute?" Once all of them are read, or after three minutes; in the language they write to
+  their agents in; once more as they come back where nobody had answered. A tap with no word, or "hello?", gets it too. Of more
+  than five things it asks for a minute for the first three, and the others come an hour later.
 - As a decision opens: it waits 20 s for others, and opens once for all. One that waited while Chief was not running, and that
   they never heard of, counts as opened.
 - Again, for as long as it waits: an hour after it was last put to them, then two, four and so on up to a day. "Later" and
@@ -322,7 +334,8 @@ Chief to devices:
 - **What it is called, and its place in the list** (`brain/list.ts`). `topic`: two to four words, its own among those that
   wait, the same for as long as it waits. `due`: a time today that a message names. `decisions.open()` is in the order of the
   list: urgent (an agent stands still on it, and its time is within the next 24 hours or was up to an hour ago), then what an
-  agent stands still on, then what its agent works on beside; of each the older first.
+  agent stands still on, then what its agent works on beside; of each the older first. What was asked half an hour or more before
+  a Chief was there to open it comes after the rest of each, the newest of it first, and its row says when it was asked.
 - **Chief's own pick** is made once more when a decision is open, with the person's past calls beside the question
   ([Learning](#learning)), and written down before they answer. No look ever sees a past call.
 - **The check** (`brain/unseen.ts`). What no look at one agent can see: the same choice is open for another, or was answered
