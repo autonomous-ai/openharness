@@ -1,0 +1,127 @@
+/** What the talk stands on: what was said, on every computer of theirs, what their next words are to, and what comes next. */
+import { errorKind } from '../../../lib/log.js'
+import { redact } from '../../listen/redact.js'
+import type { Decision } from '../../types.js'
+import type { Exchange } from '../brief.js'
+import { isOpen } from '../check.js'
+import { tongueOf, type Tongue } from '../heard.js'
+import { BUSY_MS } from '../opening.js'
+import type { Waits } from '../picking.js'
+import { STILL_MS, TABLE_MS, type Talking, type Before } from './talking.js'
+
+/** What is remembered of the talk at once. The file keeps a month of it (shared/share.ts). */
+const PAST = 50
+
+export interface StandsOn {
+  readOn(): Exchange[]
+  /** The decision they were just asked, while it still waits. */
+  onTable(): Decision | undefined
+  /** A talk that is over has no question before them. */
+  forget(last: { id: string; at: number } | undefined): void
+  /** Those of these that still wait, in this order. */
+  openOf(ids: string[]): Decision[]
+  /** The next of what they picked, while it still waits. */
+  nextUp(): Promise<Decision | undefined>
+  /** They have heard this one: a "yes" is about it. */
+  lay(d: Decision): void
+  keep(exchange: Exchange, heardBySession: boolean): void
+  heed(one: Exchange): void
+  /** What waits, in the order of the list, as they call it. */
+  waits(): Waits[]
+  recent(): Before | undefined
+}
+
+export function openStandsOn(talk: Talking): StandsOn {
+  const readOn = (): Exchange[] => {
+    const all: Array<Exchange & { w: string }> = []
+    talk.book.news('talk', (line) => { all.push(line as unknown as Exchange & { w: string }) })
+    all.sort((a, b) => (a.t < b.t ? -1 : 1))
+    for (const one of all) heed(one)
+    const lines = all.filter((one) => !one.landed), news = lines.filter((one) => !one.over)
+    talk.past = [...talk.past, ...news].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-PAST)
+    talk.tongue = news.slice(-PAST).reduce<Tongue>((before, one) => tongueOf(one.heard, before), talk.tongue)
+    const newest = lines.length ? lines.reduce((a, b) => (a.w > b.w ? a : b)) : undefined
+    // It is one talk: what was asked at the other Pro is what their next words here are to.
+    if (newest && !(talk.lastAt && newest.w < talk.lastAt)) {
+      talk.lastAt = newest.w
+      if (newest.over) forget(newest.table === undefined ? undefined : { id: newest.table, at: Date.parse(newest.t) })
+      else {
+        talk.before = { ...newest.stands, text: newest.said, at: Date.parse(newest.t), step: '' }
+        talk.queue = newest.stands?.queue ?? []
+        if (newest.stands?.asks) talk.table = { id: newest.stands.asks, at: talk.before.at }
+      }
+    }
+    return news
+  }
+  const heed = (one: Exchange): void => {
+    const at = Date.parse(one.t)
+    talk.reports.line(one)
+    for (const to of one.sent ?? []) if (to.id) talk.underWay.set(to.id, to)
+    if (one.landed) {
+      const to = talk.underWay.get(one.landed.id)
+      if (to) { to.ok = one.landed.ok; delete to.held }
+      talk.underWay.delete(one.landed.id)
+    }
+    if (one.began) {
+      talk.opened = one.began
+      for (const id of talk.opened) talk.raise(id, at, true)
+      talk.begun.at = Math.max(talk.begun.at, at)
+      talk.begun.times++
+      return
+    }
+    const asks = one.stands?.asks ?? one.table
+    for (const id of [...(asks === undefined ? [] : [asks]), ...one.told ?? []]) talk.raise(id, at)
+    if (!one.heard) return
+    // They were there to hear it. "Later" is until then, for these as for any other.
+    // A line of before it had a time says `true`: an hour, as it was then.
+    const until = (one.busy as unknown) === true ? at + BUSY_MS : Date.parse(one.busy ?? '')
+    if (until > talk.begun.until) talk.begun.until = until
+    for (const id of talk.opened) talk.begun.raised.set(id, { ...talk.begun.raised.get(id)!, isMissed: undefined, ...(until && { due: until, isTheirs: true }) })
+    talk.opened = []
+  }
+  /** A talk that is over has no question before them. */
+  const forget = (last: { id: string; at: number } | undefined): void => {
+    talk.askedLast = last
+    talk.before = talk.table = undefined
+    talk.queue = []
+  }
+
+  /** The decision they were just asked, while it still waits. */
+  const onTable = (): Decision | undefined => {
+    const d = talk.table && talk.now() - talk.table.at < TABLE_MS ? talk.decisions.get(talk.table.id) : undefined
+    return d && isOpen(d) && d.how !== 'later' ? d : undefined
+  }
+  const recent = (): Before | undefined => (talk.before && talk.now() - talk.before.at < TABLE_MS ? talk.before : undefined)
+  /** They have heard this one: a "yes" is about it. */
+  const lay = (d: Decision): void => {
+    talk.table = { id: d.id, at: talk.now() }
+    talk.queue = talk.queue.filter((id) => id !== d.id)
+    talk.decisions.put(d.id)
+  }
+  /** What waits, in the order of the list, as they call it. */
+  const waits = (): Waits[] => talk.decisions.open().map((d) => ({ id: d.id, topic: d.topic ?? `${talk.nameOf(d.agent)}'s question`, agent: talk.nameOf(d.agent), question: d.question, options: d.options }))
+
+  const keep = (exchange: Exchange, heardBySession: boolean): void => {
+    // In the words it was heard in at the end: only their marks can be others.
+    if (talk.guess) { const { turn, then } = talk.guess; return void then.push(() => keep({ ...exchange, ...(exchange.heard && { heard: turn.heard }) }, heardBySession)) }
+    talk.past = [...talk.past, exchange].slice(-PAST)
+    heed(exchange)
+    if (!heardBySession) talk.unheard.push(exchange)
+    try {
+      talk.lastAt = talk.book.write('talk', { ...exchange, heard: redact(exchange.heard), said: redact(exchange.said) }, talk.lastAt).w
+    } catch (error) { talk.log(`talk: an exchange was not kept: ${errorKind(error)}`) }
+  }
+
+  /** The next of what they picked, while it still waits. */
+  const nextUp = async (): Promise<Decision | undefined> => {
+    while (talk.queue.length) {
+      const d = talk.decisions.get(talk.queue.shift()!)
+      if (d && talk.decisions.open().some((one) => one.id === d.id) && await talk.still(d.id, STILL_MS)) return d
+    }
+    return undefined
+  }
+  /** Those of these that still wait, in this order. */
+  const openOf = (ids: string[]): Decision[] => { const open = talk.decisions.open(); return ids.flatMap((id) => open.filter((d) => d.id === id)) }
+
+  return { readOn, onTable, forget, openOf, nextUp, lay, keep, heed, waits, recent }
+}

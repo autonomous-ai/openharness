@@ -1,0 +1,229 @@
+/** What the parts of a talk share: a turn as it is answered, what changes as the talk goes on, and each other. */
+import type { Book } from '../../shared/book.js'
+import type { Decision, Devices, Log, NewSince, Reader, Trace } from '../../types.js'
+import type { Brief, Exchange, Stands } from '../brief.js'
+import type { Decisions } from '../decisions.js'
+import type { Again, Delivery, Turn } from '../deliver.js'
+import type { Feelings } from '../feeling.js'
+import type { Tongue } from '../heard.js'
+import type { Notes } from '../notes.js'
+import type { Begun, Opening, Raised } from '../opening.js'
+import type { Report, Reports } from '../report.js'
+import type { Reason, Second } from '../second.js'
+import type { Run, Session } from '../session.js'
+import type { Behind } from '../speech.js'
+import type { Clip, Voice } from '../voice.js'
+import type { StandsOn } from './stands.js'
+import type { Says } from './says.js'
+import type { AsksBack } from './asksBack.js'
+import type { ByList } from './byList.js'
+import type { ByCode } from './byCode.js'
+import type { ByModel } from './byModel.js'
+import type { Early } from './early.js'
+import type { Lost } from './lost.js'
+
+/** The clock of a turn, in ms from the end of their words. What measures whether an answer is right gives it more (talkScore.ts). */
+export interface Limits {
+  /** With nothing said by then, code says a few words, as the first of the clip that the answer comes in. The model is never
+   *  stopped for being slow: asked again it stood at the end of the same line (2026-12-29, a server that others use too). */
+  word: number
+  /** What code knows of the agent they ask about, or that nothing was found, is said by then. */
+  known: number
+  /** Nothing more is looked up. */
+  looks: number
+  /** The answer is over. An order that is still on its way then is told of once it is there. */
+  answer: number
+  /** A few words of the model's that code has its own for. */
+  quick: number
+}
+export const LIMITS: Limits = { word: 4_000, known: 10_000, looks: 8_000, answer: 25_000, quick: 2_500 }
+/** What every ask of the model ends in: nothing else of what it writes is spoken. */
+export const inSay = (tongue: Tongue): string => `in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, as <say>[feeling] …</say>.`
+/** An option no longer than this is said back as it is. */
+export const BACK_LETTERS = 60
+/** Whether a decision still waits is asked of a model where something was written since, and for no longer than this. */
+export const STILL_MS = 1_000
+/** What was just asked is what a "yes" is about, for this long. */
+export const TABLE_MS = 10 * 60_000
+/** A turn of theirs, as it is answered. */
+export interface Answering extends Turn {
+  id: string
+  since: number
+  /** The end of their words: its clock runs from there. */
+  from: number
+  /** Stops the model alone. */
+  over: AbortController
+  abort: AbortController
+  asked?: Decision
+  /** Its answer was given, or there is none to give. */
+  spoken: boolean
+  /** The clip its answer has begun in, while more of it comes, and what of that the model wrote. */
+  clip?: Clip
+  words: string
+  /** How many of [sent] they were told of. */
+  told: number
+  /** What code did, for whoever watches, and what the model made of it each time it was asked. */
+  code: string[]
+  runs: Run[]
+  /** What Chief said last stands on this. */
+  stands: Stands
+  /** What code said while nothing else was. It is in the clip, and no part of the answer. */
+  held?: string
+  /** The model has begun to write. */
+  isWriting?: boolean
+  /** These words are for Chief, as far as code can tell: an answer, an order, or about what it follows. */
+  isOurs: boolean
+  /** Why these words are for somebody else in the room: nothing is said to them, and no model is asked. */
+  forRoom?: string
+  /** The first they say after a tap: for Chief, whatever they are about. */
+  isFresh?: boolean
+  /** All they said, where a part of it is done already and [heard] is the rest. */
+  whole?: string
+  /** It failed once, and was asked again. */
+  isAgain?: boolean
+  /** A question that came with an order, and stands to be answered. */
+  left?: string
+  /** They answered what they were asked, or gave an order; or it looks as if they gave one. */
+  acting: boolean
+  maybe: boolean
+  /** The option that words nobody could follow may have been. */
+  unclear?: number
+  /** An order for many, to be asked about first. */
+  crowd?: Stands['crowd']
+  /** The model is theirs until they are answered: called at the end. */
+  release: Array<() => void>
+}
+/** What Chief said last. */
+export interface Before extends Stands { text: string; at: number; step: string }
+/** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
+export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; keeps?: Before }
+/** What of a line stands for their next words. */
+export const standsOf = ({ put, asks, offer, isBack, later, crowd, again, opens, tells, cameFor, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, offer, isBack, later, crowd, again, opens, tells, cameFor, picks, rest, queue }).filter(([, one]) => one !== undefined))
+
+/** What a talk is opened with. */
+export interface TalkOptions {
+  book: Book
+  reader: Reader
+  decisions: Decisions
+  notes: Notes
+  delivery: Delivery
+  devices: Devices
+  session: Session
+  /** A call with room to think, for the second thought behind an answer (second.ts). Left out, there is none. */
+  reason?: Reason
+  /** The same for the sentence of what came of an order (report.ts). Left out, code has its own. */
+  report?: Reason
+  log: Log
+  now?: () => number
+  limits?: Limits
+  trace?: Trace
+  /** The last step about a decision (steps.ts). */
+  about?: (decision: string) => string | undefined
+  /** What was not looked at yet: until there is none, "nothing needs you" is not said. */
+  behind?: () => Behind
+  /** Whether a decision still waits for them, asked for so many ms at most (think.ts). */
+  still?: (decision: string, ms: number) => Promise<boolean>
+  /** An agent stands still on it, with a time within the hour. */
+  isUrgent?: (d: Decision) => boolean
+}
+
+/** That, with what it is where it was left out. */
+export interface Given extends Required<Omit<TalkOptions, 'reason' | 'trace'>> {
+  reason?: Reason
+  /** [trace], before each step is made part of the talk it is in. */
+  write: Trace
+}
+
+/** What changes as a talk goes on. */
+export interface State {
+  /** The talk that is on, a block of all that happens in it for whoever watches. */
+  talking?: { step: string; at: number; isLater?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean }
+  /** What thinks gives way while they talk, a minute past the last word at most: a talk whose end was never told holds nothing. */
+  holding?: { release: () => void; idle: NodeJS.Timeout }
+  endedAt: number
+  readonly trace: Trace
+  readonly brief: Brief
+  /** The last of what was said, on every computer of theirs. */
+  past: Exchange[]
+  tongue: Tongue
+  /** When the newest line was written. Each is written after those it follows, whatever the clock there says, so of two
+   *  computers' lines the last is known: by their clocks alone, a yes went to the question before it. */
+  lastAt?: string
+  /** What came of the orders that went through Chief. */
+  readonly reports: Reports
+  /** Which decisions were put before them, when Chief last began a talk, and until when they want none. */
+  readonly begun: Begun & { raised: Map<string, Raised> }
+  /** What Chief last began with, as long as they have said nothing. */
+  opened: string[]
+  /** Words that an agent did not have yet when they were sent, whenever that was: until their end is known. */
+  readonly underWay: Map<string, NonNullable<Exchange['sent']>[number]>
+  table?: { id: string; at: number }
+  /** What the talk before this one had asked last: a yes is not to that any more, and it is put to them again. */
+  askedLast?: { id: string; at: number }
+  before?: Before
+  /** What they picked and has not come yet: it goes on with the next by itself. */
+  queue: string[]
+  /** Those the session has not been told of: a new one, what code answered by itself, or what was said at another computer. */
+  unheard: Exchange[]
+  current?: Answering
+  readonly feelings: Feelings
+  readonly voice: Voice
+  /** When what they did not hear to its end was said: that was not told. */
+  readonly halfHeard: Set<string>
+  /** Which way "sent" is said next: never twice the same in a row. */
+  way: number
+  /** The step of what they are saying now, there from the moment the microphone opened. */
+  listening?: { step: string; at: number }
+  pro?: { pro: boolean; quiet: boolean }
+  isLocked: boolean
+  /** What they had begun to say when a pause cut it. */
+  short?: { text: string; at: number; unsure?: string[] }
+  /** What was finished while they were away, until they were told. */
+  finished: NewSince['finished']
+  byes: number
+  closed: boolean
+  /** From their first word on, looks give way. */
+  speaking?: { release: () => void; late: NodeJS.Timeout }
+  readonly second: Second | undefined
+  moments: number
+  greeted: number
+  /** Words of theirs that were held, and never reached their agent: by the row they wait in now, or an id of their own. */
+  readonly lost: Map<string, Again>
+  readonly opening: Opening
+  readonly heldSteps: Map<string, string>
+  readonly heldWhy: Map<string, string>
+  /**
+   * They paused, and this may be all they say. What only the model can answer is asked at once, and the answer is made; the
+   * devices say it once they are done. Nothing is sent, decided or kept on it: "yes" may go on "but not Europe". All that a turn
+   * changes is put back when they do go on.
+   */
+  guess?: { id: string; turn: Answering; then: Array<() => void>; putBack: () => void }
+  readonly unfollow: () => void
+}
+
+/** What brings a turn to its answer (talk.ts). */
+export interface Turns {
+  raise(id: string, at: number, isMissed?: true): void
+  nameOf(id: string): string
+  stayOn(): void
+  iso(at: number): string
+  /** What came of their orders and they were not told, or not when it was said to an empty room: that once more (opening.ts). */
+  news(): Report[]
+  /** The agents they name, as they were heard. */
+  namesIn(words: string): string[]
+  /** `acting`: these words answer what they were asked, or are an order. `maybe`: they begin as one does, and name an agent or
+   *  what waits. */
+  looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'forRoom'>
+  /** Their order that Chief asked back about, when these words answer that. */
+  unfinished(): string | undefined
+  /** Begins to answer [heard]. */
+  open(id: string, heard: string, ms?: number, unsure?: string[], isGuess?: boolean): { turn: Answering; done: Promise<void> }
+  go(doing: Promise<unknown>): void
+  talkBegins(began: 'person' | 'chief', why: string, from?: string[], isFresh?: boolean): void
+  spoke(): (() => void) | undefined
+  /** Their words, in the step that listened to them where there is one. */
+  heardStep(step: { title: string; in: string; from?: string[]; decision?: string; code?: string[] }, ms?: number): string
+}
+
+/** One talk: what its parts share, and how each reaches the others. */
+export interface Talking extends Given, State, Turns, StandsOn, Says, AsksBack, ByList, ByCode, ByModel, Early, Lost {}

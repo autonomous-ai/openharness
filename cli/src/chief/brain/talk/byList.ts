@@ -1,0 +1,90 @@
+/** What waits, as they speak of it: which of it they want now, which not, and what is left as it is. */
+import { oneLine } from '../brief.js'
+import { asksElse, isNo } from '../heard.js'
+import { BUSY_MS, busyUntil, isBusy, isWait, wantsIt } from '../opening.js'
+import { laterSaid, moreWaits, offSaid, pick, restSaid, whatWaits, whichTopicSaid } from '../picking.js'
+import { doneSaid, nothingSaid, SAID } from '../speech.js'
+import type { Talking, Answering } from './talking.js'
+
+export interface ByList {
+  /** What is before them stays in the list: only what they put off goes from it. Then what they had picked, or what else waits. */
+  leaveIt(turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<true>
+  /** They were asked for a minute, or speak of what waits: which of it they want now, and which not. True once that is answered. */
+  byList(turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean>
+}
+
+export function openByList(talk: Talking): ByList {
+  /** What was finished while they were away, for one who wants to hear it. */
+  const tellDone = (): string => {
+    const all = talk.finished.map(({ agent, asked }) => ({ who: talk.nameOf(agent.id), asked: oneLine(asked.text, 60).replace(/[.!?…]+$/, '') }))
+    talk.finished = []
+    return doneSaid(all, talk.tongue)
+  }
+  /** What is before them stays in the list: only what they put off goes from it. Then what they had picked, or what else waits. */
+  const leaveIt = (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<true> => {
+    const others = talk.waits().filter(({ id }) => id !== turn.asked?.id && !talk.queue.includes(id))
+    talk.table = undefined
+    return did('they want this one left: it stays in the list', () => talk.finish(turn, [SAID.stays[talk.tongue], !talk.queue.length && others.length ? moreWaits(others, talk.tongue) : ''].filter(Boolean).join(' '), { goesOn: true, ...(!talk.queue.length && others.length && { picks: others.map(({ id }) => id) }) }))
+  }
+  /** They were asked for a minute, or speak of what waits: which of it they want now, and which not. True once that is answered. */
+  const byList = async (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean> => {
+    const { heard, asked, stands: { opens, picks, rest } } = turn
+    const all = talk.waits(), got = pick(heard, all, { offered: picks, asked, queue: talk.queue, about: rest ?? (opens && { ids: opens }) }, talk.now())
+    const some = (n: number): string => (n === 1 ? 'one' : String(n))
+    /** The first of these now, and the others after it by themselves. */
+    const go = (ids: string[], line: string): Promise<true> => did(line, async () => {
+      // What they bring up themselves comes before what they had picked. A pick from the list is all they want of it.
+      talk.queue = [...ids.slice(1), ...(picks ? [] : talk.queue.filter((id) => !ids.includes(id)))]
+      turn.spoken = true
+      await talk.bring(talk.openOf(ids), SAID.settled[talk.tongue], { answers: turn.id, from: turn.step })
+    })
+    // "Not now, later" to the opening is about the talk: what waits stays. With a time of theirs it is about that.
+    const hush = opens && isBusy(heard) && !turn.acting && !turn.maybe
+    // "What else is waiting?" leaves out what they know of already, and is answered further down.
+    if (!got || ('all' in got && asksElse(heard)) || (hush && busyUntil(heard, talk.now()) - talk.now() <= BUSY_MS)) {
+      if (opens && !hush && wantsIt(heard)) return talk.openOf(opens).length ? go(talk.openOf(opens).map(({ id }) => id), 'they have a minute') : opens.length && all.length ? go([all[0].id], 'they have a minute, and what Chief came for is settled: what waits first is brought') : did('they want to hear what is done', () => talk.finish(turn, tellDone()))
+      // "Tell Docs to wait until tomorrow" is an order of their own, and no "tomorrow" to that.
+      if (hush) {
+        if (talk.talking) talk.talking.isLater = true
+        const until = busyUntil(heard, talk.now())
+        return did(`not now: Chief begins none for ${Math.round((until - talk.now()) / 60_000)} minutes`, () => talk.finish(turn, (isWait(heard) ? SAID.sure : SAID.busy)[talk.tongue], { ends: true, busy: until }))
+      }
+      if (rest && isNo(heard)) return did('they do not want that put off', () => talk.finish(turn, SAID.okay[talk.tongue], asked ? { asks: asked.id } : { goesOn: true }))
+      if (picks && isNo(heard)) return did('they want none of it now', () => talk.finish(turn, SAID.okay[talk.tongue]))
+      return false
+    }
+    if ('all' in got) {
+      if (all.length > 1) return did('they ask what waits: how many, and which matter most', () => talk.finish(turn, whatWaits(all, talk.tongue), { picks: all.slice(0, 3).map(({ id }) => id) }))
+      turn.spoken = true
+      return did('they ask what waits: the one there is, or that there is none', () => talk.bring(talk.decisions.open(), nothingSaid(talk.behind(), talk.tongue), { answers: turn.id, from: turn.step }))
+    }
+    if ('next' in got) { turn.spoken = true; return did('they ask for the next one', () => talk.next(turn)) }
+    if ('which' in got) return did('their words fit more than one: they are asked which', () => talk.finish(turn, whichTopicSaid(all.filter(({ id }) => got.which.includes(id)).map(({ topic }) => topic), talk.tongue), { picks: got.which, asks: asked?.id }))
+    if ('skip' in got) {
+      const others = picks?.filter((id) => !got.skip.includes(id)) ?? []
+      if (others.length) return go(others, `they want the others that were named: ${some(others.length)}`)
+      talk.queue = talk.queue.filter((id) => !got.skip.includes(id))
+      // It stays in the list: only what they put off goes from it.
+      if (!asked || !got.skip.includes(asked.id)) return did('they do not want that one now: it stays in the list', () => talk.finish(turn, SAID.okay[talk.tongue], { asks: asked?.id }))
+      return leaveIt(turn, did)
+    }
+    if ('take' in got) {
+      const { take, later, until } = got
+      if (!later || until === undefined) return go(take, `they want ${some(take.length)} of what waits`)
+      talk.table = undefined
+      talk.queue = take
+      return did('they picked, and put off the rest: that is said back with how many', () => talk.finish(turn, restSaid(later.length, until, talk.now(), talk.tongue), { rest: { ids: later, until } }))
+    }
+    // Said back already, or each of them named: it is done. More at once are said back with how many.
+    const { later, until } = got
+    if (!rest && !opens && (got.rest || later.length > 3)) return did('they put off many: said back with how many', () => talk.finish(turn, got.rest ? restSaid(later.length, until, talk.now(), talk.tongue) : laterSaid(later, until, all, talk.now(), talk.tongue), { rest: { ids: later, until }, asks: asked?.id }))
+    for (const id of later) talk.decisions.close(id, 'later', { until: talk.iso(until) }, 'they said when')
+    talk.queue = talk.queue.filter((id) => !later.includes(id))
+    const isOff = asked !== undefined && later.includes(asked.id), said = offSaid(rest || opens ? [] : later, until, all, talk.now(), talk.tongue)
+    if (isOff) talk.table = undefined
+    if (opens) return did('not now, and they said when', () => talk.finish(turn, said, { ends: true, busy: Math.min(until, talk.now() + BUSY_MS) }))
+    return did(`put off until they said: ${some(later.length)}`, () => talk.finish(turn, said, asked && !isOff ? { asks: asked.id } : { goesOn: true }))
+  }
+
+  return { leaveIt, byList }
+}
