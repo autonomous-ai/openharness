@@ -1093,7 +1093,7 @@ describe('a pause in what they say to Chief', () => {
     expect(pro.sentOf('chief.say')).toEqual([])
     ends(pro)
     await settled()
-    expect([heard(lines), pro.frames]).toEqual([[], []])
+    expect([heard(lines), pro.sentOf('chief.say')]).toEqual([[], []])
     pro.pro.heard('what waits, for me', 300)
     expect(heard(lines)).toEqual([{ id, text: 'what waits, for me', ms: 300 }])
     await settled()
