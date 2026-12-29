@@ -335,7 +335,7 @@ export function openByCode(talk: Talking): ByCode {
       if (isYesOrNo(heard) || (typeof choice === 'object' && choice.sure)) {
         talk.askedLast = undefined
         turn.spoken = true
-        return did('that would answer what was asked in the talk before this one: it is put to them again', () => talk.bring([old], SAID.settled[talk.tongue], { answers: turn.id, from: turn.step }))
+        return did('that would answer what was asked in the talk before this one, or what Chief has said since they spoke: it is put to them again', () => talk.bring([old], SAID.settled[talk.tongue], { answers: turn.id, from: turn.step }))
       }
     }
     // "Not now", where that is one of the options, is the answer: it was taken for later, and the agent heard nothing.

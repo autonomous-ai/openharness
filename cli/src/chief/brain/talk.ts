@@ -375,7 +375,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   /** Begins to answer [heard]. [whole]: what they said, where something only led up to that (lead.ts). */
   const open = (id: string, heard: string, ms?: number, unsure?: string[], isGuess = false, loud?: number, whole?: string): { turn: Answering; done: Promise<void> } => {
     const abort = new AbortController()
-    const last = talk.recent(), asked = talk.onTable()
+    // Before them is what stood there when they spoke, and never what Chief has said since: words can be made out a second late, and a "yes" to
+    // nothing was the answer to what Chief had brought meanwhile (2026-12-29). That is put to them again.
+    const spokeAt = talk.now() - (ms ?? 0), isSince = Math.max(talk.before?.at ?? 0, talk.table?.at ?? 0) > spokeAt
+    if (isSince && talk.table) talk.askedLast = { id: talk.table.id, at: talk.now() }
+    const last = isSince ? undefined : talk.recent(), asked = isSince ? undefined : talk.onTable()
     // A new order, or a question, leaves the one before it.
     const earlier = isOrder(heard) || isQuestion(heard) ? undefined : unfinished()
     const own = last?.text.endsWith('?') && last.asks !== asked?.id ? questionsIn(last.text) : undefined

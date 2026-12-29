@@ -205,7 +205,7 @@ export interface State {
   readonly underWay: Map<string, NonNullable<Exchange['sent']>[number]>
   /** [isKept]: put off as they want time for it. In this talk they may still have it. */
   table?: { id: string; at: number; isKept?: boolean }
-  /** What the talk before this one had asked last: a yes is not to that any more, and it is put to them again. */
+  /** What the talk before this one had asked last, or what was put to them since they spoke: a yes is not to that, and it is put to them again. */
   askedLast?: { id: string; at: number }
   /** When a call beside the Pro was last heard. */
   callAt?: number

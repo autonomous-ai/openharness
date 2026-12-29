@@ -364,3 +364,47 @@ describe('an order for another is no part of an answer', () => {
     expect(goes()).toEqual([])
   })
 })
+
+/** Words can be made out a second after they were said. Chief had brought the question meanwhile, as nothing seemed to have been said, and their
+ *  "Yes." from before it was its answer (the end-to-end walk in a hurry, 2026-12-29). */
+describe('what stands before them is what stood there when they spoke', () => {
+  const waits = (topic: string): Decision => decisions.add({ kind: 'other', agent: van.id, message: reader.write(van, 'agent', `${topic}: put it up today?`).n, question: `Put the ${topic.toLowerCase()} up today?`, options: ['Yes, put it up', 'No, not today'], facts: [], spoken: `${topic}. Put it up today?`, pick: 0, why: 'It is ready.', topic, yes: 0, no: 1 })
+  /** Said [ago] ms before it is known. */
+  const late = async (text: string, ago: number): Promise<void> => {
+    const from = devices.clips.length, ends = devices.ends + devices.missed
+    talk.line({ heard: { id: `late${from}`, text, ms: ago } })
+    await devices.until(() => devices.clips.length > from || devices.ends + devices.missed > ends)
+    while (talk.turn()) await new Promise((done) => setImmediate(done))
+  }
+  it.each(['Yes.', 'No.', 'Yes, put it up.', 'Okay, do that.', 'Not today.'])('"%s", said before the question was brought, is none to it: it is put to them again', async (words) => {
+    const d = waits('Price list')
+    talk.line({ touch: 'talk' })
+    talk.line({ nothing: true })
+    await devices.until(() => devices.clips.length === 1)
+    expect(last()).toBe('Price list. Put it up today?')
+    await late(words, 700)
+    expect(devices.sends).toEqual([])
+    expect(decisions.get(d.id)!.how).toBeUndefined()
+    // And with their next one it is.
+    await new Promise((done) => setTimeout(done, 30))
+    await late('Yes.', 10)
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('an order is one all the same, whenever it is made out', async () => {
+    waits('Price list')
+    talk.line({ touch: 'talk' })
+    talk.line({ nothing: true })
+    await devices.until(() => devices.clips.length === 1)
+    await late('tell Shelf to use euros', 700)
+    expect(devices.sends.map((one) => one.agentId === van.id)).toEqual([false])
+  })
+  it('and what was asked before they spoke is answered, however late the words are there', async () => {
+    waits('Price list')
+    talk.line({ touch: 'talk' })
+    talk.line({ nothing: true })
+    await devices.until(() => devices.clips.length === 1)
+    await new Promise((done) => setTimeout(done, 120))
+    await late('Yes.', 60)
+    expect(devices.sends).toHaveLength(1)
+  })
+})
