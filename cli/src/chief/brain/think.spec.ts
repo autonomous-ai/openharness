@@ -333,6 +333,18 @@ describe('what two of three looks would bring', () => {
     expect([none.asks.length, none.made.length]).toEqual([1, 0])
   })
 
+  it('leaves one that writes no answer each time alone for longer and longer: an agent\'s words had it asked without end or pause', async () => {
+    vi.useFakeTimers({ now: START })
+    const asks: number[] = []
+    const { go } = open(kept({ shop }), { ...live, looks: () => { asks.push((Date.now() - START) / 1_000); return { answers: [], failed: ['unreadable', 'unreadable', 'unreadable'] } } })
+    await go(0)
+    await vi.advanceTimersByTimeAsync(10 * MINUTE)
+    // At once twice, then after 20 s, 40 s, 80 s and so on.
+    expect(asks.slice(0, 3)).toEqual([asks[0], asks[0], asks[0]])
+    expect(asks.slice(3, 6).map((at, i) => at - asks[i + 2]!)).toEqual([20, 40, 80])
+    expect(asks.length).toBeLessThan(10)
+  })
+
   it('stops the look that can change nothing any more: the third once two agree, and of a second look the rest once one says no', async () => {
     for (const [said, minute, calls] of [[[yes, yes], 0, 2], [[no, no], 0, 2], [[yes, no, yes], 0, 3], [[no], 31, 1]] as Array<[Answer[], number, number]>) {
       let stopped = 0

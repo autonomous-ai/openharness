@@ -562,8 +562,9 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
         trace({ ...took, title: lookTitle(name, yes, count), code: l.code })
         break
       }
-      // One that is only slow is asked again at once. One that cannot answer now is left alone for a while.
-      const isSlow = lost.every((kind) => kind === 'timeout' || kind === 'unreadable')
+      // One that is only slow is asked again at once. One that cannot answer now is left alone for a while, and so is one that
+      // still writes something else: an agent's words can make it do so each time, and it was asked without end or pause.
+      const isSlow = lost.every((kind) => kind === 'timeout' || (kind === 'unreadable' && tries < 2))
       const wait = isSlow ? 0 : Math.min(5 * SECOND * 2 ** tries, LONGEST_WAIT_MS)
       if (!count) mute ??= new Date(now()).toISOString()
       const soFar = [yes && 'one yes', count - yes && 'one no'].filter(Boolean).join(' and ')
