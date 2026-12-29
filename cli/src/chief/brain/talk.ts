@@ -423,7 +423,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
         if (!isNoise(heard)) return go(answer(line.heard.id, heard))
         trace({ kind: 'heard', title: `They said: ${heard}`, in: heard, code: ['a sound and no word: nothing is answered, and the microphone opens again'] })
         go(devices.end(true))
-      } else {
+      } else if ('touch' in line) {
         cut()
         if (line.touch === 'next') go(touched(line.light, line.agent))
         else if (line.touch === 'later') putOff()
