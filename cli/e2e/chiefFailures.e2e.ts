@@ -4,6 +4,7 @@
  * The same world as chief.e2e.ts, one of its own for each story, as each breaks something.
  */
 import { describe, expect, it } from 'vitest'
+import { BusyEngine } from './harness/busyEngine.js'
 import { asked, said, StoryMind } from './harness/chiefMind.js'
 import type { Answer, Mind } from './harness/chiefRelay.js'
 import { ChiefWorld, REAL_CLAUDE, type WorldOptions } from './harness/chiefWorld.js'
@@ -191,6 +192,55 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     it.tell(YES)
     await once(it, site)
   })
+
+  // Harness is replaced while the person's answer is on its way: each moment of that way once.
+  for (const after of [0, 500, 1_500, 3_000]) {
+    story(`Harness starts again ${after} ms after they answered: the agent has it once, or it still waits`, async (it) => {
+      const site = await brought(it)
+      it.tell(YES)
+      await new Promise((done) => setTimeout(done, after))
+      await it.daemon.stop()
+      const since = it.pro.dial.messages.length
+      await it.daemon.start()
+      await it.reconnect()
+      await it.pro.dial.next((m) => m.t === 'chief.ready', 60_000, 'chief.ready', since)
+      await it.pro.dial.next((m) => m.t === 'chief.light', 60_000, 'chief.light', since)
+      // As long as it takes Chief to read what the agents were told meanwhile.
+      await new Promise((done) => setTimeout(done, 6_000))
+      const has = () => it.allGiven(site).filter((text) => text.includes(YES)).length
+      // Never neither: a light that is out, over an agent that was told nothing.
+      expect(`${has()} given, ${it.pro.waiting} waiting`).toMatch(/^(?:1 given, 0 waiting|0 given, 1 waiting)$/)
+      if (has()) return
+      await hear(it)
+      it.tell(YES)
+      await once(it, site)
+    })
+  }
+
+  let lamp: BusyEngine
+  story('Harness starts again while a busy agent\'s word is held: the agent has it once, when it is done', async (it, mind) => {
+    await it.agent('site')
+    await lamp.open(it.desk.window)
+    await it.plug()
+    await lamp.works(it.desk.window)
+    mind.hears.push({ when: /old banner/, answer: (look) => [{ use: 'tell', input: { agents: ['lamp'], message: said(look), words: said(look) } }] })
+    const since = it.pro.heard.length
+    it.tell('Tell Lamp to put the old banner back.')
+    // It is not said to be sent, as it is not.
+    const { text } = await it.pro.says(since)
+    expect(text).toMatch(/lamp is busy/i)
+    expect(it.pro.greens).toBe(0)
+    const seen = it.pro.dial.messages.length
+    await it.daemon.stop()
+    await it.daemon.start()
+    await it.reconnect()
+    await it.pro.dial.next((m) => m.t === 'chief.ready', 60_000, 'chief.ready', seen)
+    expect(lamp.lines, 'typed into its turn').toEqual([])
+    await lamp.rests()
+    await until('the word to reach it', () => lamp.lines.some((line) => line.includes('old banner')) || null, 60_000, 100)
+    await new Promise((done) => setTimeout(done, 3_000))
+    expect(lamp.lines.filter((line) => line.includes('old banner'))).toHaveLength(1)
+  }, { before: (daemon) => { lamp = new BusyEngine(daemon, 'lamp') } })
 
   story('the cable is pulled in the middle of an answer: it is back with what waits, and nothing is sent twice', async (it) => {
     const site = await brought(it)

@@ -6,28 +6,26 @@
 import type { OpenInput } from '../../src/chief/brain/check.js'
 import type { Answer, Look, Mind } from './chiefRelay.js'
 
-export interface Quoted { agent: string; n: number; who: string; text: string }
+export interface Message { n: number; who: string; text: string }
+export interface Quoted extends Message { agent: string }
 
+/** Each message quoted in [text], as brain/describe.ts writes it. */
+const messagesIn = (text: string): Message[] => [...text.matchAll(/^#(\d+) · [^·\n]+ · ([^:\n]+):\n((?:\|.*(?:\n|$))+)/gm)]
+  .map(([, n, who, lines]) => ({ n: Number(n), who, text: lines.split('\n').filter(Boolean).map((line) => line.replace(/^\| ?/, '')).join('\n') }))
 /** Each message Think was given, by the agent whose part of the batch it stands in. */
-export function quoted(batch: string): Quoted[] {
-  const found: Quoted[] = []
-  for (const part of batch.split(/^=== /m).slice(1)) {
-    const agent = part.slice(0, part.indexOf(' · '))
-    for (const [, n, who, lines] of part.matchAll(/^#(\d+) · [^·\n]+ · ([^:\n]+):\n((?:\|.*(?:\n|$))+)/gm)) {
-      found.push({ agent, n: Number(n), who, text: lines.split('\n').filter(Boolean).map((line) => line.replace(/^\| ?/, '')).join('\n') })
-    }
-  }
-  return found
-}
+export const quoted = (batch: string): Quoted[] =>
+  batch.split(/^=== /m).slice(1).flatMap((part) => messagesIn(part).map((message) => ({ agent: part.slice(0, part.indexOf(' · ')), ...message })))
 
 /** The fake engine answers what it is given with it, `answer 3: …`: no question of its own, whatever words are in it. */
 const isEcho = (text: string): boolean => /^answer \d+: /.test(text)
 
 /** A decision the model sees in the first message of an agent's that holds [when]. */
 export interface Brings { when: string; open: Partial<Omit<OpenInput, 'agent' | 'message'>> & Pick<OpenInput, 'question' | 'options' | 'spoken'> }
-/** Words of the person's to the agent that settle what waits, by what they hold. Any others settle nothing. */
-export interface Settles { when: string; is: 'answered' | 'moot'; option?: string }
-export type Hears = { when: RegExp; answer: Answer | ((look: Look) => Answer) }
+/** Words that settle what waits, by what they hold: the person's to the agent, or for `moot` the agent's own. Beside these, a
+ *  plain "yes" or "no" of the person's does; nothing else. */
+export interface Settles { when: string; is: 'answered' | 'moot'; option?: number }
+/** [goesOn]: it is asked again with what its tools answered, where a model is done with that otherwise. */
+export type Hears = { when: RegExp; answer: Answer | ((look: Look) => Answer); goesOn?: true }
 
 /** The decision they were just asked, as Talk is told it; else the first that waits. */
 export function asked(look: Look): string {
@@ -35,8 +33,11 @@ export function asked(look: Look): string {
   if (!id) throw new Error('Talk was told of no decision')
   return id
 }
-/** What the person said, as Talk is told it. */
-export const said = (look: Look): string => [...look.asked.matchAll(/^They said: "(.*)"$/gm)].at(-1)?.[1] ?? ''
+/** What the person said, as Talk is told it; asked once more for its answer (shorter, or at once), what they said before that. */
+export const said = (look: Look): string => {
+  const words = (text: string) => [...text.matchAll(/^They said: "(.*)"$/gm)].at(-1)?.[1]
+  return words(look.asked) ?? (/^They (?:touched|were just asked)/.test(look.asked) ? undefined : words(look.text)) ?? ''
+}
 /** What an agent said last, as Talk is told it: its newest line. */
 export const lastWords = (look: Look, agent: string): string =>
   [...look.text.matchAll(new RegExp(`^${agent} · .* · said: "(.*)"$`, 'gm'))].at(-1)?.[1] ?? 'Nobody has said.'
@@ -62,14 +63,16 @@ export class StoryMind {
     return [JSON.stringify({ asks: question, if_silent: 'It waits.', bring: true, why, question, options, pick, spoken, facts })]
   }
 
-  /** Whether what waits was answered by what the person wrote to the agent since (brain/prompts/think-still.md). */
+  /** Whether what waits was settled by what was said since (brain/still.ts, brain/prompts/think-still.md). */
   private still(look: Look): Answer {
-    const wrote = quoted(look.asked).filter(({ who }) => who === 'THE PERSON')
-    for (const { when, is, option } of this.settles) {
-      const message = wrote.findLast(({ text }) => text.includes(when))
-      if (message) return [JSON.stringify({ is, message: message.n, ...(option === undefined ? {} : { option }), why: 'They said so.' })]
+    const since = messagesIn(look.asked.slice(look.asked.indexOf('What was said since')))
+    const by = (whose: string, is: (text: string) => boolean) => since.findLast(({ who, text }) => who === whose && is(text))
+    for (const { when, is, option = null } of this.settles) {
+      const message = by(is === 'moot' ? 'the agent' : 'THE PERSON', (text) => text.includes(when))
+      if (message) return [JSON.stringify({ is, message: message.n, option, why: 'It is said here.' })]
     }
-    return [JSON.stringify({ is: 'open', why: 'They wrote about something else.' })]
+    const plain = by('THE PERSON', (text) => /^(?:yes|no)\b/i.test(text))
+    return [JSON.stringify(plain ? { is: 'answered', message: plain.n, option: null, why: 'They said so.' } : { is: 'open', message: null, option: null, why: 'They wrote about something else.' })]
   }
 
   private think(look: Look): Answer {
@@ -86,9 +89,9 @@ export class StoryMind {
   }
 
   private talk(look: Look): Answer {
-    // Its tool has answered: what became of it is said by code, and nothing else was asked.
-    if (look.results.length) return ['-']
     const heard = this.hears.find(({ when }) => when.test(said(look)))
+    // Its tool has answered: what became of it is said by code, and nothing else was asked.
+    if (look.results.length && !heard?.goesOn) return ['-']
     if (!heard) return ['I did not get that.']
     return typeof heard.answer === 'function' ? heard.answer(look) : heard.answer
   }
