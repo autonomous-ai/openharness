@@ -13,7 +13,7 @@ describe.skipIf(!REAL_CLAUDE)('What came of an order', () => {
   /** What the model says came of it: nothing usable, until a story has it. */
   let news = ''
   beforeAll(async () => {
-    world = await ChiefWorld.start()
+    world = await ChiefWorld.start({ clock: true })
     world.relay.mind = (look) => (JSON.stringify(look.request.system ?? '').includes('told one of these agents something aloud') ? [news] : story.mind(look))
     page = await world.agent('price page')
     await world.plug()
@@ -23,6 +23,8 @@ describe.skipIf(!REAL_CLAUDE)('What came of an order', () => {
   const failure = () => onTestFailed(() => {
     console.log(`---- the Pro heard\n${world.pro.heard.slice(-6).map(({ text }) => text).join('\n')}\n---- why\n${world.why(10)}\n---- daemon log\n${world.log.split('\n').filter((line) => /\[chief\]|report/.test(line)).slice(-20).join('\n')}`)
   })
+  /** So much later, and they do something at the Pro. */
+  const later = (ms: number): void => { world.later(ms); world.pro.swipe('light') }
   /** An order by voice: the agent has it, has done it, and the talk is over. */
   const order = async (words: string, holding: string): Promise<number> => {
     const { pro } = world, since = pro.heard.length
@@ -39,7 +41,7 @@ describe.skipIf(!REAL_CLAUDE)('What came of an order', () => {
     const since = await order('Tell the price page to use euros.', 'euros')
     // Not into the minute after a talk.
     await new Promise((done) => setTimeout(done, 8_000))
-    world.later(90_000)
+    later(90_000)
     const told = await world.pro.says(since, 60_000, 'Chief to tell what came of it')
     expect(told.text).toBe('price page is done: it uses euros now.')
     expect(told.answer, 'nobody had said a word').toBe(false)
@@ -49,7 +51,7 @@ describe.skipIf(!REAL_CLAUDE)('What came of an order', () => {
     await until('their words to be taken', () => world.pro.thinking === null || null, 30_000, 50)
     await new Promise((done) => setTimeout(done, 3_000))
     world.pro.hangUp()
-    world.later(3 * 60 * 60_000)
+    later(3 * 60 * 60_000)
     await new Promise((done) => setTimeout(done, 12_000))
     expect(world.pro.heard.slice(heard).map(({ text }) => text)).toEqual([])
   })
@@ -59,7 +61,7 @@ describe.skipIf(!REAL_CLAUDE)('What came of an order', () => {
     news = ''
     const since = await order('Tell the price page to use shorter names.', 'shorter names')
     await new Promise((done) => setTimeout(done, 8_000))
-    world.later(90_000)
+    later(90_000)
     const told = await world.pro.says(since, 60_000, 'Chief to tell what came of it')
     expect(told.text).toMatch(/^price page is done(?:\. It says: | with this: ).*shorter names/i)
   })
