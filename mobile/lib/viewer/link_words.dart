@@ -19,6 +19,10 @@ String needsNewSignIn(String name) =>
 /// its row on the list: null where it could not be read.
 String heldBackReason(String name, DeviceLogRow? row, {bool scan = false}) {
   final computer = _inside(name);
+  if (row != null && row.heldByKnown && !row.otherKey) {
+    return 'Its old key was removed, and it has a new one. '
+        '${scan ? 'Scan $computer’s code to open it.' : 'Open $computer’s page and scan its code.'}';
+  }
   final by = _oneLine(row?.heldBy ?? '');
   final why = row?.otherKey ?? false
       ? 'Another key holds $computer’s place on your account.'
@@ -61,7 +65,7 @@ String removeComputerMessage(String name) =>
 const removeKeyTitle = 'Remove this key?';
 
 String removeKeyMessage(String name) =>
-    '${computerName(name)} has another key now, and stays on your account.';
+    'Only this key goes. If ${_inside(name)} still uses it, ${_inside(name)} is signed out.';
 
 String anotherKeyNow(String name) =>
     '${computerName(name)} has another key now. Nothing was removed.';

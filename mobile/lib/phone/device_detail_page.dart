@@ -87,7 +87,37 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
     }
   }
 
-  DeviceLogRow get _row => widget.row;
+  /// As the list had it when it was last asked.
+  late DeviceLogRow _row = widget.row;
+
+  /// Its key is off the list, and its computer has another one there: nothing is left to remove here.
+  bool _replaced = false;
+
+  /// After a Remove that was refused: what the next one is asked of is the device as it is now.
+  Future<void> _readAgain() async {
+    final DeviceLogListing listing;
+    try {
+      listing = await widget.notifier.deviceListing();
+    } catch (_) {
+      return;
+    }
+    if (!mounted) return;
+    final pub = _row.member.pub, computer = _row.member.machineId;
+    final now = [
+      for (final r in listing.members)
+        if (r.member.pub == pub) r,
+    ].firstOrNull;
+    setState(() {
+      if (now != null) {
+        _row = now;
+      } else {
+        _replaced =
+            computer.isNotEmpty &&
+            listing.members.any((r) => r.member.machineId == computer);
+      }
+    });
+  }
+
   String get _name =>
       _row.member.label.trim().isEmpty ? 'Unnamed device' : _row.member.label;
 
@@ -130,16 +160,18 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
       Navigator.of(context).pop();
       return;
     }
+    final asked = computer.isNotEmpty
+        ? widget.notifier.machineRemovalAsked(computer)
+        : error == 'UNCONFIRMED';
+    final said = computer.isNotEmpty
+        ? error
+        : 'Couldn’t remove $_removed. Try again.';
+    if (!asked) await _readAgain();
+    if (!mounted) return;
     setState(() {
       _removing = false;
-      _asked = computer.isNotEmpty
-          ? widget.notifier.machineRemovalAsked(computer)
-          : error == 'UNCONFIRMED';
-      _error = _asked
-          ? null
-          : computer.isNotEmpty
-          ? error
-          : 'Couldn’t remove $_removed. Try again.';
+      _asked = asked;
+      _error = asked ? null : said;
     });
   }
 
@@ -271,7 +303,7 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                     const SizedBox(height: 12),
                     Text(error, style: tty.style(color: tty.red)),
                   ],
-                  if (_row.pending || !_row.self) ...[
+                  if (!_replaced && (_row.pending || !_row.self)) ...[
                     const SizedBox(height: 16),
                     SettingsGroup(
                       children: [

@@ -342,6 +342,7 @@ class DeviceLogRow {
     this.waits = false,
     this.otherKey = false,
     this.heldBy,
+    this.heldByKnown = false,
     this.unconfirmed = false,
     this.confirmed,
   });
@@ -365,6 +366,9 @@ class DeviceLogRow {
   /// The name of the device not known here that took its last key out, while it [waits]; null when it
   /// has none or it cannot be told.
   final String? heldBy;
+
+  /// While it [waits]: who took its last key out is known here by now, the person having looked at it since.
+  final bool heldByKnown;
 
   /// Its removal was asked for here and nobody answered: it may be made yet ([ViewerDeviceLog.remove]).
   final bool unconfirmed;
@@ -2781,7 +2785,12 @@ class ViewerDeviceLog {
   /// deviceLogSyncer.ts `takers` tells it: the one of the two its removal names that is new here, or left
   /// before anyone looked. One known here then is never named, gone since or not, nor is a name such a
   /// one has too.
-  Future<Map<String, String>> _heldBy(_File file, String selfPub) async {
+  ///
+  /// `known`: each device its removal names is on the list, looked at and not suspended.
+  Future<Map<String, ({String? name, bool known})>> _heldBy(
+    _File file,
+    String selfPub,
+  ) async {
     final state = file.state;
     if (state == null || file.waiting.isEmpty) return const {};
     final machines = await keys.machineKeys();
@@ -2797,7 +2806,12 @@ class ViewerDeviceLog {
       active: state.active,
       loose: file.looseRemoved,
     ).where((r) => r.op == 'removed').toList();
-    final names = <String, String>{};
+    bool knownNow(String pub) =>
+        pub == selfPub ||
+        state.active.containsKey(pub) &&
+            !fresh.contains(pub) &&
+            !file.suspended.contains(pub);
+    final takers = <String, ({String? name, bool known})>{};
     for (final pub in file.waiting) {
       final machineId = state.active[pub]!.machineId;
       final last = machines.former[machineId]?.pub;
@@ -2807,10 +2821,18 @@ class ViewerDeviceLog {
         if (gone?.toldBy case final by?) (pub: by.pub, label: by.label),
       ].where((by) => fresh.contains(by.pub)).firstOrNull;
       final name = seenName(by?.label ?? '');
-      if (name.isNotEmpty && !known.contains(name.toLowerCase()))
-        names[machineId] = name;
+      final signer = gone?.by?.pub, told = gone?.toldBy?.pub;
+      takers[machineId] = (
+        name: name.isNotEmpty && !known.contains(name.toLowerCase())
+            ? name
+            : null,
+        known:
+            signer != null &&
+            knownNow(signer) &&
+            (told == null || told == last || knownNow(told)),
+      );
     }
-    return names;
+    return takers;
   }
 
   /// The account's devices as this app's log has them.
@@ -2835,7 +2857,12 @@ class ViewerDeviceLog {
             waits:
                 file.waiting.contains(m.pub) && !file.suspended.contains(m.pub),
             otherKey: file.otherKey.contains(m.pub),
-            heldBy: file.waiting.contains(m.pub) ? heldBy[m.machineId] : null,
+            heldBy: file.waiting.contains(m.pub)
+                ? heldBy[m.machineId]?.name
+                : null,
+            heldByKnown:
+                file.waiting.contains(m.pub) &&
+                (heldBy[m.machineId]?.known ?? false),
             unconfirmed: _unconfirmed(m.pub, file.state),
             confirmed: file.confirmed[m.pub],
           ),

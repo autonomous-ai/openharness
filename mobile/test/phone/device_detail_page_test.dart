@@ -126,6 +126,32 @@ void main() {
     });
   }
 
+  testWidgets('a computer set up again, who took its old key out confirmed '
+      'since: the one step', (tester) async {
+    final notifier = DevicesApp();
+    addTearDown(notifier.dispose);
+    final was = computer();
+    await pump(
+      tester,
+      notifier,
+      DeviceLogRow(
+        was.member,
+        fingerprint: was.fingerprint,
+        self: false,
+        pending: true,
+        waits: true,
+        heldByKnown: true,
+      ),
+    );
+    expect(
+      find.text(
+        'Its old key was removed, and it has a new one. Open mbp’s page and scan its code.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('haven’t confirmed'), findsNothing);
+  });
+
   testWidgets('a computer: its facts, its whole key code, and how to check it '
       'there', (tester) async {
     final notifier = DevicesApp();
@@ -343,7 +369,9 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Remove this key?'), findsOneWidget);
         expect(
-          find.text('mbp has another key now, and stays on your account.'),
+          find.text(
+            'Only this key goes. If mbp still uses it, mbp is signed out.',
+          ),
           findsOneWidget,
         );
         await tester.tap(find.widgetWithText(FilledButton, 'Remove'));

@@ -1092,6 +1092,37 @@ void main() {
       expect(machine.waitingRow, isNull);
     });
 
+    test('held back by a new device: It\'s mine on that one says so and opens nothing, its scanned code does', () async {
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      final app = await withMachine()
+        ..trustSettleRound = const Duration(milliseconds: 20);
+      await backend.add(box3, 'viewer', '', 'Phone');
+      await backend.removeBy(b64e(box2.pub), box3);
+      final again = await E2eeIdentity.fromSeed(List.filled(32, 4));
+      await backend.add(again, 'machine', _mid2, 'box2');
+      await app.deviceLog!.refresh();
+      app.localFailureForTest(_mid2, 4404, 'NO_PEER_LINK');
+      final machine = app.stateOf(_mid2)!;
+      await until(() => machine.waitingRow != null);
+      expect(machine.waitingRow!.heldByKnown, isFalse);
+
+      app.dismissNewDevice(b64e(box3.pub));
+      await until(() => machine.waitingRow?.heldByKnown ?? false);
+      expect(machine.waitingRow!.heldByKnown, isTrue);
+      expect(machine.linkAsk, LinkAsk.setUpAgain);
+      expect(machine.needsLink, isTrue);
+
+      // What a scan leaves on the phone: the key the computer proved.
+      await keysOf(app).pin(_mid2, again.pub, label: 'box2');
+      expect(await app.connectWithCode(_mid2, 'K7QM4XPT'), isNull);
+      expect(machine.needsLink, isFalse);
+      await app.deviceLog!.refresh();
+      final row = (await app.deviceListing()).members.firstWhere(
+        (r) => r.member.pub == b64e(again.pub),
+      );
+      expect(row.waits, isFalse);
+    });
+
     test(
       'linked with another key than the list\'s, and refused: held back',
       () async {

@@ -1284,6 +1284,36 @@ void main() {
         });
       }
 
+      test('says that who took it out is known, once the person confirmed that device; it waits all the same', () async {
+        expect((await row()).heldByKnown, isFalse);
+        expect(await log.dismiss(pub: b64e(viewer.pub), confirm: true), isTrue);
+        expect((await row()).heldByKnown, isTrue);
+        expect((await row()).heldBy, isNull);
+        expect((await row()).waits, isTrue);
+        expect((await row(viewer)).heldByKnown, isFalse);
+        // Off the list, it is nobody's word any more.
+        await backend.removeBy(b64e(viewer.pub), viewer);
+        await log.refresh();
+        expect((await row()).heldByKnown, isFalse);
+      });
+
+      test('both devices of a removal told by another are confirmed, or none is known', () async {
+        await keys.pin(_mid2, again.pub);
+        await log.refresh();
+        await backend.removeBy(
+          b64e(again.pub),
+          box3,
+          label: 'told:${b64e(viewer.pub)}',
+        );
+        final third = await E2eeIdentity.fromSeed(List.filled(32, 6));
+        await backend.add(third, 'machine', _mid2, 'box2');
+        await log.refresh();
+        expect((await row(third)).heldByKnown, isFalse);
+        await log.dismiss(pub: b64e(viewer.pub), confirm: true);
+        expect((await row(third)).heldByKnown, isTrue);
+        expect((await row(third)).waits, isTrue);
+      });
+
       test('a device known here is not said to have taken it out, once it is gone itself', () async {
         await keys.pin(_mid2, again.pub);
         await log.refresh();

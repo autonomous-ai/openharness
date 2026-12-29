@@ -766,7 +766,7 @@ void main() {
 
       const alone = [
         'Remove this key?',
-        'Studio has another key now, and stays on your account.',
+        'Only this key goes. If Studio still uses it, Studio is signed out.',
       ];
       const whole = ['Remove Studio?'];
 
@@ -834,6 +834,8 @@ void main() {
             find.text('Studio has another key now. Nothing was removed.'),
             findsOneWidget,
           );
+          // This key is gone, and the computer's is another row's.
+          expect(find.byKey(const Key('device-detail-remove')), findsNothing);
           app.handleAppPaused();
         },
       );
@@ -850,6 +852,12 @@ void main() {
           );
           expect(backend.events, isEmpty);
           expect(app.stateOf(_mid), isNotNull);
+          // The next press asks what is so now.
+          await tester.tap(find.byKey(const Key('device-detail-remove')));
+          await tester.pumpAndSettle();
+          for (final line in alone) {
+            expect(find.text(line), findsOneWidget);
+          }
           app.handleAppPaused();
         },
       );
