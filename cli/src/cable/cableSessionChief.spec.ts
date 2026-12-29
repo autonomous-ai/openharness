@@ -490,6 +490,39 @@ describe('a note to Chief that is only the room', () => {
   })
 })
 
+// Harness was back, and the Pro greets once in 15 s: until then a tap on its light went to nobody (2026-12-29).
+describe('a Pro that has not greeted this Harness yet', () => {
+  const GREET = [{ t: 'hello' }]
+
+  it('is asked to as its port opens, where it is known for a Pro; any other board hears nothing', async () => {
+    const known = await plugged({ isKnownPro: () => true })
+    await vi.waitFor(() => expect(known.port.sent).toEqual(GREET))
+    await known.greet()
+    expect(known.port.of('hello')).toEqual(GREET)
+    for (const over of [{}, { isKnownPro: () => false }]) {
+      const { port } = await plugged(over)
+      await settle()
+      port.say({ t: 'pong' })
+      port.say({ t: 'voice.begin', agentId: 'a1', lang: 'en', sr: 16_000, uploadId: 'u1' })
+      await settle()
+      expect(port.sent).toEqual([])
+    }
+  })
+
+  it('is asked to when it says what only a Pro does, once, and no more after it did', async () => {
+    const { greet, port } = await plugged()
+    port.say({ t: 'chief.control', op: 'talk' })
+    port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u1' })
+    port.say({ t: 'chief.control', op: 'over', by: 'tap' })
+    await settle()
+    expect(port.sent).toEqual(GREET)
+    await greet()
+    port.say({ t: 'chief.control', op: 'talk' })
+    await settle()
+    expect(port.of('hello')).toEqual(GREET)
+  })
+})
+
 // It takes 0.8 s to open, and a word said in that time was made out late (2026-12-29).
 describe('the stream of a recording to Chief', () => {
   /** A Pro on a computer with a transcriber that takes a stream, and those that were opened, the sound that each got with it. */

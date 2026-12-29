@@ -815,6 +815,8 @@ export interface CableHost {
    * Never called for a device that has been a dial.
    */
   onForeignPort?(path: string, why: string): void
+  /** The board on this port was a Harness Pro when it last greeted, so it may be spoken to before it does. */
+  isKnownPro?(): boolean
   /**
    * Something this session does threw, or the far end is flooding the port with what no dial sends. Told
    * every time, so whoever owns the session can drop this dial alone, and look at its port again later,
@@ -1826,7 +1828,17 @@ export class CableSession {
     this.offered.clear()
     this.lastRx = Date.now()
     this.log(`cable: open on ${serialPortName(opened.path)}`)
+    if (this.host.isKnownPro?.()) this.askGreeting()
   }
+
+  /** A Pro in a session greets once in 15 s. After Harness started again a tap on it went to nobody for as long: asked, it greets at once
+   *  (from firmware 0.1.6419; one from before knows no such frame). */
+  private askGreeting(): void {
+    if (this.greetedMac !== null || Date.now() - this.greetingAskedAt < 1_000) return
+    this.greetingAskedAt = Date.now()
+    this.send({ t: 'hello' }).catch((error: unknown) => this.fault(error))
+  }
+  private greetingAskedAt = 0
 
   private clearOpenProblem(): void {
     if (!this.openProblem) return
@@ -2069,6 +2081,8 @@ export class CableSession {
     }
     this.heard(msg.t)
 
+    // What only a Pro says, and it has not greeted: its session is with the Harness from before this one.
+    if (msg.t === 'chief.control' || msg.agentId === CHIEF) this.askGreeting()
     switch (msg.t) {
       case 'hello': {
         // ⚠️ A POSITIVE MATCH, AND ABSENCE MEANS NO. The framing magic already stops the sibling product's

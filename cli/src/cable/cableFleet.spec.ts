@@ -1746,6 +1746,8 @@ describe('a Harness Pro that is silent from the moment its port opens', () => {
       s.fleet.start()
       await vi.waitFor(() => expect(Quiet.made).toHaveLength(1))
       expect(new DialVerdicts(file).isP4(s.port)).toBe('pro')
+      // Its session may ask it to greet.
+      expect(Quiet.made[0].host.isKnownPro!()).toBe(true)
       Quiet.made[0].silent()
       await vi.waitFor(() => expect(s.reset).toHaveBeenCalledTimes(1))
     } finally { await s.fleet.stop() }
@@ -1799,6 +1801,7 @@ describe('a Harness Pro that is silent from the moment its port opens', () => {
       s.fleet.start()
       await eventually(() => expect(Quiet.made).toHaveLength(1))
       expect(new DialVerdicts(file).isP4(s.port)).toBe('max')
+      expect(Quiet.made[0].host.isKnownPro!()).toBe(false)
       Quiet.made[0].silent()
       await eventually(() => expect(s.reset).toHaveBeenCalledTimes(1))
     } finally { await s.fleet.stop() }

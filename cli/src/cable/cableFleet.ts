@@ -407,6 +407,7 @@ export class CableFleet {
           if (key === 'glassState') return () => this.glass.state
           // Counts, untagged: the proxied log would name the dial by its chip's MAC.
           if (key === 'glassReplayed') return (state: 'wake' | 'sleep') => this.host.log(`cable: ${glassLine(state, 'greeted')}`)
+          if (key === 'isKnownPro') return () => this.knownP4(port) === 'pro'
           if (key === 'asked') return (ask: AskKind | undefined, outcome: 'sent' | 'refused') => this.host.log(askLine(ask, outcome))
           if (key === 'onForeignPort') return (path: string, why: string) => {
             const board = why === 'silent' ? this.knownP4(port) : null
