@@ -206,7 +206,7 @@ Chief to devices:
   asked, in one reasoned call, and once more when that gives no answer. What it says is held to the messages, and no answer
   counts as nothing found. What is found after a decision opened takes it back, joined or settled, unless the person is
   hearing it. Of two that open in the same seconds the later one is checked against the earlier.
-- **A question stays open until it is answered or moot** (`brain/still.ts`), whatever else is said to its agent and whether
+- **A question stays open until it is answered or moot** (`brain/waits.ts`, `brain/still.ts`), whatever else is said to its agent and whether
   that works on. Words to the agent, the person's or another agent's, close nothing by themselves. What can mean nothing else
   does, with no model: one of the options, a yes or no to it, the agent saying that it took one of its own options or needs
   no answer. The rest is asked of the model in one call, 25 messages at a time and none left out, and no answer from it means
