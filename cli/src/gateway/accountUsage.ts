@@ -139,10 +139,12 @@ export function createAccountUsage(deps: AccountUsageDeps) {
     }
     if (answer.status === 200 && result?.accepted === false) {
       const changed = result.reason === 'CHOICE_CHANGED'
-      // Still on, saved again since: what waits stays for the start day the next question brings. A question refused itself
-      // waits, so a backend that always refuses is not asked at every tick.
+      // Still on, saved again since: what waits stays for the start day the next question brings.
       if (changed && result.enabled === true && from) { revision = null; going = null } else off()
-      if (!from) askAt = now() + Math.floor(random() * RETRY_WITHIN_MS)
+      // Asked again under the same choice, it waits: a backend that always refuses is not asked at every tick.
+      const wait = now() + Math.floor(random() * RETRY_WITHIN_MS)
+      if (from) retryAt = wait
+      else askAt = wait
       if (changed) deps.choiceStale()
       return
     }
@@ -193,8 +195,9 @@ export function createAccountUsage(deps: AccountUsageDeps) {
       const same = saved?.machineId === deps.machineId && saved.sending?.revision === value.revision
       revision = value.revision
       going = same ? { ...saved, sending: saved.sending! } : null
-      retryAt = 0; single = false
+      single = false
       if (same) return
+      retryAt = 0
       // One person's change, a choice saved anew or another account signed in, is asked about at once: until then the devices count
       // under the old one. Whether what waits stays is the answer's start day to say. A computer with no start day asks at the next
       // tick, whose own moment is random (productUsage.ts): what a new customer does before the answer is not counted.
