@@ -312,12 +312,23 @@ describe('POST /api/chief/v1/messages', () => {
     expect(written.filter((line) => line.includes('chief'))).toEqual([])
   })
 
-  it('says in the stream when an answer stopped before its end', async () => {
+  it('breaks off an answer that stopped before its end, so Claude Code asks for it again', async () => {
     relay.answer = (res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write(startEvent() + wordEvent(ANSWER), () => res.destroy()) }
-    const text = await (await ask(await chiefToken())).text()
-    expect(text).toContain(wordEvent(ANSWER))
-    expect(text.endsWith('event: error\ndata: {"type":"error","error":{"type":"api_error","message":"Chief\'s model did not answer."}}\n\n')).toBe(true)
+    const answer = await ask(await chiefToken())
+    expect(answer.status).toBe(200)
+    await expect(answer.text()).rejects.toThrow()
     expect(written.join('\n')).toMatch(/chief: the relay did not answer .*"what":"model","outcome":"cut","ms":\d+/)
+  })
+
+  it.each<[string, (res: ServerResponse) => void]>([
+    ['breaks off before a word', (res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.flushHeaders(); setImmediate(() => res.destroy()) }],
+    ['has nothing in it', (res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }).end() }],
+  ])('refuses in place of an answer that %s', async (_what, answers) => {
+    relay.answer = answers
+    const answer = await ask(await chiefToken())
+    expect([answer.status, (await answer.json() as any).error.type]).toEqual([502, 'api_error'])
+    await vi.waitFor(() => expect(today('tokens')).toBe(0))
+    expect(written.filter((line) => line.includes('chief'))).toHaveLength(1)
   })
 
   it('answers a request that is not a stream, whole', async () => {
@@ -357,11 +368,11 @@ describe('POST /api/chief/v1/messages', () => {
 
   it('refuses what it cannot read, and what is too much, in the format\'s own words', async () => {
     const token = await chiefToken()
-    const refused = async (body: unknown) => { const answer = await post('/api/chief/v1/messages', token, body); return [answer.status, (await answer.json() as any).error.type] }
-    expect(await refused(`{"messages": ${PROMPT}`)).toEqual([400, 'invalid_request_error'])
-    expect(await refused({ prompt: PROMPT })).toEqual([400, 'invalid_request_error'])
-    expect(await refused('')).toEqual([400, 'invalid_request_error'])
-    expect(await refused({ messages: [{ role: 'user', content: PROMPT + 'x'.repeat(4 * 1024 * 1024) }] })).toEqual([413, 'request_too_large'])
+    const refused = async (body: unknown) => { const answer = await post('/api/chief/v1/messages', token, body); const { error } = await answer.json() as any; return [answer.status, error.type, error.message] }
+    expect(await refused(`{"messages": ${PROMPT}`)).toEqual([400, 'invalid_request_error', 'That request could not be read.'])
+    expect(await refused({ prompt: PROMPT })).toEqual([400, 'invalid_request_error', 'A request needs its messages.'])
+    expect(await refused('')).toEqual([400, 'invalid_request_error', 'A request needs its messages.'])
+    expect(await refused({ messages: [{ role: 'user', content: PROMPT + 'x'.repeat(4 * 1024 * 1024) }] })).toEqual([400, 'invalid_request_error', 'prompt is too long'])
     expect(relay.asked).toHaveLength(0)
     // None of them kept its place among the eight.
     for (let i = 0; i < 10; i++) expect((await ask(token)).status).toBe(200)

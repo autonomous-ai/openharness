@@ -27,6 +27,8 @@ export interface RealBackend {
   wsUrl: string
   /** The backend process's own log (stdout and stderr), for a failing test to print; removed with its folder by stop(). */
   logPath: string
+  /** Its Redis, for a test that needs what is kept there to run out. */
+  redisUrl: string
   api(a: Account, path: string, method?: string, body?: unknown): Promise<{ status: number; body: any }>
   /** The responses the backend gave on `route` (`GET /api/harness-shares`: a method and a route pattern) since it
    *  started, whatever their status and account: its Prometheus count (backend lib/metrics.ts), exact and read at once.
@@ -192,7 +194,7 @@ async function boot(accounts: Account[], log: (line: string) => void, stops: Arr
   log(`backend ${Date.now() - t}ms`)
   const url = `http://127.0.0.1:${port}`
   const backend: RealBackend = {
-    url, wsUrl: `ws://127.0.0.1:${port}`, logPath,
+    url, wsUrl: `ws://127.0.0.1:${port}`, logPath, redisUrl: env.REDIS_URL,
     api: (a, path, method, body) => backendApi(url, a, path, method, body),
     requests: async (route) => {
       const metrics = metricsPort(readFileSync(logPath, 'utf8'))
