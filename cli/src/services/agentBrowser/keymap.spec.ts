@@ -96,7 +96,7 @@ describe('the keymap\'s letters (#6424)', () => {
     const { keymap, placed, needed } = withLetters(FEW)
     expect([placed, needed]).toEqual([9, 70])
     const after = keysOf(keymap)
-    const letters = [...after.values()].map(keysymsOf).filter(syms => syms[0]!.startsWith('U'))
+    const letters = [...after.values()].map(keysymsOf).filter(syms => /^U[0-9A-F]{4}$/.test(syms[0]!))
     expect(letters.sort()).toEqual(LETTERS.slice(0, 9).map(pair => pair.map(named)).sort())
   })
 
