@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto'
 import { DECISION_KINDS, type DecisionKind, type Step } from '../types.js'
 import { prompt } from './prompts.js'
-import { LookFailed, reason, type LookAccess, type Reasoning } from './reason.js'
+import { jsonIn, type LookAccess, LookFailed, reason, type Reasoning } from './reason.js'
 import { plain } from './heard.js'
 import { asSaid } from './sound.js'
 
@@ -75,9 +75,7 @@ function areSame(a: string, b: string): boolean {
  *  it with the words it says answer it: "never ask me about those, just delete them" settles the question, and was brought as
  *  a breach. Of 25 looks that were right to bring theirs none named an answer (2026-12-29). */
 export function readAnswer(text: string): Answer | undefined {
-  const from = text.indexOf('{'), to = text.lastIndexOf('}')
-  let said: Record<string, unknown>
-  try { said = JSON.parse(text.slice(from, to + 1)) as Record<string, unknown> } catch { return undefined }
+  const said = jsonIn(text)
   if (typeof said?.bring !== 'boolean') return undefined
   const need = NEEDS.find((n) => n === words(said.need).toLowerCase()) ?? (said.need === undefined ? 'choice' : 'none')
   const isAnswered = need === 'forbidden' && areSame(words(said.answered), words(said.forbidden_by))

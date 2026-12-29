@@ -15,7 +15,7 @@ import { content, isBare, plain, shares, tongueOf, wrongTongue, type Tongue } fr
 import { handles } from './names.js'
 import { countSaid } from './picking.js'
 import { prompt } from './prompts.js'
-import { LookFailed, type Reason } from './reason.js'
+import { jsonIn, LookFailed, type Reason } from './reason.js'
 import { MOST_LETTERS, notPlain, sayable, sentences } from './speech.js'
 import { untraced } from './steps.js'
 import { asks } from './still.js'
@@ -102,10 +102,10 @@ const inside = (text: string): string => text.replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (
 
 /** What the model wrote, or why that is not said. [words]: the agent's own since the order. */
 export function readReport(written: string, { order, words, tongue }: { order: string; words: string; tongue: Tongue }): News | { not: 'not done' | 'unreadable' | 'unsayable'; why: string } {
-  let found: { done?: unknown; said?: unknown }
-  try { found = JSON.parse(written.slice(written.indexOf('{'), written.lastIndexOf('}') + 1)) as typeof found } catch { return { not: 'unreadable', why: 'what it wrote is not in the form it was asked for' } }
-  if (found?.done === 'no') return { not: 'not done', why: 'by the agent\'s words it is not done' }
-  const how = ENDED[String(found?.done)]
+  const found = jsonIn(written)
+  if (!found) return { not: 'unreadable', why: 'what it wrote is not in the form it was asked for' }
+  if (found.done === 'no') return { not: 'not done', why: 'by the agent\'s words it is not done' }
+  const how = ENDED[String(found.done)]
   if (!how) return { not: 'unreadable', why: 'it did not say whether it is done' }
   const no = (why: string): { not: 'unsayable'; why: string } => ({ not: 'unsayable', why })
   const all = typeof found.said === 'string' ? found.said.replace(/\s+/g, ' ').trim() : '', own = all.replace(/^[^:.!?]{0,60}?(?: is (?:partly )?done| could not do it| xong(?: rồi| một phần)?| không làm được):\s*/iu, '')

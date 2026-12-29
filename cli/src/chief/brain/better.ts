@@ -9,6 +9,7 @@ import type { Decisions } from './decisions.js'
 import { shown } from './describe.js'
 import { SAY_PROMPT, type Asking } from './look.js'
 import { stamp } from './page.js'
+import { failureOf } from './reason.js'
 import type { Better } from './recall.js'
 import { tongueOf } from './heard.js'
 import { readSaid, reasonOf, sayText, stiff, type Heard } from './sound.js'
@@ -66,7 +67,7 @@ export function openBetter({ reader, decisions, ask, recall, trace, log, signal 
       })
     } catch (error) {
       if (signal.aborted) return
-      const failed = error instanceof Error && 'kind' in error ? String(error.kind) : errorKind(error)
+      const failed = failureOf(error)
       trace({ id: step, title: `${d.id} is said as it was`, ms: Date.now() - began, runs: [{ out: '', ms: Date.now() - began, failed }] })
     }
   }

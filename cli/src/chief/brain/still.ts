@@ -7,6 +7,7 @@ import type { ChiefMessage, Decision, Reader } from '../types.js'
 import { alike } from './check.js'
 import { quoted, shown } from './describe.js'
 import { stamp } from './page.js'
+import { jsonIn } from './reason.js'
 
 const THEIRS_CHARS = 2_000
 const ITS_CHARS = 700
@@ -74,8 +75,7 @@ export type Still = { is: 'open' } | { is: 'answered'; by: ChiefMessage; option?
  * it moot is the agent's own. Whatever else it says, the question is open. Undefined when it says nothing that can be read.
  */
 export function readStill(text: string, since: ChiefMessage[], options: string[]): { still: Still; why: string } | undefined {
-  let said: { is?: unknown; message?: unknown; option?: unknown; why?: unknown }
-  try { said = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)) as typeof said } catch { return undefined }
+  const said = jsonIn(text)
   if (typeof said?.is !== 'string') return undefined
   const why = typeof said.why === 'string' ? said.why.trim() : ''
   const by = since.find((m) => m.n === Number(String(said.message ?? '').replace('#', '')))

@@ -26,7 +26,7 @@ import { handles } from './names.js'
 import type { Notes } from './notes.js'
 import { freshPage, projects, sectionsOn, stamp } from './page.js'
 import { openPassing } from './passing.js'
-import { underWay, untilFree, whenHeld } from './reason.js'
+import { failureOf, underWay, untilFree, whenHeld } from './reason.js'
 import { SessionFailed, type Session } from './session.js'
 import { checkText, hadToCheck, openMemory, readCover, type Cover } from './unseen.js'
 import { tongueOf, type Tongue } from './heard.js'
@@ -654,7 +654,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
         if (read) return { cover, step, code: [] }
         failed = 'unreadable'
       } catch (error) {
-        failed = error instanceof Error && 'kind' in error ? String(error.kind) : errorKind(error)
+        failed = failureOf(error)
         trace({ id: step, title: `The check of ${nameOf(l.agent)} gave no answer`, ms: Date.now() - began, runs: [{ out: '', ms: Date.now() - began, failed }] })
       }
       if (tries >= CHECKS || signal.aborted) return { ...none, step, code: [failed === 'unreadable' ? 'The check gave no answer that can be read, so it counts as nothing found.' : `The check gave no answer (${failed}), so it counts as nothing found.`] }
@@ -756,7 +756,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       trace({ id: step, ms: Date.now() - began, runs: [{ ...run, out, ...('bad' in read && { failed: 'unreadable' }) }], ...(code.length && { code }) })
       return { taken, step, code, ...(!('bad' in read) && { is: read }) }
     } catch (error) {
-      const failed = error instanceof Error && 'kind' in error ? String(error.kind) : errorKind(error)
+      const failed = failureOf(error)
       if (step) trace({ id: step, ms: Date.now() - began, runs: [{ out: '', ms: Date.now() - began, failed }] })
       return { taken, ...(step && { step }), code: [`What is new against ${d.id}, which they settled, is not known: no answer came (${failed}).`] }
     }

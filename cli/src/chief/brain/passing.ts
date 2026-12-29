@@ -11,6 +11,7 @@ import { buildersWords, plain, tongueOf, wrongTongue, type Tongue } from './hear
 import { PASSING_PROMPT, type Asking } from './look.js'
 import type { Notes } from './notes.js'
 import { bare, lineTime, sectionsOf, stamp, withPassing, type Section } from './page.js'
+import { failureOf } from './reason.js'
 import { asDigits, asSaid, COMPUTERS, IN, toYou } from './sound.js'
 import { sayable } from './speech.js'
 
@@ -228,7 +229,7 @@ export function openPassing({ notes, ask, tongues = () => [], trace, log, signal
       } catch (error) {
         if (signal.aborted) return false
         isMute = true
-        runs.push({ out: '', ms: Date.now() - began, failed: error instanceof Error && 'kind' in error ? String(error.kind) : errorKind(error) })
+        runs.push({ out: '', ms: Date.now() - began, failed: failureOf(error) })
       }
     }
     const page = Object.keys(kept).length ? withPassing(notes.page(), section, kept, now()) : undefined

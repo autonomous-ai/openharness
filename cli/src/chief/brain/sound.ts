@@ -6,6 +6,7 @@
 import { TONES, type Decision, type Tone } from '../types.js'
 import { buildersWords, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
 import type { Answer } from './look.js'
+import { jsonIn } from './reason.js'
 
 /** Vietnamese writes each syllable as a word. */
 const MOST = { en: { letters: 110, words: 20, asks: 8, topic: 4 }, vi: { letters: 110, words: 28, asks: 12, topic: 6 } }
@@ -267,8 +268,7 @@ export function sayText({ decision: d, why, asked, tongue = tongueOf(d.spoken) }
 
 /** What it said, or undefined when nothing can be read. */
 export function readSaid(text: string): { spoken: string; yes?: number; no?: number } | undefined {
-  let said: { spoken?: unknown; yes?: unknown; no?: unknown }
-  try { said = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)) as typeof said } catch { return undefined }
+  const said = jsonIn(text)
   if (typeof said?.spoken !== 'string' || !said.spoken.trim()) return undefined
   return { spoken: asSaid(said.spoken.replace(/^\s*\[\w+\]\s*/, '')), ...(Number.isInteger(said.yes) && { yes: said.yes as number }), ...(Number.isInteger(said.no) && { no: said.no as number }) }
 }

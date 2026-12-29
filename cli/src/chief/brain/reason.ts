@@ -5,6 +5,7 @@
  * The person comes before all of them. With looks on the same model the first word of an answer took 4.7 s, and 0.5 s
  * without (their first try, 2026-12-29). So while Talk holds them no look begins, and one that had is stopped and begins again.
  */
+import { errorKind } from '../../lib/log.js'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { ModelAccess } from '../types.js'
 
@@ -245,3 +246,10 @@ async function inPieces(stream: ReadableStream<Uint8Array>, onWords: (soFar: str
   if (!isOver) throw new LookFailed('unreachable')
   return { content: content.filter(Boolean), usage }
 }
+
+/** What a model wrote as JSON, whatever stands around it. Undefined: nothing that can be read. */
+export function jsonIn(written: string): Record<string, unknown> | undefined {
+  try { return JSON.parse(written.slice(written.indexOf('{'), written.lastIndexOf('}') + 1)) as Record<string, unknown> } catch { return undefined }
+}
+/** Why a call gave nothing, in a word. */
+export const failureOf = (error: unknown): string => (error instanceof Error && 'kind' in error ? String(error.kind) : errorKind(error))

@@ -24,7 +24,7 @@ import { DECISION_KINDS, type Decision, type Log, type PastAnswer, type Reader, 
 import type { Decisions } from './decisions.js'
 import { quoted } from './describe.js'
 import { prompt } from './prompts.js'
-import { LookFailed, reason, type LookAccess } from './reason.js'
+import { jsonIn, type LookAccess, LookFailed, reason } from './reason.js'
 import { known } from './recall.js'
 import { asks } from './still.js'
 
@@ -64,9 +64,6 @@ const ALL = 'all'
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
 const texts = (value: unknown, most: number): string[] => (Array.isArray(value) ? value.map(text).filter(Boolean).slice(0, most) : [])
 const words = (said: string): string[] => said.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
-function jsonIn(written: string): Record<string, unknown> | undefined {
-  try { return JSON.parse(written.slice(written.indexOf('{'), written.lastIndexOf('}') + 1)) as Record<string, unknown> } catch { return undefined }
-}
 
 /** In one pass the same answer has the same id on each computer that finds it, and when it is looked at again. */
 export const pastId = ({ agent, at }: Pick<PastAnswer, 'agent' | 'at'>, pass = PASS): string => `p${createHash('sha256').update(`${pass} ${agent} ${at}`).digest('hex').slice(0, 10)}`

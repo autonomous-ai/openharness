@@ -10,6 +10,7 @@ import type { Decisions } from './decisions.js'
 import { flat } from './describe.js'
 import { isBare, isYesOrNo, optionOf } from './heard.js'
 import { STILL_PROMPT, type Asking } from './look.js'
+import { failureOf } from './reason.js'
 import { PART, readStill, settledItself, stillText, writtenSince } from './still.js'
 
 /** It is asked soon after someone wrote to its agent, and else once in a minute. */
@@ -153,7 +154,7 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
       return 'over'
     } catch (error) {
       if (signal.aborted) return 'over'
-      const failed = error instanceof Error && 'kind' in error ? String(error.kind) : errorKind(error)
+      const failed = failureOf(error)
       trace({ id: step, title: `Whether ${id} still waits: no answer`, ms: Date.now() - began, runs: [{ out: '', ms: Date.now() - began, failed }], code: ['It stays on the light, and is asked again.'] })
       return 'unknown'
     }
