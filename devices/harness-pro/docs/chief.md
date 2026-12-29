@@ -55,10 +55,10 @@ Pro to computer:
 
 | Frame | Meaning |
 |---|---|
-| `voice.begin {agentId:"@chief"}`, bytes, `voice.end`, `voice.abort` | What the person says to Chief, as any voice note is sent. |
+| `voice.begin {agentId:"@chief"}`, bytes, `voice.end`, `voice.abort` | What the person says to Chief, as any voice note is sent. Its end is answered `voice.transcript {uploadId, text:""}` once the words are in, or none were made out: the note is over, and the light thinks on until `chief.say` or `chief.end`. Never `voice.error`. |
 | `chief.ack {id, offset}` | The bytes it holds of that clip; -1 refuses it. |
 | `chief.played {id, ok}` | The clip reached its end, or did not. |
-| `chief.control {op, id}` | `next` (tell me: `id` 0 is the big light, 1 to 5 a small one), `later`, `stop` (a touch cut Chief off), `quiet`, `voice` (quiet off), `wakeDisplay`. |
+| `chief.control {op, id}` | `next` (tell me: `id` 0 is the big light, 1 to 5 a small one), `later`, `stop` (a touch cut Chief off), `quiet`, `voice` (quiet off), `wakeDisplay`. A Pro set quiet says `quiet` again after each `chief.ready`: the computer keeps nothing of it. |
 
 No frame carries text for the screen. The Pro draws no words on the light.
 
@@ -80,7 +80,7 @@ Chief to devices:
 | Message | Answer |
 |---|---|
 | `{"type":"chiefLight","waiting":2}` | |
-| `{"type":"chiefSay","id":7,"text":"…","answers":"<voice>","listen":true}` | 200 taken; 409 no Pro, asleep, quiet or already speaking. No `answers`: Chief speaks first. |
+| `{"type":"chiefSay","id":7,"text":"…","answers":"<voice>","listen":true}` | 200 taken, and one `said` line tells what came of it; 409 no Pro, asleep or already speaking. No `answers`: Chief speaks first, and 409 while quiet. With it, 409 once the person said something newer. `id` from 1 to 2147483647. |
 | `{"type":"chiefEnd"}` | |
 | `{"type":"chiefSend","agentId":"…","text":"…"}` | `{"ok":true,"held":false}` once the agent took it (the green light follows), `held` when it waits for the agent's turn to end; `{"ok":false,"reason":"…"}`. |
 
@@ -153,4 +153,6 @@ adapter is used only when it scores higher on it.
 ## Trying it
 
 A test computer needs its own Pro, Claude Code, and its own relay key in `~/.config/harness/pro-relay.key`
-(`{"key":"…"}`, 0600). Never commit a key or use another tester's.
+(`{"key":"…","url":"https://…"}`, 0600). `url` is the relay's root, with the voice under `/elevenlabs` and the model beside
+it; no code holds it, as this repository is public. Without either, Chief says nothing and the log says why once. A test's
+relay may be `http` on 127.0.0.1 alone. Never commit a key or use another tester's.
