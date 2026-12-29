@@ -408,6 +408,13 @@ Chief to devices:
   code does after the first, among other projects too. What a sentence hangs on ("if the test passes") is never cut off. One that names a
   day or a time that has passed is over, and lines that are written again on another day are asked for anew. And with more said than the
   page has room for, the projects that moved longest ago lose it first, so that Think can always write.
+- **A line that is over** (`brain/holds.ts`). Think leaves a line on the page beside the very message that ended it, and Chief says it as
+  how things stand: of an evening's 23 lines eight were over. So each line is held against what the agents of its project and the
+  person said after it, every five minutes at most and each message once. Three quick answers name the message that ends it
+  (`prompts/think-nears.md`); they miss little and take much for an end that is none, so three more, with some thought and that message
+  alone, must all say so (`prompts/think-ends.md`). Think is told of it at its next turn, which begins for that alone too, with the
+  message beside the line, and writes the project again: it has the last word. A line that names a decision which still waits for them
+  is left as it is.
 - **A second reader of every answer** (`brain/reads.ts`). One word of the model, two seconds at most, says which way they chose, or
   that they want something of their own, want time, call it over, or said nothing to it at all. An answer goes to an agent only where
   that and code, or that and the model that talks, take their words the same; else Chief says back what it would send, and their yes
@@ -582,7 +589,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `events/<machine>/<agent>.jsonl`: each message, with its number and time | as an agent or the person writes; written anew where a prompt turns out to be a program's | about 7 MB a day for 50 busy agents | 30 days, and the oldest first past 1 GB; an agent's file when the agent is purged |
 | `state.json`: computers and agents, no model involved | on each change | under 100 KB | replaced |
 | `page.md`: what matters now, a time on every line; of each project what is said aloud | by Think | 8 KB of lines, 16 KB with what is said aloud | replaced; a line after three days |
-| `read.json`: the last message of each agent that Think was told | after each time | under 100 KB | replaced |
+| `read.json`: the last message of each agent that Think was told, and the agents of each project on the page | after each time | under 100 KB | replaced |
 | `looks.json`: what the three looks made of each agent's last messages | as they land, every two seconds at most | about 3 KB an agent | after a day, or as the agent is purged |
 | `rules.jsonl`: how the person wants things done, in their words, a line each time one is kept or dropped | when they say so | 200 bytes each | kept: the newest word on a rule stands |
 | `rules.md`: the rules that hold, for the person to read and change; `rules.was`: how Chief wrote it last | with each | 8 KB | replaced |

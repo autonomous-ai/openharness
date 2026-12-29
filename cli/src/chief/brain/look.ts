@@ -139,6 +139,8 @@ export async function lookAt(text: string, access: LookAccess, { only = [...NUMB
 const CHECK_THINKING = 1_000
 /** With 1,000 five of 26 real ones came to nothing: it was still thinking. */
 const ABOUT_THINKING = 1_500
+/** With 1,024 one of four came to nothing. */
+const ENDS_THINKING = 1_500
 /** Its standing prompt, `prompts/think-check.md`. */
 export const CHECK_PROMPT = 'think-check'
 
@@ -154,6 +156,9 @@ export const UNLIKE_PROMPT = 'think-unlike'
 /** What is said of a project aloud, `prompts/think-passing.md`, and whether its notes bear a sentence of that out, `prompts/think-borne.md`. */
 export const PASSING_PROMPT = 'think-passing'
 const BORNE_PROMPT = 'think-borne'
+/** Whether a line of the page is over (holds.ts): `prompts/think-nears.md` over what was said after it, `prompts/think-ends.md` over one message. */
+const NEARS_PROMPT = 'think-nears'
+export const ENDS_PROMPT = 'think-ends'
 
 /** What Think asks the model itself, with no session. */
 export interface Asking {
@@ -176,6 +181,10 @@ export interface Asking {
   passing(text: string, signal: AbortSignal): Promise<Reasoning>
   /** How sure it is that the notes bear a sentence of that out: the log of the odds. Not while the person comes first. */
   borne(text: string, signal: AbortSignal): Promise<number>
+  /** Which message comes closest to ending a line of the page, at a glance, and whether that one does, with some thought (holds.ts). Nobody
+   *  waits for them. */
+  nears(text: string, signal: AbortSignal): Promise<Reasoning>
+  ends(text: string, signal: AbortSignal): Promise<Reasoning>
 }
 
 export const asking = (access: LookAccess): Asking => ({
@@ -192,4 +201,6 @@ export const asking = (access: LookAccess): Asking => ({
     await untilFree()
     return oddsOf({ system: prompt(BORNE_PROMPT), text, access, of: 'yes', against: 'no', timeoutMs: LOOK_MS, signal })
   },
+  nears: (text, signal) => reason({ system: prompt(NEARS_PROMPT), text, access, thinking: 0, maxTokens: 350, timeoutMs: LOOK_MS, signal, last: true }),
+  ends: (text, signal) => reason({ system: prompt(ENDS_PROMPT), text, access, thinking: ENDS_THINKING, maxTokens: ENDS_THINKING + 1_000, timeoutMs: LOOK_MS, signal, last: true }),
 })

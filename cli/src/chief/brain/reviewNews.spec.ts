@@ -1,14 +1,16 @@
 /** What an agent writes while it works on is told once, and what it asks is looked at once it stops: whatever comes in between. And what waits for
- *  the person is not taken back as another text of the looks reads it anew. Made-up words. */
+ *  the person is not taken back as another text of the looks reads it anew. And what stands on its page is held against what comes after it.
+ *  Made-up words. */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
-import type { Answer } from './look.js'
+import type { Answer, Run } from './look.js'
 import { openNotes, type Notes } from './notes.js'
+import { stamp, writeSection } from './page.js'
 import type { Session } from './session.js'
 import { FakeReader, folder } from './testing/fakes.js'
 import { openThink, type Think } from './think.js'
@@ -21,8 +23,10 @@ let asked: string[], looked: string[]
 let answers: (text: string) => Promise<string>
 /** By which text they look, and what the look of that number makes of what it reads: nothing, where it gives no answer. */
 let by: string, looks: (text: string, n: number) => Answer | undefined
+/** What its session's tools did in the turn it is in, and what is made of a line of its page. */
+let tools: NonNullable<Run['tools']>, ends: (text: string) => boolean
 const start = (): void => {
-  const session: Session = { ask: async (text) => { asked.push(text); return { text: await answers(text), tokens: 1 } }, close: async () => {} }, none = async () => ({ text: '', ms: 1 })
+  const session: Session = { ask: async (text) => { asked.push(text); tools = []; const said = await answers(text); return { text: said, tokens: 1, run: { out: said, ms: 1, tools } } }, close: async () => {} }, none = async () => ({ text: '', ms: 1 })
   think = openThink({
     folder: dir, reader, decisions, notes, session, log: () => {}, timed: true,
     ask: { by, look: async (text, { onAnswer, only = [1, 2, 3] }) => {
@@ -30,7 +34,8 @@ const start = (): void => {
       const all = only.map((n) => [n, looks(text, n)] as const)
       for (const [n, answer] of all) if (answer) onAnswer?.(answer, n)
       return { answers: all.flatMap(([, answer]) => answer ?? []), failed: all.flatMap(([, answer]) => (answer ? [] : ['model' as const])), runs: [] }
-    }, check: none, still: none, say: none, about: none, unlike: none, passing: none, borne: async () => 6 },
+    }, check: none, still: none, say: none, about: none, unlike: none, passing: none, borne: async () => 6,
+    nears: async (text) => ({ text: JSON.stringify({ message: 1, over: ends(text) }), ms: 1 }), ends: async (text) => ({ text: JSON.stringify({ over: ends(text) }), ms: 1 }) },
   })
 }
 const pass = (minutes: number) => vi.advanceTimersByTimeAsync(minutes * MINUTE)
@@ -43,6 +48,8 @@ beforeEach(async () => {
   answers = async () => 'ok'
   by = 'the old text'
   looks = () => no
+  tools = []
+  ends = () => false
   const book = new Book(folder())
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   notes = await openNotes({ book, log: () => {} })
@@ -193,4 +200,55 @@ it('T8 one from before that a second look had brought comes again by the next on
   await readAnew(); expect(isOpen()).toBe(false)
   looks = (text) => (text.includes('left alone') ? { ...yes, need: 'stands' } : no); await pass(10)
   expect(decisions.open()).toMatchObject([{ question: 'Print the sign for the door?', brought: 'again' }])
+})
+
+describe('a line of its page that a later message ended', () => {
+  const write = (...lines: string[]): void => {
+    const page = writeSection(notes.page(), 'Shop', lines, Date.now())
+    if (!page.ok) throw new Error(page.why)
+    notes.writePage(page.page)
+    tools.push({ name: 'mcp__chief__write_page', in: JSON.stringify({ project: 'Shop', lines }), out: 'Written.', ms: 1 })
+  }
+  const now = (): string => `(${stamp(Date.now())})`
+  /** The sign is on its way and stands on the page; then it hangs, which Think is told, and it leaves the line as it is. */
+  const hangs = async (): Promise<string> => {
+    const line = `The sign over the door comes at three ${now()}`
+    answers = async (text) => { if (text.includes('comes at three.')) write(line); return 'ok' }
+    ends = (text) => /The line, on Shop:\nThe sign over the door comes at three/.test(text) && text.includes('The sign hangs over the door.')
+    reader.write(lead, 'person', 'Order the sign.', { state: 'working' })
+    reader.write(lead, 'agent', 'The sign over the door comes at three.', { state: 'idle' })
+    await pass(2)
+    expect(notes.page()).toContain(line)
+    reader.write(lead, 'person', 'And hang it.', { state: 'working' })
+    await pass(4)
+    reader.write(lead, 'agent', 'The sign hangs over the door.', { state: 'idle' })
+    return line
+  }
+  const over = (): string[] => asked.filter((one) => one.includes('OVER ON YOUR PAGE'))
+
+  it('is told to it once, with that message and the project as it stands, though no agent has news', async () => {
+    const line = await hangs()
+    await pass(10)
+    expect(told('| The sign hangs over the door.')).toBe(2)
+    expect(over()).toHaveLength(1)
+    expect(over()[0]).toContain(`Shop\n- ${line}\nOver: ${line}\nEnded by what was said to or by Lead:\n#4 · 29 Dec 14:07 · the agent:\n| The sign hangs over the door.`)
+    expect(over()[0]).not.toContain('WHAT IS NEW')
+    expect(over()[0]).toMatch(/\n\nNow your tools\.$/)
+    const n = asked.length; await pass(30); expect(asked).toHaveLength(n)
+  })
+  it('and once more where it gave no answer to that', async () => {
+    await hangs()
+    const before = answers; let fails = 1
+    answers = async (text) => { if (text.includes('OVER ON YOUR PAGE') && fails-- > 0) throw new Error('no answer'); return before(text) }
+    await pass(20)
+    expect(over()).toHaveLength(2)
+  })
+  it('is known over a restart too, by the agents of its project', async () => {
+    const line = await hangs()
+    await pass(1)
+    await think.close(); asked = []; start()
+    await pass(10)
+    expect(over()).toHaveLength(1)
+    expect(over()[0]).toContain(line)
+  })
 })
