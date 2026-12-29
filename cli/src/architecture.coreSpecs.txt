@@ -80,6 +80,7 @@ cliSecretDelete.spec.ts
 cloud/bridge.socket.spec.ts
 cloud/service.spec.ts
 commandHost.spec.ts
+config/accountFolderEnv.spec.ts
 config/env.spec.ts
 config/envFields.spec.ts
 config/envFields.win32.spec.ts

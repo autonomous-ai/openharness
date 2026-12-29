@@ -15,7 +15,7 @@ import type { AgentEngine } from '../engines/types.js'
 import { lookupPaneEngineProcess, resolvePaneEngineProcess } from './paneEngineProcess.js'
 import { codeOrLength } from './log.js'
 import { paneServers } from './paneServers.js'
-import { restoreRuntimeOf, terminalSurvey, type RestoreAgentsDeps, type SurveyListing } from './restoreAgents.js'
+import { restoreRuntimeOf, terminalSurvey, type RestoreAgentsDeps, type RestoreLaunch, type SurveyListing } from './restoreAgents.js'
 import { canRestart, type RestartableBackend, type TerminalBackend } from './terminalBackend.js'
 import { terminalRuntimeLabel } from './terminalRuntime.js'
 import type { TerminalRuntimeRef } from './terminalTypes.js'
@@ -39,6 +39,8 @@ export interface RestoreTerminalsOptions {
 export type RestoreTerminals = Required<Pick<RestoreAgentsDeps,
   'restorable' | 'survey' | 'waitingPane' | 'liveProcess' | 'createPane' | 'respawn' | 'probeProcess' | 'paneState'
   | 'clearRemainOnExit' | 'killPane'>>
+
+const isPath = (name: string): boolean => name.toLowerCase() === 'path'
 
 export function restoreTerminals(options: RestoreTerminalsOptions): RestoreTerminals {
   const restoring = (runtime: TerminalRuntimeRef): RestartableBackend | undefined => {
@@ -71,6 +73,14 @@ export function restoreTerminals(options: RestoreTerminalsOptions): RestoreTermi
     const instead = options.newPanesOn?.(own)
     return instead && canRestart(instead) ? instead : own
   }
+  /** The launch's variables over those its pane adds on Windows, but for PATH: the pane's holds grid's folder and
+   *  Harness's Node, and the two names, `Path` and `PATH`, are one there, of which the host kept either by chance. */
+  const paneEnv = ({ env = {}, paneLaunch }: Pick<RestoreLaunch, 'env' | 'paneLaunch'>) => {
+    const own = paneLaunch?.env ?? {}
+    const names = Object.keys(own).some(isPath) ? Object.keys(env).filter((name) => !isPath(name)) : Object.keys(env)
+    const merged = { ...own, ...Object.fromEntries(names.map((name) => [name, env[name]!])) }
+    return Object.keys(merged).length ? { env: merged } : {}
+  }
   return {
     restorable,
     survey,
@@ -83,8 +93,8 @@ export function restoreTerminals(options: RestoreTerminalsOptions): RestoreTermi
         label: options.label(entry.engine),
         command: launch.argv,
         ...control,
-        ...(launch.env ? { env: launch.env } : {}),
         ...launch.paneLaunch,
+        ...paneEnv(launch),
       })
       if (created.state !== 'succeeded') return { ok: false, reason: created.reason }
       paneServers.made(entry.agentId, created.runtime, created.server)
@@ -97,8 +107,8 @@ export function restoreTerminals(options: RestoreTerminalsOptions): RestoreTermi
         ...control,
         ...(server ? { server } : {}),
         cwd: options.cwd,
-        ...(launch.env ? { env: launch.env } : {}),
         ...launch.paneLaunch,
+        ...paneEnv(launch),
       })
       // As the core starts no pass has named the server of a pane older than it: the respawn did, and proved the pane.
       if (result.state === 'succeeded' && !server) paneServers.made(agentId, runtime, result.server)

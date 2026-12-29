@@ -1,5 +1,5 @@
 import { ENV_FIELD_NAMES } from '../config/env.js'
-import { loadEnvFile } from '../config/loadEnv.js'
+import { leaveOutAccountFolders, loadEnvFile } from '../config/loadEnv.js'
 import { isAgentSessionVariable } from './agentSessionEnv.js'
 
 /**
@@ -135,5 +135,7 @@ export function narrowOwnEnvironment(env: NodeJS.ProcessEnv = process.env, platf
   const line = startEnvLine(env, kept)
   for (const name of Object.keys(env)) if (!(name in kept)) delete env[name]
   loadEnvFile(env)
+  // The file can name one again (config/loadEnv.ts).
+  leaveOutAccountFolders(env)
   return line
 }
