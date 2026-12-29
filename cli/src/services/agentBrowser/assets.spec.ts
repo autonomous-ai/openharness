@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { request, type Server } from 'node:http'
@@ -271,6 +271,59 @@ describe('browser assets', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  /**
+   * The tool server as the image runs it, over a stand-in for playwright-core whose one tab's CDP session opens after
+   * `openMs`; it is asked one `window` and answers it.
+   */
+  async function windowOf(openMs: number): Promise<unknown> {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-browser-tools-'))
+    try {
+      for (const name of assetNames().filter(name => name.endsWith('.mjs'))) writeFileSync(join(dir, name), onDisk(name))
+      const fake = join(dir, 'node_modules', 'playwright-core')
+      mkdirSync(fake, { recursive: true })
+      writeFileSync(join(fake, 'package.json'), JSON.stringify({ name: 'playwright-core', type: 'module', main: 'index.js' }))
+      writeFileSync(join(fake, 'index.js'), `import { EventEmitter } from 'node:events'
+const session = {
+  send: async (method, params) => {
+    if (method === 'Browser.getWindowForTarget') return { windowId: 1, bounds: { windowState: 'normal' } }
+    if (method === 'Browser.setWindowBounds') { session.size = params.bounds; return {} }
+    if (method === 'Browser.getWindowBounds') return { bounds: session.size }
+    return {}
+  },
+}
+const context = { pages: () => [page], newCDPSession: () => new Promise(done => setTimeout(() => done(session), ${openMs})) }
+const page = Object.assign(new EventEmitter(), { isClosed: () => false, context: () => context })
+const browser = Object.assign(new EventEmitter(), { contexts: () => [context] })
+export const chromium = { connectOverCDP: async () => browser }
+`)
+      const child = spawn(process.execPath, [join(dir, 'browser-tools.mjs')], { stdio: ['pipe', 'pipe', 'ignore'] })
+      const answered = new Promise<unknown>((done, fail) => {
+        let out = ''
+        const timer = setTimeout(() => fail(new Error('no answer in 10 s')), 10_000)
+        child.stdout!.on('data', (chunk: Buffer) => {
+          out += chunk.toString()
+          if (!out.includes('\n')) return
+          clearTimeout(timer)
+          done(JSON.parse(out.split('\n')[0]!))
+        })
+      })
+      child.stdin!.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'window', params: { width: 900, height: 700 } })}\n`)
+      try {
+        return await answered
+      } finally {
+        child.stdin!.end()
+        await new Promise(done => child.once('exit', done))
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  // A fresh tool server's first line may be a window: the panel sizes Chrome before any command or text.
+  it('a window as the very first request sizes the window', async () => {
+    await expect(windowOf(0)).resolves.toEqual({ jsonrpc: '2.0', id: 1, result: { width: 900, height: 700 } })
   })
 
   it('browser-tools.json names exactly the eleven tools', () => {
