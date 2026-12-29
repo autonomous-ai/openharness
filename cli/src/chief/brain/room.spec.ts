@@ -42,6 +42,12 @@ describe('words in the room', () => {
     for (const heard of ['Hmm, I have to think about it.', 'Um, let me see.']) expect(to(heard), heard).not.toBe('room')
     for (const heard of ['Peter, did you lock the door', 'Anna, are you coming to lunch']) for (const stood of [QUIET, ASKED]) expect(to(heard, stood), heard).toBe('room')
   })
+  it('who is called by name is not Chief, with a question before them as well', () => {
+    for (const heard of ['Anna, dinner is ready', 'Tom, your taxi is here', 'Anna, the kids are here', "Anna, it's for you", 'Tom, I am coming', 'Anna, wait for me', 'Anna, come down please', 'Anna, that looks nice', 'Minh, xuống đây', 'anh Minh ơi xuống nhận hàng', 'chị Lan ơi có khách'])
+      for (const stood of [QUIET, ASKED]) expect(to(heard, stood), heard).toBe('room')
+    // What is an answer whoever it is said to, is heard: a first word before a comma is more often no name.
+    for (const heard of ["Frankly, I don't know", 'Seriously, you decide', 'Hmm, tonight']) expect(to(heard, ASKED), heard).not.toBe('room')
+  })
   it('what they ask beside it is asked of Chief', () => {
     for (const heard of ['I was at lunch, what is new', 'the traffic was bad, what did I miss', 'I had lunch, go on']) expect(to(heard), heard).not.toBe('room')
   })

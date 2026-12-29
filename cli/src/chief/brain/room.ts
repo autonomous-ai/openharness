@@ -33,7 +33,7 @@ const CLOCK = whole(`(?:(?:it s|it is|at|about|around|by|exactly|almost|nearly|a
 const IN_THE_ROOM = has('right here|over (?:here|there)|on (?:your|his|her) (?:desk|table|chair|shelf|left|right)|behind (?:you|me)|next to (?:you|me|him|her|the)|(?:up|down)stairs|next door|đằng (?:kia|này|đó)|ở (?:kia|kìa|đây nè)|trên (?:bàn|kệ|lầu)|dưới (?:nhà|bàn|đất|lầu)|ngoài (?:cửa|sân|đường)|trong (?:tủ|bếp|phòng|túi)|trước cửa|bên cạnh|kìa')
 const PLACE = has('in the (?:\\p{L}+ )?(?:kitchen|room|hallway|drawer|fridge|car|garage|bag|box|cupboard|office|corner|back)|at the (?:\\p{L}+ )?(?:door|gate|front|back|reception|entrance|corner)|on the (?:\\p{L}+ )?(?:desk|table|chair|shelf|floor|counter|wall|left|right|door)|under the|outside|inside|tầng|chỗ (?:này|kia|đó)|ở đây|ở trên|ở dưới')
 /** Signs of a person's own day: what they were asked may be answered with one, "at lunch", "my wife says no". A first word before a
- *  comma is one of a name, and more often of nothing: "Honestly, I don't know". Only what is asked of a name is somebody else's then. */
+ *  comma is one of a name, and may be of nothing: "Frankly, I don't know". It is an answer where all after it is one. */
 const FOOD = 'speaks of food', DAY_OF = 'is about their day, or somebody\'s', TIME = 'is a time and nothing more', BY_NAME = 'is said to somebody by name'
 const THEIR_DAY = new Set([FOOD, DAY_OF, TIME])
 /** What people in a room, a phone or a device speak of. 2: that alone says so. */
@@ -74,7 +74,7 @@ function namesSomebody(heard: string, agents: ChiefAgent[]): boolean {
   const said = heard.normalize('NFC').trim(), found = /^(?:(?:hey|hi|yo|ok|okay|oh|no|yes|yeah|thanks|sorry|hello),? )?(\p{Lu}\p{Ll}+),/iu.exec(said)?.[1] ?? /(?:^|\s)(?:anh|chị|em|cô|chú|bác|ông|bà|bạn) (\p{Lu}\p{Ll}+)(?= ơi| à|,|$)/u.exec(said)?.[1]
   return found !== undefined && /^\p{Lu}/u.test(found) && !NO_PERSON.has(found.toLowerCase()) && !isHum(found) && !isNoise(found) && !mentioned(agents, `tell ${found}`).some(({ score }) => score >= SURE)
 }
-const NO_PERSON = new Set('chief yes no ok okay well so and now right sure thanks sorry please actually maybe hello hi hey great good fine today tomorrow first second third also then oh wait listen look honestly basically alright cool perfect nope yeah later again next stop anyway but because if when monday tuesday wednesday thursday friday saturday sunday'.split(' '))
+const NO_PERSON = new Set('chief personally both whatever ugh yes no ok okay well so and now right sure thanks sorry please actually maybe hello hi hey great good fine today tomorrow first second third also then oh wait listen look honestly basically alright cool perfect nope yeah later again next stop anyway but because if when monday tuesday wednesday thursday friday saturday sunday'.split(' '))
 
 /** Whom [heard] is for, and by what. */
 export function forWhom(heard: string, { agents, waits, asked, before = '', isNear = false }: Stood): Whom {
@@ -104,9 +104,10 @@ export function forWhom(heard: string, { agents, waits, asked, before = '', isNe
   if (against < 2 && picked) return chief('it is about what waits for them')
   if (against < 2 && isNamed) return chief('it names an agent of theirs')
 
-  const isOurs = picked !== null || named.length > 0 || isNear || waits.some(({ topic }) => shares(heard, topic)) || (asked !== undefined && shares(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`))
+  const isOurs = picked !== null || named.length > 0 || isNear || waits.some(({ topic }) => shares(heard, topic)) || (asked !== undefined && shares(heard, `${asked.question} ${isToSomebody ? '' : asked.spoken} ${asked.options.join(' ')}`))
     || WORK.test(said) || LOUD.test(said) || TO_DO.test(said) || isForChief(heard) || [asksPicture, asksStatus, asksView, wantsMore, asksBackground, asksDecided, saysBye, saysThanks].some((asks) => asks(heard)) || shortOf(heard) !== undefined || (asksBeside(heard) && !isToSomebody)
-  const mayAnswer = before.trim().endsWith('?') && signs.every(({ weight, is }) => weight < 2 || THEIR_DAY.has(is) || (is === BY_NAME && !isQuestion(heard) && !asksBeside(heard)))
+  const isAnswer = (words: string): boolean => words !== heard && !isQuestion(words) && (doubts(words) || leavesIt(words) || understood({ options: [], ...asked, spoken: asked?.spoken ?? before }, words) !== undefined)
+  const mayAnswer = before.trim().endsWith('?') && signs.every(({ weight, is }) => weight < 2 || THEIR_DAY.has(is) || (is === BY_NAME && isAnswer(heard.replace(/^[^,]*,\s*/u, ''))))
   if (against >= 2 && !isOurs && !mayAnswer) return { to: 'room', why: `it ${signs.map(({ is }) => is).join(' and ')}, and names nothing of theirs` }
   return { to: 'unsure', why: against && isOurs ? `it ${signs[0].is}, and may be about something of theirs` : isOurs ? 'it may be about something of theirs' : 'nothing in it tells' }
 }
