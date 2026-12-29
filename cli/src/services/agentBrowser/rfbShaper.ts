@@ -332,11 +332,10 @@ export class RfbShaper {
     }
     // The viewer sends Enter, Tab and BackSpace as keys around a text (#6424); a control inside one is no commit.
     if (/[\u0000-\u001f\u007f]/.test(text)) return this.shut('RFB text message holds a control character')
-    // Some input methods commit a letter and its marks apart.
-    text = text.normalize('NFC')
     // ASCII and the keymap's letters arrive whole as keys wherever the focus is; any text does with no press since the
-    // focus may have left the page, into whatever has it.
-    if (!this.at || [...text].every(char => AS_KEYS.has(char))) return this.keys(text)
+    // focus may have left the page, into whatever has it. Some input methods commit a letter and its marks apart: NFC
+    // decides, and an insert takes the text as committed.
+    if (!this.at || [...text.normalize('NFC')].every(char => AS_KEYS.has(char))) return this.keys(text)
     const waiting: Waiting = { text, held: [], heldBytes: 0 }
     this.waiting = waiting
     // Whatever answers first ends the wait; a later answer finds it over and does nothing.
@@ -352,9 +351,9 @@ export class RfbShaper {
     asked.then(done, () => done('unknown'))
   }
 
-  /** A press and release per code point. */
+  /** A press and release per code point, in NFC: the keymap holds precomposed letters. */
   private keys(text: string): void {
-    for (const char of text) {
+    for (const char of text.normalize('NFC')) {
       const sym = keysym(char.codePointAt(0)!)
       this.output(keyEvent(true, sym))
       this.output(keyEvent(false, sym))
