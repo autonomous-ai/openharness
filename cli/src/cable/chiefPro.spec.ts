@@ -131,6 +131,7 @@ function deskOf(over: Partial<Pick<ChiefDeskDeps, 'voice'>> = {}) {
     voice: vi.fn(async (): Promise<VoiceAccess | null> => voiceOf()),
     start: vi.fn(() => ({ stop: stopped })),
     connected: vi.fn(),
+    left: vi.fn(),
     wakeDisplay: vi.fn(),
     soon: vi.fn(),
     here: vi.fn<() => void>(),
@@ -1236,6 +1237,16 @@ describe('two Pros, one talk', () => {
     // Its own word on the same end comes late.
     one.control('over', { by: 'silence' })
     expect(overs(lines)).toHaveLength(1)
+  })
+
+  it('the last that is unplugged is told of: they are not to be spoken to here any more', () => {
+    const { deps, plug } = deskOf()
+    const [one, two] = [plug(), plug()]
+    one.pro.close()
+    expect(deps.left).not.toHaveBeenCalled()
+    two.pro.close()
+    two.pro.close()
+    expect(deps.left).toHaveBeenCalledOnce()
   })
 
   it('Chief begins on the Pro they touched last and on no other, and only where they are', async () => {

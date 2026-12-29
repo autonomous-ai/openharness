@@ -24,7 +24,7 @@ function setup(over: Partial<ChiefSharingDeps> = {}, rows: ListedMachine[] = [ro
     machines: { list: () => ({ machines: rows, source }), find: (id) => rows.find((one) => one.machineId === id), refresh: vi.fn(async () => null) },
     linked: (id) => id !== 'theirs',
     ask: async (id, payload) => { asked.push([id, payload]); return { error: 'BAD_REQUEST' } },
-    tell: (line) => { told.push(line); return true }, without: (body) => body(), changed: vi.fn(), volume: vi.fn(), log: (line) => { logged.push(line) }, ...over,
+    tell: (line) => { told.push(line); return true }, without: (body) => body(), changed: vi.fn(), volume: vi.fn(), over: vi.fn(), log: (line) => { logged.push(line) }, ...over,
   })
   return { sharing, logged, asked, told }
 }
@@ -76,6 +76,36 @@ describe('what happens here', () => {
     sharing.alive('b'); sharing.gone('b'); sharing.alive('b'); sharing.alive('b'); sharing.back('c'); sharing.chiefWent(); sharing.stop()
     expect([await sharing.take('d1-aaa'), await sharing.take('d2-aaa')]).toEqual([true, false])
     expect(did).toEqual(['proCame', 'chiefCame', 'wrote 2026-12-29T03:00:00.000Z', 'listed', 'gone b', 'back b', 'back c', 'chiefWent', 'stop'])
+  })
+
+  it('goes on to the engine: what they do here, and a talk that is on; and with none this is the only computer', async () => {
+    const did: string[] = []
+    for (const name of ['proCame', 'proWent', 'acted', 'talks'] as const) vi.spyOn(Share.prototype, name).mockImplementation((...args: unknown[]) => { did.push([name, ...args].join(' ')) })
+    const begins = vi.spyOn(Share.prototype, 'mayBegin', 'get').mockReturnValue(false)
+    const { sharing } = setup()
+    // Nobody has a Pro here: its code is not read for an unlock.
+    sharing.acted(); sharing.talks(true); sharing.proWent()
+    expect(sharing.mayBegin()).toBe(true)
+    sharing.proCame(); sharing.acted(); sharing.talks(true); sharing.talks(false); sharing.proWent()
+    await vi.waitFor(() => expect(did).toEqual(['proCame', 'acted', 'talks true', 'talks false', 'proWent']))
+    expect(sharing.mayBegin()).toBe(false)
+    expect(begins).toHaveBeenCalledOnce()
+    sharing.stop()
+  })
+
+  it('ends a talk here that was taken over at another computer, and tells its Chief that one is on there', async () => {
+    const over = vi.fn(), at = copy(), { sharing, told } = setup({ over, ask: async () => ({ ok: true }) })
+    sharing.proCame(); sharing.chiefCame(); sharing.acted(); sharing.talks(true)
+    const there = new Book(join(dataDir, 'there'))
+    const here = { n: 5, w: new Date(Date.now() + 1_000).toISOString(), pro: true, talk: true }
+    expect(await sharing.heard('b', { me: there.me, have: none(), base: none(), since: new Date().toISOString(), at: { ...here, talk: false, n: 0 } })).toMatchObject({ chief: { at: { n: 1, pro: true, talk: true } } })
+    expect(over).not.toHaveBeenCalled()
+    expect(await sharing.heard('b', { move: { ...here, w: new Date(Date.now() + 2_000).toISOString() }, seen: true })).toEqual({ ok: true })
+    expect(over).toHaveBeenCalledOnce()
+    expect(told).toEqual(expect.arrayContaining([{ seen: true }, { talks: true }]))
+    expect(await sharing.heard('b', { move: { n: -1 } })).toEqual({ error: 'BAD_REQUEST' })
+    expect(JSON.parse(readFileSync(join(at, 'share.json'), 'utf8'))).toEqual({ n: 1 })
+    sharing.stop()
   })
 
   it('asks the account\'s own computers that are pinned here and on', async () => {

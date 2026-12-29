@@ -1862,9 +1862,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       return { stop: () => { void running.then((process) => process.stop(), () => {}) } }
     },
     connected: () => part.call('chief', () => chiefSharing.proCame()),
-    here: () => {},
-    talking: () => {},
-    mayBegin: () => true,
+    left: () => part.call('chief', () => chiefSharing.proWent()),
+    here: () => part.call('chief', () => chiefSharing.acted()),
+    talking: (is) => part.call('chief', () => chiefSharing.talks(is)),
+    mayBegin: () => chiefSharing.mayBegin(),
     wakeDisplay: createDisplayWake(log),
     soon: () => chiefLine.warm(),
     volumes: chiefVolume,
@@ -1877,6 +1878,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     without: (body) => chief.without(body),
     changed: () => part.call('dial', () => holdLane()),
     volume: (pro, level) => part.call('chief', () => { if (chiefVolume.heard(pro, level)) chief.volumesHeard() }),
+    over: () => part.call('chief', () => chief.over()),
   })
   const chiefLine = createChiefLine({
     open: deps.chief?.line ?? ((machineId) => openDaemon({ ...whereFor(undefined), dataDir: core.dataDir }, machineId)),
@@ -5436,6 +5438,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     quota: quotaHandler((who, stop) => part.call('notices', () => quotaReported(who, stop))),
     unlock: unlockHandler(() => {
       chiefLines.locked(false)
+      part.call('chief', () => chiefSharing.acted())
       part.call('dial', () => cable.wake())
     }),
     // A development build is installed and tried on a Pro all day, also with nobody at the computer: its lock leaves it lit.
@@ -6186,6 +6189,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     settings: (id, patch) => part.call('dial', () => cable.setSettings(id, patch as Parameters<CableFleet['setSettings']>[1])
       .then((result) => { if (!result.ok) log(`[cable] settings for ${id || 'no device'}: ${codeOrLength(result.error)}`) })),
     windowFocus: (next) => {
+      // They went to another agent in a window here. What is told as the core connects is what was so already.
+      if (next.voice && focus.voice && next.voice.agentId !== focus.voice.agentId) part.call('chief', () => chiefSharing.acted())
       focus = next
       // State replay after a service restart carries windowFocus, without another appFocus event.
       const selected = next.voice

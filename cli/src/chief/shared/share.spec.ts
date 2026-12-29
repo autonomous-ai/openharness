@@ -32,6 +32,8 @@ class Computer {
   /** Chief's own process: its Book, while it runs. */
   chief: Book | null = null
   starts = 0
+  /** How often a talk here was taken over elsewhere. */
+  overs = 0
   share = this.start()
   constructor(readonly id: string) { net.push(this) }
 
@@ -45,7 +47,7 @@ class Computer {
         try { return await body() } finally { if (ran) this.run() }
       },
       ask: (to, payload, timeoutMs) => ask(this, net.find(({ id }) => id === to)!, payload, timeoutMs),
-      tell: (line) => { this.told.push(line) }, log: (line) => { this.lines.push(line) }, volume: (pro, level) => { this.volumes.push(`${pro} ${level}`) }, now: () => Date.now() + this.skew,
+      tell: (line) => { this.told.push(line) }, log: (line) => { this.lines.push(line) }, volume: (pro, level) => { this.volumes.push(`${pro} ${level}`) }, over: () => { this.overs++ }, now: () => Date.now() + this.skew,
     })
   }
   /** A Pro is plugged in, and Chief comes up. */
@@ -63,6 +65,12 @@ class Computer {
   decide(id: string, more: object = {}): void { this.chief!.write('decisions', { id, t: '', agent: 'a', question: '', spoken: '', why: '', facts: [], options: [], ...more }); this.share.wrote() }
   get talk(): string[] { return this.file('talk').split('\n').filter(Boolean).map((line) => (JSON.parse(line) as { heard: string }).heard).sort() }
   file(kind: string): string { const path = join(this.folder, `${kind}.jsonl`); return existsSync(path) ? readFileSync(path, 'utf8') : '' }
+  /** They touch its Pro; with [talk] they begin one by it, or take it over. */
+  async touch(talk = false): Promise<void> { this.share.acted(); if (talk) this.share.talks(true); await quiet() }
+  /** The devices process started again, its Pro still there. */
+  async restart(): Promise<void> { this.share.stop(); this.share = this.start(); await this.plug() }
+  /** Whether a talk is on at another computer, as its Chief was last told. */
+  get talks(): boolean | undefined { return this.told.findLast((line): line is { talks: boolean } => 'talks' in line)?.talks }
   get thinks(): boolean | undefined { return this.told.findLast((line): line is { thinks: boolean } => 'thinks' in line)?.thinks }
 }
 
@@ -284,7 +292,7 @@ describe('the one that thinks', () => {
     desk.share.proCame(); desk.run()
     await quiet()
     // What came into its files while it opened them is told of first.
-    expect(desk.told).toEqual([{ shared: true }, { thinks: true }])
+    expect(desk.told).toEqual([{ shared: true }, { talks: false }, { thinks: true }])
   })
 
   it('is the one whose Pro came last, from where the one before had thought to, and back again', async () => {
@@ -448,6 +456,189 @@ describe('the one that thinks', () => {
     laptop.share = laptop.start()
     await laptop.plug()
     expect(laptop.told.findLast((line) => 'thinks' in line)).toEqual({ thinks: true, from: '2026-12-29T02:59:00.000Z' })
+  })
+})
+
+describe('where they are', () => {
+  let desk: Computer, laptop: Computer
+  /** Where Chief may begin a talk. */
+  const where = (): string[] => net.filter(({ share }) => share.mayBegin).map(({ id }) => id)
+  beforeEach(async () => {
+    [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    await desk.plug()
+    await pass(1_000)
+    await laptop.plug()
+  })
+
+  it('is where a Pro came last until they do anything, and then where they did it last, however far apart the clocks are', async () => {
+    expect(where()).toEqual(['laptop'])
+    for (const { share } of net.splice(0)) share.stop();
+    [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    laptop.skew = 3 * 60 * 60_000
+    await desk.plug(); await laptop.plug()
+    for (const one of [desk, laptop, desk]) {
+      await one.touch()
+      expect(where()).toEqual([one.id])
+    }
+  })
+
+  it('is one of two that they touched in the same moment', async () => {
+    desk.share.acted(); laptop.share.acted()
+    await quiet()
+    expect(where()).toHaveLength(1)
+  })
+
+  it('is told at once where Chief is at work and nowhere else, and while they stay once in 30 s, for that Chief to know they are there', async () => {
+    const mini = new Computer('mini')
+    sent = []; laptop.told.length = 0
+    await desk.touch()
+    expect(sent.map(({ to }) => to)).toEqual(['laptop'])
+    expect(sent[0]!.bytes).toBeLessThan(150)
+    expect(laptop.told).toEqual([{ seen: true }])
+    for (let i = 0; i < 20; i++) await desk.touch()
+    expect(sent).toHaveLength(1)
+    await pass(HERE_MS)
+    sent = []; laptop.told.length = 0
+    await desk.touch(); await desk.touch()
+    expect(sent.map(({ to }) => to)).toEqual(['laptop'])
+    expect(laptop.told).toEqual([{ seen: true }])
+    expect(mini.told).toEqual([])
+  })
+
+  it('is still so after the devices started again, on either', async () => {
+    await desk.touch(); await laptop.touch(); await desk.touch()
+    await laptop.restart()
+    expect(where()).toEqual(['desk'])
+    await desk.restart()
+    expect(where()).toEqual(['desk'])
+  })
+
+  it('is where there is a Pro: one that was unplugged begins no talk, and what they did meanwhile counts when it is back', async () => {
+    await desk.touch()
+    desk.share.proWent()
+    await quiet()
+    expect(where()).toEqual(['laptop'])
+    await laptop.touch()
+    await desk.plug()
+    expect(where()).toEqual(['laptop'])
+  })
+
+  it('is known again of a word that was lost with the next exchange, and of a computer out of reach nothing is waited for', async () => {
+    cut.add('desklaptop')
+    await desk.touch()
+    // Neither can know better.
+    expect(where()).toEqual(['desk', 'laptop'])
+    cut.clear()
+    await pass(HERE_MS)
+    expect(where()).toEqual(['desk'])
+    desk.isOn = false
+    laptop.share.gone('desk')
+    expect(laptop.share.mayBegin).toBe(false)
+    await pass(GONE_MS)
+    expect(laptop.share.mayBegin).toBe(true)
+  })
+
+  it('is nowhere until the others were heard', async () => {
+    laptop.isStarting = true
+    await pass(1_000)
+    const air = new Computer('air')
+    await air.plug()
+    expect(air.share.mayBegin).toBe(false)
+    laptop.isStarting = false
+    await pass(FIRST_MS / 2)
+    expect(where()).toEqual(['air'])
+  })
+})
+
+describe('a talk', () => {
+  let desk: Computer, laptop: Computer
+  beforeEach(async () => {
+    [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    await desk.plug()
+    await laptop.plug()
+    await desk.touch()
+  })
+
+  it('is on at one: Chief begins none elsewhere, also where they touch another Pro meanwhile, and looks give way there', async () => {
+    desk.share.talks(true)
+    await quiet()
+    expect(laptop.talks).toBe(true)
+    // Something else on the other Pro is no talk: the one that is on goes on.
+    await laptop.touch()
+    expect([laptop.share.mayBegin, desk.share.mayBegin, desk.overs]).toEqual([false, false, 0])
+    desk.share.talks(false)
+    await quiet()
+    expect([laptop.talks, laptop.share.mayBegin]).toEqual([false, true])
+  })
+
+  it('is taken over by a tap on another Pro, and by a tap there again: over here in that moment, and a third knows of one', async () => {
+    const mini = new Computer('mini')
+    await mini.plug()
+    await desk.touch(true)
+    await laptop.touch(true)
+    expect([desk.overs, laptop.overs]).toEqual([1, 0])
+    expect([desk.talks, laptop.talks, mini.talks]).toEqual([true, false, true])
+    await desk.touch(true)
+    expect([desk.overs, laptop.overs]).toEqual([1, 1])
+    desk.share.talks(false)
+    await quiet()
+    expect([desk.talks, laptop.talks, mini.talks]).toEqual([false, false, false])
+  })
+
+  it('begun on two in the same moment goes on at one', async () => {
+    desk.share.acted(); desk.share.talks(true)
+    laptop.share.acted(); laptop.share.talks(true)
+    await quiet()
+    expect(desk.overs + laptop.overs).toBe(1)
+  })
+
+  it('that Chief began is taken over the same way', async () => {
+    desk.share.talks(true)
+    await quiet()
+    await laptop.touch(true)
+    expect([desk.overs, laptop.overs]).toEqual([1, 0])
+  })
+
+  it('that began while an exchange was on its way is not taken for over by it', async () => {
+    let give = (): void => {}
+    const say = (desk.share as unknown as { say(peer: unknown): Promise<unknown> }).say.bind(desk.share)
+    vi.spyOn(desk.share as unknown as { say(peer: unknown): Promise<unknown> }, 'say').mockImplementationOnce(async (peer) => {
+      const said = await say(peer)
+      await new Promise<void>((go) => { give = go })
+      return said
+    })
+    desk.share.back('laptop')
+    await quiet()
+    desk.share.talks(true)
+    await quiet()
+    expect(laptop.talks).toBe(true)
+    give()
+    await quiet()
+    expect(laptop.talks).toBe(true)
+  })
+
+  it('is over for the others when its computer is gone, when its Chief ends, and as they started again', async () => {
+    desk.share.talks(true)
+    await quiet()
+    desk.isOn = false
+    laptop.share.gone('desk')
+    await pass(GONE_MS)
+    expect(laptop.talks).toBe(false)
+    desk.isOn = true
+    laptop.share.back('desk')
+    await quiet()
+    expect(laptop.talks).toBe(true)
+    desk.share.chiefWent()
+    await quiet()
+    expect(laptop.talks).toBe(false)
+    desk.run()
+    desk.share.talks(true)
+    await quiet()
+    // Its Chief started again: what it was told before is forgotten.
+    laptop.told.length = 0
+    laptop.run()
+    await quiet()
+    expect(laptop.talks).toBe(true)
   })
 })
 

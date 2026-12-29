@@ -1,7 +1,8 @@
 /**
  * One Chief for one person, on every computer of theirs (devices/harness-pro/docs/chief.md, "One Chief, every computer"):
  * the devices process's part. It gives what Chief wrote here to the person's other computers and takes what those wrote,
- * says which computer's Chief is the one that thinks, and has a decision answered once.
+ * says which computer's Chief is the one that thinks and at which one they are, and has a decision answered once and a talk
+ * on at one Pro.
  *
  * Every request is an exchange: each side says how far it has everything and gives what the other was last known to lack,
  * so one round makes both the same, whoever asked. A computer where Chief never ran takes part all the same.
@@ -38,6 +39,8 @@ export const FIRST_MS = 10_000
 export const TAKE_MS = 700
 /** A decision is held for the computer that answers it for this long, unless its line says sooner what became of it. */
 export const TAKEN_MS = 2 * 60_000
+/** A word of where they are is told again with the next exchange. */
+const MOVE_MS = 3_000
 const ASK_MS = 15_000
 const PRUNE_MS = 24 * 60 * 60_000
 /** Chief's process has 5 s to close in (chief/host.ts), and is killed then. */
@@ -57,6 +60,18 @@ const isTime = (value: unknown): value is string => typeof value === 'string' &&
 const isLetters = (value: unknown): value is string => typeof value === 'string' && /^[a-z0-9]{8}$/.test(value)
 const object = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {})
 
+/** Where the person is, as each computer says it of itself. */
+interface At {
+  /** The number of the move by which they were last here, 0 for never: the greatest is where they are. */
+  n: number
+  /** When this last changed, by that computer's own clock: of two words of it the newer counts, whichever comes first. */
+  w: string
+  /** A Pro is plugged in. */
+  pro?: true
+  /** A talk with Chief is on. */
+  talk?: true
+}
+
 /** What one side of an exchange says. */
 interface Said {
   me: string
@@ -74,6 +89,7 @@ interface Said {
   since?: string
   /** How far any Chief it knows of has thought. */
   to?: string
+  at?: At
 }
 
 function haveOf(value: unknown): Have {
@@ -84,17 +100,24 @@ function haveOf(value: unknown): Have {
 
 /** Whether the Pro of [a] came after that of [b]: one of the two thinks, also where both came in the same moment. */
 const isLater = (a: Pick<Said, 'since' | 'me'>, b: Pick<Said, 'since' | 'me'>): boolean => a.since! > b.since! || (a.since === b.since && a.me > b.me)
+/** Whether they were at [a] after they were at [b]: at one of the two, also where both were touched in the same moment. */
+const isAfter = (a: Pick<Said, 'since' | 'me'> & { n: number }, b: Pick<Said, 'since' | 'me'> & { n: number }): boolean => a.n > b.n || (a.n === b.n && isLater(a, b))
+
+function atIn(value: unknown): At | undefined {
+  const { n, w, pro, talk } = object(value)
+  return Number.isSafeInteger(n) && (n as number) >= 0 && isTime(w) ? { n: n as number, w, ...(pro === true && { pro }), ...(talk === true && { talk }) } : undefined
+}
 
 /** Whether [a] has anything that [b] lacks. */
 const isAhead = (a: Have, b: Have): boolean => KINDS.some((kind) => Object.entries(a[kind]).some(([on, n]) => n > (b[kind][on] ?? 0)))
 
 /** Null for what no Chief says. */
 function saidIn(value: unknown): Said | null {
-  const { me, have, base, pack, more, page, forgot, since, to } = object(value), { w, have: until } = object(forgot)
+  const { me, have, base, pack, more, page, forgot, since, to, at } = object(value), { w, have: until } = object(forgot), where = atIn(at)
   if (!isLetters(me)) return null
   return {
     me, have: haveOf(have), base: haveOf(base), ...(typeof pack === 'string' && { pack }), ...(more === true && { more }),
-    ...(isTime(page) && { page }), ...(isTime(w) && { forgot: { w, have: haveOf(until) } }), ...(isTime(since) && { since }), ...(isTime(to) && { to }),
+    ...(isTime(page) && { page }), ...(isTime(w) && { forgot: { w, have: haveOf(until) } }), ...(isTime(since) && { since }), ...(isTime(to) && { to }), ...(where && { at: where }),
   }
 }
 
@@ -105,6 +128,10 @@ interface Peer {
   heardAt?: number
   /** Since when it is out of reach (ms). */
   goneAt?: number
+  /** Whether they are there, by its last word. */
+  at?: At
+  /** It is being told whether they are here; [isDue]: once more, as that changed since. [isSeen]: they did something here. */
+  telling?: { isDue: boolean; isSeen: boolean }
   exchanging: Promise<void> | null
   /** One that was begun before it was last back: what it waits for was lost. */
   attempt: number
@@ -133,6 +160,8 @@ export interface ShareDeps {
   changed?(): void
   /** How loud a Pro is to speak, as the person asked for last at any of their computers. */
   volume?(pro: string, level: number): void
+  /** They took the talk that was on here over at another computer: here it is over. */
+  over?(): void
   log(line: string): void
   now?: () => number
 }
@@ -151,6 +180,11 @@ export class Share {
   private to: string | undefined
   /** Those they answered through a Chief, for good. */
   private readonly said = new Set<string>()
+  /** Whether they are here (`At`), and when the others last heard that they did something here (ms). */
+  private readonly here: At = { n: 0, w: '' }
+  private seenAt = -Infinity
+  /** A talk is on at another computer, or none is, as Chief was told since it is there. */
+  private isElsewhere: boolean | undefined
   private readonly taken = new Map<string, { by: string; w: string; at: number; isSure: boolean }>()
   private readonly timers = new Map<'soon' | 'here' | 'again' | 'prune' | 'first' | 'gone', NodeJS.Timeout>()
   /** When this computer was last seen awake, and when old talk was last taken out (ms). */
@@ -167,11 +201,15 @@ export class Share {
   proCame(): void {
     this.proAt = new Date(this.now()).toISOString()
     if (this.since) this.since = this.proAt
+    this.isHere('pro', true)
     this.begin()
     this.hearFirst()
     this.exchangeAll()
     this.decide()
   }
+
+  /** The last Pro here was unplugged. */
+  proWent(): void { this.isHere('pro', false) }
 
   /** Before it thinks here, every other computer that is on is to be heard, FIRST_MS at most: what is known of them may be
    *  old. With none it goes on as it was. */
@@ -190,6 +228,7 @@ export class Share {
   chiefCame(): void {
     this.since = this.proAt ?? new Date(this.now()).toISOString()
     this.thinks = undefined
+    this.isElsewhere = undefined
     // It read its files before it could be told of what came into them meanwhile.
     this.deps.tell({ shared: true })
     this.deps.changed?.()
@@ -214,6 +253,7 @@ export class Share {
   chiefWent(): void {
     this.since = undefined
     this.thinks = undefined
+    delete this.here.talk
     this.deps.changed?.()
     // The next one need not wait to find out.
     this.exchangeAll((peer) => peer.said?.since !== undefined)
@@ -231,6 +271,8 @@ export class Share {
     const peer = this.peer(machineId)
     peer.isOld = false
     peer.goneAt = undefined
+    // It may have started again, with its clock set right.
+    if (peer.at) peer.at = { ...peer.at, w: '' }
     peer.failures = 0
     peer.attempt++
     peer.exchanging = null
@@ -312,10 +354,16 @@ export class Share {
         else if (kind === 'settings') this.setTo(line, stamp)
       })
       for (const peer of this.peers.values()) peer.said = undefined
-      const kept = readState(join(folder, 'share.json'), 'cache', jsonObject)
-      this.farthest = kept.state === 'ok' && isTime(kept.value.to) ? kept.value.to : undefined
+      const kept = readState(join(folder, 'share.json'), 'cache', jsonObject), { to, n } = kept.state === 'ok' ? kept.value : {}
+      this.farthest = isTime(to) ? to : undefined
+      this.here.n = Number.isSafeInteger(n) && (n as number) > 0 ? n as number : 0
     }
     return this.open
+  }
+
+  /** What of another computer's, and of where they are, outlives this process. */
+  private keep(): void {
+    if (this.open) atomicWriteFile(join(this.open.folder, 'share.json'), JSON.stringify({ to: this.farthest, ...(this.here.n && { n: this.here.n }) }), 'cache')
   }
 
   /** How far a Chief on another computer has thought, the farthest there is. Outlives this process: the computer that said
@@ -326,7 +374,7 @@ export class Share {
     if (to !== undefined && Date.parse(to) > this.now()) to = new Date(this.now()).toISOString()
     if (to === undefined || (this.farthest !== undefined && to <= this.farthest)) return
     this.farthest = to
-    if (this.open) atomicWriteFile(join(this.open.folder, 'share.json'), JSON.stringify({ to }), 'cache')
+    this.keep()
   }
 
   /** The newest word on each Pro's loudness. */
@@ -436,6 +484,7 @@ export class Share {
       return {
         me: book.me, have: book.have(), base: said?.have ?? none(), ...(packed !== undefined && { pack: packed }), ...(more && { more: true as const }),
         ...(page && { page: page.w }), ...(forgot && { forgot: { w: forgot.w, have: forgot.have } }), ...(this.since && { since: this.since }), ...(to !== undefined && { to }),
+        ...(this.here.w && { at: { ...this.here } }),
       }
     })
   }
@@ -466,6 +515,7 @@ export class Share {
       peer.said = said
       peer.heardAt = this.now()
       peer.goneAt = undefined
+      this.isAt(peer, said.at)
       this.reached(said.to)
       if (count || isNew) this.deps.tell({ shared: true })
       return count
@@ -474,7 +524,15 @@ export class Share {
 
   /** What another computer of the account asks: it was checked to be one. */
   async heard(machineId: string, payload: unknown): Promise<Record<string, unknown>> {
-    const { take, me } = object(payload)
+    const { take, me, move, seen } = object(payload)
+    if (move !== undefined) {
+      const at = atIn(move)
+      if (!at) return { error: 'BAD_REQUEST' }
+      if (seen === true) this.deps.tell({ seen })
+      this.isAt(this.peer(machineId), at)
+      this.placed()
+      return { ok: true }
+    }
     if (take !== undefined) {
       const { id, w } = object(take)
       return typeof id === 'string' && id.length <= 40 && isTime(w) && isLetters(me) ? { ok: this.giveUp(id, w, me) } : { error: 'BAD_REQUEST' }
@@ -564,6 +622,7 @@ export class Share {
   private decide(): void {
     if (!this.since || this.isStopped) return
     this.wake()
+    this.placed()
     if (!this.isSettled && !this.isAllHeard()) return
     this.isSettled = true
     clearTimeout(this.timers.get('first'))
@@ -575,6 +634,83 @@ export class Share {
     if (this.thinks === thinks) return
     this.thinks = thinks
     this.deps.tell({ thinks: this.thinks, ...(this.thinks && this.farthest !== undefined && { from: this.farthest }) })
+  }
+
+  // ── Where they are ────────────────────────────────────────────────────────────────────────────────
+
+  /** They did something here: touched a Pro, spoke to it, or unlocked this computer. */
+  acted(): void {
+    if (!this.book()) return
+    // More than any that is known, also of a computer that is off: that has it still when it is back.
+    const most = Math.max(0, ...[...this.peers.values()].map(({ at }) => at?.n ?? 0)), isMove = this.here.n <= most
+    if (isMove) {
+      this.here.n = most + 1
+      this.keep()
+    }
+    if (isMove || this.now() - this.seenAt >= HERE_MS) this.moved(true)
+  }
+
+  /** A talk with Chief is on here, or is over. */
+  talks(on: boolean): void { this.isHere('talk', on) }
+
+  /** Chief may begin a talk here: they were here last, and none is on elsewhere. */
+  get mayBegin(): boolean {
+    if (!this.here.pro || !this.since || !this.isSettled || this.isElsewhere) return false
+    return !this.others().some((peer) => peer.at?.pro && this.isAfterHere(peer))
+  }
+
+  private isAfterHere({ said, at }: Peer): boolean {
+    return isAfter({ ...said!, n: at?.n ?? 0 }, { since: this.since, me: this.open?.me ?? '', n: this.here.n })
+  }
+
+  private isHere(what: 'pro' | 'talk', is: boolean): void {
+    if (is === (this.here[what] ?? false)) return
+    if (is) this.here[what] = true
+    else delete this.here[what]
+    this.moved()
+  }
+
+  /** The others at work are told, one word at a time each and always the newest. One that is lost comes with the next exchange. */
+  private moved(isSeen = false): void {
+    // Later than the last word, also in the same moment and on a clock that was set back.
+    this.here.w = new Date(Math.max(this.now(), this.here.w ? Date.parse(this.here.w) + 1 : 0)).toISOString()
+    if (isSeen) this.seenAt = this.now()
+    if (!this.since || this.isStopped) return
+    for (const peer of this.others()) {
+      if (peer.telling) {
+        peer.telling.isDue = true
+        peer.telling.isSeen ||= isSeen
+        continue
+      }
+      const telling: NonNullable<Peer['telling']> = { isDue: true, isSeen }
+      peer.telling = telling
+      void (async () => {
+        while (telling.isDue && !this.isStopped) {
+          // What happens in the same moment goes in one.
+          await Promise.resolve()
+          const seen = telling.isSeen
+          telling.isDue = telling.isSeen = false
+          await this.deps.ask(peer.id, { chief: { move: { ...this.here }, ...(seen && { seen }) } }, MOVE_MS).catch(() => { /* as said */ })
+        }
+        peer.telling = undefined
+      })()
+    }
+  }
+
+  private isAt(peer: Peer, at: At | undefined): void {
+    if (at && !(peer.at && peer.at.w > at.w)) peer.at = at
+  }
+
+  /** What the others say of where they are is known: a talk that they took over there is over here. */
+  private placed(): void {
+    const talks = this.others().filter(({ at }) => at?.talk)
+    if (this.here.talk && talks.some((peer) => this.isAfterHere(peer))) {
+      this.talks(false)
+      this.deps.over?.()
+    }
+    if (this.isElsewhere === talks.length > 0) return
+    this.isElsewhere = talks.length > 0
+    this.deps.tell({ talks: this.isElsewhere })
   }
 
   // ── Once ──────────────────────────────────────────────────────────────────────────────────────────

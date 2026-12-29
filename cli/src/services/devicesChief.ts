@@ -33,6 +33,8 @@ export interface ChiefSharingDeps {
   changed(): void
   /** How loud a Pro is to speak, as the person asked for at another computer, or here (cable/chiefVolume.ts). */
   volume(pro: string, level: number): void
+  /** They took the talk that was on here over at another computer (cable/chiefPro.ts). */
+  over(): void
   log(line: string): void
 }
 
@@ -43,11 +45,19 @@ export interface ChiefSharing {
   /** The devices start. */
   resume(): void
   proCame(): void
+  /** The last one here was unplugged. */
+  proWent(): void
   chiefCame(): void
   chiefWent(): void
   wrote(to?: string): void
   /** The person asked here for another loudness of a Pro's. */
   setVolume(pro: string, level: number): void
+  /** They did something at this computer: at a Pro, or it was unlocked. */
+  acted(): void
+  /** A talk with Chief is on here, or is over. */
+  talks(on: boolean): void
+  /** Whether Chief may begin one here. */
+  mayBegin(): boolean
   /** Whether the person's words for a decision may go from here. */
   take(id: string): Promise<boolean>
   forget(): Promise<Forgotten>
@@ -69,7 +79,7 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
   const lost = new Set<string>()
   const folder = (): string | null => chiefFolder(deps.self(), deps.dataDir)
   const load = (): Promise<Share> => loading ??= import('../chief/shared/share.js').then(({ Share }) => share = new Share({
-    folder, self: deps.self, tell: deps.tell, without: deps.without, ask: deps.ask, changed: deps.changed, volume: deps.volume, log: deps.log,
+    folder, self: deps.self, tell: deps.tell, without: deps.without, ask: deps.ask, changed: deps.changed, volume: deps.volume, over: deps.over, log: deps.log,
     computers: () => {
       const { machines, source } = deps.machines.list()
       return source === 'signed-out' ? null : linkedMachines(machines, deps.linked).map(({ machineId }) => ({ id: machineId, isOn: deps.machines.find(machineId)?.state !== 'offline' }))
@@ -89,10 +99,15 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
       if (at && existsSync(join(at, 'book.json'))) run((share) => share.resume())
     },
     proCame: () => run((share) => share.proCame()),
+    proWent: () => there((share) => share.proWent()),
     chiefCame: () => run((share) => share.chiefCame()),
     chiefWent: () => there((share) => share.chiefWent()),
     wrote: (to) => run((share) => share.wrote(to)),
     setVolume: (pro, level) => run((share) => { share.setVolume(pro, level).catch(failed) }),
+    acted: () => there((share) => share.acted()),
+    talks: (on) => there((share) => share.talks(on)),
+    // With no sharing it is one computer.
+    mayBegin: () => share?.mayBegin ?? true,
     // A fault of the sharing stops no answer of the person's.
     take: async (id) => {
       try { return await (await load()).take(id) } catch (error) {

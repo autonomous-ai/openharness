@@ -86,6 +86,8 @@ export interface ChiefDeskDeps {
   start(): { stop(): void }
   /** A Pro with Chief said hello. */
   connected(): void
+  /** The last one here is gone. */
+  left(): void
   /** Lights this computer's display. It stays locked. */
   wakeDisplay(): void
 }
@@ -131,7 +133,9 @@ export class ChiefDesk {
   }
 
   left(pro: ChiefPro): void {
-    if (this.pros.delete(pro)) this.changed()
+    if (!this.pros.delete(pro)) return
+    this.changed()
+    if (!this.pros.size) this.deps.left()
   }
 
   stop(): void {
