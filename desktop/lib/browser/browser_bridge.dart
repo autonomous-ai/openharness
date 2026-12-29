@@ -40,8 +40,9 @@ class BrowserBridge {
       pageTimeout,
       onTimeout: () => throw const BrowserStreamError(BrowserStreamError.page),
     );
-    _view.post({'t': 'config', 'mac': mac});
     await _stream.open();
+    // After the open: its answer says whether the machine takes text.
+    _view.post({'t': 'config', 'mac': mac, 'text': _stream.text});
     _view.post({'t': 'open'});
     _bytes = _stream.bytes.listen(
       (bytes) => _view.post({'t': 'data', 'b64': base64Encode(bytes)}),
