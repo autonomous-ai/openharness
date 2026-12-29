@@ -14,6 +14,14 @@ describe('what a question is about', () => {
     expect(text).toMatch(/Write it in English\.$/)
     expect(aboutText(D, NEAR, 'vi')).toMatch(/Write it in Vietnamese\.$/)
   })
+  // Two of forty-eight ended in the name of the language they were to be written in, and Chief says all of it aloud.
+  it.each(['It is a key for the tests. The build waits on this call. (English)', 'It is a key for the tests. The build waits on this call. — English', 'It is a key for the tests. The build waits on this call. English.', 'English. It is a key for the tests. The build waits on this call.', 'It is a key for the tests. The build waits on this call (English).'])('is said without the name of its language: %s', (about) => {
+    expect(readAbout(JSON.stringify({ about }), [D.question, ...D.facts, 'The build waits for this call.'], D.spoken, 'en', 0)).toEqual({ about: "It's a key for the tests. The build waits on this call." })
+  })
+  it('and keeps one that belongs there', () => {
+    const about = 'It is a letter for the painters. They want it in English.'
+    expect(readAbout(JSON.stringify({ about }), [D.question, about], D.spoken, 'en', 0)).toEqual({ about: "It's a letter for the painters. They want it in English." })
+  })
   it('is held to what can be heard, and to what is known', () => {
     const read = (about: unknown, tongue: 'en' | 'vi' = 'en') => readAbout(JSON.stringify({ about }), [D.question, ...D.facts, 'The first key is for the shop itself.'], D.spoken, tongue, 0)
     expect(read('[calm] It is a key for the tests of your shop alone. The shop has its own, and eleven tests stand still.')).toEqual({ about: "It's a key for the tests of your shop alone. The shop has its own, and eleven tests stand still." })

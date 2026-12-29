@@ -34,6 +34,7 @@ export function aboutText(d: Pick<Decision, 'question' | 'facts' | 'spoken' | 'm
 }
 
 const DAY_MS = 24 * 60 * 60_000
+const OWN_NAMES = `(?:${Object.values(IN).join('|')})`, LANGUAGE = new RegExp(`(?<=[.!?…])[\\s([–—-]*${OWN_NAMES}\\W*$|\\s*[([–—]\\s*${OWN_NAMES}[)\\]\\s]*(?=\\.?\\s*$)`, 'u')
 /** That they are to agree is a view too. */
 const PRESSES = /\b(?:say|says|needs?|give it) (?:an? |your )?(?:yes|no|okay|ok)\b/i
 
@@ -41,8 +42,8 @@ const PRESSES = /\b(?:say|says|needs?|give it) (?:an? |your )?(?:yes|no|okay|ok)
 export function readAbout(text: string, known: string[], spoken: string, tongue: Tongue, now: number): { about: string } | { bad: string } {
   const said = jsonIn(text)?.about
   if (typeof said !== 'string' || !said.trim()) return { bad: 'it gave nothing that can be read' }
-  // Now and then it names the language it was told to write in.
-  const all = sentences(asSaid(said.replace(/^\s*\[\w+\]\s*/, ''))).filter((one) => !Object.values(IN).includes(one.replace(/\W+$/, ''))), from = all.findIndex((one) => one.endsWith('?'))
+  // Now and then it names the language it was told to write in: before it, after it, or in brackets at its end.
+  const all = sentences(asSaid(said.replace(/^\s*\[\w+\]\s*/, '').replace(LANGUAGE, ''))).filter((one) => !Object.values(IN).includes(one.replace(/\W+$/, ''))), from = all.findIndex((one) => one.endsWith('?'))
   // What it asks comes after it in the words that they heard. What follows a question answers that, and says nothing without it: "Yes."
   if (from >= 0 && all.slice(from).some((one) => !one.endsWith('?'))) return { bad: 'it asks something and goes on' }
   const about = (from < 0 ? all : all.slice(0, from)).join(' '), facts = known.join('\n'), unknown = invented(about, known)

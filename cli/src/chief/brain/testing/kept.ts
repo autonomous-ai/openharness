@@ -117,8 +117,9 @@ export function clock({ machines, agents, messages }: Kept, at = -Infinity): Clo
   return {
     reader,
     now: () => now,
-    from: Math.min(...all),
-    to: Math.max(...all),
+    // One by one: a real log has 130,000 of them, and no call takes so many arguments.
+    from: all.reduce((a, b) => Math.min(a, b), Infinity),
+    to: all.reduce((a, b) => Math.max(a, b), -Infinity),
     go: (to) => {
       const before = new Map(upTo)
       now = to
