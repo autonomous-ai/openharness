@@ -18,7 +18,7 @@ import { CableSession } from '../cable/cableSession.js'
 import { localOffsetMin } from '../cable/dialClock.js'
 import { MENU_LINES, limitMenu, menuCard } from '../cable/limitMenu.js'
 import { DialLog } from '../cable/dialLog.js'
-import { AccountUsageFile } from '../cable/accountUsage.js'
+import { ACCOUNT_CHOICE_READ_MS, AccountUsageFile } from '../cable/accountUsage.js'
 import type { VoiceEnd } from '../cable/dialUsage.js'
 import { DIAL_USAGE_WRITE_MS, DialUsageFile } from '../cable/dialUsageFile.js'
 import { line, RAN } from '../cable/hosts/__fixtures__/approvedCommandLines.js'
@@ -27236,6 +27236,20 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       expect(Object.values(dials)).toEqual([{ board: 'pro', firmware: '0.1.62', counts: {
         connected: 1, used: 1, rings: 3, answered_dial_under_30s: 3, press_allow: 1, press_deny: 1,
       } }])
+    })
+
+    it('a dial plugged in before the counting began is connected that day, with nobody touching it', async () => {
+      const { port } = start({ core: fakeCore({ dataDir, machine: { id: () => 'rec-1' } }), refresh: async () => {} })
+      seen.dial.onDialStatus({ ...PRO, devices: [PRO] }); seen.host.watching!(true)
+      // The agents are read again before each list the dial shows, once a second.
+      const list = seen.fleet!.deps.refresh!
+      await list()
+      choose()
+      const now = Date.now()
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + ACCOUNT_CHOICE_READ_MS)
+      onTestFinished(() => { clock.mockRestore() })
+      await list()
+      expect(Object.values((await day(port)).dials)).toEqual([{ board: 'pro', firmware: '0.1.62', counts: { connected: 1 } }])
     })
 
     it('counts this computer\'s turns with a dial or none, never a guest\'s', async () => {

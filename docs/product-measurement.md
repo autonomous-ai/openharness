@@ -434,8 +434,8 @@ known only from a listing that runs while one is (herdr, OpenCode).
 
 The gateway sends them (`cli/src/gateway/accountUsage.ts`) to `POST /api/product-usage/days`, only for the account signed
 in now. The settings answer it reads anyway, hourly, says whether counts by account are on. The first time it asks with no
-days, within ten minutes at random, and the backend answers with the account's start day; after a choice saved anew or
-another account's sign-in it asks at once. Then every six hours, from a random moment the choice file keeps, it sends the
+days, at the gateway's next tick, whose moment is random, and the backend answers with the account's start day; after a
+choice saved anew or another account's sign-in it asks at once, and after a refusal within half an hour. Then every six hours, from a random moment the choice file keeps, it sends the
 days that changed, and only those counted from that start day. A failed send is one log line and one
 `dial_account_send_failed`, and is tried again within half an hour; days refused as wrong are then sent one at a time, and
 the wrong one is given up. Sharing off, the backend's switch off, or a computer that is no longer the account's removes both
