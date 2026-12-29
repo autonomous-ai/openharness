@@ -153,7 +153,7 @@ export class ChiefWorld {
     for (const { window } of from) {
       await until('the computer to let the Pro go', async () => {
         const status = await window.request<{ status?: { attached?: boolean } }>('harness_devices_list', {}, 10_000).catch(() => null)
-        return status?.status?.attached !== true || null
+        return status?.status?.attached === false || null
       }, 15_000, 50)
     }
   }
@@ -265,16 +265,16 @@ export class ChiefWorld {
     return [...stands.values()]
   }
   /** Every file Chief keeps on [desk], and its mode: name, permissions, text. */
-  files(desk = this.desk): Array<{ path: string; mode: number; text: string }> {
-    const all: Array<{ path: string; mode: number; text: string }> = []
+  files(desk = this.desk): Array<{ path: string; mode: number; text: string; born: number }> {
+    const all: ReturnType<ChiefWorld['files']> = []
     const walk = (path: string) => {
       const stat = statSync(path, { throwIfNoEntry: false })
       // A file on its way to its own name is there one moment and gone the next.
       if (!stat || path.endsWith('.tmp')) return
       if (stat.isDirectory()) {
-        all.push({ path, mode: stat.mode & 0o777, text: '' })
+        all.push({ path, mode: stat.mode & 0o777, text: '', born: stat.birthtimeMs })
         for (const name of readdirSync(path)) walk(join(path, name))
-      } else if (stat.isFile()) all.push({ path, mode: stat.mode & 0o777, text: readFileSync(path, 'utf8') })
+      } else if (stat.isFile()) all.push({ path, mode: stat.mode & 0o777, text: readFileSync(path, 'utf8'), born: stat.birthtimeMs })
     }
     walk(join(desk.daemon.dataDir, 'chief'))
     return all

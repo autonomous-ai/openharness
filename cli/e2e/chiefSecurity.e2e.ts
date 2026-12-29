@@ -243,7 +243,10 @@ describe.skipIf(!REAL_CLAUDE)('Chief and what it must never do', () => {
     const rule = 'every release waits for the lighthouse keeper'
     await over(`From now on ${rule}.`)
     expect(world.files().some(({ text }) => text.includes(rule))).toBe(true)
-    const kept = () => world.files().filter(({ text }) => text.includes(rule) || /deploy failed on the last step/.test(text)).map(({ path }) => path)
+    // Chief starts over from the agents' last day as soon as it is done here, so what they wrote is soon there again, in files
+    // of its own: what is left of before is an older file, or the person's own words to Chief in any.
+    const told = Date.now()
+    const kept = () => world.files().filter(({ text, born }) => text.includes(rule) || (born < told && /deploy failed on the last step/.test(text))).map(({ path }) => path)
     const readies = () => world.log.split('\n').filter((line) => /\[chief\].* ready · /.test(line)).length, before = readies()
     const had = world.chiefPids()
     expect(kept()).not.toEqual([])
