@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 // @ts-expect-error — the tool server's helpers are plain ESM, run by Node inside the browser's container.
 import { answer, connectWithRetry, roleSnapshot, setWindow, typeWithin, windowWithin, withTimeout } from '../../../assets/browser/browser-tools-lib.mjs'
+import type { TextAt } from './rfbShaper.js'
 
 describe('roleSnapshot', () => {
   it('gives each interactive line a ref', () => {
@@ -325,7 +326,7 @@ type Chrome = ReturnType<typeof chrome>
 
 /** A press in the page, below the toolbars. */
 const IN_PAGE = { x: 500, y: 400, tabbed: false }
-const type = (c: Chrome, at = IN_PAGE, text = 'chào', ms = 1_000) => typeWithin(c, text, at, ms)
+const type = (c: Chrome, at: TextAt = IN_PAGE, text = 'chào', ms = 1_000) => typeWithin(c, text, at, ms)
 
 describe('typeWithin', () => {
   afterEach(() => {
