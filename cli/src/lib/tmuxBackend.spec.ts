@@ -989,6 +989,69 @@ describe('harnessd\'s variables in the tmux server\'s environment', () => {
       await tmux.close()
     }
   })
+
+// The server outlives the daemon that started it, and that one can have had an added account's folder (#6416).
+describe('Harness\'s own account folders in the tmux server\'s environment', () => {
+  const ENGINES = [['claude', 'CLAUDE_CONFIG_DIR', 'claude-profiles'], ['codex', 'CODEX_HOME', 'codex-profiles']] as const
+  // Letters that mean something to tmux's formats, its patterns or its command syntax.
+  const home = `/made up/a{b},c#d*e[f]\\g'h"i$HOME`, folderOf = (profiles: string) => `${home}/.harness/${profiles}`
+  /** What a pane made on a server gets, before and after, when the server started with [server] and an agent's session has
+   *  [session] of its own. */
+  const panes = async (server: Record<string, string>, session: Record<string, string>) => {
+    const tmux = await isolatedTmux(server)
+    vi.stubEnv('TMUX', undefined)
+    vi.stubEnv('TMUX_PANE', undefined)
+    vi.stubEnv('TMUX_TMPDIR', tmux.root)
+    const paneHas = async (name: string) => {
+      const file = join(tmux.root, name)
+      await tmux.run('new-session', '-d', '-s', name, '/bin/sh', '-c', `printf '%s\\n' "$CLAUDE_CONFIG_DIR" "$CODEX_HOME" > ${file}.tmp && mv ${file}.tmp ${file}; sleep 60`)
+      await vi.waitFor(() => expect(existsSync(file)).toBe(true), { timeout: 5_000 })
+      const [claude, codex] = readFileSync(file, 'utf8').split('\n')
+      return { claude, codex }
+    }
+    try {
+      const before = await paneHas('before')
+      await tmux.run('new-session', '-d', '-s', 'agent', ...Object.entries(session).flatMap(([name, value]) => ['-e', `${name}=${value}`]), 'sleep 60')
+      const backend = new TmuxBackend(), folders = (profiles: string) => ['/not/there', folderOf(profiles)]
+      const said = [await backend.leaveOutServerFolders(folders), await backend.leaveOutServerFolders(folders)]
+      // Nothing of it stays behind in the server.
+      expect(await tmux.run('show-options', '-g')).not.toContain('harness_account_folder')
+      return { before, said, after: await paneHas('after') }
+    } finally {
+      vi.unstubAllEnvs()
+      await tmux.close()
+    }
+  }
+
+  it.skipIf(!resolveBinaryOnPath('tmux')).each(ENGINES)('%s: goes to no pane made from now on, whatever a session has of its own', async (engine, variable, profiles) => {
+    const account = `${folderOf(profiles)}/2`
+    const { before, said, after } = await panes({ [variable]: account }, { [variable]: '/made up/own' })
+    expect([before[engine], after[engine]]).toEqual([account, ''])
+    expect(said).toEqual([[engine], []])
+  })
+
+  it.skipIf(!resolveBinaryOnPath('tmux')).each(ENGINES)('%s: a folder of the person\'s own stays, one whose name looks alike too, also beside an agent on an account', async (engine, variable, profiles) => {
+    for (const own of ['/made up/own #{pid},$(x)', `${folderOf(profiles)}-old/2`, folderOf(profiles)]) {
+      const { said, after } = await panes({ [variable]: own }, { [variable]: `${folderOf(profiles)}/2` })
+      expect([said, after[engine]]).toEqual([[[], []], own])
+    }
+  })
+
+  it('are left as they are when tmux cannot be asked', async () => {
+    fakeTmux('exit 1')
+    await expect(new TmuxBackend().leaveOutServerFolders()).resolves.toEqual([])
+  })
+
+  it('are said once at the daemon\'s start, by the engine alone', async () => {
+    fakeTmux(`case "$1" in if-shell) printf 'claude\\ncodex\\n' ;; list-panes) printf '%%7|4242|x|/work|\\n' ;; esac`)
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      await new TmuxBackend(undefined, undefined, undefined, undefined, { ensureOnPath: async () => ({ state: 'present' }) }).prepare({ ownedPanes: new Map() })
+      expect(log.mock.calls.filter(([line]) => String(line).includes('account'))).toEqual([
+        ['[terminal] tmux: claude, codex · an added account\'s folder is out of the environment new panes start with']])
+    } finally { log.mockRestore() }
+  })
+})
 })
 
 // What main.ts did for tmux at daemon start, now the backend's own: find tmux, rename the sessions an older

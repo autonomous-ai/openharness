@@ -52,7 +52,7 @@ describe.each(ENGINES)('$name as a daemon process starts', ({ engine, name, prof
     expect(left(other)).toEqual({ PATH: '/bin' })
   })
   it('stays when the person moved the engine there', () => {
-    for (const theirs of [folder(own), folder('work'), folder('.harness', `${profiles}-mine`, '2'), folder('.harness', profiles), folder('Work', profiles, '2')]) {
+    for (const theirs of [folder(own), folder('work'), folder('.harness', `${profiles}-mine`, '2'), folder('.harness', 'mine'), folder('.harness', profiles), folder('Work', profiles, '2')]) {
       expect(left(theirs)).toEqual({ PATH: '/bin', [name]: theirs })
     }
     // Not there yet, and one in Harness's folder that is a link to the person's own.
@@ -96,6 +96,15 @@ describe('which processes leave them out', () => {
     for (const args of [[], ['start'], ['restart'], ['send', '-f'], ['__harnessd-probe']]) {
       expect(startsDaemon(['node', '/cli/cli.js', ...args]), args.join(' ')).toBe(false)
     }
+  })
+
+  it('stay out of the way of a path that is not whole, also where the folder it starts from is gone', () => {
+    const cwd = vi.spyOn(process, 'cwd').mockImplementation(() => { throw new Error('ENOENT: uv_cwd') })
+    try {
+      const env = { CLAUDE_CONFIG_DIR: '~/.claude-work', CODEX_HOME: 'codex' }
+      expect(leaveOutAccountFolders(env, home)).toEqual([])
+      expect(env).toEqual({ CLAUDE_CONFIG_DIR: '~/.claude-work', CODEX_HOME: 'codex' })
+    } finally { cwd.mockRestore() }
   })
 
   it('say it once: the master and the core on an output that is the log, a service and Windows not', () => {

@@ -138,7 +138,9 @@ describe('the shell a Windows engine\'s pane becomes', () => {
       expect(windowsPaneLaunch('codex', { ...where }, 'win32').afterExit?.env).toEqual({ HARNESS_ENGINE_COMMAND: 'codex.exe' })
     } finally { vi.unstubAllEnvs() }
     // A terminal's shell, or a held pane, ending is the pane's end; a held pane is told by its flag, never its argv.
-    expect(windowsPaneLaunch('terminal', { cwd: '/work', ...where }, 'win32')).toEqual({ cwd: '/work' })
+    expect(windowsPaneLaunch('terminal', { cwd: '/work', ...where }, 'win32')).toEqual({ cwd: '/work', clearInherited: ['CLAUDE_CONFIG_DIR', 'CODEX_HOME'] })
+    // The host can have an account's folder from the daemon that started it (#6416); a home this daemon has is the person's.
+    expect(windowsPaneLaunch('terminal', { ...where, environment: { ...where.environment, CODEX_HOME: 'D:\\codex' } }, 'win32')).toEqual({ clearInherited: ['CLAUDE_CONFIG_DIR'] })
     expect(windowsPaneLaunch('codex', { cwd: '/work', held: true, ...where }, 'win32')).toEqual({ cwd: '/work' })
     expect(windowsPaneLaunch('codex', { cwd: '/work' }, 'win32')).toMatchObject({ cwd: '/work', afterExit: windowsAfterExit('codex') })
     expect(windowsPaneLaunch('codex', { cwd: '/work' })).toEqual(process.platform === 'win32' ? expect.objectContaining({ cwd: '/work', afterExit: windowsAfterExit('codex') }) : {})
