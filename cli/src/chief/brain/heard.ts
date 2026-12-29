@@ -805,19 +805,32 @@ export function asksOfIt(words: string, d: Pick<Decision, 'question' | 'spoken' 
 }
 /** They speak of [d], or of what may be it: "can we take them back?" */
 export const maybeOfIt = (words: string, d: Parameters<typeof asksOfIt>[1]): boolean => asksOfIt(words, d) || OF_IT.test(plain(words)) || shares(words, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''}`)
-const ASKS_A_FACT = /^(?:how|what|why|when|who|whom|where|which|whose|is|are|was|were|does|did|do|has|have|will (?:it|that|this|they)|tại sao|vì sao|sao|bao nhiêu|mấy|ai|khi nào|bao giờ|ở đâu)(?= |$)/u
 const PUTS_FORWARD = /^(?:how about|what about|what if|why (?:not|don t|can t|shouldn t)|sao không)(?= |$)/u
+const VERB = '(?:is|are|am|was|were|do|does|did|has|have|had|will|would|can|could|should|s|re)', NOBODY_ELSE = '(?!(?:you|it|he|she|they|we|i|the|this|that|these|those) )', WHICH = '(?:what|which|whose)'
+const ASKS_WHAT = new RegExp(`^(?:${[
+  'how (?:many|much) \\p{L}+', `how (?:come|${VERB})`, `how ${NOBODY_ELSE}\\p{L}+ ${VERB}`, `(?:what|when|where|why|who|whom|which|whose) ${VERB}`, `${WHICH} ${NOBODY_ELSE}\\p{L}+ (?:\\p{L}+ )?${VERB}`, '(?:whats|hows|wheres|whos|whens)', 'who (?!knows|cares)\\p{L}+',
+  'what (?:happened|changed|broke|failed|waits|went|comes|goes|remains)', '(?:tại sao|vì sao|bao nhiêu|khi nào|bao giờ)(?!.* thì )',
+].join('|')})(?= |$)`, 'u')
+/** "Do the blue one" and "have them wait" are wishes. */
+const ASKS_WHETHER = new RegExp(`^(?:(?:do|have) (?:you|we|they|i|people|any\\p{L}*)|(?:is|are|was|were|does|did|has|had|will) (?:(?:the|it|that|this|these|those|there|any\\p{L}*|some\\p{L}*|every\\p{L}*|all|both|my|our|your|his|her|their|he|she|they|we|you|i)|\\p{L}+ (?:\\p{L}+ )?(?:done|ready|finished|open|closed|up|down|back|live|busy|stuck|tested|working|running|over|in|out|on|off)))(?= |$)`, 'u')
+const ASKS_NONE = /^(?:did (?:that|it|this)(?: (?:already|yesterday|before|myself))*|are you (?:kidding|serious|joking|crazy)(?: .*)?)$/u
 /** A long sentence that ends in "đâu" may be an answer. */
 const SHORT_ASKS = 8
-const ASKS_WHAT = /^(?:how|what|why|when|who|whom|where|which|whose|tại sao|vì sao|sao|bao nhiêu|mấy|ai|khi nào|bao giờ|ở đâu)(?= |$)/u
-/** All of it is a question of how something is: "when does the ferry leave?". "How about Friday?" and "can we open it tomorrow?" put something forward, and "isn't it
- *  too early?" doubts. */
-export const asksAFact = (words: string): boolean => { const said = plain(words); return isQuestion(words) && !PUTS_FORWARD.test(said) && (ASKS_WHAT.test(said) || (!proposes(said) && (ASKS_A_FACT.test(said) || (said.split(' ').length <= SHORT_ASKS && ENDS_ASKING.test(` ${said}`))))) }
+/** A question by the order of its words, whatever stands at its end: "when is it ready". "When it's ready", "what Mia says" and "is fine" are answers. */
+export function asksStraight(words: string): boolean {
+  const said = plain(words)
+  if (PUTS_FORWARD.test(said) || ASKS_NONE.test(said)) return false
+  return ASKS_WHAT.test(said) || ASKS_WHETHER.test(said) || (isQuestion(words) && said.split(' ').length <= SHORT_ASKS && ENDS_ASKING.test(` ${said}`))
+    || (MARK.test(words) && (/^(?:how|what|when|where|why|who|which|whose)$/u.test(said) || /(?:^| )(?:mấy|bao nhiêu|gì|nào|sao|đâu|ai|chưa)(?= |$)/u.test(said)))
+}
+/** All of it is a question of how something is: "when does the ferry leave?". "How about Friday?" and "can we open it tomorrow?" put something forward, and "is it too
+ *  early?" doubts. */
+export const asksAFact = (words: string): boolean => asksStraight(words) && (ASKS_WHAT.test(plain(words)) || !proposes(plain(words)))
 /** The question behind a yes, that wants an answer before it: "is it tested?" of "yes, but is it tested?". "Yes, and can you change the title?" is more of what
- *  they want, and "yes, how about Friday?" another way to have it. */
+ *  they want, "yes, how about Friday?" another way to have it, and "yes, but when the tests pass" says when. */
 export function askedBehindYes(words: string): string | undefined {
-  const [, first = '', then = ''] = /^\s*(.+?)(?:\s*[.,;!…–-]+\s*|\s+(?=(?:but|nhưng)\s))(?:(?:but|and|so|though|nhưng|mà|và)\s+)?(\S[^]*)$/iu.exec(words) ?? [], said = plain(then)
-  return isYes(first) && isQuestion(then) && !PUTS_FORWARD.test(said) && (ASKS_A_FACT.test(said) || ENDS_ASKING.test(` ${said}`)) ? then : undefined
+  const [, first = '', then = ''] = /^\s*(.+?)(?:\s*[.,;!…–-]+\s*|\s+(?=(?:but|nhưng)\s))(?:(?:but|and|so|though|nhưng|mà|và)\s+)?(\S[^]*)$/iu.exec(words) ?? []
+  return isYes(first) && asksStraight(then) ? then : undefined
 }
 const THERE = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays', 'yes', 'no'])}(?:i (?:can |do |did |still )*(?:hear|heard) (?:you|that|it|chief)(?: (?:fine|now|well|clearly|loud and clear|the first time|already|too))*|(?:i m|i am) (?:still |right |all )*(?:listening|here|there|ears|with you)(?: now)?|(?:(?:anh|chị|tôi|mình|em) )?(?:vẫn |đang )*nghe(?: (?:rồi|đây|nè|thấy|được|rõ|mà))+)$`, 'u')
 /** "Yes, I can hear you.": that is to Chief, and no yes to what it had asked. */

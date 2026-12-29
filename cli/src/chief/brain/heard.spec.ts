@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { choiceOf } from './choice.js'
-import { against, agrees, answersIt, asksAgain, asksAPerson, asksBackground, asksDecided, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, passesOn, type Put, readsAsAnswer, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, usualTongue, viewOf, wantsForMe, within, wrongTongue } from './heard.js'
+import { against, agrees, answersIt, askedBehindYes, asksAFact, asksAgain, asksAPerson, asksBackground, asksDecided, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, passesOn, type Put, readsAsAnswer, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, usualTongue, viewOf, wantsForMe, within, wrongTongue } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -410,4 +410,12 @@ it('they ask about what is before them, and propose nothing', () => {
     'The poster is ready. Print it?', 'Print it?', 'The label is done. Send it to the shop?', 'The shop is ready. Open it tonight?', 'And then delete the old ones?', 'Poster xong rồi. In luôn không?', 'Mở luôn không?',
   ]) expect(asksOfIt(words, beta), words).toBe(false)
   for (const words of ['It is tested?', 'The checks passed?', 'It is green. What does it cost?', 'So it is ready?', 'Is that it?', 'That one is tested?']) expect(asksOfIt(words, beta), words).toBe(true)
+})
+
+describe('a question by the order of its words', () => {
+  it.each(['how many boats are in the harbor', 'When does the ferry leave?', 'what did the painter say about the boats', 'is the harbor open', 'who made it', 'which page is that', 'how long does it take', 'did it pass', 'has anybody tested it', 'do you know the price', "what's the price", 'how good is the cover', 'what happened', 'When is Mia back?', 'when?', 'Docs xong chưa', 'có mấy chiếc thuyền?'])('"%s" asks', (words) => { expect(asksAFact(words)).toBe(true) })
+  // As answers they begin with the same word: none of these may be met with "that is a question of theirs".
+  it.each(["When it's ready.", 'When the tests pass.', 'What you think is best.', 'What Mia says.', 'How it was before.', 'Where it was before.', 'Who knows.', 'Is fine by me.', 'Why not?', 'Do the blue one.', 'Have them wait.', 'Did that already.', 'Was thinking blue.', 'Are you kidding, open it.', 'How about Friday?', 'What if we wait?', 'Can we open it tomorrow?', 'Khi nào xong thì mở.', 'Sao cũng được.', 'Không cần đâu.'])('"%s" does not', (words) => { expect(asksAFact(words)).toBe(false) })
+  it.each([['Yes, but is it tested?', 'is it tested?'], ['Yes but what does it cost', 'what does it cost'], ['Okay, but how long does it take?', 'how long does it take?'], ['Yes, is that a problem?', 'is that a problem?'], ['Sure, when?', 'when?'], ['Có, nhưng test chưa?', 'test chưa?']])('"%s" wants an answer first', (words, then) => { expect(askedBehindYes(words)).toBe(then) })
+  it.each(['Yes, but when the tests pass.', 'Yes, when it is ready.', 'Yes, what Mia says.', 'Yes, do the blue one.', 'Yes, and can you change the title?', 'Yes, how about Friday?', 'Yes, why not?', 'Sure, who knows.', 'Yes, open it.'])('"%s" does not', (words) => { expect(askedBehindYes(words)).toBeUndefined() })
 })
