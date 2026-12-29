@@ -1,0 +1,543 @@
+#!/usr/bin/env python3
+"""An hour with the Pro, in the simulator, with the address and undefined-behaviour sanitizers on.
+
+    python3 test/soak_pro_sim.py [minutes] [seed]     60 minutes and seed 1 unless told
+
+A person and a computer do what they do in a day, at random but by the rules of docs/chief.md: talks with Chief that end by a
+pause or a tap, answers in pieces that come early, late or too late, touches that cut him off, quiet, Live and its notes,
+closer looks, chimes, a computer that locks, a cable that is pulled, a Chief that ends and comes back. Whatever happens, no
+frame breaks a rule: one recording at a time, each ended once; one end for each clip, heard whole only if it was; no word on
+the light; no microphone nobody sees; no think, silence or speech longer than it may be. Every few minutes all of it rests,
+and a plain talk and a plain note still work. The clock is the simulator's, so an hour takes a minute or two.
+"""
+import base64
+import heapq
+import json
+import os
+import random
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+os.environ.setdefault("PRO_SIM_TEST", "soak_pro_sim")
+from pro_sim_driver import Sim, crc16, frame
+
+MINUTES = float(sys.argv[1]) if len(sys.argv) > 1 else 60
+SEED = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+R = random.Random(SEED)
+LIGHT, PAGES = ("off", "chief", "listen", "waiting"), {"off", "chief", "listen", "waiting", "live", "agent", "ota"}
+IDS = [f"{i:08x}-0000-4000-8000-{i:012x}" for i in range(1, 31)]
+
+
+class Broken(Exception):
+    pass
+
+
+class Day:
+    def __init__(self, sim):
+        self.sim, self.t, self.n, self.todo, self.read, self.log = sim, 0, 0, [], 0, []
+        self.host = self.session = self.chief = self.quiet = self.locked = False
+        self.upload = self.clip = self.think = None    # an open recording, a clip on its way or playing, a think Chief owes an answer
+        self.late = {}        # recordings that ended, and wait for the computer's word
+        self.lost = set()     # recordings the computer knows nothing of since the cable was out
+        self.ident = self.waiting = 0
+        self.loud, self.heard_at = 0, 0                # how loud they speak now, and when they last did
+        self.thinks_since = None
+        self.counts = {}
+        self.noted = None                              # whom the last one that ended was for
+        self.held = False                              # nothing new is begun: a rest, and the plain talk after it
+
+    # ---- time ----
+    def at(self, ms, do, *args):
+        self.n += 1
+        heapq.heappush(self.todo, (self.t + ms, self.n, do, args))
+
+    def run(self, until):
+        while self.todo and self.todo[0][0] <= until:
+            at, _, do, args = heapq.heappop(self.todo)
+            self.t = max(self.t, at)
+            do(*args)
+        if self.t < until:
+            self.cmd(at=until)   # nothing happens until then, and the Pro's clock goes on
+
+    def count(self, what):
+        self.counts[what] = self.counts.get(what, 0) + 1
+
+    def rule(self, ok, what):
+        if not ok:
+            raise Broken(what)
+
+    # ---- the cable ----
+    def cmd(self, **c):
+        c.setdefault("at", self.t)
+        self.t = max(self.t, c["at"])
+        self.log.append(c if len(json.dumps(c)) < 200 else {k: (v if len(json.dumps(v)) < 80 else "...") for k, v in c.items()})
+        del self.log[:-400]
+        a = self.sim.cmd(c)
+        self.rule(a.get("fault") is None, f"a fault: {a.get('fault')}")
+        while self.read < len(self.sim.sent):
+            m = self.sim.sent[self.read]
+            self.read += 1
+            self.log.append({"pro": m})
+            if not self.session and m["t"] != "hello":   # a cable out for a third of a second: the Pro goes on, the computer starts anew
+                self.lost.add(m.get("uploadId"))
+            if m["t"] != "hello" and (not self.session or m.get("uploadId", "") in self.lost):
+                continue
+            getattr(self, "on_" + m["t"].replace(".", "_"), lambda m: None)(m)
+        if len(self.sim.sent) > 5000:
+            del self.sim.sent[:self.read]
+            self.read = 0
+        if "screen" in a:
+            self.look(a["screen"])
+        return a
+
+    def rx(self, *msgs):
+        for m in msgs:
+            if self.host:
+                seq, self.sim.seq = self.sim.seq, self.sim.seq + 1   # first: what the Pro asks meanwhile is answered in between
+                self.cmd(rx=base64.b64encode(frame(dict(m, seq=seq))).decode())
+
+    def pcm_frame(self, ident, offset, total, n):
+        body = bytes([1, 2]) + struct.pack("<H", 12 + n) + struct.pack("<III", ident, offset, total) + bytes(n)
+        self.acked = None
+        self.cmd(rx=base64.b64encode(b"\xa5\x48" + body + struct.pack("<H", crc16(body))).decode())
+        self.rule(self.acked is not None and self.acked[0] == ident, f"a frame of clip {ident} is answered")
+        return self.acked[1]
+
+    # ---- what a person sees must always be so ----
+    def look(self, s):
+        if s["dark"]:   # it keeps its last picture, and shows none
+            self.rule(not s["mic"] and s["light"] == "rests", f"in the dark the microphone is {'open' if s['mic'] else 'shut'} and Chief {s['light']}")
+            self.thinks_since = None
+            return
+        self.rule(s["page"] in PAGES, f"a page nobody knows: {s['page']}")
+        self.rule(len(s["hits"]) <= 32, "more touches than fit")
+        for h in s["hits"]:
+            self.rule(h["x"] >= 0 and h["y"] >= 0 and h["x"] + h["w"] <= 720 and h["y"] + h["h"] <= 720, f"a touch off the glass: {h}")
+        if s["page"] in ("off", "chief", "listen"):
+            words = [r["text"] for r in s["runs"] if "text" in r]
+            self.rule(not words, f"words on the light ({s['page']}, {s['light']}): {words}")
+        if s["mic"] and s["page"] in LIGHT:
+            self.rule(s["page"] == "listen", "the microphone is open and the light does not show it")
+        if s["light"] != "thinks":
+            self.thinks_since = None
+        elif self.thinks_since is None:
+            self.thinks_since = self.t
+        self.rule(self.thinks_since is None or self.t - self.thinks_since < 130000, "it thinks for ever")   # a minute, and one more for bytes on their way
+
+    def screen(self):
+        s = self.sim.screen()
+        self.look(s)
+        return s
+
+    # ---- the computer ----
+    def on_hello(self, m):
+        self.rule(m["chief"] == "v4", "the hello says chief v4")
+        self.at(R.randint(20, 300), self.greet, self.session)   # once connected it only asks whether the computer is still there
+        if not self.session:
+            self.session = True
+            self.count("sessions")
+
+    def greet(self, again):
+        if not (self.host and self.session):
+            return
+        self.rx({"t": "welcome", "proto": 3, "app": "Harness", "machine": {"id": "m1", "name": "Mac"}, "selected": "m1", "voiceLang": "en",
+                 "features": ["resync", "apps.switch", "question.tier", "needs", "needsText", "settings", "player.library"]})
+        if again:   # with a word from Chief each time, whatever he or the person is in the middle of
+            if self.chief:
+                self.rx({"t": "chief.ready"}, {"t": "chief.light", "waiting": self.waiting})
+            return
+        self.rx({"t": "settings.set", "muted": False})
+        self.roster()
+        if self.locked:
+            self.rx({"t": "sleep"})
+        self.at(R.randint(10, 2000), self.chief_ready)
+
+    def roster(self):
+        ids = IDS[R.randint(0, 5):R.randint(6, 30)]
+        self.agents = ids
+        self.rx({"t": "agents.begin"}, *[{"t": "agent", "id": k, "name": f"Agent {i}", "engine": R.choice(("claude", "codex", "terminal")), "machineId": "m1",
+                                          "machine": "Mac", "host": "harness", "caps": "svfa"} for i, k in enumerate(ids)], {"t": "agents.end", "total": len(ids), "tab": "d1"},
+                {"t": "swarms", "selected": f"d{R.randint(1, 3)}", "tiles": [], "items": [{"id": f"d{n}", "name": f"Team {n}", "agents": len(ids[n::3]), "panes": len(ids[n::3]), "agentIds": ids[n::3]} for n in range(1, 4)]})
+
+    def chief_ready(self):
+        if self.session and not self.chief:
+            self.chief = True
+            self.rx({"t": "chief.ready"}, {"t": "chief.light", "waiting": self.waiting}, {"t": "chief.keys", "ids": R.sample(self.agents, min(5, len(self.agents)))})
+
+    def chief_gone(self):
+        if self.session and self.chief and not self.held:
+            self.count("Chief ended")
+            self.chief = False
+            self.think = None
+            self.rx({"t": "chief.gone"})
+            self.at(R.randint(500, 20000), self.chief_ready)
+
+    def on_resync(self, m):
+        self.count("asks again")
+        self.at(R.randint(20, 200), lambda: self.session and self.roster())
+
+    def news(self):   # what comes by itself
+        if self.session and not self.held:
+            if R.random() < .03:
+                self.sim.seq += 1   # a frame is lost on the way
+            what = R.random()
+            if what < .3 and self.agents:
+                k = R.choice(self.agents)
+                self.rx(R.choice(({"t": "turn.started", "agentId": k}, {"t": "turn.done", "agentId": k}, {"t": "turn.error", "agentId": k, "message": "Tests failed"},
+                                  {"t": "turn.activity", "agentId": k, "action": "Reading files", "elapsedSeconds": 9})))
+            elif what < .4:
+                self.roster()
+            elif what < .5 and self.agents:
+                self.rx({"t": "needs", "total": 1, "items": [{"id": f"n{R.randint(1, 9)}", "agentId": R.choice(self.agents), "ageS": 5, "kind": "card", "act": "v", "text": "Ship it?", "ring": R.random() < .5}]})
+            elif what < .55:
+                self.rx({"t": "needs", "total": 0, "items": []})
+            elif what < .7 and self.chief:
+                self.waiting = R.choice((0, 0, 1, 2, 7))
+                self.rx({"t": "chief.light", "waiting": self.waiting})
+            elif what < .75 and self.chief:
+                self.rx({"t": "chief.sent"})
+            elif what < .8:
+                self.rx({"t": "chief.control", "op": "volume", "volume": R.randint(0, 100)})
+            elif what < .85:
+                self.rx({"t": "toast", "text": "Queued for Agent 3."})
+            elif self.chief and not self.clip:
+                self.speak(None)
+        self.at(R.randint(500, 9000), self.news)
+
+    def speak(self, answers):   # one to four sentences, each when the voice has made it; `answers`: the think it is for
+        if not (self.session and self.chief) or self.clip:
+            return
+        self.ident += 1
+        said = [R.randint(400, 4000) * 32 for _ in range(R.choice((1, 1, 2, 3, 4)))]
+        while sum(said) > 512000:
+            said.pop()
+        c = self.clip = {"id": self.ident, "in": 0, "sent": 0, "total": None, "alone": R.random() < .4, "over": False, "listen": R.random() < .4, "answer": answers is not None, "since": self.t}
+        if self.think is answers:
+            self.think = None
+        self.rx({"t": "chief.say", "id": c["id"], "answer": c["answer"], "listen": False})
+        wait = 0
+        for i, n in enumerate(said):
+            wait += R.choice((R.randint(50, 900), R.randint(50, 900), R.randint(50, 900), R.randint(900, 2500), R.randint(3000, 7000) if R.random() < .3 else 100))
+            self.at(wait, self.made, c, n, i == len(said) - 1)
+        self.count("clips")
+
+    def made(self, c, n, last):   # the voice has made one more sentence of it
+        if c["over"]:
+            return
+        c["in"] += n
+        if last:
+            c["total"] = c["in"]
+        self.pump(c)
+
+    def pump(self, c):
+        while not c["over"] and self.session:
+            n = min(4096, c["in"] - c["sent"])
+            end = c["total"] is not None and c["sent"] + n == c["total"] and (not c["alone"] or not n)
+            if not n and not end:
+                return
+            if end:
+                self.rx({"t": "chief.say", "id": c["id"], "answer": c["answer"], "listen": c["listen"]})
+            held = self.pcm_frame(c["id"], c["sent"], c["total"] if end else 0, n)
+            if held < 0:
+                c["over"] = True
+                if not c.get("begun"):   # refused from the start: nothing more is told of it
+                    self.clip = None
+                    self.count("refused")
+                return
+            if held == c["sent"] and n:   # the clip before it still leaves the speaker
+                self.at(200, self.pump, c)
+                return
+            c["begun"] = True
+            self.rule(held == c["sent"] + n, f"clip {c['id']} holds {held}, not {c['sent'] + n}")
+            c["sent"] = held
+            if end:
+                c["whole"] = True
+                return
+
+    def on_chief_ack(self, m):
+        self.acked = (m["id"], m["offset"])
+
+    def on_chief_played(self, m):
+        c = self.clip
+        self.rule(c is not None and c["id"] == m["id"], f"chief.played for a clip that is not there: {m}")
+        self.rule(not m["ok"] or c.get("whole"), "heard whole, and it was not")
+        c["over"] = True
+        self.clip = None
+        self.count("heard whole" if m["ok"] else "cut or dry")
+
+    def on_voice_begin(self, m):
+        self.rule(self.upload is None, "two recordings at once")
+        self.upload = {"id": m["uploadId"], "to": m["agentId"], "since": self.t}
+        self.heard_at = self.t
+        self.count("talks" if m["agentId"] == "@chief" else "notes")
+        self.at(0, self.say_something)
+        self.at(50, self.room, self.upload)
+
+    def closes(self, m):
+        self.rule(self.upload is not None and self.upload["id"] == m["uploadId"], f"{m['t']} for a recording that is not open")
+        u, self.upload = self.upload, None
+        return u
+
+    def on_voice_abort(self, m):
+        if m["uploadId"] in self.late:   # it went, and is called back
+            del self.late[m["uploadId"]]
+            return
+        self.closes(m)
+        self.count("dropped")
+
+    def on_voice_end(self, m):
+        u = self.closes(m)
+        self.late[u["id"]] = u
+        self.noted = u["to"]
+        how = R.random()
+        if how < .93 or self.held:
+            self.at(R.randint(150, 900), self.words, u, how < .05 and not self.held)
+        else:   # it is never answered: the Pro gives up on it after 65 s
+            self.count("never answered")
+            self.at(75000, self.late.pop, u["id"], None)
+            if u["to"] == "@chief":
+                self.think = u
+
+    def words(self, u, refuse):   # the transcriber is done
+        if self.late.pop(u["id"], None) is None or not self.session:
+            return
+        chief = u["to"] == "@chief"
+        self.rx({"t": "voice.error", "uploadId": u["id"], "message": "Voice failed"} if refuse else
+                {"t": "voice.transcript", "uploadId": u["id"], "text": "" if chief else "go on", **({} if chief else {"agentId": u["to"]})})
+        if chief and not refuse:
+            self.think = u
+            self.at(R.randint(100, 3500), self.reply, u)
+
+    def reply(self, asked):
+        if self.think is not asked or not self.chief:
+            return
+        if R.random() < .15 and not self.held:
+            self.think = None
+            self.rx({"t": "chief.end", "missed": R.random() < .5})
+        else:
+            self.speak(asked)
+
+    def on_chief_control(self, m):
+        op = m["op"]
+        self.count(op)
+        if op == "next":
+            self.think = ask = {"next": True}
+            self.at(R.randint(100, 3000), self.reply, ask)
+        elif op in ("quiet", "voice"):
+            self.quiet = op == "quiet"
+
+    def on_player_library_get(self, m):
+        self.rx({"t": "player.library", "request": m.get("request"), "offset": m.get("offset", 0), "total": 0, "sessions": []})
+
+    def ping(self):
+        if self.session:
+            self.rx({"t": "ping"})
+        self.at(4000, self.ping)
+
+    def lock(self):
+        if not self.held:
+            self.count("locks")
+            self.locked = True
+            self.rx({"t": "sleep"})
+            self.at(R.randint(3000, 150000), self.unlock)
+        self.at(R.randint(200000, 900000), self.lock)
+
+    def unlock(self):
+        self.locked = False
+        self.rx({"t": "wake"})
+
+    def unplug(self):
+        if not self.held:
+            self.count("unplugged")
+            self.cmd(host=False)   # first: with it comes what the Pro still said
+            self.lost |= {*self.late, self.upload and self.upload["id"]}
+            self.host = self.session = self.chief = False
+            self.upload = self.clip = self.think = None
+            self.late = {}
+            self.at(R.choice((350, 900, 5000, 20000)), self.plug)
+        self.at(R.randint(300000, 900000), self.unplug)
+
+    def plug(self):
+        self.host = True
+        self.sim.seq = 0
+        self.cmd(host=True)
+
+    # ---- the person ----
+    def say_something(self):   # words and pauses, for as long as the microphone is open
+        if self.held or self.upload is None:   # in a rest it is the plain talk that speaks
+            self.loud = self.loud if self.held else 0
+        elif not self.loud:
+            self.loud = R.choice((0, 0, 500, 3000, 9000))
+            self.at(R.randint(200, 3000) if self.loud else R.choice((R.randint(100, 700), R.randint(100, 700), 1500, 4000)), self.say_something)
+        else:
+            self.loud = 0
+            self.at(R.choice((R.randint(100, 700), 1300, 3000)), self.say_something)
+
+    def room(self, u):   # what the microphone hears, 50 ms at a time
+        if self.upload is not u:
+            return
+        level = self.loud or R.choice((0, 40, 90))
+        if level >= 500:
+            self.heard_at = self.t
+        block = struct.pack("<hh", -level, level) * 80
+        for i in range(5):
+            if self.upload is u:
+                self.cmd(at=self.t + (10 if i else 0), pcm=base64.b64encode(block).decode())
+        if self.upload is u and u["to"] == "@chief":
+            self.rule(self.t - self.heard_at < 22500, "Chief's microphone is open though nobody speaks")
+        self.at(10, self.room, u)
+
+    def touch(self, *points):   # [down, x, y, ms from now]
+        at = self.t
+        self.cmd(at=at + points[-1][3], touch=[[d, x, y, at + ms] for d, x, y, ms in points])
+
+    def tap(self, h, ms=80):
+        x, y = h["x"] + h["w"] // 2, h["y"] + h["h"] // 2
+        self.touch([1, x, y, 0], [0, x, y, ms])
+
+    def swipe(self, x0, x1, y=330):
+        self.touch([1, x0, y, 0], [1, (x0 + x1) // 2, y, 80], [0, x1, y, 160])
+
+    def person(self):
+        if not self.held:
+            s, what = self.screen(), R.random()
+            hits = s["hits"]
+            if what < .02:
+                self.cmd(button="press")
+            elif what < .025:
+                self.cmd(button="press")
+                self.cmd(at=self.t + 800, button="hold")
+            elif s["page"] in LIGHT:
+                if what < .5 and hits:
+                    self.tap(R.choice(hits))
+                elif what < .55:
+                    self.touch([1, 360, 350, 0], [1, 364, 352, 300], [1, 362, 351, 620], [0, 362, 351, 700])
+                    self.count("holds")
+                elif what < .65:
+                    self.touch([1, 360, 470, 0], [1, 362, 400, 90], [1, 366, 300, 170], [0, 366, 300, 200])
+                elif what < .8:
+                    self.swipe(610, 110)
+                    self.count("to Live")
+            elif what < .62 and hits:
+                self.tap(R.choice(hits), R.choice((80, 80, 80, 650)))
+            elif what < .72:
+                y = R.randint(200, 600)
+                self.touch([1, 360, y, 0], [1, 362, (y + 300) // 2, 90], [0, 362, 300, 200])
+            elif what < .76:
+                self.swipe(620, 200, 40)
+            elif what < .86:
+                self.swipe(110, 610)
+            elif what < .92:
+                self.touch([1, 360, 690, 0], [1, 361, 600, 90], [0, 361, 520, 180])
+            else:
+                self.touch([1, R.randrange(720), R.randrange(720), 0], [0, R.randrange(720), R.randrange(720), R.randint(20, 900)])
+        self.at(R.choice((R.randint(150, 1500), R.randint(500, 4000), R.randint(2000, 9000), R.randint(5000, 60000) if R.random() < .3 else 700)), self.person)
+
+    # ---- all of it rests, and a plain talk and a plain note still work ----
+    def rest(self):
+        self.held = True
+        self.loud = 0
+        for _ in range(60):
+            self.run(self.t + 3000)
+            if self.locked:
+                self.unlock()
+            if not self.host:
+                self.plug()
+            if self.session and not self.chief:
+                self.run(self.t + 2500)
+                self.chief_ready()
+            s = self.screen()
+            if s["dark"]:   # they switched it off: the first touch only wakes it
+                self.cmd(button="press")
+            elif self.clip or self.late or not self.session or not self.chief or s["light"] == "thinks":
+                pass
+            elif s["mic"]:
+                self.cmd(button="press")
+            elif s["page"] not in LIGHT:
+                self.cmd(button="press")
+            elif self.quiet:
+                self.touch([1, 360, 350, 0], [1, 361, 351, 620], [0, 361, 351, 700])
+            elif s["page"] == "chief" and s["light"] == "rests":
+                break
+        else:
+            raise Broken(f"it does not come to rest: {self.screen()['page']}, {self.screen()['light']}")
+        self.waiting = 0
+        self.rx({"t": "chief.light", "waiting": 0}, {"t": "needs", "total": 0, "items": []})
+        self.run(self.t + 1500)
+        talks, clips, ends = self.counts.get("talks", 0), self.counts.get("clips", 0), self.ends()
+        self.tap(self.screen()["hits"][0])
+        self.run(self.t + 200)
+        self.rule(self.upload is not None and self.upload["to"] == "@chief" and self.screen()["mic"], "a plain tap does not open the microphone")
+        self.speaks(1200)
+        self.run(self.t + 1500)
+        self.rule(self.upload is None and self.counts["talks"] == talks + 1, "a plain pause does not end the words")
+        for _ in range(20):
+            self.run(self.t + 2000)
+            if self.ends() > ends:
+                break
+        self.rule(self.counts.get("clips", 0) == clips + 1 and self.ends() == ends + 1, "a plain question gets no answer")
+        self.run(self.t + 1000)
+        if self.screen()["mic"]:
+            self.cmd(button="press")
+        self.swipe(610, 110)
+        self.run(self.t + 300)
+        tile = next((h for h in self.screen()["hits"] if h["action"] == "follow"), None)
+        if tile:
+            self.tap(tile)
+            self.run(self.t + 200)
+            self.rule(self.upload is not None and self.upload["to"] == tile["id"], "a plain tap on a tile records no note")
+            self.speaks(900)
+            self.tap(tile)
+            self.run(self.t + 50)
+            self.rule(self.upload is None and self.noted == tile["id"], "a second tap does not send it")
+            self.run(self.t + 1200)
+            self.rule("Sent" in [r.get("text") for r in self.screen()["runs"]], "the tile does not say that it was sent")
+        self.run(self.t + 3000)
+        self.swipe(110, 610)
+        self.run(self.t + 300)
+        self.rule(self.screen()["page"] == "chief", "a swipe does not find the light")
+        self.count("plain talks after a rest")
+        self.held = False
+
+    def ends(self):   # clips that were heard, cut or ran dry
+        return self.counts.get("heard whole", 0) + self.counts.get("cut or dry", 0)
+
+    def speaks(self, ms):
+        self.loud = 4000
+        self.run(self.t + ms)
+        self.loud = 0
+
+
+with tempfile.TemporaryDirectory(prefix="pro-soak-") as out:
+    subprocess.run(["bash", os.path.join(HERE, "pro_sim.sh"), os.path.dirname(HERE), out], check=True)
+    Sim.bin, Sim.out = os.path.join(out, "pro_sim"), out
+    os.environ["ASAN_OPTIONS"] = "quarantine_size_mb=4:" + os.environ.get("ASAN_OPTIONS", "")
+    sim, began = Sim("soak"), time.time()
+    day = Day(sim)
+    rss = lambda: int(subprocess.run(["ps", "-o", "rss=", "-p", str(sim.p.pid)], capture_output=True, text=True).stdout or 0) // 1024
+    try:
+        day.plug()
+        for first, do in ((4000, day.ping), (3000, day.news), (2500, day.person), (240000, day.lock), (400000, day.unplug)):
+            day.at(first, do)
+        for ms in range(200000, int(MINUTES * 60000), 420000):
+            day.at(ms, day.chief_gone)
+        early = None
+        while day.t < MINUTES * 60000:
+            day.run(day.t + 300000)
+            day.rest()
+            early = early or (rss() if day.t > MINUTES * 15000 else None)
+        grown = rss() - (early or rss())
+        day.rule(grown < 24, f"the simulator holds {grown} MB more than after a quarter of the time")
+    except (Broken, SystemExit) as why:
+        print(f"soak_pro_sim: FAIL at {day.t / 60000:.1f} min, seed {SEED}: {why}", file=sys.stderr)
+        for line in [x for x in day.log if "pcm" not in x][-30:]:
+            print("  ", json.dumps(line)[:220], file=sys.stderr)
+        with open(sim.stderr, errors="replace") as err:
+            print(err.read()[-6000:], file=sys.stderr)
+        sys.exit(1)
+    print(f"soak_pro_sim: {day.t / 60000:.0f} minutes, seed {SEED}, in {time.time() - began:.0f} s: " + ", ".join(f"{v} {k}" for k, v in sorted(day.counts.items(), key=lambda x: -x[1])))

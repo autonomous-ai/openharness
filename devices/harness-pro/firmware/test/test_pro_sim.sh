@@ -8,7 +8,7 @@ out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 bash "$here/pro_sim.sh" "$fw" "$out"
 python3 - "$out/pro_sim" "$here/pro_sim_fixture.jsonl" "$out" "$fw" <<'PY'
-import base64, json, os, re, select, struct, subprocess, sys
+import base64, json, os, re, struct, sys
 from PIL import Image
 
 sim_bin, fixture_path, out, fw = sys.argv[1:5]
@@ -16,89 +16,9 @@ with open(fixture_path, encoding="utf-8") as f:
     FIXTURE = [json.loads(line) for line in f if line.strip()]
 RING_AT = next(i for i, m in enumerate(FIXTURE) if m["t"] == "agents.begin")
 RING = [m for m in FIXTURE if m["t"] == "agent"]
-failures = []
-
-
-def check(ok, what):
-    if not ok:
-        failures.append(what)
-        print(f"test_pro_sim: FAIL {what}", file=sys.stderr)
-
-
-def crc16(data):   # CRC-16/CCITT-FALSE, as cable_frame.c
-    crc = 0xFFFF
-    for b in data:
-        crc ^= b << 8
-        for _ in range(8):
-            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
-    return crc
-
-
-def frame(msg):   # one JSON frame, as cable_frame_encode writes it
-    payload = json.dumps(msg, ensure_ascii=False).encode()
-    body = bytes([1, 1]) + struct.pack("<H", len(payload)) + payload
-    return b"\xa5\x48" + body + struct.pack("<H", crc16(body))
-
-
-class Sim:
-    def __init__(self, name, *args):
-        self.stderr = os.path.join(out, name + ".stderr")
-        with open(self.stderr, "wb") as err:
-            self.p = subprocess.Popen([sim_bin, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err)
-        self.buf = b""
-        self.seq = 0
-        self.sent = []   # the JSON messages the Pro wrote, in order
-        self.drawn = None   # the screen the last answer that drew carried
-
-    def line(self):
-        while b"\n" not in self.buf:
-            ready, _, _ = select.select([self.p.stdout], [], [], 5)   # the answer bound
-            if not ready:
-                self.p.kill()
-                sys.exit("test_pro_sim: no answer within 5 s")
-            chunk = os.read(self.p.stdout.fileno(), 1 << 16)
-            if not chunk:
-                return None
-            self.buf += chunk
-        raw, self.buf = self.buf.split(b"\n", 1)
-        return json.loads(raw)   # one valid JSON line of valid UTF-8, whatever the Pro drew (Review Focus 4)
-
-    def cmd(self, c):
-        self.p.stdin.write(json.dumps(c).encode() + b"\n")
-        self.p.stdin.flush()
-        a = self.line()
-        if a is None:
-            sys.exit(f"test_pro_sim: the sim exited on {c}")
-        if "tx" in a:
-            check(a["fault"] is None, f"no fault on {c}")
-            # The screen goes with the answer that drew it, so no later command's change is read as its face.
-            check(("screen" in a) == a["drawn"], f"an answer carries a screen exactly when it drew: {list(c)} at {c['at']}")
-            if "screen" in a:
-                self.drawn = a["screen"]
-            for b64 in a["tx"]:
-                raw = base64.b64decode(b64)
-                n = struct.unpack("<H", raw[4:6])[0]
-                check(raw[:2] == b"\xa5\x48" and len(raw) == n + 8 and
-                      struct.unpack("<H", raw[6 + n:])[0] == crc16(raw[2:6 + n]), "a tx is one whole frame")
-                if raw[3] == 1:
-                    self.sent.append(json.loads(raw[6:6 + n]))
-        return a
-
-    def rx(self, at, msgs):   # each frame one read of the link, numbered as the daemon numbers a Pro's frames
-        for m in msgs:
-            a = self.cmd({"at": at, "rx": base64.b64encode(frame(dict(m, seq=self.seq))).decode()})
-            self.seq += 1
-        return a
-
-    def screen(self):
-        return self.cmd({"screen": True})
-
-    def hit(self, action, hit_id=None):
-        return next((h for h in self.screen()["hits"] if h["action"] == action and hit_id in (None, h["id"])), None)
-
-    def tap(self, at, hit):
-        x, y = hit["x"] + hit["w"] // 2, hit["y"] + hit["h"] // 2
-        return self.cmd({"at": at + 80, "touch": [[1, x, y, at], [0, x, y, at + 80]]})
+sys.path.insert(0, os.path.join(fw, "test"))
+from pro_sim_driver import Sim, check, crc16, failures, frame
+Sim.bin, Sim.out = sim_bin, out
 
 
 sim = Sim("pro")
@@ -900,6 +820,49 @@ sim.cmd({"at": 4000})
 check(played()[-1] == (98, True) and mic() and count("voice.begin") == 2, "then it listens again")
 wordless("more in pieces")
 ends("more in pieces")
+
+# The voice needs 300 ms for its first sound, and is still speaking when they do something else: a touch on the light, or a
+# note to an agent on Live, which goes to that agent as any other.
+boot("late", dict(t="agents.begin"), *RING, dict(t="agents.end", total=len(RING), tab="desk-1"), dict(t="chief.keys", ids=[a["id"] for a in RING]))
+press(1000)
+sound(1200, 1700, 4000)
+press(1800)
+heard(2000)
+sim.rx(2100, [dict(t="chief.say", id=100, answer=True, listen=False)])
+wait(2110, 2390)
+check(light() == "thinks" and not played(), "announced, and no sound yet: it still thinks")
+check(add(2400, 100, 0, 250, last=False), "the first quarter of a second")
+sim.cmd({"at": 2410})
+check(light() == "speaks", "is spoken at once")
+check(add(2600, 100, 8000, 2000, last=False), "the rest of the sentence")
+press(3000)
+check(ops() == ["stop"] and mic() and pcm(3150, 100, 72000, 640) == -1 and played() == [(100, False)], "a touch in the middle: he stops, the next sentence is refused, and they talk")
+sound(3200, 3700, 4000)
+press(3800)
+heard(4000)
+sim.rx(4100, [dict(t="chief.say", id=101, answer=True, listen=True)])
+check(add(4400, 101, 0, 1000, last=False) and light() == "speaks", "the next answer, late too")
+slide(4600, left=True)
+check(page() == "live" and light() == "rests" and played()[-1] == (101, False) and not mic(), "a swipe to Live is a touch as well")
+sim.rx(5000, [dict(t="chief.say", id=102, answer=False, listen=True)])
+check(add(5300, 102, 0, 1000, last=False) and light() == "speaks" and page() == "live", "he speaks first while they are on Live, and stays under it")
+tile = next(h for h in sim.screen()["hits"] if h["action"] == "follow")
+at_tile = tile["x"] + tile["w"] // 2, tile["y"] + tile["h"] // 2
+press(5600, *at_tile)
+check(played()[-1] == (102, False) and mic() and page() == "live" and sent("voice.begin")[-1]["agentId"] == tile["id"], "a tap on a tile cuts him off and opens a note")
+check(pcm(5750, 102, 32000, 0, last=True) == -1 and page() == "live", "his last word would have opened the microphone on the light: it is refused, and Live stays")
+sound(5800, 6500, 4000)
+sound(6500, 8500, 0)
+check(mic() and page() == "live", "a pause ends no note")
+press(8600, *at_tile)
+check(not mic() and count("voice.end") == 3 and page() == "live", "the second tap sends it")
+sim.rx(9000, [dict(t="voice.transcript", uploadId=upload(), agentId=tile["id"], text="go on")])
+sim.cmd({"at": 9100})
+check("Sent" in texts(sim.screen()) and page() == "live", "it arrived, on Live")
+check(say(9400, 103, ms=300, listen=True), "a whole clip that asks")
+sim.cmd({"at": 9900})
+check(played()[-1] == (103, True) and mic() and page() == "listen", "heard whole: only then the light, to listen")
+ends("late")
 
 # What belongs to a session ends with it: a clip, a recording, a think, and what waited.
 for change in ("another computer", "a replug", "a restart"):

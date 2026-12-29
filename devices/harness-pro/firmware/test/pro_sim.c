@@ -684,8 +684,8 @@ static void put_screen(void)
     const struct pod_chief *c = &m->chief;
     const bool mic = c->recording && !c->sending;
     // What Chief's light does, on the glass or under Live, and the page over it.
-    fprintf(g_out, "{\"mic\":%s,\"light\":\"%s\",\"page\":\"%s\",\"volume\":%u,\"stack\":[", mic ? "true" : "false",
-            mic ? "listens" : c->thinking ? "thinks" : c->speaking ? "speaks" : "rests", pod_ui_screen_name(u), g_volume);
+    fprintf(g_out, "{\"dark\":%s,\"mic\":%s,\"light\":\"%s\",\"page\":\"%s\",\"volume\":%u,\"stack\":[",
+            pro_app_asleep() ? "true" : "false", mic ? "true" : "false", mic ? "listens" : c->thinking ? "thinks" : c->speaking ? "speaks" : "rests", pod_ui_screen_name(u), g_volume);
     for (int i = 0; i < u->nav.depth; i++) {
         const pod_frame_t *f = &u->nav.stack[i];
         fprintf(g_out, "%s{\"view\":\"%s\"", i ? "," : "", NAME_OF(VIEW, f->view));
