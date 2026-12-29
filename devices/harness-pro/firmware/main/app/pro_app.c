@@ -1527,7 +1527,12 @@ void pro_app_host_sleep(void)
         s_want.on = false;
     }
     const bool deferred = sending && !pro_app_asleep();
-    if (deferred) s_deferred++;
+    if (deferred) {
+        s_deferred++;
+        pod_ui_talk_over(&s_pod, NULL);
+        settle();
+        change();
+    }
     const bool dark = !sending && sleep_locked(PRO_SLEEP_LOCK);
     leave();
     if (note) voice_abort();

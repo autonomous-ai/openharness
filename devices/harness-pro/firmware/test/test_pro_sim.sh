@@ -1595,6 +1595,25 @@ check(sim.screen()["dark"] and not talk() and overs() == ["tap"] * 4 and played(
 last = [m["t"] + m.get("by", "") for m in sim.sent if m["t"] == "chief.played" or m.get("op") == "over"]
 check(last[-2:] == ["chief.played", "chief.controltap"], "after what came of the clip")
 ends("lock")
+# A note that is on its way keeps the glass lit at a lock until it has arrived. The talk is over all the same, as the computer has it.
+boot("a lock behind a note", *FIXTURE[1:])
+press(1000)
+sound(1100, 1800, 4000)
+press(1900)
+heard(2300)
+slide(2500, True)
+one = RING[0]["id"]
+sim.tap(3000, sim.hit("follow", one))
+sound(3200, 4000, 3000)
+sim.tap(4100, sim.hit("follow", one))
+check(talk() and not mic() and not sim.screen()["dark"], "Chief thinks, and a note is on its way")
+sim.rx(4300, [dict(t="sleep")])
+sim.cmd({"at": 4400})
+check(not sim.screen()["dark"] and not talk() and light() == "rests", f"the lock ends the talk: {light()}")
+sim.rx(4600, [dict(t="voice.transcript", agentId=one, uploadId=upload(), text="go on"), dict(t="wake")])
+sim.cmd({"at": 4800})
+check(not talk() and not mic() and not overs() and "Sent" in texts(sim.screen()), f"the note arrives, and nothing is said of a talk: {overs()}")
+ends("a lock behind a note")
 
 # Nobody is there: no computer, or one without Chief. The light is dim and still, and a touch on it is told no.
 def shakes(t, what):   # the light turns left and right, and is back in its place
