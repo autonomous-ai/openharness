@@ -198,7 +198,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await until('Chief to begin with the new one', () => it.pro.talks.length === 2 || null, 60_000, 50)
     await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
     expect(await goesOn(it, 'Not now, later.')).toMatch(/later|okay/i)
-    expect(it.pro.waiting, 'put off: the talk, not what waits').toBe(2)
+    // Put off: the talk, not what waits.
+    await it.pro.light(2, 30_000)
     it.later(30 * MINUTE)
     it.pro.swipe('light')
     await it.says(site, MAC.words)
@@ -287,8 +288,11 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       if (isLocked) await it.lock(true)
       // Heard of before the time passes.
       await sleep(2_000)
+      // The agent ends its turn as they are gone: it has its words a moment before the clock moves, as it waits for them by that clock.
+      const asked = asks(BUTTON.words)
+      await sleep(60)
       it.later(12 * MINUTE)
-      await asks(BUTTON.words)
+      await asked
       await it.pro.light(1)
       await sleep(25_000)
       expect(it.pro.heard, 'said while nobody was there').toEqual([])

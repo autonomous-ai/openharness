@@ -49,7 +49,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
   const hear = async (it: ChiefWorld): Promise<void> => {
     const since = it.pro.heard.length
     it.pro.tap()
-    expect((await it.pro.says(since)).text).toBe(BETA.spoken)
+    // An agent that works on meanwhile is told of between its words.
+    expect((await it.pro.says(since)).text).toContain('Open it to everyone tonight?')
   }
   const once = async (it: ChiefWorld, agent: string): Promise<void> => {
     await it.given(agent, YES)
