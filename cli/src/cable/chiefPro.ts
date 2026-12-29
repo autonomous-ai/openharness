@@ -813,6 +813,8 @@ export class ChiefPro {
         this.desk.tell({ nothing: true })
         return
       case 'over':
+        // That of the clip before it, which the Pro may tell a moment after the hold: once a word on a touch was heard, it is no clip any more.
+        if (by === 'end' && this.clip?.own?.isAside) return
         this.over(by === 'tap' || by === 'end' ? by : 'silence')
         return
       case 'seen':

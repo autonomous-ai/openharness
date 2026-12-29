@@ -647,6 +647,23 @@ describe('a hold of the light', () => {
     expect([said, pro.spoken !== undefined, first === second]).toEqual([[ON, OFF], true, false])
   })
 
+  // Its first word on it was over by itself as they held it again: what the Pro says of that one comes after the hold.
+  it.each([['before the next is offered', false], ['as the next sounds', true]] as const)('the end of the one before it, told %s, does not end the next', async (_when, sounds) => {
+    const { pro, said } = held()
+    pro.hold()
+    await settled()
+    const { id } = pro.sentOf('chief.say')[0]!
+    pro.plays = false
+    pro.spoken = undefined
+    pro.hold()
+    if (sounds) await settled()
+    pro.say({ t: 'chief.played', id, ok: true })
+    pro.control('over', { by: 'end' })
+    await settled()
+    const [, next] = pro.sentOf('chief.say')
+    expect([said, pro.spoken !== undefined, pro.pro.says]).toEqual([[ON, OFF], true, next?.id])
+  })
+
   it('is answered with Chief away too, from the sound that is kept', async () => {
     const { desk, pro, said } = held()
     desk.isOut('model', true)
