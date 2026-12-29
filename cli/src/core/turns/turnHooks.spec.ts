@@ -18,6 +18,8 @@ import { TurnActivity, WORK_EVIDENCE_MS } from '../../lib/turnActivity.js'
 import type { TranscriptRead } from '../transcripts/ingest.js'
 import { createTurnActivity } from './activity.js'
 import { createHeartbeats } from './heartbeats.js'
+import { CommandCodeNormalizer } from '../../engines/commandcode/normalizer.js'
+import { streamTurn } from '../../testing/streamTurn.js'
 
 const END: LiveEvent[] = [{ type: 'turn_ended', payload: {} }]
 const ABORT: LiveEvent[] = [{ type: 'turn_ended', payload: { aborted: true } }]
@@ -28,6 +30,9 @@ const FAILED: LiveEvent[] = [{ type: 'turn_ended', payload: { aborted: true, err
 const engineState = (turnOpen = true) => {
   const state = {
     turnOpen,
+    /** Its turn's identity, as the worker's stream gives it: a turn read later is another. */
+    identity: 't1',
+    get turn() { return { identity: state.identity, turnOpen: state.turnOpen } },
     openTurn: vi.fn(() => [{ type: 'turn_started', payload: { userMessage: '' } }]),
     closeTurn: vi.fn(() => { state.turnOpen = false; return END }),
     abortTurn: vi.fn(() => { state.turnOpen = false; return ABORT }),
@@ -378,6 +383,171 @@ describe('turn hooks', () => {
       await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
       expect(run.deps.emit).toHaveBeenCalledWith('s1', END)
     })
+
+    // #6395: a Stop that waited for the process table can reach its rule after the next turn was shown. An error Stop,
+    // as every rule acts on one, Grok's on nothing else.
+    it.each(Object.keys(STOP_RULES))('%s: a Stop that arrived before the open turn was shown closes nothing, after any wait', async (engine) => {
+      const stop = async (over: Partial<TurnHookDeps>, arrivedAt?: number) => {
+        const run = setup(engine, { log: vi.fn(), ...over })
+        const normalizer = engineState()
+        put(run, normalizer)
+        run.hooks.onTurnStop({ sessionId: 's1', status: 'error', ...(arrivedAt === undefined ? {} : { arrivedAt }) })
+        await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+        return { run, normalizer }
+      }
+      const calls = ({ run }: Awaited<ReturnType<typeof stop>>) => ({
+        emit: vi.mocked(run.deps.emit).mock.calls, close: run.others.close.mock.calls,
+        announce: vi.mocked(run.deps.announceTurnAborted).mock.calls, drain: vi.mocked(run.deps.drain).mock.calls.length,
+        log: vi.mocked(run.deps.log!).mock.calls,
+      })
+      const late = await stop({ turnStarted: () => 5_000 }, 4_000)
+      expect(late.normalizer.turnOpen).toBe(true)
+      expect(calls(late)).toEqual({ emit: [], close: [], announce: [], drain: 0,
+        log: [['[turn] s1 Stop arrived before its open turn was shown: left open']] })
+      expect(late.run.deps.clearWaitWatch).not.toHaveBeenCalled()
+      // Arrived after it opened, with no arrival, with no start shown, or against a start the wall clock was since set
+      // back from: as before.
+      const before = await stop({})
+      expect(before.run.others.close).toHaveBeenCalledOnce()
+      for (const today of [
+        await stop({ turnStarted: () => 5_000 }, 6_000),
+        await stop({ turnStarted: () => 5_000 }),
+        await stop({ turnStarted: () => undefined }, 4_000),
+        await stop({ turnStarted: () => Date.now() + 60_000 }, 4_000),
+      ]) expect(calls(today)).toEqual(calls(before))
+    })
+
+    // #6395: Cursor drains, then closes. Turn 1's Stop waited for the table; turn 2, typed meanwhile, is first read
+    // by that drain, and the close would end it. Its turn is compared, never a time: none is given here.
+    it('cursor: a Stop leaves the later turn its drain showed in place of the one open as it reached its rule', async () => {
+      const run = setup('cursor', { log: vi.fn() })
+      const stream = engineState()
+      put(run, stream)
+      vi.mocked(run.deps.drain).mockImplementationOnce(async () => { stream.identity = 't2' })
+      run.hooks.onTurnStop({ sessionId: 's1', arrivedAt: 4_000, arrivedTurn: 't1' })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(run.deps.drain).toHaveBeenCalledOnce()
+      expect(run.others.close).not.toHaveBeenCalled()
+      expect(run.deps.emit).not.toHaveBeenCalled()
+      expect(stream.turnOpen).toBe(true)
+      expect(run.deps.log).toHaveBeenCalledExactlyOnceWith('[turn] s1 Stop is of a turn before the one its read showed: left open')
+    })
+
+    // The same for every other rule that reads before it closes: by its drain (agy, Copilot, also after the grace), or
+    // by its own reader during the grace (Devin, whose rows land as the model's round trip commits).
+    it.each([['agy', 'drain', 1], ['copilot', 'drain', 1], ['copilot', 'drain after the grace', 2], ['devin', 'reader during the grace', 0]] as const)(
+      '%s: a Stop leaves the later turn its %s showed in place of the one open as it reached its rule', async (engine, _by, read) => {
+        const run = setup(engine, { log: vi.fn() })
+        const stream = engineState()
+        put(run, stream)
+        if (read) vi.mocked(run.deps.drain).mockImplementation(async () => { if (vi.mocked(run.deps.drain).mock.calls.length === read) stream.identity = 't2' })
+        else setTimeout(() => { stream.identity = 't2' }, STOP_HOOK_GRACE_MS / 2)
+        run.hooks.onTurnStop({ sessionId: 's1', arrivedAt: 4_000, arrivedTurn: 't1' })
+        await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+        expect(run.others.close).not.toHaveBeenCalled()
+        expect(run.deps.emit).not.toHaveBeenCalled()
+        expect(run.deps.log).toHaveBeenCalledExactlyOnceWith('[turn] s1 Stop is of a turn before the one its read showed: left open')
+      })
+
+    // #6395: the turn a Stop is of is the one open as it arrived, not as it reached its rule after the table wait.
+    // Turn 1's Stop waits; turn 1's own end is read, turn 2 is typed and not yet streamed; at the rule none is open, and
+    // the drain reads turn 2. Cursor closes whatever its drain leaves; Grok's error Stop too, when turn 1 ended by itself.
+    it.each([['cursor', 'completed'], ['grok', 'error']] as const)(
+      '%s: a Stop leaves a turn its drain shows first after the turn open as it arrived ended by its own end', async (engine, status) => {
+        const run = setup(engine, { log: vi.fn() })
+        // The Stop arrived with turn 1 open; during its wait turn 1's end was read.
+        const stream = engineState(false)
+        stream.identity = 't1-ended'
+        put(run, stream)
+        vi.mocked(run.deps.drain).mockImplementationOnce(async () => { stream.turnOpen = true; stream.identity = 't2' })
+        run.hooks.onTurnStop({ sessionId: 's1', status, arrivedAt: 4_000, arrivedTurn: 't1' })
+        await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+        expect(run.deps.drain).toHaveBeenCalledOnce()
+        expect(run.others.close).not.toHaveBeenCalled()
+        expect(run.deps.emit).not.toHaveBeenCalled()
+        expect(run.deps.announceTurnAborted).not.toHaveBeenCalled()
+        expect(stream.turnOpen).toBe(true)
+        expect(run.deps.log).toHaveBeenCalledExactlyOnceWith('[turn] s1 Stop is of a turn before the one its read showed: left open')
+      })
+
+    // What the hook server takes as a Stop arrives: the open turn of the session's stream, by its identity.
+    it('tells the turn a session\'s stream shows open, and none when it shows none or has no stream', () => {
+      const run = setup('cursor')
+      const stream = engineState()
+      put(run, stream)
+      expect(run.hooks.turnShown('s1')).toBe('t1')
+      stream.turnOpen = false
+      expect(run.hooks.turnShown('s1')).toBeUndefined()
+      expect(run.hooks.turnShown('nobody')).toBeUndefined()
+    })
+
+    // No turn open as it arrived, or none known (another session, a session with no stream): a turn its read shows first
+    // is its own, and closes.
+    it('cursor: a Stop with no turn open as it arrived closes the turn its drain shows first', async () => {
+      const run = setup('cursor', { log: vi.fn() })
+      const stream = engineState(false)
+      put(run, stream)
+      vi.mocked(run.deps.drain).mockImplementationOnce(async () => { stream.turnOpen = true; stream.identity = 't2' })
+      run.hooks.onTurnStop({ sessionId: 's1', arrivedAt: 4_000 })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(run.others.close).toHaveBeenCalledOnce()
+      expect(stream.turnOpen).toBe(false)
+    })
+
+    // Command Code's turn opens on Harness's own paste, before its Stop (core/input.ts), and its drains read that turn's
+    // records as the same turn: its own Stop still closes it.
+    it('commandcode: a Stop still closes the turn opened by the paste before it, after its drains', async () => {
+      const run = setup('commandcode', { log: vi.fn(), turnStarted: () => 1_000 })
+      put(run, engineState())
+      run.hooks.onTurnStop({ sessionId: 's1', arrivedAt: 4_000 })
+      await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+      expect(run.deps.drain).toHaveBeenCalledTimes(2)
+      expect(run.deps.emit).toHaveBeenCalledWith('s1', END)
+      expect(run.deps.log).toHaveBeenCalledExactlyOnceWith('[turn] s1 closed by its commandcode Stop hook (after grace)')
+    })
+
+    // #6395: Command Code writes a turn whole at its end, and the prompt line of that write opens the turn again
+    // (commandcode/turnIdentity.spec.ts): a turn its first call opened, typed into its pane, or a paste of other words,
+    // shows another identity once read. Its own Stop still closes it when the write leaves it open.
+    it.each([['its PreToolUse', undefined], ['a paste of other words', 'list files']] as const)(
+      'commandcode: its own Stop closes a turn %s opened, after its transcript write left it open', async (_by, text) => {
+        const run = setup('commandcode', { log: vi.fn() })
+        const stream = streamTurn(new CommandCodeNormalizer('live'))
+        put(run, stream)
+        if (text === undefined) run.hooks.onTurnStart({ sessionId: 's1' })
+        else stream.openTurn(text)
+        await vi.advanceTimersByTimeAsync(0)
+        const arrivedTurn = run.hooks.turnShown('s1')
+        expect(arrivedTurn).toBeDefined()
+        // Its real records, as its drain reads them: the prompt, its call and the call's result, the answer yet to come.
+        const call = 'call_00_U0MkyEAMP9Xu'
+        const write = [
+          '{"type":"message","id":"59ec89ec","parentId":"be03e3d9","timestamp":"t3","message":{"role":"user","content":[{"type":"text","text":"list the files"}],"meta":{"source":"user","messageId":"m3"}}}',
+          `{"type":"message","id":"6c05e6e5","parentId":"59ec89ec","timestamp":"t4","message":{"role":"assistant","content":[{"type":"tool_use","id":"${call}","name":"shell_command","input":{"command":"ls -1"}}],"meta":{"source":"model","messageId":"m4"}}}`,
+          `{"type":"message","id":"72d9f290","parentId":"6c05e6e5","timestamp":"t5","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"${call}","content":[{"type":"text","text":"a.txt"}]}],"meta":{"source":"tool","messageId":"m5"}}}`,
+        ]
+        vi.mocked(run.deps.drain).mockImplementationOnce(async () => { for (const record of write) stream.read(record) })
+        run.hooks.onTurnStop({ sessionId: 's1', arrivedAt: 4_000, arrivedTurn })
+        await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+        expect(run.others.close).toHaveBeenCalledOnce()
+        expect(stream.turnOpen).toBe(false)
+        expect(run.deps.emit).toHaveBeenLastCalledWith('s1', END)
+        expect(run.deps.log).toHaveBeenCalledExactlyOnceWith('[turn] s1 closed by its commandcode Stop hook (after grace)')
+      })
+
+    // Typed straight into its pane, with no tool call and no reply text: nothing showed the turn before its Stop, and
+    // its drain shows it first, with no end of its own. No turn was open as the Stop reached its rule: it closes it.
+    it('commandcode: a Stop closes a turn typed into its pane that its drain showed first', async () => {
+      let started: number | undefined
+      const run = setup('commandcode', { log: vi.fn(), turnStarted: () => started })
+      const stream = engineState(false)
+      put(run, stream)
+      vi.mocked(run.deps.drain).mockImplementationOnce(async () => { stream.turnOpen = true; stream.identity = 't2'; started = 6_000 })
+      run.hooks.onTurnStop({ sessionId: 's1', arrivedAt: 4_000 })
+      await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+      expect(run.deps.emit).toHaveBeenCalledWith('s1', END)
+      expect(run.deps.log).toHaveBeenCalledExactlyOnceWith('[turn] s1 closed by its commandcode Stop hook (after grace)')
+    })
   })
 
   describe('Devin', () => {
@@ -540,6 +710,22 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
     expect(vi.mocked(deps.emit).mock.calls).toEqual([['s1', END], ['s1', TEXT, { replay: true }], ['s1', START, { resumed: true }]])
     expect(vi.mocked(deps.emit).mock.calls[0][1]).toBe(END)
     expect(hooks.held('s1')).toBe(false)
+  })
+
+  // #6395 holds the arrival check to the Stop-rule engines: these already order a Stop by when their engine ran it.
+  it('ignores when a Stop arrived: only its engine\'s own time decides, as before', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const stop = async (arrivedAt?: number) => {
+      const run = await hookDriven({ turnStarted: () => 5_000 })
+      const turn = parse(run, 't1', 1_000)
+      run.hooks.onTurnStop({ sessionId: 's1', firedAt: 2_000, ...(engine === 'codex' ? { status: 'interrupted' } : {}),
+        ...(arrivedAt === undefined ? {} : { arrivedAt }) })
+      await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+      return { open: turn.turnOpen, emit: vi.mocked(run.deps.emit).mock.calls }
+    }
+    const before = await stop()
+    expect(before).toEqual({ open: false, emit: [['s1', engine === 'codex' ? ABORT : END]] })
+    expect(await stop(1)).toEqual(before)
   })
 
   // A Codex Stop closes nothing (R2): its prompt hook says nothing of how its turns end.

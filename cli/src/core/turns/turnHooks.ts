@@ -112,12 +112,14 @@ export interface TurnHookDeps {
   awaitDialog: (sessionId: string) => void
   /** core/turns/heartbeats.ts: subagents at work with no turn open have no turn's heartbeat. */
   startHeartbeat: (sessionId: string) => void
+  /** When the funnel showed the session's open turn start, on the daemon's clock (`Date.now()`). */
+  turnStarted?: (sessionId: string) => number | undefined
   log?: (line: string) => void
 }
 
 export function createTurnHooks({
   resolve, normalizers, others, emit, drain, announceTurnAborted, armWaitWatch, clearWaitWatch, mirror, holdStop, afterStop,
-  turnActivity, tell, awaitDialog, startHeartbeat, log = (line) => console.log(line),
+  turnActivity, tell, awaitDialog, startHeartbeat, turnStarted, log = (line) => console.log(line),
 }: TurnHookDeps) {
   const { liveParsers, sessionTurnOpen } = normalizers
   // Command Code's PreToolUse — the one live "a turn is running" signal this engine has. Without it the
@@ -291,7 +293,7 @@ export function createTurnHooks({
   const onToolStart = ({ sessionId, toolUseId, toolName, input: toolInput }: { sessionId: string; toolUseId: string; toolName: string; input: unknown }): void => {
     if (toolName === 'Task' && resolve(sessionId)?.engine === 'cursor') others.task(sessionId, toolUseId, toolInput)
   }
-  const onTurnStop = ({ sessionId, status, reason, firedAt: ran, running }: HookStop): void => {
+  const onTurnStop = ({ sessionId, status, reason, firedAt: ran, arrivedAt, arrivedTurn: reached, running }: HookStop): void => {
     const session = resolve(sessionId)
     if (!session) return
     const firedAt = ordered(sessionId, ran)
@@ -369,16 +371,36 @@ export function createTurnHooks({
       return
     }
     if (!rule || !current()) return
+    // A Stop is about a turn before one the core showed since it arrived: a wait (for the process table, #6395) can
+    // last seconds. Every Stop carries its arrival, and one answered at once has only its own lookup between, so a turn
+    // first shown in that moment is left open too (a known limit). Only here, at entry: the drains below can
+    // first show the Stop's own turn, as Command Code writes a turn at its end, and that turn must still close. A start
+    // after now is from before the wall clock was set back, which orders nothing.
+    const started = turnStarted?.(sessionId)
+    if (arrivedAt !== undefined && started !== undefined && started > arrivedAt && started <= Date.now()) {
+      log(`[turn] ${sid(sessionId)} Stop arrived before its open turn was shown: left open`)
+      return
+    }
     if (rule.backstop) clearWaitWatch(sessionId)
     const error = status === 'error'
     void (async () => {
-      if (rule.drain) { await drain(sessionId); if (!current()) return }
+      // The turn open as the Stop arrived is its turn, or one before it. A read below that shows another open in its
+      // place (a turn typed while the Stop waited) leaves that one open. By the turn's identity, never a time, and only
+      // where the stream keeps one identity for a whole turn: Command Code's reopens its turn as its write is read.
+      // With none open as it arrived, a turn its read shows first is the Stop's own.
+      const gaveWay = (): boolean => {
+        const now = others.get(sessionId)
+        if (!rule.oneTurnIdentity || reached === undefined || !now?.turnOpen || now.turn.identity === reached) return false
+        log(`[turn] ${sid(sessionId)} Stop is of a turn before the one its read showed: left open`)
+        return true
+      }
+      if (rule.drain) { await drain(sessionId); if (!current() || gaveWay()) return }
       if (!others.get(sessionId) || (!rule.always && !others.get(sessionId)!.turnOpen)) return
       if (rule.grace) {
         await new Promise((r) => setTimeout(r, STOP_HOOK_GRACE_MS))
         if (!current()) return
         if (rule.drain) { await drain(sessionId); if (!current()) return }
-        if (!others.get(sessionId)?.turnOpen) return
+        if (!others.get(sessionId)?.turnOpen || gaveWay()) return
       }
       if (rule.onlyError && !error) return
       if (error && rule.error) announceTurnAborted(sessionId, session.engine, rule.error)
@@ -452,6 +474,11 @@ export function createTurnHooks({
   }
   return {
     onTurnStart, onToolStart, onTurnStop, onPromptHook, transcript, withheld, beat, onWait, onSubagent, atWork, open,
+    /** The identity of the turn the session's stream shows open, if one is: taken as a Stop arrives, before any wait. */
+    turnShown: (sessionId: string): string | undefined => {
+      const stream = others.get(sessionId)
+      return stream?.turnOpen ? stream.turn.identity : undefined
+    },
     /** The turn's own end is read and held for its Stop, and its lead rests: an engine that dies now left no work of its
      *  own (lib/retainExitedSession.ts). One whose call or result came last, its words yet to come, was in its turn. */
     held: (sessionId: string): boolean => { const held = turns.get(sessionId)?.held; return !!held && held.on?.said !== false },
