@@ -835,7 +835,7 @@ static void chief_after_note(void) {
         late_replies();
         CHECK(recording_for("@chief") && wire_is("begin"));
         U.model.chief.first_sound = U.model.chief.last_sound = now;   // they say something
-        U.model.chief.heard = true;
+        U.model.chief.heard_at = now;
         tap(POD_A_CHIEF, 0); sender_done();
         CHECK(pro_voice_waiting() && wire_is("begin end"));
         pro_app_voice_result(PRO_VOICE_OK, "", REC.upload);

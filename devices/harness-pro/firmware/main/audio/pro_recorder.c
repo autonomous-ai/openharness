@@ -185,7 +185,8 @@ static void sender(void *unused)
         portEXIT_CRITICAL(&s_mux);
         // A voice.end the cable did not take (the port held past its wait, #5475) is tried once more; taken by neither,
         // the clip ends as a refused frame ends it, with voice.abort, which a cancel meanwhile needs no second of.
-        if (!aborted && !pro_cable_voice_end(upload) && !pro_cable_voice_end(upload)) {
+        const bool heard = atomic_load(&s_heard);
+        if (!aborted && !pro_cable_voice_end(upload, heard) && !pro_cable_voice_end(upload, heard)) {
             portENTER_CRITICAL(&s_mux);
             s_phase = UPLOAD_CLOSED;
             s_discarded[0] = 0;

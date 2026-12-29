@@ -151,7 +151,8 @@ typedef struct {
         uint32_t started;                // when the recording began
         uint32_t thinks_from;            // when the think did: a note may be recorded meanwhile
         uint32_t first_sound, last_sound;   // of the sound there is; 0 again once it was noise and is over
-        bool heard;                      // a voice was in this recording: its pause ends it, as no noise does
+        uint32_t heard_at;               // since when a voice is in this recording, 0 none: its pause ends it, as no noise does
+        bool worded;                     // … and the computer made out a word in it: it lasts as long as they speak
         bool noise;                      // there was a sound in it at least: a tap sends it
         bool hushed;                     // the computer was told of a pause in what they say
         uint32_t said_at;                // when what they said ended, by a pause or a tap

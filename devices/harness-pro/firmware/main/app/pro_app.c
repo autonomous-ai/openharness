@@ -61,6 +61,7 @@ static const char *TAG = "pro";
 #define CHIEF_LED_MS 2500u          // they began the talk and say nothing: what waits may be brought
 #define CHIEF_THINK_MS 60000u       // a think nobody answers ends the talk
 #define CHIEF_DOUBT_MS 1000u        // a sound this old and still no voice is noise
+#define CHIEF_FIRST_WORD_MS 5000u   // a voice this long and not a word made out: it is none for Chief
 #define CHIEF_WORD_MS 500u          // from a word to when the computer has made it out
 #define CHIEF_NOISE_MS 300u         // and so is one that is over for as long
 #define CHIEF_TURN_MS 100u          // from the end of a clip to the microphone, which takes as long to be there
@@ -334,12 +335,12 @@ static bool to_chief(void) { return s_pod.model.chief.recording && !s_pod.model.
 static bool to_agent(void) { return s_pod.model.chief.recording && s_pod.model.chief.direct[0]; }
 
 // They are saying something to Chief: he does not speak over it. An open microphone that has heard nobody gives way.
-static bool talking(void) { return to_chief() && s_pod.model.chief.heard; }
+static bool talking(void) { return to_chief() && s_pod.model.chief.heard_at; }
 // A sound just began at the open microphone: a knock, or their first word. It is known within a second.
 static bool doubt(uint32_t now)
 {
     const struct pod_chief *c = &s_pod.model.chief;
-    return to_chief() && !c->heard && c->first_sound && now - c->first_sound < CHIEF_DOUBT_MS;
+    return to_chief() && !c->heard_at && c->first_sound && now - c->first_sound < CHIEF_DOUBT_MS;
 }
 
 // Nobody is to hear the clip any more: what is still to come of it is refused. One that began, or could, ends as not played.
@@ -620,7 +621,8 @@ void pro_app_chief_heard(void)
     pro_app_lock();
     struct pod_chief *c = &s_pod.model.chief;
     if (to_chief()) {
-        c->heard = true;
+        if (!c->heard_at) c->heard_at = stamp();
+        c->worded = true;
         c->led = false;
         // Each says that they still speak, for a voice too low for the Pro's own ear. The word is half a second old by now.
         const uint32_t said = ms() - CHIEF_WORD_MS;
@@ -1635,7 +1637,7 @@ void pro_app_tick(void)
     const char *tell = NULL;   // after the lock
     const bool open = chief->recording && !chief->sending && voice_open && !voice_waiting && !begin_pending() && !s_result_arriving;
     if (open && pro_rec_heard()) {
-        chief->heard = true;
+        if (!chief->heard_at) chief->heard_at = now ? now : 1;
         chief->led = false;
     }
     // The meter's long fade is only visual. A fresh word starts the pause timer.
@@ -1647,7 +1649,7 @@ void pro_app_tick(void)
         chief->hushed = false;
     } else if (open && to_chief() && chief->first_sound) {   // a note waits for its second tap
         const uint32_t pause = now - chief->last_sound;
-        if (!chief->heard) {
+        if (!chief->heard_at) {
             // Noise ends nothing: who begins to speak while the microphone is shut for its sake is not heard.
             if (pause >= CHIEF_NOISE_MS) chief->first_sound = 0;
         } else if (pause >= CHIEF_PAUSE_MS) {
@@ -1657,11 +1659,13 @@ void pro_app_tick(void)
             tell = "pause";
         }
     }
-    if (to_chief() && !chief->heard && !doubt(now)) {
+    // Twenty seconds without a word end the talk, whatever hums meanwhile: somebody further away, music. A voice that began in the
+    // last of them has CHIEF_FIRST_WORD_MS for the computer to make out its first.
+    if (to_chief() && !chief->worded && !doubt(now)) {
         // One 100 ms detector attack and a tick more, for a word that began just before the end.
-        if (now - chief->turn_at >= POD_LISTEN_MS + 150) {
-            // A sound that passed for noise may have been a low word: the computer looks before the talk is over.
-            if (open && chief->noise) {
+        if (now - chief->turn_at >= POD_LISTEN_MS + 150 && (!chief->heard_at || now - chief->heard_at >= CHIEF_FIRST_WORD_MS)) {
+            // There may have been a word all the same: the computer looks before the talk is over.
+            if (open && (chief->noise || chief->heard_at)) {
                 pod_ui_said(&s_pod, now);
                 chief->doubted = "silence";
             } else {

@@ -277,7 +277,7 @@ static void rec_finish(void)
 {
     g_rec.recording = false;
     g_rec.phase = g_rec.aborted ? UPLOAD_CLOSED : UPLOAD_ENDED;
-    if (!g_rec.aborted) pro_cable_voice_end(g_rec.upload);
+    if (!g_rec.aborted) pro_cable_voice_end(g_rec.upload, g_rec.activity.heard);
     else if (!g_rec.quiet) pro_cable_voice_abort(g_rec.upload, "capture or cable interrupted");
     g_rec.active = false;
 }

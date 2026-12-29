@@ -466,10 +466,11 @@ bool pro_cable_voice_pcm(const uint8_t *pcm, size_t len)
     return cable_link_send_voice(CABLE_TYPE_PCM, pcm, len);
 }
 
-bool pro_cable_voice_end(const char *upload_id)
+bool pro_cable_voice_end(const char *upload_id, bool heard)
 {
     cJSON *root = msg("voice.end");
     msg_string(&root, "uploadId", upload_id ? upload_id : "");
+    msg_check(&root, cJSON_AddBoolToObject(root, "heard", heard));
     return send_voice_json(root);
 }
 

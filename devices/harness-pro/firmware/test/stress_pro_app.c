@@ -445,7 +445,7 @@ static bool until(bool (*met)(void), const char *what)
     }
     const struct pod_chief *c = &pro_app_test_pod()->model.chief;
     fprintf(stderr, "stress_pro_app: after the storm: %s (ready %d quiet %d talk %d recording %d thinking %d speaking %d heard %d, voice %d waiting %d, screen %d, mic %d)\n",
-            what, c->ready, c->quiet, c->talk, c->recording, c->thinking, c->speaking, c->heard, pro_voice_open(), pro_voice_waiting(),
+            what, c->ready, c->quiet, c->talk, c->recording, c->thinking, c->speaking, c->heard_at != 0, pro_voice_open(), pro_voice_waiting(),
             pro_app_test_pod()->nav.screen, atomic_load(&g_mic));
     return false;
 }
@@ -454,7 +454,7 @@ static void tap(void) { (void)pro_app_touch(true, 360, 330); (void)pro_app_touch
 #define C (pro_app_test_pod()->model.chief)
 static bool rests(void) { return C.ready && pro_app_test_pod()->nav.screen == POD_LIGHT && !C.talk && !C.recording && !C.thinking && !C.speaking && !pro_voice_open() && !atomic_load(&g_mic) && !audio_beep_active(); }
 static bool listens(void) { return C.recording && atomic_load(&g_mic); }
-static bool hears(void) { return C.heard || C.thinking; }
+static bool hears(void) { return C.heard_at || C.thinking; }
 static bool thinks(void) { return C.thinking && pro_voice_waiting(); }
 static bool speaks(void) { return C.speaking; }
 
