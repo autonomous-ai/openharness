@@ -2695,7 +2695,8 @@ describe('the window', () => {
     await new Promise(done => setImmediate(done))
     await new Promise(done => setImmediate(done))
     expect(toolServers()).toHaveLength(1)
-    expect(toolServers()[0]!.heard.map(line => line.method)).toEqual(['window', 'text'])
+    // The first text's cancel goes before the tool server's input ends, once.
+    expect(toolServers()[0]!.heard.map(line => line.method)).toEqual(['window', 'text', 'cancel'])
   })
 
   it('the service\'s stop ends every tool server', async () => {

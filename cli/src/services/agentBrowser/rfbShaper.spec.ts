@@ -756,6 +756,8 @@ describe('RfbShaper', () => {
       const r = pressed()
       r.push(textMessage('你'), key, textMessage('好'))
       r.shaper.dispose()
+      // The service is told to drop it, as for a wait that ends.
+      expect(r.texts[0]!.given.aborted).toBe(true)
       r.texts[0]!.answer('refused')
       await settled()
       r.advance(2000)

@@ -736,6 +736,46 @@ describe('ToolServers', () => {
       expect(log.mock.calls.flat().join(' ')).not.toMatch(/bí|mật|\b6\b/)
     })
 
+    // Ended here with a text it has not answered, the tool server may still be at it: its cancel goes first, so one
+    // that reads its input to the end inserts nothing.
+    it('ended, by end() or past a call\'s limit, with a text pending, the tool server reads the text\'s cancel first', async () => {
+      const h = harness()
+      const child = await answered(h)
+      const stopped = track(h.servers.typeText('a1', 'ạ', AT))
+      await settle()
+      h.servers.end('a1', 'STOPPED')
+      await settle()
+      expect(child.lines.map(line => [line.method, line.params])).toEqual([['text', expect.anything()], ['cancel', { id: child.lines[0]!.id }]])
+      expect(child.stdin.writableEnded).toBe(true)
+      expect(stopped.value).toBe('unknown')
+
+      const timed = harness()
+      const hung = await answered(timed)
+      const running = track(timed.servers.call('a1', 'browser_snapshot', {}, 'normal'))
+      await settle()
+      await vi.advanceTimersByTimeAsync(runLimitMs('browser_snapshot') - 100)
+      const pending = track(timed.servers.typeText('a1', 'ạ', AT))
+      await vi.advanceTimersByTimeAsync(100)
+      expect(running.value).toEqual({ error: 'TOOL_TIMEOUT' })
+      expect(hung.kill).toHaveBeenCalled()
+      expect(hung.lines.map(line => line.method)).toEqual(['tools/call', 'text', 'cancel'])
+      expect(hung.lines[2]!.params).toEqual({ id: hung.lines[1]!.id })
+      expect(pending.value).toBe('unknown')
+
+      // Answered, or already cancelled, a text gets no cancel of its own at the end.
+      const done = harness()
+      const quiet = await answered(done)
+      const typed = done.servers.typeText('a1', 'ạ', AT)
+      await settle()
+      await reply(quiet, quiet.lines[0]!.id, { result: 'typed' })
+      await typed
+      void done.servers.typeText('a1', 'ạ', AT)
+      await vi.advanceTimersByTimeAsync(TEXT_MS)
+      done.servers.end('a1', 'STOPPED')
+      await settle()
+      expect(quiet.lines.map(line => line.method)).toEqual(['text', 'text', 'cancel'])
+    })
+
     /**
      * A person who types on while a text is given up has every later key, in order (#6424): the stream's shaper holds
      * them until the tool server answers the text's cancel, after which no insert of it can start
