@@ -303,6 +303,31 @@ describe('RfbShaper', () => {
       expect(r.out).toEqual([key, ...keysOf([0x01001eef]), pointer])
     })
 
+    // Each text's 1500 ms counts from its own arrival, so a run of texts behind a service that says nothing holds
+    // the keys after them 1500 ms, not 1500 ms per text.
+    it('a text whose 1500 ms ran out while it waited behind another goes as keys at once, never asked', () => {
+      const r = opened()
+      r.push(textMessage('ạ'), key)
+      r.advance(1000)
+      r.push(textMessage('ữ'), pointer)
+      r.advance(500)
+      expect(r.out).toEqual([key])
+      expect(r.texts.map(asked => asked.text)).toEqual(['ạ'])
+      // The second has 1000 ms of its own left: it is asked once the key is 150 ms old, and ends at its own 1500 ms.
+      r.advance(150)
+      expect(r.texts.map(asked => asked.text)).toEqual(['ạ', 'ữ'])
+      r.advance(849)
+      expect(r.out).toEqual([key])
+      r.advance(1)
+      expect(r.out).toEqual([key, pointer])
+
+      const late = opened()
+      late.push(textMessage('ạ'), key, textMessage('ữ'), pointer)
+      late.advance(1500)
+      expect(late.texts.map(asked => asked.text)).toEqual(['ạ'])
+      expect(late.out).toEqual([key, ...keysOf([0x01001eef]), pointer])
+    })
+
     it('held messages are shaped as they are released', async () => {
       const r = opened()
       r.push(textMessage('ạ'), setEncodings([7, -23]), update(1, 1), update(1, 2))
