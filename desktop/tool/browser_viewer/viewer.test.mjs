@@ -69,7 +69,7 @@ function recorded(target, touches) {
 
 // A page with a fake host and a fake RFB that, like the real one, reads the
 // channel through noVNC's own Websock and draws with noVNC's own Display.
-function page({ mac, size = { width: 1200, height: 800 }, handshake = true }) {
+function page({ mac, text, size = { width: 1200, height: 800 }, handshake = true }) {
   const win = new EventTarget();
   const doc = new EventTarget();
   const touches = [];
@@ -210,7 +210,7 @@ function page({ mac, size = { width: 1200, height: 800 }, handshake = true }) {
   startViewer(FakeRFB, win);
   touches.length = 0;
   const send = (message) => win.harnessBrowserReceive(message);
-  send({ t: 'config', mac });
+  send(text === undefined ? { t: 'config', mac } : { t: 'config', mac, text });
   send({ t: 'open' });
   const rfb = rfbs[0];
   const connect = () => {
@@ -901,6 +901,56 @@ test('a dead key on windows and linux keeps noVNC’s path', () => {
   const letter = deliver(p, 'keydown', { key: 'é', code: 'KeyE', keyCode: 69 });
   assert.deepEqual([dead.defaultPrevented, letter.defaultPrevented], [true, true]);
   assert.deepEqual(p.rfb.log.filter(([, , , down]) => down), [['key', null, 'Quote', true], ['key', 0xe9, 'KeyE', true]]);
+});
+
+// The bytes the page sent the remote through noVNC's socket.
+const sentBytes = (p) => [...Buffer.concat(p.posted.filter((m) => m.t === 'data').map((m) => Buffer.from(m.b64, 'base64')))];
+// HARNESS_TEXT: type 200, padding, a big-endian length, the UTF-8 text.
+function textMessage(text) {
+  const utf8 = Buffer.from(text, 'utf8');
+  return [200, 0, utf8.length >> 8, utf8.length & 0xff, ...utf8];
+}
+function commitText(p, text) {
+  compose(p, 'compositionstart', '');
+  input(p, text, true);
+  compose(p, 'compositionend', text);
+}
+
+test("with text on, a committed 'việt nam' goes as one text message, no key", () => {
+  const p = page({ mac: false, text: true });
+  commitText(p, 'việt nam');
+  assert.deepEqual(sentBytes(p), textMessage('việt nam'));
+  assert.deepEqual(p.rfb.log, []);
+});
+
+test("with text on, a committed '日本語' goes as one text message", () => {
+  const p = page({ mac: true, text: true });
+  commitText(p, '日本語');
+  assert.deepEqual(sentBytes(p), [200, 0, 0, 9, 0xe6, 0x97, 0xa5, 0xe6, 0x9c, 0xac, 0xe8, 0xaa, 0x9e]);
+  assert.deepEqual(p.rfb.log, []);
+});
+
+test('a text over 4096 bytes goes as several messages, split between characters', () => {
+  const p = page({ mac: false, text: true });
+  // 5000 bytes; at 4096 the cut would fall inside an emoji.
+  const text = `ab${'😀'.repeat(1249)}cd`;
+  commitText(p, text);
+  assert.deepEqual(sentBytes(p), [...textMessage(`ab${'😀'.repeat(1023)}`), ...textMessage(`${'😀'.repeat(226)}cd`)]);
+  assert.deepEqual(p.rfb.log, []);
+});
+
+test('with text on, an ASCII-only commit still goes as keys', () => {
+  const p = page({ mac: false, text: true });
+  commitText(p, 'nam');
+  assert.deepEqual(sentBytes(p), []);
+  assert.deepEqual(p.rfb.log, typed(0x6e, 0x61, 0x6d));
+});
+
+test('with text off, a committed word goes as keysyms', () => {
+  const p = page({ mac: false, text: false });
+  commitText(p, 'việt');
+  assert.deepEqual(sentBytes(p), []);
+  assert.deepEqual(p.rfb.log, typed(0x76, 0x69, 0x1001ec7, 0x74));
 });
 
 test('the committed html equals a fresh build', async () => {
