@@ -162,7 +162,8 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
       const said = await new Promise<ChiefClip | 'missed' | 'ended' | undefined>((done) => {
         const late = setTimeout(() => done(undefined), TURN_MS)
         heard = (what) => { clearTimeout(late); done(what) }
-        if (turn.comes) return void decisions.add({ ...COMES, agent: idOf(COMES.agent), message: reader.agent(idOf(COMES.agent))!.last })
+        const comes = turn.comes === true ? COMES : turn.comes
+        if (comes) return void decisions.add({ ...comes, agent: idOf(comes.agent), message: reader.agent(idOf(comes.agent))!.last })
         talk!.line(turn.tap !== undefined ? { touch: 'next', decision: decisions.open()[turn.tap]?.id ?? 'none' } : { heard: { id: `v${index}`, text: turn.say! } })
       })
       const ms = Date.now() - since

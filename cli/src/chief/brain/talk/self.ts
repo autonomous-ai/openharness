@@ -7,6 +7,7 @@
 import type { Turn } from '../deliver.js'
 import { asksPicture, asksStatus, isForChief, isQuestion, type Tongue } from '../heard.js'
 import { namedIn } from '../names.js'
+import { isNear } from '../opening.js'
 import { inWords } from '../picking.js'
 import { aloud, backSaid_, SAID, saysUnseen, sayable, withoutClaims } from '../speech.js'
 import type { Stands } from '../brief.js'
@@ -16,6 +17,8 @@ import type { Answering, Talking } from './talking.js'
 const OLD_MS = 60 * 60_000
 /** Out for longer than this, they may have seen it. */
 const SEEN_MS = 60_000
+/** That it is back is news for this long, where they had asked it nothing. */
+const NEWS_MS = 15 * 60_000
 /** The Pro is told that Chief is out once they heard the sentence, or after this. */
 const HEARD_MS = 8_000
 
@@ -49,7 +52,7 @@ export function openSelf(talk: Talking): Self {
   let isOut = false, isTold = false, isSaying = false, noticed = false
   let asked: { heard: string; at: number; tongue: Tongue } | undefined, asking: AbortController | undefined, answering: Promise<void> | undefined
   let late: { heard: string; said: string; tongue: Tongue } | undefined
-  let back: string | undefined, version: { id: string; done: () => void } | undefined
+  let back: string | undefined, backAt = 0, version: { id: string; done: () => void } | undefined
 
   const tellPro = (): void => { if (isOut && !isTold && !isSaying && !talk.current) { isTold = true; talk.devices.model(true) } }
   const heardIt = (): void => { if (isSaying) { isSaying = false; tellPro() } }
@@ -94,13 +97,15 @@ export function openSelf(talk: Talking): Self {
     heardIt,
     seenOut() { noticed = true },
     cameBack(since) {
-      const isSeen = noticed || talk.now() - Date.parse(since) > SEEN_MS
+      // Out at night with nobody there, it is no news in the morning.
+      const isSeen = noticed || (talk.now() - Date.parse(since) > SEEN_MS && isNear(talk.reader.presence(), talk.now()))
       noticed = false
       if (!isSeen) return
-      void (answering ?? Promise.resolve()).then(() => { back = `back:${since}`; talk.opening.changed() })
+      void (answering ?? Promise.resolve()).then(() => { back = `back:${since}`; backAt = talk.now(); talk.opening.changed() })
     },
     isNew(name, done) { version = { id: `version:${name}`, done }; talk.opening.changed() },
     own() {
+      if (back && talk.now() - backAt > (late ? OLD_MS : NEWS_MS)) back = late = undefined
       if (back) {
         const rows = talk.waits(), ids = rows.map(({ id }) => id), agent = late && namedIn(talk.reader.agents(), late.heard)[0], tongue = late?.tongue ?? talk.tongue
         return {

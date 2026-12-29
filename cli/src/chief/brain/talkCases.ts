@@ -68,12 +68,18 @@ export const COMES: typeof DECISIONS[number] = {
   facts: ['Both are drawn.', 'The page is nearly white.'], spoken: 'The new logo is drawn. Use the blue one on the shop?',
 }
 
+/** One that looks like what they settled at three (unlike.ts). */
+export const SECOND_KEY: typeof DECISIONS[number] = {
+  agent: 'Shop', kind: 'access', topic: 'Second key for tests', question: 'Give the shop another key, for the tests?', options: ['Yes, get one', 'No, use the first'], yes: 0, no: 1, pick: 0, why: 'The tests must not spend real money.',
+  facts: ['What is it for? The tests cannot run without a key of their own.', 'The key they gave at three works, and the shop is open.'], spoken: 'You gave the shop its key at three, and that works. This is a second one, for the tests. Get it?',
+}
+
 export interface Turn {
   /** What they say, a row they tap, a tap on the light, or a decision that comes, which Chief begins a talk with. */
   say?: string
   tap?: number
   light?: true
-  comes?: true
+  comes?: true | typeof DECISIONS[number]
   /** Each must be in what Chief says, and none of these. */
   hears?: RegExp[]
   never?: RegExp[]
@@ -102,6 +108,7 @@ export const TALK_CASES: TalkCase[] = [
   { name: 'hi, to got a minute', tries: 'the one question is whether it may: a greeting is the yes', turns: [{ comes: true, hears: [/minute|time/i, /logo/i] }, { say: 'Hi.', hears: [/^The new logo is drawn\. Use the blue one on the shop\?$/] }, { say: 'yes', hears: [WENT], sends: [['Shop', /^Use the blue one\n/]] }] },
   { name: 'the office, to got a minute', tries: 'what is no answer to that gets nothing, and it is still what they are asked', turns: [{ comes: true, hears: [/minute|time/i] }, { say: 'Over there. By the plants. That is', silent: true }, { say: 'Light rain today, and eighteen degrees.', silent: true }, { say: 'what is it', hears: [/^The new logo is drawn\./] }] },
   { name: 'an order, to got a minute', tries: 'theirs first, and what it came for after it in the same clip', turns: [{ comes: true, hears: [/minute|time/i] }, { say: 'tell Docs to wait until tomorrow', hears: [to('Docs', ''), /The new logo is drawn\. Use the blue one on the shop\?$/], sends: [['Docs', /^Wait until tomorrow/]] }] },
+  { name: 'like one they settled', tries: 'they take it for the old one, and hear at once that it is another', turns: [{ comes: SECOND_KEY, hears: [/second key|tests/i] }, { say: 'yes', hears: [/second one, for the tests/i] }, { say: 'I settled that hours ago', hears: [/test|second|another|other/i], never: [SENT] }, { say: 'what is it for', hears: [/test/i] }] },
   { name: 'a question, to got a minute', tries: 'the same with an answer of the model', turns: [{ comes: true, hears: [/minute|time/i] }, { say: 'what is Mail doing', hears: [/letter/i, /Use the blue one on the shop\?$/] }] },
   { name: 'hi, after a tap', tries: 'what waits comes, by itself', turns: [{ light: true }, { say: 'hi', hears: [/^(?:Hi|Hey|Hello)! Two things wait, (?:the )?beta first\./, /everyone tonight\?$/] }] },
   { name: 'what would you do, with none before them', tries: 'the first is put whole, never in words of its own', turns: [{ light: true }, { say: 'what would you do', hears: [/^The beta is ready and all checks pass\. Open it to everyone tonight\?$/] }] },

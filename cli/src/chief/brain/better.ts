@@ -21,6 +21,9 @@ const SAID_CHARS = 2_500
 /** Chief's pick for a decision that is open, with the person's own past calls beside it. */
 export type Recall = (d: Decision, all: Decision[], signal: AbortSignal) => Promise<Better | undefined>
 
+/** What is known of its words: `isSaid`, they say how it differs from one that was settled, and stay; `first`, what code says before them. */
+export type AsHeard = Pick<Heard, 'theirs' | 'tongue'> & { isSaid?: boolean; first?: string }
+
 export function openBetter({ reader, decisions, ask, recall, trace, log, signal }: {
   reader: Reader
   decisions: Decisions
@@ -38,12 +41,14 @@ export function openBetter({ reader, decisions, ask, recall, trace, log, signal 
   }
 
   /** No look said it as a person would: it is asked for once more, and stays as it is when that is no better. */
-  const sayBetter = async (d: Decision, cause: string | undefined, heard: Pick<Heard, 'theirs' | 'tongue'>): Promise<void> => {
+  const sayBetter = async (d: Decision, cause: string | undefined, { isSaid, first, ...heard }: AsHeard): Promise<void> => {
+    if (isSaid) return
     const held = { ...heard, options: d.options, topic: d.topic }
-    const why = stiff(d.spoken, held)
+    const isFirst = first !== undefined && d.spoken.startsWith(`${first} `), bare = isFirst ? { ...d, spoken: d.spoken.slice(first.length + 1) } : d
+    const why = stiff(bare.spoken, held)
     if (!why) return
     const near = (await reader.read(d.agent, { before: d.message + 1, limit: NEAR })).filter((m) => m.from !== 'tool')
-    const text = sayText({ decision: d, why, asked: near.at(-1)?.n === d.message ? shown(near.at(-1)!, SAID_CHARS) : undefined, tongue: heard.tongue })
+    const text = sayText({ decision: bare, why, asked: near.at(-1)?.n === d.message ? shown(near.at(-1)!, SAID_CHARS) : undefined, tongue: heard.tongue })
     const step = trace({ kind: 'check', title: `Saying ${d.id} better`, agent: d.agent, decision: d.id, ...(cause && { from: [cause] }), in: text, prompt: SAY_PROMPT, code: [`It could be said better: ${why}.`] })
     const began = Date.now()
     try {
@@ -52,11 +57,12 @@ export function openBetter({ reader, decisions, ask, recall, trace, log, signal 
       const texts = [...near.map((m) => `${m.text} ${stamp(m.at)}`), d.question, ...d.options, ...d.facts]
       const unknown = said && invented(said.spoken, texts)
       const bad = !said ? 'It gave nothing that can be read.' : unknown ? `It says ${unknown}, which no message says.` : unspeakable(said.spoken) ?? stiff(said.spoken, held)
-      const kept = said && !bad ? decisions.better(d.id, { spoken: said.spoken, ...yesAndNo(said, said.spoken, d.options) }) : undefined
-      const is = kept?.spoken === said?.spoken && kept !== undefined
+      const all = said && (isFirst ? `${first} ${said.spoken}` : said.spoken)
+      const kept = said && !bad ? decisions.better(d.id, { spoken: all, ...yesAndNo(said, said.spoken, d.options) }) : undefined
+      const is = kept !== undefined && kept.spoken === all
       trace({
-        id: step, title: is ? `Said better: ${said!.spoken}` : `${d.id} is said as it was`, ms: Date.now() - began, runs: [{ ...run, out, ...(!said && { failed: 'unreadable' }) }],
-        code: [`It could be said better: ${why}.`, is ? `They hear: "${said!.spoken}"` : bad ? `Not kept: ${bad}` : 'They have heard it already, or it is over, so its words stay.'],
+        id: step, title: is ? `Said better: ${all}` : `${d.id} is said as it was`, ms: Date.now() - began, runs: [{ ...run, out, ...(!said && { failed: 'unreadable' }) }],
+        code: [`It could be said better: ${why}.`, is ? `They hear: "${all}"` : bad ? `Not kept: ${bad}` : 'They have heard it already, or it is over, so its words stay.'],
       })
     } catch (error) {
       if (signal.aborted) return
@@ -90,7 +96,7 @@ export function openBetter({ reader, decisions, ask, recall, trace, log, signal 
 
   return {
     /** [d] was just opened, in the step [cause]. [heard]: what the person wrote of it, and in which language. */
-    begin(d: Decision, cause?: string, heard: Pick<Heard, 'theirs' | 'tongue'> = {}): void {
+    begin(d: Decision, cause?: string, heard: AsHeard = {}): void {
       meanwhile(sayBetter(d, cause, heard))
       meanwhile(pickBetter(d, cause))
     },

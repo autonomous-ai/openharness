@@ -20,7 +20,7 @@ import { openBetter, type Recall } from './better.js'
 import { alike, isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
 import { describe, flat, has, LEFT_OUT, today, tokens } from './describe.js'
-import { CHECK_PROMPT, LOOK_PROMPT, LOOKS, NUMBERS, type Answer, type Asking, type Run } from './look.js'
+import { CHECK_PROMPT, LOOK_PROMPT, LOOKS, NUMBERS, UNLIKE_PROMPT, type Answer, type Asking, type Run } from './look.js'
 import { openLookBook, type KeptLook } from './lookBook.js'
 import { handles } from './names.js'
 import type { Notes } from './notes.js'
@@ -29,10 +29,11 @@ import { openPassing } from './passing.js'
 import { underWay, untilFree, whenHeld } from './reason.js'
 import { SessionFailed, type Session } from './session.js'
 import { checkText, hadToCheck, openMemory, readCover, type Cover } from './unseen.js'
-import type { Tongue } from './heard.js'
+import { tongueOf, type Tongue } from './heard.js'
 import { theirTongue } from './sound.js'
 import { asks, writtenSince } from './still.js'
 import { askedToo, isNoMore, sameOption, wasAnswered } from './too.js'
+import { areIts, firstSaid, mayBeSame, readUnlike, takenFor, unlikeText, type Taken, type Unlike } from './unlike.js'
 import { openWaits } from './waits.js'
 import { gist, listed, lookedTitle, lookRules, lookTitle, stopTitle, wrote } from './watched.js'
 
@@ -171,6 +172,8 @@ interface Looked {
   done: Promise<void>
   /** What covers it already, asked as soon as one of them would bring it: with what was open then. */
   check?: { found: Promise<{ cover: Cover; step?: string; code: string[] }>; against: Set<string> }
+  /** What tells it from the one they settled that they would take it for, asked at the same time. */
+  unlike?: Promise<Told>
   /** Enough of them would bring it: it is being opened, or was. */
   isTheirs: boolean
   /** Opened, held back, or overtaken by what came after. */
@@ -183,6 +186,9 @@ interface Looked {
   step?: string
   code: string[]
 }
+
+/** What came of that. No [taken]: it looks like none of theirs. No [is]: nothing that can be used was said. */
+interface Told { taken?: Taken; is?: Unlike; step?: string; code: string[] }
 
 /** How far each agent was told, so a restart brings nothing twice. */
 interface Read { read: Record<string, number>; lying: Record<string, number> }
@@ -555,7 +561,10 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
           l.numbers.push(number)
           mute = undefined
           // The check begins with the first that would bring it, while the second still thinks: the light waits for both.
-          if (would(l).length && why !== 'again') check(l, signal)
+          if (would(l).length && why !== 'again') {
+            check(l, signal)
+            void unlike(l, signal)
+          }
           if (!l.isTheirs && isTheirs(l)) opening = theirs(l, signal)
           if (isSettled(l) && l.answers.length < LOOKS) enough.abort()
         },
@@ -660,10 +669,10 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     l.isTheirs = true
     const { agent } = l
     const { against, found: asked } = check(l, signal)
-    let found: Awaited<ReturnType<typeof checkIt>> | undefined
-    const checking = asked.then((one) => { found = one })
+    let found: Awaited<ReturnType<typeof checkIt>> | undefined, told: Told | undefined
+    const checking = asked.then((one) => { found = one }), telling = unlike(l, signal).then((one) => { told = one })
     let late: NodeJS.Timeout | undefined
-    await Promise.race([checking, new Promise<void>((done) => { late = setTimeout(done, checkWaitMs) })])
+    await Promise.race([Promise.all([checking, telling]), new Promise<void>((done) => { late = setTimeout(done, checkWaitMs) })])
     clearTimeout(late)
     if (l.over || signal.aborted) return
     l.over = true
@@ -683,6 +692,18 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
         if (covered.asks && covered.by) Object.assign(it, { asks: covered.asks, numbers: [it.numbers![it.answers.indexOf(covered.by)]!], answers: [covered.by] })
         if (found.step && !covered.code.length && !found.code.length) code.push('The check found nothing that covers it.')
       } else code.push(`The check takes longer than ${checkWaitMs / SECOND} seconds, so it opens before that is done.`)
+      // It looks like one they settled: what is different is said first, and an agent's own with nothing new is not brought. Once it
+      // has stood with that for half an hour it is, and they are told that it asks again.
+      const like = it.asks ? undefined : told?.taken ?? takenOf(l)
+      if (like) {
+        if (told) code.push(...told.code)
+        else code.push(`It looks like ${like.d.id}, which they settled, and what is new is not known after ${checkWaitMs / SECOND} seconds, so it opens before that.`)
+        if (told?.is?.same && mayBeSame(like)) {
+          l.note = `${it.name} asks what they settled in ${like.d.id} once more`
+          return void write(`Not opened for ${it.name}: it is what they settled in ${like.d.id}, and nothing in it is new`, like.d.id, ['If it still stands so in half an hour, it is looked at again.'])
+        }
+        it.unlike = { settled: like.d, ...(told?.is && !told.is.same && { words: told.is }), ...(like.isAlike && { first: firstSaid(would(l)[0]!.spoken, it.name, it.again === true && mayBeSame(like)) }) }
+      }
       const { decision: d, code: rules } = await bring(it, desk)
       if (!d) {
         log('[chief] think: one no longer waits, or waits already')
@@ -692,7 +713,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       log(`[chief] think: ${d.id} opened, ${d.kind}`)
       const step = write(`Opened ${d.id} for ${it.name}: ${d.question}`, d.id, [...rules, `They hear, ${d.tone}: "${d.spoken}"`, `It is called "${d.topic}" in the list.${d.due ? ` It has to be settled by ${stamp(d.due)}.` : ''}`, `They can answer: ${d.options.join(' / ')}`, `If they ask why it is theirs: "${d.because}"`, `Chief would choose "${d.options[d.pick]}": "${d.why}"`])
       waits.weigh(d.id, agent.id, true)
-      better.begin(d, step, l)
+      const isSaid = it.unlike?.words !== undefined && d.spoken === it.unlike.words.spoken
+      better.begin(d, step, { theirs: l.theirs, tongue: l.tongue, isSaid, first: it.unlike?.first })
       // One that opened while this was checked was held against nothing: two agents that stop together ask the same thing.
       // Of the two, this is the one that sees the other.
       const isNewer = decisions.all().some((o) => isOpen(o) && o.id !== d.id && !against.has(o.id))
@@ -702,11 +724,58 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
         await takeBack(l, it, d, found!, step)
       }
       if (newer) await takeBack(l, it, d, await newer, step)
+      if (!told) {
+        await telling
+        tellLate(it, d, told!, step)
+      }
     } catch (error) {
       if (signal.aborted) return
       log(`[chief] think: a decision could not be opened (${errorKind(error)})`)
       trace({ kind: 'fault', title: `The decision of ${it.name} could not be opened (${errorKind(error)})`, agent: agent.id, ...from(l.step), code })
     }
+  }
+
+  /** The one they settled that this would be taken for, as the first look puts it that would bring it. */
+  const takenOf = (l: Looked): Taken | undefined => { const its = would(l)[0]; return its && takenFor(its, l.agent.id, decisions.all(), now()) }
+  /** What tells it from that one, asked once. */
+  const unlike = (l: Looked, signal: AbortSignal): Promise<Told> => l.unlike ??= unlikeIt(l, signal)
+  const unlikeIt = async (l: Looked, signal: AbortSignal): Promise<Told> => {
+    const its = would(l)[0], taken = takenOf(l)
+    if (!its || !taken) return { code: [] }
+    // It stands with it for half an hour: whatever is new in it, they are told now.
+    if (l.why === 'again') return { taken, code: [] }
+    const { d } = taken, name = nameOf(l.agent), tongue = l.tongue ?? tongueOf(its.spoken), began = Date.now()
+    let step: string | undefined
+    try {
+      const message = l.about?.text ?? (await reader.read(l.agent.id, { before: l.message + 1, limit: 1 })).at(-1)?.text ?? ''
+      const text = unlikeText({ settled: d, whose: nameOf(reader.agent(d.agent) ?? l.agent), name, its, message, tongue })
+      step = trace({ kind: 'check', title: `What is new for ${name}, against ${d.id} that they settled`, agent: l.agent.id, ...from(l.step), in: text, prompt: UNLIKE_PROMPT, code: [`They would take it for ${d.id}, "${d.topic ?? d.question}".`] })
+      const { text: out, ...run } = await ask.unlike(text, signal, trace.words?.(step)), read = readUnlike(out, its, d, message, tongue)
+      const code = 'bad' in read ? [`What is new against ${d.id}, which they settled, was not said as it can be heard: ${read.bad}.`]
+        : read.same ? [`Nothing in it is new against ${d.id}, which they settled: "${flat(d.words || d.options[d.call ?? -1] || 'at the keyboard', 200)}".${mayBeSame(taken) ? '' : ' It is brought all the same: that is another agent\'s, hardly like it, or was put off.'}`] : []
+      trace({ id: step, ms: Date.now() - began, runs: [{ ...run, out, ...('bad' in read && { failed: 'unreadable' }) }], ...(code.length && { code }) })
+      return { taken, step, code, ...(!('bad' in read) && { is: read }) }
+    } catch (error) {
+      const failed = error instanceof Error && 'kind' in error ? String(error.kind) : errorKind(error)
+      if (step) trace({ id: step, ms: Date.now() - began, runs: [{ out: '', ms: Date.now() - began, failed }] })
+      return { taken, ...(step && { step }), code: [`What is new against ${d.id}, which they settled, is not known: no answer came (${failed}).`] }
+    }
+  }
+  /** It was known only once [d] was open: said better, or taken back, as long as they have not heard it. */
+  const tellLate = (it: Seen, d: Decision, { taken, is, step }: Told, before: string): void => {
+    const open = decisions.get(d.id)
+    if (!taken || !is || !open || !isOpen(open) || stop.signal.aborted) return
+    const write = (title: string, code: string): void => { trace({ kind: 'decision', title, agent: it.agent.id, decision: d.id, ...from(before, step), code: [code] }) }
+    if (decisions.busy(d.id)) return write(`${d.id} stays as it is`, 'What is new in it came late, and they are hearing it or answering it now.')
+    if (is.same) {
+      if (!mayBeSame(taken)) return
+      decisions.close(d.id, 'moved_on')
+      return write(`Taken back: ${d.id} is what they settled in ${taken.d.id}`, 'Nothing in it is new. If it still stands so in half an hour, it is looked at again.')
+    }
+    if (!areIts(is, open.options)) return
+    const { spoken, topic, yes, no } = is
+    decisions.better(d.id, { spoken, topic, yes, no })
+    write(`${d.id} says now what is new in it`, `They hear: "${spoken}"`)
   }
 
   /** They answered it a moment ago, for [d]: they are asked in one breath whether it goes for this one too. */

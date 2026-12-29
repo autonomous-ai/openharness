@@ -124,6 +124,24 @@ it('says nothing after a moment that nobody noticed, and "I\'m back." alone wher
   }
 })
 
+it('says nothing in the morning of ten minutes at night, whoever was there then', async () => {
+  for (const isThere of [false, true]) {
+    talk.line({ locked: true })
+    reader.is = { ...reader.is, there: isThere, lastWord: isThere ? new Date().toISOString() : '' }
+    const since = new Date().toISOString()
+    went(true)
+    shown(true, since)
+    await pass(10 * 60_000)
+    went(false)
+    shown(false, since)
+    await pass(8 * 60 * 60_000)
+    reader.is = { ...reader.is, there: true, lastWord: new Date().toISOString() }
+    talk.line({ locked: false })
+    await pass(60_000)
+    expect(devices.clips.map((clip) => clip.text)).toEqual([])
+  }
+})
+
 it('what the code can carry out goes, and an order that only the model could read is told as not sent', async () => {
   isOut = true
   went(true)

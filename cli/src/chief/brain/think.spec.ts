@@ -54,13 +54,15 @@ const uncut = <T>(said: T | Promise<T>, signal?: AbortSignal): Promise<T> => Pro
 
 /** Think over kept events. [looks]: what the looks make of an agent, by the text they were given. [check]: what the check
  *  of a choice writes. [answer]: what the session writes. */
-function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "settled": null, "why": "nothing"}', still = () => '{"is": "open"}', say = () => '', answer, by = 'the prompt', ...more }: Partial<ThinkOptions> & {
+function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "settled": null, "why": "nothing"}', still = () => '{"is": "open"}', say = () => '', unlike = (text) => JSON.stringify({ new: 'something', spoken: /for it so far: "([^"]*)"/.exec(text)![1], topic: 'Another one' }), answer, by = 'the prompt', ...more }: Partial<ThinkOptions> & {
   looks?: (text: string, signal?: AbortSignal, onAnswer?: LookOptions['onAnswer'], options?: LookOptions) => Answer[] | Looks | Promise<Answer[] | Looks>
   check?: (text: string) => string | Promise<string>
   /** What is said of a question after more was said. */
   still?: (text: string) => string | Promise<string>
   /** How a decision is said when no look said it as a person would. */
   say?: (text: string) => string | Promise<string>
+  /** What is new in a choice that looks like one they settled. */
+  unlike?: (text: string) => string | Promise<string>
   /** By which prompt it looks. */
   by?: string
   answer?: (batch: string, write: (soFar: string) => void) => Promise<string> | string
@@ -71,6 +73,7 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
   const checked: string[] = []
   const weighed: string[] = []
   const resaid: string[] = []
+  const compared: string[] = []
   /** Of each question whether one still waits: it runs beside a talk. */
   const beside: boolean[] = []
   const busy = new Set<string>()
@@ -125,13 +128,14 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
       async check(text, signal) { checked.push(text); return { text: await uncut(check(text), signal), thought: 'Is it covered?', ms: 1 } },
       async still(text, signal, _, theirs) { beside.push(theirs === true); weighed.push(text); return { text: await uncut(still(text), signal), ms: 1 } },
       async say(text, signal) { resaid.push(text); return { text: await uncut(say(text), signal), ms: 1 } },
+      async unlike(text, signal) { compared.push(text); return { text: await uncut(unlike(text), signal), ms: 1 } },
       passing: async () => ({ text: '', ms: 1 }),
     },
     trace, ...more,
   })
   const go = (minute: number) => at.go(START + minute * MINUTE)
   const turn = async (minute: number) => { go(minute); return think!.turn() }
-  return { ...at, go, turn, asked, looked, checked, weighed, beside, resaid, busy, made, decisions, rules, notes, logged, steps }
+  return { ...at, go, turn, asked, looked, checked, weighed, beside, resaid, compared, busy, made, decisions, rules, notes, logged, steps }
 }
 const agents = (text = '') => [...text.matchAll(/^=== (\w+)/gm)].map((m) => m[1])
 
@@ -636,6 +640,60 @@ describe('what two of three looks would bring', () => {
     }
   })
 
+  describe('that looks like one they settled', () => {
+    const KEY = { question: 'Give the shop its key?', options: ['Yes, here it is', 'No, later'], spoken: 'The shop needs its key. Give it now?', topic: 'Shop key', yes: 0, no: 1, kind: 'access' as const }
+    const first: Answer = { ...yes, ...KEY, facts: [] }, second: Answer = { ...first, question: 'Give the shop another key, for the tests?', spoken: 'The key was refused all afternoon. Get another one?' }
+    const NEW = { new: 'for the tests', spoken: 'You gave the shop its key. This is a second one, for the tests. Give it one more?', topic: 'Second key, for tests', what_for: 'The tests cannot run without one of their own.', yes: 0, no: 1 }
+    const settled = async (unlike: () => string | Promise<string>, { looks = [second, second, second], answer = 'Here it is', ...more }: { looks?: Answer[]; answer?: string } & Partial<ThinkOptions> = {}) => {
+      const it = open(kept({ shop: [[-9, 'person', 'Build it'], [0, 'agent', 'I need the key for the shop. Can you give it to me?'], [2, 'person', 'Here it is'], [3, 'agent', 'The key works, the shop is open.'], [60, 'agent', 'I need a second key, for the tests: they cannot use the one of the shop. Can you give me one?']] }), {
+        looks: (text) => (text.includes('second key') ? looks : text.includes('Can you give it to me') && !text.includes('works') ? [first, first, first] : three(0)), unlike, ...more,
+      })
+      await it.turn(0)
+      Object.assign(it.made[0]!, { how: 'said', call: 0, words: answer, called: new Date(START + 2 * MINUTE).toISOString() })
+      await it.turn(3)
+      await it.turn(60)
+      return it
+    }
+    const title = (it: Awaited<ReturnType<typeof settled>>) => it.steps.findLast((one) => one.kind === 'decision')!.title
+    it('says first what is different, and is called by that', async () => {
+      const it = await settled(() => JSON.stringify(NEW))
+      expect(it.compared).toHaveLength(1)
+      expect(it.compared[0]).toMatch(/They settled this at [^]*it was called "Shop key"[^]*Their answer: "Here it is"[^]*\| I need a second key, for the tests/)
+      expect(it.made).toHaveLength(2)
+      expect(it.made[1]).toMatchObject({ spoken: NEW.spoken, topic: 'Second key for tests', yes: 0, no: 1, facts: ['What is it for? The tests cannot run without one of their own.'] })
+      // Nobody says it better: what is different would be lost.
+      expect(it.resaid).toEqual([])
+    })
+    it('is not brought where nothing in it is new, and is after half an hour, as one that is asked again', async () => {
+      const it = await settled(() => '{"new": ""}')
+      expect(it.made).toHaveLength(1)
+      expect(title(it)).toBe('Not opened for shop: it is what they settled in d1, and nothing in it is new')
+      await it.turn(91)
+      expect(it.made[1]).toMatchObject({ spoken: 'You settled this, and shop asks again. The key was refused all afternoon. Get another one?', topic: 'Shop key again' })
+    })
+    it('is brought where their answer was to wait, whatever the model makes of it', async () => {
+      expect((await settled(() => '{"new": ""}', { answer: 'Not yet, wait for me' })).made).toHaveLength(2)
+    })
+    it('takes the words of no other look\'s options: a yes could be the opposite', async () => {
+      // The words of the first cannot be said, so it opens with the second's, whose options stand the other way round.
+      const turned: Answer = { ...second, options: ['No, later', 'Yes, here it is'], yes: 1, no: 0 }
+      const it = await settled(() => JSON.stringify(NEW), { looks: [{ ...second, spoken: 'See src/key.ts for it' }, turned, turned] })
+      expect(it.made[1]).toMatchObject({ options: ['No, later', 'Yes, here it is'], spoken: 'This came after the one you settled. The key was refused all afternoon. Get another one?', yes: 1, no: 0 })
+    })
+    for (const [what, said] of [['cannot be read', () => 'I am not sure.'], ['does not come', () => Promise.reject(new Error('gone'))]] as const) it(`and code says what it knows where the model's answer ${what}`, async () => {
+      expect((await settled(said)).made[1]).toMatchObject({ spoken: 'This came after the one you settled. The key was refused all afternoon. Get another one?', topic: 'Shop key again', yes: 0, no: 1 })
+    })
+    it('opens without it where it takes too long, and says it once it is there', async () => {
+      const late = () => new Promise<string>((done) => setTimeout(() => done(JSON.stringify(NEW)), 60))
+      const it = await settled(late, { checkWaitMs: 5 })
+      expect(it.made[1]).toMatchObject({ spoken: NEW.spoken, topic: 'Second key for tests' })
+      expect(it.steps.filter((one) => one.kind === 'decision').map((one) => one.title).slice(-2)).toEqual([expect.stringMatching(/^Opened d2 for shop/), 'd2 says now what is new in it'])
+      await think!.close()
+      const same = await settled(() => new Promise<string>((done) => setTimeout(() => done('{"new": ""}'), 60)), { checkWaitMs: 5 })
+      expect([same.made[1]!.how, title(same)]).toEqual(['moved_on', 'Taken back: d2 is what they settled in d1'])
+    })
+  })
+
   it('is not asked again right after the person answered it, and is once the agent has stood with it for half an hour', async () => {
     const text = 'It is ready. Live tonight, or after the sale?'
     const ask = (more: Said[]) => kept({ shop: [[-9, 'person', 'Build it'], [0, 'agent', text], [2, 'person', 'After the sale'], ...more] })
@@ -980,7 +1038,7 @@ describe('for whoever watches', () => {
     think = openThink({
       folder, reader: at.reader, now: at.now, timed: false, log: () => {}, trace: (step) => `s${steps.push(step)}`,
       decisions: { all: () => [], get: () => undefined } as unknown as Decisions, notes: { page: () => '', rules: () => [] } as unknown as Notes,
-      session: { ask: async () => ({ text: 'x', tokens: 1, run }), close: async () => {} } as Session, ask: { by: '', look: async (_, { onAnswer }) => { for (const n of [1, 2, 3]) onAnswer?.(no, n); return { answers: [no, no, no], failed: [], runs: [] } }, check: async () => ({ text: '', ms: 1 }), still: async () => ({ text: '', ms: 1 }), say: async () => ({ text: '', ms: 1 }), passing: async () => ({ text: '', ms: 1 }) },
+      session: { ask: async () => ({ text: 'x', tokens: 1, run }), close: async () => {} } as Session, ask: { by: '', look: async (_, { onAnswer }) => { for (const n of [1, 2, 3]) onAnswer?.(no, n); return { answers: [no, no, no], failed: [], runs: [] } }, unlike: async () => ({ text: '', ms: 0 }), check: async () => ({ text: '', ms: 1 }), still: async () => ({ text: '', ms: 1 }), say: async () => ({ text: '', ms: 1 }), passing: async () => ({ text: '', ms: 1 }) },
     })
     at.go(START)
     await think.turn()

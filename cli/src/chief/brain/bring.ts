@@ -11,6 +11,7 @@ import type { Answer } from './look.js'
 import { tongueOf, wrongTongue, type Tongue } from './heard.js'
 import { namesTwoWays, needsWays, questionOf, reasonOf, stiff, toneOf } from './sound.js'
 import { findAgent, handles } from './names.js'
+import { areIts, topicAgain, type Words } from './unlike.js'
 
 /** The same choice in other words. */
 const SAME = 0.6
@@ -45,6 +46,8 @@ export interface Seen {
   tongue?: Tongue
   /** They answered the same for another agent a moment ago, and only have to say whether it goes for this one too. */
   asks?: { spoken: string; yes: number; fact: string }
+  /** It looks like one they settled: how a model says what is different, or what code says first where it does not (unlike.ts). */
+  unlike?: { settled: Decision; words?: Words; first?: string }
 }
 
 const choice = (d: { question: string; options: string[] }) => `${d.question} ${d.options.join(' ')}`
@@ -209,7 +212,13 @@ async function openIt(seen: Seen, desk: Desk): Promise<Brought> {
         }
         const { asks } = seen
         const { yes: _, no: __, ...bare } = checked.decision
-        const opened = decisions.add(asks ? { ...bare, spoken: asks.spoken, yes: asks.yes, facts: [asks.fact, ...bare.facts].slice(0, 8) } : checked.decision)
+        const { unlike } = seen, other = unlike?.words && areIts(unlike.words, bare.options) ? unlike.words : undefined
+        const first = unlike?.first && !other && !unspeakable(`${unlike.first} ${bare.spoken}`) ? unlike.first : undefined
+        const said = other && { spoken: other.spoken, topic: other.topic, ...(other.yes !== undefined && { yes: other.yes }), ...(other.no !== undefined && { no: other.no }) }
+        const opened = decisions.add(asks ? { ...bare, spoken: asks.spoken, yes: asks.yes, facts: [asks.fact, ...bare.facts].slice(0, 8) }
+          : other ? { ...bare, ...said, facts: [...(other.fact ? [other.fact] : []), ...bare.facts].slice(0, 8) }
+          : unlike ? { ...checked.decision, ...(first && { spoken: `${first} ${bare.spoken}` }), topic: topicAgain(bare.topic, unlike.settled) } : checked.decision)
+        if (unlike) code.push(other ? `It looks like ${unlike.settled.id}, which they settled: what is different is said first.` : first ? `It looks like ${unlike.settled.id}, which they settled, and what is different is not known: code says that they settled one.` : `It looks a little like ${unlike.settled.id}, which they settled, and is said as it is.`)
         // What was said since it asked was read by the looks, and does not settle it.
         if (seen.known && seen.known.n > message) decisions.stands(opened.id, seen.known.at)
         return { decision: decisions.get(opened.id) ?? opened, code }
