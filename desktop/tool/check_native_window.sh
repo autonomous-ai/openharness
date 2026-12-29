@@ -14,6 +14,7 @@ set -euo pipefail
 #       --history-performance and --tab-performance (JSON), --status-preview (HARNESS_NATIVE_STATUS_CAPTURE_DIR from
 #       test/workspace_status_test.dart), --agent-messages-preview (to HARNESS_AGENT_MESSAGES_PREVIEW_DIR),
 #       --menu-copy (Edit ▸ Copy's pass-on to a field, on private pasteboards),
+#       --posted-keys (a ⌘ key another app posts, on events made by the check),
 #       --move-to-applications (MoveToApplications.swift alone: the names it finds an installed copy by),
 #       --stall-log (MainThreadStallLog.swift alone: its lines while the check's own main thread is held) or
 #       --clipboard-reader (ClipboardReader.swift alone: private pasteboards whose owners answer late).
@@ -50,7 +51,7 @@ if [[ -z "$mode" ]]; then
     pids+=("$!") names+=("$name")
   }
   start keymap bash "$desktop_dir/tool/check_keymap_native.sh" "$flutter_sdk"
-  for check in --window-zoom --history --history-performance --tab-performance --menu-copy \
+  for check in --window-zoom --history --history-performance --tab-performance --menu-copy --posted-keys \
     --move-to-applications --stall-log --clipboard-reader --clipboard-picture; do
     start "${check#--}" bash "${BASH_SOURCE[0]}" "$flutter_sdk" "$check"
   done
@@ -93,6 +94,7 @@ case "$mode" in
   --status-preview) check_source="$desktop_dir/tool/status_theme_preview.swift" ;;
   --agent-messages-preview) check_source="$desktop_dir/tool/agent_messages_preview.swift" ;;
   --menu-copy) check_source="$desktop_dir/tool/menu_copy_checks.swift" ;;
+  --posted-keys) check_source="$desktop_dir/tool/posted_keys_checks.swift" ;;
   --clipboard-picture) check_source="$desktop_dir/tool/clipboard_picture_checks.swift"; optimization=(-O) ;;
   --move-to-applications) check_source="$desktop_dir/tool/move_to_applications_checks.swift" ;;
   --stall-log) check_source="$desktop_dir/tool/stall_log_checks.swift" ;;
