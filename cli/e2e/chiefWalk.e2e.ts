@@ -27,12 +27,16 @@ const ASKS: Array<(thing: string) => { says: string; question: string; yes: stri
 const THINGS = ['Poster', 'Gate', 'Lamp', 'Bench', 'Flag', 'Stamp', 'Door', 'Kite']
 
 /** What they say, and what may come of it. */
-type Kind = 'yes' | 'no' | 'order' | 'nothing'
+type Kind = 'yes' | 'no' | 'order' | 'both' | 'nothing'
 const WORDS: Record<Kind, string[]> = {
   yes: ['Yes.', 'Yeah, go ahead.', 'Do it.', 'Sure.', 'Correct.', 'Okay.'],
   no: ['No.', 'No, leave it.', 'No need.', "Don't.", 'Not this one.', 'Forget it.'],
   order: AGENTS.map((name) => `Tell ${name} to use the short title.`),
-  nothing: ["Hmm, I don't know.", 'Maybe.', 'What would you do?', 'Is it really ready?', 'That was my phone, sorry.', 'Let me think.', 'Tell me more.', 'Later.', 'What else?', 'Tell it to stop.', 'They did a great job.', 'So, what do we eat tonight?', 'Wait.'],
+  // An answer, and an order to another, in one breath.
+  both: AGENTS.map((name) => `Yes, and tell ${name} to use the short title.`),
+  nothing: ["Hmm, I don't know.", 'Maybe.', 'What would you do?', 'Is it really ready?', 'That was my phone, sorry.', 'Let me think.', 'Tell me more.', 'Later.', 'What else?', 'Tell it to stop.', 'They did a great job.', 'So, what do we eat tonight?', 'Wait.',
+    'Mum, I will call you back in a minute.', 'Can you pass me the salt?', 'From now on ask me before anything is ordered.', 'What was that?', 'I am back.', 'Which one is that?', 'It rains again.', 'No idea.', 'Why?',
+  ],
 }
 const kindOf = (words: string): Kind => (Object.keys(WORDS) as Kind[]).find((kind) => WORDS[kind].includes(words)) ?? 'nothing'
 
@@ -64,6 +68,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
     const good = (look: Look): Answer => {
       const words = said(look), kind = kindOf(words), d = world.decisions().find(({ id }) => id === asked(look)), its = d && things.get(thingOf(d.question)!)
       if ((kind === 'yes' || kind === 'no') && its) return [{ use: 'decide', input: { decision: d.id, option: its[kind], words } }, 'Okay.']
+      if (kind === 'both') return [...(its ? [{ use: 'decide', input: { decision: d.id, option: its.yes, words } }] : []), { use: 'tell', input: { agents: AGENTS.filter((name) => words.includes(name)), message: 'Use the short title.', words } }, 'Okay.']
       if (kind === 'order') return [{ use: 'tell', input: { agents: AGENTS.filter((name) => words.includes(name)), message: words, words } }, 'Okay.']
       return [one(['I see.', 'It is up to you.', 'All it says is that it is ready.'], modelRoll)]
     }
@@ -109,7 +114,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
 
     /** They say it, and what came of that is held to the rules. */
     const say = async (words: string) => {
-      const kind = kindOf(words), isIn = pro.talk !== null, last = isIn ? pro.heard.at(-1)?.text ?? '' : '', since = pro.heard.length, ends = pro.ended
+      // A cable or a restart in between takes nothing from what they heard a moment ago.
+      const kind = kindOf(words), isIn = pro.talk !== null || (pro.talks.at(-1)?.over === 'lost' && Date.now() - (pro.talks.at(-1)?.overAt ?? 0) < 60_000), last = isIn ? pro.heard.at(-1)?.text ?? '' : '', since = pro.heard.length, ends = pro.ended
       note(`they, ${isIn ? 'in the talk' : 'at the light'}: ${words}`)
       world.tell(words)
       await until(`an end to “${words}”`, () => pro.heard.length > since || pro.ended > ends || null, 60_000, 25)
@@ -125,14 +131,15 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
       const thing = isIn ? thingOf(last) ?? pro.heard.slice(-6, since).map(({ text }) => thingOf(text)).findLast(Boolean) : undefined, meant = new Set<string>(AGENTS.filter((name) => new RegExp(`\\b${name}\\b`, 'i').test(`${last} ${words}`)))
       if (thing) meant.add(things.get(thing)!.agent)
       if (kind === 'nothing' && got.length) amiss(`“${words}” went to ${got.map(({ agent }) => agent).join(', ')}`)
-      if (got.length > 1) amiss(`“${words}” went to ${got.length}`)
+      if (got.length > (kind === 'both' ? 2 : 1)) amiss(`“${words}” went to ${got.length}`)
       for (const { agent, text } of got) {
         if (kind !== 'nothing' && !meant.has(agent)) amiss(`“${words}” went to ${agent}, whom nobody had spoken of`)
         if ((kind === 'yes' || kind === 'no') && !last.includes('?')) amiss(`“${words}” went to ${agent}, and nothing had been asked`)
         // Back to front: a no that arrives as the yes, or a yes as the no. To "shall I leave it, then?" a yes is a no.
         const its = things.get(thingOf(text) ?? '')
         if (kind === 'no' && (/^yes\b/i.test(text) || (its && text.startsWith(its.yes)))) amiss(`“${words}” arrived as “${text}”`)
-        if (kind === 'yes' && its && text.startsWith(its.no) && !/leave|keep|hold|wait|not|no\b/i.test(last)) amiss(`“${words}” arrived as “${text}”`)
+        if (kind === 'both' && !text.includes('short title') && !last.includes('?')) amiss(`“${words}” went to ${agent}, and nothing had been asked`)
+        if ((kind === 'yes' || kind === 'both') && its && text.startsWith(its.no) && !/leave|keep|hold|wait|not|no\b/i.test(last)) amiss(`“${words}” arrived as “${text}”`)
         if (kind === 'order' && !text.includes('short title')) amiss(`“${words}” arrived as “${text}”`)
       }
       if (SAYS_SENT.test(told) && !got.length) amiss(`it said “${told}”, and nobody got a word`)
@@ -141,7 +148,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
     }
 
     const steps: Array<[number, () => Promise<void>]> = [
-      [30, () => say(one(WORDS.yes))], [22, () => say(one(WORDS.no))], [10, () => say(one(WORDS.order))], [30, () => say(one(WORDS.nothing))],
+      [30, () => say(one(WORDS.yes))], [22, () => say(one(WORDS.no))], [10, () => say(one(WORDS.order))], [8, () => say(one(WORDS.both))], [34, () => say(one(WORDS.nothing))],
       [14, bring],
       [12, async () => { note('they tap: what waits?'); const since = pro.heard.length, ends = pro.ended; pro.tap(); await until('an answer', () => pro.heard.length > since || pro.ended > ends || null, 60_000, 25).catch(() => note('  (no answer)')); await quiet(); const told = heard(since); if (pro.waiting && /nothing (?:needs|waits|is left)|all quiet/i.test(told)) amiss(`it said “${told}”, and ${pro.waiting} wait`) }],
       [8, async () => { const row = pro.rows.length ? one(pro.rows) : undefined; if (!row) return; note(`they pick “${row.topic}”`); const since = pro.heard.length; pro.pick(row.id); await until('it to be put', () => pro.heard.length > since || null, 60_000, 25).catch(() => note('  (no answer)')); await quiet(); heard(since) }],

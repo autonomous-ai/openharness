@@ -82,6 +82,29 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     await pro.light(0)
   })
 
+  // "Do you want to hear it?" "Maybe." "Leave it for later?" "Wait." And the agent had "No, wait with it", from somebody who had not
+  // heard what it was about (chiefWalk.e2e.ts, seed 23).
+  it.each(['Wait.', 'Okay.', 'No.', 'Do it.'])('is none before they have heard what it is about: %s', async (words) => {
+    failure()
+    const { pro } = world, price = ids.get('price page')!, part = `part ${++banners}`
+    // The model has a price of its own, so none of its sentences is said: only that something waits.
+    story.brings.push({ when: `The ${part} costs`, open: { kind: 'other', question: `Order the ${part} for 55 dollars?`, options: ['Yes, order it', 'No, wait with it'], spoken: `The ${part} costs 55 dollars. Order it?` } })
+    await world.says(price, `The ${part} costs 40 dollars. Should I order it?`)
+    await pro.light(1)
+    const before = given(), since = pro.heard.length
+    pro.tap()
+    const told = [(await pro.says(since)).text]
+    expect(told[0]).toMatch(/want to hear it/i)
+    for (const one of ['Maybe.', words]) {
+      // From when they have heard it, it is theirs to answer.
+      if (told.join(' ').includes(part)) break
+      told.push(await say(one))
+      expect(await got(before), `heard “${told.join('” “')}”`).toEqual([])
+    }
+    world.desk.window.send('message', { agentId: price, content: 'No, wait with it' })
+    await pro.light(0)
+  })
+
   it('goes once they said yes to who was meant', async () => {
     failure()
     const before = given(), asked = await say('Tell the kitchen to use the short title.')
