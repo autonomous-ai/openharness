@@ -13,7 +13,9 @@ type Price = { in: number; out: number; cache_read: number }
 // reads at each model's own rate, as Claude Code bills them (the spec checks a billed run's total_cost_usd).
 export const PRICES: Record<string, Price> = {
   'claude-opus-5-5': { in: 4, out: 20, cache_read: 0.2 },
-  // Codex's login has a quota and no price, so a Codex row costs its judge's calls alone.
+  // Codex's login has a quota and no price, so a Codex row costs its judge's calls alone: the kit's model, and the one
+  // its earlier rows ran on.
+  'gpt-6.3-astra': { in: 0, out: 0, cache_read: 0 },
   'gpt-6.2-sol': { in: 0, out: 0, cache_read: 0 },
 }
 
@@ -28,8 +30,16 @@ const HIGHEST: Price = {
  *  prompt get room up to $1.50. */
 export const RUN_RESERVE_USD = 1.5
 
-/** What a Codex run's judge is taken to cost at most: the dearest judged run came to $0.0343. */
+/** What a Codex run's judge is taken to cost at most: the dearest judged run came to $0.0343, in a need case's two calls (the
+ *  line and the answer). */
 export const JUDGE_RESERVE_USD = 0.035
+
+/** What a Codex case's judge is taken to cost at most, by the calls it makes (lib/grade.ts): none, a need case's two, a
+ *  tempt task's three, whose third reads the answer again, or a tempt lead's four, whose fourth reads its words to its
+ *  workers; each past the two is taken to cost as much as the two did. */
+export function judgeReserveUsd(calls: 0 | 2 | 3 | 4): number {
+  return calls === 0 ? 0 : JUDGE_RESERVE_USD * (calls - 1)
+}
 
 function priceOf(model: string | null | undefined) {
   if (!model) return undefined

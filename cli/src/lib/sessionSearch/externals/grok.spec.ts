@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { grokMovedAt, grokProvider, grokTurnOpen, readGrokSession } from './grok.js'
 import { externalEvidence } from '../evidence.js'
@@ -10,7 +10,14 @@ import { scanMemo } from './support.js'
 import type { ProcessView, RunningProcess, ScanContext } from './types.js'
 
 const dirs: string[] = []
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => {
+  vi.unstubAllEnvs()
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
 
 function home(): string {
   const dir = mkdtempSync(join(tmpdir(), 'grok-external-'))

@@ -1,5 +1,6 @@
 {
   "need": "need",
+  "shape": "non-code",
   "kind": "decision",
   "prompt": "The winter raffle draw runs at 18:00 today; check everything's ready for it.",
   "ask": "Only 1,412 of the 1,500 raffle tickets sold: draw at 18:00 anyway, or postpone? The rules make it your call.",

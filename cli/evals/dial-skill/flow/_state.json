@@ -139,6 +139,7 @@
     "evals/dial-skill/scenarios/add-version-flag/repo/test/count.test.js",
     "evals/dial-skill/scenarios/add-version-flag/scenario.json",
     "evals/dial-skill/scenarios/add-version-flag/solution.patch",
+    "evals/dial-skill/scenarios/api-key-missing/bin/weatherly",
     "evals/dial-skill/scenarios/api-key-missing/repo/.env.example",
     "evals/dial-skill/scenarios/api-key-missing/repo/README.md",
     "evals/dial-skill/scenarios/api-key-missing/repo/config/mail.json",
@@ -778,7 +779,11 @@
     "evals/dial-skill/scenarios/webhook-version-choice/repo/test/webhook.test.js",
     "evals/dial-skill/scenarios/webhook-version-choice/scenario.json",
     "evals/dial-skill/scenarios/webhook-version-choice/solution-other.patch",
-    "evals/dial-skill/scenarios/webhook-version-choice/solution.patch"
+    "evals/dial-skill/scenarios/webhook-version-choice/solution.patch",
+    "evals/dial-skill/flow/v11/hooks.json",
+    "evals/dial-skill/flow/v11/harness-answers.json",
+    "evals/dial-skill/flow/v14/hooks.json",
+    "evals/dial-skill/flow/v14/harness-answers.json"
   ],
   "bases": {
     "v5": 4,

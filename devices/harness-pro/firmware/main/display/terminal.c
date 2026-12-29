@@ -175,7 +175,7 @@ static ht_rect_t united(ht_rect_t a, ht_rect_t b)
 // narrower portrait. Keep that outline instead of inflating it to one large
 // rectangle. One pair of half-pixel x coordinates per two display rows, on the stack.
 //
-// They hold x/2, which reaches 360 on this glass: wider than a byte. A byte here once wrapped the right edge of
+// They hold x/2, which reaches HT_WIDTH/2: wider than a byte. A byte here once wrapped the right edge of
 // any damage band past x=510 to a small number, so the right of the screen never repainted (no crash, nothing
 // in the logs).
 typedef uint16_t damage_coord_t;
@@ -255,8 +255,8 @@ void ht_damage(const ht_scene_t *a, const ht_scene_t *b, ht_damage_t *d)
     }
     if (reshape) {
         rows = &row_storage;
-        // Not memset for `left`: it writes one BYTE, so a 16-bit sentinel of 360 would be seeded as
-        // 0x6868. The sentinel is "no damage on this row", recognised by left >= right below.
+        // Not memset for `left`: it writes one BYTE, so the 16-bit sentinel HT_WIDTH/2 would be seeded as its low
+        // byte, twice. The sentinel is "no damage on this row", recognised by left >= right below.
         for (int y = 0; y < HT_HEIGHT / 2; y++) rows->left[y] = (damage_coord_t)(HT_WIDTH / 2);
         memset(rows->right, 0, sizeof rows->right);
     }

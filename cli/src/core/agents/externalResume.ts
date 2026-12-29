@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import type { BackendSocket } from '../../backendSocket.js'
 import { createAndRegisterPane } from '../../lib/createAgentPane.js'
+import { paneServers } from '../../lib/paneServers.js'
 import { externalSessionRequest, externalUnavailable, type ExternalSessionAnswer, type ExternalSessionRequest } from '../../lib/externalSessionWire.js'
 import { externalReservations, externalResumeIds, externalResumePending, type ExternalResumeIntent } from '../../lib/externalResume.js'
 import { buildHarnessSessionLabel } from '../../lib/harnessSessionLabel.js'
@@ -213,7 +214,7 @@ export function createExternalResumes(deps: ExternalResumeDeps) {
       ...(answer.ok && answer.session ? { session: answer.session } : {}),
       ...(answer.ok && answer.owner && answer.generation ? { owner: { process: answer.owner, generation: answer.generation } } : {}) }
     const result = await createAndRegisterPane({
-      tmuxBackend: { create: req => backend.create({ ...req, current: () => !stopped }), kill: runtime => backend.killHeld!(runtime, intent.token, () => true) },
+      tmuxBackend: { create: req => backend.create({ ...req, current: () => !stopped }), kill: (runtime, _current, server) => backend.killHeld!(runtime, intent.token, () => true, server) },
       registry: deps.registry, engine: input.engine, sessionLabel: buildHarnessSessionLabel(input.engine),
       argv: () => heldPaneArgv(externalUnavailable().detail, intent.token), cwd: null, externalResume: intent,
       codexHome: input.codexHome, bypassPermission: input.bypassPermission, permissionMode: input.permissionMode,
@@ -238,7 +239,7 @@ export function createExternalResumes(deps: ExternalResumeDeps) {
     const panes = cancelled.runtimes.map(runtime => ({ runtime, backend: deps.backendFor(runtime) }))
     if (!panes.length || panes.some(pane => !pane.backend?.killHeld)) throw new Error('The waiting pane could not be verified.')
     for (const { runtime, backend } of panes) {
-      const result = await backend!.killHeld!(runtime, cancelled.externalResume!.token, owns)
+      const result = await backend!.killHeld!(runtime, cancelled.externalResume!.token, owns, paneServers.of(initial.agentId, runtime))
       if (!owns() || result.state !== 'succeeded') throw new Error('The waiting pane could not be verified. Adoption stays cancelled.')
     }
     if (!await deps.registry.finishExternalCancellation(initial.agentId)) throw new Error('The cancellation could not be committed.')

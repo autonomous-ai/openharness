@@ -17,6 +17,20 @@ const cli = (n: number) => `cccccccc-0000-4000-8000-${pad(n)}`
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
 const localIds = (read: StoreRead) => read.sessions.map((session) => session.localId)
 const NOTHING: StoreRead = { sessions: [], parsed: 0, skipped: 0, over: 0, more: false }
+/** Empty files named as the n-th sessions in `folder`, all at `T - 1,000 s`, older than any session a test lists, so no
+ *  walk reaches them: two file calls a name where a session's file takes four, and the store lstats each name all the
+ *  same. A bound of 1,024 names took some 5,200 calls one after another, past 30 s on a loaded disk (#6071). */
+const names = (folder: string, ns: number[]) => {
+  for (const n of ns) {
+    const path = join(folder, `${local(n)}.json`)
+    writeFileSync(path, '')
+    utimesSync(path, (T - 1_000_000) / 1000, (T - 1_000_000) / 1000)
+  }
+}
+
+/** The test limit of the two tests that fill a folder to the 1,024-name bound: proving it takes at least some 2,100 file
+ *  calls one after another (1,024 names made, the store's 1,024 lstat), so on a loaded disk it is work, not a wait. */
+const BOUND_TIMEOUT = 120_000
 
 const made: string[] = []
 afterEach(() => {
@@ -405,11 +419,12 @@ describe('the Claude app\'s store', () => {
     it('1,030 names in a folder: 1,024 are held and over counts six', async () => {
       const s = store()
       // The six past the bound in name order are the newest: held, they would be listed first.
-      for (const n of range(1, MAX_FILES + 6)) s.put(n, { lastActivityAt: T + n * 1000 }, { mtime: T + n * 1000 })
+      names(s.fixture.org(), range(1, MAX_FILES - MAX_LISTED))
+      for (const n of range(MAX_FILES - MAX_LISTED + 1, MAX_FILES + 6)) s.put(n, { lastActivityAt: T + n * 1000 }, { mtime: T + n * 1000 })
       const read = await loaded(s.reader)
       expect(localIds(read)).toEqual(range(MAX_FILES - MAX_LISTED + 1, MAX_FILES).reverse().map(local))
       expect(read.over).toBe(6)
-    })
+    }, BOUND_TIMEOUT)
 
     it.skipIf(!POSIX)('an account or an org folder that is a link is not read', async () => {
       const s = store()
@@ -521,13 +536,13 @@ describe('the Claude app\'s store', () => {
       }
       expect((await s.reader.folders())?.orgs).toHaveLength(2 * MAX_ORGS)
       // The first root's org-1 full, at 1,024 names with its session's.
-      for (const n of range(100, 98 + MAX_FILES)) s.first.put(n, { isArchived: true }, { org: 'org-1' })
+      names(s.first.fixture.org({ org: 'org-1' }), range(100, 98 + MAX_FILES))
       // The newest: a bound of 1,024 names across the roots would leave it out.
       s.second.put(2000, { lastActivityAt: T + 1000 }, { mtime: T + 1000, org: 'org-1' })
       const read = await loaded(s.reader)
       expect(localIds(read)[0]).toBe(local(2000))
       expect(read.over).toBe(0)
-    })
+    }, BOUND_TIMEOUT)
 
     it('only the roots that are real folders are read; none gives no folders, and a root that left takes its files', async () => {
       const s = two()

@@ -1,0 +1,23 @@
+[38;5;248m✻[39m [38;5;248mWorked for 0s · done 9:52 AM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mhello there[39m
+
+[38;5;231m[49m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mWorked for 0s · done 9:53 AM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mWAIT6 DO:mcp__ask__ask {}[39m
+
+[38;5;248m[49m●[39m Calling ask…
+
+────────────────────────────────────────────────────────────────────────────────
+  [1mMCP server “ask” requests your input[0m
+  [38;5;248mA made-up form[39m
+
+  [38;5;153m❯[39m [1m[38;5;153mName[0m[38;5;248m*:[39m   [7mT[0;2mype something…[0m
+             [38;5;248mA made-up name[39m
+  [38;5;153m [39m Colour[38;5;248m:[39m  [38;5;248mnot set[39m
+
+  [38;5;114m [38;5;248m Accept  [38;5;211m [38;5;248m Decline[39m
+
+  [38;5;248m↑/↓ to navigate · backspace to unset · esc to cancel[39m

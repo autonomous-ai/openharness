@@ -23,7 +23,7 @@ try {
   let previous: string | null = null
   for (const [index, home] of known.entries()) {
     const number = String(index).padStart(3, '0')
-    const text = JSON.stringify({ version: 1, previous, legacyRequired: true, homes: { claude: [], codex: [home] } }) + '\n'
+    const text: string = JSON.stringify({ version: 1, previous, legacyRequired: true, homes: { claude: [], codex: [home] } }) + '\n'
     const hash = createHash('sha256').update(text).digest('hex')
     writeFileSync(join(file + '.adoptions', number + '.json'), text, { mode: 0o600 })
     writeFileSync(index ? join(file + '.confirmations', number + '.committed') : file + '.adopted', hash + '\n', { mode: 0o600 })

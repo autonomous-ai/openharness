@@ -51,7 +51,8 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'pty-update-'))
   ptyRoot = join(root, 'runtime', 'pty')
   bin = join(root, 'bin')
-  // The machine as install.ps1 leaves it: 0.10.0 in use, its bin files copied out of its folder.
+  // The machine as install.ps1 leaves it: 0.10.0 in use, its bin files copied out of its folder, and the hn.exe an
+  // earlier install laid beside them.
   mkdirSync(join(ptyRoot, '0.10.0'), { recursive: true })
   for (const name of PTY_PAYLOAD_FILES) writeFileSync(join(ptyRoot, '0.10.0', name), `old ${name}`)
   writeFileSync(join(ptyRoot, 'current-pty'), '0.10.0\r\n')
@@ -87,6 +88,7 @@ function harness(over: {
   entry?: () => PtyEntry | null
   prepare?: PtyUpdaterDeps['prepare']
   withLock?: <T>(fn: () => Promise<T>) => Promise<T>
+  holdStage?: (host: string) => boolean
   intervalMs?: number
   deps?: Partial<PtyUpdaterDeps>
 } = {}) {
@@ -102,6 +104,7 @@ function harness(over: {
     url: 'https://cdn.test/pty/metadata.json', key: 'win32-x64', rootDir: root, intervalMs: over.intervalMs ?? 20,
     installedCli: () => '1.2.3',
     withLock: lock,
+    ...(over.holdStage ? { holdStage: over.holdStage } : {}),
     onStaged: (version) => { events.push(`staged ${version} ${held ? 'locked' : 'unlocked'}`); staged.push(version) },
     deps: {
       fetchEntry: async () => { events.push('fetch'); return over.entry ? over.entry() : entryOf() },
@@ -116,6 +119,21 @@ function harness(over: {
 }
 
 describe('startPtyUpdater', () => {
+  // #6367: a terminal host alone restarts the daemon too.
+  it('keeps the prepared host while holdStage holds it, then installs it', async () => {
+    const before = pointer()
+    const asked: string[] = []
+    let held = true
+    const { staged, events } = harness({ holdStage: (host) => { asked.push(host); return held } })
+    await vi.waitFor(() => expect(asked.length).toBeGreaterThanOrEqual(2))
+    expect(new Set(asked)).toEqual(new Set(['terminal host 0.11.0']))
+    expect(pointer()).toBe(before)
+    expect(staged).toEqual([])
+    held = false
+    await vi.waitFor(() => expect(staged).toEqual(['0.11.0']))
+    expect(events.filter((event) => event.startsWith('prepare'))).toHaveLength(1)
+  })
+
   it('a newer entry is installed under the lock and onStaged gets its version', async () => {
     const h = harness()
     await vi.waitFor(() => expect(h.staged).toEqual(['0.11.0']), { timeout: 2_000 })
@@ -499,12 +517,35 @@ describe('the start sweep', () => {
     expect(existsSync(join(bin, 'harness.exe.old-9-9'))).toBe(false)
   })
 
-  it('puts a missing hn.exe back from its aside file', () => {
-    renameSync(join(bin, 'hn.exe'), join(bin, 'hn.exe.old-4-200'))
+  // The terminal app is no longer on Windows (#5058): the hn.exe an earlier install laid goes at the updater's start,
+  // and is never put back from its aside file.
+  it('takes away the hn.exe an earlier install laid, and never puts it back', () => {
+    writeFileSync(join(bin, 'hn.exe.old-4-200'), 'older harness.exe')
     const lines: string[] = []
     sweepPtyLeftovers(root, (line) => lines.push(line))
-    expect(readFileSync(join(bin, 'hn.exe'), 'utf8')).toBe('old harness.exe')
-    expect(lines).toContain('[update] put bin\\hn.exe back from hn.exe.old-4-200')
+    expect(readdirSync(bin).sort()).toEqual(['harness-launch.exe', 'harness.exe'])
+    expect(lines.filter((line) => line.includes('hn.exe'))).toEqual([])
+  })
+
+  it('moves a running hn.exe aside, and sweeps it at the next start', () => {
+    const held = { rm: (path: string) => { if (path.endsWith('hn.exe')) throw Object.assign(new Error('held'), { code: 'EPERM' }); rmSync(path) } }
+    sweepPtyLeftovers(root, () => {}, held)
+    expect(readdirSync(bin).filter((name) => name.startsWith('hn.exe'))).toEqual([expect.stringMatching(/^hn\.exe\.old-\d+-\d+$/)])
+    sweepPtyLeftovers(root, () => {})
+    expect(readdirSync(bin).sort()).toEqual(['harness-launch.exe', 'harness.exe'])
+  })
+
+  it('says so when a running hn.exe stays held and cannot be moved aside', () => {
+    const held = {
+      rm: (path: string) => { if (path.endsWith('hn.exe')) throw Object.assign(new Error('running'), { code: 'EPERM' }); rmSync(path) },
+      rename: (from: string, to: string) => { if (from.endsWith('hn.exe')) throw Object.assign(new Error('held'), { code: 'EBUSY' }); renameSync(from, to) },
+      // No real waiting between the bounded tries.
+      sleep: () => {},
+    }
+    const lines: string[] = []
+    sweepPtyLeftovers(root, (line) => lines.push(line), held)
+    expect(readdirSync(bin).filter((name) => name.startsWith('hn.exe'))).toEqual(['hn.exe'])
+    expect(lines).toEqual(['[update] bin\\hn.exe could not be moved aside (EBUSY) — it stays on PATH until a later start moves it, and is safe to delete by hand'])
   })
 
   it('puts a missing bin file back from its newest aside file, and sweeps nothing while one stays missing', () => {
@@ -516,7 +557,7 @@ describe('the start sweep', () => {
     expect(readFileSync(join(bin, 'harness.exe'), 'utf8')).toBe('newest')
     expect(lines).toContain('[update] put bin\\harness.exe back from harness.exe.old-4-200')
     // Back in place: the rest is swept.
-    expect(readdirSync(bin).sort()).toEqual(['harness-launch.exe', 'harness.exe', 'hn.exe'])
+    expect(readdirSync(bin).sort()).toEqual(['harness-launch.exe', 'harness.exe'])
 
     // A path missing whose aside file cannot be put back: nothing is swept, its bytes stay.
     rmSync(join(bin, 'harness.exe'))
@@ -539,7 +580,6 @@ describe("the master's rollback and keep", () => {
     writeFileSync(join(ptyRoot, 'current-pty'), '0.11.0')
     writeFileSync(join(ptyRoot, 'pty-pending.json'), JSON.stringify({ version: '0.11.0', previous: '0.10.0' }))
     for (const name of ['harness.exe', 'harness-launch.exe']) writeFileSync(join(bin, name), `new ${name}`)
-    writeFileSync(join(bin, 'hn.exe'), 'new harness.exe')
   }
 
   it('rolls back the host on probation, and the CLI only when a CLI build is pending', () => {
@@ -550,7 +590,6 @@ describe("the master's rollback and keep", () => {
     expect(calls).toEqual([])
     expect(pointer()).toBe('0.10.0')
     expect(readFileSync(join(bin, 'harness.exe'), 'utf8')).toBe('old harness.exe')
-    expect(readFileSync(join(bin, 'hn.exe'), 'utf8')).toBe('old harness.exe')
     expect(rejectedPtyVersions(root)).toEqual(['0.11.0'])
     expect(lines).toEqual(['[harnessd] terminal host 0.11.0 did not come back healthy — back to 0.10.0'])
     // Nothing on probation now: a second rollback is the CLI's alone.

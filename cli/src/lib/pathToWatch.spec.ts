@@ -103,16 +103,25 @@ describe('a transcript watcher', () => {
     expect(inChild(REPLACED, [file, 'regular'])).toMatchObject({ ended: true, said: { first: true, watched: true, again: true } })
   })
 
-  it('a transcript, an empty one, one not there yet and a folder are watched as before, through a link too', () => {
+  it('a transcript, an empty one and a link to one are watched', () => {
     const closer = (): void => {}, listener = (): void => {}, asked: unknown[][] = []
     const watcher = guardTranscripts({ _nodeFsHandler: { _watchWithNodeFs: (...given: unknown[]) => { asked.push(given); return closer } } } as unknown as FSWatcher)
     const link = join(dir, 'link.jsonl'), empty = join(dir, 'empty.jsonl')
     writeFileSync(file, 'a\n')
     writeFileSync(empty, '')
     if (!win) symlinkSync(file, link) // On Windows making one takes a right of its own.
-    const paths = [file, empty, join(dir, 'missing.jsonl'), dir, ...(win ? [] : [link])]
+    const paths = [file, empty, ...(win ? [] : [link])]
     for (const path of paths) expect(watcher._nodeFsHandler._watchWithNodeFs(path, listener), path).toBe(closer)
     expect(asked).toEqual(paths.map((path) => [path, listener]))
+  })
+
+  // chokidar watches the folder of a path not there, and closing a folder watch blocks the loop 0.5-6 s on macOS
+  // (#4890): a transcript not there is waited for (lib/transcriptWaits.ts).
+  it('a folder and a path not there are not watched', () => {
+    const inner = vi.fn(() => () => {})
+    const watcher = guardTranscripts({ _nodeFsHandler: { _watchWithNodeFs: inner } } as unknown as FSWatcher)
+    for (const path of [dir, join(dir, 'missing.jsonl')]) expect(watcher._nodeFsHandler._watchWithNodeFs(path, () => {}), path).toBeUndefined()
+    expect(inner).not.toHaveBeenCalled()
   })
 
   it.skipIf(win)('a link to what is not a regular file is not watched', () => {

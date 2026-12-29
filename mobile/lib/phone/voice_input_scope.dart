@@ -15,7 +15,7 @@ class VoiceInputScope extends InheritedWidget {
     required super.child,
   });
 
-  /// A new controller for one pager, which owns and disposes it.
+  /// A new controller for one agent, or for one swiping pager, which owns and disposes it.
   final VoiceInputController Function() create;
 
   static VoiceInputScope? maybeOf(BuildContext context) =>

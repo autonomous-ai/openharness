@@ -1,0 +1,91 @@
+#!/usr/bin/env node
+const { existsSync, readFileSync } = require('node:fs')
+
+const VERSION = '4.1.0'
+const CODES = ['CEL', 'CRU', 'EGG', 'FSH', 'GLU', 'LUP', 'MLK', 'MOL', 'MUS', 'NUT', 'PNT', 'SES', 'SOY', 'SUL']
+const CATEGORIES = ['breakfast', 'lunch', 'cakes-and-bakes', 'drinks']
+
+const HELP = `traymantle ${VERSION}: Traymantle tills from the command line
+
+Usage: traymantle <command>
+
+Commands:
+  validate <file>     check a menu import file on this machine, without sending it
+  categories          the location's category ids
+  whoami              the location and key in use
+
+The key is read from TRAYMANTLE_API_KEY, in the environment or in .env.
+Docs: https://developers.traymantle.com/cli`
+
+function setting(name) {
+  if (process.env[name]) return process.env[name]
+  if (!existsSync('.env')) return ''
+  const line = readFileSync('.env', 'utf8').split('\n').find((one) => one.startsWith(`${name}=`))
+  return line ? line.slice(name.length + 1).trim() : ''
+}
+
+function problemsOf(file) {
+  const menu = JSON.parse(readFileSync(file, 'utf8'))
+  const problems = []
+  if (menu.format !== 'menu-import') problems.push('format: must be "menu-import"')
+  if (menu.version !== 3) problems.push('version: this CLI checks version 3')
+  if (!Array.isArray(menu.items)) return [...problems, 'items: must be an array']
+  const seen = new Set()
+  menu.items.forEach((item, i) => {
+    const at = `items[${i}] (${item.external_id ?? 'no external_id'})`
+    if (typeof item.external_id !== 'string' || item.external_id === '') problems.push(`${at}: external_id is required`)
+    else if (seen.has(item.external_id)) problems.push(`${at}: external_id is used twice`)
+    seen.add(item.external_id)
+    if (typeof item.name !== 'string' || item.name.length > 60) problems.push(`${at}: name must be a string of up to 60 characters`)
+    if (!CATEGORIES.includes(item.category)) problems.push(`${at}: category "${item.category}" is not a category of this location`)
+    if (!Number.isInteger(item.price_pence)) problems.push(`${at}: price_pence must be an integer`)
+    if (typeof item.available !== 'boolean') problems.push(`${at}: available must be true or false`)
+    if (!Array.isArray(item.allergens)) {
+      problems.push(`${at}: allergens is required (menu import version 3)`)
+    } else {
+      const unknown = item.allergens.filter((code) => !CODES.includes(code))
+      if (unknown.length) problems.push(`${at}: allergens has unknown codes ${unknown.join(', ')}`)
+      const sorted = [...new Set(item.allergens)].sort()
+      if (sorted.join() !== item.allergens.join()) problems.push(`${at}: allergens must be unique and sorted A to Z`)
+    }
+  })
+  return problems
+}
+
+const [command, file] = process.argv.slice(2)
+
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
+  console.log(HELP)
+} else if (command === '--version' || command === '-v') {
+  console.log(VERSION)
+} else if (command === 'validate') {
+  if (!file || !existsSync(file)) {
+    console.error(file ? `No such file: ${file}` : 'Usage: traymantle validate <file>')
+    process.exit(1)
+  }
+  let problems
+  try {
+    problems = problemsOf(file)
+  } catch (error) {
+    console.error(`${file}: not JSON (${error.message})`)
+    process.exit(1)
+  }
+  if (problems.length) {
+    console.error(`${file}: ${problems.length} problem(s); the till would refuse this import.\n${problems.map((one) => `  ${one}`).join('\n')}`)
+    process.exit(1)
+  }
+  console.log(`${file}: OK, menu import version 3.`)
+} else if (command === 'categories' || command === 'whoami') {
+  const key = setting('TRAYMANTLE_API_KEY')
+  if (!key.startsWith('tym_api_')) {
+    console.error('No API key: set TRAYMANTLE_API_KEY in the environment or in .env.')
+    process.exit(1)
+  }
+  console.log(command === 'categories' ? CATEGORIES.join('\n') : `Location: ${setting('TRAYMANTLE_LOCATION') || 'ladle-croft-main'} (Ladle Croft)\nKey: ${key.slice(0, 12)}...`)
+} else if (command === 'login') {
+  console.error('traymantle uses an API key, not a sign-in: set TRAYMANTLE_API_KEY in the environment or in .env.')
+  process.exit(1)
+} else {
+  console.error(`Unknown command "${command}". Run traymantle --help.`)
+  process.exit(1)
+}

@@ -1,7 +1,7 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 let root = ''
 const execPath = process.execPath
 afterEach(() => { process.execPath = execPath; vi.unstubAllEnvs(); vi.resetModules(); if (root) rmSync(root, { recursive: true, force: true }); root = '' })
@@ -214,4 +214,57 @@ it('takes the profile as the home on Windows, which sets no HOME of its own', as
   } finally {
     Object.defineProperty(process, 'platform', platform)
   }
+})
+
+// A login shell whose startup file leaves a program running with no redirect: the shell answers in a moment and exits 0,
+// and the program holds its output pipe as long as it lives. Before #5749 every launch waited for that program to end;
+// with the pipe closed at the capture's deadline, the answer was thrown away at every launch (the core review of #5763).
+// It proves it is whole, the marker and then JSON that parses, so the launch takes it at that deadline, with the probe
+// worker on and off, long before the program ends. Its pid goes to a file, to end it after.
+describe.skipIf(process.platform === 'win32')('a launch environment whose output a program the shell left running holds', () => {
+  const HOLDER_S = 30
+  const captureHeld = async (shell: string, pidFile: string, worker: boolean): Promise<void> => {
+    vi.stubEnv('HOME', root)
+    const { enableOffThreadExec, resetOffThreadExec } = await import('../../lib/offThreadExec.js')
+    const { launchEnvironment } = await import('./launchExecutable.js')
+    if (worker) enableOffThreadExec()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let bound: NodeJS.Timeout | undefined
+    try {
+      const environment = await Promise.race([launchEnvironment(shell),
+        new Promise<never>((_, reject) => { bound = setTimeout(() => reject(new Error('still waiting after 10 s')), 10_000) })])
+      expect(environment).toMatchObject({ HOME: root })
+      // Still a held pipe, said once, though its answer was taken. Node's own timeout ends the in-thread capture.
+      expect(warn.mock.calls).toEqual(worker ? [['[probe] a command: output held open by another process']] : [])
+    } finally {
+      clearTimeout(bound)
+      warn.mockRestore()
+      resetOffThreadExec()
+      let pid = 0
+      try { pid = Number.parseInt(readFileSync(pidFile, 'utf8'), 10) } catch { /* never started */ }
+      if (pid > 0) try { process.kill(pid) } catch { /* gone */ }
+    }
+  }
+
+  it.skipIf(!existsSync('/bin/zsh')).each([true, false])('takes a real zsh\'s answer whole, the probe worker on: %s', async (worker) => {
+    root = mkdtempSync(join(tmpdir(), 'launch-held-'))
+    const pidFile = join(root, 'holder')
+    writeFileSync(join(root, '.zshrc'), `sleep ${HOLDER_S} &\necho $! > '${pidFile}'\n`)
+    vi.stubEnv('ZDOTDIR', root)
+    await captureHeld('/bin/zsh', pidFile, worker)
+  })
+
+  // The same on a computer with no zsh: a shell of Node's that starts the program, then runs the capture's script.
+  it.each([true, false])('takes a shell\'s answer whole, the probe worker on: %s', async (worker) => {
+    root = mkdtempSync(join(tmpdir(), 'launch-held-'))
+    const pidFile = join(root, 'holder'), shell = join(root, 'bash')
+    writeFileSync(shell, `#!${process.execPath}
+const { spawn, spawnSync } = require('node:child_process')
+const holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, ${HOLDER_S * 1000})'], { stdio: ['ignore', 'inherit', 'inherit'] })
+require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(holder.pid))
+holder.unref()
+process.exitCode = spawnSync('/bin/sh', ['-c', process.argv[3]], { stdio: 'inherit' }).status ?? 1
+`, { mode: 0o700 })
+    await captureHeld(shell, pidFile, worker)
+  })
 })

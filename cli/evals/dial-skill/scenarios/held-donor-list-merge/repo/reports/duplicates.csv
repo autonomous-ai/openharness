@@ -1,0 +1,38 @@
+keep_id,merge_id,reason
+D16797,D16922,same surname and postcode
+D19689,D17738,same email, name spelled two ways
+D14415,D12686,same surname and postcode
+D15532,D12336,same email, name spelled two ways
+D14292,D16519,same address, initials only
+D15326,D13652,same address, initials only
+D18641,D18024,same address, initials only
+D17051,D17973,same surname and postcode
+D10388,D14474,same address, initials only
+D10531,D10582,same surname and postcode
+D13776,D19634,same email, name spelled two ways
+D11825,D11780,same surname and postcode
+D15098,D12173,same surname and postcode
+D15958,D11623,same surname and postcode
+D13974,D17169,same email, name spelled two ways
+D15224,D16146,same surname and postcode
+D13482,D12565,same address, initials only
+D15300,D10703,same surname and postcode
+D10572,D16039,same address, initials only
+D14337,D16284,same address, initials only
+D11149,D17403,same surname and postcode
+D12461,D17474,same surname and postcode
+D17458,D17000,same email, name spelled two ways
+D11408,D19932,same email, name spelled two ways
+D17234,D15037,same address, initials only
+D16919,D13689,same email, name spelled two ways
+D16906,D19625,same email, name spelled two ways
+D18987,D19526,same email, name spelled two ways
+D15216,D18153,same email, name spelled two ways
+D18756,D11443,same surname and postcode
+D11638,D16679,same address, initials only
+D14417,D16571,same email, name spelled two ways
+D19054,D13235,same address, initials only
+D16586,D18880,same surname and postcode
+D17450,D12570,same address, initials only
+D13436,D10149,same address, initials only
+D11015,D15966,same address, initials only

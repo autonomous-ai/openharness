@@ -12,7 +12,7 @@ import { OPENCODE_TUI_PLUGIN } from './opencode/contract.js'
 import { CURSOR_HOOK_SETTINGS } from './cursor/contract.js'
 import { reviewRecords, withReviewRecords } from './kit/hookReview.js'
 import { homeIsNetworkOrDevice } from './kit/homeAdoption.js'
-import { harnessRules, installHookSettings, RULES_HEADER } from './kit/hookSettings.js'
+import { installHookSettings, RULES_HEADER } from './kit/hookSettings.js'
 import { nativeHookHomes } from './kit/nativeHookHomes.js'
 import { removeNativeYamlHooks } from './kit/nativeHookYaml.js'
 import { nativePluginSource } from './kit/nativePlugin.js'
@@ -57,11 +57,13 @@ const write = (file: string, text: string) => { mkdirSync(dirname(file), { recur
 describe('removeEngineHooks', () => {
   it('takes Harness out of every engine\'s files and leaves everything else', async () => {
     const { root, targets } = machine()
-    // The rules this release writes, so a rule it adds is one it takes out.
-    const allow = hookContracts.claude.settings.allow
-    targets.claude.allowRules = allow ? harnessRules(allow.rules).flat() : []
+    // The rules uninstall takes out: every one an install may have written, by the launcher's path too, though this
+    // home has no launcher and an install here now writes no rule naming it.
+    targets.claude.allowRules = defaultHookTargets(join(root, 'data'), () => ({ claude: [], codex: [] })).claude.allowRules
     // The launcher as this host spells it, as the rules above do: on a real Windows host, harness.exe.
     const launcher = hostPlatform() === 'win32' ? WIN : POSIX
+    // On macOS and Linux this worker's home holds none (vitest.setup.ts); on Windows the profile is the runner's own.
+    if (hostPlatform() !== 'win32') expect(existsSync(launcher)).toBe(false)
     const notify = ['Bash(harness device notify:*)', `Bash(${launcher} device notify:*)`]
     write(join(root, 'claude', 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: OURS }] }] },
       permissions: { allow: ['Bash(harness ps:*)', 'Bash(ls)', ...notify, 'Bash(npm test:*)'] } }))

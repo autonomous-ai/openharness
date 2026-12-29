@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +12,7 @@ import 'package:harness_mobile/phone/welcome/your_computer.dart';
 import 'package:harness_mobile/state/app_state.dart';
 
 import 'phone_edge/edge_fixture.dart';
+import 'viewer_app_fixture.dart';
 
 /// ② Your computer, pushed from Computers ▸ Add computer: "On your computer, go to", the address
 /// that sends the download, the account watched for the computer that opens it — and, when one
@@ -126,7 +129,7 @@ void main() {
     expect(find.text(OnboardingCopy.goToHeadline), findsOneWidget);
     expect(find.text('autonomous.ai/go'), findsOneWidget);
     // (1) under the address says it is the download (owner, 2026-10-19).
-    expect(find.text('Download and install Harness'), findsOneWidget);
+    expect(find.text('Download and install Tim'), findsOneWidget);
     expect(
       find.textContaining(OnboardingCopy.looking, findRichText: true),
       findsOneWidget,
@@ -194,20 +197,63 @@ void main() {
     },
   );
 
-  testWidgets('the account is asked for its computers every five seconds', (
-    tester,
-  ) async {
+  // The app model reads the list while no machine is connected, 5 s apart at first
+  // (background_polling_test.dart): the page asks nothing beside it (#5313).
+  testWidgets('the page starts no poll of its own', (tester) async {
     final app = edgeApp(noMachines: true);
     final api = _CountingApi(app);
     app.api = api;
     await pump(tester, app: app);
+    await tester.pump(const Duration(seconds: 20));
     expect(api.asked, 0);
-    await tester.pump(ComputerWatch.every);
-    expect(api.asked, 1);
-    await tester.pump(ComputerWatch.every);
-    expect(api.asked, 2);
     await unmount(tester);
   });
+
+  // Installing Harness on the computer often takes longer than the 2 minutes every other read keeps
+  // its fast beat for: while this page is in front the list is read 5 s apart, however long; left,
+  // a minute apart (#5313).
+  testWidgets(
+    'ten minutes on the page, a joining computer is seen within 5 s; left, the list is read a minute apart',
+    (tester) async {
+      final rig = viewerApp();
+      rig.api.onMachines = () async => const [];
+      unawaited(rig.app.bootstrap());
+      await tester.pump();
+      await pump(tester, app: rig.app);
+
+      // Ten minutes in, every 5 s for a whole minute has its read: a computer joining at any moment is
+      // seen within 5 s.
+      await tester.pump(const Duration(minutes: 10));
+      for (var slot = 1; slot <= 12; slot++) {
+        final before = rig.api.machineFetches;
+        await tester.pump(const Duration(seconds: 5));
+        expect(
+          rig.api.machineFetches,
+          greaterThan(before),
+          reason: 'a read in the 5 s to 10 min ${slot * 5} s',
+        );
+      }
+      rig.api.onMachines = () async => [
+        remoteMachine('studio', name: 'studio'),
+      ];
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      expect(find.text(OnboardingCopy.ready('studio')), findsOneWidget);
+
+      // Back to the list, and no machine connected: the rest of the app's beat.
+      await tester.pump(const Duration(seconds: 3));
+      await frames(tester);
+      expect(find.byType(YourComputerPage), findsNothing);
+      rig.api.onMachines = () async => const [];
+      rig.app.machines = [];
+      final left = rig.api.machineFetches;
+      await tester.pump(const Duration(minutes: 10));
+      expect(rig.api.machineFetches - left, inInclusiveRange(10, 11));
+      // Into a pocket: the app's polls stop, so the test ends with none pending.
+      rig.app.handleAppPaused();
+      await unmount(tester);
+    },
+  );
 
   testWidgets(
     'a computer joins: its moment — taps, the buzz and the notes — then back to the list',

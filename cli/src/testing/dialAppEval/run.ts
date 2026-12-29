@@ -9,9 +9,10 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { scenariosFor } from './catalog.js'
 import { BASELINE_PATH, SKIP_RATCHET_ENV, droppedKeys, grade, loadBaseline, tierAVerdict, tierBVerdict, updateBaseline } from './grade.js'
+import { buildProSim, PRO_SIM_BIN, PRO_SIM_GAP, type ProSimBuilt, type ProSimGap } from './proSim.js'
 import { REPORT_FILES, summary, writeReport } from './report.js'
 import { readResults, RESULTS_FILE, resultsName, SOURCES } from './runner.js'
-import type { Platform, RunResults, Scenario, Tier } from './types.js'
+import { DEVICES, scenarioKey, SIM_BUILD_GAP, type Platform, type RunResults, type Scenario, type Tier } from './types.js'
 
 const USAGE = 'usage: npm run eval:dial-apps -- [--tier a|b] [--update-baseline]'
 const CLI_DIR = fileURLToPath(new URL('../../..', import.meta.url))
@@ -24,16 +25,21 @@ const FILES: Record<Tier, string[]> = {
     'e2e/dialAppEvalHeldOut.e2e.ts'],
 }
 const NO_TIER_B_ON_WINDOWS = 'tier B is not run on Windows: its e2e files run on macOS and Linux only'
-const WRONG_SEND = 'a voice prompt reached another session: stop and ask the PM before a baseline is written'
+/** The end of a failed Pro sim compile's stderr, paths redacted, beside the report. */
+const SIM_BUILD_FILE = 'pro-sim-build.txt'
+const WRONG_SEND ='a voice prompt reached another session: stop and ask the PM before a baseline is written'
 const PLATFORMS: readonly Platform[] = ['darwin', 'win32', 'linux']
 /**
  * Upper-cased, as Windows' names have no case: a proxy in this shell would take the tiers' connections to their daemons
  * and fake backend through another host, which the network guard refuses. The eval reaches nothing past this machine.
  */
 const PROXY_VARS: ReadonlySet<string> = new Set(['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NODE_USE_ENV_PROXY'])
+/** Set by this command alone, from its own build: one left in the shell would stand for a build this run did not do. */
+const PRO_SIM_VARS: ReadonlySet<string> = new Set([PRO_SIM_BIN, PRO_SIM_GAP])
 
 export interface EvalDeps {
   exec(cmd: string, args: string[], env: NodeJS.ProcessEnv): Promise<number>
+  buildProSim(): Promise<ProSimBuilt | ProSimGap>
   /** Where the tiers write their results and the report goes; a new temp folder when not given. */
   out?: string
   /** For this command's tests: the committed baseline otherwise. */
@@ -57,9 +63,11 @@ export function parseArgs(argv: string[]): { tiers: Tier[]; update: boolean } | 
 
 const ran = (results: RunResults, tier: Tier): boolean =>
   results.results.some((r) => r.tier === tier) || results.gaps.some((g) => g.tier === tier)
-/** Each tier/platform/scenario the catalog runs now, by its key: a scenario taken out of it may leave the baseline. */
-const catalogRuns = (tiers: readonly Tier[]): Map<string, Scenario> => new Map(tiers.flatMap((tier) =>
-  PLATFORMS.flatMap((platform) => scenariosFor(tier, platform).map((s) => [`${tier}/${platform}/${s.id}`, s] as const))))
+/** Each tier/platform/scenario the catalog runs now on each device, by its key: a scenario taken out of it may leave the
+ *  baseline. */
+export const catalogRuns = (tiers: readonly Tier[]): Map<string, Scenario> => new Map(tiers.flatMap((tier) =>
+  PLATFORMS.flatMap((platform) => DEVICES.flatMap((device) => scenariosFor(tier, platform, device)
+    .map((s) => [`${tier}/${platform}/${scenarioKey(device, s.id)}`, s] as const)))))
 
 export async function main(argv: string[], deps: EvalDeps): Promise<number> {
   const args = parseArgs(argv)
@@ -79,14 +87,24 @@ export async function main(argv: string[], deps: EvalDeps): Promise<number> {
   mkdirSync(out, { recursive: true })
   // An earlier run's results would count as this run's, and hide a tier that wrote none; its report would stand for
   // this run's should this one end before writing its own.
-  const reports: readonly string[] = Object.values(REPORT_FILES)
+  const reports: readonly string[] = [...Object.values(REPORT_FILES), SIM_BUILD_FILE]
   for (const name of readdirSync(out)) if (RESULTS_FILE.test(name) || reports.includes(name)) rmSync(join(out, name))
   deps.log(`results and report: ${out}`)
 
+  // Built once here for tier A's spec, which finds one of PRO_SIM_BIN and PRO_SIM_GAP set and builds nothing.
+  const sim = tiers.includes('a') ? await deps.buildProSim() : null
+  // The build's own output tail, for whoever fixes it here: the report keeps the reason alone, and a log line never
+  // carries process output (architecture.failureLogs.spec.ts), so it goes to a file beside the report.
+  if (sim && 'reason' in sim && 'detail' in sim && typeof sim.detail === 'string') {
+    writeFileSync(join(out, SIM_BUILD_FILE), sim.detail)
+    deps.log('Pro sim build output: pro-sim-build.txt in the results folder')
+  }
   // The ratchet is judged here, from every tier's results at once, so a tier's vitest failing is never the ratchet.
   const env = {
-    ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !PROXY_VARS.has(name.toUpperCase()))),
+    ...Object.fromEntries(Object.entries(process.env)
+      .filter(([name]) => !PROXY_VARS.has(name.toUpperCase()) && !PRO_SIM_VARS.has(name.toUpperCase()))),
     DIAL_EVAL_OUT: out, [SKIP_RATCHET_ENV]: '1',
+    ...(sim === null ? {} : 'bin' in sim ? { [PRO_SIM_BIN]: sim.bin } : { [PRO_SIM_GAP]: sim.reason }),
   }
   const failed: Tier[] = []
   for (const tier of tiers) {
@@ -102,7 +120,11 @@ export async function main(argv: string[], deps: EvalDeps): Promise<number> {
   const results = readResults(out)
   const baselinePath = deps.baseline ?? BASELINE_PATH
   const baseline = loadBaseline(baselinePath)
-  const report = { ...grade(results, baseline), ...(skipped.length > 0 ? { skipped } : {}) }
+  // The binary's path is left out of the report: its temp folder can name the person. So is the build's output, logged
+  // above: its reason says why.
+  const proSim = sim === null ? null : 'bin' in sim ? { firmware: sim.firmware, commit: sim.commit }
+    : { firmware: sim.firmware, commit: sim.commit, reason: sim.reason }
+  const report = { ...grade(results, baseline), ...(skipped.length > 0 ? { skipped } : {}), ...(proSim ? { proSim } : {}) }
   deps.log(summary(report))
   writeReport(out, report)
   // The ratchet's verdict is printed, never fatal: the eval measures. The report above names the checks that changed.
@@ -120,12 +142,25 @@ export async function main(argv: string[], deps: EvalDeps): Promise<number> {
   const code = failed.length > 0 || unwritten.length > 0 || missing.length > 0 || !report.gate.passed ? 1 : 0
   if (!args.update) return code
   if (!report.gate.passed) {
-    deps.log(WRONG_SEND)
+    // Each cause the gate failed on, by its own message: a sim fault is no wrong send.
+    if (report.gate.wrongSends.length > 0) deps.log(WRONG_SEND)
+    const faults = report.gate.simFaults?.length ?? 0
+    if (faults > 0) deps.log(`no baseline written: the Pro sim faulted in ${faults} run${faults === 1 ? '' : 's'}`)
     return code
   }
   if (code !== 0) {
     deps.log('no baseline written: every tier must pass and write all its results')
     return code
+  }
+  // Every Pro run is then a gap, which an update would take as the Pro's run: its baseline would be erased.
+  if (sim && 'reason' in sim) {
+    deps.log(`no baseline written: ${SIM_BUILD_GAP}${sim.reason}`)
+    return 1
+  }
+  // The baseline holds this checkout's firmware: one built from elsewhere would hold the Pro to that firmware's scores.
+  if (sim && sim.firmware !== 'this checkout') {
+    deps.log(`no baseline written: the Pro sim was built from ${sim.firmware}, not this checkout's firmware; unset it to update`)
+    return 1
   }
   const dropped = droppedKeys(baseline, results, tiers, catalogRuns(tiers))
   if (dropped.length > 0) {
@@ -143,6 +178,7 @@ const realDeps: EvalDeps = {
     child.once('error', fail)
     child.once('exit', (code) => done(code ?? 1))
   }),
+  buildProSim: () => buildProSim(),
   ...(process.env.DIAL_EVAL_OUT ? { out: process.env.DIAL_EVAL_OUT } : {}),
   platform: process.platform,
   log: (line) => { console.log(line) },

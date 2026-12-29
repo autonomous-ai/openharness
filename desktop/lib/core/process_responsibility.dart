@@ -47,6 +47,7 @@ DaemonOwnerVerdict judgeDaemonOwner({
   required int daemonPid,
   required int ownPid,
   required ResponsibilityProbe probe,
+  Set<int> otherCopies = const {},
 }) {
   final mine = probe.responsiblePid(ownPid);
   final theirs = probe.responsiblePid(daemonPid);
@@ -54,6 +55,13 @@ DaemonOwnerVerdict judgeDaemonOwner({
     return const DaemonOwnerVerdict.keep('owner unknown');
   }
   if (theirs == mine) return const DaemonOwnerVerdict.keep('owned by this app');
+  // Another copy of this app, open (a Harness.app from before Tim, one in the Trash): it supervises
+  // its daemon, and two apps restarting it under each other went on 39 times in 3.5 minutes (#5407).
+  if (otherCopies.contains(theirs)) {
+    return const DaemonOwnerVerdict.keep(
+      'owned by another open copy of this app',
+    );
+  }
   // Ambiguous, measured: a daemon started from a tmux/ssh shell answers this (and is refused the
   // LAN), but so does one whose app has since QUIT — and that one keeps the app's grant. Only
   // asking the daemon to use the network tells the two apart.
@@ -85,7 +93,11 @@ class DaemonOwnerGuard {
     required this.lanBlocked,
     required this.log,
     this.paused,
+    this.otherCopies,
   });
+
+  /// The processes of this app's other copies open now (OtherCopies.pids).
+  final Set<int> Function()? otherCopies;
 
   final ResponsibilityProbe probe;
   final int ownPid;
@@ -133,6 +145,7 @@ class DaemonOwnerGuard {
       daemonPid: daemonPid,
       ownPid: ownPid,
       probe: probe,
+      otherCopies: otherCopies?.call() ?? const {},
     );
     var reason = verdict.reason;
     if (verdict.action == DaemonOwnerAction.testLan) {

@@ -14,6 +14,7 @@ class PaneHeaderTextButton extends StatelessWidget {
     super.key,
     required this.text,
     required this.label,
+    this.shorter = const [],
     this.fullText,
     this.tooltip,
     this.onPressed,
@@ -22,6 +23,10 @@ class PaneHeaderTextButton extends StatelessWidget {
   static const horizontalPadding = grid.AppDesktop.controlGap;
 
   final String text, label;
+
+  /// What it shows where [text] has no room, the first of them that fits, as a model without its effort, then its family;
+  /// the last is cut where none fits.
+  final List<String> shorter;
   final String? fullText, tooltip;
   final VoidCallback? onPressed;
 
@@ -32,18 +37,27 @@ class PaneHeaderTextButton extends StatelessWidget {
       grid.AppTheme.palette.value,
       terminalThemeStore.value,
     ).foreground;
-    final labelSize = workspaceBarTextSizeOf(context, text);
+    final fullSize = workspaceBarTextSizeOf(context, text);
     final highContrast = MediaQuery.highContrastOf(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         final padding = math.min(horizontalPadding, constraints.maxWidth / 2);
         final textWidth = math.max(0.0, constraints.maxWidth - padding * 2);
+        String? short;
+        var labelSize = fullSize;
+        for (final one in fullSize.width > textWidth ? shorter : const []) {
+          short = one;
+          labelSize = workspaceBarTextSizeOf(context, one);
+          if (labelSize.width <= textWidth) break;
+        }
+        final text = short ?? this.text;
         return WorkspaceBarControl(
           label: label,
           tooltip: [
             if (labelSize.width > textWidth ||
+                short != null ||
                 (fullText != null && fullText != text))
-              fullText ?? text,
+              fullText ?? this.text,
             if (tooltip?.isNotEmpty == true) tooltip!,
           ].join('\n'),
           onPressed: onPressed,

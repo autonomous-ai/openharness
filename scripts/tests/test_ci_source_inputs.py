@@ -1,10 +1,13 @@
 import importlib.util
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
 from unittest import mock
+
+import git_fixture
 
 spec = importlib.util.spec_from_file_location("ci_inputs", Path(__file__).resolve().parents[1] / "ci-source-inputs.py")
 inputs = importlib.util.module_from_spec(spec)
@@ -26,18 +29,17 @@ class SourceInputTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("fixture\n")
         (self.root / "backend/.gitignore").write_text("*.log\n")  # its own blob, never in the sparse checkout
-        self.git("init", "-q")
+        git_fixture.init(self.root)
         self.git("add", ".")
-        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "source")
+        self.git("commit", "-qm", "source")
         self.sha = self.git("rev-parse", "HEAD")
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.root, stderr=subprocess.PIPE, text=True).strip()
+        return git_fixture.git(self.root, *args)
 
     def sparse(self, paths):
-        subprocess.run(["git", "sparse-checkout", "set", "--no-cone", "--stdin"], cwd=self.root,
-                       input="\n".join("/" + path for path in paths) + "\n", text=True,
-                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+        git_fixture.git(self.root, "sparse-checkout", "set", "--no-cone", "--stdin",
+                        stdin="".join("/" + path + "\n" for path in paths))
 
     def test_process_checkout_removes_unrelated_source_but_keeps_every_declared_input(self):
         self.sparse(inputs.ci.SOURCE_INPUTS["process"])
@@ -98,16 +100,14 @@ class SourceInputTests(unittest.TestCase):
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
         clone = Path(outside.name) / "clone"
-        subprocess.run(["git", "clone", "-q", "--filter=blob:none", "--no-checkout", "--depth=1",
-                        self.root.as_uri(), str(clone)], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        subprocess.run(["git", "config", "core.sparseCheckout", "true"], cwd=clone, check=True)
+        # No checkout yet: its lazy fetch would start git's background jobs before the clone turned them off.
+        git_fixture.clone(self.root.as_uri(), clone, "--filter=blob:none", "--no-checkout", "--depth=1")
+        git_fixture.git(clone, "config", "core.sparseCheckout", "true")
         (clone / ".git/info/sparse-checkout").write_text(
             "".join("/" + path + "\n" for path in inputs.ci.SOURCE_INPUTS["process"]))
-        subprocess.run(["git", "checkout", "-q", "--force", self.sha], cwd=clone, check=True,
-                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        git_fixture.git(clone, "checkout", "-q", "--force", self.sha)
         # Any lazy fetch from here on fails, as a slow GitHub fetch would time out.
-        subprocess.run(["git", "remote", "set-url", "origin", (Path(outside.name) / "gone").as_uri()],
-                       cwd=clone, check=True)
+        git_fixture.git(clone, "remote", "set-url", "origin", (Path(outside.name) / "gone").as_uri())
         return clone
 
     def test_blobless_sparse_checkout_is_verified_without_fetching_blobs(self):
@@ -157,6 +157,100 @@ class SourceInputTests(unittest.TestCase):
                     inputs.capture(self.root)
                 with mock.patch.dict(os.environ, GITHUB_SHA="b" * 40, CI_SOURCE_SHA=self.sha):
                     self.assertEqual(inputs.capture(self.root)["source_sha"], self.sha)
+
+REPOSITORY = Path(__file__).resolve().parents[2]
+DECLARED_STEP = "Read the head's declared process inputs"
+
+
+def declared_parser():
+    """The parser process-checks runs on the head's scripts/record-ci-validation.py: the heredoc of its step in ci.yml,
+    the workflow's own code, never the head's."""
+    lines = (REPOSITORY / ".github/workflows/ci.yml").read_text().split("\n")
+    start = next(index for index, line in enumerate(lines) if line.strip() == f"- name: {DECLARED_STEP}")
+    begin = next(index for index in range(start, len(lines)) if lines[index].rstrip().endswith("<<'PY'"))
+    end = next(index for index in range(begin + 1, len(lines)) if lines[index].strip() == "PY")
+    body = lines[begin + 1:end]
+    indent = min(len(line) - len(line.lstrip()) for line in body if line.strip())
+    return "\n".join(line[indent:] for line in body) + "\n"
+
+
+class DeclaredInputsTests(unittest.TestCase):
+    """process-checks checks out the inputs the head itself declares (#5424): a head from before a widened checkout
+    declares less and gets less, so main widening its inputs never fails an open PR. The declaration is read as data,
+    by the workflow's own parser: never imported or run, and bounded."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def parse(self, source, scope="process"):
+        declaration = self.root / "record-ci-validation.py"
+        declaration.write_text(source)
+        return subprocess.run(["python3", "-I", "-", str(declaration), scope], input=declared_parser(), cwd=self.root,
+                              capture_output=True, text=True, timeout=30)
+
+    @staticmethod
+    def output(paths):
+        return "paths<<DECLARED_INPUTS\n" + "".join(f"/{path}\n" for path in paths) + "DECLARED_INPUTS\n"
+
+    def test_the_checkout_is_the_heads_declaration_and_no_list_kept_by_hand(self):
+        workflow = (REPOSITORY / ".github/workflows/ci.yml").read_text()
+        job = re.search(r"\n  process-checks:\n(.*?)(?=\n  [\w-]+:\n)", workflow, re.S)[1]
+        self.assertIn("sparse-checkout: ${{ steps.declared.outputs.paths }}", job)
+        self.assertNotIn("/cli/scripts/release-cli.sh", job)
+        result = subprocess.run(["python3", "-I", "-", str(REPOSITORY / "scripts/record-ci-validation.py"), "process"],
+                                input=declared_parser(), capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, self.output(inputs.ci.SOURCE_INPUTS["process"]))
+
+    def test_an_older_head_gets_what_it_declares(self):
+        result = self.parse('SOURCE_INPUTS = {\n    "process": (".github/", "scripts/", "cli/scripts/release-cli.sh"),\n'
+                            '    "desktop": (".github/", "desktop/"),\n}\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, self.output([".github/", "scripts/", "cli/scripts/release-cli.sh"]))
+
+    def test_the_declaration_is_read_never_run(self):
+        marker = self.root / "ran"
+        result = self.parse(f'open({str(marker)!r}, "w").close()\nimport os\nos.system("touch {marker}")\n'
+                            'SOURCE_INPUTS = {"process": (".github/", "scripts/")}\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(marker.exists())
+
+    def test_anything_but_bounded_literal_in_repo_paths_is_refused(self):
+        many = ", ".join(f'"scripts/f{index}.py"' for index in range(65))
+        for source in ('SOURCE_INPUTS = {"process": tuple(["scripts/"])}\n',
+                       'BASE = ("scripts/",)\nSOURCE_INPUTS = {"process": BASE + ("cli/",)}\n',
+                       'SOURCE_INPUTS = {"desktop": ("desktop/",)}\n',
+                       'SOURCE_INPUTS = {"process": ("scripts/",)}\nSOURCE_INPUTS = {"process": ("cli/",)}\n',
+                       'SOURCE_INPUTS = {"process": ()}\n',
+                       f'SOURCE_INPUTS = {{"process": ({many})}}\n',
+                       'SOURCE_INPUTS = {"process": ("scripts/", "scripts/")}\n',
+                       f'SOURCE_INPUTS = {{"process": ("{"a" * 201}",)}}\n',
+                       *(f'SOURCE_INPUTS = {{"process": ({path!r},)}}\n' for path in (
+                           "/etc/passwd", "../outside", "scripts/../../x", "./scripts", "scripts//x", "*", "scripts/*.py",
+                           ".git/config", "scripts/.git/x", "a b", "scripts\\\\x", "scripts/\\n", "", "!scripts/")),
+                       "not python (\n"):
+            with self.subTest(source=source[:80]):
+                result = self.parse(source)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("error:", result.stderr)
+
+    def test_a_declaration_over_its_size_bound_is_not_read(self):
+        result = self.parse('SOURCE_INPUTS = {"process": ("scripts/",)}\n' + "#" * (1 << 20))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("larger than", result.stderr)
+
+    def test_a_dot_segment_at_any_depth_passes_and_a_missing_declaration_is_named(self):
+        result = self.parse('SOURCE_INPUTS = {"process": (".github/workflows/", "desktop/.config/x.json")}\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, self.output([".github/workflows/", "desktop/.config/x.json"]))
+        missing = subprocess.run(["python3", "-I", "-", str(self.root / "absent.py"), "process"], input=declared_parser(),
+                                 capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("cannot be read", missing.stderr)
+        self.assertNotIn("Traceback", missing.stderr)
 
 
 if __name__ == "__main__":

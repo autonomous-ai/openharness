@@ -1,0 +1,48 @@
+┃                                                                                                                                                                                 Done.
+  ┃  hello there
+  ┃                                                                                                                                                                                 Context
+                                                                                                                                                                                    15 tokens
+     Done.                                                                                                                                                                          0% used
+                                                                                                                                                                                    $0.00 spent
+     ▣  Build · Stub Model · 1.1s
+                                                                                                                                                                                    LSP
+  ┃                                                                                                                                                                                 LSPs are disabled
+  ┃  hello there
+  ┃
+
+     Done.
+
+     ▣  Build · Stub Model · 201ms
+
+  ┃
+  ┃  SLOW20 one
+  ┃
+
+     word1 word2 word3
+
+     ▣  Build · Stub Model
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Stub Model Stub                                                                                                                                                        /tmp/htmux-TBaVNP/projects/real
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   ⬝⬝⬝■■■■■  esc interrupt                                                                                                                              15 (0%)  ctrl+p commands    • OpenCode 1.19.6

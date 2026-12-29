@@ -1,0 +1,28 @@
+  >_ OpenAI Codex (v0.178.0)
+     <tmp>/work
+
+  Tip: Use the desktop app. Run codex app to open it. It installs automatically if needed.
+
+
+› Say done.
+
+
+ⓘ This content can’t be shown
+  We take extra caution with requests that could enable access to accounts or
+  systems beyond permitted scope. You can ask Codex for an overview of account
+  security and recovery. If you’re doing authorized security work, apply for
+  Daybreak to get broader access.
+  Learn more: https://help.openai.com/en/articles/20001326
+  Apply for Daybreak: https://chatgpt.com/admin/status-and-access
+
+
+  You can choose a rewrite to start a new chat with your earlier context:
+
+
+› 1. Overview
+  2. Recovery
+  3. Prevention
+  4. Enable Daybreak
+  5. Give feedback
+
+  enter select · esc back

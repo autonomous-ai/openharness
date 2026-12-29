@@ -1,0 +1,8 @@
+{
+  "slot_minutes": 30,
+  "collection_days": [
+    { "day": "Friday", "open": "07:30", "close": "17:00" },
+    { "day": "Saturday", "open": "07:30", "close": "17:00" },
+    { "day": "Sunday", "open": "07:30", "close": "15:00" }
+  ]
+}

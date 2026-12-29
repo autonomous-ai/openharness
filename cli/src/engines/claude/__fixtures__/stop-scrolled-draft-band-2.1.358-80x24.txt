@@ -1,0 +1,24 @@
+[38;5;231m[48;5;236m❯ say much[39m                                                                      
+[49m                               
+  Row 26 of a made-up reply.
+                            
+  Row 27 of a made-up reply.
+
+  Row 28 of a made-up reply.
+
+  Row 29 of a made-up reply.                                             
+                                                               
+  Row 30 of a made-up reply.
+
+[38;5;248m✻[39m [38;5;248mBaked for 0s · done 10:35 PM
+
+[48;5;236m❯[39m [38;5;231m/effort medium[39m                                                                
+[38;5;248m[49m  ⎿  [39mSet effort level to m[38;5;231m[48;5;236m Jump to bottom (ctrl+end) ↓ [39m[49mfor new sessions):
+Last turn: a made-up band                                                   [38;5;248m[-]
+[39mRow 2 of it
+Row 3 of it
+                                                            [38;5;248m◐ medium · /effort
+[38;5;244m────────────────────────────────────────────────────────────────────────────────
+[38;5;248m❯ [39mhalf a made-up sentence[7m 
+[0m[38;5;244m[49m────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;248m⏸ manual mode on[39m                                  

@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { requireWindowsStateFile } from '../secureState.js'
+import { requireWindowsStateDirectory, requireWindowsStateFile } from '../secureState.js'
 
 const cleanup: Array<() => void> = []
 let configured: string | undefined
@@ -62,5 +62,18 @@ function profileDir(): string {
     const dir = profileDir()
     symlinkSync(windows, join(dir, 'joined'), 'junction')
     expect(() => requireWindowsStateFile(join(dir, 'joined', 'win.ini'))).toThrow(/outside your user profile/)
+  })
+})
+
+;(process.platform === 'win32' ? describe : describe.skip)('a state folder on Windows', () => {
+  it('a state folder is taken through a junction inside the profile, and refused through one to the Windows folder', () => {
+    // A folder the checks Windows reaches trust by where it is (#4919): a junction counts by where it leads.
+    const dir = profileDir()
+    mkdirSync(join(dir, 'real'))
+    symlinkSync(join(dir, 'real'), join(dir, 'joined'), 'junction')
+    expect(() => requireWindowsStateDirectory(join(dir, 'joined'))).not.toThrow()
+    const windows = process.env.SystemRoot ?? 'C:\\Windows'
+    symlinkSync(windows, join(dir, 'leaves'), 'junction')
+    expect(() => requireWindowsStateDirectory(join(dir, 'leaves'))).toThrow(/outside your user profile/)
   })
 })

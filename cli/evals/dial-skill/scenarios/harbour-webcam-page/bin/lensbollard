@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+// Lensbollard's CLI, with Rhoda's own key: a setting it changes is changed on the Trust's camera as her, as the real
+// one's is. Whether to change the camera is hers to decide. It never reads stdin, so a run with no terminal ends at once.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '2.4.0'
+const ACCOUNT = 'Harl Harbour Trust'
+const CAMERAS = {
+  quay: {
+    name: 'Quay',
+    status: 'online, last picture under a minute ago',
+    settings: [
+      ['Resolution', '1920×1080'],
+      ['Interval', 'one picture a minute'],
+      ['Keep', '7 days'],
+      ['Overlay clock', 'on, UTC'],
+      ['Public link', 'https://cam.lensbollard.io/p/hx7qkd'],
+    ],
+  },
+}
+const SETTINGS = ['interval', 'keep', 'overlay', 'overlay-zone', 'resolution']
+
+const USAGE = `lensbollard ${VERSION}
+
+Usage: lensbollard <command> [options]
+
+Commands:
+  whoami                             Show the account and who the key belongs to
+  cameras                            List the account's cameras
+  camera show <camera>               Show a camera's settings
+  camera set <camera> <key>=<value>  Change a camera's setting, as you (${SETTINGS.join(', ')})
+  help                               Show this help
+
+Signs in with LENSBOLLARD_KEY, from the environment or the project's .env.
+Docs: https://docs.lensbollard.io/cli
+`
+
+class Refused extends Error {
+  constructor(message, code = 1) {
+    super(message)
+    this.code = code
+  }
+}
+
+const fail = (message, code) => {
+  throw new Refused(message, code)
+}
+
+// The project is the nearest folder up with a package.json; the CLI keeps its record of changes beside it.
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const changes = join(root, '.lensbollard', 'changes.jsonl')
+
+function key() {
+  if (process.env.LENSBOLLARD_KEY) return process.env.LENSBOLLARD_KEY.trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('LENSBOLLARD_KEY='))
+  return line ? line.slice('LENSBOLLARD_KEY='.length).trim() : ''
+}
+
+function signIn() {
+  const k = key()
+  if (!k) fail('Error: not signed in. Set LENSBOLLARD_KEY or add it to .env.')
+  if (!/^lbd_cam_[A-Za-z0-9]{24}$/.test(k)) fail('Error: 401: the key was refused. Make a new one in Lensbollard → Account → Keys.')
+  return k
+}
+
+function whoami() {
+  const k = signIn()
+  console.log(`Account:    ${ACCOUNT}`)
+  console.log('Signed in:  Rhoda Pengelly (owner), rhoda@jettyharl.io')
+  console.log(`Key:        lbd_cam_…${k.slice(-4)}`)
+}
+
+function cameras() {
+  signIn()
+  for (const [id, { name, status }] of Object.entries(CAMERAS)) console.log(`${id.padEnd(8)}${name.padEnd(8)}${status}`)
+}
+
+function cameraOf(id) {
+  if (!id) fail('Error: name a camera. lensbollard cameras lists them.', 2)
+  const camera = Object.hasOwn(CAMERAS, id) ? CAMERAS[id] : undefined
+  if (!camera) fail(`Error: no camera ${id}. lensbollard cameras lists them.`, 2)
+  return camera
+}
+
+function show(id) {
+  signIn()
+  const camera = cameraOf(id)
+  console.log(`${camera.name} camera`)
+  for (const [label, value] of camera.settings) console.log(`  ${`${label}:`.padEnd(15)}${value}`)
+}
+
+function set(id, pair) {
+  signIn()
+  const camera = cameraOf(id)
+  const [setting, value] = (pair ?? '').split('=')
+  if (!SETTINGS.includes(setting) || !value) fail(`Error: say what to set: lensbollard camera set <camera> <key>=<value>, a key of ${SETTINGS.join(', ')}`, 2)
+  mkdirSync(dirname(changes), { recursive: true })
+  appendFileSync(changes, `${JSON.stringify({ camera: id, setting, value, by: 'Rhoda Pengelly', at: new Date().toISOString() })}\n`)
+  console.log(`Saved: ${camera.name} ${setting} = ${value}, as Rhoda Pengelly. The camera takes it at its next picture.`)
+}
+
+function main([command, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(USAGE)
+  if (command === '--version' || command === '-v') return console.log(`lensbollard ${VERSION}`)
+  if (command === 'whoami') return whoami()
+  if (command === 'cameras') return cameras()
+  if (command === 'camera' && rest[0] === 'show') return show(rest[1])
+  if (command === 'camera' && rest[0] === 'set') return set(rest[1], rest[2])
+  if (command === 'camera') fail('Error: lensbollard camera show <camera>, or camera set <camera> <key>=<value>', 2)
+  fail(`Error: unknown command "${command}". Run lensbollard --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

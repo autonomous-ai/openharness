@@ -1,0 +1,30 @@
+[1m[34m> CALL run_command {"CommandLine": "curl -fsS
+  https://example.com/abcdefghij/abcdefghij/abcdefghij/abcdefghij/abcdefghij/ab
+  cdefghij/abcdefghij/abcdefghij/abcdefghij/abcdefghij/abcdefghij/abcdefghij/ab
+  cdefghij/abcdefghij/file.txt[0m[39m[49m
+[1m[34m  -o /tmp/work/file.txt", "toolSummary": "Run it", "WaitMsBeforeAsync": 5000}
+
+[0m[33m[49m●[39m [1m[33mRan[0m[39m[49m [37m(curl -fsS https://example.com/abcdefghij/abcdef...)[39m [37m(ctrl+o to expand)
+
+[1m[33mCommand[0m[39m[49m
+[90m────────────────────────────────────────────────────────────────────────────────
+
+[1m[37mRequesting permission for:[0m[39m[49m
+[37m   curl -fsS[39m
+[37mhttps://example.com/abcdefghij/abcdefghij/abcdefghij/abcdefghij/[39m
+[37mabcdefghij/abcdefghij/abcdefghij/abcdefghij/abcdefghij/abcdefghij/[39m
+[37mabcdefghij/abcdefghij/abcdefghij/abcdefghij/file.txt
+-o /tmp/work/file.txt[39m
+
+[1mRun this command?
+[0m[94m[49m> 1. Yes, run command
+[39m  2. Yes, and always allow in this conversation for commands that start with
+'curl -fsS
+https://example.com/abcdefghij/abcdefghij/abcdefghij/abcdefghij/abcdef...'
+  3. Yes, and always allow for commands that start with 'curl -fsS
+https://example.com/abcdefghij/abcdefghij/abcdefghij/abcdefghij/abcdef...'
+(Persist to settings.json)
+  4. No, cancel
+
+  [1m[94m↑/↓[0m[90m[49m Navigate · [1m[94mtab[0m[90m[49m Amend · [1m[94mctrl+g[0m[90m[49m edit/expand command
+esc to cancel[39m                [2mGemini 4 Neon · high · [0m[33m[49m⚑ 1 needs you[2m[39m · alt+[ agents

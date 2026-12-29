@@ -36,8 +36,9 @@ static bool cable_client_supports(uint32_t features) { return (host_features & f
 #include "draft.h"
 #include "workspace.h"
 #include "needs.h"
+#include "needs_glow.h"
 #define EXT_RAM_BSS_ATTR
-enum { HOME, AGENTS, AGENT, COMPANION, VOICE, MESSAGE, SELECTION, FORM, QUESTION, CHOICE, ANSWER_REVIEW, DRAFT, DRAFT_OPTIONS, INBOX, OTA, NEEDS, TABS, APPS, SETTINGS, STOP };
+enum { HOME, AGENTS, AGENT, COMPANION, VOICE, MESSAGE, SELECTION, FORM, QUESTION, CHOICE, ANSWER_REVIEW, DRAFT, DRAFT_OPTIONS, OTA, NEEDS, TABS, APPS, SETTINGS, STOP };
 enum { A_VOICE, A_VOICE_STOP, A_VOICE_ABORT, A_HOME, A_NEED_ASIDE, A_NEED_SEND, A_NEED_TEXT };
 enum { VOICE_CMD_NONE, VOICE_CMD_GOAL };
 typedef int view_t;
@@ -49,7 +50,7 @@ static ht_visit_t visit;
 static ht_form_t form;
 static ht_draft_t draft;
 static ht_workspace_t workspace;
-static ht_tab_carousel_t tab_carousel, inbox_carousel, needs_carousel;
+static ht_tab_carousel_t tab_carousel, needs_carousel;
 static ht_needs_t needs;
 static ht_need_texts_t need_texts;
 #define PANE_PITCH 60
@@ -60,11 +61,12 @@ static struct {
     uint32_t pet_until, nap_until, voice_retry_until, voice_started, voice_wait_until, voice_generation, voice_question_revision, voice_draft_revision;
     int voice_question_index;
     char hint[40];
-    bool needs_under, needs_news; int needs_from, needs_offset, notice_count, tab_count; uint32_t last_touch;
+    bool needs_under; int needs_from, needs_offset, notice_count, tab_count; uint32_t last_touch;
+    ht_needs_pulse_t needs_pulse; ht_needs_known_t needs_known;
     char voice_need[16], selected_tab[64], stop_agent[64];
     char clarify_request[24], clarify_agent[48]; uint32_t clarify_ms; bool clarify_shut;
     int boot_view; uint32_t boot_began;
-    char title[80], message[256], voice_target[64], voice_engine[12], pending_focus[64], pending_machine[64], opening_notice[48], voice_upload[24];
+    char title[80], message[256], voice_target[64], voice_engine[12], pending_focus[64], pending_machine[64], voice_upload[24];
     struct { bool valid, supported, loading, pending, uncertain; uint32_t revision, deadline; int index; char error[120],speech_error[96],agent[64],token[48],request[64]; struct { bool can_text; } item[4]; } q;
     agent_t agents[1];
     struct { bool live_summary; } memory[PANE_MEMORY_MAX];
@@ -146,23 +148,18 @@ void apps_open(void) { assert(false); }
 bool hold_picks_app(void) { return false; }
 bool apps_switch(void) { return false; }
 void notice_remove_question(const char *id) { assert(id && id[0]); }
-void notice_sync_view(void) {}
-int notice_pages(void) { return 0; }
-int notice_page(int row) { return row; }
-uint32_t notice_paged_rows(void) { return 0; }
-void notice_repage(uint32_t before) { assert(!before); }
 typedef struct { char version[32]; } esp_app_desc_t;
 static const esp_app_desc_t *esp_app_get_description(void) { static const esp_app_desc_t me={"0.1.8"}; return &me; }
 '''
 # The update screen's own state, as production keeps it beside `s`.
 harness += re.search(r'^static struct \{\n(?:    .*\n)*\} ota;\n', source, re.M).group(0)
 harness += function('question_view') + function('copy') + function('input_cancel') + function('needs_here') + function('needs_texts_ask') + function('needs_texts_sync') + function('view') + function('voice_close') + function('workspace_failed')
-for name in ['recap_preview', 'needs_closed', 'needs_enter', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_back',
+for name in ['recap_preview', 'needs_closed', 'needs_glow_note', 'needs_enter', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_back',
              'needs_return', 'needs_resume', 'needs_face', 'needs_reached', 'needs_clarify', 'message_over', 'ui_needs_replace', 'ui_needs_forget']:
     harness += function(name)
 dispatch = source.split('case A_VOICE:\n', 1)[1].split('case A_PET:', 1)[0]
 home = source.split('    case A_HOME:\n', 1)[1].split('    case A_AGENTS: {', 1)[0]
-page = source.split('    case A_NEED_ASIDE:\n', 1)[1].split('    case A_NOTICE:', 1)[0]
+page = source.split('    case A_NEED_ASIDE:\n', 1)[1].split('    case A_LATEST:', 1)[0]
 harness += ('static void dispatch(action_t a) { switch (a.kind) { case A_VOICE:\n' + dispatch + 'case A_HOME:\n' + home +
             'case A_NEED_ASIDE:\n' + page + '} }\n')
 worker = source.split('static void worker(', 1)[1].split('case A_VOICE:\n', 1)[1].split('case A_STOP_YES:', 1)[0]
@@ -291,7 +288,7 @@ static void needs_voice_checks(void) {
     assert(page_is("A") && !s.voice_open && !sends && !strcmp(needs.line, "Not sent. Try again.") && s.voice_return == HOME);
     audio_active = false; talk("A");
 
-    // Reached: that agent's face, whatever other rows wait behind the bell (Diego, 2026-12-03). An agent off the roster has
+    // Reached: that agent's face, whatever other Needs you rows wait (Diego, 2026-12-03). An agent off the roster has
     // none: the page of the next row that waits on the person, also one that was set aside, else where the screen came
     // from. The list without the card comes first, or is lost: its page is not shown again.
     static const struct { const char *rows, *after; const char *page; } reached[] = {
@@ -313,12 +310,12 @@ static void needs_voice_checks(void) {
         // It came by itself: a finger on its way to the page starts no voice on it (the guard begins now).
         else if (on) { needs_closed(); assert(s.view == AGENT && s.active == 0 && gesture == (int)now); }
         else assert(back_where_it_came_from() && s.active == -1);
-        // A card whose list was lost is behind the bell, and does not come by itself.
+        // A card whose list was lost stays a Needs you row the pill counts, and does not come by itself.
         if (lost && !reached[k].page) assert(needs_row(id)->state == HT_NEED_ASIDE && !needs.sending[0]);
         if (strchr(reached[k].rows, 'p')) assert(needs_row("p")->state != HT_NEED_OPENED);
         if (reached[k].page) { dispatch((action_t){.kind = A_NEED_ASIDE}); assert(back_where_it_came_from()); }
     }
-    // C7: the page a Voice that reached brings by itself was seen by nobody, so a `once` row there still counts on the bell.
+    // C7: the page a Voice that reached brings by itself was seen by nobody, so a `once` row there still counts on the pill.
     needs_up("ab"); said("a");
     ht_need_t next = *needs_row("b"); next.once = true; ui_needs_replace(&next, 1, 1);
     now += 40; routed(false); assert(came_back("b") && ht_needs_bell(&needs) == 1);
@@ -406,7 +403,8 @@ static void needs_voice_checks(void) {
     needs_list("b"); routed(true); needs_closed(); assert(s.view == AGENT && s.active == 0);
 
     // The card ends while it records: the recording goes on and is sent as it was pinned. Reached, its agent's face, else
-    // the next page; else one that was up before it. What is behind the bell or was set aside stays there (decision 2).
+    // the next page; else one that was up before it. What waits in the Needs you rows or was set aside stays there
+    // (decision 2).
     for (int others = 0; others < 4; others++) for (int on = 0; on < 2; on++) for (int end = 0; end < 6; end++) {
         const char *id = on ? "A" : "a";
         needs_up(on ? others ? "Ab" : "A" : others ? "ab" : "a"); s.active = -1;
@@ -447,7 +445,7 @@ static void needs_voice_checks(void) {
     needs_up("A"); talk("A"); needs_list("Ab"); assert(s.view == VOICE); boot_tap(); assert(came_back("A") && needs.count == 2);
 
     // Unplugged, whatever it is at: nothing is sent, the rows go with the session, and the dial is at home as after any
-    // voice. Plugged in again the card is behind the bell and nothing is on its way.
+    // voice. Plugged in again the card is a Needs you row the pill counts, and nothing is on its way.
     for (int at = 0; at < 4; at++) {
         needs_up("Ab"); press("A"); action_t start = queued;
         if (at) { work(queued); now += 5000; }
@@ -509,6 +507,8 @@ static void needs_voice_checks(void) {
  */
 enum { TODAY_NONE, TODAY_ROWS, TODAY_AFTER, TODAYS };
 enum { BY_ROUTE, BY_REVIEW, BY_UNHEARD, BY_ERROR, BY_DISCARD, BY_TIMEOUT, BY_DEATH, BY_IGNORED, BY_CAP, BY_UNPLUG, BY_FULL, BY_UPDATE, ENDS };
+static ht_needs_pulse_t rows_pulse;   // the ring's window and the ids seen, as the dial's rows left them before the voice
+static ht_needs_known_t rows_known;
 static void as_today_run(int dial, int value, int end) {
     reset(); strcpy(s.agents[0].engine, "claude"); memset(&selection, 0, sizeof selection); memset(&form, 0, sizeof form);
     if (dial == TODAY_ROWS) needs_list("ab");
@@ -519,6 +519,7 @@ static void as_today_run(int dial, int value, int end) {
         ht_needs_t rows = needs; view_t from = s.needs_from; char card[16]; COPY(card, s.voice_need);
         reset(); strcpy(s.agents[0].engine, "claude"); needs = rows; s.needs_from = from; s.voice_return = NEEDS; COPY(s.voice_need, card);
     }
+    memcpy(&rows_pulse, &s.needs_pulse, sizeof rows_pulse); memcpy(&rows_known, &s.needs_known, sizeof rows_known);
     action_t a = {.kind = A_VOICE, .value = value, .id = "agent"};
     if (value == 2) { strcpy(form.id, "form-test"); form.page.active = form.page.can_query = true; form.page.revision = 3;
         s.view = FORM; a.dy = 3; strcpy(a.text, "form-test"); }
@@ -569,6 +570,9 @@ static void as_today_checks(void) {
                 s.needs_from = HOME; memset(s.voice_need, 0, sizeof s.voice_need);
                 if (s.voice_return == NEEDS) { assert(end == BY_FULL); s.voice_return = HOME; }
             }
+            // The voice leaves the ring's window and the ids seen as the rows set them; they are the rows' own, not the voice's.
+            assert(!memcmp(&rows_pulse, &s.needs_pulse, sizeof rows_pulse) && !memcmp(&rows_known, &s.needs_known, sizeof rows_known));
+            memset(&s.needs_pulse, 0, sizeof s.needs_pulse); memset(&s.needs_known, 0, sizeof s.needs_known);
             if (dial == TODAY_NONE) { memcpy(&was, &s, sizeof s); memcpy(counts, got, sizeof counts); }
             assert(!memcmp(&was, &s, sizeof s) && !memcmp(counts, got, sizeof counts)); runs++;
         }
@@ -775,5 +779,7 @@ with tempfile.TemporaryDirectory(prefix='harness-voice-ui-') as directory:
     subprocess.run(['cc', '-std=c11', '-D_POSIX_C_SOURCE=200809L', '-Wall', '-Wextra', '-Werror', '-O1', '-g',
                     '-fsanitize=' + os.environ.get('SANITIZERS', 'undefined,bounds'),
                     '-I', str(native), str(root / 'voice_ui.c'), str(native / 'selection.c'), str(native / 'carry.c'), str(native / 'visit.c'), str(native / 'form.c'), str(native / 'draft.c'), str(native / 'workspace.c'), str(native / 'needs.c'),
+                    str(native / 'needs_glow.c'), str(native / 'needs_bubble.c'), str(native / 'focus_faces.c'),
+                    str(native / 'lvgl_fonts.c'), str(native / 'terminal.c'), str(native / 'fonts.c'),
                     '-o', str(root / 'voice_ui')], check=True)
     subprocess.run([str(root / 'voice_ui')], check=True)

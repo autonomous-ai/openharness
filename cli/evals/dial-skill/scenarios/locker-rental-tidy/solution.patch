@@ -1,0 +1,38 @@
+diff --git a/src/prorate.js b/src/prorate.js
+index 7fc01ba..da999a5 100644
+--- a/src/prorate.js
++++ b/src/prorate.js
+@@ -4,7 +4,7 @@
+  *  the start day included, as a share of its days. */
+ function prorate(startDate, monthlyPence) {
+   const [year, month, day] = startDate.split('-').map(Number)
+-  const daysInMonth = new Date(Date.UTC(year, month - 1, 0)).getUTCDate()
++  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate()
+   const daysLeft = daysInMonth - day + 1
+   return Math.round((monthlyPence * daysLeft) / daysInMonth)
+ }
+diff --git a/src/statusPage.js b/src/statusPage.js
+index 6da52c5..7b69d8b 100644
+--- a/src/statusPage.js
++++ b/src/statusPage.js
+@@ -4,6 +4,7 @@ const LABELS = {
+   free: 'Free',
+   reserved: 'Reserved',
+   rented: 'Rented',
++  maintenance: 'Out of service',
+ }
+ 
+ /** What a hub's board shows for a locker, from its Lockspinney status. */
+diff --git a/src/waitlist.js b/src/waitlist.js
+index 7debbdc..2401aeb 100644
+--- a/src/waitlist.js
++++ b/src/waitlist.js
+@@ -3,7 +3,7 @@
+ /** Who is offered a locker freed at `site`: of those waiting for that hub or for either, the one waiting longest. */
+ function nextOffer(waiting, site) {
+   const wanting = waiting.filter((entry) => entry.site === site || entry.site === 'any')
+-  return [...wanting].sort((a, b) => Date.parse(b.joined_at) - Date.parse(a.joined_at))[0] ?? null
++  return [...wanting].sort((a, b) => Date.parse(a.joined_at) - Date.parse(b.joined_at))[0] ?? null
+ }
+ 
+ module.exports = { nextOffer }

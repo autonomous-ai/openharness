@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm'
 import { describe, it, expect } from 'vitest'
 import {
   lastTurnTextFromRawLines,
@@ -238,6 +239,90 @@ describe('turn close on terminal stop reasons', () => {
   })
 })
 
+// Real Claude Code 2.1.353 (2026-12-21): a background command ended while its agent rested, and Claude Code answered its
+// notice with a turn of its own, prompt hook and Stop hook too. Read as no turn, the agent sat "at work" to a switch
+// asked for it, which waited for a turn's end that had passed (#5849).
+describe('a turn Claude Code starts itself, at a task\'s end', () => {
+  const SUMMARY = 'Background command "receipt" completed (exit code 0)'
+  const notice = (uuid: string) => line({
+    type: 'user', uuid, origin: { kind: 'task-notification' }, message: { role: 'user', content: '<task-notification>\n'
+      + `<task-id>b1</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<status>completed</status>\n<summary>${SUMMARY}</summary>\n</task-notification>` },
+  })
+  const answer = (uuid: string) => line({ type: 'assistant', uuid, message: { role: 'assistant', content: [{ type: 'text', text: 'it passed' }], stop_reason: 'end_turn' } })
+  const finished = { type: 'subagent_finished', payload: { id: 'toolu_1', status: 'completed', summary: SUMMARY } }
+
+  it('is a turn when it rests: it starts with its answer and ends with it', () => {
+    const state = newTurnState()
+    lineToEvents(userPrompt('u1', 'run it in the background'), state)
+    lineToEvents(answer('a1'), state)
+    expect(state.turnOpen).toBe(false)
+    expect(lineToEvents(notice('n1'), state)).toEqual([finished])
+    // Its answer shows it is a turn: the turn starts there, told by the notice's summary, and ends with it.
+    expect(lineToEvents(answer('a2'), state)).toEqual([{ type: 'turn_started', payload: { userMessage: SUMMARY } },
+      { type: 'text_delta', payload: { content: 'it passed' } }, { type: 'turn_ended', payload: {} }])
+    expect(state.turnOpen).toBe(false)
+  })
+
+  it('is no turn until its answer comes: one never answered leaves the agent at rest (#5851 core review)', () => {
+    const state = newTurnState()
+    expect(lineToEvents(notice('n1'), state)).toEqual([finished])
+    expect(state.turnOpen).toBe(false)
+    // The person types next, as Claude Code (an older one, or stopped) never answered it: that is the turn, with its words.
+    expect(lineToEvents(userPrompt('u2', 'go on'), state)).toEqual([{ type: 'turn_started', payload: { userMessage: 'go on' } }])
+    expect(lineToEvents(answer('a2'), state)).toEqual([{ type: 'text_delta', payload: { content: 'it passed' } }, { type: 'turn_ended', payload: {} }])
+  })
+
+  it('during a turn starts none and ends none', () => {
+    const state = newTurnState()
+    lineToEvents(userPrompt('u1', 'run it in the background'), state)
+    expect(lineToEvents(notice('n1'), state)).toEqual([finished])
+    expect(state.turnOpen).toBe(true)
+  })
+
+  // A lead's turn stays open while its subagents run, to its wrap-up after the last (engines/kit/stopHook.ts): that
+  // wrap-up is the lead's turn, and read as a turn of its own the lead ended twice (e2e/hookWait.e2e.ts, main at 3da994a780).
+  it('of a subagent is none: its answer is its lead\'s wrap-up', () => {
+    const state = newTurnState()
+    lineToEvents(userPrompt('u1', 'count in the background'), state)
+    lineToEvents(asstToolUse('a1', 'toolu_1', 'Agent'), state)
+    lineToEvents(userToolResult('r1', 'toolu_1'), state)
+    lineToEvents(answer('a2'), state)
+    expect(state.turnOpen).toBe(false)
+    expect(lineToEvents(notice('n1'), state)).toEqual([finished])
+    expect(lineToEvents(answer('a3'), state)).toEqual([{ type: 'text_delta', payload: { content: 'it passed' } }])
+    expect(state.turnOpen).toBe(false)
+  })
+
+  // One in the background outlives an Esc, and wakes its lead at its end (Claude Code 2.1.358): the lead's turn is over, so
+  // nothing holds it open for that answer (#6121).
+  it('of a subagent that ran on past an Esc is one, and in the next turn is that turn\'s', () => {
+    const state = newTurnState()
+    lineToEvents(userPrompt('u1', 'count in the background'), state)
+    lineToEvents(asstToolUse('a1', 'toolu_1', 'Agent'), state)
+    lineToEvents(userToolResult('r1', 'toolu_1'), state)
+    expect(lineToEvents(userPrompt('i1', '[Request interrupted by user]'), state)).toEqual([{ type: 'turn_ended', payload: { aborted: true } }])
+    expect(lineToEvents(notice('n1'), state)).toEqual([finished])
+    expect(lineToEvents(answer('a2'), state)).toEqual([{ type: 'turn_started', payload: { userMessage: SUMMARY } },
+      { type: 'text_delta', payload: { content: 'it passed' } }, { type: 'turn_ended', payload: {} }])
+    // That turn had its own end: another's notice is its lead's wrap-up again.
+    expect(lineToEvents(notice('n2'), state)).toEqual([finished])
+    expect(lineToEvents(answer('a3'), state)).toEqual([{ type: 'text_delta', payload: { content: 'it passed' } }])
+  })
+
+  // Real 2.1.358: the API refused a lead's request while its subagent ran, and 24 s later that one's end woke it.
+  it('of a subagent that ran on past a failed turn is one, whether the turn or its wrap-up failed', () => {
+    for (const wrapUp of [[], [answer('a2'), notice('n0')]]) {
+      const state = newTurnState()
+      for (const each of [userPrompt('u1', 'count in the background'), asstToolUse('a1', 'toolu_1', 'Agent'), userToolResult('r1', 'toolu_1'), ...wrapUp]) lineToEvents(each, state)
+      lineToEvents(line({ type: 'assistant', uuid: 'e1', isApiErrorMessage: true,
+        message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: 'API Error: 400' }], stop_reason: 'stop_sequence' } }), state)
+      expect(state.turnOpen).toBe(false)
+      expect(lineToEvents(notice('n1'), state)).toEqual([finished])
+      expect(lineToEvents(answer('a3'), state)[0]).toEqual({ type: 'turn_started', payload: { userMessage: SUMMARY } })
+    }
+  })
+})
+
 describe('bash-mode lines are not turns', () => {
   it('a !command line opens no turn and leaves an open one untouched', () => {
     const state = newTurnState()
@@ -292,6 +377,25 @@ describe('slash-command prompts', () => {
     expect(state.turnOpen).toBe(false)
   })
 
+  it.each([
+    ['space around it', '<command-name> \n/goal\n </command-name>', '/goal'],
+    ['two: the first', '<command-name>/goal</command-name><command-name>/review</command-name>', '/goal'],
+    ['an opening tag with no end before it', '<command-name>/review <command-name>/goal</command-name>', '/goal'],
+    ['a closing tag before the opening one', '</command-name><command-name>/goal</command-name>', '/goal'],
+    ['another tag inside it: no name', '<command-name>/goal<b></command-name>', null],
+    ['an empty one: no name', '<command-name> </command-name>', null],
+  ])('the name of the command: %s', (_name, text, userMessage) => {
+    expect(lineToEvents(userPrompt('n1', text), newTurnState()))
+      .toEqual(userMessage === null ? [] : [{ type: 'turn_started', payload: { userMessage } }])
+  })
+
+  it('the name of the command answers for a long text', () => {
+    // Only vm can hold the test's own thread to a limit, a generous one: the case asks for an answer, not a speed.
+    const text = `<command-name>${' '.repeat(64_000)}x`
+    const events = runInNewContext('read()', { read: () => lineToEvents(userPrompt('n2', text), newTurnState()) }, { timeout: 5_000 })
+    expect(JSON.stringify(events) === JSON.stringify([{ type: 'turn_started', payload: { userMessage: text } }])).toBe(true)
+  }, 30_000)
+
   it('leads the recap with the command text', () => {
     expect(lastTurnTextFromRawLines([goalCmd, goalStdout, asstText('a1', 'done')])).toEqual({
       userMessage: '/goal ship the release',
@@ -322,11 +426,27 @@ describe('a message typed while Claude Code worked', () => {
       .toEqual(['run sleep 8, then say three', 'and then say four', 'blocks too'])
   })
 
-  it('still opens no live turn', () => {
+  it('is told live as the person\'s message, and opens no turn', () => {
     const state = newTurnState()
     lineToEvents(prompt, state)
-    expect(lineToEvents(queued('and then say four', 'human'), state)).toEqual([])
+    const { opened } = state
+    const told = [{ type: 'user_message', payload: { content: 'and then say four' } }]
+    expect(lineToEvents(queued('and then say four', 'human'), state)).toEqual(told)
+    // The same words typed twice are two messages.
+    expect(lineToEvents(queued('and then say four', 'human'), state)).toEqual(told)
     expect(state.turnOpen).toBe(true)
+    expect(state.opened).toBe(opened)
+  })
+
+  it('live too, it is only the person\'s own words', () => {
+    const state = newTurnState()
+    lineToEvents(prompt, state)
+    for (const other of [
+      queued('Goal set: ship it', 'auto-continuation'),
+      queued('a sub-agent hands back', 'task-notification', 'task-notification'),
+      queued('/model opus', 'human', 'bash'),
+      queued('   ', 'human'),
+    ]) expect(lineToEvents(other, state)).toEqual([])
   })
 })
 

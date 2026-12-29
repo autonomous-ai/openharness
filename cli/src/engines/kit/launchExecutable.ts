@@ -1,7 +1,6 @@
 /** A launch resolves once, then keeps that executable through probes and dispatch. */
 import { execFile } from 'node:child_process'
 import { accessSync, closeSync, constants, lstatSync, openSync, readSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { engineBin, enginePathOverride } from '../../lib/engineBin.js'
 import { engineInstallPaths, engineInstallRecipe, type EngineInstallRecipe } from '../../lib/engineInstall.js'
@@ -10,12 +9,15 @@ import { managedNodePath } from '../../lib/nodeRuntime.js'
 import { hashOf } from '../../lib/log.js'
 import { storeAppAlias } from '../../lib/windows/storeAppAlias.js'
 import { probeExecFile } from '../../lib/offThreadExec.js'
+import { exitZeroOutput } from '../../lib/patientExec.js'
 import { shellSingleQuote } from '../../lib/shellQuote.js'
 import { LAUNCH_LOCATION_VARIABLES } from './nativeLocations.js'
 import type { AgentEngine } from '../types.js'
 import { NativeEvidenceBudget } from './nativeEvidence.js'
 import { NativePaths } from './nativePaths.js'
 import { executableSnapshot, nativeVersionProbe, type NativeExecutableSnapshot } from './nativeVersion.js'
+import { pathEntries } from '../../config/localPath.js'
+import { accountHome } from '../../lib/accountHome.js'
 
 export type LaunchExecutableResult =
   | { state: 'ready'; executable: NativeExecutableSnapshot; environment: NodeJS.ProcessEnv }
@@ -33,7 +35,7 @@ const pickLocations = (environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv => Obj
  * engine's launch environment" (the Windows VM E2E, 2026-10-15). The profile is the home there, as os.homedir() says.
  */
 function withWindowsHome(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return process.platform === 'win32' && !environment.HOME ? { ...environment, HOME: homedir() } : environment
+  return process.platform === 'win32' && !environment.HOME ? { ...environment, HOME: accountHome() } : environment
 }
 let probing = 0
 const MAX_PROBES = 8
@@ -78,9 +80,12 @@ function captureEnvironment(argv: string[]): Promise<NodeJS.ProcessEnv | null> {
   probing++
   return new Promise(done => {
     try {
-      const child = probeExecFile(execFile)(argv[0], argv.slice(1), { timeout: 5_000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 }, (error, output) => {
+      const child = probeExecFile(execFile)(argv[0], argv.slice(1), { timeout: 5_000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 }, (error, stdout) => {
         probing--
-        if (error) { done(null); return }
+        // A shell that answered and exited 0 while a program its startup file left running holds its output (#5749): what
+        // was read is taken, as it proves it is whole: the marker, then JSON that parses, which one cut short never does.
+        const output = exitZeroOutput(error, stdout)
+        if (output === null) { done(null); return }
         try {
           const marker = output.lastIndexOf(ENV_MARKER)
           if (marker < 0) { done(null); return }
@@ -119,7 +124,7 @@ export async function captureLaunchExecutable(engine: AgentEngine, shell?: strin
   // one is. It is not a reason to hold: `~/.dotnet/tools` is on the login PATH of every Mac with the .NET SDK
   // (its /etc/paths.d file says it that way), and 0.3.74 held every launch on such a computer for good.
   const listed = environment.PATH?.split(delimiter) ?? []
-  const entries = listed.filter(path => isAbsolute(path) && path.length <= 4096)
+  const entries = pathEntries(environment.PATH).filter(path => isAbsolute(path) && path.length <= 4096)
   if (entries.length === 0 || listed.length > 256) return held('Waiting for a bounded, absolute engine search path.')
   const recipe = override ? undefined : engineInstallRecipe(engine)
   const names = launchSearchNames(command, recipe?.executable.names ?? [])
@@ -204,7 +209,7 @@ export async function captureLaunchExecutable(engine: AgentEngine, shell?: strin
  * with only the bare name looked for, every launch of it read as not installed (Windows 11 VM, 2026-10-15). A path
  * that names a program already, and every path elsewhere, is itself.
  */
-function windowsPrograms(path: string): string[] {
+export function windowsPrograms(path: string): string[] {
   if (process.platform !== 'win32' || /\.(?:exe|cmd|bat|com)$/i.test(path)) return [path]
   return ['.exe', '.cmd', '.bat', '.com'].map(extension => path + extension)
 }
@@ -225,7 +230,7 @@ export function withNodeForScript(path: string, environment: NodeJS.ProcessEnv, 
   const bin = dirname(node)
   if (!isAbsolute(node) || bin.includes(delimiter) || entries.length >= 256 || !runsOnPathNode(path)) return environment
   const executableFile = (file: string) => { try { accessSync(file, constants.X_OK); return statSync(file).isFile() } catch { return false } }
-  if (entries.some(entry => executableFile(join(entry, 'node')))) return environment
+  if (pathEntries(environment.PATH).some(entry => executableFile(join(entry, 'node')))) return environment
   return { ...environment, PATH: [...entries, bin].join(delimiter) }
 }
 

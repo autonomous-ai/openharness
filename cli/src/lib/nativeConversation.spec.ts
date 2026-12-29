@@ -27,6 +27,8 @@ function rollout(n = 1, folder = cwd, base = home): string {
 const find = (options: Pick<NativeConversationOptions, 'expected' | 'budget' | 'excludedSessionId'> = {}) =>
   nativeOpenFileSession('codex', 42, [home], cwd, { sources, ...options })
 beforeEach(async () => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
   Object.defineProperty(process, 'platform', { ...platform, value: 'linux' })
   const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
   vi.mocked(fs.open).mockReset().mockImplementation(actual.open)
@@ -39,7 +41,10 @@ beforeEach(async () => {
   cwd = join(root, 'work'); home = join(root, 'sessions'); mkdirSync(cwd); mkdirSync(home)
   held = []; sources = nativeConversationFixture(async () => held)
 })
-afterEach(() => { Object.defineProperty(process, 'platform', platform); vi.restoreAllMocks(); rmSync(root, { recursive: true, force: true }) })
+afterEach(() => {
+  vi.unstubAllEnvs()
+  Object.defineProperty(process, 'platform', platform); vi.restoreAllMocks(); rmSync(root, { recursive: true, force: true })
+})
 
 it('deduplicates multiple descriptors, aliases and hard links for the same open file', async () => {
   const own = rollout(), alias = join(home, 'rollout-alias.jsonl'), link = join(home, 'rollout-hardlink.jsonl')

@@ -15,7 +15,6 @@
  * Rex app runs.
  */
 import { statSync, type Stats } from 'node:fs'
-import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { binaryFinder } from '../../lib/binaryFinder.js'
 import { INJECT_PASTE_DELAY_BASE_MS, INJECT_PASTE_DELAY_MAX_MS } from '../../lib/submitTiming.js'
@@ -23,7 +22,9 @@ import type { TmuxPathOutcome } from '../../lib/tmuxOnPath.js'
 import { type HostAdapter, type Pane, type Place, stillThere } from './adapter.js'
 import { APP_BUNDLES } from './hostDetect.js'
 import { CONTROL, MAX_TEXT, RUN_TIMEOUT_MS, type OrcaDeps } from './orca.js'
-import type { PaneSwitch } from './types.js'
+import type { PaneSwitch, PaneTell } from './types.js'
+import { pathEntries } from '../../config/localPath.js'
+import { accountHome } from '../../lib/accountHome.js'
 
 /** A Rex id's uuid, as `rex … --json` prints it (lower-case, RECORDED_REX). */
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
@@ -61,7 +62,7 @@ export interface RexFinderDeps {
 
 const defaultFinderDeps = (): RexFinderDeps => ({
   env: process.env,
-  home: homedir(),
+  home: accountHome(),
   platform: process.platform,
   uid: process.getuid?.() ?? -1,
   stat: (path) => { try { return statSync(path) } catch { return undefined } },
@@ -75,7 +76,7 @@ function rexBinary(deps: RexFinderDeps): string | undefined {
     return !!st && st.isFile() && (st.mode & 0o111) !== 0 && st.uid === deps.uid
   }
   // Only a PATH entry of the Rex Server app's (a Rex terminal's REX_BIN_DIR): a bare `rex` elsewhere is another program.
-  const onPath = (deps.env.PATH ?? '').split(delimiter).filter(Boolean).map((dir) => join(dir, 'rex'))
+  const onPath = pathEntries(deps.env.PATH).map((dir) => join(dir, 'rex'))
     .find((path) => path.endsWith(REX_APP_TAIL) && own(path))
   if (onPath) return onPath
   const fixed = join(deps.home, REX_BIN)
@@ -286,7 +287,7 @@ export function createRexAdapter(deps: RexDeps): HostAdapter & Required<Pick<Hos
   const sending = new Set<string>()
 
   /** One `rex …` where it was found; nothing when it was not, or [still] said no once it was. */
-  const rex = async (args: string[], still: () => boolean = () => true): Promise<{ code: number | null; stdout: string } | undefined> => {
+  const rex = async (args: string[], still: () => boolean = () => true): Promise<{ code: number | null; stdout: string; stderr?: string } | undefined> => {
     const found = await deps.rex()
     if (found.state !== 'adopted' || !still()) return undefined
     return deps.run(found.path, args, RUN_TIMEOUT_MS)
@@ -348,21 +349,32 @@ export function createRexAdapter(deps: RexDeps): HostAdapter & Required<Pick<Hos
     }
   }
 
-  const showInApp = async (session: string, window: string | undefined, said: boolean): Promise<void> => {
+  /** The app clients already told that their Remote Control is off: a client is one launch of the app, so a person is told
+   *  once per launch, never on every rest (#5345). Bounded by the launches of a daemon's run. */
+  const toldOff = new Set<string>()
+  const showInApp = async (session: string, window: string | undefined, said: boolean, tell?: PaneTell): Promise<void> => {
     const apps = await appClients()
     let shown = 0
     const args = { session_id: session, ...(window === undefined ? {} : { window_id: window }) }
     for (const client of apps) {
       const request = JSON.stringify({ client_id: client, action: 'session.select', args, timeout_ms: SELECT_TIMEOUT_MS })
-      if ((await rex(['api', 'call', 'client.perform', request]))?.code === 0) shown++
+      const answer = await rex(['api', 'call', 'client.perform', request])
+      if (answer?.code === 0) shown++
+      // Rex.app with Remote Control off (its default) refuses every action of another program: the server's focus moved
+      // and the app stays on its tab. Only the person can turn it on, in Rex's Settings.
+      else if (tell && answer?.stderr?.includes('code=refused') && !toldOff.has(client)) {
+        toldOff.add(client)
+        tell.line('rex_remote_control')
+        deps.log('[device] show · rex · remote control off · told')
+      }
     }
     if (shown === 0 && said) deps.log(`[device] open · rex · session not shown (${apps.length === 0 ? 'no app' : 'refused'})`)
   }
 
   /** A tap's and a rest's move: the block focused on the server, then the app asked to show its session on its tab. */
-  const bring = async (session: string, block: string, said: boolean): Promise<boolean> => {
+  const bring = async (session: string, block: string, said: boolean, tell?: PaneTell): Promise<boolean> => {
     if (!(await focusBlock(session, block))) return false
-    await showInApp(session, await windowOf(session, block), said)
+    await showInApp(session, await windowOf(session, block), said, tell)
     return true
   }
 
@@ -438,11 +450,11 @@ export function createRexAdapter(deps: RexDeps): HostAdapter & Required<Pick<Hos
     // A rest moves Rex only while the person has it in front, to the agent's block on its tab, in its session, as a tap
     // does, so the pane the dial rests on is the one on screen.
     canShow: (pane) => located(pane) !== undefined && deps.front() === 'rex',
-    async show(pane): Promise<PaneSwitch> {
+    async show(pane, _agentId, tell): Promise<PaneSwitch> {
       const at = located(pane)
       if (!at) return 'failed'
       if (sending.has(pane.id)) return 'busy'
-      return (await bring(at.session, at.block, false)) ? 'ok' : 'failed'
+      return (await bring(at.session, at.block, false, tell)) ? 'ok' : 'failed'
     },
     // A stroke scrolls the agent's own block (or the one its process runs in), with Rex in front: a held block shows
     // whatever runs in front of the agent there.

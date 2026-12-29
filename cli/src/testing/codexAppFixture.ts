@@ -48,8 +48,8 @@ export interface CodexAppFixture {
   update(id: string, fields: Partial<Pick<FixtureThread, 'archived' | 'recencyAtMs' | 'updatedAtMs'>>): void
   /** The sidebar's file, padded with spaces to `padTo` bytes; a string is written as it is. */
   state(state: { projectOrder?: unknown; assignments?: unknown; padTo?: number } | string): void
-  /** Appends Codex's name for a thread to `session_index.jsonl`. */
-  name(id: string, threadName: string): void
+  /** Appends Codex's name for each thread, in order, to `session_index.jsonl`, in one write. */
+  names(names: ReadonlyArray<readonly [id: string, threadName: string]>): void
   /** A connection held open, as the app's own writer is while it runs. */
   writer(): { exec(sql: string): void; close(): void }
 }
@@ -70,6 +70,9 @@ export function codexAppFixture(home: string): CodexAppFixture {
     // A reader's lock waited out, as the app's own writer waits: the daemon's watch reads the store the moment this open
     // makes it, and that read can hold its lock as the first write comes.
     db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
+    // A test's store needs no disk flush: with one per commit, a write of many rows waits on every other flush of a
+    // loaded host (#5099). Readers see each commit as before.
+    db.exec('PRAGMA synchronous = OFF')
     return db
   }
   const withStore = (work: (db: DatabaseLike) => void): void => {
@@ -83,10 +86,13 @@ export function codexAppFixture(home: string): CodexAppFixture {
       withStore((db) => {
         for (const statement of SCHEMA) db.exec(statement)
         const insert = db.prepare(INSERT)
+        // The rows as one commit: the disk work is the pages written, whatever the row count (#5099).
+        db.exec('BEGIN')
         for (const row of rows) {
           insert.all(row.id, `/rollouts/${row.id}.jsonl`, row.source ?? 'vscode', row.cwd, NEVER_READ, row.archived ?? 0,
             NEVER_READ, row.updatedAtMs ?? null, NEVER_READ, row.recencyAtMs ?? 0, NEVER_READ)
         }
+        db.exec('COMMIT')
       })
     },
     update(id, fields): void {
@@ -108,9 +114,11 @@ export function codexAppFixture(home: string): CodexAppFixture {
       writeFileSync(temp, text)
       renameSync(temp, statePath)
     },
-    name(id, threadName): void {
+    names(names): void {
+      if (names.length === 0) return
       mkdirSync(home, { recursive: true })
-      appendFileSync(join(home, 'session_index.jsonl'), JSON.stringify({ id, thread_name: threadName }) + '\n')
+      appendFileSync(join(home, 'session_index.jsonl'),
+        names.map(([id, threadName]) => JSON.stringify({ id, thread_name: threadName }) + '\n').join(''))
     },
     writer() {
       const db = open()

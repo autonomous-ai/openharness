@@ -1,7 +1,8 @@
 /**
  * Claude Code's marketplace as the CLI builds carry it inside cli.js (scripts/lib/claudePluginBundle.mjs): the
  * repository's marketplace and the files Claude Code installs of its two plugins, each `plugin.json` at 0.0.0 and the
- * hash of its plugin's files.
+ * hash of its plugin's files but the README and, in the device plugin, the Codex-only files Claude Code never loads.
+ * The repository's own `plugin.json` carries the same version, as a GitHub marketplace installs it as it is (#5562).
  */
 import { execFileSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -12,12 +13,15 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { ensurePluginFolder } from './pluginFolder.js'
 
 // @ts-expect-error — plain ESM with no declaration file
-const { readClaudePluginBundle } = await import('../../scripts/lib/claudePluginBundle.mjs') as {
+const { readClaudePluginBundle, pluginVersions, writePluginVersions } = await import('../../scripts/lib/claudePluginBundle.mjs') as {
   readClaudePluginBundle: (root?: string) => string
+  pluginVersions: (root?: string) => Record<string, string>
+  writePluginVersions: (root?: string) => Record<string, string>
 }
 
 const REPO = fileURLToPath(new URL('../../../', import.meta.url))
-const MANIFESTS = ['plugins/harness-device/.claude-plugin/plugin.json', 'plugins/harness/.claude-plugin/plugin.json']
+const PLUGINS = ['plugins/harness-device', 'plugins/harness']
+const MANIFESTS = PLUGINS.map((plugin) => `${plugin}/.claude-plugin/plugin.json`)
 
 type Bundle = { files: Record<string, string>, executable: string[] }
 const bundle = (root?: string): Bundle => JSON.parse(readClaudePluginBundle(root)) as Bundle
@@ -110,6 +114,121 @@ describe('Claude Code\'s marketplace inside cli.js', () => {
     const after = bundle(root).files
     expect(manifest(after, MANIFESTS[0]!).version).not.toBe(manifest(before, MANIFESTS[0]!).version)
     expect(manifest(after, MANIFESTS[1]!).version).toBe(manifest(before, MANIFESTS[1]!).version)
+  })
+
+  // #5562: Claude Code shows a plugin update at each new version, and a README is docs no agent loads.
+  it('a README-only change keeps each plugin\'s version, and the new README is carried', () => {
+    for (const [index, plugin] of ['plugins/harness-device', 'plugins/harness'].entries()) {
+      const root = aRoot()
+      const before = bundle(root).files
+      const readme = `${plugin}/README.md`
+      put(root, readme, `${readFileSync(join(root, readme), 'utf8')}\nMore words.\n`)
+      const after = bundle(root).files
+      expect(manifest(after, MANIFESTS[index]!).version, plugin).toBe(manifest(before, MANIFESTS[index]!).version)
+      expect(after[readme], plugin).toBe(readFileSync(join(root, readme), 'utf8'))
+    }
+  })
+
+  // #5562: Claude Code never loads the device plugin's Codex-only files, and Codex installs from the folder with no
+  // version, so a change to one alone must show Claude Code users no update.
+  it('a change to a Codex-only file keeps the device plugin\'s version, and its new text is carried', () => {
+    for (const path of ['.codex-plugin/plugin.json', 'hooks/codex.json', 'hooks/codex-asked', 'hooks/codex-start', 'hooks/codex-stop']) {
+      const root = aRoot()
+      const before = bundle(root).files
+      const key = `plugins/harness-device/${path}`
+      put(root, key, `${readFileSync(join(root, key), 'utf8')}\n`)
+      const after = bundle(root).files
+      expect(manifest(after, MANIFESTS[0]!).version, path).toBe(manifest(before, MANIFESTS[0]!).version)
+      expect(after[key], path).toBe(readFileSync(join(root, key), 'utf8'))
+    }
+  })
+
+  it('a change to a file an agent loads gives its plugin a new version', () => {
+    const cases: Array<[string, string]> = [
+      ['plugins/harness-device/hooks/hooks.json', MANIFESTS[0]!],
+      ['plugins/harness-device/hooks/device.js', MANIFESTS[0]!],
+      ['plugins/harness-device/hooks/asked', MANIFESTS[0]!],
+      ['plugins/harness-device/hooks/start', MANIFESTS[0]!],
+      ['plugins/harness-device/hooks/stop', MANIFESTS[0]!],
+      ['plugins/harness/.mcp.json', MANIFESTS[1]!],
+      ['plugins/harness/skills/harness/SKILL.md', MANIFESTS[1]!],
+    ]
+    for (const [path, key] of cases) {
+      const root = aRoot()
+      const before = bundle(root).files
+      put(root, path, `${readFileSync(join(root, path), 'utf8')}\n`)
+      expect(manifest(bundle(root).files, key).version, path).not.toBe(manifest(before, key).version)
+    }
+    // The manifest by its content: a version key or a line break of its own moves nothing (see the fixed point below).
+    for (const key of MANIFESTS) {
+      const root = aRoot()
+      const before = bundle(root).files
+      const own = JSON.parse(readFileSync(join(root, key), 'utf8')) as Record<string, unknown>
+      put(root, key, JSON.stringify({ ...own, description: `${String(own.description)} More.` }))
+      expect(manifest(bundle(root).files, key).version, key).not.toBe(manifest(before, key).version)
+    }
+  })
+
+  // #5562: a GitHub marketplace (Claude Code's known_marketplaces.json: github, autonomous-ai/openharness) installs the
+  // repository's plugin.json as it is: with no version, Claude Code takes the commit's and shows an update at each
+  // commit to main.
+  it('the repository\'s plugin.json carries the version the build stamps, in the build\'s own text', () => {
+    const versions = pluginVersions()
+    const { files } = bundle()
+    expect(Object.keys(versions).sort()).toEqual([...PLUGINS].sort())
+    for (const [index, plugin] of PLUGINS.entries()) {
+      const fix = `${plugin}: its plugin.json is not at the version of its files; run \`npm run plugin-versions\` in cli/ and commit it`
+      const own = JSON.parse(readFileSync(join(REPO, MANIFESTS[index]!), 'utf8')) as Record<string, unknown>
+      expect(own.version, fix).toBe(versions[plugin])
+      expect(manifest(files, MANIFESTS[index]!).version, plugin).toBe(versions[plugin])
+      // Parsed and written again, so a Windows checkout's CRLF reads the same.
+      expect(`${JSON.stringify(own, null, 2)}\n`, fix).toBe(files[MANIFESTS[index]!])
+    }
+  })
+
+  it('writing the versions is a fixed point: a second write, and the version key itself, change nothing', () => {
+    const root = aRoot()
+    for (const key of MANIFESTS) {
+      const own = JSON.parse(readFileSync(join(root, key), 'utf8')) as Record<string, unknown>
+      put(root, key, JSON.stringify({ ...own, version: '9.9.9' }))
+    }
+    const versions = pluginVersions(root)
+    expect(writePluginVersions(root)).toEqual(versions)
+    const written = MANIFESTS.map((key) => readFileSync(join(root, key), 'utf8'))
+    expect(pluginVersions(root)).toEqual(versions)
+    expect(writePluginVersions(root)).toEqual(versions)
+    expect(MANIFESTS.map((key) => readFileSync(join(root, key), 'utf8'))).toEqual(written)
+    const { files } = bundle(root)
+    for (const [index, key] of MANIFESTS.entries()) {
+      expect(written[index], key).toBe(files[key])
+      expect(manifest(files, key).version, key).toBe(versions[PLUGINS[index]!])
+    }
+  })
+
+  // #5562: a Windows checkout with core.autocrlf=true has CRLF in every file .gitattributes leaves alone, and must
+  // compute the committed versions, or the check above fails there and a write there fails Linux CI.
+  it('a checkout with CRLF line ends gives the same versions', () => {
+    const root = aRoot()
+    const versions = pluginVersions(root)
+    for (const path of ['plugins/harness-device/hooks/hooks.json', 'plugins/harness/skills/harness/SKILL.md']) {
+      put(root, path, readFileSync(join(root, path), 'utf8').replaceAll('\n', '\r\n'))
+    }
+    expect(pluginVersions(root)).toEqual(versions)
+  })
+
+  // The committed version and the bundle's stamp are one function, so a README-only or Codex-only change keeps both.
+  it('a README-only or Codex-only change keeps the written version, and a hook change moves it', () => {
+    const root = aRoot()
+    const before = writePluginVersions(root)
+    put(root, 'plugins/harness/README.md', `${readFileSync(join(root, 'plugins/harness/README.md'), 'utf8')}\nMore.\n`)
+    put(root, 'plugins/harness-device/README.md', `${readFileSync(join(root, 'plugins/harness-device/README.md'), 'utf8')}\nMore.\n`)
+    put(root, 'plugins/harness-device/hooks/codex.json', `${readFileSync(join(root, 'plugins/harness-device/hooks/codex.json'), 'utf8')}\n`)
+    expect(writePluginVersions(root)).toEqual(before)
+    put(root, 'plugins/harness-device/hooks/hooks.json', `${readFileSync(join(root, 'plugins/harness-device/hooks/hooks.json'), 'utf8')}\n`)
+    const after = writePluginVersions(root)
+    expect(after['plugins/harness-device']).not.toBe(before['plugins/harness-device'])
+    expect(after['plugins/harness']).toBe(before['plugins/harness'])
+    expect(manifest(bundle(root).files, MANIFESTS[0]!).version).toBe(after['plugins/harness-device'])
   })
 
   it('the harness plugin carries Claude Code\'s .mcp.json, not Cursor\'s mcp.json', () => {

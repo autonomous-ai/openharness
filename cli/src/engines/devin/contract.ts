@@ -23,3 +23,8 @@ export const DEVIN_HOOK_SETTINGS = {
     ]
   }
 } as const satisfies import('../kit/nativeHookSettings.js').NativeHookSettings
+
+/** The person's prompt is a row of the store before any answer, and the store is read each second (reader.ts). So the
+ *  core surely sees its turns, and a Stop presses its key once a turn, never with none open (submissionPolicies.ts,
+ *  #6216). */
+export const TURNS_SEEN = true

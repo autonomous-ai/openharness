@@ -10,10 +10,10 @@
  */
 import { createHash } from 'node:crypto'
 import type { RegisteredSession } from '../lib/registry.js'
-import type { SessionInputDelivery } from '../lib/sessionInput.js'
+import { behindLeft, BOX_NOT_EMPTY, LEFT_UNREAD, LEFT_UNREADABLE, leftUnreadable, PANE_WAIT_MAX_MS, STOPPED_FIRST, type LeftEnd, type SessionInputDelivery, type Typing } from '../lib/sessionInput.js'
 import type { LiveEvent } from '../engines/kit/events.js'
 import { isMessageHold } from '../lib/messageHolds.js'
-import { enterWithheldReason, type TerminalActionResult } from '../lib/terminalTypes.js'
+import { enterWithheldReason, terminalActionNotStarted, terminalActionPossiblyExecuted, terminalEnterWithheld, type ProcessIdentity, type TerminalActionResult } from '../lib/terminalTypes.js'
 import type { SubmissionReader } from '../lib/submissionReader.js'
 import type { SubmissionPolicy } from '../engines/facets/submission.js'
 const VERIFY_MS = 1500
@@ -36,6 +36,17 @@ interface Input {
   retry: boolean
   retries: number
   observes: number
+  /** When its write was first held for a person's draft in the box ([BOX_NOT_EMPTY]), which it waits out up to PANE_WAIT_MAX_MS. */
+  draftSince?: number
+  /** Typed, its Enter waiting (core/leftInBox.ts): finished where it stands, never typed again, and never expired. */
+  typed?: boolean
+  typedAt?: number
+  /** The process it was typed into (lib/sessionInput.ts `Typing`). */
+  typedInto?: ProcessIdentity | null
+  /** Whether no Stop came since it was sent: asked before it is typed, and before its Enter is pressed again. */
+  going?: () => boolean
+  /** Said taken already, as a question opened over it ([verify]): its turn, should one follow, says so no more. */
+  accepted?: boolean
 }
 interface State {
   busy: boolean
@@ -51,16 +62,25 @@ interface Writer {
   held: boolean
   legacy: number
   waiters: Array<() => void>
+  /** Writes that take the pane alone (`exclusiveWrite`), first come first: the first starts once no write is in the pane. */
+  alone: Array<() => void>
 }
 export interface DeviceInputDeps {
   getSession: (id: string) => RegisteredSession | undefined
   validateRuntime: (session: RegisteredSession) => Promise<boolean>
-  inject: (id: string, text: string) => Promise<boolean | TerminalActionResult>
-  sendKey: (id: string, key: string) => Promise<boolean | TerminalActionResult>
+  /** Typed only into an empty box: a person's draft holds it, nothing written ([BOX_NOT_EMPTY]). Its Enter retry
+   *  (`sendKey`) is not held, as its own text in the box reads as a draft. */
+  inject: (id: string, text: string, at: Typing['at']) => Promise<boolean | TerminalActionResult>
+  sendKey: (id: string, key: string, allowed?: () => boolean) => Promise<boolean | TerminalActionResult>
   capture: (id: string) => Promise<string | null>
-  /** The engine's reading of its composer after a paste, from its worker; core decides on it. */
+  /** The words Harness left in an agent's box (core/leftInBox.ts). */
+  left?: { look: (agentId: string) => Promise<LeftEnd>; keep: (agentId: string, text: string, typedInto?: ProcessIdentity | null) => void; has: (agentId: string) => boolean; stopped: (agentId: string) => boolean
+    going: (agentId: string) => () => boolean }
+  /** The engine's reading of its composer after a paste, from its own code; core decides on it. */
   submission: Pick<SubmissionReader, 'read' | 'policy'>
   isAwaitingUser?: (session: RegisteredSession) => Promise<boolean>
+  /** Whether a permission or a question the agent asks is open on its screen, read now: not when it cannot be read. */
+  asking?: (session: RegisteredSession) => Promise<boolean>
   acquireControl: (id: string) => (() => void) | null
   legacySubmit: (id: string, text: string, deliveryId: string) => void
   legacyCancel: (deliveryId: string) => boolean
@@ -82,6 +102,10 @@ function busyMode(policy: SubmissionPolicy | undefined, session: RegisteredSessi
   return version && (Number(version[1]) > major || (Number(version[1]) === major && Number(version[2]) >= minor)) ? 'steering' : busy.mode
 }
 const executed = (result: boolean | TerminalActionResult) => result === true || (typeof result !== 'boolean' && result.dispatch === 'executed')
+/** One typed whose words left the box without Harness's Enter ([AutonomousDeviceInput.finishTyped]). */
+const LEFT_GONE = 'left_gone'
+const draftHeld = (result: boolean | TerminalActionResult) => typeof result !== 'boolean' && result.state === 'failed'
+  && result.dispatch === 'not_started' && result.reason === BOX_NOT_EMPTY
 const rejected = (result: boolean | TerminalActionResult) => result === false || (typeof result !== 'boolean' && (result.dispatch === 'not_started' || result.dispatch === 'rejected'))
 
 /** A separate route, used exclusively by Autonomous Device turn.send. */
@@ -89,8 +113,8 @@ export class AutonomousDeviceInput {
   private states = new Map<string, State>()
   private writers = new Map<string, Writer>()
   constructor(private readonly deps: DeviceInputDeps) {}
-  /** The engines whose TUI takes a message typed mid-turn, which this route queues and verifies itself
-   *  (Claude Code and Codex, as their submission policies declare); every other engine's goes the legacy way. */
+  /** The engines whose TUI takes a message typed mid-turn, as their submission policies declare, which this route queues
+   *  and verifies itself; every other engine's goes the legacy way. */
   private native(engine: string): boolean {
     return this.deps.submission.policy(engine)?.typesWhileBusy === true
   }
@@ -101,10 +125,10 @@ export class AutonomousDeviceInput {
   }
   private writer(id: string): Writer {
     let writer = this.writers.get(id)
-    if (!writer) { writer = { held: false, legacy: 0, waiters: [] }; this.writers.set(id, writer) }
+    if (!writer) { writer = { held: false, legacy: 0, waiters: [], alone: [] }; this.writers.set(id, writer) }
     return writer
   }
-  /** Legacy writes run unchanged unless a Device write currently owns this same pane.
+  /** Legacy writes run unchanged unless a Device write, or a write that takes the pane alone, currently owns this same pane.
    * This also covers a local validation that began before Device acquired the existing control lock.
    */
   legacyWrite<T>(id: string, operation: () => Promise<T>): Promise<T> {
@@ -112,10 +136,50 @@ export class AutonomousDeviceInput {
     const run = async () => {
       writer.legacy++
       try { return await operation() }
-      finally { writer.legacy-- }
+      finally { writer.legacy--; this.nextAlone(writer) }
     }
     if (!writer.held) return run()
     return new Promise<T>((resolve, reject) => writer.waiters.push(() => { void run().then(resolve, reject) }))
+  }
+
+  /**
+   * The pane alone, for a client's keys (`agent_keys`, core/input.ts): once no Device write holds it and every other write
+   * in it has ended, it is held as a Device write holds it, so a write that comes meanwhile (a Device's, a message's, its
+   * retry's) waits for [operation] to end. Legacy writes alone ran side by side, and a key landed between a message's paste
+   * and its Enter (#4886). First come, first served. One still waiting at [until] (epoch ms) runs nothing and comes back
+   * null: whoever asked has given up by then, and what it would write would land on whatever the pane shows later.
+   */
+  exclusiveWrite<T>(id: string, until: number, operation: () => Promise<T>): Promise<T | null> {
+    const writer = this.writer(id)
+    return new Promise<T | null>((resolve, reject) => {
+      const start = (): void => {
+        clearTimeout(timer)
+        // Woken by a write's end before its own timer ran: past [until] all the same.
+        if (Date.now() >= until) { resolve(null); this.nextAlone(writer); return }
+        writer.held = true
+        operation().then(resolve, reject).finally(() => {
+          writer.held = false
+          for (const resume of writer.waiters.splice(0)) resume()
+          this.nextAlone(writer)
+        })
+      }
+      const timer = setTimeout(() => {
+        writer.alone.splice(writer.alone.indexOf(start), 1)
+        resolve(null)
+      }, until - Date.now())
+      writer.alone.push(start)
+      this.nextAlone(writer)
+    })
+  }
+
+  /** Whether a write holds this pane alone: a Device write, or a client's keys (`exclusiveWrite`). */
+  paneHeld(id: string): boolean {
+    return this.writers.get(id)?.held === true
+  }
+
+  /** The first write waiting for the pane alone starts once no write is in it. */
+  private nextAlone(writer: Writer): void {
+    if (!writer.held && !writer.legacy) writer.alone.shift()?.()
   }
   private delivery(id: string, item: Input, state: SessionInputDelivery['state'], reason?: string): void {
     this.deps.onDelivery({ sessionId: id, deliveryId: item.deliveryId, state, ...(reason ? { reason } : {}) })
@@ -134,7 +198,7 @@ export class AutonomousDeviceInput {
     }
     this.expire(id, state)
     const item: Input = { deliveryId, content, fingerprint: fingerprint(content), expires: Date.now() + TTL_MS,
-      started: false, dispatched: false, cancelled: false, mode: 'direct', retry: false, retries: 0, observes: 0 }
+      started: false, dispatched: false, cancelled: false, mode: 'direct', retry: false, retries: 0, observes: 0, going: this.deps.left?.going(session.agentId) }
     if (state.pending.length >= 64 || state.queue.length >= 8 || state.queue.reduce((bytes, next) => bytes + Buffer.byteLength(next.content), Buffer.byteLength(content)) > 24 * 1024) {
       this.delivery(id, item, 'rejected', 'queue_full'); return
     }
@@ -145,7 +209,7 @@ export class AutonomousDeviceInput {
   }
   private expire(id: string, state: State): void {
     state.queue = state.queue.filter(item => {
-      if (item.expires > Date.now()) return true
+      if (item.typed || item.expires > Date.now()) return true
       this.delivery(id, item, 'rejected', 'queue_expired'); return false
     })
   }
@@ -173,6 +237,8 @@ export class AutonomousDeviceInput {
       // Register delayed legacy writes before another Device write can acquire the pane.
       for (const resume of writer.waiters.splice(0)) resume()
       release()
+      // Only once the Device's control is let go too: a client's keys are refused while a caller holds one.
+      this.nextAlone(writer)
     }
     const item = state.queue.shift()!
     state.active = item
@@ -193,34 +259,62 @@ export class AutonomousDeviceInput {
     try {
       if (!await this.deps.validateRuntime(session)) { this.delivery(id, item, 'rejected', 'runtime_gone_pre_paste'); this.finishWrite(id, state, item); return }
       if (this.states.get(id) !== state || item.cancelled) { this.finishWrite(id, state, item); return }
-      const blocked = this.deps.isAwaitingUser ? await this.deps.isAwaitingUser(session) : state.userAction
+      // One typed is looked at whatever is open: its look presses nothing then, and knows when a box is waited for no more.
+      const blocked = item.typed ? false : this.deps.isAwaitingUser ? await this.deps.isAwaitingUser(session) : state.userAction
       if (this.states.get(id) !== state || item.cancelled) { this.finishWrite(id, state, item); return }
-      state.userAction = blocked
-      if (blocked) {
-        state.queue.unshift(item)
-        this.status(id, item, 'waiting_for_user', 'daemon_queue')
-        // Do not immediately pump the item returned to the queue.
-        state.active = undefined; state.writing = false; state.release?.(); state.release = undefined
-        this.later(id, state)
-        return
-      }
+      if (!item.typed) state.userAction = blocked
+      if (!item.typed && item.going?.() === false) { this.delivery(id, item, 'rejected', 'cancelled'); this.finishWrite(id, state, item); return }
+      if (blocked) { this.waitForUser(id, state, item); return }
       item.mode = !state.busy ? 'direct' : busyMode(this.deps.submission.policy(session.engine), session)
       this.deps.onDispatch?.(id, item.deliveryId, item.content)
       item.dispatched = true
       state.pending.push(item)
-      const result = await this.deps.inject(session.agentId, item.content)
+      const result = item.typed ? await this.finishTyped(session.agentId) : await this.deps.inject(session.agentId, item.content, (_step, into) => { item.typedInto = into })
       if (this.states.get(id) !== state) return
       if (item.started) { this.finishWrite(id, state, item); return }
+      // A person's draft was in the box, nothing written (#4843): it waits for the box to empty as for a dialog to close,
+      // up to the wait a delivery is given for one (lib/sessionInput.ts), then it is given up.
+      if (draftHeld(result)) {
+        state.pending = state.pending.filter(next => next !== item)
+        item.dispatched = false
+        item.draftSince ??= Date.now()
+        if (Date.now() - item.draftSince < PANE_WAIT_MAX_MS) { this.waitForUser(id, state, item); return }
+        this.delivery(id, item, 'rejected', 'draft_open'); this.finishWrite(id, state, item); return
+      }
+      // Words Harness left in the box, this message's or an earlier one's: it waits for them as for a dialog (#5716).
+      const left = this.deps.left
+      if (behindLeft(result) || (enterWithheldReason(result) && left?.has(session.agentId))) {
+        state.pending = state.pending.filter(next => next !== item)
+        item.dispatched = false
+        if (enterWithheldReason(result)) { item.typed = true; item.typedAt = Date.now() }
+        // The person stopped the agent meanwhile: never sent behind their Stop.
+        if (item.typed && left?.stopped(session.agentId)) {
+          this.delivery(id, item, 'unknown', 'cancelled_after_paste'); this.finishWrite(id, state, item); return
+        }
+        this.waitForUser(id, state, item, behindLeft(result) === LEFT_UNREAD); return
+      }
+      if (leftUnreadable(result)) {
+        state.pending = state.pending.filter(next => next !== item)
+        // This one's own words may still be sent, by the person or before the next message; a later one was never typed.
+        if (item.typed) this.delivery(id, item, 'unknown', 'enter_withheld')
+        else this.delivery(id, item, 'rejected', LEFT_UNREADABLE)
+        this.finishWrite(id, state, item); return
+      }
       if (enterWithheldReason(result)) {
-        // Typed, its Enter not pressed: something opened before it, and the Enter is never pressed later.
+        // Typed, its Enter not pressed, and the person's to send now.
         state.pending = state.pending.filter(next => next !== item)
         this.delivery(id, item, 'rejected', 'enter_withheld'); this.finishWrite(id, state, item); return
       }
       if (rejected(result)) {
         state.pending = state.pending.filter(next => next !== item)
         // A dialog that opened between the look for one and the write: refused unwritten, and why.
-        const reason = typeof result !== 'boolean' && result.state === 'failed' && isMessageHold(result.reason) ? result.reason : 'paste_failed'
+        const why = typeof result !== 'boolean' && result.state === 'failed' && result.reason
+        const reason = why === STOPPED_FIRST ? 'cancelled' : why && isMessageHold(why) ? why : 'paste_failed'
         this.delivery(id, item, 'rejected', reason); this.finishWrite(id, state, item); return
+      }
+      if (item.typed && typeof result !== 'boolean' && result.state !== 'succeeded' && result.reason === LEFT_GONE) {
+        // Its words left the box and no Enter was pressed here: nothing to look for, as on the app's route.
+        this.delivery(id, item, 'unknown', 'dispatch_ambiguous'); this.finishWrite(id, state, item); return
       }
       item.retry = executed(result)
       this.status(id, item, 'submitted')
@@ -238,7 +332,27 @@ export class AutonomousDeviceInput {
       if (this.states.get(id) !== state) { state.writing = false; state.release?.(); state.release = undefined }
     }
   }
+  /** One look at this message where it was typed: sent, waiting still, or over, as the write that typed it would have said. */
+  private async finishTyped(agentId: string): Promise<TerminalActionResult> {
+    const look = await this.deps.left!.look(agentId)
+    if (look.end === 'sent') return look.result
+    if (look.end === 'waits') return terminalActionNotStarted(look.reason)
+    if (look.end === 'unreadable') return terminalActionNotStarted(LEFT_UNREADABLE)
+    return look.end === 'gone' ? terminalActionPossiblyExecuted(LEFT_GONE) : terminalEnterWithheld(look.end)
+  }
+  /** Back to the queue's head, nothing written, until the person is done with the pane: looked at again `later`. One typed is
+   *  looked at so for PANE_WAIT_MAX_MS, then when something happens to the agent ([pump]); behind a box that cannot be read
+   *  ([unread]), until it is waited for no more. */
+  private waitForUser(id: string, state: State, item: Input, unread = false): void {
+    state.queue.unshift(item)
+    this.status(id, item, 'waiting_for_user', 'daemon_queue')
+    // Do not immediately pump the item returned to the queue.
+    state.active = undefined; state.writing = false; state.release?.(); state.release = undefined
+    if (unread || item.typedAt === undefined || Date.now() - item.typedAt < PANE_WAIT_MAX_MS) this.later(id, state)
+  }
   private async verify(id: string, state: State, item: Input, allowRetry = true): Promise<void> {
+    const stopped = () => item.going?.() === false
+    const cancelled = () => { this.delivery(id, item, 'unknown', 'cancelled_after_paste'); this.finishWrite(id, state, item) }
     try {
       const pane = await this.deps.capture(id)
       if (this.states.get(id) !== state || state.active !== item) return
@@ -246,6 +360,21 @@ export class AutonomousDeviceInput {
       if (this.states.get(id) !== state || state.active !== item) return
       if (item.started || evidence === 'clear') {
         this.status(id, item, 'accepted'); this.finishWrite(id, state, item); return
+      }
+      // Stopped with its words still in the box: no Enter sends them now, and the Stop's own key waits for this write to end.
+      if (stopped()) { cancelled(); return }
+      // Its Enter in, and a question the agent asks over its box: taken, as one typed while the agent works is, into that turn
+      // or the next. The pane goes to the answer now, not after its looks; no Enter of it is pressed after. Its words are kept
+      // as a message given up is, should they be in the box once the question closes (#6176).
+      const asking = item.retry && evidence === 'unreadable' ? this.deps.getSession(id) : undefined
+      if (asking && await this.deps.asking?.(asking)) {
+        if (this.states.get(id) !== state || state.active !== item || item.started) return
+        if (stopped()) { cancelled(); return }
+        item.accepted = true
+        this.status(id, item, 'accepted')
+        this.deps.left?.keep(id, item.content, item.typedInto)
+        this.finishWrite(id, state, item)
+        return
       }
       if (allowRetry && evidence === 'pending' && item.retry && item.retries < 2 && !state.userAction) {
         state.writing = true
@@ -262,23 +391,35 @@ export class AutonomousDeviceInput {
         if (!blocked) {
           item.retry = false
           item.retries++
-          item.retry = executed(await this.deps.sendKey(id, 'Enter'))
+          item.retry = executed(await this.deps.sendKey(id, 'Enter',
+            () => this.states.get(id) === state && state.active === item && !item.started && !stopped()))
+          if (stopped() && !item.started) { cancelled(); return }
         }
       }
       if (++item.observes <= 7) this.later(id, state)
-      else { this.delivery(id, item, 'unknown', 'input_acceptance_unconfirmed'); this.status(id, item, 'unconfirmed') }
+      else { this.delivery(id, item, 'unknown', 'input_acceptance_unconfirmed'); this.giveUp(id, state, item) }
     } catch {
       if (this.states.get(id) !== state || item.started) return
       this.delivery(id, item, 'unknown', 'dispatch_ambiguous')
       if (++item.observes <= 7) this.later(id, state)
-      else this.status(id, item, 'unconfirmed')
+      else this.giveUp(id, state, item)
     } finally {
       if (state.active === item) state.writing = false
       if (this.states.get(id) !== state) { state.release?.(); state.release = undefined }
       if (item.started) this.finishWrite(id, state, item)
     }
   }
-  /** Whether the prompt is still in the engine's composer, as its worker reads it; no reading is unreadable. */
+  /** Never confirmed after its last look. Its words may still be in the box, so they are kept there for the next write to finish
+   *  or let go, as on the app's route, and what waits goes on; where no box is read at all, it holds its place. */
+  private giveUp(id: string, state: State, item: Input): void {
+    this.status(id, item, 'unconfirmed')
+    const { left } = this.deps
+    if (!left) return
+    // Not kept where the agent is in a new process, whose box holds none of them: what waits goes on all the same.
+    left.keep(id, item.content, item.typedInto)
+    this.finishWrite(id, state, item)
+  }
+  /** Whether the prompt is still in the engine's composer, as its own code reads it; no reading is unreadable. */
   private async draft(id: string, pane: string, content: string): Promise<'pending' | 'clear' | 'unreadable'> {
     const session = this.deps.getSession(id)
     const reading = session ? await this.deps.submission.read(session, pane, content).catch(() => null) : null
@@ -291,7 +432,7 @@ export class AutonomousDeviceInput {
     if (!item) return
     item.started = true
     state.pending = state.pending.filter(next => next !== item)
-    this.status(id, item, 'accepted')
+    if (!item.accepted) this.status(id, item, 'accepted')
     this.delivery(id, item, 'started')
     if (state.active === item && !state.writing) this.finishWrite(id, state, item)
     else this.pump(id, state)
@@ -309,15 +450,36 @@ export class AutonomousDeviceInput {
   }
   cancelDelivery(deliveryId: string): boolean {
     for (const [id, state] of this.states) {
+      // One typed already is in the agent's box: it is not taken back, as the app's is not (lib/sessionInput.ts).
       const item = state.queue.find(next => next.deliveryId === deliveryId)
         ?? (state.active?.deliveryId === deliveryId && !state.active.dispatched ? state.active : undefined)
-      if (!item) continue
+      if (!item || item.typed) continue
       item.cancelled = true
       state.queue = state.queue.filter(next => next !== item)
       this.delivery(id, item, 'rejected', 'cancelled')
       return true
     }
     return this.deps.legacyCancel(deliveryId)
+  }
+  /** The agent is in another conversation in the same pane (`/clear`), as [SessionInputController.rebound] has it: what is
+   *  being written and what waits goes on, and what awaited a turn of the old one is over. */
+  rebound(id: string): void {
+    this.deps.onForget?.(id)
+    const state = this.states.get(id)
+    if (!state) return
+    state.busy = false
+    state.userAction = false
+    const { active } = state
+    // One looked at since its Enter is written, though that Enter may be going in again ([verify]).
+    const writing = state.writing && active?.observes === 0 ? active : undefined
+    for (const item of state.pending) if (item !== writing) this.delivery(id, item, 'unknown', 'agent_gone')
+    state.pending = state.pending.filter(item => item === writing)
+    // Told that the old conversation is gone, the device hears that these are not.
+    for (const item of [...(writing ? [writing] : []), ...state.queue]) this.delivery(id, item, 'queued')
+    if (active && !writing) {
+      this.deps.left?.keep(id, active.content, active.typedInto)
+      this.finishWrite(id, state, active)
+    } else this.pump(id, state)
   }
   forget(id: string): void {
     const state = this.states.get(id)

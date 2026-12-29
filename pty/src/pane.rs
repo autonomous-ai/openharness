@@ -5,7 +5,8 @@
 //! - the *screen* (`Screen`: the `Term` grid and `seq`), which lives as long as the pane, so a
 //!   respawned child draws into the same grid and continues the same sequence;
 //! - the *attachment* (`Attachment`): one child, its tty and the reader thread that owns the tty.
-//!   A respawn replaces it.
+//!   A respawn replaces it: `Pane::prepare` at once, so what is typed from then on waits for the new
+//!   child, and `Pane::start` once its process runs, which takes Windows up to 400 ms.
 //!
 //! The reader thread is the only one touching the tty. Other threads reach it through a channel
 //! and wake it through the poller (`Msg`). It advances the parser and bumps `seq` under the screen
@@ -94,6 +95,14 @@ pub struct PaneMeta {
     pub mouse_all: bool,
     pub mouse_utf8: bool,
     pub mouse_sgr: bool,
+}
+
+/// How a pane was drawn as it was captured (`Pane::capture`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Drawn {
+    pub cols: u16,
+    pub rows: u16,
+    pub alternate: bool,
 }
 
 /// A pane's screen at one sequence number (`Pane::snapshot`).
@@ -265,30 +274,103 @@ enum Msg {
 struct Attachment {
     tx: Sender<Msg>,
     poller: Arc<Poller>,
+    /// None until its process has started.
     pid: Option<u32>,
+    /// The pid of the child before it, which the pane is known by until then.
+    last_pid: Option<u32>,
     life: Arc<Life>,
     /// Which of the pane's children this is (`PaneEvent::Exited`).
     generation: u64,
     /// The child's terminal device (`/dev/pts/3`, `/dev/ttys004`); empty where there is none.
     tty: String,
-    /// Windows: the child's own Job Object, which everything it starts belongs to too.
+    /// Windows: the child's own Job Object, which everything it starts belongs to too. None until its
+    /// process has started.
     #[cfg(windows)]
-    job: Arc<crate::job::Job>,
+    job: Option<Arc<crate::job::Job>>,
 }
 
 impl Attachment {
+    /// A child that is yet to start, and what is sent to it meanwhile.
+    fn new(generation: u64, last_pid: Option<u32>) -> io::Result<(Attachment, Receiver<Msg>)> {
+        let (tx, rx) = mpsc::channel();
+        let attachment = Attachment {
+            tx,
+            poller: Arc::new(Poller::new()?),
+            pid: None,
+            last_pid,
+            life: Arc::default(),
+            generation,
+            tty: String::new(),
+            #[cfg(windows)]
+            job: None,
+        };
+        Ok((attachment, rx))
+    }
+
     fn send(&self, msg: Msg) -> io::Result<()> {
         self.tx
             .send(msg)
             .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))?;
         self.poller.notify()
     }
+
+    /// End the child and what it started, and tell nobody.
+    fn end(&self, #[cfg_attr(unix, allow(unused_variables))] id: &str) {
+        let _ = self.send(Msg::Shutdown);
+        // Windows: the reader's close sends the console's processes CTRL_CLOSE_EVENT; whatever is
+        // left in the job after `SHUTDOWN_GRACE` (a descendant outside the console included) is
+        // terminated, at once when the child had already exited. Off the caller's thread, and
+        // not on the reader's, which the close blocks until the console's processes are gone.
+        #[cfg(windows)]
+        if let Some(job) = self.job.clone() {
+            if self.life.has_exited() {
+                job.end_now();
+            } else if std::thread::Builder::new()
+                .name(format!("pty-end {id}"))
+                .spawn(move || job.end(SHUTDOWN_GRACE))
+                .is_err()
+            {
+                self.job.iter().for_each(|job| job.end_now());
+            }
+        }
+    }
 }
 
 /// What a fresh Windows console's first frame does to the screen it is given (`Pane::respawn`):
-/// attributes reset, the screen cleared into history, the cursor home.
+/// attributes reset, the screen cleared into history, the cursor home. First, what tmux's respawn
+/// resets (`screen_reinit`, and the parser's reset): a child killed in the alternate screen with the
+/// mouse or bracketed paste on (Claude Code's fullscreen view) left the grid and every view there,
+/// and the next child drew into it (#5842). So the normal screen, and its modes as tmux leaves them:
+/// no mouse, focus or bracketed paste reports, normal cursor keys and keypad, replace not insert,
+/// no origin mode, autowrap, a visible cursor, the whole screen as the scroll region.
 #[cfg(any(windows, test))]
-const FRESH_CONSOLE: &[u8] = b"\x1b[m\x1b[2J\x1b[H";
+const FRESH_CONSOLE: &[u8] = b"\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\
+\x1b[?1004l\x1b[?2004l\x1b[?1l\x1b>\x1b[4l\x1b[?6l\x1b[?7h\x1b[?25h\x1b[r\x1b[m\x1b[2J\x1b[H";
+
+/// The next child of a pane, which `Pane::start` starts.
+pub struct Prepared {
+    spec: PaneSpec,
+    attachment: Attachment,
+    rx: Receiver<Msg>,
+    /// The child before it, for a start that fails.
+    last: Attachment,
+}
+
+impl Prepared {
+    pub fn generation(&self) -> u64 {
+        self.attachment.generation
+    }
+
+    /// What gives the pane back to the child before it, should the start not come to an end.
+    pub fn last(&self) -> Last {
+        let mut attachment = self.last.clone();
+        attachment.generation = self.attachment.generation;
+        Last(attachment)
+    }
+}
+
+/// A pane's child that has exited, under the generation the next one's failed start used up.
+pub struct Last(Attachment);
 
 pub struct Pane {
     id: String,
@@ -301,12 +383,10 @@ pub struct Pane {
     sink: Sender<(String, PaneEvent)>,
 }
 
-/// The user's home directory, when the environment names one that exists.
+/// The user's home directory, when there is one that exists: on Windows the account's profile, never USERPROFILE
+/// (`harness_home::home`, #5070); `HOME` elsewhere.
 fn user_home() -> Option<PathBuf> {
-    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    std::env::var_os(var)
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_dir())
+    crate::harness_home::home(|key| std::env::var_os(key)).filter(|dir| dir.is_dir())
 }
 
 /// A seed as the terminal should read it: capture/history lines end in a bare `\n`, which does not return
@@ -365,7 +445,8 @@ impl Pane {
             parser.advance(term, b"\x1b[H");
             *seq += 1;
         }
-        let attachment = attach(&id, 1, &spec, cols, rows, &screen, &shared, sink.clone())?;
+        let (mut attachment, rx) = Attachment::new(1, None)?;
+        attach(&id, &mut attachment, rx, &spec, &screen, &shared, sink.clone())?;
         Ok(Pane {
             id,
             screen,
@@ -381,25 +462,30 @@ impl Pane {
     /// previous child's spawn directory; the size is the pane's. The new child's generation: one
     /// more than the last, used up even when the spawn fails, so a late exit of the last child is
     /// never taken for the pane's current one.
-    pub fn respawn(&self, mut spec: PaneSpec) -> io::Result<u64> {
-        let mut attachment = lock(&self.attachment);
-        if !attachment.life.has_exited() {
+    pub fn respawn(&self, spec: PaneSpec) -> io::Result<u64> {
+        let prepared = self.prepare(spec)?;
+        let generation = prepared.generation();
+        self.start(prepared)?;
+        Ok(generation)
+    }
+
+    /// The first half of `respawn`, which waits for nothing: from here on what is typed is the new
+    /// child's, once `start` has started it.
+    pub fn prepare(&self, mut spec: PaneSpec) -> io::Result<Prepared> {
+        let mut current = lock(&self.attachment);
+        if !current.life.has_exited() {
             return Err(io::Error::other("the pane's process is still running"));
         }
-        let (cols, rows) = {
-            let screen = lock(&self.screen);
-            (
-                screen.term.columns() as u16,
-                screen.term.screen_lines() as u16,
-            )
-        };
+        let (attachment, rx) = Attachment::new(current.generation + 1, current.pid)?;
         if spec.cwd.is_none() {
             spec.cwd = lock(&self.spawn_cwd).as_ref().map(PathBuf::from);
         }
         // Windows: what the last child left running in its job (outside the console, which its
         // close no longer reaches) goes with it; the new child gets a job of its own.
         #[cfg(windows)]
-        attachment.job.end_now();
+        if let Some(job) = &current.job {
+            job.end_now();
+        }
         // Windows: a new pseudoconsole is a blank screen of its own with its cursor at the top left,
         // and draws as if the terminal were too. The inbox conhost said so with its first frame (a
         // clear); OpenConsole, the bundled ConPTY, sends none, so the respawned child's output went on
@@ -408,20 +494,61 @@ impl Pane {
         // every stream sees it too. Under the inbox conhost its own clear then finds nothing to move.
         #[cfg(windows)]
         self.draw_from_host(FRESH_CONSOLE);
-        let generation = attachment.generation + 1;
-        attachment.generation = generation;
-        *attachment = attach(
+        let last = std::mem::replace(&mut *current, attachment.clone());
+        Ok(Prepared {
+            spec,
+            attachment,
+            rx,
+            last,
+        })
+    }
+
+    /// The second half: start the process. No lock is held meanwhile, so the pane can be read, typed
+    /// into and resized. A child that comes after the pane was given up (`give_up`) is ended.
+    pub fn start(&self, prepared: Prepared) -> io::Result<()> {
+        let last = prepared.last();
+        let Prepared {
+            spec,
+            mut attachment,
+            rx,
+            ..
+        } = prepared;
+        let started = attach(
             &self.id,
-            generation,
+            &mut attachment,
+            rx,
             &spec,
-            cols,
-            rows,
             &self.screen,
             &self.shared,
             self.sink.clone(),
-        )?;
-        *lock(&self.spawn_cwd) = spec.cwd.map(|p| p.to_string_lossy().into_owned());
-        Ok(generation)
+        );
+        let mut current = lock(&self.attachment);
+        let is_current = Arc::ptr_eq(&current.life, &attachment.life);
+        match started {
+            Ok(()) if is_current => {
+                *current = attachment;
+                *lock(&self.spawn_cwd) = spec.cwd.map(|p| p.to_string_lossy().into_owned());
+            }
+            // It exited already, and the next one is prepared.
+            Ok(()) if attachment.life.has_exited() => current.last_pid = attachment.pid,
+            Ok(()) => attachment.end(&self.id),
+            Err(_) if is_current => *current = last.0,
+            Err(_) => {}
+        }
+        started
+    }
+
+    /// The start of the next child failed, or takes too long (`why`): the pane is again its last
+    /// child's, and `start` ends the next one should it come. One that came as the wait for it ended is
+    /// the pane's already, and has started.
+    pub fn give_up(&self, last: Last, why: io::Error) -> io::Result<()> {
+        let mut current = lock(&self.attachment);
+        // `start` put it there, under this lock: a next child that is not started yet has no pid.
+        if current.pid.is_some() && !Arc::ptr_eq(&current.life, &last.0.life) {
+            return Ok(());
+        }
+        *current = last.0;
+        Err(why)
     }
 
     /// Draw [bytes] into the grid as if the child had written them: parsed, given the next sequence
@@ -492,12 +619,18 @@ impl Pane {
         (seq, true)
     }
 
-    /// Under one lock: the grid's capture and the sequence number of the last output it contains.
-    pub fn capture(&self, history_lines: Option<u32>, ansi: bool) -> (String, u64) {
+    /// Under one lock: the grid's capture, the sequence number of the last output it contains, and
+    /// how it was drawn then.
+    pub fn capture(&self, history_lines: Option<u32>, ansi: bool) -> (String, u64, Drawn) {
         let screen = lock(&self.screen);
         (
             harness_term::capture::capture_pane(screen.term.grid(), history_lines, ansi),
             screen.seq,
+            Drawn {
+                cols: screen.term.columns() as u16,
+                rows: screen.term.screen_lines() as u16,
+                alternate: screen.term.mode().contains(TermMode::ALT_SCREEN),
+            },
         )
     }
 
@@ -574,7 +707,8 @@ impl Pane {
     /// The pid of the current child, or of the last one once it has exited: what tmux's
     /// `#{pane_pid}` still says of a dead pane.
     pub fn last_pid(&self) -> Option<u32> {
-        self.attachment().pid
+        let attachment = self.attachment();
+        attachment.pid.or(attachment.last_pid)
     }
 
     pub fn title(&self) -> String {
@@ -629,7 +763,9 @@ impl Pane {
     pub fn start_kill(&self) -> Option<Killing> {
         let attachment = self.attachment();
         if attachment.life.has_exited() {
-            attachment.job.end_now();
+            if let Some(job) = &attachment.job {
+                job.end_now();
+            }
             return None;
         }
         let _ = attachment.send(Msg::Hangup);
@@ -650,31 +786,13 @@ impl Pane {
     /// The processes in the current (or last) child's job: the child and what it started.
     #[cfg(windows)]
     pub fn job_pids(&self) -> io::Result<Vec<u32>> {
-        self.attachment().job.pids()
+        self.attachment().job.map_or(Ok(Vec::new()), |job| job.pids())
     }
 }
 
 impl Drop for Pane {
     fn drop(&mut self) {
-        let attachment = self.attachment();
-        let _ = attachment.send(Msg::Shutdown);
-        // Windows: the reader's close sends the console's processes CTRL_CLOSE_EVENT; whatever is
-        // left in the job after `SHUTDOWN_GRACE` (a descendant outside the console included) is
-        // terminated, at once when the child had already exited. Off the caller's thread, and
-        // not on the reader's, which the close blocks until the console's processes are gone.
-        #[cfg(windows)]
-        {
-            let job = attachment.job.clone();
-            if attachment.life.has_exited() {
-                job.end_now();
-            } else if std::thread::Builder::new()
-                .name(format!("pty-end {}", self.id))
-                .spawn(move || job.end(SHUTDOWN_GRACE))
-                .is_err()
-            {
-                attachment.job.end_now();
-            }
-        }
+        self.attachment().end(&self.id);
     }
 }
 
@@ -720,25 +838,26 @@ impl Killing {
     /// `EXIT_REPORT`).
     #[cfg(windows)]
     pub fn finish(self, grace: Duration) {
-        self.attachment.job.end(grace);
+        if let Some(job) = &self.attachment.job {
+            job.end(grace);
+        }
         // Until the reader has seen the exit: a pane dropped before that ends its reader without
         // reporting one.
         self.attachment.life.wait(EXIT_REPORT);
     }
 }
 
-/// Spawn `spec`'s command on a new tty and start its reader thread.
-#[allow(clippy::too_many_arguments)]
+/// Spawn `spec`'s command on a new tty of the grid's size and start its reader thread, which reads
+/// `rx`; what its process is known by goes into `attachment`.
 fn attach(
     id: &str,
-    generation: u64,
+    attachment: &mut Attachment,
+    rx: Receiver<Msg>,
     spec: &PaneSpec,
-    cols: u16,
-    rows: u16,
     screen: &Arc<Mutex<Screen>>,
     shared: &Arc<Shared>,
     sink: Sender<(String, PaneEvent)>,
-) -> io::Result<Attachment> {
+) -> io::Result<()> {
     let (program, args) = spec
         .command
         .split_first()
@@ -790,6 +909,15 @@ fn attach(
         env_remove: spec.clear_env.clone(),
     };
 
+    #[cfg(test)]
+    held_start::wait(&spec.env, held_start::ENV);
+    let (cols, rows) = {
+        let screen = lock(screen);
+        (
+            screen.term.columns() as u16,
+            screen.term.screen_lines() as u16,
+        )
+    };
     let mut pty = tty::new(&options, window_size(cols, rows), 0)?;
     #[cfg(unix)]
     let pid = Some(pty.child().id());
@@ -805,24 +933,22 @@ fn attach(
     #[cfg(windows)]
     let process = duplicate_process_handle(pty.child_watcher().raw_handle() as _)?;
 
-    let poller = Arc::new(Poller::new()?);
+    let poller = attachment.poller.clone();
     let interest = PollEvent::readable(READ_WRITE_TOKEN);
     // SAFETY: the reader thread deregisters before it drops the pty.
     unsafe { pty.register(&poller, interest, PollMode::Level)? };
 
-    let (tx, rx) = mpsc::channel();
-    let life = Arc::new(Life::default());
     *lock(&shared.cwd) = None;
     let reader = Reader {
         id: id.to_owned(),
-        generation,
+        generation: attachment.generation,
         pty,
-        poller: poller.clone(),
+        poller,
         rx,
         screen: screen.clone(),
         shared: shared.clone(),
         sink,
-        life: life.clone(),
+        life: attachment.life.clone(),
         parser: Processor::new(),
         osc7: Osc7Scanner::default(),
         writes: VecDeque::new(),
@@ -835,16 +961,39 @@ fn attach(
     std::thread::Builder::new()
         .name(format!("pty-reader {id}"))
         .spawn(move || reader.run())?;
-    Ok(Attachment {
-        tx,
-        poller,
-        pid,
-        life,
-        generation,
-        tty,
-        #[cfg(windows)]
-        job,
-    })
+    #[cfg(test)]
+    held_start::wait(&spec.env, held_start::AFTER);
+    attachment.pid = pid;
+    attachment.tty = tty;
+    #[cfg(windows)]
+    {
+        attachment.job = Some(job);
+    }
+    Ok(())
+}
+
+/// A start a test holds, as Windows holds one while it looks at a new program: the child's environment names a
+/// folder, the start says there that it has come (`at`), and goes on once the test does (`go`).
+#[cfg(test)]
+pub(crate) mod held_start {
+    use std::collections::HashMap;
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    pub const ENV: &str = "HARNESS_TEST_HELD_START";
+    /// The same once the process runs, before anyone knows it does.
+    pub const AFTER: &str = "HARNESS_TEST_HELD_STARTED";
+
+    pub(super) fn wait(env: &HashMap<String, String>, name: &str) {
+        let Some(dir) = env.get(name).map(Path::new) else {
+            return;
+        };
+        std::fs::write(dir.join("at"), b"").unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        while !dir.join("go").exists() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -1451,7 +1600,7 @@ mod tests {
     fn wait_text(pane: &Pane, rx: &Receiver<(String, PaneEvent)>, needle: &str) -> String {
         let end = Instant::now() + Duration::from_secs(5);
         loop {
-            let (text, _) = pane.capture(None, false);
+            let (text, ..) = pane.capture(None, false);
             if text.contains(needle) {
                 return text;
             }
@@ -1483,7 +1632,7 @@ mod tests {
         )
         .unwrap();
         assert!(wait_for(&rx, |e| matches!(e, PaneEvent::Output { .. })));
-        let (text, seq) = pane.capture(None, false);
+        let (text, seq, _) = pane.capture(None, false);
         assert!(text.starts_with("hello"), "{text:?}");
         assert!(seq >= 1);
     }
@@ -1582,12 +1731,14 @@ mod tests {
     fn title_cwd_and_meta() {
         let (tx, rx) = channel();
         let mut spec = sh(
-            r#"printf '\033]2;my title\007\033]7;file://host/x%%20y\007\033[?1049h\033[?1000h\033[?1006h\033[?25l\033[3;5H'; sleep 2"#,
+            r#"read go; printf '\033]2;my title\007\033]7;file://host/x%%20y\007\033[?1049h\033[?1000h\033[?1006h\033[?25l\033[3;5H'; sleep 2"#,
         );
         spec.cwd = Some("/".into());
         let pane = Pane::spawn("%6".into(), spec, 1000, tx).unwrap();
+        // Until the child tells a folder of its own, which waits for this.
         assert_eq!(pane.cwd().as_deref(), Some("/"));
         assert!(pane.root_pid().is_some());
+        pane.write(b"\n").unwrap();
         assert!(wait_for(&rx, |e| *e == PaneEvent::Title("my title".into())));
         let end = Instant::now() + Duration::from_secs(5);
         while !pane.meta().alternate_on || pane.meta().cursor_y != 2 {
@@ -1658,7 +1809,7 @@ mod tests {
         )
         .unwrap();
         wait_text(&pane, &rx, "row30");
-        let (text, _) = pane.capture(Some(100), false);
+        let (text, ..) = pane.capture(Some(100), false);
         assert!(text.contains("row1\n"), "{text:?}");
     }
 
@@ -1760,12 +1911,12 @@ mod tests {
         let (tx, rx) = channel();
         let pane = Pane::spawn("%15".into(), sh("printf 'one\\ntwo> '"), 1000, tx).unwrap();
         assert!(wait_for(&rx, |e| matches!(e, PaneEvent::Exited { .. })));
-        let (_, seq) = pane.capture(None, false);
+        let (_, seq, _) = pane.capture(None, false);
         pane.draw_from_host(FRESH_CONSOLE);
-        let (visible, after) = pane.capture(None, false);
+        let (visible, after, _) = pane.capture(None, false);
         assert_eq!(after, seq + 1);
         assert!(visible.trim().is_empty(), "{visible:?}");
-        let (all, _) = pane.capture(Some(100), false);
+        let (all, ..) = pane.capture(Some(100), false);
         assert!(all.contains("one\ntwo>"), "{all:?}");
         assert!(wait_for(
             &rx,
@@ -1776,6 +1927,85 @@ mod tests {
         assert!(pane.capture(None, false).0.starts_with("second"));
     }
 
+    /// A child killed in the alternate screen with its modes on (Claude Code's fullscreen view): the next one starts on
+    /// the normal screen with them off, as tmux's respawn leaves it, in the grid and in the bytes every stream draws (#5842).
+    #[test]
+    fn a_fresh_console_frame_leaves_the_alternate_screen_and_the_modes_the_last_child_set() {
+        let (tx, rx) = channel();
+        let modes = "\\033[?1049h\\033[?1000h\\033[?1002h\\033[?1003h\\033[?1005h\\033[?1006h\\033[?1004h\\033[?2004h\
+                     \\033[?25l\\033[?1h\\033=\\033[4h\\033[?6h\\033[?7l\\033[2;5r\\033[31m";
+        let script = format!("printf 'main\\n{modes}ALT'");
+        let pane = Pane::spawn("%16".into(), sh(&script), 1000, tx).unwrap();
+        assert!(wait_for(&rx, |e| matches!(e, PaneEvent::Exited { .. })));
+        assert!(
+            pane.mode()
+                .contains(TermMode::ALT_SCREEN | TermMode::MOUSE_MOTION)
+        );
+        let (_, seq, _) = pane.capture(None, false);
+        pane.draw_from_host(FRESH_CONSOLE);
+        let set = pane.mode();
+        let off = TermMode::ALT_SCREEN
+            | TermMode::MOUSE_MODE
+            | TermMode::UTF8_MOUSE
+            | TermMode::SGR_MOUSE
+            | TermMode::FOCUS_IN_OUT
+            | TermMode::BRACKETED_PASTE
+            | TermMode::APP_CURSOR
+            | TermMode::APP_KEYPAD
+            | TermMode::INSERT
+            | TermMode::ORIGIN;
+        assert!(!set.intersects(off), "{set:?}");
+        assert!(
+            set.contains(TermMode::SHOW_CURSOR | TermMode::LINE_WRAP),
+            "{set:?}"
+        );
+        let (all, ..) = pane.capture(Some(100), false);
+        assert!(all.contains("main") && !all.contains("ALT"), "{all:?}");
+        assert!(wait_for(
+            &rx,
+            |e| matches!(e, PaneEvent::Output { seq: s, bytes } if *s == seq + 1 && &bytes[..] == FRESH_CONSOLE)
+        ));
+        // Drawn at the top left in the default colours, with no scroll region left to hold it.
+        pane.draw_from_host(b"next\r\n1\r\n2\r\n3\r\n4\r\n5\r\n6");
+        let (visible, ..) = pane.capture(None, false);
+        assert!(visible.starts_with("next\n1\n2\n3\n4\n5\n6"), "{visible:?}");
+        let (styled, ..) = pane.capture(None, true);
+        assert!(
+            !styled.contains("\x1b[31m") && !styled.contains("\x1b[0;31m"),
+            "{styled:?}"
+        );
+    }
+
+    /// Its start ends as the wait for it does: one of the two has the process, never neither.
+    #[test]
+    fn a_process_that_starts_as_its_pane_gives_up_is_the_panes() {
+        let (tx, _rx) = channel();
+        let pane = Pane::spawn("%9".into(), sh("exit 3"), 1000, tx).unwrap();
+        assert!(pane.wait_exit(Duration::from_secs(5)));
+        let late = || io::Error::other("late");
+
+        let prepared = pane.prepare(sh("sleep 30")).unwrap();
+        let (last, next) = (prepared.last(), prepared.generation());
+        pane.start(prepared).unwrap();
+        pane.give_up(last, late()).unwrap();
+        assert_eq!((pane.generation(), pane.exit_status()), (next, None));
+        pane.kill(Duration::ZERO);
+        assert!(pane.wait_exit(Duration::from_secs(5)));
+
+        // One that failed, or never came, leaves the pane its last child's.
+        let ended = pane.exit_status();
+        let prepared = pane.prepare(sh("sleep 30")).unwrap();
+        let last = prepared.last();
+        assert!(pane.give_up(last, late()).is_err());
+        assert_eq!(pane.exit_status(), ended);
+        // An argument no process can be given.
+        let prepared = pane.prepare(sh("a\0b")).unwrap();
+        let last = prepared.last();
+        assert!(pane.start(prepared).is_err());
+        assert!(pane.give_up(last, late()).is_err());
+        assert_eq!(pane.exit_status(), ended);
+    }
+
     #[test]
     fn respawn_draws_into_the_same_grid_and_continues_the_sequence() {
         let (tx, rx) = channel();
@@ -1783,7 +2013,7 @@ mod tests {
         spec.cwd = Some("/".into());
         let pane = Pane::spawn("%14".into(), spec, 1000, tx).unwrap();
         assert!(wait_for(&rx, |e| matches!(e, PaneEvent::Exited { .. })));
-        let (_, seq) = pane.capture(None, false);
+        let (_, seq, _) = pane.capture(None, false);
         assert!(pane.root_pid().is_none());
         assert_eq!(pane.generation(), 1);
         assert_eq!(pane.respawn(sh("pwd; echo second; sleep 2")).unwrap(), 2);
@@ -1913,19 +2143,43 @@ mod windows_tests {
         }
     }
 
-    fn powershell(script: &str) -> PaneSpec {
-        spec(&["powershell.exe", "-NoProfile", "-Command", script])
+    /// A `cmd.exe` child running [script]: it starts in milliseconds. Windows PowerShell 5.1 can take longer than a
+    /// test's bound to run its first line on a loaded runner (#5534: 14 tests saw a blank pane for 20 s while a
+    /// `cmd.exe` pane drew in the same minute). `/d`: no AutoRun; `/v:on`: `!x!` reads a variable set on the same line.
+    /// No `"` inside [script]: the argv is quoted by the C runtime's rules, which `cmd /c` does not read.
+    fn cmd(script: &str) -> PaneSpec {
+        spec(&["cmd.exe", "/d", "/v:on", "/c", script])
+    }
+
+    /// What a timeout says of the pane's child: whether it runs. (ConPTY draws a first frame of its own, so a
+    /// count of output says nothing of the child; the screen does.)
+    fn child_alive(pane: &Pane) -> bool {
+        pane.root_pid().is_some_and(alive)
     }
 
     /// Wait until the visible screen contains `needle`; the screen then.
     fn wait_text(pane: &Pane, rx: &Receiver<(String, PaneEvent)>, needle: &str) -> String {
-        let end = Instant::now() + Duration::from_secs(20);
+        wait_text_within(pane, rx, needle, Duration::from_secs(20))
+    }
+
+    /// [wait_text] with its own bound.
+    fn wait_text_within(
+        pane: &Pane,
+        rx: &Receiver<(String, PaneEvent)>,
+        needle: &str,
+        bound: Duration,
+    ) -> String {
+        let end = Instant::now() + bound;
         loop {
-            let (text, _) = pane.capture(None, false);
+            let (text, ..) = pane.capture(None, false);
             if text.contains(needle) {
                 return text;
             }
-            assert!(Instant::now() < end, "no {needle:?} in {text:?}");
+            assert!(
+                Instant::now() < end,
+                "no {needle:?} in {text:?} (child alive: {})",
+                child_alive(pane)
+            );
             let _ = rx.recv_timeout(Duration::from_millis(100));
         }
     }
@@ -1983,24 +2237,60 @@ mod windows_tests {
         }
     }
 
-    /// A child that starts a process with a console of its own (CTRL_CLOSE_EVENT of the pane's
-    /// console does not reach it, but it is in the pane's job), then prints `ready`.
-    const DETACHED: &str = "Start-Process -WindowStyle Hidden powershell.exe -ArgumentList '-NoProfile','-Command','Start-Sleep 60'; 'ready'; Start-Sleep 60";
+    /// A child that starts a process with a console of its own (`start /min`: CTRL_CLOSE_EVENT of the
+    /// pane's console does not reach it, but it is in the pane's job), then prints `ready` and waits.
+    const DETACHED: &str = "start /min ping -n 60 127.0.0.1 >nul& echo ready& set /p x=";
 
     /// The job's pids other than the child's, once there is one.
     fn descendants(pane: &Pane) -> Vec<u32> {
         let root = pane.root_pid().unwrap();
-        let mut found = Vec::new();
-        until("a descendant in the job", Duration::from_secs(20), || {
-            found = pane
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let found: Vec<u32> = pane
                 .job_pids()
                 .unwrap()
                 .into_iter()
                 .filter(|&p| p != root)
                 .collect();
-            !found.is_empty()
+            if !found.is_empty() {
+                return found;
+            }
+            assert!(
+                Instant::now() < end,
+                "no descendant in the job (child alive: {}, screen: {:?})",
+                child_alive(pane),
+                pane.capture(None, false).0
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// What [f]'s panic said.
+    fn panic_text(f: impl FnOnce()) -> String {
+        let err =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).expect_err("no timeout");
+        err.downcast_ref::<String>().cloned().unwrap_or_default()
+    }
+
+    /// A wait that times out says whether the child runs (#5534): a blank pane with a live child is a child
+    /// that has not drawn yet, a blank pane with none is a child that ended without a word.
+    #[test]
+    fn a_timeout_says_whether_the_child_runs() {
+        let (tx, rx) = channel();
+        let pane = Pane::spawn("%11".into(), cmd("set /p x="), 1000, tx).unwrap();
+        let said = panic_text(|| {
+            wait_text_within(&pane, &rx, "never", Duration::from_secs(1));
         });
-        found
+        assert!(said.contains("child alive: true"), "{said}");
+        pane.kill(Duration::from_secs(2));
+
+        let (tx, rx) = channel();
+        let pane = Pane::spawn("%12".into(), cmd("exit 0"), 1000, tx).unwrap();
+        exit_of(&rx);
+        let said = panic_text(|| {
+            wait_text_within(&pane, &rx, "never", Duration::from_secs(1));
+        });
+        assert!(said.contains("child alive: false"), "{said}");
     }
 
     #[test]
@@ -2025,7 +2315,7 @@ mod windows_tests {
         let (tx, rx) = channel();
         let pane = Pane::spawn(
             "%2".into(),
-            powershell("$x = Read-Host 'prompt'; \"got:$x\"; Start-Sleep 30"),
+            cmd("set /p x=prompt& echo got:!x!& set /p y="),
             1000,
             tx,
         )
@@ -2039,8 +2329,7 @@ mod windows_tests {
     #[test]
     fn kill_closes_the_console_and_returns_once_the_job_is_empty() {
         let (tx, rx) = channel();
-        let pane =
-            Pane::spawn("%3".into(), powershell("'ready'; Start-Sleep 60"), 1000, tx).unwrap();
+        let pane = Pane::spawn("%3".into(), cmd("echo ready& set /p x="), 1000, tx).unwrap();
         wait_text(&pane, &rx, "ready");
         let root = pane.root_pid().unwrap();
         assert_eq!(pane.job_pids().unwrap(), vec![root]);
@@ -2061,7 +2350,7 @@ mod windows_tests {
     #[test]
     fn kill_terminates_a_descendant_outside_the_console_after_the_grace() {
         let (tx, rx) = channel();
-        let pane = Pane::spawn("%4".into(), powershell(DETACHED), 1000, tx).unwrap();
+        let pane = Pane::spawn("%4".into(), cmd(DETACHED), 1000, tx).unwrap();
         wait_text(&pane, &rx, "ready");
         let kids = descendants(&pane);
         let start = Instant::now();
@@ -2082,7 +2371,7 @@ mod windows_tests {
     #[test]
     fn dropping_a_pane_ends_its_job_and_its_reader() {
         let (tx, rx) = channel();
-        let pane = Pane::spawn("%5".into(), powershell(DETACHED), 1000, tx).unwrap();
+        let pane = Pane::spawn("%5".into(), cmd(DETACHED), 1000, tx).unwrap();
         wait_text(&pane, &rx, "ready");
         let mut pids = descendants(&pane);
         pids.push(pane.root_pid().unwrap());
@@ -2114,17 +2403,18 @@ mod windows_tests {
     #[test]
     fn a_respawned_child_starts_on_a_cleared_screen_at_the_top_left() {
         let (tx, rx) = channel();
+        // The first child ends mid-line, once its line is on the grid: it waits, and the test ends it.
         let pane = Pane::spawn(
             "%42".into(),
-            powershell("Write-Host -NoNewline 'first-run PS> '"),
+            cmd("set /p =first-run PS^> <nul& set /p x="),
             1000,
             tx,
         )
         .unwrap();
         wait_text(&pane, &rx, "first-run");
+        terminate(pane.root_pid().unwrap(), 0);
         exit_of(&rx);
-        pane.respawn(powershell("'second-run'; Start-Sleep 30"))
-            .unwrap();
+        pane.respawn(cmd("echo second-run& set /p x=")).unwrap();
         let text = wait_text(&pane, &rx, "second-run");
         assert!(text.lines().any(|line| line == "second-run"), "{text:?}");
         assert!(!text.contains("first-run"), "{text:?}");
@@ -2135,7 +2425,7 @@ mod windows_tests {
     #[test]
     fn a_respawned_child_gets_a_job_of_its_own() {
         let (tx, rx) = channel();
-        let pane = Pane::spawn("%6".into(), powershell(DETACHED), 1000, tx).unwrap();
+        let pane = Pane::spawn("%6".into(), cmd(DETACHED), 1000, tx).unwrap();
         wait_text(&pane, &rx, "ready");
         let first = descendants(&pane);
         pane.kill(Duration::from_millis(300));
@@ -2169,9 +2459,9 @@ mod windows_tests {
     /// killed, or dropped, in bounded time.
     #[test]
     fn kill_and_drop_do_not_wait_on_a_flooding_child() {
-        let flood = "while ($true) { [Console]::Out.Write('x' * 4096) }";
+        let flood = format!("for /l %i in () do @echo {}", "x".repeat(200));
         let (tx, rx) = channel();
-        let pane = Pane::spawn("%7".into(), powershell(flood), 1000, tx).unwrap();
+        let pane = Pane::spawn("%7".into(), cmd(&flood), 1000, tx).unwrap();
         wait_text(&pane, &rx, "xxxx");
         let start = Instant::now();
         pane.kill(Duration::from_millis(500));
@@ -2184,7 +2474,7 @@ mod windows_tests {
         exit_of(&rx);
 
         let (tx, rx) = channel();
-        let pane = Pane::spawn("%8".into(), powershell(flood), 1000, tx).unwrap();
+        let pane = Pane::spawn("%8".into(), cmd(&flood), 1000, tx).unwrap();
         wait_text(&pane, &rx, "xxxx");
         let root = pane.root_pid().unwrap();
         drop(pane);
@@ -2203,13 +2493,18 @@ mod windows_tests {
     /// The child exits while a descendant on its console floods it: nothing reads the console's
     /// output any more, yet closing the console (after the exit is reported) does not wait for a
     /// drain, and the descendant gets CTRL_CLOSE_EVENT. The test ends the child itself, while the
-    /// descendant floods, so the bounds time only the pane, not how fast PowerShell sleeps and
-    /// exits on a slow runner.
+    /// descendant floods, so the bounds time only the pane, not how fast the child exits on a
+    /// slow runner.
     #[test]
     fn the_close_after_an_exit_does_not_wait_on_a_flooding_descendant() {
-        let script = "Start-Process -NoNewWindow powershell.exe -ArgumentList '-NoProfile','-Command','while ($true) { [Console]::Out.Write(''z'' * 4096) }'; Start-Sleep 60";
+        // The flood runs in a second cmd on the pane's console (`start /b`): `start`'s command ends at the
+        // `&`, and the child waits on its input after it.
+        let script = format!(
+            "start /b cmd /d /c for /l %i in () do @echo {}& set /p x=",
+            "z".repeat(200)
+        );
         let (tx, rx) = channel();
-        let pane = Pane::spawn("%10".into(), powershell(script), 1000, tx).unwrap();
+        let pane = Pane::spawn("%10".into(), cmd(&script), 1000, tx).unwrap();
         let root = pane.root_pid().unwrap();
         let kids = descendants(&pane);
         wait_text(&pane, &rx, "zzzz");
@@ -2232,9 +2527,9 @@ mod windows_tests {
     /// output pipes fill up; the kill that follows still ends in bounded time.
     #[test]
     fn a_kill_after_the_output_backed_up_does_not_deadlock() {
-        let flood = "while ($true) { [Console]::Out.Write('y' * 4096) }";
+        let flood = format!("for /l %i in () do @echo {}", "y".repeat(200));
         let (tx, rx) = channel();
-        let pane = Arc::new(Pane::spawn("%9".into(), powershell(flood), 1000, tx).unwrap());
+        let pane = Arc::new(Pane::spawn("%9".into(), cmd(&flood), 1000, tx).unwrap());
         wait_text(&pane, &rx, "yyyy");
         let killer = {
             let screen = lock(&pane.screen);

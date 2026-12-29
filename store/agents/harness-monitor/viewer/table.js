@@ -79,6 +79,13 @@ export function formatValue(key, value) {
   if (['lastActivity', 'createdAt'].includes(key)) return age(value)
   return value ?? '—'
 }
+/** What a confirmed delete says it left: a kept engine conversation outranks the generic wording. */
+export function deletedMessage(result) {
+  return result.kept?.length ? 'Deleted. ' + result.kept.join(' ')
+    : result.sessionDeleted && result.worktreeDeleted ? 'Session and worktree data deleted. Main project and branch kept.'
+    : result.worktreeDeleted ? 'Worktree data deleted. Conversation, main project and branch kept.'
+    : 'Session data deleted. Project and worktree files kept.'
+}
 export function sumReading(rows, key) {
   const known = rows.map(r => r[key]).filter(n => typeof n === 'number' && Number.isFinite(n) && n >= 0)
   return { value: rows.length && !known.length ? null : known.reduce((a, b) => a + b, 0), partial: known.length < rows.length }

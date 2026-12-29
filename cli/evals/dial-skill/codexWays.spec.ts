@@ -151,7 +151,7 @@ describe('asking the JavaScript', () => {
     ALL_TOOLS: [...ASYNC, 'exec_command'].map((name) => ({ name })),
   }
 
-  /** As Codex 0.172 answers under the eval's profile. */
+  /** As Codex 0.180 answers under the eval's profile. */
   const refuse = (message: string) => Promise.reject(new Error(message))
   const NOT = 'Operation not permitted'
   const CLOSED = {

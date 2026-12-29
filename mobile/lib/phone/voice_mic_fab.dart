@@ -31,6 +31,7 @@ class VoiceMicFab extends StatefulWidget {
     required this.voice,
     required this.session,
     this.working = false,
+    this.onResend,
   });
 
   final VoiceInputController voice;
@@ -38,6 +39,9 @@ class VoiceMicFab extends StatefulWidget {
 
   /// The agent is working — see [VoiceMicCore.working].
   final bool working;
+
+  /// Sends again what came back to this agent.
+  final VoidCallback? onResend;
 
   /// How long a landed send wears its tick before the mic is back at rest.
   static const Duration sentHold = Duration(milliseconds: 900);
@@ -49,6 +53,12 @@ class VoiceMicFab extends StatefulWidget {
 class _VoiceMicFabState extends State<VoiceMicFab>
     with SingleTickerProviderStateMixin {
   VoiceInputController get voice => widget.voice;
+
+  VoiceMicAction get _action => voiceMicAction(
+    voice,
+    widget.session,
+    resend: returnedTo(widget.session) == null ? null : widget.onResend,
+  );
 
   /// Runs for [VoiceMicFab.sentHold] after a send lands; the tick shows while
   /// it does. A controller rather than a timer so the page settles when it ends
@@ -87,10 +97,14 @@ class _VoiceMicFabState extends State<VoiceMicFab>
   }
 
   void _watch() {
-    final watched = Listenable.merge([widget.voice, widget.session]);
+    final watched = Listenable.merge([
+      widget.voice,
+      widget.session,
+      widget.session.sent,
+    ]);
     watched.addListener(_onChange);
     _watched = watched;
-    _lastFace = voiceMicAction(widget.voice, widget.session).face;
+    _lastFace = _action.face;
   }
 
   void _unwatch() {
@@ -104,7 +118,7 @@ class _VoiceMicFabState extends State<VoiceMicFab>
   /// that means the words arrived: a send that failed always leaves
   /// `VoiceNotice.notSent` behind, and keeps its words for the retry face.
   void _onChange() {
-    final face = voiceMicAction(voice, widget.session).face;
+    final face = _action.face;
     if (_lastFace == VoiceMicFace.sending &&
         face == VoiceMicFace.talk &&
         voice.notice == null) {
@@ -121,7 +135,7 @@ class _VoiceMicFabState extends State<VoiceMicFab>
   @override
   Widget build(BuildContext context) {
     AppTheme.watch(context);
-    final action = voiceMicAction(voice, widget.session);
+    final action = _action;
     // Over [VoiceMicFace.talk] only: a take started during the tick is the
     // take to show, and nothing else may be hidden behind it.
     final face = action.face == VoiceMicFace.talk && _sent.isAnimating
@@ -140,9 +154,17 @@ class _VoiceMicFabState extends State<VoiceMicFab>
       onHoldFinish: action.onHoldFinish,
       working: widget.working,
       level: voice.level,
-      onSwipeDown: voice.status == VoiceInputStatus.listening
-          ? voice.clear
-          : null,
+      // Called off: the take is dropped, and nothing is kept. On a kept take, or a message that
+      // came back, it is deleted.
+      onSwipeDown: voiceSwipeDown(
+        voice,
+        drop: returnedTo(widget.session) == null
+            ? null
+            : () => widget.session.sent?.dropReturned(
+                widget.session.machineId,
+                widget.session.agentId,
+              ),
+      ),
     );
   }
 }

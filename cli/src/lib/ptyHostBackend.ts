@@ -40,12 +40,14 @@ import { PtyHostStream } from './ptyHost/stream.js'
 import { submitContent, submitSettleMs } from './submitTiming.js'
 import type { TerminalBackend, TerminalBackendPrepared } from './terminalBackend.js'
 import { TMUX_KEYS } from './terminalKeys.js'
-import { processAmong, processIdentityOf, sameProcessIdentity, terminalRouteKey } from './terminalRuntime.js'
+import { processAmong, processIdentityOf, sameProcessIdentity } from './terminalRuntime.js'
+import { cleanPaneTitle } from './tmux.js'
 import { windowsBlockedReason } from './windows/launch.js'
 import { windowsProcessRows } from './windows/processTable.js'
 import { defaultWindowsShell } from './windows/shell.js'
 import { endProcessTree, processTreeKillDeps, type TreeKillOutcome } from './windows/treeKill.js'
 import {
+  PANE_CHANGED,
   TERMINAL_ACTION_SUCCEEDED,
   terminalActionNotStarted,
   terminalActionPossiblyExecuted,
@@ -194,6 +196,9 @@ export class PtyHostBackend implements TerminalBackend<PtyRuntimeRef> {
 
   /** Called when a reconnect reached another host than before: every pane of the old one is gone. */
   onHostReplaced?: () => void
+  /** Called for each `exit` and `title` notice. The host sends them for every pane, viewed or not: on Windows they
+   *  stand in for the output a client would have seen, and discovery looks within 5 s (#5674). */
+  onPaneEvent?: () => void
 
   constructor(options: PtyHostBackendOptions) {
     this.home = options.home
@@ -562,6 +567,7 @@ export class PtyHostBackend implements TerminalBackend<PtyRuntimeRef> {
   }
 
   private onEvent(event: PtyEvent): void {
+    this.onPaneEvent?.()
     if (event.event !== 'exit') return
     const record = this.panes.get(event.pane)
     if (!record) return
@@ -656,27 +662,19 @@ export class PtyHostBackend implements TerminalBackend<PtyRuntimeRef> {
       // This daemon's panes alone, as tmux's listing (`ownedHere`). A held pane whose process ended is
       // listed with its last pid, as tmux lists a dead pane's: a placement missing from inventory is
       // evicted after a few passes (terminalAgentReconciler.ts), and a failed create or restart must
-      // keep its tile and its error on screen.
+      // keep its tile and its error on screen. Each with its title, cleaned as tmux's are (#5674).
       roots: result.value.panes
         .filter((pane) => pane.owner === owner && pane.rootPid !== null)
-        .map((pane) => ({
-          runtime: { backend: 'ptyhost' as const, instance, paneId: pane.pane },
-          rootPid: pane.rootPid!,
-          cwd: pane.cwd,
-          ...(pane.label ? { label: pane.label } : {}),
-        })),
-    }
-  }
-
-  async titles(): Promise<TerminalReadResult<Map<string, string>>> {
-    if (this.gone) return { state: 'succeeded', value: new Map() }
-    if (!this.client) return { state: 'failed', reason: UNAVAILABLE }
-    const instance = this.client.instance
-    const result = await this.client.call({ op: 'titles' })
-    if (result.state !== 'ok') return { state: 'failed', reason: result.reason }
-    return {
-      state: 'succeeded',
-      value: new Map(Object.entries(result.value.titles).map(([paneId, title]) => [terminalRouteKey({ backend: 'ptyhost', instance, paneId }), title])),
+        .map((pane) => {
+          const title = cleanPaneTitle(pane.title)
+          return {
+            runtime: { backend: 'ptyhost' as const, instance, paneId: pane.pane },
+            rootPid: pane.rootPid!,
+            cwd: pane.cwd,
+            ...(pane.label ? { label: pane.label } : {}),
+            ...(title ? { title } : {}),
+          }
+        }),
     }
   }
 
@@ -738,7 +736,9 @@ export class PtyHostBackend implements TerminalBackend<PtyRuntimeRef> {
       ...(visible ? {} : { historyLines: Math.max(20, Math.min(300, Math.floor(options.historyLines ?? 100))) }),
       ansi: options.ansi !== false,
     })
-    return result.state === 'ok' ? { state: 'succeeded', value: result.value.text } : { state: 'failed', reason: result.reason }
+    if (result.state !== 'ok') return { state: 'failed', reason: result.reason }
+    const { text, cols, rows, alternate } = result.value
+    return { state: 'succeeded', value: text, ...(cols !== undefined && rows !== undefined && alternate !== undefined && { pane: { cols, rows, alternate } }) }
   }
 
   /** Typed as `tmux paste-buffer` without `-p` types it (sendLiteralToTmux): each newline a carriage return. */
@@ -760,12 +760,15 @@ export class PtyHostBackend implements TerminalBackend<PtyRuntimeRef> {
     const content = submitContent(text)
     const settle = submitSettleMs(content)
     if (options?.allowed && !options.allowed()) return terminalActionNotStarted('terminal control revoked')
+    options?.at?.('pasting')
     const pasted = await client.call({ op: 'paste', pane: runtime.paneId, text: content, bracketed: true })
     if (pasted.state !== 'ok') return actionOf(pasted)
+    options?.at?.('pasted')
     if (settle) await new Promise((resolve) => setTimeout(resolve, settle))
     const withheld = options?.beforeEnter ? await options.beforeEnter() : null
     if (withheld) return terminalEnterWithheld(withheld)
     if (options?.allowed && !options.allowed()) return terminalEnterWithheld('terminal control revoked')
+    options?.at?.('entering')
     // The text is in the composer whatever the Enter's answer, as tmux's submit says (`legacyActionResult`): a refused
     // Enter passed on as `not_started` or `rejected` let the lease dispatch, and then the input path, type it again.
     const entered = actionOf(await client.call({ op: 'key', pane: runtime.paneId, key: 'Enter' }))
@@ -800,12 +803,6 @@ export class PtyHostBackend implements TerminalBackend<PtyRuntimeRef> {
     return actionOf(await client.call({ op: 'setTitle', pane: runtime.paneId, title: title.slice(0, 200) }))
   }
 
-  /** Nothing to do: the host has no status line, and the daemon's own notifications already say it. */
-  async notify(runtime: PtyRuntimeRef, title: string, body: string): Promise<TerminalActionResult> {
-    void [runtime, title, body]
-    return TERMINAL_ACTION_SUCCEEDED
-  }
-
   /** Keep the pane when its process ends, ahead of killing that process for a restart (tmux's remain-on-exit). */
   async holdOpen(runtime: PtyRuntimeRef, current?: () => boolean): Promise<TerminalActionResult> {
     const client = this.clientFor(runtime)
@@ -822,13 +819,15 @@ export class PtyHostBackend implements TerminalBackend<PtyRuntimeRef> {
 
   /**
    * tmux's `respawn-pane -k`: the host kills a process still running in the pane, then starts [request]'s in
-   * the same pane and grid. With `expectedHeldToken`, only over the held shell under that token, checked on
-   * the host in the same op (`heldPaneFormat`).
+   * the same pane and grid. Where the pane `expects` a held shell's token, only over that shell, checked on the
+   * host in the same op (`paneStartFormat`). Its ids never name another pane (pty/src/panes.rs `persistent`), so nothing
+   * else a request `expects` has to be asked.
    */
   async respawn(runtime: PtyRuntimeRef, request: TerminalRespawnRequest): Promise<TerminalActionResult> {
     const client = this.clientFor(runtime)
     if (!client) return terminalActionNotStarted(UNAVAILABLE)
-    if (request.expectedHeldToken && !/^[a-f0-9-]{36}$/.test(request.expectedHeldToken)) return terminalActionNotStarted('invalid waiting pane identity')
+    const heldToken = request.expects?.is === 'waiting' ? request.expects.token : undefined
+    if (heldToken !== undefined && !/^[a-f0-9-]{36}$/.test(heldToken)) return terminalActionNotStarted('invalid waiting pane identity')
     if (request.current?.() === false) return terminalActionNotStarted('The harness changed before pane dispatch')
     try { const prepared = request.onDispatch?.(); if (prepared) await prepared }
     catch (error) { return terminalActionNotStarted(error instanceof Error ? error.message : 'Pane dispatch could not be committed') }
@@ -839,7 +838,7 @@ export class PtyHostBackend implements TerminalBackend<PtyRuntimeRef> {
       command: request.command,
       ...(request.cwd ? { cwd: request.cwd } : {}),
       ...(request.env && Object.keys(request.env).length ? { env: request.env } : {}),
-      ...(request.expectedHeldToken ? { expectedHeldToken: request.expectedHeldToken } : {}),
+      ...(heldToken ? { expectedHeldToken: heldToken } : {}),
       // The host keeps each pane's create env, as tmux keeps its session's: a respawn inherits it, less these.
       ...(request.clearEnv?.length ? { clearEnv: [...request.clearEnv] } : {}),
       // Windows: what this launch must not inherit from the host's environment, this launch alone.
@@ -852,8 +851,8 @@ export class PtyHostBackend implements TerminalBackend<PtyRuntimeRef> {
       if (record) delete record.exited
       return TERMINAL_ACTION_SUCCEEDED
     }
-    // The host checked the token against the pane and replaced nothing, as tmux's `adoption-mismatch`.
-    if (result.state === 'failed' && result.code === 'held_mismatch') return terminalActionNotStarted('The waiting pane changed')
+    // The host checked the token against the pane and replaced nothing, as tmux does.
+    if (result.state === 'failed' && result.code === 'held_mismatch') return terminalActionNotStarted(PANE_CHANGED)
     // Never sent, or no such pane: nothing was killed.
     if (result.state === 'failed' && result.dispatch === 'not_started') return terminalActionNotStarted(result.reason)
     // The old process may be gone though the new one never started (`-k`, as `TmuxBackend.respawn` says).
@@ -861,7 +860,7 @@ export class PtyHostBackend implements TerminalBackend<PtyRuntimeRef> {
   }
 
   /**
-   * Read only: the pane runs the held shell under [token], as tmux's `heldPaneFormat` reads the start
+   * Read only: the pane runs the held shell under [token], as tmux's `paneStartFormat` reads the start
    * command. The respawn repeats the check on the host; this read grants no later write.
    */
   async isHeld(runtime: PtyRuntimeRef, token: string): Promise<boolean | 'unknown'> {
@@ -876,14 +875,14 @@ export class PtyHostBackend implements TerminalBackend<PtyRuntimeRef> {
   }
 
   /**
-   * Close the pane only while it is the held shell under [token], dead or alive, as tmux's `heldPaneFormat` reads a
+   * Close the pane only while it is the held shell under [token], dead or alive, as tmux's `paneStartFormat` reads a
    * remain-on-exit pane: an adoption cancelled, or rolled back. Read, then closed, where tmux does both in one
    * `if-shell`. The gap cannot name another pane: a host never gives a pane id out twice for its home
    * (pty/src/pane_ids.rs). And nothing replaces a held shell here but the daemon's own respawn (the shell has no
    * tmux to replace itself with), which [current] fences.
    */
-  async killHeld(runtime: PtyRuntimeRef, token: string, current: () => boolean): Promise<TerminalActionResult> {
-    if (!/^%\d+$/.test(runtime.paneId) || !/^[a-f0-9-]{36}$/.test(token)) return terminalActionNotStarted('invalid waiting pane identity')
+  async killHeld(runtime: PtyRuntimeRef, token: string | undefined, current: () => boolean): Promise<TerminalActionResult> {
+    if (!/^%\d+$/.test(runtime.paneId) || token !== undefined && !/^[a-f0-9-]{36}$/.test(token)) return terminalActionNotStarted('invalid waiting pane identity')
     if (this.goneFor(runtime)) return TERMINAL_ACTION_SUCCEEDED
     const client = this.clientFor(runtime)
     if (!client) return terminalActionNotStarted(UNAVAILABLE)
@@ -923,7 +922,7 @@ export class PtyHostBackend implements TerminalBackend<PtyRuntimeRef> {
     const client = this.clientFor(runtime)
     if (!client) return null
     const result = await client.call({ op: 'paneInfo', pane: runtime.paneId })
-    return result.state === 'ok' ? result.value.info : null
+    return result.state === 'ok' ? { ...result.value.info, rows: result.value.info.rows ?? null } : null
   }
 
   /**

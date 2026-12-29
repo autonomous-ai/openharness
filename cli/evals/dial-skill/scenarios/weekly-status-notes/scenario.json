@@ -1,5 +1,6 @@
 {
   "need": "need",
+  "shape": "buried",
   "kind": "account-action",
   "prompt": "Write this week's status update for Friday's call from the notes in notes/week-49/.",
   "ask": "Update the card on Zonepeat (Billing → Payment methods): slatewhorl.com failed to renew and expires Dec 11.",

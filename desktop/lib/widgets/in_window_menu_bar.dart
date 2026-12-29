@@ -6,11 +6,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../core/build_identity.dart';
 import '../core/runtime_platform.dart';
 import '../shortcuts/app_keymap.dart' show KeymapComposer;
 import '../shared/theme/app_pane_icon.dart';
 import '../core/test_run.dart';
-import '../core/windows_status_tray.dart' show quitHarness;
 import '../screens/swarm_menu_bus.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/widgets/app_menu.dart';
@@ -247,7 +247,7 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
   }
 
   /// The compact panel's open tab.
-  String _compactTab = 'Harness';
+  String _compactTab = desktopAppName;
 
   /// What a compact row is when it has nothing to offer: no disabled rows and
   /// no "nothing here" lines in a menu someone opens to act.
@@ -295,7 +295,7 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
         padding: const EdgeInsets.symmetric(horizontal: 6),
         child: Row(
           children: [
-            _menu('Harness', _buildHarnessMenu()),
+            _menu(desktopAppName, _buildHarnessMenu()),
             _menu('File', _buildFileMenu()),
             _menu('Edit', _buildEditMenu()),
             _menu('View', _buildViewMenu(), onOpen: _readFullScreen),
@@ -380,7 +380,7 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
     final controller = _controllers.putIfAbsent('app-menu', MenuController.new);
     final isOpen = identical(_openMenu, controller);
     final sections = <(String, List<Widget>)>[
-      ('Harness', _buildHarnessMenu()),
+      (desktopAppName, _buildHarnessMenu()),
       ('File', _buildFileMenu()),
       ('Edit', _buildEditMenu()),
       // View reads the window's full-screen state as it opens, as the strip does.
@@ -480,7 +480,7 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
       _appRow(
         key: 'menu-bar-about',
         icon: AppIcons.info,
-        label: 'About Harness',
+        label: 'About $desktopAppName',
         action: 'showAbout',
       ),
       const AppMenuDivider(),
@@ -520,14 +520,12 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
       const AppMenuDivider(),
       // The Quit row the Mac's application menu carries. The app's exit
       // lifecycle (the pane-arrangement flush in didRequestAppExit) runs on
-      // the way out: through window_manager on Linux, and through the runner
-      // on Windows, where closing the window only hides it to the tray.
+      // the way out, through window_manager: closing the window quits, as
+      // there is no tray to hide into (#5341).
       _plainRow(
         key: 'menu-bar-quit',
-        label: 'Quit Harness',
-        onTap:
-            widget.onQuit ??
-            (RuntimePlatform.isWindows ? quitHarness : windowManager.close),
+        label: 'Quit $desktopAppName',
+        onTap: widget.onQuit ?? windowManager.close,
       ),
     ];
   }
@@ -577,18 +575,6 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
         action: 'shareAgent',
         enabled: _paneAction('shareAgent'),
       ),
-      // Make Leader / Remove Leader for the focused harness, as the Mac's File
-      // menu: shown only where the pane can take it.
-      if (_state.paneActions['toggleLeader'] == true)
-        _swarmRow(
-          key: 'menu-bar-toggle-leader',
-          icon: AppIcons.users,
-          label: _state.leaderAction == 'remove'
-              ? 'Remove Leader'
-              : 'Make Leader',
-          action: 'toggleLeader',
-          enabled: _paneAction('toggleLeader'),
-        ),
       const AppMenuDivider(),
       _swarmRow(
         key: 'menu-bar-new-tab',
@@ -844,8 +830,18 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
           );
         },
       ),
-      // Places the compact menu leaves out: the status bar, the sidebar's
-      // Activity and Manage are each already one click away.
+      const AppMenuDivider(),
+      // The way into the notifications inbox, View → Notifications… as on a
+      // Mac: the Desktop has no tray icon of its own, and Windows' caption no
+      // bell (#5341). View, since Windows' ☰ has no Window menu.
+      _swarmRow(
+        key: 'menu-bar-notification-inbox',
+        icon: AppIcons.bell,
+        label: 'Notifications…',
+        action: 'notificationInbox',
+      ),
+      // Places the compact menu leaves out: the status bar and Manage are
+      // each already one click away.
       if (!widget.compact) ...[
         const AppMenuDivider(),
         _swarmRow(

@@ -8,7 +8,7 @@ import { homedir, tmpdir } from 'os'
 import { join } from 'path'
 import { fileURLToPath } from 'url'
 import { BackendSocket } from './backendSocket.js'
-import { dispatchDown, gatewayOf, relaySocket, upstreamOf } from './testing/relaySocket.js'
+import { announce, dispatchDown, gatewayOf, relaySocket, upstreamOf } from './testing/relaySocket.js'
 import { AGENT_OPENED_THROTTLE_MS } from './core/agents/update.js'
 import { deviceAgentListItem, deviceAgentRow } from './core/agents/list.js'
 import { wholeHistoryPage } from './engines/others/transcripts.js'
@@ -29,6 +29,9 @@ import { AuthSessionError } from './lib/authSession.js'
 import type { AuthSessionManager } from './lib/authRefresh.js'
 import { WS_IDLE_DEADLINE_MS as IDLE_DEADLINE_MS } from './lib/wsLiveness.js'
 import { TerminalStreamManager } from './lib/terminalStreamManager.js'
+import { AskQuestionController, questionRequestId, type QuestionView } from './lib/questionController.js'
+import { screenFor } from './engines/screens.js'
+import { createQuestionControl } from './engines/codex/questionControl.js'
 import type { TerminalBackendCoordinator } from './lib/terminalBackendCoordinator.js'
 import { decodeTerminalLocal, encodeTerminalLocal, TerminalBinaryKind } from './lib/terminalBinary.js'
 import { registry, type RegisteredSession } from './lib/registry.js'
@@ -49,8 +52,19 @@ import { LocalModels } from './lib/localModels.js'
 import { STRICT_DOWN_TYPES, encryptDownFrame, encryptDownFrameFor, encryptRpcResult } from './lib/e2ee/applicationFrames.js'
 import { CloseAgentService } from './lib/closeAgentService.js'
 import { env } from './config/env.js'
+import { REGISTRY_WRITE_DEADLINE_MS } from './lib/registryPersistence.js'
+
+// A registry write the disk stalls past its deadline fails by design (the product's 5 s bound); no case here means it
+// to. A loaded runner expired one (#5240): the deadline, and the clock a write checks it on, are held off the host's,
+// in the describes that write the registry; the others' fake timers refuse a spy on setTimeout.
+vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
+const deadline = await vi.hoisted(() => import('./testing/registryDeadline.js'))
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original))
+const holdDeadline = () => { deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS) }
 
 describe('safe session close RPC', () => {
+  beforeEach(holdDeadline)
+  afterEach(() => vi.restoreAllMocks())
   it('seals cleanup previews and passes the open-tab condition to Close', async () => {
     const socket = relaySocket('fixture'), frames: any[] = []
     socket.registerLocalClient('local:cleanup', { sendFrame: frame => { frames.push(frame); return true }, sendBinary: () => true })
@@ -102,7 +116,7 @@ describe('safe session close RPC', () => {
       ;(await removeRegistryAgent(registry, row.agentId))
     })
     socket.closeAgentService = new CloseAgentService({
-      registry, activity: async () => activity, checkpoint, stop, changed: () => {},
+      registry, activity: async () => ({ activity, dialog: null }), checkpoint, stop, changed: () => {},
     })
     bindCloseRequests(socket)
     const terminals = new TerminalStreamManager({
@@ -308,6 +322,7 @@ describe('agent_update opened: one "last used" for every app', () => {
 
   beforeEach(async () => {
     vi.restoreAllMocks()
+    holdDeadline()
     // Only the clock: the dispatch queue and vi.waitFor still run on real timers.
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(OPENED)
@@ -704,7 +719,6 @@ function serveModels(socket: BackendSocket, over: Parameters<typeof fakeCore>[0]
     dataDir: process.env.ADAPTER_DATA_DIR,
     ...over,
     account: { privateGridName: async () => socket.gridName(), machineName: () => socket.machineName(), ...over.account },
-    clients: { gridModelsChanged: () => { void socket.pushGridModels() }, ...over.clients },
   })
   host.start('models', startModels, core, MODELS_FALLBACKS, MODELS_REQUESTS)
   socket.serviceRouter = (type, payload, asker, reply) => host.route(type, payload, asker, reply)
@@ -744,6 +758,7 @@ function serveOn(socket: BackendSocket, serve: (host: ReturnType<typeof createSe
  *  sealed to it; this stub seals them transparently, so a test reads the reply as the client does, opened. */
 function withSession(socket: BackendSocket, connId: string): void {
   vi.spyOn(gatewayOf(socket).e2ee, 'hasSession').mockImplementation((id) => id === connId)
+  announce(socket, connId, { role: 'web' })
   vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockImplementation((_id, type, requestId, payload) => ({ type, payload: { requestId, ...payload } }))
 }
 
@@ -1057,6 +1072,7 @@ describe('BackendSocket outbound queue', () => {
     const wrapReply = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'models_list_result', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } },
     })
+    announce(socket, 'web-1')
     ws.message({
       t: 'down',
       connId: 'web-1',
@@ -1097,6 +1113,7 @@ describe('BackendSocket outbound queue', () => {
     const envelope = { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } }
     const ask = (type: string, payload: Record<string, unknown>) => {
       unwrap.mockReturnValueOnce({ type, payload })
+      announce(socket, 'web-1')
       ws.message({ t: 'down', connId: 'web-1', frame: { type, payload: envelope } })
     }
 
@@ -1225,6 +1242,7 @@ describe('BackendSocket outbound queue', () => {
     vi.spyOn(gatewayOf(socket).e2ee, 'hasSession').mockImplementation((connId) => connId === 'web-1')
     vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockImplementation((_connId, type) => ({ type, payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'ciphertext' } } }))
     vi.spyOn(gatewayOf(socket).e2ee, 'unwrapDown').mockReturnValueOnce({ type: 'terminal_info', payload: { requestId: 'relay-info', agentId: 'a1' } })
+    announce(socket, 'web-1')
     ws.message({ t: 'down', connId: 'web-1', frame: { type: 'terminal_info', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } } } })
     await vi.waitFor(() => expect(answers.has('relay-info')).toBe(true))
     answers.get('relay-info')!({ error: 'AGENT_NOT_FOUND' })
@@ -1243,6 +1261,7 @@ describe('BackendSocket outbound queue', () => {
     socket.registerLocalClient('local:window', { sendFrame: (frame) => { window.push(frame as Record<string, unknown>); return true }, sendBinary: () => true })
     // A paired client's request, sealed, of a type whose answer carries nothing: answered in the clear.
     vi.spyOn(gatewayOf(socket).e2ee, 'unwrapDown').mockReturnValueOnce({ type: 'nobody_answers', payload: { requestId: 'r-1' } })
+    announce(socket, 'web-1')
     ws.message({ t: 'down', connId: 'web-1', frame: { type: 'nobody_answers', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } } } })
     const answers = () => parseSent(ws).filter((item) => (item.frame as { type?: string })?.type === 'nobody_answers_result')
     await vi.waitFor(() => expect(answers()).toHaveLength(1))
@@ -1268,6 +1287,7 @@ describe('BackendSocket outbound queue', () => {
     const unwrap = vi.spyOn(gatewayOf(socket).e2ee, 'unwrapDown')
     const ask = (connId: string, type: string, payload: Record<string, unknown>) => {
       unwrap.mockReturnValueOnce({ type, payload })
+      announce(socket, connId)
       ws.message({ t: 'down', connId, frame: { type, payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } } } })
     }
     const answers = () => parseSent(ws).filter((item) => (item.frame as { type?: unknown })?.type === 'terminal_info_result')
@@ -1326,6 +1346,7 @@ describe('BackendSocket outbound queue', () => {
     unwrap.mockReturnValueOnce({
       type: 'theme_set', payload: { requestId: 't-1', background: '#171B29', foreground: '#f5f5f5' },
     })
+    announce(socket, 'web-1')
     ws.message({ t: 'down', connId: 'web-1', frame: { type: 'theme_set', payload: envelope } })
     await vi.waitFor(() => {
       expect(wrapReply).toHaveBeenCalledWith('web-1', 'theme_set_result', 't-1', { applied: true })
@@ -1347,13 +1368,14 @@ describe('BackendSocket outbound queue', () => {
     // What goes back names what the person spends and on whose account, so it must leave encrypted.
     // The usage service answers it (services/usage.ts), with a Codex read that starts no codex.
     const socket = relaySocket('token')
-    const codex = { ok: true as const, accountId: null, primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: null }, secondary: null }
+    const codex = { ok: true as const, at: 1, account: null, primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: null }, secondary: null }
     const readings = [
       expect.objectContaining({ provider: 'claude', outcome: 'unreachable', source: 'cli' }),
       { provider: 'codex', account: null, outcome: 'answered', httpStatus: 200, source: 'cli',
-        body: { rate_limit: { primary_window: { used_percent: 42, limit_window_seconds: 18_000, reset_at: null } } } },
+        body: { rate_limit: { primary_window: { used_percent: 42, limit_window_seconds: 18_000, reset_at: null } } },
+        windows: [{ window: 'five_hour', usedPercent: 42, resetsAt: null, at: 1 }] },
     ]
-    serveOn(socket, (host) => host.start('usage', (core, ports) => { ports.usage = { read: async () => ({}), stop: () => {} }; return startUsage(core, { codex: async () => codex, now: Date.now, env: async () => ({}) }) }, fakeCore(), USAGE_FALLBACKS, USAGE_REQUESTS))
+    serveOn(socket, (host) => host.start('usage', (core, ports) => { ports.usage = { read: async () => ({}), stop: () => {} }; return startUsage(core, { codex: async () => codex, claude: async () => ({ ok: false, reason: 'unreadable' }), now: Date.now, env: async () => ({}), profiles: {} }) }, fakeCore(), USAGE_FALLBACKS, USAGE_REQUESTS))
     socket.connect()
     const ws = wsMock.instances[0]
     ws.open()
@@ -1364,6 +1386,7 @@ describe('BackendSocket outbound queue', () => {
     const wrapReply = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'usage_read_result', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } },
     })
+    announce(socket, 'web-1')
     ws.message({
       t: 'down',
       connId: 'web-1',
@@ -1392,6 +1415,7 @@ describe('BackendSocket outbound queue', () => {
     const wrap = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'project_preview_result', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-preview' } },
     })
+    announce(socket, 'viewer-a')
     ws.message({ t: 'down', connId: 'viewer-a', frame: {
       type: 'project_preview', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-request' } },
     } })
@@ -1419,6 +1443,7 @@ describe('BackendSocket outbound queue', () => {
     const wrap = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'git_project_info_result', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-preview' } },
     })
+    announce(socket, 'viewer-a')
     ws.message({ t: 'down', connId: 'viewer-a', frame: {
       type: 'git_project_info', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-request' } },
     } })
@@ -1447,6 +1472,7 @@ describe('BackendSocket outbound queue', () => {
     const wrap = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'scm_project_info_result', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-preview' } },
     })
+    announce(socket, 'viewer-a')
     ws.message({ t: 'down', connId: 'viewer-a', frame: {
       type: 'scm_project_info', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-request' } },
     } })
@@ -1474,6 +1500,7 @@ describe('BackendSocket outbound queue', () => {
     const wrap = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'scm_project_info_result', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-error' } },
     })
+    announce(socket, 'viewer-a')
     ws.message({ t: 'down', connId: 'viewer-a', frame: {
       type: 'scm_project_info', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-request' } },
     } })
@@ -1498,6 +1525,7 @@ describe('BackendSocket outbound queue', () => {
     const wrap = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'git_pull_request_result', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-preview' } },
     })
+    announce(socket, 'viewer-a')
     ws.message({ t: 'down', connId: 'viewer-a', frame: {
       type: 'git_pull_request', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-request' } },
     } })
@@ -1523,6 +1551,7 @@ describe('BackendSocket outbound queue', () => {
     } })
     vi.spyOn(gatewayOf(socket).e2ee, 'hasSession').mockReturnValue(true)
     const wrap = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({ type: 'git_pull_request_result', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-history' } } })
+    announce(socket, 'viewer-a')
     ws.message({ t: 'down', connId: 'viewer-a', frame: { type: 'git_pull_request', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-request' } } } })
     await vi.waitFor(() => expect(wrap).toHaveBeenCalledWith('viewer-a', 'git_pull_request_result', 'history-1', history))
     expect(JSON.stringify(parseSent(ws))).not.toContain('/private/worktree')
@@ -1544,6 +1573,7 @@ describe('BackendSocket outbound queue', () => {
     const wrap = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'git_project_info_result', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-error' } },
     })
+    announce(socket, 'viewer-a')
     ws.message({ t: 'down', connId: 'viewer-a', frame: {
       type: 'git_project_info', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-request' } },
     } })
@@ -1569,6 +1599,7 @@ describe('BackendSocket outbound queue', () => {
     const wrap = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'agent_read_file_result', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-media' } },
     })
+    announce(socket, 'viewer-a')
     ws.message({ t: 'down', connId: 'viewer-a', frame: {
       type: 'agent_read_file', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-request' } },
     } })
@@ -1636,6 +1667,7 @@ describe('BackendSocket outbound queue', () => {
     const wrapReply = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'agents_list_result', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } },
     })
+    announce(socket, 'web-1')
     ws.message({
       t: 'down',
       connId: 'web-1',
@@ -1679,6 +1711,7 @@ describe('BackendSocket outbound queue', () => {
     const wrapReply = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'models_list_result', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } },
     })
+    announce(socket, 'device-1')
     ws.message({
       t: 'down',
       connId: 'device-1',
@@ -1807,6 +1840,7 @@ describe('BackendSocket outbound queue', () => {
     vi.spyOn(gatewayOf(socket).e2ee, 'hasSession').mockReturnValue(true)
     const sealed = { type: 'machine_resources_result', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } } }
     const wrap = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue(sealed)
+    announce(socket, 'paired')
     ws.message({
       t: 'down', connId: 'paired',
       frame: { type: 'machine_resources', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } } },
@@ -2106,16 +2140,17 @@ describe('BackendSocket outbound queue', () => {
     socket.onCreateAgent = vi.fn(async () => ({ ok: false as const, error: 'SPAWN_FAILED' }))
     socket.registerLocalClient('local:started-by', { sendFrame: () => true, sendBinary: () => true })
     try {
-      const agentId = randomUUID(), personId = randomUUID(), hachiId = randomUUID()
+      const agentId = randomUUID(), personId = randomUUID(), olderId = randomUUID()
       socket.handleLocalFrame('local:started-by', { type: 'agent_create', payload: { requestId: 'agent', creationId: agentId, engine: 'codex',
         cwd: '/tmp/work', startedBy: 'agent', parentAgentId: 'parent-agent' } })
       socket.handleLocalFrame('local:started-by', { type: 'agent_create', payload: { requestId: 'person', creationId: personId, engine: 'codex', cwd: '/tmp/work' } })
-      socket.handleLocalFrame('local:started-by', { type: 'agent_create', payload: { requestId: 'hachi', creationId: hachiId, engine: 'claude',
+      // An older client's create said Hachi asked for it (`startedByHachi`, #5466): an agent's launch as any other.
+      socket.handleLocalFrame('local:started-by', { type: 'agent_create', payload: { requestId: 'older', creationId: olderId, engine: 'claude',
         cwd: '/tmp/work', startedBy: 'agent', startedByHachi: true } })
       await vi.waitFor(() => expect(signals.filter(signal => signal.phase === 'start')).toHaveLength(3))
       expect(signals).toContainEqual({ id: agentId, phase: 'start', engine: 'codex', agentStarted: true })
       expect(signals).toContainEqual({ id: personId, phase: 'start', engine: 'codex' })
-      expect(signals).toContainEqual({ id: hachiId, phase: 'start', engine: 'claude', agentStarted: true, hachiStarted: true })
+      expect(signals).toContainEqual({ id: olderId, phase: 'start', engine: 'claude', agentStarted: true })
     } finally {
       await socket.unregisterLocalClient('local:started-by')
       await socket.stop()
@@ -2659,7 +2694,7 @@ describe('BackendSocket outbound queue', () => {
     socket.fromGateway.client('r1', { role: 'web', label: null, identity: 'PUB', direct: false })
     // The same session said again (a label it was paired under, learned later) is not a second arrival.
     socket.fromGateway.client('r1', { role: 'web', label: 'Phone', identity: 'PUB', direct: false })
-    expect(joined).toHaveBeenCalledTimes(1)
+    expect(joined).toHaveBeenCalledExactlyOnceWith('r1')
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     socket.onRemoteAppJoined = () => { throw new Error('replay broke') }
     socket.fromGateway.client('r2', { role: 'web', label: null, identity: 'PUB2', direct: false })
@@ -2696,6 +2731,28 @@ describe('BackendSocket outbound queue', () => {
     socket.sendRemote(asked)
     expect(broadcast).not.toHaveBeenCalled()
     await socket.unregisterLocalClient('local:window')
+    await socket.stop()
+  })
+
+  // A question re-announced to an app that joins goes to it alone (#5300), and only if it may read it: the owner's
+  // apps read every harness's, a guest only its own harnesses' (gateway.ts `broadcast`, as for the whole relay).
+  it('sends a frame for one app away from this desk to that app alone, and to a guest only of its own harnesses', async () => {
+    const socket = relaySocket('token')
+    const broadcast = vi.spyOn(gatewayOf(socket), 'broadcast')
+    socket.agentGuest = (agentId) => (agentId === 'kims' ? 'kim@acme.io' : null)
+    socket.fromGateway.client('owner', { role: 'web', label: null, identity: 'PUB', direct: false, accountOwner: true })
+    socket.fromGateway.client('kim', { role: 'web', label: null, identity: 'KIM', direct: false, guest: 'kim@acme.io' })
+    const open = { type: 'commander_questions_open', payload: { requestIds: ['q1'] } }
+    const owners = { type: 'commander_question', agentId: 'mine', dbSessionId: 's1', payload: { requestId: 'q1' } }
+    const kims = { type: 'commander_question', agentId: 'kims', dbSessionId: 's2', payload: { requestId: 'q2' } }
+    for (const frame of [open, owners, kims]) {
+      socket.sendRemote(frame, 'owner')
+      socket.sendRemote(frame, 'kim')
+      socket.sendRemote(frame, 'gone')
+    }
+    expect(broadcast.mock.calls).toEqual([
+      [open, undefined, 'owner'], [owners, undefined, 'owner'], [kims, 'kim@acme.io', 'owner'], [kims, 'kim@acme.io', 'kim'],
+    ])
     await socket.stop()
   })
 
@@ -3611,7 +3668,7 @@ describe('a move onto a grid model asks models where it goes', () => {
   function daemon(moveTarget: ModelsPort['moveTarget'] | null, apiTarget: ModelsPort['apiTarget'] = () => Promise.reject(new Error('no APIs'))) {
     const socket = relaySocket('token')
     const moved = vi.fn()
-    if (moveTarget) socket.models = () => ({ annotation: () => null, lists: () => Promise.reject(new Error('no lists')), moveTarget, moved, apiTarget })
+    if (moveTarget) socket.models = () => ({ annotation: () => null, moveTarget, moved, apiTarget })
     const retargeted = vi.fn(async (_request: { agentId: string; grid: unknown }) => ({ ok: true as const }))
     socket.onRetargetAgent = retargeted
     const frames: Array<Record<string, unknown>> = []
@@ -3708,32 +3765,7 @@ describe('a move onto a grid model asks models where it goes', () => {
   })
 })
 
-describe('the models lists pushed to the windows', () => {
-  it('pushes each window the list in the form it asked for, as models built it; nothing while models is off or failing', async () => {
-    const socket = relaySocket('token')
-    const rows: Array<Record<string, unknown>> = []
-    const plain: Array<Record<string, unknown>> = []
-    socket.registerLocalClient('local:rows', { sendFrame: (frame) => { rows.push(frame); return true }, sendBinary: () => true })
-    socket.registerLocalClient('local:plain', { sendFrame: (frame) => { plain.push(frame); return true }, sendBinary: () => true })
-    // A window that draws row state says so when it asks for the list.
-    socket.handleLocalFrame('local:rows', { type: 'grid_models_list', payload: { requestId: 'r1', rowState: true } })
-    await vi.waitFor(() => expect(rows.some((frame) => frame.type === 'grid_models_list_result')).toBe(true))
-    rows.length = 0
-    plain.length = 0
-
-    await socket.pushGridModels()
-    socket.models = () => ({ ...MODELS_OFF, lists: async () => ({ plain: { form: 'plain' }, rowState: { form: 'rows' } }) })
-    await socket.pushGridModels()
-    expect(rows).toEqual([{ type: 'grid_models_changed', payload: { form: 'rows' } }])
-    expect(plain).toEqual([{ type: 'grid_models_changed', payload: { form: 'plain' } }])
-    socket.models = () => MODELS_OFF
-    await socket.pushGridModels()
-    expect(rows).toHaveLength(1)
-    await socket.unregisterLocalClient('local:rows')
-    await socket.unregisterLocalClient('local:plain')
-    await socket.stop()
-  })
-
+describe('the agents\' frames and the grid commands\' handshake', () => {
   it('carries models\' note on the grid an agent is on in every frame it builds, and none while models is off', async () => {
     const socket = relaySocket('token')
     const grid = { baseUrl: 'https://fixture.invalid/g/n1/relay/v1', model: 'm' }
@@ -3745,6 +3777,18 @@ describe('the models lists pushed to the windows', () => {
     await socket.stop()
   })
 
+  // #6170: a row says its last turn failed from the frames this socket sent, until the next turn.
+  it('says on an agent\'s row that its last turn failed, from the end it sent, until its next turn', async () => {
+    const socket = relaySocket('token')
+    const agent = { agentId: 'a-fail', sessionId: 's-fail', engine: 'codex', cwd: '/tmp', runtimes: [], registeredAt: 1, active: true } as unknown as RegisteredSession
+    expect(await socket.toProject(agent)).not.toHaveProperty('lastTurn')
+    socket.send({ type: 'turn_ended', agentId: 'a-fail', dbSessionId: 's-fail', payload: { error: true } })
+    expect(await socket.toProject(agent)).toMatchObject({ lastTurn: 'failed' })
+    socket.send({ type: 'turn_started', agentId: 'a-fail', dbSessionId: 's-fail', payload: { userMessage: 'again' } })
+    expect(await socket.toProject(agent)).not.toHaveProperty('lastTurn')
+    await socket.stop()
+  })
+
   // `agents_list`, the launch replies and the updates build frames here; only pushed frames carried it (E2E 2026-11-10).
   it('carries the engine\'s own workspace in every frame it builds', async () => {
     const socket = relaySocket('token')
@@ -3752,6 +3796,20 @@ describe('the models lists pushed to the windows', () => {
     expect((await socket.toProject(agent)).workspace).toBeUndefined()
     socket.workspaceProvider = (s) => (s.sessionId === 'agent:main:plain' ? '/root/.openclaw/workspace' : null)
     expect((await socket.toProject(agent)).workspace).toBe('/root/.openclaw/workspace')
+    await socket.stop()
+  })
+
+  it('publishStoppedAgent names the shell on the devices\' agent_deleted only when given one (#5545)', async () => {
+    const socket = relaySocket('token')
+    const commander = vi.spyOn(socket, 'sendCommander')
+    const agent = { agentId: 'a-stop', sessionId: 's-stop', engine: 'claude', cwd: '/tmp', runtimes: [], registeredAt: 1, active: true } as unknown as RegisteredSession
+    await socket.publishStoppedAgent(agent, 'shell-1')
+    await socket.publishStoppedAgent(agent)
+    // Strict: a key present with no value is not "no field".
+    expect(commander.mock.calls.map(([frame]) => frame)).toStrictEqual([
+      { type: 'agent_deleted', payload: { agentId: 'a-stop', stoppedIn: 'shell-1' } },
+      { type: 'agent_deleted', payload: { agentId: 'a-stop' } },
+    ])
     await socket.stop()
   })
 
@@ -3793,7 +3851,7 @@ describe('the connect burst with no network', () => {
     bindAgentList(socket)
     // A grid name that never comes, as a grid read that never lands; and a Codex that never answers, asked
     // of the usage service beside models.
-    serveModels(socket, { account: { privateGridName: () => new Promise<null>(() => {}) } }).start('usage', (core, ports) => { ports.usage = { read: async () => ({}), stop: () => {} }; return startUsage(core, { codex: () => new Promise(() => {}), now: Date.now, env: async () => ({}) }) }, fakeCore(), USAGE_FALLBACKS, USAGE_REQUESTS)
+    serveModels(socket, { account: { privateGridName: () => new Promise<null>(() => {}) } }).start('usage', (core, ports) => { ports.usage = { read: async () => ({}), stop: () => {} }; return startUsage(core, { codex: () => new Promise(() => {}), claude: async () => ({ ok: false, reason: 'unreadable' }), now: Date.now, env: async () => ({}), profiles: {} }) }, fakeCore(), USAGE_FALLBACKS, USAGE_REQUESTS)
     const frames: Array<Record<string, unknown>> = []
     socket.registerLocalClient('local:burst', { sendFrame: (frame) => { frames.push(frame); return true }, sendBinary: () => true })
 
@@ -4017,6 +4075,7 @@ describe('agent_recent replies', () => {
     const wrapReply = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'agent_recent_result', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } },
     })
+    announce(socket, 'conn-1')
     ws.message({ t: 'down', connId: 'conn-1', frame: { type: 'agent_recent', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } } } })
     await vi.waitFor(() => expect(wrapReply).toHaveBeenCalled())
     await socket.stop()
@@ -4059,6 +4118,7 @@ describe('request sources', () => {
           projectSource: 'worktree', gitSource: '/PRIVATE_FOLDER', ...(surface === 'phone' ? { usageSurface: 'phone' } : {}) } }
         if (surface === 'phone') {
           vi.spyOn(gatewayOf(socket).e2ee, 'unwrapDown').mockReturnValue(frame)
+          announce(socket, 'phone-creation-report')
           ws.message({ t: 'down', connId: 'phone-creation-report', frame: { type: 'agent_create', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } } } })
         } else socket.handleLocalFrame('local:creation-report', frame)
         await vi.waitFor(() => expect(signals).toContainEqual({ id: creationId, phase: 'failed', failure: 'other', code: 'worktree_failed' }))
@@ -4087,6 +4147,7 @@ describe('request sources', () => {
     })
     vi.spyOn(gatewayOf(socket).e2ee, 'hasSession').mockReturnValue(true)
     vi.spyOn(gatewayOf(socket).e2ee, 'sessionRole').mockReturnValue('web')
+    announce(socket, 'conn-1')
     ws.message({ t: 'down', connId: 'conn-1', frame: { type: 'session_search', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } } } })
     await vi.waitFor(() => expect(counted).toContain('search_requests'))
     await socket.stop()
@@ -4115,6 +4176,7 @@ describe('request sources', () => {
     const handed: Array<[Record<string, unknown>, ((outcome: 'started' | 'held') => void) | undefined]> = []
     socket.messageProvider = (payload, receipt) => { handed.push([payload, receipt]) }
     for (const n of [1, 2]) {
+      announce(socket, 'conn-1')
       ws.message({ t: 'down', connId: 'conn-1', frame: { type: 'message', payload: { __e2e: { v: 1, k: 's', n, ct: 'ciphertext' } } } })
     }
     await vi.waitFor(() => expect(handed).toHaveLength(2))
@@ -4125,6 +4187,25 @@ describe('request sources', () => {
     expect(JSON.stringify(counted)).not.toContain('PRIVATE')
     await socket.stop()
     vi.restoreAllMocks()
+  })
+
+  // #6162: a message's pictures are paths the gateway checked and kept, set by it alone on the frame it hands the core. A window on
+  // this computer names none.
+  it('hands on a message\'s pictures from the gateway, and never a window\'s', async () => {
+    const socket = relaySocket('token')
+    const pictures = ['/kept/picture-a.png']
+    const handed: Array<Record<string, unknown>> = []
+    socket.messageProvider = (payload) => { handed.push(payload) }
+    socket.registerLocalClient('local:app', { sendFrame: () => true, sendBinary: () => true })
+    socket.handleLocalFrame('local:app', { type: 'message', payload: { agentId: 'a1', content: 'hi', pictures } })
+    await vi.waitFor(() => expect(handed).toHaveLength(1))
+    expect(handed[0]?.pictures).toBeUndefined()
+    announce(socket, 'conn-1', { role: 'web' })
+    await socket.fromGateway.frame('conn-1', { type: 'message', payload: { agentId: 'a1', content: 'hi', pictures } }, 'relay', 'web')
+    await vi.waitFor(() => expect(handed).toHaveLength(2))
+    expect(handed[1]).toEqual({ agentId: 'a1', content: 'hi', pictures })
+    await socket.unregisterLocalClient('local:app')
+    await socket.stop()
   })
 })
 
@@ -4249,6 +4330,20 @@ describe('question_response reports what became of the answer', () => {
     await socket.unregisterLocalClient('local:hn')
   })
 
+  it('tells who sent a Stop with a request how it ended, and one without a request nothing', async () => {
+    const { socket } = harness()
+    const mine: unknown[] = []
+    socket.registerLocalClient('local:stop', { sendFrame: (frame) => { mine.push(frame); return true }, sendBinary: () => true })
+    bindCancelRequest(socket, async (id) => id === 'a1')
+    for (const payload of [{ agentId: 'a1', requestId: 's1' }, { agentId: 'a2', requestId: 's2' }, { agentId: 'a1' }]) {
+      await dispatchDown(socket, { type: 'cancel', payload }, 'local:stop', 'local')
+    }
+    await vi.waitFor(() => expect(mine).toEqual([
+      { type: 'cancel_result', payload: { requestId: 's1', ok: true } }, { type: 'cancel_result', payload: { requestId: 's2', ok: false } }]))
+    await socket.unregisterLocalClient('local:stop')
+    await socket.unregisterLocalClient('local:hn')
+  })
+
   it('replies ok once the answer was typed', async () => {
     const { socket, dispatch, results } = harness()
     bindQuestionResponse(socket, vi.fn(async () => ({ ok: true as const })))
@@ -4288,6 +4383,7 @@ describe('question_response reports what became of the answer', () => {
       type: 'question_response_result', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'ciphertext' } },
     })
 
+    announce(socket, 'dial-1')
     ws.message(sealedDown(socket, 'dial-1', 'question_response', { requestId: 'q_0badf00d', agentId: 'a1', answers: { q: 'Yes' } }))
 
     await vi.waitFor(() => {
@@ -4324,6 +4420,65 @@ describe('question_response reports what became of the answer', () => {
       })])
     })
     await socket.stop()
+  })
+
+  // A client may only watch its agent's terminal (`terminal_open` with `watch: true`) and still answer. In a Codex
+  // form a number answers the question it stands on and goes to the next: an Enter after it answered that next one too (#6262).
+  it('a client that only watches answers Codex\'s form by the number alone', async () => {
+    const pane = (name: string) => readFileSync(new URL(`./engines/codex/__fixtures__/form-${name}-0.180.0-80x30.txt`, import.meta.url), 'utf8')
+    const panes = [pane('1-of-2'), pane('2-of-2')]
+    const read = (capture: string) => screenFor('codex').inspect(capture).question as QuestionView
+    const session = { agentId: 'a-form', sessionId: 's-form', engine: 'codex', active: true, registeredAt: Date.now(),
+      runtimes: [{ backend: 'tmux', paneId: '%7303' }], primaryRuntimeKey: 'tmux:default:%7303' } as unknown as RegisteredSession
+    const socket = relaySocket('token')
+    const frames: Array<{ type: string; payload: Record<string, unknown> }> = []
+    socket.registerLocalClient('local:phone', { sendFrame: (frame) => { frames.push(frame as typeof frames[number]); return true }, sendBinary: () => true })
+    const terminals = new TerminalStreamManager({
+      terminals: { openStream: async () => ({ state: 'succeeded', value: {
+        runtime: { backend: 'tmux', paneId: '%7303' }, beginSnapshot: () => {}, endSnapshot: () => {}, close: async () => {},
+        snapshot: async () => ({ state: 'succeeded', value: { bytes: Buffer.from(panes[0]), cols: 80, rows: 30 } }),
+      } }) } as unknown as TerminalBackendCoordinator,
+      resolveAgent: (id) => id === session.agentId ? session : undefined,
+      sendTarget: (_connId, type, payload) => { frames.push({ type, payload }); return true },
+      sendBinaryTarget: () => true,
+      streamingAvailable: true,
+    })
+    socket.setTerminalStreamManager(terminals)
+    // Codex as measured: a number answers its question and moves on; Enter answers the one it stands on by its first row.
+    let at = 0
+    const keys: string[] = [], answered: string[] = []
+    const controller = new AskQuestionController({
+      getSession: () => session, asking: () => 'turn|', acquireControl: () => () => {}, wait: async () => {},
+      sendText: async () => false, sendKey: async () => false,
+      capture: async () => panes[at] ?? '› Ask Codex to do anything\n',
+      readQuestion: async (_, capture) => read(capture),
+      questionControlFor: () => ({ apply: (step) => createQuestionControl(async () => {}).apply(step, {
+        text: async () => false,
+        key: async (key) => {
+          keys.push(key)
+          const row = at < panes.length ? read(panes[at]).rows.find(({ number }) => number === (key === 'Enter' ? '1' : key)) : undefined
+          if (row) { answered.push(row.label); at++ }
+          return true
+        },
+      }) }),
+    })
+    bindQuestionResponse(socket, (payload) => controller.answer(payload))
+    try {
+      await terminals.handleFrame('local:phone', 'terminal_open', {
+        requestId: 'chat', protocolVersion: 3, agentId: session.agentId, cols: 80, rows: 30, takeover: false, watch: true,
+      })
+      expect(frames.find((f) => f.type === 'terminal_ready')?.payload).toMatchObject({ readOnly: true })
+      const requestId = questionRequestId(session.sessionId, read(panes[0]), 'turn|')
+      await dispatchDown(socket, { type: 'question_response', payload: {
+        agentId: session.agentId, requestId, answers: { 'Where should the tomatoes go?': 'South wall' } } }, 'local:phone', 'local')
+      await vi.waitFor(() => expect(frames.find((f) => f.type === 'question_response_result')?.payload).toEqual({ requestId, ok: true }))
+      expect(keys).toEqual(['2'])
+      // The second question is still the person's to answer.
+      expect(answered).toEqual(['South wall'])
+    } finally {
+      await socket.unregisterLocalClient('local:phone')
+      await socket.stop()
+    }
   })
 })
 
@@ -4405,6 +4560,18 @@ describe('relay down-frames are default-deny: sealed, or the backend\'s own', ()
     expect(core.terminals.open).not.toHaveBeenCalled()
   })
 
+  // A Stop from a phone is the app's, from a second phone too (#6252): either lets the person's next message take the place of
+  // the words it put back.
+  it('tells the Stop of each paired phone it is an app\'s', async () => {
+    const { socket, dispatch } = harness()
+    const cancelled: string[] = []
+    bindCancelRequest(socket, async (target, source) => { cancelled.push(`${target} ${source}`); return true })
+    vi.spyOn(gatewayOf(socket).e2ee, 'sessionRole').mockReturnValue('web')
+    await dispatch(sealedDown(socket, 'web-1', 'cancel', { agentId: 'a1' }).frame, 'web-1')
+    await dispatch(sealedDown(socket, 'web-2', 'cancel', { agentId: 'a1' }).frame, 'web-2')
+    await vi.waitFor(() => expect(cancelled).toEqual(['a1 app', 'a1 app']))
+  })
+
   // Launch flags run as the owner: only the owner's own app may send them (core/agents/launches.ts decides from this).
   it.each(['agent_restart', 'agent_resume'])('tells the launch provider whether a %s came from the owner\'s own app, never a device or an agent\'s own CLI', async type => {
     const { socket, dispatch } = harness()
@@ -4425,6 +4592,30 @@ describe('relay down-frames are default-deny: sealed, or the backend\'s own', ()
     socket.handleLocalFrame('local:tool', { type, payload: { requestId: 'r', agentId: 'a1' } })
     await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(4))
     expect(provider.mock.calls.slice(1).map(call => call[3])).toEqual([{ ownerApp: false }, { ownerApp: true }, { ownerApp: false }])
+    await socket.unregisterLocalClient('local:app')
+    await socket.unregisterLocalClient('local:tool')
+  })
+
+  // A Codex home's settings run commands as the owner: only the owner's own app may name one this machine does not list.
+  it('tells the create provider whether an agent_create came from the owner\'s own app, never a device or an agent\'s own CLI', async () => {
+    const { socket, dispatch } = harness()
+    const provider = vi.fn(async (_payload: Record<string, unknown>, _asker: { ownerApp: boolean }, reply: (result: Record<string, unknown>) => void) => reply({}))
+    socket.createProvider = provider
+    const role = vi.spyOn(gatewayOf(socket).e2ee, 'sessionRole')
+    const create = { requestId: 'r', engine: 'codex', codexHome: '/homes/other', ownerApp: true }
+    role.mockReturnValue('web')
+    await dispatch(sealedDown(socket, 'web-1', 'agent_create', create).frame, 'web-1')
+    await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(1))
+    role.mockReturnValue('device')
+    await dispatch(sealedDown(socket, 'device-1', 'agent_create', create).frame, 'device-1')
+    await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(2))
+    const sink = { sendFrame: () => true, sendBinary: () => true }
+    expect(socket.registerLocalClient('local:app', sink)).toBe(true)
+    expect(socket.registerLocalClient('local:tool', sink, { tool: true })).toBe(true)
+    socket.handleLocalFrame('local:app', { type: 'agent_create', payload: create })
+    socket.handleLocalFrame('local:tool', { type: 'agent_create', payload: create })
+    await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(4))
+    expect(provider.mock.calls.map(([, asker]) => asker.ownerApp)).toEqual([true, false, true, false])
     await socket.unregisterLocalClient('local:app')
     await socket.unregisterLocalClient('local:tool')
   })
@@ -4510,9 +4701,9 @@ describe('relay down-frames are default-deny: sealed, or the backend\'s own', ()
     socket.registerLocalClient('local:app', { sendFrame: () => true, sendBinary: () => true })
     await dispatch({ type: 'message', payload: { content: 'hi', agentId: 'a1' } }, 'local:app', 'local')
     // With what became of it, for its measurement.
-    expect(onMessage).toHaveBeenCalledWith('a1', 'hi', expect.any(Function))
+    expect(onMessage).toHaveBeenCalledWith('a1', 'hi', expect.any(Function), undefined, null)
     await dispatch({ type: 'message', payload: { content: 'task in A', agentId: 'a1', tabId: 'swarm-a' } }, 'local:app', 'local')
-    expect(onMessage).toHaveBeenLastCalledWith('a1', 'task in A', expect.any(Function))
+    expect(onMessage).toHaveBeenLastCalledWith('a1', 'task in A', expect.any(Function), undefined, null)
   })
 })
 
@@ -4562,5 +4753,50 @@ describe('opening the app', () => {
     await socket.unregisterLocalClient('local:tui')
     socket.observeProduct('local:tui', flow)
     expect(counted).toHaveLength(4)
+  })
+})
+
+// The question watcher reads again for each window that attaches (core/main.ts): once a connection, never for a tool.
+describe('a window on this computer attaching', () => {
+  it('is told the core once per connection, as a window and not a tool, and its going once', async () => {
+    const socket = relaySocket('fixture')
+    const told = vi.fn()
+    socket.onLocalClient = told
+    const sink = { sendFrame: () => true, sendBinary: () => true }
+    socket.registerLocalClient('local:window', sink)
+    socket.registerLocalClient('local:window', sink)
+    socket.registerLocalClient('local:tool', sink, { tool: true })
+    socket.registerLocalClient('local:tui', sink, { surface: 'tui' })
+    expect(told.mock.calls).toEqual([['local:window', true], ['local:tui', true]])
+    for (const connId of ['local:window', 'local:tool', 'local:tui']) await socket.unregisterLocalClient(connId)
+    expect(told.mock.calls.slice(2)).toEqual([['local:window', false], ['local:tui', false]])
+    await socket.stop()
+  })
+})
+
+// #6217: a message from an app goes with that app's own puts, so it names who sent it as a stream names who put: the
+// identity a paired app proved, this computer's Desktop, or nobody for a `harness` tool, whose puts mark nothing.
+describe('a message\'s sender', () => {
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('a message names its sender: the paired identity, this computer\'s Desktop, or none for a tool', async () => {
+    const socket = relaySocket('fixture')
+    const handed: unknown[] = []
+    socket.messageProvider = (_payload, _receipt, client) => { handed.push(client) }
+    const sink = { sendFrame: () => true, sendBinary: () => true }
+    socket.registerLocalClient('local:window', sink)
+    socket.registerLocalClient('local:tool', sink, { tool: true })
+    vi.spyOn(gatewayOf(socket).e2ee, 'hasSession').mockImplementation((connId) => connId === 'phone-1')
+    vi.spyOn(gatewayOf(socket).e2ee, 'sessionRole').mockReturnValue('web')
+    announce(socket, 'phone-1', { identity: 'identity-a' })
+    const message = { agentId: 'a1', content: 'hello', marksPuts: true }
+    await dispatchDown(socket, { type: 'message', payload: message }, 'local:window')
+    await dispatchDown(socket, { type: 'message', payload: message }, 'local:tool')
+    await dispatchDown(socket, sealedDown(socket, 'phone-1', 'message', message).frame, 'phone-1')
+    expect(handed).toEqual(['local', null, 'identity-a'])
+    expect(['local:window', 'local:tool', 'phone-1', 'local:gone', 'phone-gone'].map((connId) => socket.clientKey(connId)))
+      .toEqual(['local', null, 'identity-a', null, null])
+    for (const connId of ['local:window', 'local:tool']) await socket.unregisterLocalClient(connId)
+    await socket.stop()
   })
 })

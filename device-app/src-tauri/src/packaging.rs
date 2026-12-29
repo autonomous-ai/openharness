@@ -41,6 +41,15 @@ fn windows_installs_per_user_as_harness_device() {
     assert_eq!(windows["windows"]["nsis"]["installMode"], "currentUser");
 }
 
+/// The updater runs the Windows installer quiet (`/S`), not passive (`/P`): a passive install shows NSIS's own boxes, as
+/// its "Error writing file" on a full disk, and waits there for a person; a quiet one answers them itself and fails, and
+/// the hooks put the old app back (#5444). Installed per user, a quiet install asks for no administrator.
+#[test]
+fn the_windows_update_installs_quiet() {
+    assert_eq!(config("tauri.conf.json")["plugins"]["updater"]["windows"], json!({ "installMode": "quiet" }));
+    assert_eq!(config("tauri.windows.conf.json")["bundle"]["windows"]["nsis"]["installMode"], "currentUser");
+}
+
 /// The publisher is what Windows shows in Settings > Apps and in the exe's details. Up to 0.1.14 it was "autonomous",
 /// the identifier's second part; the identifier stays, so installed apps keep updating. Tauri keeps the install folder
 /// under the publisher's key, so the hooks move it from the old key, and an install over an older one finds it.
@@ -52,6 +61,76 @@ fn windows_shows_autonomous_inc_as_the_publisher() {
     let nsis = &config("tauri.windows.conf.json")["bundle"]["windows"]["nsis"];
     assert_eq!(nsis["installerHooks"], "windows/installer-hooks.nsh");
     assert!(file("windows/installer-hooks.nsh").contains(r"Software\autonomous\Harness Device"));
+}
+
+/// The installer's hooks are read where Tauri includes them, before it defines MAINBINARYNAME and BUNDLEID, and their
+/// .onInstFailed is a function, compiled there: so they write the app's names out, the same as the app's own, and use
+/// no other.
+#[test]
+fn the_windows_installer_hooks_write_out_the_apps_own_names() {
+    let hooks = file("windows/installer-hooks.nsh");
+    let identifier = config("tauri.conf.json")["identifier"].as_str().unwrap().to_string();
+    // Whole lines, so a Windows checkout's CRLF reads the same.
+    for define in [
+        format!("!define HARNESS_BUNDLE_ID \"{identifier}\""),
+        format!("!define HARNESS_EXE \"{}.exe\"", env!("CARGO_PKG_NAME")),
+        format!("!define HARNESS_ASIDE \"{}\"", crate::update::MOVED_ASIDE),
+    ] {
+        assert!(hooks.lines().any(|line| line == define), "{define}");
+    }
+    for tauris in ["${MAINBINARYNAME}", "${BUNDLEID}"] {
+        assert!(!hooks.contains(tauris), "{tauris}");
+    }
+}
+
+/// Tauri's template adds the folder of its own plugin, nsis_tauri_utils, only after it includes the hooks, so
+/// .onInstFailed, compiled at the include, cannot call it and makensis fails (#5444). NSIS's own plugins, as System,
+/// are in the default folder and can be called anywhere.
+#[test]
+fn the_windows_installer_hooks_call_no_plugin_of_tauris() {
+    assert!(!file("windows/installer-hooks.nsh").contains("nsis_tauri_utils::"));
+}
+
+/// A start of the old app that fails is seen (#5444): NSIS's Exec only sets the error flag, which nothing read, so a
+/// held update's relaunch that never ran left no trace. The hooks start it with CreateProcessW, which returns once the
+/// process exists, and log one line either way, a failure with Windows' error and a code.
+#[test]
+fn the_windows_installer_hooks_log_whether_the_old_app_started() {
+    let hooks = file("windows/installer-hooks.nsh");
+    let start = &hooks[hooks.find("!macro HARNESS_START_HELD").unwrap()..];
+    let start = &start[..start.find("!macroend").unwrap()];
+    assert!(start.contains("System::Call 'kernel32::CreateProcessW("));
+    assert!(start.contains("!insertmacro HARNESS_LOG \"update: started the old app\""));
+    assert!(start.contains("did not start (error $"));
+    assert!(start.contains("(code update-start-failed)\""));
+    assert!(!hooks.lines().any(|line| line.trim_start().starts_with("Exec")));
+}
+
+/// Tauri's template declares its variables, as $UpdateMode, only after it includes the hooks, so .onInstFailed,
+/// compiled at the include, would read one as plain text, never 1 (#5444): it reads only the hooks' own.
+#[test]
+fn the_windows_installer_hooks_on_inst_failed_reads_no_variable_of_tauris() {
+    let hooks = file("windows/installer-hooks.nsh");
+    let failed = &hooks[hooks.find("Function .onInstFailed").unwrap()..];
+    let failed = &failed[..failed.find("FunctionEnd").unwrap()];
+    for tauris in ["$PassiveMode", "$UpdateMode", "$NoShortcutMode", "$WixMode", "$OldMainBinaryName"] {
+        assert!(!failed.contains(tauris), "{tauris}");
+    }
+}
+
+/// System reads a parameter as its type, its source, then its destination, `.` standing for either one left out: so
+/// `*i 0 .r3` passes 0 and writes back nowhere, and $3 is never set. HARNESS_OUR_APPS read K32EnumProcesses' byte count
+/// and GetExitCodeProcess's code so, never set, and found no Harness Device of the install's file (#5444). A parameter
+/// with a source writes back as `*i 0 r3`; one with none as `*i .r3`.
+#[test]
+fn the_windows_installer_hooks_give_no_parameter_a_source_and_a_dot() {
+    let hooks = file("windows/installer-hooks.nsh");
+    for line in hooks.lines().filter(|line| line.trim_start().starts_with("System::Call")) {
+        for parameter in line.split([',', '(', ')']) {
+            let fields: Vec<&str> = parameter.split_whitespace().collect();
+            assert!(!(fields.len() > 2 && fields[2].starts_with('.')), "{line}");
+        }
+    }
 }
 
 #[test]

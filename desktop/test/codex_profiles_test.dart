@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/accounts/account_lines.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/engine_availability.dart';
@@ -50,7 +51,7 @@ void main() {
         folder: '/work',
         codexHome: '/accounts/two',
       ),
-      contains('Update the harness CLI'),
+      pickUpdateLine('machine-remote'),
     );
     machine.engines.replace(const [
       EngineAvailability(

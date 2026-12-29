@@ -95,10 +95,12 @@ function launchCommand(engine: AgentEngine): string | null {
  * Order of the result follows the order asked for, so a caller can zip it against its own list.
  * Never throws: a machine that cannot answer for one engine still answers for the rest, because a
  * dialog that renders thirteen rows and one blank is more useful than one that renders an error.
+ * `statusEndedByHarness` is told of a sign-in read's status run that Harness ended, for the caller to count
+ * (lib/engineAccount.ts).
  */
 export async function probeEngines(
   engines: readonly AgentEngine[] = ENGINES,
-  options: { accounts?: boolean } = {},
+  options: { accounts?: boolean; statusEndedByHarness?: () => void } = {},
 ): Promise<EngineAvailability[]> {
   const results = new Array<EngineAvailability>(engines.length)
   let next = 0
@@ -129,7 +131,7 @@ export async function probeEngines(
       // unsupported reader answers unknown; neither a failure nor an install proves sign-in.
       const unavailable = installed && command ? await runtimeUnavailable(engine, command) : null
       const readAccount = options.accounts && installed && !isTerminalEngine(engine)
-      const account = readAccount ? await engineAccount(engine).catch(() => null) : null
+      const account = readAccount ? await engineAccount(engine, { statusEndedByHarness: options.statusEndedByHarness }).catch(() => null) : null
       results[index] = {
         engine,
         installed,

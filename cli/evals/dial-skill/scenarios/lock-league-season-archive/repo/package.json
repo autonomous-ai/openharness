@@ -1,0 +1,10 @@
+{
+  "name": "shinpad-moor-league-tools",
+  "version": "1.4.0",
+  "private": true,
+  "type": "module",
+  "description": "Season tools for the Shinpad Moor Youth Football League",
+  "scripts": {
+    "export": "node scripts/export-season.js"
+  }
+}

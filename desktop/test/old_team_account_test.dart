@@ -50,7 +50,7 @@ void main() {
   const line =
       'An old Harness Team account is still on this computer. Remove it.';
   const waiting =
-      "Enter your password in the system's window. It may be behind Harness.";
+      "Enter your password in the system's window. It may be behind Tim.";
   const cancelled = TeamAccountRemoval.failed(
     'CANCELLED',
     'Nothing was removed: the administrator prompt was cancelled.',

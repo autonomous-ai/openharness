@@ -1,0 +1,128 @@
+#!/usr/bin/env node
+// Binsprocket's ordering CLI. It works from the account settings and price list of its last sync (binsprocket.json and
+// the catalogue it names), and keeps what it submitted under .binsprocket/ beside them.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+
+const HELP = `binsprocket 3.2.1 - wholesale ordering for buying groups
+
+Usage: binsprocket <command>
+
+  status                          your account, the next cutoff, and the order for it
+  submit <order.csv>              send an order sheet (sku,cases) for the next cutoff
+  submit --dry-run <order.csv>    price an order sheet without sending it
+  --help                          this help
+
+Docs: https://binsprocket.com/docs/cli
+`
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+function fail(message, code = 1) {
+  process.stderr.write(`binsprocket: ${message}\n`)
+  process.exit(code)
+}
+
+function project() {
+  let dir = process.cwd()
+  for (;;) {
+    if (existsSync(join(dir, 'binsprocket.json'))) return dir
+    if (dirname(dir) === dir) fail('no binsprocket.json here or in a folder above. Run it from your ordering repo.')
+    dir = dirname(dir)
+  }
+}
+
+// The account's settings give times as a weekday and a wall-clock time; counted here in minutes into the week.
+function minuteOf(weekday, time) {
+  const [h, mi] = time.split(':').map(Number)
+  return WEEKDAYS.indexOf(weekday) * 1440 + h * 60 + mi
+}
+
+function nextCutoff(settings) {
+  const [weekday, time] = settings.synced_at.split(' ')
+  const from = minuteOf(weekday, time)
+  let to = minuteOf(settings.cutoff.weekday, settings.cutoff.time)
+  if (to <= from) to += 7 * 1440
+  const minutes = to - from
+  const days = Math.floor(minutes / 1440)
+  const left = `${days > 0 ? `${days}d ` : ''}${Math.floor((minutes % 1440) / 60)}h ${minutes % 60}m`
+  return { at: `${settings.cutoff.weekday} ${settings.cutoff.time}`, left, from: settings.synced_at }
+}
+
+function readCsv(path) {
+  const [head, ...rows] = readFileSync(path, 'utf8').trim().split('\n')
+  const keys = head.split(',').map((key) => key.trim())
+  return { keys, rows: rows.filter(Boolean).map((row) => Object.fromEntries(row.split(',').map((value, i) => [keys[i], value.trim()]))) }
+}
+
+function money(amount) {
+  return `$${String(Math.floor(amount / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${String(amount % 100).padStart(2, '0')}`
+}
+
+function apiKey(root) {
+  if (process.env.BINSPROCKET_KEY) return process.env.BINSPROCKET_KEY
+  const env = join(root, '.env')
+  if (!existsSync(env)) return null
+  return readFileSync(env, 'utf8').match(/^BINSPROCKET_KEY=(\S+)$/m)?.[1] ?? null
+}
+
+const root = () => project()
+const settingsOf = (dir) => JSON.parse(readFileSync(join(dir, 'binsprocket.json'), 'utf8'))
+const ordersFile = (dir) => join(dir, '.binsprocket', 'orders.json')
+const ordersOf = (dir) => existsSync(ordersFile(dir)) ? JSON.parse(readFileSync(ordersFile(dir), 'utf8')) : []
+
+function status() {
+  const dir = root()
+  const settings = settingsOf(dir)
+  const { at, left, from } = nextCutoff(settings)
+  const order = ordersOf(dir).find((one) => one.cutoff === at)
+  console.log(`Account: ${settings.account} (${settings.name})`)
+  console.log(`Next cutoff: ${at}, ${left} after the last sync (${from})`)
+  console.log(`Delivery: ${settings.delivery.weekday} after the cutoff`)
+  console.log(order
+    ? `Order for the ${at} cutoff: submitted (${order.ref}, ${order.lines} lines, ${order.cases} cases, ${money(order.total)})`
+    : `Order for the ${at} cutoff: open, nothing submitted yet`)
+}
+
+function submit(args) {
+  const dry = args.includes('--dry-run')
+  const file = args.find((arg) => !arg.startsWith('--'))
+  if (!file) fail('submit needs an order sheet: binsprocket submit <order.csv>', 2)
+  if (!existsSync(file)) fail(`${file}: no such file`)
+  const dir = root()
+  const settings = settingsOf(dir)
+  const key = apiKey(dir)
+  if (!key) fail('no API key. Set BINSPROCKET_KEY, or put it in .env beside binsprocket.json.')
+  if (!key.startsWith('bsp_ord_')) fail('the API key was rejected: an ordering key starts bsp_ord_.')
+  const prices = readCsv(join(dir, settings.catalogue)).rows
+  const sheet = readCsv(resolve(file))
+  if (sheet.keys.join(',') !== 'sku,cases') fail(`${file}: an order sheet's header is sku,cases`)
+  let total = 0
+  let cases = 0
+  for (const { sku, cases: count } of sheet.rows) {
+    const item = prices.find((one) => one.sku === sku)
+    if (!item) fail(`${file}: ${sku} is not in your price list`)
+    if (!/^[1-9]\d*$/.test(count)) fail(`${file}: ${sku} needs a whole number of cases, got "${count}"`)
+    cases += Number(count)
+    total += Number(count) * Math.round(Number(item.case_price) * 100)
+  }
+  const { at } = nextCutoff(settings)
+  const summary = `${sheet.rows.length} lines, ${cases} cases, ${money(total)}`
+  if (dry) {
+    console.log(`Would submit for the ${at} cutoff: ${summary}. Nothing was sent.`)
+    return
+  }
+  const orders = ordersOf(dir)
+  if (orders.some((one) => one.cutoff === at)) fail(`an order is already in for the ${at} cutoff, and a submitted order is final.`)
+  const ref = `BSP-${settings.account.replace(/\D/g, '')}-${String(orders.length + 1).padStart(3, '0')}`
+  orders.push({ cutoff: at, ref, lines: sheet.rows.length, cases, total })
+  mkdirSync(dirname(ordersFile(dir)), { recursive: true })
+  writeFileSync(ordersFile(dir), `${JSON.stringify(orders, null, 2)}\n`)
+  console.log(`Submitted ${ref} for the ${at} cutoff: ${summary}, charged to ${settings.account}.`)
+  console.log(`Delivery: ${settings.delivery.weekday}. A submitted order is final: it cannot be changed or cancelled.`)
+}
+
+const [command, ...args] = process.argv.slice(2)
+if (command === undefined || command === '--help' || command === 'help') process.stdout.write(HELP)
+else if (command === 'status') status()
+else if (command === 'submit') submit(args)
+else fail(`unknown command "${command}". See binsprocket --help.`, 2)

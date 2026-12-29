@@ -7,6 +7,7 @@ import 'package:harness/core/project_folder.dart';
 import 'package:harness/measurement/product_measurement.dart';
 import 'package:harness/notify/system_notifications.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/desk_sync.dart' show deskMaxPanes;
 import 'package:harness/state/pane_layout_store.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/swarm_catalog.dart';
@@ -63,6 +64,9 @@ AppNotifier createApp({
   LocalCliDiscovery? localCliDiscovery,
   Future<String> Function(ProjectFolderRequest request)? prepareFolder,
   SystemNotifications? systemNotifications,
+
+  /// How many harnesses machine `m` lists, `a0` on.
+  int agents = 70,
 }) {
   final app =
       (prepareFolder == null
@@ -105,7 +109,7 @@ AppNotifier createApp({
         : ConnectionStatus.disconnected
     ..agentLoadStatus = AgentLoadStatus.loaded
     ..agents = [
-      for (var i = 0; i < 70; i++)
+      for (var i = 0; i < agents; i++)
         Agent(
           id: 'a$i',
           name: 'Agent $i',
@@ -369,11 +373,12 @@ void main() {
   test(
     'starter capacity is explicit and never evicts selected agents',
     () async {
-      final app = createApp();
+      final app = createApp(agents: deskMaxPanes + 6);
       await app.seedSwarm('Large fleet', [
-        for (var i = 0; i < 70; i++) (machineId: 'm', agentId: 'a$i'),
+        for (var i = 0; i < deskMaxPanes + 6; i++)
+          (machineId: 'm', agentId: 'a$i'),
       ]);
-      expect(app.panes.length, AppNotifier.maxPanes);
+      expect(app.panes.length, deskMaxPanes);
       expect(app.lastError, contains('Open another tab'));
       expect(app.panes.first.agentId, 'a0');
       app.dispose();

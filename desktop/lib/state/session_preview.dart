@@ -103,6 +103,7 @@ class SessionPreviewStore extends ChangeNotifier {
   final _records = <SessionPreviewKey, SessionPreview>{};
   final _queue = <SessionPreviewKey>{};
   final _inFlight = <SessionPreviewKey>{};
+  final _askAgain = <SessionPreviewKey>{};
   Timer? _publish;
   bool _disposed = false;
 
@@ -142,6 +143,18 @@ class SessionPreviewStore extends ChangeNotifier {
       _queue.remove(_queue.last);
     }
     _drain();
+  }
+
+  /// Its agent has news a read made before it lacks (a turn's recap): ask
+  /// again even inside [freshFor], after a read still in flight.
+  void refresh(SessionPreviewKey key) {
+    if (_disposed) return;
+    read(key)?._attemptedAt = null;
+    if (_inFlight.contains(key)) {
+      _askAgain.add(key);
+    } else {
+      warm([key], prioritize: true);
+    }
   }
 
   void _drain() {
@@ -211,6 +224,7 @@ class SessionPreviewStore extends ChangeNotifier {
       }
     } finally {
       _inFlight.remove(key);
+      if (_askAgain.remove(key)) refresh(key);
       _drain();
     }
   }
@@ -301,6 +315,7 @@ class SessionPreviewStore extends ChangeNotifier {
   void clear() {
     _records.clear();
     _queue.clear();
+    _askAgain.clear();
     _publish?.cancel();
     _publish = null;
   }

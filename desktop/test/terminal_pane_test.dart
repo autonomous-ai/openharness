@@ -6,6 +6,7 @@ import 'package:harness/core/config.dart';
 import 'package:harness/core/local_key_value_store.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/desk_sync.dart';
 import 'package:harness/state/pane_layout_store.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_session.dart';
@@ -152,15 +153,18 @@ void main() {
       expect(frames, isEmpty);
     });
 
-    test('closing focused pane selects replacement, then clears last pane', () async {
-      await app.assignAgentToPane(null, 'm1', 'a');
-      await app.assignAgentToPane(null, 'm1', 'b');
-      frames.clear();
-      await app.closePane(app.focusedPane!.id);
-      expect(frames, [('m1', 'a')]);
-      await app.closePane(app.focusedPane!.id);
-      expect(frames.last, ('m1', null));
-    });
+    test(
+      'closing focused pane selects replacement, then clears last pane',
+      () async {
+        await app.assignAgentToPane(null, 'm1', 'a');
+        await app.assignAgentToPane(null, 'm1', 'b');
+        frames.clear();
+        await app.closePane(app.focusedPane!.id);
+        expect(frames, [('m1', 'a')]);
+        await app.closePane(app.focusedPane!.id);
+        expect(frames.last, ('m1', null));
+      },
+    );
 
     test('closing background pane does not change the voice target', () async {
       await app.assignAgentToPane(null, 'm1', 'a');
@@ -177,38 +181,47 @@ void main() {
       expect(frames, [('m1', null), ('m2', 'c')]);
     });
 
-    test('machine-only pane clears focus even without its own connection', () async {
-      await app.assignAgentToPane(null, 'm1', 'a');
-      frames.clear();
-      app.showMachinePane('m2');
-      expect(frames, [('m1', null)]);
-      app.focusPane(app.paneOfAgent('m1', 'a')!.id);
-      app.showMachinePane('m2');
-      expect(frames, [('m1', null), ('m1', 'a'), ('m1', null)]);
-    });
+    test(
+      'machine-only pane clears focus even without its own connection',
+      () async {
+        await app.assignAgentToPane(null, 'm1', 'a');
+        frames.clear();
+        app.showMachinePane('m2');
+        expect(frames, [('m1', null)]);
+        app.focusPane(app.paneOfAgent('m1', 'a')!.id);
+        app.showMachinePane('m2');
+        expect(frames, [('m1', null), ('m1', 'a'), ('m1', null)]);
+      },
+    );
 
-    test('deleted focused agent reports replacement and clears when empty', () async {
-      await app.assignAgentToPane(null, 'm1', 'a');
-      await app.assignAgentToPane(null, 'm1', 'b');
-      frames.clear();
-      await app.handleMachineEventForTest('m1', {
-        'type': 'agent_deleted',
-        'payload': {'agentId': 'b'},
-      });
-      expect(frames, [('m1', 'a')]);
-      await app.handleMachineEventForTest('m1', {
-        'type': 'agent_deleted',
-        'payload': {'agentId': 'a'},
-      });
-      expect(frames.last, ('m1', null));
-    });
+    test(
+      'deleted focused agent reports replacement and clears when empty',
+      () async {
+        await app.assignAgentToPane(null, 'm1', 'a');
+        await app.assignAgentToPane(null, 'm1', 'b');
+        frames.clear();
+        await app.handleMachineEventForTest('m1', {
+          'type': 'agent_deleted',
+          'payload': {'agentId': 'b'},
+        });
+        expect(frames, [('m1', 'a')]);
+        await app.handleMachineEventForTest('m1', {
+          'type': 'agent_deleted',
+          'payload': {'agentId': 'a'},
+        });
+        expect(frames.last, ('m1', null));
+      },
+    );
 
-    test('refocusing selected pane reasserts agent without opening terminal', () async {
-      await app.assignAgentToPane(null, 'm1', 'a');
-      frames.clear();
-      app.focusPane(app.focusedPane!.id);
-      expect(frames, [('m1', 'a')]);
-    });
+    test(
+      'refocusing selected pane reasserts agent without opening terminal',
+      () async {
+        await app.assignAgentToPane(null, 'm1', 'a');
+        frames.clear();
+        app.focusPane(app.focusedPane!.id);
+        expect(frames, [('m1', 'a')]);
+      },
+    );
   });
 
   test('selecting an agent already on screen focuses it instead of reopening', () async {
@@ -262,21 +275,39 @@ void main() {
     // once already (four, then nine when ⌘1–⌘9 became the way to reach a tile),
     // and a test that hardcodes it fails for the change rather than for a bug.
     final app = _notifier();
-    final ids = [for (var i = 0; i <= AppNotifier.maxPanes; i++) 'a$i'];
+    final ids = [for (var i = 0; i <= deskMaxPanes; i++) 'a$i'];
     _machine(app, 'm1', ids);
 
     for (final id in ids) {
       await app.assignAgentToPane(null, 'm1', id);
     }
-    expect(app.panes.length, AppNotifier.maxPanes);
+    expect(app.panes.length, deskMaxPanes);
     expect(app.canAddPane, isFalse);
     // The ones that fit are the ones asked for FIRST — the last request is
     // refused, rather than evicting a tile the user is looking at.
-    expect(
-      app.panes.map((pane) => pane.agentId),
-      ids.take(AppNotifier.maxPanes),
-    );
+    expect(app.panes.map((pane) => pane.agentId), ids.take(deskMaxPanes));
     app.dispose();
+  });
+
+  test('a saved tab of 129 panes restores 128', () async {
+    final storage = _MemoryStore();
+    final app = _notifier(layout: PaneLayoutStore(storage: storage));
+    for (var i = 0; i <= deskMaxPanes; i++) {
+      app.panes.add(
+        TerminalPane(id: 1000 + i, machineId: 'm1', agentId: 'a$i'),
+      );
+    }
+    app.persistLayoutForTest();
+    // Let the fire-and-forget write land.
+    await Future<void>.delayed(Duration.zero);
+    app.dispose();
+
+    final again = _notifier(layout: PaneLayoutStore(storage: storage));
+    addTearDown(again.dispose);
+    await again.restorePaneLayoutForTest();
+
+    expect(again.panes, hasLength(deskMaxPanes));
+    expect(again.panes.last.agentId, 'a${deskMaxPanes - 1}');
   });
 
   test('closing a tile hands focus to a neighbour, not to nothing', () async {
@@ -336,35 +367,44 @@ void main() {
     app.dispose();
   });
 
-  test('a store tab is remembered as the store, and comes back as one', () async {
-    final storage = _MemoryStore();
-    final app = _notifier(layout: PaneLayoutStore(storage: storage));
-    app.openStore();
-    expect(app.activeSwarm.isStore, isTrue);
-    await Future<void>.delayed(Duration.zero);
-    final layout = jsonDecode(storage.values['swarm_layout_v1']!);
-    expect(layout['swarms'][0]['kind'], 'store');
-    app.dispose();
+  test(
+    'a store tab is remembered as the store, and comes back as one',
+    () async {
+      final storage = _MemoryStore();
+      final app = _notifier(layout: PaneLayoutStore(storage: storage));
+      app.openStore();
+      expect(app.activeSwarm.isStore, isTrue);
+      await Future<void>.delayed(Duration.zero);
+      final layout = jsonDecode(storage.values['swarm_layout_v1']!);
+      expect(layout['swarms'][0]['kind'], 'store');
+      app.dispose();
 
-    final again = _notifier(layout: PaneLayoutStore(storage: storage));
-    await again.restorePaneLayoutForTest();
-    expect(again.swarms.where((s) => s.isStore).length, 1, reason: 'the store, once');
-    expect(again.swarms.where((s) => s.isStore).single.name, 'Harness Store');
-    again.dispose();
+      final again = _notifier(layout: PaneLayoutStore(storage: storage));
+      await again.restorePaneLayoutForTest();
+      expect(
+        again.swarms.where((s) => s.isStore).length,
+        1,
+        reason: 'the store, once',
+      );
+      expect(again.swarms.where((s) => s.isStore).single.name, 'Harness Store');
+      again.dispose();
 
-    // A layout that somehow holds two store tabs brings back one — and an
-    // empty tab named for the store, saved by a build before tabs had a kind,
-    // counts as the store rather than as an empty harness tab.
-    final doubled = jsonDecode(storage.values['swarm_layout_v1']!) as Map<String, dynamic>;
-    final rows = List<dynamic>.from(doubled['swarms'] as List);
-    rows.add({...(rows.first as Map), 'id': 'swarm-99'}..remove('kind'));
-    doubled['swarms'] = rows;
-    storage.values['swarm_layout_v1'] = jsonEncode(doubled);
-    final once = _notifier(layout: PaneLayoutStore(storage: storage));
-    await once.restorePaneLayoutForTest();
-    expect(once.swarms.where((s) => s.isStore).length, 1);
-    once.dispose();
-  });
+      // A layout that somehow holds two store tabs brings back one — and an
+      // empty tab named for the store, saved by a build before tabs had a kind,
+      // counts as the store rather than as an empty harness tab.
+      final doubled = jsonDecode(
+        storage.values['swarm_layout_v1']!,
+      ) as Map<String, dynamic>;
+      final rows = List<dynamic>.from(doubled['swarms'] as List);
+      rows.add({...(rows.first as Map), 'id': 'swarm-99'}..remove('kind'));
+      doubled['swarms'] = rows;
+      storage.values['swarm_layout_v1'] = jsonEncode(doubled);
+      final once = _notifier(layout: PaneLayoutStore(storage: storage));
+      await once.restorePaneLayoutForTest();
+      expect(once.swarms.where((s) => s.isStore).length, 1);
+      once.dispose();
+    },
+  );
 
   test('the layout is remembered, and machine tiles are not', () async {
     final storage = _MemoryStore();
@@ -427,11 +467,11 @@ void main() {
     () async {
       final storage = _MemoryStore()
         ..values['terminal_pane_layout'] = jsonEncode([
-          for (var i = 0; i <= PaneLayoutStore.maxPanes; i++)
+          for (var i = 0; i <= deskMaxPanes; i++)
             {'machineId': 'm1', 'agentId': 'a$i'},
         ]);
       final entries = await PaneLayoutStore(storage: storage).load();
-      expect(entries.length, PaneLayoutStore.maxPanes);
+      expect(entries.length, deskMaxPanes);
     },
   );
 

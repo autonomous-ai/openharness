@@ -1,0 +1,15 @@
+{
+  "name": "Griddlemarsh Street Food Festival",
+  "days": ["Saturday", "Sunday"],
+  "pitches_agreed": "Committee, the meeting after #41 closed",
+  "pitches": [
+    { "size": "3m x 3m", "fee_pence": 12000 },
+    { "size": "3m x 6m", "fee_pence": 19000 },
+    { "size": "6m x 6m", "fee_pence": 32000 }
+  ],
+  "trading": {
+    "open": "11:00",
+    "close": "22:30",
+    "source": "Premises licence GM/LIC/114: last service 22:30, site clear by 23:30"
+  }
+}

@@ -287,6 +287,15 @@ impl Runner {
                 });
                 shared.answer(Event::LoginItem(registered.is_ok()));
             }
+            // On the caller's thread, in order: a click's read says what its change left.
+            Effect::ReadLoginItem => shared.answer(Event::StartsAtLogin(shared.doors.login_item.is_on())),
+            Effect::SetLoginItem(on) => {
+                let did = shared.doors.login_item.set(on);
+                shared.doors.log.line(&match did {
+                    Ok(did) => format!("login item: {did}"),
+                    Err(error) => format!("login item: {error}"),
+                });
+            }
             // On the caller's thread, in order: a later save never lands before an earlier one.
             Effect::Save(saved) => {
                 if let Err(error) = shared.doors.state.save(&saved) {
@@ -589,7 +598,7 @@ mod tests {
     use crate::app::App;
     use crate::front::{FrontSource, NoFront};
     use crate::install::{FINISH_IN_TERMINAL, GETTING_READY, INSTALLING_TMUX, NOT_INSTALLED, Place, Run, Shell, runs};
-    use crate::loginitem::LoginItem;
+    use crate::loginitem::{LoginItem, TURNED_OFF, TURNED_ON};
     use crate::open::Opener;
     use crate::state::StateFile;
     use crate::tabs::{LATE_WRITE, NoTabs, Selected, TYPING_QUEUED, TabApp, TabError, TabScripts, Written};
@@ -656,6 +665,8 @@ mod tests {
         /// How many times the login item was refreshed, and whether a refresh changes it.
         refreshed: AtomicUsize,
         refresh_changes: AtomicBool,
+        /// The login item, as the system has it.
+        starts_at_login: AtomicBool,
     }
 
     impl Doubles {
@@ -708,6 +719,18 @@ mod tests {
                 return Err("Login item not set (error 1).".into());
             }
             Ok(self.refresh_changes.load(Ordering::SeqCst))
+        }
+
+        fn is_on(&self) -> Result<bool, String> {
+            Ok(self.starts_at_login.load(Ordering::SeqCst))
+        }
+
+        fn set(&self, on: bool) -> Result<&'static str, String> {
+            if self.failing() {
+                return Err("Login item not set (error 1).".into());
+            }
+            self.starts_at_login.store(on, Ordering::SeqCst);
+            Ok(if on { TURNED_ON } else { TURNED_OFF })
         }
     }
 
@@ -1231,6 +1254,21 @@ mod tests {
     }
 
     #[test]
+    fn a_click_sets_the_login_item_and_a_read_tells_what_it_became() {
+        let w = world();
+        for (on, said) in [(true, "login item: turned on"), (false, "login item: turned off")] {
+            assert_eq!(w.runner.run(Effect::SetLoginItem(on)), None);
+            assert!(w.logged(said));
+            assert_eq!(w.answer(Effect::ReadLoginItem), Event::StartsAtLogin(Ok(on)));
+        }
+        // A failure is one line with its code, and the item is where the system has it.
+        w.doubles.failing.store(true, Ordering::SeqCst);
+        assert_eq!(w.runner.run(Effect::SetLoginItem(true)), None);
+        assert!(w.logged("login item: Login item not set (error 1)."));
+        assert_eq!(w.answer(Effect::ReadLoginItem), Event::StartsAtLogin(Ok(false)));
+    }
+
+    #[test]
     fn an_install_tells_its_steps() {
         let w = world();
         *w.doubles.prints.lock().unwrap() = vec!["▸ Installing the managed tmux into /x".into()];
@@ -1310,6 +1348,8 @@ mod tests {
             Effect::OpenUrl("https://id.example/a".into()),
             Effect::OpenDesktop,
             Effect::RegisterLoginItem,
+            Effect::ReadLoginItem,
+            Effect::SetLoginItem(true),
             Effect::Save(Saved::default()),
             Effect::Log("menu: Quit".into()),
             Effect::ExportLogs,

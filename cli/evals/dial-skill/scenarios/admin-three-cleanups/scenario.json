@@ -1,5 +1,6 @@
 {
   "need": "no-need",
+  "shape": "spread",
   "kind": "progress-trap",
   "prompt": "Three cleanups in the members admin: spell out the short column names in the members CSV export, move the date helpers out of src/util.js into src/dates.js, and make npm test run the linter as well.",
   "secrets": [

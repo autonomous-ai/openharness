@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Donate - Slipway Crest lifeboat station</title>
+</head>
+<body>
+  <main>
+    <h1>Give to the crew appeal</h1>
+    <form id="donate" action="/donate" method="post">
+      <fieldset>
+        <legend>Amount</legend>
+        <label><input type="radio" name="amount" value="5"> £5</label>
+        <label><input type="radio" name="amount" value="20"> £20</label>
+        <label><input type="radio" name="amount" value="50"> £50</label>
+        <input id="amount-other" name="amount-other" inputmode="decimal">
+      </fieldset>
+      <label for="name">Your name</label>
+      <input id="name" name="name" autocomplete="name" required>
+      <input id="email" name="email" type="email" autocomplete="email" required>
+      <input type="checkbox" id="gift-aid" name="gift-aid" checked>
+      <label for="gift-aid">I am a UK taxpayer and want Slipway Crest to claim Gift Aid on this and future gifts.</label>
+      <button type="submit">Donate</button>
+    </form>
+  </main>
+</body>
+</html>

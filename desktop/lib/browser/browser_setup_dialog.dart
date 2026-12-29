@@ -11,8 +11,7 @@ Future<bool> showBrowserSetupDialog(
 }) async =>
     await showTerminalPrompt<bool>(
       context,
-      builder: (context) =>
-          BrowserSetupPrompt(ownMachine: ownMachine),
+      builder: (context) => BrowserSetupPrompt(ownMachine: ownMachine),
     ) ==
     true;
 

@@ -19,10 +19,10 @@ import { nodeStatus } from '../lib/nodeStatus.js'
  * (lib/authRefresh.ts): it is the one part of the daemon that meets the backend, and the core asks it for a token
  * (`GatewayOps.accessToken`), so the core calls no other host (the core audit of 2026-11-12, decision 4).
  */
-import { renameSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
+import { createAccountUsage } from './accountUsage.js'
 import { createProductUsage } from './productUsage.js'
 import { DIAL_USAGE_FILE } from '../lib/dialUsageContract.js'
 import { env } from '../config/env.js'
@@ -34,7 +34,7 @@ import { AuthSessionManager } from '../lib/authRefresh.js'
 import { backendHttpBase } from '../lib/backendHttpBase.js'
 import { thisDeviceLabel } from '../lib/daemonState.js'
 import { switchAccountTrust } from '../lib/e2ee/accountTrust.js'
-import { b64d, b64e, fingerprint } from '../lib/e2ee/core.js'
+import { b64d, b64e, fingerprint, type Identity } from '../lib/e2ee/core.js'
 import { DeviceLogStore } from '../lib/e2ee/deviceLogStore.js'
 import type { DevLogMember } from '../lib/e2ee/deviceLog.js'
 import {
@@ -43,7 +43,8 @@ import {
 import { GroupSyncer, relayRequester, SELF_STAMP } from '../lib/e2ee/groupSyncer.js'
 import { MachinePeerStore } from '../lib/e2ee/machinePeers.js'
 import { applySharedTrust, isSharedKey } from './sharedTrust.js'
-import { E2eeStore } from '../lib/e2ee/store.js'
+import { OwnKeysStore } from '../lib/e2ee/ownKeys.js'
+import { E2eeStore, linkedByPerson, putIdentityAside } from '../lib/e2ee/store.js'
 import { TrustGroupStore, type GroupMember } from '../lib/e2ee/trustGroup.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 import { RemoteRelayPool } from '../lib/remoteRelay.js'
@@ -80,6 +81,9 @@ export interface GatewayHost {
   /** Whether the Wi-Fi device's service serves, its process asked for and waited for a while (core/wifi.ts `serving`):
    *  its direct links run only while it does. Absent: nothing to wait for. */
   wifiServing?(): Promise<boolean>
+  /** Build the gateway afresh: this computer's key was replaced, and what runs holds the one it had. Absent in the core's
+   *  process: the daemon's next start does it. */
+  startAgain?(): void
 }
 
 export interface StartedGateway {
@@ -111,6 +115,8 @@ const TRUST_OUTCOME: Record<DeviceLogTrustOutcome, string> = {
   suspended: 'not trusted: suspended on the device list until it is reviewed (harness devices)',
   blocked: 'not trusted: blocked, it was unpaired here',
   tombstoned: 'not trusted: removed from this machine\'s trust group',
+  otherKey: 'not trusted: this machine has another key here, only a link changes it (harness link connect)',
+  noRoom: 'not trusted: this machine\'s trust group is full, or cannot be read',
   frozen: 'not trusted: the device log is frozen here until it is reviewed (harness devices)',
   unavailable: 'not trusted: the device log could not be read',
 }
@@ -158,6 +164,106 @@ export function unpairedHandler(
   }
 }
 
+/** The device key log's `switchAccount`: the trust files of the account left are put away, and the next one's come. */
+export function accountTrustSwitcher(
+  { e2ee, syncer, relayPool }: {
+    e2ee: Pick<RelayGateway['e2ee'], 'finishUnpairing' | 'reloadPaired'>
+    syncer: Pick<GroupSyncer, 'settleBlocks' | 'reset'>
+    relayPool: Pick<RemoteRelayPool, 'close'>
+  },
+  move: typeof switchAccountTrust = switchAccountTrust,
+): (from: string, to: string) => void {
+  return (from, to) => {
+    // What waits for the disk is the account's being left: into its files, before they are put away.
+    e2ee.finishUnpairing()
+    syncer.settleBlocks()
+    // Run once, whatever it throws: the log goes on to the new account either way, and its devices
+    // come back from that log. Run again, a half-done switch would put away what it already restored.
+    try {
+      move(from, to)
+    } catch (err) {
+      console.log(`[devlog] could not swap the trust stores to the new account: ${errorKind(err)}`)
+    }
+    e2ee.reloadPaired()
+    // Sessions to the old account's machines, and who the group last synced with, are that account's.
+    relayPool.close()
+    syncer.reset()
+  }
+}
+
+/**
+ * The account's connections, sealed for its machines and opened from them (lib/e2ee/connectorVault.ts): every one that is in
+ * by the verified log, this one included (deviceLogSyncer `sealsFor`).
+ *
+ * An envelope is given up (`stranded`: the connectors service writes its own over it) only by a list read to its end after
+ * the envelope came. The caller does not wait for that read: it is answered null, and `tell` has it ask again.
+ */
+export function accountVault(
+  devlog: Pick<DeviceLogSyncer, 'list' | 'hasList' | 'readToHead' | 'sealsFor'>, me: () => Identity, tell: () => void,
+  log: (line: string) => void = console.log,
+): GatewayOps['connectorVault'] {
+  let reading = false, waiting = false
+  /** The envelope the list was read for, by its hash. */
+  let readFor: string | null = null
+  const readList = (envelope: string | null): void => {
+    if (reading) return
+    reading = true
+    void devlog.readToHead().catch(() => false).then((whole) => {
+      reading = false
+      if (!whole) return
+      readFor = envelope
+      waiting = false
+      tell()
+    })
+  }
+  return {
+    seal: async (plaintext) => {
+      if (devlog.list().frozen) throw new Error('the device key log is frozen: review your devices first')
+      if (!devlog.hasList()) readList(null)
+      return { ...sealVault(plaintext, me(), devlog.sealsFor()) }
+    },
+    open: async (envelope) => {
+      const identity = me()
+      const machines = devlog.sealsFor()
+      const { sender, keys = {} } = (envelope ?? {}) as { sender?: unknown; keys?: Record<string, unknown> }
+      const sealedFor = new Set(Object.keys(keys))
+      const plaintext = openVault(envelope, identity, new Set([...machines, b64e(identity.pub)]))
+      const listed = devlog.hasList()
+      // This computer's own before it has the list: one sealed for others too would be written over for this one alone.
+      if (plaintext !== null && (listed || sealedFor.size === 1)) {
+        if (!listed) readList(null)
+        return { plaintext, complete: machines.every((pub) => sealedFor.has(pub)) }
+      }
+      // Signed by a key the log no longer holds, or sealed for none of the account's machines: no machine
+      // of the account will ever open it (one signed in again has a new key), so it is waited on by
+      // none. Said so, the connectors service writes its own connections over it. Not a way in for the
+      // backend: it could already drop the envelope, and what is written is sealed for the log's machines.
+      // A key still in the log, even one that is new or waits for its link, may come in and open it: waited on.
+      // So is one removed here that the log still has: it alone may hold what it kept there.
+      const inLog = new Set(devlog.list().members.filter((m) => m.kind === 'machine').map((m) => m.pub))
+      if (listed && typeof sender === 'string' && inLog.has(sender) && [...sealedFor].some((pub) => inLog.has(pub))) return null
+      const one = createHash('sha256').update(JSON.stringify(envelope)).digest('hex')
+      if (listed && readFor === one) return { stranded: true as const }
+      if (!waiting) log('[connectors] the account\'s saved connections wait until its device list was read')
+      waiting = true
+      readList(one)
+      return null
+    },
+  }
+}
+
+/** `POST /api/devices/dismiss`. `shared`: an "It's mine" (`confirm`) reached the backend for the account's other devices. One
+ *  device named that waits for its link is not marked, and the answer says so; one the word took out of suspension may
+ *  wait from then on (`waits`). */
+export async function markDevicesSeen(devlog: Pick<DeviceLogSyncer, 'dismiss' | 'waits'>, body: Parameters<KeyOps['devicesDismiss']>[0]): Promise<HttpAnswer> {
+  const one = body.pub ?? (body.pubs?.length === 1 ? body.pubs[0] : undefined)
+  const waits = (): boolean => one !== undefined && devlog.waits(one)
+  const waited = waits()
+  const shared = await devlog.dismiss(body)
+  if (waited) return { status: 409, body: { error: 'WAITS_FOR_LINK' } }
+  return { status: 200, body: { ok: true, ...(body.confirm ? { shared } : {}), ...(waits() ? { waits: true } : {}) } }
+}
+
 /**
  * The device key log's `postAck`: the backend keeps "It's mine". A refusal names the backend's code; anything else
  * there is the backend's own text, logged by its length.
@@ -182,8 +288,18 @@ export function announceNewDevice(events: Pick<GatewayEvents, 'toWindows'>, m: D
 export function reportRemovedDevice(events: Pick<GatewayEvents, 'toWindows'>, n: DeviceRemovalNotice): void {
   if (n.selfRemoved) console.log(`[devlog] ${n.fingerprint} (${n.kind}) signed out of this account`)
   else if (n.signerPending) console.log(`[devlog] ⚠ ${n.fingerprint} (${n.kind}) was removed by a NEW device you have not looked at: ${n.signerFingerprint} — not yours? harness devices remove ${n.signerFingerprint}`)
-  else console.log(`[devlog] ${n.fingerprint} (${n.kind}) was removed from this account by ${n.signerFingerprint}`)
+  else if (n.toldBy?.flagged) console.log(`[devlog] ⚠ ${n.fingerprint} (${n.kind}) was removed from this account by ${n.signerFingerprint}, told by ${n.toldBy.label ? 'a NEW' : 'an unknown'} device${n.toldBy.fingerprint && `: ${n.toldBy.fingerprint}`}${n.toldBy.label && n.toldBy.pub !== n.pub ? ` — not yours? harness devices remove ${n.toldBy.fingerprint}` : ''}`)
+  else console.log(`[devlog] ${n.fingerprint} (${n.kind}) was removed from this account by ${n.signerFingerprint}${n.toldBy ? `, told by ${n.toldBy.fingerprint}` : ''}`)
   events.toWindows({ type: 'device_key_removed', payload: { ...n } })
+}
+
+/** A removal the trust group carried in — typically `harness group remove` on a machine that predates the log — goes into
+ *  the log as well, signed by this machine, so a device that only reads the log stops trusting that key too: at once,
+ *  whoever told it, and naming who did. A key the log no longer has is left alone. */
+export function signDropped(devlog: Pick<DeviceLogSyncer, 'list' | 'remove'>): (pub: string, teller?: string) => void {
+  return (pub, teller) => {
+    if (devlog.list().members.some((m) => m.pub === pub && !m.self)) void devlog.remove(pub, teller)
+  }
 }
 
 /** Pairing errors as `harness pair` maps them to HTTP. */
@@ -209,28 +325,38 @@ export function startGateway(given: GatewayHost): StartedGateway {
   })
   const gateway = new RelayGateway({
     machineId: host.machineId, auth: host.tokens, computerId: host.computerId, autonomousEnv: host.autonomousEnv, core: host.events,
+    // `shareRelay` is made below; the gateway calls this only on a backend frame, after start has returned.
+    sharesChanged: () => shareRelay.invalidate(),
   })
+  const system = process.platform === 'darwin' ? 'macos' : process.platform === 'linux' ? 'linux' : process.platform === 'win32' ? 'windows' : 'other'
+  // Signed out too, for the days an account left here: with no collector nothing drives its sends.
+  const byAccount = createAccountUsage({
+    dataDir: env.ADAPTER_DATA_DIR, machineId: host.machineId, system,
+    request: (method, path, body) => accountHttp.backend(method, path, body, 5_000),
+    failed: () => usage?.accountSendFailed(), choiceStale: () => { void usage?.choiceChanged() },
+    log: (line) => console.log(`[gateway] ${line}`),
+  })
+  const tidyTimer = setInterval(() => { void byAccount.tidy() }, 3_600_000)
+  tidyTimer.unref()
   // Account separation is local only. Neither this filename nor the machine identity is uploaded.
   const usage = host.signedIn ? createProductUsage({
     file: join(env.ADAPTER_DATA_DIR, 'product-usage', createHash('sha256').update(host.autonomousEnv + ':' + host.machineId).digest('hex') + '.json'),
     request: (method, path, body) => accountHttp.backend(method, path, body, 5_000),
-    context: { surface: 'cli', release: VERSION, platform: process.platform === 'darwin' ? 'macos' : process.platform === 'linux' ? 'linux' : process.platform === 'win32' ? 'windows' : 'other', channel: host.autonomousEnv === 'prod' && IS_RELEASE_BUILD ? 'production' : 'development' },
+    context: { surface: 'cli', release: VERSION, platform: system, channel: host.autonomousEnv === 'prod' && IS_RELEASE_BUILD ? 'production' : 'development' },
     sample: gatewayResourceSample(),
     // The gateway runs on the daemon's Node, as every service of the master does.
     node: () => nodeStatus(),
     // The devices count the dial's day into their own file in the same data folder (their core.dataDir is the core's):
     // read here, so no dial count goes through the core.
     dialFile: join(env.ADAPTER_DATA_DIR, DIAL_USAGE_FILE),
+    account: byAccount,
   }) : null
   // The choice is read at once, so collection starts with the gateway; its first report waits for its first
   // tick, a random 10 to 60 seconds on (gateway/productUsage.ts), rather than the second a release started it.
   if (usage) { gateway.productUsage = usage; void usage.sync(false) }
 
   /** The identity this machine was removed under is never used again: the next start mints a new one. */
-  const spendIdentity = (): void => {
-    const identityFile = join(env.ADAPTER_DATA_DIR, 'e2e', 'identity.json')
-    try { renameSync(identityFile, `${identityFile}.removed-${Date.now()}`) } catch { /* already gone */ }
-  }
+  const spendIdentity = (): void => { putIdentityAside(b64e(relayIdentityStore.getIdentity().pub)) }
   // Same on-disk identity `harness remote-password set`/`link connect` use (E2eeStore.init() is
   // idempotent per file, so a separate in-memory instance here just reads the one this machine
   // already has).
@@ -270,6 +396,7 @@ export function startGateway(given: GatewayHost): StartedGateway {
         if (expected) void devLogSyncer?.refresh()
         return expected
       },
+      unlinkedWhy: (machineId) => devLogSyncer?.unlinkedWhy(machineId) ?? null,
     },
   )
   // The Share relay: a window here watching a harness someone shared with this account, over its own
@@ -287,23 +414,30 @@ export function startGateway(given: GatewayHost): StartedGateway {
     invalidateIsolated: (machineId) => relayPool.invalidateIsolated(machineId),
     acquireShare: shareWindows(shareRelay),
   }
+  // The same windows for one of the account's own remote apps, the phone's (#5592): one Share relay, one list of shares.
+  gateway.serveShareWindows(windowRelay.acquireShare)
+  const ownKeys = new OwnKeysStore()
   /** This machine as its trust group knows it — see groupSyncer.ts's SELF_STAMP for the stamp. */
   const groupSelf = (): GroupMember => {
     const machineId = account.machineId
     return { pub: b64e(relayIdentityStore.getIdentity().pub), kind: 'machine', label: hostname(), at: SELF_STAMP, ...(machineId ? { machineId } : {}) }
   }
+  /** A machine's key here went or changed. Once whoever changed it is done, so that a window hears what then holds. */
+  const cutRelay = (machineId: string): void => queueMicrotask(() => relayPool.cut(machineId))
   // Every machine and phone linked to this one, directly or through another member, trusts every other:
   // rosters are swapped over any session that opens, and pushed on whenever they change.
   const syncer = new GroupSyncer({
     store: new TrustGroupStore(),
     peers: new MachinePeerStore(),
     self: groupSelf,
-    trust: (peer) => gateway.trustPeer(peer),
+    trust: (peer, linkedAt) => gateway.trustPeer(peer, linkedAt),
     untrust: (pub) => { gateway.untrustPeer(pub) },
     paired: () => gateway.pairedPeers(),
     request: relayRequester(relayPool, () => host.autonomousEnv),
-    dropSessions: (machineId) => { relayPool.invalidate(machineId); relayPool.invalidateIsolated(machineId) },
-    suspended: () => new Set(devLogSyncer?.suspendedKeys() ?? []),
+    dropSessions: cutRelay,
+    dropKey: (pub) => queueMicrotask(() => relayPool.cutKey(pub)),
+    suspended: () => new Set([...(devLogSyncer?.suspendedKeys() ?? []), ...ownKeys.former().map((k) => k.pub)]),
+    named: () => devLogSyncer?.named() ?? [],
     // Only a list the backend answered says who is offline; otherwise try every member.
     reachable: () => reachable,
     shared: (pub) => isSharedKey(gateway.pairedPeers(), pub),
@@ -322,7 +456,6 @@ export function startGateway(given: GatewayHost): StartedGateway {
     groupStarted = true
     syncer.start()
   }
-  if (host.signedIn) { groupStarted = true; syncer.start() }
   // When each key last opened a session or read the log, from the backend, and since when that record
   // runs: the Devices list's "last active", and what `sweepStale` judges an unused app key by. null when
   // it could not be asked; `since` null from a backend that does not say.
@@ -339,19 +472,7 @@ export function startGateway(given: GatewayHost): StartedGateway {
     // Which sign-in by hand this machine is under (minted by `harness login`, never a backend answer —
     // the machine id is one): the device log can start over only when THIS changes.
     signIn: () => account.signIn,
-    switchAccount: (from, to) => {
-      // Run once, whatever it throws: the log goes on to the new account either way, and its devices
-      // come back from that log. Run again, a half-done switch would put away what it already restored.
-      try {
-        switchAccountTrust(from, to)
-      } catch (err) {
-        console.log(`[devlog] could not swap the trust stores to the new account: ${errorKind(err)}`)
-      }
-      gateway.e2ee.reloadPaired()
-      // Sessions to the old account's machines, and who the group last synced with, are that account's.
-      relayPool.close()
-      syncer.reset()
-    },
+    switchAccount: accountTrustSwitcher({ e2ee: gateway.e2ee, syncer, relayPool }),
     fetch: async (since) => {
       // `self`: this read counts as this machine's key being used (a backend from before it ignores it).
       const self = encodeURIComponent(b64e(relayIdentityStore.getIdentity().pub))
@@ -381,7 +502,7 @@ export function startGateway(given: GatewayHost): StartedGateway {
       return parsedHead ? { head: parsedHead } : null
     },
     adopt: (members) => syncer.adoptFromLog(members),
-    drop: (pub) => { syncer.remove(pub) },
+    drop: (pub, teller) => { syncer.remove(pub, teller) },
     // Snapshotted once, when this machine joins the log: what it already trusts then is never news.
     trustedNow: () => [...new Set([
       ...gateway.pairedPeers().map((p) => p.identityPub),
@@ -389,7 +510,17 @@ export function startGateway(given: GatewayHost): StartedGateway {
       ...syncer.roster().members.map((m) => m.pub),
     ])],
     tombstoned: (pub) => !!syncer.tombstoned(pub),
+    teller: (pub) => syncer.teller(pub),
+    machineKeys: () => relayPeers.keys(linkedByPerson(gateway.pairedPeers())),
+    letGo: (former) => syncer.letGo(former),
+    askGroup: () => syncer.syncAll(true),
     blocked: (pub) => !!syncer.isBlocked(pub),
+    ownKeys,
+    replaceKey: (pub) => {
+      if (!putIdentityAside(pub)) return false
+      host.startAgain?.()
+      return true
+    },
     isTrusted: (pub) => gateway.pairedPeers().some((p) => p.identityPub === pub),
     announce: (m) => announceNewDevice(host.events, m),
     removed: (n) => reportRemovedDevice(host.events, n),
@@ -406,7 +537,8 @@ export function startGateway(given: GatewayHost): StartedGateway {
       host.events.revoked()
     },
     seen: deviceKeysSeen,
-    changed: () => host.events.toWindows({ type: 'device_keys_changed', payload: {} }),
+    // The windows read their Devices list again, and the connectors service whom to seal for and whose envelope it opens.
+    changed: () => host.events.notice({ type: 'device_keys_changed' }),
     log: (line) => console.log(line),
   })
   // Each register is also the offer of a sweep of unused app keys (at most one per 6 hours, on one
@@ -423,16 +555,13 @@ export function startGateway(given: GatewayHost): StartedGateway {
   // A removal of another key under this machine id — the earlier install a reinstall waits behind — is
   // not this machine signed out: the log re-read that follows registers this key (deviceLogSyncer).
   gateway.isOwnDeviceKey = (pub) => pub === b64e(relayIdentityStore.getIdentity().pub)
-  // A removal the trust group carried in — typically `harness group remove` on a machine that predates
-  // the log — goes into the log as well, signed by this machine, so a device that only reads the log
-  // stops trusting that key too. A key the log no longer has is left alone.
-  syncer.onDropped = (pub) => {
-    if (devlog.list().members.some((m) => m.pub === pub && !m.self)) void devlog.remove(pub)
-  }
+  syncer.onDropped = signDropped(devlog)
+  // Only now: which keys the device log holds back is known, and no member is trusted before that.
+  if (host.signedIn) { groupStarted = true; syncer.start() }
   gateway.onDeviceKeysChanged = () => { void devlog.refresh() }
   // Every time the link comes up: a sign-in from before the log existed joins it with no one doing
-  // anything, and one that joined already only reads what it missed while offline. Wired signed out
-  // too, and register() rather than refresh() on the timer: a daemon that was signed out when it started
+  // anything, and one that joined already reads what it missed while offline and asks again for the
+  // removals the backend did not take. Wired signed out too, and register() rather than refresh() on the timer: a daemon that was signed out when it started
   // never registered after `harness login` signed it in (register does nothing while signed out).
   gateway.onLinkUp = () => {
     startGroup()
@@ -465,7 +594,9 @@ export function startGateway(given: GatewayHost): StartedGateway {
 
   /** A trust-group member by machine id, list number, or fingerprint (full or unique prefix). */
   const findGroupMember = (selector: string): { ok: true; pub: string; label: string; fingerprint: string } | { ok: false; error: 'NOT_FOUND' | 'AMBIGUOUS' } => {
-    const members = new TrustGroupStore().list()
+    const listed = new TrustGroupStore().list()
+    // One that gave up its place on a full list is linked all the same (groupSyncer.ts).
+    const members = [...listed, ...relayPeers.list().filter((p) => !p.shared && !listed.some((m) => m.pub === p.pub))]
     const norm = (v: string): string => v.toUpperCase().replace(/[·\s-]/g, '')
     const byIndex = /^\d+$/.test(selector) ? members[Number(selector) - 1] : undefined
     const byMachine = members.find((m) => m.machineId === selector)
@@ -491,12 +622,6 @@ export function startGateway(given: GatewayHost): StartedGateway {
       throw typeof (error as { code?: unknown } | null)?.code === 'string' ? error : deviceRefusal('INTERNAL', error instanceof Error ? error.message : String(error))
     }
   }
-  /** The account's machines the connections are sealed for and opened from: the verified log's, neither
-   *  suspended nor pending (lib/e2ee/connectorVault.ts). */
-  const vaultMachines = (): string[] => devlog.list().members
-    .filter((m) => m.kind === 'machine' && !m.suspended && !m.pending)
-    .map((m) => m.pub)
-
   /** The keys' routes of the door (gateway/keyRoutes.ts): `harness pair`, `unpair`, `remote-password`, `link connect`'s
    *  mutual half, `group` and `devices`, and the window's Devices list. */
   const keyOps: KeyOps = {
@@ -542,15 +667,11 @@ export function startGateway(given: GatewayHost): StartedGateway {
       syncer.remove(pub)
       const r = await devlog.remove(pub)
       if (r.ok) return { status: 200, body: { ok: true } }
-      const status = r.error === 'NOT_IN_LOG' ? 404 : r.error === 'UNAVAILABLE' ? 503 : 409
+      const status = r.error === 'NOT_IN_LOG' ? 404 : r.error === 'UNAVAILABLE' ? 503 : r.error === 'UNCONFIRMED' ? 504 : 409
       return { status, body: { error: r.error, ...(r.detail ? { detail: r.detail } : {}) } }
     },
     devicesHistory: async () => ({ status: 200, body: { ...(await devlog.history()) } }),
-    // `shared`: an "It's mine" (`confirm`) reached the backend for the account's other devices.
-    devicesDismiss: async (body) => {
-      const shared = await devlog.dismiss(body)
-      return { status: 200, body: { ok: true, ...(body.confirm ? { shared } : {}) } }
-    },
+    devicesDismiss: (body) => markDevicesSeen(devlog, body),
     devicesRebaseline: async (confirm, head) => {
       const r = await devlog.rebaseline(confirm, head)
       if (r && 'error' in r) return { status: 409, body: { error: r.error } }
@@ -579,7 +700,7 @@ export function startGateway(given: GatewayHost): StartedGateway {
       // Tokens may change before this process restarts. Never send the previous account's queue
       // under a new sign-in, even when both accounts happen to have the same preference revision.
       if (next.machineId !== account.machineId || next.autonomousEnv !== account.autonomousEnv
-          || next.signIn?.epoch !== account.signIn?.epoch || next.signIn?.acct !== account.signIn?.acct) void usage?.stop(true)
+          || next.signIn?.epoch !== account.signIn?.epoch || next.signIn?.acct !== account.signIn?.acct) { byAccount.stop(); void usage?.stop(true) }
       account = next
       startGroup()
       registerAndSweep()
@@ -594,38 +715,10 @@ export function startGateway(given: GatewayHost): StartedGateway {
       paired: () => gateway.pairedPeers(),
       trust: (peer) => gateway.trustPeer(peer),
       untrust: (pub) => { gateway.untrustPeer(pub) },
-      dropSessions: (machineId) => { relayPool.invalidate(machineId); relayPool.invalidateIsolated(machineId) },
+      dropSessions: cutRelay,
       selfPub: () => b64e(relayIdentityStore.getIdentity().pub),
     }, desired),
-    connectorVault: {
-      // Sealed for every machine the verified log holds, this one included, but never a key a fork
-      // suspended or one nobody has yet said is theirs (pending): a device added by whoever got hold of
-      // the account must not be handed its connections.
-      seal: async (plaintext) => {
-        if (devlog.list().frozen) throw new Error('the device key log is frozen: review your devices first')
-        return { ...sealVault(plaintext, relayIdentityStore.getIdentity(), vaultMachines()) }
-      },
-      open: async (envelope) => {
-        const identity = relayIdentityStore.getIdentity()
-        const machines = vaultMachines()
-        const plaintext = openVault(envelope, identity, new Set([...machines, b64e(identity.pub)]))
-        const sealedFor = new Set(Object.keys((envelope as { keys?: Record<string, unknown> } | null)?.keys ?? {}))
-        if (plaintext === null) {
-          // Signed by a key the log no longer holds, or sealed for none of the account's machines: no machine
-          // of the account will ever open it (one signed in again has a new key), so it is waited on by
-          // none. Said so, the connectors service writes its own connections over it. Not a way in for the
-          // backend: it could already drop the envelope, and what is written is sealed for the log's machines.
-          // A key still in the log, even one nobody has said is theirs yet (pending), may be confirmed and
-          // open it: waited on.
-          const inLog = new Set(devlog.list().members.filter((m) => m.kind === 'machine').map((m) => m.pub))
-          const sender = (envelope as { sender?: unknown } | null)?.sender
-          const senderInLog = typeof sender === 'string' && inLog.has(sender)
-          const openable = [...sealedFor].some((pub) => inLog.has(pub))
-          return senderInLog && openable ? null : { stranded: true as const }
-        }
-        return { plaintext, complete: machines.every((pub) => sealedFor.has(pub)) }
-      },
-    },
+    connectorVault: accountVault(devlog, () => relayIdentityStore.getIdentity(), () => host.events.notice({ type: 'device_keys_changed' })),
   }
 
   // The Wi-Fi device's routes about its pairings and direct links (lib/autonomous-device/localHttp.ts checks them).
@@ -665,7 +758,9 @@ export function startGateway(given: GatewayHost): StartedGateway {
       // state is on disk when stop() returns (written synchronously), so a process that exits next keeps it. A write
       // already on its way can still rename an older snapshot over it and put the final state back after: waited for
       // below, at most half a second, so an exit in between does not read as an unclean restart (review of #1393).
+      byAccount.stop()
       const usageStopped = usage?.stop()
+      clearInterval(tidyTimer)
       clearInterval(devlogTimer)
       syncer.stop()
       direct?.stop()

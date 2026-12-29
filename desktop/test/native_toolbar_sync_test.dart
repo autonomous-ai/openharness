@@ -4,8 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/agent_messages/shared_tabs.dart';
-import 'package:harness/agent_messages/tab_settings.dart';
-import 'package:harness/agent_messages/shared_tabs_model.dart' show memberDeskTabId;
+import 'package:harness/agent_messages/shared_tabs_model.dart'
+    show memberDeskTabId;
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
@@ -15,21 +15,10 @@ import 'package:harness/sharing/share_harness_dialog.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/swarm.dart';
 import 'package:harness/state/swarm_catalog.dart';
-import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/ws/ws_conn.dart';
 
 import 'support/agent_messages_api.dart';
 import 'swarm_screen_test.dart' show mount;
-
-class _LeaderApi extends AgentMessagesApi {
-  @override
-  Future<Map<String, dynamic>> setAgentMessageTab(
-    String tabId, {
-    bool? enabled,
-    AgentMessageLeader? leader,
-    bool clearLeader = false,
-  }) async => {'tabId': tabId, 'leader': leader?.toJson()};
-}
 
 class _App extends AppNotifier {
   _App({WsConn? daemon})
@@ -142,7 +131,11 @@ Map<String, dynamic> _roster({
 
 /// Shared tab [sharedTabId]'s desk tab on a member's desk (R1), made in [app]
 /// and named [name] there.
-String _memberTab(AppNotifier app, String sharedTabId, {String name = 'theirs'}) {
+String _memberTab(
+  AppNotifier app,
+  String sharedTabId, {
+  String name = 'theirs',
+}) {
   final id = memberDeskTabId(sharedTabId);
   app.openSharedDeskTab(id, 'theirs');
   app.renameSwarm(id, name);
@@ -182,6 +175,38 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
   });
+
+  testWidgets(
+    'a rename replaces the session title in the native menu before a frame',
+    (tester) async {
+      final app = _App();
+      addTearDown(app.dispose);
+      final machine = app.machineStates['m']!;
+      machine.agents = [
+        const Agent(
+          id: 'a',
+          name: 'Codex harness 9-20 9:15',
+          title: 'First title',
+          terminalAvailable: true,
+        ),
+      ];
+      await mount(tester, app, nativeTabs: true);
+      await tester.pumpAndSettle();
+      expect(machine.agents.single.displayName, 'First title');
+      calls.clear();
+
+      await app.handleEventForTest('m', {
+        'type': 'agent_renamed',
+        'payload': {'agentId': 'a', 'name': 'New name'},
+      });
+      await tester.idle();
+      expect(machine.agents.single.displayName, 'New name');
+      final update = calls.singleWhere((c) => c.method == 'machinesState');
+      final row = (update.arguments['machines'] as List).single;
+      expect((row['agents'] as List).single['title'], 'New name');
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets(
     'notification burst publishes the latest toolbar and inventory before a frame',
@@ -389,45 +414,27 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('File offers Make Leader, then Remove Leader, for the focused harness', (
-    tester,
-  ) async {
-    // Prose: with Agent Messages on, the focused own harness offers Make
-    // Leader; choosing it makes it the leader, and the offer becomes Remove
-    // Leader; with Agent Messages off nothing is offered.
+  // View → Notifications… is the Mac's way into the inbox, now that the
+  // Desktop has no menu-bar icon (#5341).
+  testWidgets('View → Notifications… opens the inbox, and the toolbar '
+      'carries no menu-bar rows', (tester) async {
     final app = _App();
     addTearDown(app.dispose);
-    final api = await joinAgentMessagesDesk(app, _LeaderApi());
-    app.panes.add(TerminalPane(id: 900, machineId: 'm', agentId: 'a'));
-    app.focusPane(900);
-    expect(app.focusedPane?.agentId, 'a');
     await mount(tester, app, nativeTabs: true);
-    await tester.pump(const Duration(milliseconds: 50));
-    await tester.idle();
-    Map actions() => updates().last['paneActions'] as Map;
-    expect(actions()['toggleLeader'], isTrue);
-    expect(updates().last['leaderAction'], 'make');
-
+    await tester.pumpAndSettle();
+    expect(updates().last.containsKey('statusMenuEntries'), isFalse);
+    expect(updates().last.containsKey('statusMenuWorkingEntries'), isFalse);
     unawaited(
       tester.binding.defaultBinaryMessenger.handlePlatformMessage(
         'harness/swarm_tabs',
         const StandardMethodCodec().encodeMethodCall(
-          const MethodCall('toggleLeader'),
+          const MethodCall('notificationInbox'),
         ),
         (_) {},
       ),
     );
-    await tester.pump(const Duration(milliseconds: 50));
-    await tester.idle();
-    expect(app.tabLeader(app.activeSwarmId)?.agentId, 'a');
-    expect(updates().last['leaderAction'], 'remove');
-
-    api.unsupported = true;
-    await app.agentMessages.refresh();
-    await tester.pump(const Duration(milliseconds: 50));
-    await tester.idle();
-    expect(actions()['toggleLeader'], isFalse);
-    expect(updates().last.containsKey('leaderAction'), isFalse);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('notification-inbox')), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -476,33 +483,25 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('with the account\'s Agent Messages switch off, neither Tab '
-      'Activity nor Make Leader is offered, though the daemon supports them', (
-    tester,
-  ) async {
+  testWidgets('with the account\'s Agent Messages switch off, Tab Activity '
+      'is not offered, though the daemon supports it', (tester) async {
     // Prose (final review I1): support alone (the daemon and backend answer
-    // for Agent Messages) is not the person's choice. Off, the strip button,
-    // View's row and File's Make Leader are not offered; turned on, they are.
+    // for Agent Messages) is not the person's choice. Off, the strip button
+    // and View's row are not offered; turned on, they are.
     final app = _App();
     addTearDown(app.dispose);
-    await joinAgentMessagesDesk(app, _LeaderApi());
+    await joinAgentMessagesDesk(app);
     await agentMessagesSwitch(app, false);
-    app.panes.add(TerminalPane(id: 900, machineId: 'm', agentId: 'a'));
-    app.focusPane(900);
     await mount(tester, app, nativeTabs: true);
     await tester.pump(const Duration(milliseconds: 50));
     await tester.idle();
     expect(app.agentMessagesOffered(app.activeSwarmId), isTrue);
     expect(updates().last['canShowTabActivity'], isFalse);
-    expect((updates().last['paneActions'] as Map)['toggleLeader'], isFalse);
-    expect(updates().last.containsKey('leaderAction'), isFalse);
 
     await agentMessagesSwitch(app, true);
     await tester.pump(const Duration(milliseconds: 50));
     await tester.idle();
     expect(updates().last['canShowTabActivity'], isTrue);
-    expect((updates().last['paneActions'] as Map)['toggleLeader'], isTrue);
-    expect(updates().last['leaderAction'], 'make');
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -594,7 +593,10 @@ void main() {
           'stopSharingTab': true,
           'moveTabHere': true,
         });
-        expect(rowOf(updates(), shared).containsKey('canInvitePeople'), isFalse);
+        expect(
+          rowOf(updates(), shared).containsKey('canInvitePeople'),
+          isFalse,
+        );
 
         // A tab another account shares with this one: a member's, never Move
         // Here, and no Invite or Stop.
@@ -816,10 +818,7 @@ void main() {
 
       // Shared from the laptop: no Invite People here (final review of 1c,
       // M5), in the palette as in the menus.
-      expect(await offered(), [
-        'Stop Sharing Tab',
-        'Move Tab Here',
-      ]);
+      expect(await offered(), ['Stop Sharing Tab', 'Move Tab Here']);
       app.selectSwarm(member);
       await tester.pumpAndSettle();
       expect(await offered(), ['Leave Tab']);

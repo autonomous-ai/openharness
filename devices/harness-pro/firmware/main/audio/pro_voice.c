@@ -52,8 +52,12 @@ bool pro_voice_init(void)
 
 bool pro_voice_open(void) { return atomic_load(&s_open); }
 bool pro_voice_waiting(void) { return atomic_load(&s_waiting); }
-// Begun but the recorder has not opened the microphone yet.
-bool pro_voice_start_pending(void) { return atomic_load(&s_open) && !atomic_load(&s_waiting) && !pro_rec_mic_tried(); }
+// Begun but the recorder has not opened the microphone yet. While STARTING the recorder's mic_tried is still the last
+// clip's (pro_rec_start clears it), so a begin being assembled is pending whatever it says.
+bool pro_voice_start_pending(void)
+{
+    return atomic_load(&s_open) && !atomic_load(&s_waiting) && (atomic_load(&s_starting) || !pro_rec_mic_tried());
+}
 
 #ifdef PRO_VOICE_TEST_HOOK
 // Host replay only: runs between the steps of pro_voice_begin so a test can interleave the render task's tick.
@@ -63,7 +67,7 @@ extern void pro_voice_test_step(int step);
 #define TEST_STEP(n) ((void)0)
 #endif
 
-void pro_voice_begin(const char *agent_id, const char *reply_id)
+void pro_voice_begin(const char *agent_id, const char *reply_id, const char *upload_id)
 {
     bool expected = false;
     if (!atomic_compare_exchange_strong(&s_starting, &expected, true)) return;   // another begin is mid-flight
@@ -82,10 +86,11 @@ void pro_voice_begin(const char *agent_id, const char *reply_id)
     }
     TEST_STEP(2);
     char lang[CFG_VLANG_MAX];
-    config_load_voicelang(lang, sizeof lang);   // NVS: may block, which is why the tick must not run meanwhile
+    config_load_voicelang(lang, sizeof lang);   // held in RAM, but under config_store's lock, which a commit holds (#5477)
     TEST_STEP(3);
     char upload[24];
-    snprintf(upload, sizeof upload, "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+    if (upload_id && upload_id[0]) snprintf(upload, sizeof upload, "%s", upload_id);
+    else snprintf(upload, sizeof upload, "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
     portENTER_CRITICAL(&s_mux);
     snprintf(s_upload, sizeof s_upload, "%s", upload);
     s_started_ms = ms();

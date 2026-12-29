@@ -17,7 +17,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { harnessPath, thisComputer } from '../src/config/harnessHome.js'
 import { startOutput } from '../src/deviceClaude/start.js'
-import { DIAL_PLUGIN_ID } from '../src/devices/dialSkill.js'
+import { DIAL_PLUGIN_ID, DIAL_SKILL_NAMES } from '../src/devices/dialSkill.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 import { Desk } from './harness/desk.js'
 import { fileBundle } from './harness/fileBundle.js'
@@ -28,7 +28,8 @@ const bundle = fileBundle()
 type Engine = 'claude' | 'codex'
 type Run = { code: number | null; stdout: string; stderr: string }
 
-const skillOf = (home: string): string => join(home, 'skills', 'dial', 'SKILL.md')
+/** [engine]'s skill in [home], under its name. */
+const skillOf = (home: string, engine: Engine): string => join(home, 'skills', DIAL_SKILL_NAMES[engine], 'SKILL.md')
 /** The plugin folder the setup carries, in Harness's marketplace folder for the daemon's home. */
 const carried = (d: IsolatedDaemon): string =>
   join(harnessPath('claude-marketplace', d.env.HOME!, process.platform, thisComputer(d.env)), 'plugins', 'harness-device')
@@ -108,7 +109,7 @@ describe('the carried SessionStart hooks print the dial\'s line', () => {
    *  its config.toml. The fake Codex is older than MIN_CODEX, so the setup writes no table: the test writes it. */
   async function codexReady(d: IsolatedDaemon): Promise<void> {
     const codexHome = d.env.CODEX_HOME!
-    await until('Codex\'s skill', () => existsSync(skillOf(codexHome)), 45_000, 100)
+    await until('Codex\'s skill', () => existsSync(skillOf(codexHome, 'codex')), 45_000, 100)
     await until('the carried Codex hook', () => existsSync(join(carried(d), 'hooks', 'codex-start')), 45_000, 100)
     writeFileSync(join(codexHome, 'config.toml'), `[plugins."${DIAL_PLUGIN_ID}"]\nenabled = true\n`)
   }
@@ -116,14 +117,14 @@ describe('the carried SessionStart hooks print the dial\'s line', () => {
   it('after the first attach the carried Claude Code hook prints the line, and after claude disable nothing', async () => {
     const d = await attached()
     const claudeHome = claudeHomeOf(d)
-    await until('Claude Code\'s skill', () => existsSync(skillOf(claudeHome)), 45_000, 100)
+    await until('Claude Code\'s skill', () => existsSync(skillOf(claudeHome, 'claude')), 45_000, 100)
     await until('the carried Claude Code hook', () => existsSync(join(carried(d), 'hooks', 'start')), 45_000, 100)
     // The plugin as `claude plugin install` leaves it: its entry in the user settings (as harness/inOrca.ts writes it).
     const settings = join(claudeHome, 'settings.json')
     const current = JSON.parse(readFileSync(settings, 'utf8')) as { enabledPlugins?: Record<string, boolean> }
     writeFileSync(settings, JSON.stringify({ ...current, enabledPlugins: { ...current.enabledPlugins, [DIAL_PLUGIN_ID]: true } }))
 
-    expect(await sessionStart(d, 'claude')).toEqual({ code: 0, stdout: `${startOutput()}\n`, stderr: '' })
+    expect(await sessionStart(d, 'claude')).toEqual({ code: 0, stdout: `${startOutput('claude')}\n`, stderr: '' })
     expect(await device(d, ['claude', 'disable'])).toMatchObject({ code: 0, stderr: '' })
     expect(await sessionStart(d, 'claude')).toEqual(quiet)
   })
@@ -132,7 +133,7 @@ describe('the carried SessionStart hooks print the dial\'s line', () => {
     const d = await attached()
     await codexReady(d)
 
-    expect(await sessionStart(d, 'codex')).toEqual({ code: 0, stdout: `${startOutput()}\n`, stderr: '' })
+    expect(await sessionStart(d, 'codex')).toEqual({ code: 0, stdout: `${startOutput('codex')}\n`, stderr: '' })
     expect(await device(d, ['codex', 'disable'])).toMatchObject({ code: 0, stderr: '' })
     expect(await sessionStart(d, 'codex')).toEqual(quiet)
   })
@@ -144,6 +145,6 @@ describe('the carried SessionStart hooks print the dial\'s line', () => {
     // Where voiceRouter.ts runs its one-shots, under the person's Codex home.
     expect(await sessionStart(d, 'codex', join(d.dataDir, 'voice-route-scratch'))).toEqual(quiet)
     // The same home and hook give a project's session the line: the data folder alone kept it from the one-shot.
-    expect(await sessionStart(d, 'codex')).toEqual({ code: 0, stdout: `${startOutput()}\n`, stderr: '' })
+    expect(await sessionStart(d, 'codex')).toEqual({ code: 0, stdout: `${startOutput('codex')}\n`, stderr: '' })
   })
 })

@@ -10,6 +10,7 @@ import { agentCommandOwnershipSnapshotAsync, type AgentCommandOwnershipSnapshot 
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import type { AgentEngine } from '../engines/types.js'
 import { errorKind } from './log.js'
+import { paneServers } from './paneServers.js'
 import { registry, type LaunchPublication, type ProcessIdentity, type RegisteredSession } from './registry.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
 import { comparableStartMarker, enrichProcessRows, processRows, processTreePids, programName, selectEngineProcess, LSTART_MARKER_RE, parseProcessRow, withStartTicks, type ProcessRow } from './processTable.js'
@@ -37,11 +38,13 @@ export async function lookupPaneEngineProcess(
   backend: PaneRootSource,
   runtime: TerminalRuntimeRef,
   engine: AgentEngine,
+  /** The tmux server the agent's pane is on (paneServers.ts): the next server's pane of its number can run another's engine. */
+  server?: string,
   /** The table to read; the backend's own when it has one (a guest's host), else the machine's. */
   readRows: () => Promise<ProcessRow[] | null> = backend.processTable?.() ?? processRows,
 ): Promise<PaneProcessLookup> {
   const label = terminalRuntimeLabel(runtime)
-  const rootPid = await backend.rootProcess(runtime)
+  const rootPid = await backend.rootProcess(runtime, server)
   // tmux saying it has no such pane is an answer: the pane is gone. The reconciler asks exactly when a
   // pane has dropped out of `tmux list-panes`, and reading that as "could not ask" kept an agent whose
   // pane was killed counted as active for good. A failed call is still no evidence either way.
@@ -71,8 +74,9 @@ export async function resolvePaneEngineProcess(
   backend: PaneRootSource,
   runtime: TerminalRuntimeRef,
   engine: AgentEngine,
+  server?: string,
 ): Promise<ProcessIdentity | null> {
-  const found = await lookupPaneEngineProcess(backend, runtime, engine)
+  const found = await lookupPaneEngineProcess(backend, runtime, engine, server)
   return found.ok ? found.identity : null
 }
 
@@ -130,7 +134,7 @@ export async function checkSessionRuntime<Ref extends TerminalRuntimeRef>(
   session: RegisteredSession,
   runtime: NoInfer<Ref>,
 ): Promise<RuntimeCheck> {
-  const found = await lookupPaneEngineProcess(backend, runtime, session.engine)
+  const found = await lookupPaneEngineProcess(backend, runtime, session.engine, paneServers.of(session.agentId, runtime))
   if (!found.ok) return { state: found.unknown ? 'unknown' : 'gone', reason: found.reason }
   const live = found.identity
   const saved = session.processIdentity

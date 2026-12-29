@@ -26,6 +26,7 @@ import { isViewerPackage } from './manifest.js'
 import { resolveDshCommand } from './materialize.js'
 import { isShellNoise, killProcessGroup, spawnDshCommand } from './shell.js'
 import type { ViewerLedger } from './viewerLedger.js'
+import { watchFoldersOffThread } from '../lib/folderWatches.js'
 import { errorKind } from '../lib/log.js'
 import { pathToWatch } from '../lib/pathToWatch.js'
 import { viewerTarget } from '../lib/viewerWire.js'
@@ -292,13 +293,14 @@ export class DshViewerManager {
     // (lib/pathToWatch.ts). chokidar names each change under it, so each is judged against it.
     const root = pathToWatch(state.workspace)
     if (root === undefined) return
-    const watcher = chokidar.watch(root, {
+    // Its folders on a worker: closing them here held this whole process up to 91 s a folder on a busy Mac (#4917).
+    const watcher = watchFoldersOffThread(chokidar.watch(root, {
       ignoreInitial: true,
       persistent: true,
       depth: 6,
       ignored: (path: string) => path !== root
         && path.slice(root.length).split(/[\\/]/).some((segment) => segment && (isArtifactDirIgnored(segment) || segment.startsWith('.'))),
-    })
+    }))
     const rescan = (): void => {
       const next = newestArtifact(state.workspace, extensions)?.path ?? null
       if (next === state.scannedArtifact) return
@@ -439,14 +441,9 @@ export class DshViewerManager {
     }
     // Invalidate the old child and URL before awaiting a watch: a same-id resume may start meanwhile.
     if (state.watcher) {
-      let timer: ReturnType<typeof setTimeout> | undefined
       try {
-        await Promise.race([state.watcher.close(), new Promise<void>(resolve => {
-          timer = setTimeout(() => { this.log('[viewers] VIEWER_WATCH_CLOSE_TIMEOUT'); resolve() }, 10_000)
-          timer.unref?.()
-        })])
+        await state.watcher.close()
       } catch (error) { this.log(`[viewers] VIEWER_WATCH_CLOSE_FAILED · ${errorKind(error)}`) }
-      finally { clearTimeout(timer) }
     }
   }
 

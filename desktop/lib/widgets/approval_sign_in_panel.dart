@@ -127,7 +127,7 @@ class ApprovalSignInPanel extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Text(
-            'On your phone: Harness ▸ Settings ▸ Sign in a computer',
+            'On your phone: Tim ▸ Settings ▸ Sign in a computer',
             textAlign: TextAlign.center,
             style: small,
           ),
@@ -254,7 +254,7 @@ class _CodeState extends State<_Code> {
         _Path(
           icon: AppIcons.smartphone,
           where: 'Phone',
-          path: 'Harness ▸ Settings ▸ Sign in a computer ▸ Type a code instead',
+          path: 'Tim ▸ Settings ▸ Sign in a computer ▸ Type a code instead',
           style: small,
         ),
         const SizedBox(height: 6),

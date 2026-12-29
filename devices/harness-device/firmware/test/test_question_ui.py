@@ -18,6 +18,7 @@ def function(name):
 
 code = r'''
 #include "terminal.h"
+#include "needs.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -51,7 +52,7 @@ static cJSON object(cJSON *children,int n) {
     for (int i=0;i<n;i++) children[i].next=i+1<n ? &children[i+1] : NULL;
     return (cJSON){.type=JOBJECT,.child=n ? children : NULL};
 }
-static struct { question_t q; bool voice_open,voice_waiting,touch_down; uint32_t voice_question_revision; int voice_question_index; view_t voice_return; char title[80],message[256]; view_t view; int offset,pressed,hit_count,active,notice_count; char pending_focus[ID_MAX],opening_notice[ID_MAX]; bool connected; hit_t hits[24]; notice_receipt_t notice_reads[NOTICES]; } s;
+static struct { question_t q; bool voice_open,voice_waiting,touch_down; uint32_t voice_question_revision; int voice_question_index; view_t voice_return; char title[80],message[256]; view_t view; int offset,pressed,hit_count,active; char pending_focus[ID_MAX]; bool connected; hit_t hits[24]; notice_receipt_t notice_reads[NOTICES]; } s;
 typedef struct { char id[64],name[96]; } agent_t;
 static agent_t agents[2]={{.id="a",.name="Research helper"},{.id="b",.name="Remote helper"}};
 static bool b_known;
@@ -77,6 +78,10 @@ static void change(void) {}
 static void input_cancel(void) { s.pressed=-1; }
 static void view(view_t v) { input_cancel(); s.view=v; s.offset=0; }
 static void voice_close(void) { s.voice_open=s.voice_waiting=false; }
+// open_asked reads the agent's newest Needs you row. None is filed here, so a focus opens the question screen;
+// test_touch_ui runs a wait's row through the real needs_enter.
+static ht_needs_t needs;
+static void needs_enter(const char *id,bool by_itself,uint32_t at) { (void)id;(void)by_itself;(void)at;assert(!"no needs row"); }
 static void display_lock(void) {}
 static void display_unlock(void) {}
 static int wakes;
@@ -95,7 +100,6 @@ static cable_notif_t *notice_add(const char *id,const char *name,const char *mac
 }
 static void notice_forget_read(const char *id,bool questions_too) { assert(id && *id && questions_too);forgets++; }
 static void notice_remove_question(const char *id) { assert(id && *id);removed++; }
-static int notice_pages(void) { return s.notice_count; }
 static void cable_client_question_read(const char *id,const char *fetch) { assert(id && fetch);reads++; }
 static bool cable_client_answer_reviewed(const char *id,const char *fetch,const char *token,const uint8_t *choices,const char drafts[][48],int n) {
     assert(!strcmp(id,"a") && fetch[0] && !strcmp(token,"token-a") && n>0 && n<=4);
@@ -115,9 +119,9 @@ code += '#include <limits.h>\n#include "focus_faces.h"\n'
 for name in ['focus_face_for','focus_chord','focus_put','focus_span','focus_take','focus_rows','ui_rows','ui_can_display','ui_wrap','text_in']:
     code += function(name)
 code += 'static void dispatch(action_t a);\n'
-for name in ['notice_sync_view','copy','control','text','center','heading','question_view','question_rows',
+for name in ['copy','control','text','center','heading','question_view','question_rows',
              'question_text','render_question','render_choices','render_answer_review',
-             'open_question','question_answer','question_move','send_answer',
+             'open_question','open_asked','question_answer','question_move','send_answer',
              'question_load','notice_question_read','ui_question_show','ui_question_state','ui_answer_receipt','ui_question_close','ui_focus_project','ui_voice_question']:
     code += function(name)
 actions = source.split('    case A_QUESTION_CHOICES:\n',1)[1].split('    case A_INBOX:',1)[0]
@@ -266,7 +270,7 @@ int main(int argc,char **argv) {
     ui_focus_project("b");assert(!strcmp(s.pending_focus,"b") && s.view==MESSAGE);
     b_known=true;ui_focus_project("b");assert(s.view==QUESTION && s.q.loading && !strcmp(s.q.agent,"b"));
     // A question does NOT change the screen — the home face shows it in the recap's place — but it
-    // does wake the display, and it still counts in the bell until it is answered.
+    // does wake the display and files a notice. The round counts it nowhere: the pill counts only Needs you rows.
     reset(false);view(HOME);wakes=0;notices=0;
     assert(ui_question_show("b","Other","M2","q-b2",NULL,false) && s.view==HOME && wakes==1 && notices==1);
     // Filed again with no ring (tier list: a question the dial was told, back on its drawer): no wake, no beep, the
@@ -361,7 +365,7 @@ with tempfile.TemporaryDirectory(prefix='harness-question-ui-') as tmp:
     out=Path(tmp);(out/'question_ui.c').write_text(code)
     subprocess.run(['cc','-std=c11', '-D_POSIX_C_SOURCE=200809L','-Wall','-Wextra','-Werror','-O1','-g',
         '-fsanitize='+os.environ.get('SANITIZERS','undefined,bounds'),'-I',str(native),
-        str(out/'question_ui.c'),str(native/'terminal.c'),str(native/'fonts.c'),str(native/'focus_faces.c'),str(native/'lvgl_fonts.c'),'-o',str(out/'test')],check=True)
+        str(out/'question_ui.c'),str(native/'terminal.c'),str(native/'needs.c'),str(native/'fonts.c'),str(native/'focus_faces.c'),str(native/'lvgl_fonts.c'),'-o',str(out/'test')],check=True)
     args=[str(out/'test')]
     if os.environ.get('HABITAT_PREVIEW_DIR'):
         dest=Path(os.environ['HABITAT_PREVIEW_DIR']);dest.mkdir(parents=True,exist_ok=True);args.append(str(dest))

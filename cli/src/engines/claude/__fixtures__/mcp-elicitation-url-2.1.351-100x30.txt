@@ -1,0 +1,30 @@
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude[0m [1mCode[0m [38;5;248mv2.1.351
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mSonnet[39m [38;5;248m5.5[39m [38;5;248m·[39m [38;5;248mClaude[39m [38;5;248mAPI
+[38;5;174m ▝▝[39m   [38;5;174m▝▝[39m   [38;5;248m~/work
+
+[2m[39m▎[0m [38;5;248mDebug[39m [38;5;248mmode[39m [38;5;248menabled[39m [38;5;248m·[39m [38;5;248mlogging[39m [38;5;248mto
+[2m[39m▎[0m [38;5;248m<home>/debug.log
+
+[48;5;236m❯ [38;5;231mDO:mcp__deploy-helper__pick_region {}[39m                                                             
+
+[49m  [38;5;248mCalled deploy-helper (ctrl+o to expand)[39m                                                           
+                                                                                                  
+[38;5;231m⏺[39m Done.                                                                                             
+                                                
+[38;5;248m✻[39m [38;5;248mBaked for 0s · done 7:58 AM[39m                                                                       
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:mcp__deploy-helper__link_account {}[39m                                                            
+
+[38;5;248m[49m⏺[39m Calling deploy-helper… [38;5;248m(ctrl+o to expand)[39m                                                         
+
+[38;5;153m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [1m[38;5;153mMCP server “deploy-helper” wants to open a URL[0m                                                    
+
+  [38;5;248mOpen this page to link your example account.[39m                                                      
+
+  http://[1m127.0.0.1[0m:18652/link?id=el-1                                                               
+
+  [38;5;114m❯[1m Accept[0m  [38;5;211m [38;5;248m Decline
+
+[39m  [38;5;248m←/→[39m [38;5;248mto[39m [38;5;248mswitch[39m [38;5;248m·[39m [38;5;248mesc[39m [38;5;248mto[39m [38;5;248mcancel
+

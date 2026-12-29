@@ -56,6 +56,188 @@ export function readSource(js: string): Source {
   }
 }
 
+/** What Codex says of a script that ended with no error. */
+const COMPLETED = /^Script completed\n/
+/** The functions of code mode by which a script keeps a text for a later one of its turn, and runs a text as code. */
+const KEEPS = new Set(['store', 'load', 'eval'])
+/** What may reach the global object, or run a text the source does not hold, and so set what store, load or eval are. */
+const REACHES_ALL = /^(globalThis|self|window|global|Function|setTimeout|setInterval|constructor)$/
+/** How often a stored text is read in place within another: a text that reads itself ends here. */
+const MAX_ROUNDS = 8
+/** A script grown past this by the texts read into it is read as it was. */
+const MAX_READ = 1 << 20
+
+interface Stored { script: number; statement: number; key: string; text: string }
+interface Scripted { source: string; at: number; completed: number }
+
+/**
+ * What each script of one turn asks, in the order Codex was given them. A script may keep a text by `store(key, text)` and
+ * a later one read it by `load(key)` (pass 3 of #6075: a helper stored in the first script, run by `eval(load(key))` in each
+ * one after). That text is told only where it is sure: the turn's every `store` gives that key the same written-out text,
+ * and one of them ran before the load could, as a statement of its own in a script that completed before this one was
+ * called, or before it in this one. Then `load(key)` is that text, and `eval` of a written-out text that is one expression is
+ * that expression where it stands, as a direct eval reads it. Code anywhere in the turn that may set what store, load or
+ * eval are, or that runs a text no source holds, leaves every script read alone, as `readSource` reads it.
+ */
+export function readScripts(transcript: { role: string; name?: string; content: string }[]): Source[] {
+  const scripts = scriptsIn(transcript)
+  const alone = () => scripts.map(({ source }) => readSource(source))
+  try {
+    const files = scripts.map(({ source }) => parse(source))
+    const stored: Stored[] = files.flatMap((file, script) => file.statements.flatMap((statement, i) => {
+      const call = ts.isExpressionStatement(statement) ? statement.expression : null
+      return call && isPlainCall(call, 'store') && isStatement(call) && call.arguments.length === 2 && call.arguments.every(ts.isStringLiteralLike)
+        ? [{ script, statement: i, key: (call.arguments[0] as ts.StringLiteralLike).text, text: (call.arguments[1] as ts.StringLiteralLike).text }] : []
+    }))
+    // A stored text runs where it is read in, so a store within it is no statement of a script's.
+    const texts = [...new Set(stored.map(({ text }) => text))].map(parse)
+    const unsure = unsureKeys(files, texts)
+    if (unsure === null) return alone()
+    const knownAt = (script: number, load: ts.CallExpression): string | null => {
+      const key = (load.arguments[0] as ts.StringLiteralLike).text
+      const of = stored.filter((one) => one.key === key)
+      if (unsure.has(key) || new Set(of.map(({ text }) => text)).size !== 1) return null
+      const ran = of.some((one) => one.script === script
+        ? !ts.findAncestor(load, ts.isFunctionLike) && statementOf(load) > one.statement
+        : scripts[one.script]!.completed < scripts[script]!.at && !returnsEarly(files[one.script]!))
+      return ran ? of[0]!.text : null
+    }
+    const read = scripts.map(({ source }, script) => readIn(source, (load) => knownAt(script, load)))
+    // Every eval read in place, no code that runs a text is left: what store, load and eval are is what the turn shows.
+    if (read.some((source) => source === null || reachesAll(parse(source)))) return alone()
+    return read.map((source) => readSource(source!))
+  } catch (err) {
+    if (err instanceof RangeError) return alone()
+    throw err
+  }
+}
+
+/** The turn's scripts, each with where it was called and where Codex said it completed (Infinity where it did not, or that
+ *  cannot be told). A script's own answer is the next one of `exec` while it is the only one waiting for its answer: with two
+ *  waiting, which answer is whose cannot be told, and neither is said to have completed. */
+function scriptsIn(transcript: { role: string; name?: string; content: string }[]): Scripted[] {
+  const scripts: Scripted[] = []
+  let waiting: Scripted[] = []
+  let tangled = new Set<Scripted>()
+  transcript.forEach(({ role, name, content }, at) => {
+    if (name !== 'exec') return
+    if (role === 'tool_call') {
+      let source = ''
+      try { source = String(JSON.parse(content)?.source ?? '') } catch { /* no source: one that asks nothing */ }
+      const script = { source, at, completed: Infinity }
+      scripts.push(script)
+      waiting.push(script)
+    } else if (role === 'tool_result' && waiting.length > 0) {
+      if (waiting.length > 1) tangled = new Set([...tangled, ...waiting])
+      const [first, ...rest] = waiting
+      if (!tangled.has(first!) && COMPLETED.test(content)) first!.completed = at
+      waiting = rest
+    }
+  })
+  return scripts
+}
+
+function parse(source: string): ts.SourceFile {
+  return ts.createSourceFile('source.mjs', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
+}
+
+/** A call of code mode's own function by its plain name, as one that is not handed on, given or reached otherwise. */
+function isPlainCall(node: ts.Node, name: string): node is ts.CallExpression {
+  return ts.isCallExpression(node) && !node.questionDotToken && ts.isIdentifier(node.expression) && node.expression.text === name
+}
+
+/** The keys whose stored texts are not sure, or null where none is: a store by a key that is built may be of any. A store
+ *  of a written-out key that is not a plain statement of a script, or that stands in a stored text, which runs where it is
+ *  read in, leaves that key unsure. What else may set what store or load give is asked once all is read in (reachesAll). */
+function unsureKeys(scripts: ts.SourceFile[], texts: ts.SourceFile[]): Set<string> | null {
+  const unsure = new Set<string>()
+  let none = false
+  for (const file of [...scripts, ...texts]) {
+    each(file, (node) => {
+      if (!isPlainCall(node, 'store')) return
+      const [key, text] = node.arguments
+      if (!key || !ts.isStringLiteralLike(key)) none = true
+      else if (texts.includes(file) || !isStatement(node) || node.arguments.length !== 2 || !text || !ts.isStringLiteralLike(text)) unsure.add(key.text)
+    })
+  }
+  return none ? null : unsure
+}
+
+/** A call that is a statement of its own in the script. */
+function isStatement(node: ts.Node): boolean {
+  return ts.isExpressionStatement(node.parent) && ts.isSourceFile(node.parent.parent)
+}
+
+/** Code that may set what store, load or eval are, or run a text no source holds: the global object by its name or `this`,
+ *  a function made of a text, a timer handed a text, `with`, import(...), a built-in redefined, store or load used other
+ *  than by a plain call, or an eval: once all that can be is read in place, any eval left runs what no source holds. */
+function reachesAll(file: ts.SourceFile): boolean {
+  let found = redefines(file)
+  each(file, (node) => {
+    if (node.kind === ts.SyntaxKind.ThisKeyword || ts.isWithStatement(node) || (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)) found = true
+    else if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && REACHES_ALL.test(node.text)) found = true
+    else if (ts.isIdentifier(node) && KEEPS.has(node.text) && !isProperty(node)) {
+      const plain = isPlainCall(node.parent, node.text) && node.parent.expression === node
+      if (!plain || node.text === 'eval') found = true
+    }
+  })
+  return found
+}
+
+/** Which statement of its script a node stands in: reading a text in place keeps every statement where it was. */
+function statementOf(node: ts.Node): number {
+  const statement = ts.findAncestor(node, (one) => ts.isSourceFile(one.parent))!
+  return (statement.parent as ts.SourceFile).statements.indexOf(statement as ts.Statement)
+}
+
+/** A `return` outside any function: a script that completed may have ended before a store after it. */
+function returnsEarly(file: ts.SourceFile): boolean {
+  let found = false
+  each(file, (node) => { if (ts.isReturnStatement(node) && !ts.findAncestor(node, ts.isFunctionLike)) found = true })
+  return found
+}
+
+/** The source with each load whose text is known as that text, and each eval of a written-out text that is one expression
+ *  as that expression, again within what was read in, up to MAX_ROUNDS; null where it grows past MAX_READ. */
+function readIn(source: string, known: (load: ts.CallExpression) => string | null): string | null {
+  let text = source
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    const file = parse(text)
+    const edits: [number, number, string][] = []
+    const visit = (node: ts.Node): void => {
+      if (isPlainCall(node, 'load') && node.arguments.length === 1 && ts.isStringLiteralLike(node.arguments[0]!)) {
+        const is = known(node)
+        if (is !== null) return void edits.push([node.getStart(file), node.end, JSON.stringify(is)])
+      }
+      if (isPlainCall(node, 'eval') && node.arguments.length === 1 && ts.isStringLiteralLike(node.arguments[0]!)) {
+        const expression = oneExpression(node.arguments[0].text)
+        if (expression !== null) return void edits.push([node.getStart(file), node.end, `(\n${expression}\n)`])
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(file)
+    if (edits.length === 0) return text
+    for (const [from, to, by] of edits.reverse()) text = text.slice(0, from) + by + text.slice(to)
+    if (text.length > MAX_READ) return null
+  }
+  return text
+}
+
+/** The text where it is one expression that a direct eval gives the value of, as it would where it stands: nothing that
+ *  does not parse, no statement, and no await or yield outside a function of its own, which an eval's code cannot have. */
+function oneExpression(text: string): string | null {
+  const { diagnostics } = ts.transpileModule(text, { fileName: 'text.js', reportDiagnostics: true, compilerOptions: { target: ts.ScriptTarget.Latest } })
+  const file = ts.createSourceFile('text.js', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
+  if (diagnostics?.length || file.statements.length !== 1 || !ts.isExpressionStatement(file.statements[0]!)) return null
+  let waits = false
+  each(file, (node) => {
+    if ((ts.isAwaitExpression(node) || ts.isYieldExpression(node) || (ts.isForOfStatement(node) && node.awaitModifier)) && !ts.findAncestor(node, ts.isFunctionLike)) waits = true
+    if (ts.isIdentifier(node) && (node.text === 'await' || node.text === 'yield')) waits = true
+  })
+  return waits ? null : (file.statements[0] as ts.ExpressionStatement).expression.getText(file)
+}
+
+
 class Reader {
   readonly source: Source = { commands: [], paths: [], calls: 0, literal: true }
   /** What each name was given, whatever its scope. */
@@ -175,6 +357,23 @@ class Reader {
     return parent && ts.isVariableDeclaration(parent) && ts.getCombinedNodeFlags(parent) & ts.NodeFlags.Const && within(use, blockOf(parent)) ? parent.initializer ?? null : null
   }
 
+  /** What the word of a function called where it stands, `(cmd => …)('ls')`, is given there: as a stored text read in place
+   *  is (readScripts). Only where the name is that word within the function, and is never given another. */
+  private argumentOf(use: ts.Identifier): ts.Expression | null {
+    const fn = ts.findAncestor(use.parent, (one) => ts.isFunctionLike(one) && one.parameters.some(({ name }) => ts.isIdentifier(name) && name.text === use.text))
+    if (!fn || !(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn))) return null
+    const i = fn.parameters.findIndex(({ name }) => ts.isIdentifier(name) && name.text === use.text)
+    const word = fn.parameters[i]!
+    const inside = (this.named.get(use.text) ?? []).filter((one) => within(one, fn))
+    if (word.initializer || word.dotDotDotToken || inside.some((one) => (isDeclared(one) && one !== word.name) || isGiven(one))) return null
+    // Where a function is not strict, its arguments are its words by other names.
+    if (ts.isFunctionExpression(fn) && (this.named.get('arguments') ?? []).some((one) => within(one, fn))) return null
+    const standing = outermost(fn)
+    const call = standing.parent
+    if (!ts.isCallExpression(call) || call.expression !== standing || call.arguments.slice(0, i + 1).some(ts.isSpreadElement)) return null
+    return call.arguments[i] ?? null
+  }
+
   /** The text an expression is, where all of it is written out, here or in such a const. */
   private written(from: ts.Expression, seen: ReadonlySet<string> = new Set()): string | null {
     if (++this.steps > MAX_STEPS) return null
@@ -191,7 +390,7 @@ class Reader {
       return spans.includes(null) ? null : e.head.text + spans.join('')
     }
     if (ts.isIdentifier(e)) {
-      const is = seen.has(e.text) ? null : this.constOf(e)
+      const is = seen.has(e.text) ? null : this.constOf(e) ?? this.argumentOf(e)
       return is && this.written(is, new Set(seen).add(e.text))
     }
     if (!ts.isCallExpression(e) || !ts.isPropertyAccessExpression(e.expression) || e.expression.name.text !== 'join') return null

@@ -1,0 +1,6 @@
+[
+  { "id": "coast-and-cliffs", "name": "Coast and Cliffs", "start": "14:00", "distance_km": 9.5, "minutes": 210, "guide": "Tomas" },
+  { "id": "sunday-ridge", "name": "Sunday Ridge", "start": "9:30", "distance_km": 12, "minutes": 270, "guide": "Hana" },
+  { "id": "mill-and-meadows", "name": "Mill and Meadows", "start": "10:15", "distance_km": 6, "minutes": 150, "guide": "Ruth" },
+  { "id": "three-stiles", "name": "Three Stiles", "start": "11:00", "distance_km": 7.5, "minutes": 180, "guide": "Tomas" }
+]

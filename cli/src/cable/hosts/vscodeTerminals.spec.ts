@@ -33,6 +33,7 @@ function fakeStream() {
       lines.push(line)
       return true
     },
+    finish: () => {},
     onWritable: (listener) => { run = listener },
     ended: ended.signal,
   }

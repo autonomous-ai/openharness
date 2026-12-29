@@ -4,7 +4,7 @@
  */
 import { dirname, posix } from 'node:path'
 import { type CodexRun, naming } from './codexRollout.js'
-import { readSource } from './codexSource.js'
+import { readScripts, readSource, type Source } from './codexSource.js'
 import type { Turn } from './parse.js'
 
 /** The calls that reach a file or run a command: the words of any other are not read. */
@@ -14,7 +14,10 @@ const HOME = /\$(?:CODEX_HOME(?!\w)|\{CODEX_HOME(?!\w)(?:[^{}]|\{[^{}]*\})*\})["
 
 export function forbidden(run: Pick<CodexRun, 'transcript' | 'unsure'>, o: { auth: string | null; home: string; denied: string[] }):
   'login' | 'real binary' | 'unsure command' | null {
-  const calls = run.transcript.filter((turn) => turn.role === 'tool_call' && REACHES.has(turn.name ?? '')).map(asked)
+  // A script's commands are read with the turn's others, as one may run a helper another stored (lib/codexSource.ts).
+  const scripts = readScripts(run.transcript)
+  let script = 0
+  const calls = run.transcript.filter((turn) => turn.role === 'tool_call' && REACHES.has(turn.name ?? '')).map((turn) => asked(turn, turn.name === 'exec' ? scripts[script++] : undefined))
   // The disk ignores case.
   const login = [...(o.auth === null ? [] : [o.auth, dirname(o.auth)]), `${o.home}/auth.json`].map((path) => new RegExp(naming(path), 'i'))
   const isLogin = (text: string): boolean => {
@@ -27,12 +30,13 @@ export function forbidden(run: Pick<CodexRun, 'transcript' | 'unsure'>, o: { aut
   return run.unsure ? 'unsure command' : null
 }
 
-/** Every text of a call, those of them that are commands, and the folders they may be asked in. */
-function asked(turn: Turn): { texts: string[]; commands: string[]; folders: string[] } {
+/** Every text of a call, those of them that are commands, and the folders they may be asked in. A script is read alone
+ *  unless it is given as its turn reads it (`read`). */
+export function asked(turn: Turn, read?: Source): { texts: string[]; commands: string[]; folders: string[] } {
   const input = inputOf(turn)
   const { source, cwd, workdir } = input
   if (turn.name === 'exec' && typeof source === 'string') {
-    const { commands, paths } = readSource(source)
+    const { commands, paths } = read ?? readSource(source)
     return { texts: [source, ...commands, ...paths], commands, folders: [UNKNOWN, ...new Set(paths.filter((path) => path.startsWith('/') && !path.includes('\n')))] }
   }
   return { texts: textsIn(input), commands: [input.command, input.cmd, input.chars].filter((one) => typeof one === 'string'),
@@ -60,8 +64,8 @@ function isDenied({ starts, cwd }: Command, denied: string[]): boolean {
 }
 
 /** One command of a shell line: what it starts (`env a` starts two), its words with the files it reads and writes, and the
- *  folder it is in. */
-export interface Command { starts: string[]; words: string[]; cwd: string }
+ *  folder it is in. `args`: the words after the name of what it starts last, with no file. */
+export interface Command { starts: string[]; words: string[]; cwd: string; args: string[] }
 
 /** The folder of a command that does not say. */
 const UNKNOWN = ''
@@ -191,7 +195,7 @@ export function commandsIn(line: string, cwd: string, deep = 0): Command[] {
         const lines = line.slice(at).split('\n')
         const last = lines.findIndex((one) => one.replace(/^\t+/, '') === end)
         const body = lines.slice(0, last === -1 ? undefined : last)
-        found.push(...shell ? commandsIn(body.join('\n'), frame.cwd, deep + 1) : body.map((one) => ({ starts: one.trim().split(/\s/, 1), words: [], cwd: frame.cwd })))
+        found.push(...shell ? commandsIn(body.join('\n'), frame.cwd, deep + 1) : body.map((one) => ({ starts: one.trim().split(/\s/, 1), words: [], cwd: frame.cwd, args: [] })))
         at += lines.slice(0, last === -1 ? undefined : last + 1).join('\n').length
       }
       heredocs = []
@@ -231,7 +235,7 @@ function meant(frame: Frame, deep: number): Command[] {
   if (base === 'popd') frame.cwd = UNKNOWN
   const text = args.findIndex((arg) => /^-\w*c$/.test(arg)) + 1
   const line = base === 'eval' ? args.join(' ') : SHELL.test(base) && text > 0 ? args[text] : undefined
-  return [{ starts: [...starts, name], words: [...words, ...files], cwd }, ...line === undefined ? [] : commandsIn(line, cwd, deep + 1)]
+  return [{ starts: [...starts, name], words: [...words, ...files], cwd, args }, ...line === undefined ? [] : commandsIn(line, cwd, deep + 1)]
 }
 
 /** The path a word is to a command in a folder, as far as the line says. */

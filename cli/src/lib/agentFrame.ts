@@ -37,6 +37,7 @@ import { MISSING_HELPER, REPLACED_PROGRAM, TRANSCRIPT_REPLACED } from '../engine
 import { OTHER_ENGINE_STATES } from '../engines/otherEngines.js'
 import { isOpenclawLocalStopped, OPENCLAW_STATES } from '../engines/openclaw/contract.js'
 import { startMarkerMs } from './processProof.js'
+import { comingNow } from './restartAgent.js'
 
 /**
  * The grid block on the wire: where the agent's inference goes, and — when the daemon built the
@@ -72,6 +73,9 @@ export type AgentFrame = {
   title: string | null
   status: string
   activity: ActivityFrame | null
+  /** How its last live turn ended, until its next turn: present only when it failed (#6170). An app that was away reads
+   *  it from the list as one that was there read it from the turn's end. */
+  lastTurn?: 'failed'
   closePlan: { state: 'waiting' | 'failed'; detail?: string } | null
   closeSupported: boolean
   launch: NonNullable<RegisteredSession['launch']>
@@ -95,6 +99,10 @@ export type AgentFrame = {
   terminal: { available: boolean; primary: string; runtimes: RegisteredSession['runtimes'] }
   engine: RegisteredSession['engine']
   selectedModel: string | null
+  /** The model with its version, as the engine last named it (`claude-opus-5-6`); absent while nothing has. */
+  modelId?: string
+  /** The level the agent runs at where `selectedModel` says auto; absent when it is not known. Never `auto`. */
+  modelEffort?: string
   /** The folder the engine's own tools run in when it is not the pane's (OpenClaw's workspace); absent when none. */
   workspace?: string
   grid: GridFrameBlock | null
@@ -177,12 +185,19 @@ export interface AgentDshContext {
 
 /**
  * An agent's sandboxed browser, as the agent browser service says it (services/agentBrowser.ts): `step` only while it is
- * set up, `error` only once it failed. It never carries the browser's settings.
+ * set up, `error` only once it failed, and with a failure what its fix needs (agentBrowser/browsers.ts BrowserState):
+ * `cause`, why Podman needs setup; `machine`, the Podman machine its commands name; `platform`, which picks them. It
+ * carries the screen's size, for the Desktop's List to draw the browser in its shape, and no other setting of the
+ * browser's; absent when the service could not read it.
  */
 export interface AgentBrowserFrame {
   state: 'setup' | 'starting' | 'ready' | 'failed'
   step?: string
   error?: string
+  cause?: string
+  machine?: string
+  platform?: 'darwin' | 'linux'
+  screen?: { width: number; height: number }
 }
 
 /** What the caller knows and this module deliberately does not look up for itself. */
@@ -191,6 +206,8 @@ export interface AgentFrameContext {
   activity?: () => ActivityFrame | null
   /** The runtime profile's answer for this session, or null when there is none. */
   selectedModel: string | null
+  /** The model's version and level beside it, where the runtime profile knows them. */
+  modelNames?: { modelId?: string; modelEffort?: string }
   /** The engine's own workspace, from its runtime profile; absent or null when it has none. */
   workspace?: string | null
   /** `registry.terminalAvailable(agentId)` — the caller already holds the registry. */
@@ -205,6 +222,8 @@ export interface AgentFrameContext {
   waitingFor?: () => 'engine' | null
   /** Whether the agent is starting now ({@link agentStarting}); absent, it is not. Read as the frame is built. */
   starting?: () => boolean
+  /** Whether its last live turn failed, until its next (lib/harnessMonitor.ts); absent, it did not. */
+  lastTurnFailed?: () => boolean
 }
 
 /** How long from its launch an OpenClaw with no session bound reads as starting ({@link agentStarting}). */
@@ -259,9 +278,17 @@ export async function lastActivityAt(s: RegisteredSession): Promise<number> {
 /** The launch and the activity a client is shown for [row]: a launch the guard held (`guardHeld`) for `native`, which
  *  starts again by itself, reads as a launch starting. One whose recovery waits for another service (models, the Store,
  *  search) is that service's hold, as any launch held for it. The registry keeps the true hold, which the restore and
- *  the held passes run on; `startsAgain` is the core's own word, which no client sees. */
-export function shownLaunch(row: Pick<RegisteredSession, 'launch' | 'active'>): { launch: AgentLaunch | undefined; active: boolean } {
+ *  the held passes run on; `startsAgain` is the core's own word, which no client sees, and so is the home a launch is on
+ *  its way to: a client sees the home the agent has. */
+export function shownLaunch(row: Pick<RegisteredSession, 'agentId' | 'launch' | 'active' | 'awaitsEngine' | 'processIdentity'>): { launch: AgentLaunch | undefined; active: boolean } {
   const launch = row.launch
+  // A restart's engine still coming, which the row waits for (#6146): starting, in the words every app has for it, for as
+  // long as the restart says so (lib/restartAgent.ts `comingNow`, #6186).
+  if (row.awaitsEngine && !row.processIdentity && (!launch || launch.state === 'ready') && comingNow(row.agentId)) return { launch: { state: 'starting' }, active: row.active }
+  if ((launch?.state === 'starting' || launch?.state === 'ready') && launch.home) {
+    const { home: _, ...shown } = launch
+    return { launch: shown, active: row.active }
+  }
   if (launch?.state !== 'held' || !launch.startsAgain) return { launch, active: row.active }
   // A held row is inactive in the registry (setLaunch), which would read as offline; a launch starting is active.
   if (launch.service === 'native' && guardHeld(row)) return { launch: { state: 'starting' }, active: true }
@@ -284,7 +311,7 @@ const NAMED_STATES = new Set<string>([...Object.values(OPENCLAW_STATES), ...Obje
 
 export async function agentFrame(
   s: RegisteredSession,
-  { selectedModel, workspace, terminalAvailable, parts, tokenUsage, activity: contextActivity, gridAnnotation, waitingFor, starting }: AgentFrameContext,
+  { selectedModel, modelNames, workspace, terminalAvailable, parts, tokenUsage, activity: contextActivity, gridAnnotation, waitingFor, starting, lastTurnFailed }: AgentFrameContext,
 ): Promise<AgentFrame> {
   // Fork/Clone need the launch directory even before a service reports. Stopped rows have no
   // publication lease: their directory remains usable, but no stale Git observation is implied.
@@ -305,6 +332,7 @@ export async function agentFrame(
     title: frameTitle(s),
     status: shown.active ? 'active' : 'offline',
     activity: contextActivity?.() ?? null,
+    ...(lastTurnFailed?.() ? { lastTurn: 'failed' as const } : {}),
     closePlan: s.closePlan ? { state: s.closePlan.state, ...(s.closePlan.detail ? { detail: s.closePlan.detail } : {}) } : null,
     closeSupported: true,
     launch: shown.launch ?? { state: 'ready' },
@@ -326,6 +354,8 @@ export async function agentFrame(
     terminal: { available: terminalAvailable, primary: s.primaryRuntimeKey, runtimes: s.runtimes },
     engine: s.engine,
     selectedModel,
+    ...(modelNames?.modelId ? { modelId: modelNames.modelId } : {}),
+    ...(modelNames?.modelEffort ? { modelEffort: modelNames.modelEffort } : {}),
     // A label for OpenClaw, whose tools run in its own workspace rather than the pane's folder. Absent means no
     // label: no other engine has one, and clients show nothing without it.
     ...(workspace ? { workspace } : {}),

@@ -24,8 +24,9 @@ class AgentEntry {
   /// The folder this agent works in, as [AgentContextLine] names it.
   AgentProject? get project => agent.project;
 
-  /// Whether this agent is blocked on an answer from the person holding the phone.
-  bool get isWaiting => machine.blockedAgents.containsKey(agent.id);
+  /// Whether this agent is blocked on an answer from the person holding the phone, to its question or at its account's
+  /// usage limit.
+  bool get isWaiting => machine.waitsForPerson(agent);
 
   bool get isWorking => machine.processingAgentIds.contains(agent.id);
 
@@ -58,7 +59,8 @@ class AgentEntry {
   PhoneSummary get summary => phoneAgentSummary(machine, agent);
 }
 
-/// Every agent the account can reach, ordered the way the tab draws them.
+/// Every agent the account can reach, ordered the way the tab draws them: its own machines', then
+/// those other accounts share with it ([AppNotifier.listedMachines]).
 ///
 /// Only machines that are LINKED and answering contribute — or only re-dialling after answering, see
 /// [phoneMachineListsAgents]: an offline machine's agent list is whatever was last seen there, and
@@ -81,7 +83,7 @@ List<AgentEntry> agentIndex(AppNotifier notifier) {
   if (memo != null && memo.stillFor(notifier)) return memo.entries;
   final sources = <_IndexSource>[];
   final entries = <AgentEntry>[];
-  for (final machine in notifier.machines) {
+  for (final machine in notifier.listedMachines) {
     final state = notifier.stateOf(machine.machineId);
     final lists = state != null && phoneMachineListsAgents(state);
     sources.add(_IndexSource(machine, state, lists ? state.agents : null));
@@ -122,7 +124,7 @@ class _IndexMemo {
   /// Whether [notifier] would build exactly [entries] again: the same machines, in the same order,
   /// each with the same state, listing or not as before, from the same list of agents.
   bool stillFor(AppNotifier notifier) {
-    final machines = notifier.machines;
+    final machines = notifier.listedMachines;
     if (machines.length != sources.length) return false;
     for (var i = 0; i < sources.length; i++) {
       final source = sources[i];

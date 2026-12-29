@@ -1,0 +1,10 @@
+{
+  "quiz": "placement-online",
+  "title": "Parlance Bay placement test",
+  "settings": {
+    "order": null,
+    "time_limit_minutes": null,
+    "proctoring": true
+  },
+  "questions": []
+}

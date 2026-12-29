@@ -1,0 +1,24 @@
+[38;2;255;255;255m[48;2;50;50;50m❯ Make a long list of pages[39m                                                     
+[49m  48. Page 48 is read.         
+  49. Page 49 is read.
+  50. Page 50 is read.
+  51. Page 51 is read.           
+  52. Page 52 is read.
+  53. Page 53 is read.                                                          
+  54. Page 54 is read.
+  55. Page 55 is read.                                                          
+  56. Page 56 is read.
+  57. Page 57 is read.                                
+  58. Page 58 is read.
+  59. Page 59 is read.                                                          
+  60. Page 60 is read.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mCogitated for 0s · done 5:39 PM
+
+[48;2;50;50;50m❯ [38;2;255;255;255mLook for broken links[39m                                                         
+
+[38;2;255;255;255m[49m⏺[39m I will run the link check.
+
+[38;2;168;168;168m⏺[39m Checking the links and writing a report                                   
+[38;2;168;168;168m  ⎿  $ node scripts/check-links.mjs --write report.txt
+[39m                       [38;2;255;255;255m[48;2;50;50;50m Waiting for your answer (click) ↓ [39m[49m                      

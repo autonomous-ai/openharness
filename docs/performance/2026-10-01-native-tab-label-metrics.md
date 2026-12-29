@@ -31,7 +31,7 @@ whole-app CPU spike remains under investigation.
 Reproduce from the repository root:
 
 ```sh
-bash desktop/tool/check_swarm_titlebar.sh /path/to/flutter --tab-performance
+bash desktop/tool/check_native_window.sh /path/to/flutter --tab-performance
 ```
 
 ## Validation
@@ -51,7 +51,7 @@ bash desktop/tool/check_swarm_titlebar.sh /path/to/flutter --tab-performance
   headless Debug and cannot establish the connected app's native energy cost.
 
 ```sh
-bash desktop/tool/check_swarm_titlebar.sh /path/to/flutter --window-layout
+bash desktop/tool/check_native_window.sh /path/to/flutter --window-layout
 cd desktop
 flutter test --no-pub --concurrency=1 test/benchmarks/terminal_hidden_protocol_benchmark.dart
 ```

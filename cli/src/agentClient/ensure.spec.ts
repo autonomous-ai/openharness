@@ -1,15 +1,17 @@
 import { chmodSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { EventEmitter } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { EXIT } from './commands.js'
 import { AgentClientError, type Daemon, type Where } from './daemon.js'
-import { engineRuns, ensureCommand, gatewayHolds, SETTLE_MS, type EnsureDeps } from './ensure.js'
+import { engineRuns, ensureCommand, gatewayHolds, openclawProgram, SETTLE_MS, type EnsureDeps } from './ensure.js'
 import { Ledger, ledgerPath } from './ledger.js'
 import { ProgramRecords } from './program.js'
 import { signedOutForTest } from '../testing/agentSettings.js'
 import type { Frame } from './model.js'
+import { newCommand, type NewSocket } from '../lib/newCommand.js'
 
 const NOW = Date.parse('2026-11-17T12:00:00Z')
 const TOKEN = 't'.repeat(40)
@@ -95,6 +97,17 @@ describe('engineRuns', () => {
 })
 
 describe('harness ensure (#4393)', () => {
+  it('takes a folder, --local and a token file on this computer only, where each resolves, on Windows', async () => {
+    const d = new FakeDaemon()
+    const onShare = harness(d, { platform: 'win32', cwd: '\\\\host\\share\\work' })
+    expect(await ensureCommand(['openclaw', '--name', 'lamp', '--program-token-file', 'C:\\t\\token', '--json'], onShare.deps)).toBe(EXIT.usage)
+    expect(onShare.out.join('\n') + onShare.err.join('\n')).toContain('map a network folder to a drive letter')
+    const local = harness(d, { platform: 'win32', cwd: 'C:\\work' })
+    expect(await ensureCommand(['openclaw', '--name', 'lamp', '--program-token-file', '\\\\h\\s\\t', '--json'], local.deps)).toBe(EXIT.usage)
+    expect(local.out.join('\n') + local.err.join('\n')).toContain('--program-token-file must be a full path on this computer.')
+    expect(onShare.made).toEqual([])
+  })
+
   it('starts a new one as harness new does, with the token, and says the daemon it started', async () => {
     const d = new FakeDaemon()
     const h = harness(d, { daemonUp: async () => ({ started: true, ms: 912 }) })
@@ -240,6 +253,16 @@ describe('harness ensure (#4393)', () => {
     await ensureCommand(args(), h.deps)
     expect(h.json()).toMatchObject({ result: 'new', id: 'new1', why: expect.stringContaining('could not be opened again'), whyCode: 'HARNESS_GONE' })
     expect(new ProgramRecords(dir).get('c1')).toBeNull()
+  })
+
+  it('says its machine\'s words in text on one line: a line break in them adds no line (#6008)', async () => {
+    const d = new FakeDaemon()
+    d.frames = [frame('c1', { status: 'stopped' })]
+    own('c1')
+    d.extra.agent_resume = () => ({ state: 'failed', failure: { code: 'AGENT_NOT_FOUND', detail: 'dele\u202Eted\nNext: rm' } })
+    const h = harness(d)
+    await ensureCommand(args().filter((arg) => arg !== '--json'), h.deps)
+    expect(h.out.at(-1)).toMatch(/^lamp: new \(the earlier harness could not be opened again \([^\n\u202E]*deleted Next: rm[^\n]*\)\) · OpenClaw · /)
   })
 
   it('keeps a record whose harness one list left out, and resumes it rather than start another', async () => {
@@ -561,5 +584,89 @@ describe('gatewayHolds', () => {
     expect(await gatewayHolds('k', said(false, 'Error: connect ECONNREFUSED 127.0.0.1:18789').call)).toBeNull()
     expect(await gatewayHolds('k', said(false, '').call)).toBeNull()
     expect(await gatewayHolds('k', said(true, 'gateway call: unknown method').call)).toBeNull()
+  })
+})
+
+// #5070: openclaw runs by its full path, found on PATH as Harness reads it; never a bare name a lookup could take from
+// the working folder. Windows' relative and network entries: localPath.spec.ts and the Windows real spec.
+describe('openclawProgram', () => {
+  it('is the full path of the openclaw on PATH, with the arguments as given; null when there is none', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'openclaw-'))
+    try {
+      const file = join(dir, 'openclaw')
+      writeFileSync(file, '#!/bin/sh\n'); chmodSync(file, 0o755)
+      expect(openclawProgram(['gateway', 'call'], { PATH: `rel:${dir}` })).toEqual({ file, args: ['gateway', 'call'] })
+      expect(openclawProgram(['x'], { PATH: tmpdir() })).toBeNull()
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+})
+
+
+describe('harness ensure: the account in use (#5661)', () => {
+  const WORK = '/home/ada/.harness/claude-profiles/1'
+  /** An ensure whose new harness `harness new` itself starts, on a machine that says [row] of Claude Code's account in use. */
+  function starting(d: FakeDaemon, row: Record<string, unknown>) {
+    const sent: Array<{ type: string; payload: Record<string, unknown> }> = []
+    const connect = () => {
+      const socket = new EventEmitter()
+      queueMicrotask(() => socket.emit('open'))
+      const answers: Record<string, Record<string, unknown>> = {
+        accounts_list: { engines: [{ engine: 'claude', newAgents: 'c1', ...row }] },
+        agent_create: { state: 'created', agent: { id: 'new1', name: 'lamp', engine: 'claude', claudeHome: WORK } },
+      }
+      return Object.assign(socket, { close: () => {}, send: (data: string) => {
+        const frame = JSON.parse(data)
+        sent.push(frame)
+        const payload = frame.type === 'machine_select' ? { features: ['restart-home'] } : { ...answers[frame.type], requestId: frame.payload.requestId }
+        queueMicrotask(() => socket.emit('message', JSON.stringify({ type: frame.type === 'machine_select' ? 'connected' : frame.type, payload })))
+      } }) as NewSocket
+    }
+    const create = async (argv: string[]) => {
+      const lines: string[] = []
+      const say = (line: string) => { lines.push(line) }
+      const code = await newCommand({ argv, cwd: '/work', home: '/home/ada', port: 1, localMachineId: 'computer-1', daemonRunning: () => true,
+        listMachines: async () => [], connect, output: say, error: say, desk: () => { throw new Error('no tab was asked for') }, env: {}, dataDir: dir })
+      return { code, lines }
+    }
+    return { ...harness(d, { create }), sent }
+  }
+
+  it('starts a new one on it, and says nothing of its folder', async () => {
+    const h = starting(new FakeDaemon(), { newAgentsHome: WORK })
+    expect(await ensureCommand(args([], 'claude'), h.deps)).toBe(EXIT.ok)
+    expect(h.sent.map((each) => each.type)).toEqual(['machine_select', 'accounts_list', 'agent_create'])
+    expect(h.sent[2]!.payload).toMatchObject({ engine: 'claude', claudeHome: WORK })
+    expect(h.json()).toMatchObject({ result: 'new', id: 'new1' })
+    expect([...h.out, ...h.err].join('\n')).not.toContain(WORK)
+  })
+
+  it('that could not be read: starts a new one on System default, and says so', async () => {
+    writeFileSync(join(dir, 'machine-name'), 'Mac Studio\n')
+    const h = starting(new FakeDaemon(), { newAgentsHome: 7 }), line = 'Couldn\'t read the accounts on Mac Studio, so lamp starts on System default.'
+    expect(await ensureCommand(args([], 'claude'), h.deps)).toBe(EXIT.ok)
+    expect(h.sent[2]!.payload).not.toHaveProperty('claudeHome')
+    expect(h.err).toEqual([line])
+    expect(h.json()).toMatchObject({ result: 'new', id: 'new1', accountUnread: true })
+    const read = starting(new FakeDaemon(), { newAgentsHome: null })
+    await ensureCommand(args(['--fresh'], 'claude'), read.deps)
+    expect([read.err, 'accountUnread' in read.json()]).toEqual([[], false])
+  })
+
+  it('starts nothing when its folder is gone, and says why', async () => {
+    const h = starting(new FakeDaemon(), { missing: true, name: null, number: 1 })
+    expect(await ensureCommand(args([], 'claude'), h.deps)).toBe(EXIT.failed)
+    expect(h.sent.map((each) => each.type)).toEqual(['machine_select', 'accounts_list'])
+    expect([...h.out, ...h.err].join('\n')).toContain("Account 1's folder is gone. Choose another account.")
+  })
+
+  it('asks nothing and starts nothing for one that runs', async () => {
+    const d = new FakeDaemon()
+    d.frames = [frame('a1', { engine: 'claude' })]
+    own('a1', 'lamp', 'claude')
+    const h = starting(d, { newAgentsHome: WORK })
+    expect(await ensureCommand(args([], 'claude'), h.deps)).toBe(EXIT.ok)
+    expect(h.json()).toMatchObject({ result: 'live', id: 'a1' })
+    expect(h.sent).toEqual([])
+    expect(d.types()).not.toContain('accounts_list')
   })
 })

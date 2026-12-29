@@ -39,14 +39,18 @@ static void pod_model_test_states(void) {
     CHECK(pod_model_find(&M, "zz") == NULL);
     CHECK(pod_model_state(&M, a, 0) == POD_IDLE);
 
-    const char *ls[][2] = {{"idle", "I"}, {"working", "W"}, {"question", "A"}, {"finished", "D"},
-                           {"failed", "I"}, {"paused", "I"}, {"offline", "I"}};
+    // Each status's state, and the failed flag after it: `failed` raises it (the Pro draws a failed turn from the flag),
+    // `finished` lowers it (a newer turn ended well), a new turn's `working` too, and the others leave it as it was.
+    const char *ls[][3] = {{"idle", "I", "0"}, {"working", "W", "0"}, {"question", "A", "0"}, {"finished", "D", "0"},
+                           {"failed", "I", "1"}, {"paused", "I", "1"}, {"offline", "I", "1"}, {"idle", "I", "1"},
+                           {"finished", "D", "0"}, {"failed", "I", "1"}, {"working", "W", "0"}};
     uint32_t t = 100;
     for (unsigned i = 0; i < sizeof ls / sizeof ls[0]; i++, t += 10) {
         pod_model_library_status(&M, "a1", ls[i][0], t);
         pod_state_t want = ls[i][1][0] == 'W' ? POD_WORKING : ls[i][1][0] == 'A' ? POD_ASKING
                          : ls[i][1][0] == 'D' ? POD_DONE : POD_IDLE;
         CHECK(pod_model_state(&M, a, t) == want);
+        CHECK(a->failed == (ls[i][2][0] == '1'));
     }
 
     pod_model_turn(&M, "a2", "started", NULL, 0, 1000);
@@ -108,9 +112,9 @@ static void pod_model_test_stale_busy(void) {
     pod_model_sent(&M, "a3", 7000);
     pod_model_library_status(&M, "a3", "working", 8000);
     CHECK(!c->sent && pod_model_state(&M, c, 8000 + 900000) == POD_WORKING);
-    // A send to an asking agent (the answer) shows Working.
+    // A send to an asking agent (the answer) starts its turn; the question asks until the daemon closes it.
     pod_model_sent(&M, "a1", 9000);
-    CHECK(a->state == POD_WORKING && !a->question[0]);
+    CHECK(a->state == POD_WORKING && !strcmp(a->question, "ok?") && pod_model_state(&M, a, 9000) == POD_ASKING);
     pod_model_sent(&M, "nobody", 9000);   // unknown: ignored
 }
 
@@ -128,6 +132,46 @@ static void pod_model_test_library_vs_turn_order(void) {
     CHECK(pod_model_state(&M, a, 300) == POD_DONE && a->activity[0] == 0);
     pod_model_turn(&M, "a1", "started", NULL, 0, 300);      // same ms: the later call wins
     CHECK(pod_model_state(&M, a, 300) == POD_WORKING);
+}
+
+// A turn that failed while the Pro missed its turn.error (unplugged, or not booted yet): the library's row is all that
+// says so. Its `failed` raises the flag the Pro draws a failed turn from, as a redraw; `finished` lowers it.
+static void pod_model_test_library_failed(void) {
+    fresh();
+    pod_model_library_begin(&M);
+    pod_model_library_row(&M, "n1", "New", "claude", "mac", "failed", 5, 1000);   // a new agent
+    pod_model_library_end(&M);
+    const pod_agent_t *n = pod_model_find(&M, "n1");
+    CHECK(n && n->state == POD_IDLE && n->failed);
+
+    // a1 was working when the Pro was unplugged; plugged in again, the row says its turn failed.
+    pod_model_turn(&M, "a1", "started", NULL, 0, 2000);
+    const pod_agent_t *a = pod_model_find(&M, "a1");
+    unsigned rev = M.revision;
+    pod_model_library_row(&M, "a1", "Alpha", "claude", "mac", "failed", 1, 3000);
+    CHECK(a->state == POD_IDLE && a->failed && M.revision != rev);
+    rev = M.revision;
+    pod_model_library_row(&M, "a1", "Alpha", "claude", "mac", "failed", 1, 4000);   // the same row again: no change
+    CHECK(a->failed && M.revision == rev);
+    pod_model_library_row(&M, "a1", "Alpha", "claude", "mac", "idle", 1, 5000);     // idle keeps it
+    CHECK(a->failed);
+    pod_model_library_row(&M, "a1", "Alpha", "claude", "mac", "finished", 1, 6000);
+    CHECK(a->state == POD_DONE && !a->failed);
+    pod_model_library_row(&M, "a1", "Alpha", "claude", "mac", "failed", 1, 5500);    // older than the agent's last event
+    CHECK(a->state == POD_DONE && !a->failed);
+
+    // A Pod send to the failed agent starts a turn the daemon has not heard of yet: the library's `failed`, sent again
+    // meanwhile, is older news than the send (sweep_applies), on either path, and neither ends it nor raises the flag.
+    pod_model_library_row(&M, "a1", "Alpha", "claude", "mac", "failed", 1, 7000);
+    CHECK(a->state == POD_IDLE && a->failed);
+    pod_model_sent(&M, "a1", 8000);
+    CHECK(a->state == POD_WORKING && !a->failed);
+    pod_model_library_row(&M, "a1", "Alpha", "claude", "mac", "failed", 1, 9000);
+    pod_model_library_status(&M, "a1", "failed", 9500);
+    CHECK(a->state == POD_WORKING && a->sent && !a->failed);
+    pod_model_turn(&M, "a1", "done", NULL, 0, 10000);
+    pod_model_library_status(&M, "a1", "failed", 9900);   // a status older than the agent's last event
+    CHECK(a->state == POD_DONE && !a->failed);
 }
 
 static const char *ids_a[] = {"a1", "a2"};
@@ -452,6 +496,76 @@ static void pod_model_test_library_cap_preference(void) {
     // a tab agent (agents.*) always makes room, evicting a library-only one
     pod_model_agent(&M, "tabby", "tabby", "claude", "");
     CHECK(pod_model_find(&M, "tabby") && M.agent_count == POD_AGENTS_MAX);
+}
+
+// A full roster of window agents: the next ring's new agents take the places of the ones it has not re-sent, which
+// agents.end drops anyway (they used to find no room and stay missing until the list changed again).
+static void ring_of(const char *prefix, int from, int to) {
+    char id[16];
+    for (int i = from; i < to; i++) {
+        snprintf(id, sizeof id, "%s%d", prefix, i);
+        pod_model_agent(&M, id, id, "claude", "mac");
+    }
+}
+static int present(const char *prefix, int from, int to) {
+    char id[16];
+    int n = 0;
+    for (int i = from; i < to; i++) {
+        snprintf(id, sizeof id, "%s%d", prefix, i);
+        n += pod_model_find(&M, id) != NULL;
+    }
+    return n;
+}
+static void pod_model_test_full_ring_replaced(void) {
+    pod_model_reset(&M);
+    pod_model_agents_begin(&M);
+    ring_of("r", 0, POD_AGENTS_MAX);
+    pod_model_agents_end(&M);
+    CHECK(M.agent_count == POD_AGENTS_MAX);
+    pod_model_agents_begin(&M);
+    ring_of("n", 0, POD_AGENTS_MAX);
+    pod_model_agents_end(&M);
+    CHECK(present("n", 0, POD_AGENTS_MAX) == POD_AGENTS_MAX);
+    CHECK(present("r", 0, POD_AGENTS_MAX) == 0);
+    CHECK(M.agent_count == POD_AGENTS_MAX);
+}
+static void pod_model_test_full_ring_mixed(void) {
+    pod_model_reset(&M);
+    pod_model_agents_begin(&M);
+    ring_of("r", 0, POD_AGENTS_MAX);
+    pod_model_agents_end(&M);
+    // ring 2 re-sends half of ring 1, then as many new ones: there is no free room, so each takes an unsent one's place
+    const int half = POD_AGENTS_MAX / 2;
+    pod_model_agents_begin(&M);
+    ring_of("r", 0, half);
+    ring_of("n", 0, half);
+    pod_model_agents_end(&M);
+    CHECK(present("r", 0, half) == half);
+    CHECK(present("n", 0, half) == half);
+    CHECK(present("r", half, POD_AGENTS_MAX) == 0);
+    CHECK(M.agent_count == POD_AGENTS_MAX);
+}
+// Which place a new ring agent takes: first an unsent one that only the window listed (agents.end drops it anyway), even
+// a working one; then the lowest-ranked of the library-only agents and the unsent ones the library also lists.
+static void pod_model_test_full_ring_takes_unsent_first(void) {
+    pod_model_reset(&M);
+    pod_model_library_begin(&M);
+    pod_model_library_row(&M, "lib", "lib", "claude", "", "idle", 100, 10);
+    pod_model_library_row(&M, "both", "both", "claude", "", "idle", 5000, 10);
+    pod_model_library_end(&M);
+    pod_model_agents_begin(&M);
+    pod_model_agent(&M, "both", "both", "claude", "");
+    ring_of("r", 0, POD_AGENTS_MAX - 2);
+    pod_model_agents_end(&M);
+    CHECK(M.agent_count == POD_AGENTS_MAX);
+    pod_model_turn(&M, "r0", "started", NULL, 0, 20);   // r0 works: it outranks every idle agent
+    pod_model_agents_begin(&M);
+    ring_of("r", 1, POD_AGENTS_MAX - 2);   // all but r0 and both
+    ring_of("n", 0, 2);
+    pod_model_agents_end(&M);
+    CHECK(present("n", 0, 2) == 2 && !pod_model_find(&M, "r0"));
+    CHECK(pod_model_find(&M, "lib") && !pod_model_find(&M, "both"));   // both is the older of the two
+    CHECK(M.agent_count == POD_AGENTS_MAX);
 }
 
 // H2: a line that ends exactly at the end of the 2048-byte buffer, with more text after it, used to wrap
@@ -902,6 +1016,120 @@ static void pod_model_test_unread_expiry(void) {
     CHECK(M.unread_count == 1);
 }
 
+// The oracle: pod_ui_notify_text's join loop as it stood in pod_glue.c before pod_model_recap_joined, `sizeof joined`
+// become `cap`.
+static void old_recap_join(const pod_agent_t *a, char *joined, size_t cap) {
+    size_t pos = 0;
+    joined[0] = 0;
+    for (int i = 0; i < a->recap_lines && pos + 1 < cap; i++) {   // the recap's sentences, joined
+        const char *l = a->recap + a->line_at[i];
+        if (!*l) continue;
+        int n = snprintf(joined + pos, cap - pos, "%s%s", pos ? " " : "", l);
+        if (n < 0) break;
+        pos += (size_t)n < cap - pos ? (size_t)n : cap - pos - 1;
+    }
+    pod_utf8_trim(joined);
+}
+
+static pod_agent_t RJ;
+
+// recap[] laid out as pod_model_recap leaves it: n NUL-terminated lines back to back, line_at[] their offsets.
+static void recap_set(const char *const lines[], int n) {
+    memset(&RJ, 0, sizeof RJ);
+    size_t at = 0;
+    for (int i = 0; i < n; i++) {
+        size_t len = strlen(lines[i]);
+        assert(at + len < sizeof RJ.recap);
+        RJ.line_at[i] = (uint16_t)at;
+        memcpy(RJ.recap + at, lines[i], len + 1);
+        at += len + 1;
+    }
+    RJ.recap_lines = (uint8_t)n;
+}
+
+// The new join against the oracle at cap; the result ends within cap and writes nothing past it.
+static void recap_joined_matches(size_t cap) {
+    char want[POD_UNREAD_TEXT], got[POD_UNREAD_TEXT + 1];
+    assert(cap >= 1 && cap <= POD_UNREAD_TEXT);
+    old_recap_join(&RJ, want, cap);
+    memset(got, 0x55, sizeof got);
+    pod_model_recap_joined(&RJ, got, cap);
+    CHECK(memchr(got, 0, cap) != NULL);
+    CHECK(got[cap] == 0x55);
+    CHECK(!strcmp(got, want));
+    CHECK(utf8_ok(got));
+}
+
+static void pod_model_test_recap_joined_matches_the_old_join(void) {
+    const size_t cap = POD_UNREAD_TEXT;
+    char got[8];
+
+    recap_set(NULL, 0);   // no recap
+    recap_joined_matches(cap);
+    pod_model_recap_joined(&RJ, got, sizeof got);
+    CHECK(got[0] == 0);
+
+    const char *one[] = {"Fixed the bug."};
+    recap_set(one, 1);
+    recap_joined_matches(cap);
+
+    const char *three[] = {"Fixed the bug.", "Added a test.", "Tidy 3.5 version"};
+    recap_set(three, 3);
+    recap_joined_matches(cap);
+    char full[POD_UNREAD_TEXT];
+    pod_model_recap_joined(&RJ, full, sizeof full);
+    CHECK(!strcmp(full, "Fixed the bug. Added a test. Tidy 3.5 version"));
+
+    const char *gap[] = {"First.", "", "Second."};   // an empty line is skipped, with no double space
+    recap_set(gap, 3);
+    recap_joined_matches(cap);
+    pod_model_recap_joined(&RJ, full, sizeof full);
+    CHECK(!strcmp(full, "First. Second."));
+
+    const char *s40 = "This sentence holds exactly forty bytes.";   // 10 of them join past 239 bytes
+    const char *ten[10];
+    for (int i = 0; i < 10; i++) ten[i] = s40;
+    recap_set(ten, 10);
+    recap_joined_matches(cap);
+    pod_model_recap_joined(&RJ, full, sizeof full);
+    CHECK(strlen(full) == POD_UNREAD_TEXT - 1);
+
+    // A 2-byte character across byte 239: 200 + " " + 37 puts its lead byte at 238 and its tail past the cap.
+    char l200[201], l40[48];
+    memset(l200, 'x', 200); l200[200] = 0;
+    memset(l40, 'y', 37); memcpy(l40 + 37, "\xC3\xA9zz", 5);
+    const char *split[] = {l200, l40};
+    recap_set(split, 2);
+    recap_joined_matches(cap);
+    pod_model_recap_joined(&RJ, full, sizeof full);
+    CHECK(strlen(full) == 238);
+
+    // 64 lines filling recap[]'s 2048 bytes: 31 bytes each and their NULs.
+    static char lines64[POD_RECAP_LINES][40];
+    const char *many[POD_RECAP_LINES];
+    for (int i = 0; i < POD_RECAP_LINES; i++) {
+        snprintf(lines64[i], sizeof lines64[i], "Line %02d of the long recap here.", i);
+        assert(strlen(lines64[i]) == 31);
+        many[i] = lines64[i];
+    }
+    recap_set(many, POD_RECAP_LINES);
+    CHECK(RJ.line_at[POD_RECAP_LINES - 1] + 32 == POD_RECAP_BYTES);
+    recap_joined_matches(cap);
+
+    recap_set(three, 3);   // cap 1 holds only the NUL
+    recap_joined_matches(1);
+    got[0] = 'z';
+    pod_model_recap_joined(&RJ, got, 1);
+    CHECK(got[0] == 0);
+
+    got[0] = 'z';   // no agent: ""
+    pod_model_recap_joined(NULL, got, sizeof got);
+    CHECK(got[0] == 0);
+    got[0] = 'z';   // cap 0: nothing written
+    pod_model_recap_joined(&RJ, got, 0);
+    CHECK(got[0] == 'z');
+}
+
 static void pod_model_test_unread(void) {
     fresh();
     CHECK(M.unread_count == 0);
@@ -1209,9 +1437,9 @@ static void pod_model_test_link_clears_apps(void) {
 static void pod_model_test_host_names(void) {
     const char *pairs[][2] = {{"orca", "Orca"}, {"herdr", "herdr"}, {"rex", "Rex"}, {"zellij", "Zellij"},
                               {"tmux", "tmux"}, {"kitty", "kitty"}, {"wezterm", "WezTerm"}, {"ghostty", "Ghostty"},
-                              {"cmux", "cmux"}, {"iterm", "iTerm2"}, {"vscode", "VS Code"}, {"cursor", "Cursor"},
+                              {"cmux", "cmux"}, {"cterm", "CTerm"}, {"iterm", "iTerm2"}, {"vscode", "VS Code"}, {"cursor", "Cursor"},
                               {"warp", "Warp"}, {"claude", "Claude"}, {"codex", "ChatGPT"}, {"opencode", "opencode"},
-                              {"harness", "Harness"}};
+                              {"harness", "Tim"}};
     for (unsigned i = 0; i < sizeof pairs / sizeof pairs[0]; i++) {
         char want[48];
         snprintf(want, sizeof want, "See it in %s", pairs[i][1]);
@@ -1288,7 +1516,7 @@ static bool not_asking(const pod_agent_t *a, pod_state_t shown) {
     return !pod_model_asks(&M, a) && pod_model_eff(&M, a) == shown && pod_model_state(&M, a, M.clock_ms) == shown;
 }
 
-// Without needs, who asks is today's stored state.
+// Without needs, who asks is the stored question, else a stored status `question`.
 static void pod_model_test_asks_today(void) {
     fresh();
     const pod_agent_t *a = pod_model_find(&M, "a1"), *b = pod_model_find(&M, "a2");
@@ -1296,39 +1524,149 @@ static void pod_model_test_asks_today(void) {
     pod_model_turn(&M, "a1", "started", NULL, 0, 100);
     pod_model_question(&M, "a1", "Delete the build folder?");
     CHECK(asks_with(a, "Delete the build folder?"));
-    pod_model_turn(&M, "a1", "started", NULL, 0, 200);          // a turn event ends it
-    CHECK(not_asking(a, POD_WORKING));
+    pod_model_turn(&M, "a1", "started", NULL, 0, 200);          // a new turn does not end it: the daemon closes it
+    CHECK(asks_with(a, "Delete the build folder?"));
     pod_model_question(&M, "a1", "Again?");
-    pod_model_question_close(&M, "a1");                         // and so does a question.close
+    pod_model_question_close(&M, "a1");                         // a question.close does
     CHECK(not_asking(a, POD_WORKING));
     pod_model_library_status(&M, "a2", "question", 300);        // a status alone asks, with no words
     CHECK(asks_with(b, ""));
 }
 
+// Without needs, a stored question and its entry outlive a turn's start, end or error, a sweep's status and a send of
+// the Pod's own, as on the round dial: only the daemon's close, a newer question or a link drop ends it.
+static void pod_model_test_question_outlives_turns(void) {
+    static const char *const kinds[] = {"started", "done", "error"};
+    static const pod_state_t after[] = {POD_WORKING, POD_DONE, POD_IDLE};
+    for (unsigned k = 0; k < 3; k++) {
+        fresh();
+        const pod_agent_t *a = pod_model_find(&M, "a1");
+        pod_model_turn(&M, "a1", "started", NULL, 0, 100);
+        pod_model_question(&M, "a1", "Which file?");
+        pod_model_unread_ask(&M, "a1", "Alpha", "Which file?", 150);
+        pod_model_turn(&M, "a1", kinds[k], NULL, 0, 200);
+        CHECK(asks_with(a, "Which file?") && pod_model_unread_find(&M, "a1") && pod_model_unread_find(&M, "a1")->ask);
+        pod_model_question_close(&M, "a1");                     // closed after the turn moved on: it goes, the turn's state stays
+        CHECK(not_asking(a, after[k]) && !a->question[0] && !pod_model_unread_find(&M, "a1"));
+    }
+    fresh();
+    const pod_agent_t *a = pod_model_find(&M, "a1");
+    pod_model_question(&M, "a1", "Which file?");
+    pod_model_library_status(&M, "a1", "idle", 300);
+    CHECK(asks_with(a, "Which file?"));
+    pod_model_library_status(&M, "a1", "working", 400);
+    CHECK(asks_with(a, "Which file?"));
+    pod_model_question(&M, "a1", "Which file?");                // asking again, then the Pod's own send
+    pod_model_sent(&M, "a1", 500);
+    CHECK(a->state == POD_WORKING && asks_with(a, "Which file?"));
+    pod_model_unread_ask(&M, "a1", "Alpha", "Which file?", 600);
+    pod_model_link(&M, true);
+    pod_model_link(&M, false);                                  // a drop forgets it: the daemon re-sends what is still owed
+    CHECK(not_asking(a, POD_WORKING) && !a->question[0] && !pod_model_unread_find(&M, "a1"));
+}
+
+// With needs on, a pane question's words ask only while the agent is stored asking: after a new turn a stored question
+// with no row asks nothing, nor does a status `question` that follows (the host drops the row itself).
+static void pod_model_test_needs_stored_ask_ends_with_turn(void) {
+    fresh();
+    const pod_agent_t *a = pod_model_find(&M, "a1");
+    pod_model_needs_on(&M, true, true);
+    pod_model_question(&M, "a1", "Which file?");
+    CHECK(asks_with(a, "Which file?"));
+    pod_model_turn(&M, "a1", "started", NULL, 0, 100);
+    CHECK(not_asking(a, POD_WORKING));
+    pod_model_library_status(&M, "a1", "question", 200);
+    CHECK(not_asking(a, POD_WORKING));
+}
+
+// With needs on, a link drop leaves a pane question's stored words asking, as it always has: the rule that a drop ends a
+// stored question is the one without needs.
+static void pod_model_test_needs_link_drop_keeps_the_question(void) {
+    fresh();
+    const pod_agent_t *a = pod_model_find(&M, "a1");
+    pod_model_needs_on(&M, true, true);
+    pod_model_link(&M, true);
+    pod_model_question(&M, "a1", "Which file?");
+    pod_model_link(&M, false);
+    CHECK(asks_with(a, "Which file?") && a->state == POD_ASKING);
+}
+
+// With needs on, a turn moving on ends the stored question and its entry (one filed before needs came on), as it always
+// has: a question.close after it changes nothing, not even a redraw.
+static void pod_model_test_needs_turn_ends_the_stored_question(void) {
+    fresh();
+    const pod_agent_t *a = pod_model_find(&M, "a1");
+    pod_model_unread_ask(&M, "a1", "Alpha", "Which file?", 50);
+    pod_model_needs_on(&M, true, true);
+    pod_model_question(&M, "a1", "Which file?");
+    pod_model_turn(&M, "a1", "started", NULL, 0, 100);
+    CHECK(not_asking(a, POD_WORKING) && !a->question[0] && !pod_model_unread_find(&M, "a1"));
+    const uint32_t rev = M.revision;
+    pod_model_question_close(&M, "a1");
+    CHECK(M.revision == rev && not_asking(a, POD_WORKING));
+}
+
+// Needs coming on mid-link (a welcome on a live link) holds what needs on would hold: a question kept past its turn
+// without needs ends with its entry, so a status `question` after it asks nothing; one still asking keeps its words.
+static void pod_model_test_needs_on_ends_a_kept_question(void) {
+    fresh();
+    const pod_agent_t *a = pod_model_find(&M, "a1"), *b = pod_model_find(&M, "a2");
+    pod_model_turn(&M, "a1", "started", NULL, 0, 100);
+    pod_model_question(&M, "a1", "Which file?");
+    pod_model_unread_ask(&M, "a1", "Alpha", "Which file?", 150);
+    pod_model_turn(&M, "a1", "started", NULL, 0, 200);   // kept without needs
+    pod_model_question(&M, "a2", "Which branch?");
+    pod_model_needs_on(&M, true, true);
+    CHECK(not_asking(a, POD_WORKING) && !a->question[0] && !pod_model_unread_find(&M, "a1"));
+    CHECK(asks_with(b, "Which branch?"));
+    pod_model_library_status(&M, "a1", "question", 300);
+    CHECK(not_asking(a, POD_WORKING));
+}
+
+static ht_need_t waiting(const char *id, const char *agent, const char *text) { return need(id, agent, text, HT_NEED_WAIT, 0, "Terminal"); }
+
+// A wait or a pane question asks; a card never does: the agent's face keeps its last recap, and the card is in Notices
+// and on its own page, as on the round dial (Diego, 2026-12-08).
 static void pod_model_test_asks_from_rows(void) {
     fresh();
     const pod_agent_t *a = pod_model_find(&M, "a1"), *b = pod_model_find(&M, "a2"), *c = pod_model_find(&M, "a3");
     pod_model_needs_on(&M, true, true);
-    ht_need_t rows[] = {card("r1", "a1", "Ship it?"), need("r2", "a2", "Waiting on you", HT_NEED_WAIT, 0, "Terminal"),
+    ht_need_t rows[] = {card("r1", "a1", "Ship it?"), waiting("r2", "a2", "Waiting on you"),
                         need("r3", "a3", "Pick one", HT_NEED_PANE, 0, "")};
-    pod_model_needs(&M, rows, 3, 3, 100);
-    CHECK(asks_with(a, "Ship it?") && asks_with(b, "Waiting on you") && asks_with(c, "Pick one"));
+    pod_model_needs(&M, rows, 3, 100);
+    CHECK(not_asking(a, POD_IDLE) && asks_with(b, "Waiting on you") && asks_with(c, "Pick one"));
 
-    ht_need_t two[] = {card("r4", "a1", "Newest"), card("r1", "a1", "Ship it?")};   // newest first: the first's line
-    pod_model_needs(&M, two, 2, 2, 200);
+    ht_need_t two[] = {waiting("r4", "a1", "Newest"), waiting("r1", "a1", "Ship it?")};   // newest first: the first's line
+    pod_model_needs(&M, two, 2, 200);
     CHECK(asks_with(a, "Newest") && not_asking(b, POD_IDLE));
+    ht_need_t card_first[] = {card("r8", "a1", "Merge the branch?"), waiting("r4", "a1", "Newest")};   // a card ahead: the wait's
+    pod_model_needs(&M, card_first, 2, 210);
+    CHECK(asks_with(a, "Newest"));
 
     // A proceeding card asks nothing: the face keeps its working or resting state (A2).
     pod_model_turn(&M, "a1", "started", NULL, 0, 300);
     pod_model_turn(&M, "a2", "started", NULL, 0, 300);
     pod_model_turn(&M, "a2", "done", NULL, 0, 310);
     ht_need_t goes[] = {proceeding("r5", "a1"), proceeding("r6", "a2")};
-    pod_model_needs(&M, goes, 2, 2, 320);
+    pod_model_needs(&M, goes, 2, 320);
     CHECK(M.needs.count == 2 && not_asking(a, POD_WORKING) && not_asking(b, POD_DONE));
     // Behind a proceeding card, the agent's row that waits on the person is still its line.
-    ht_need_t mixed[] = {proceeding("r5", "a1"), card("r7", "a1", "Older ask")};
-    pod_model_needs(&M, mixed, 2, 2, 330);
+    ht_need_t mixed[] = {proceeding("r5", "a1"), waiting("r7", "a1", "Older ask")};
+    pod_model_needs(&M, mixed, 2, 330);
     CHECK(asks_with(a, "Older ask"));
+}
+
+// A done agent whose turn left a card keeps its Done and opens on its recap (Diego, 2026-12-08).
+static void pod_model_test_card_keeps_the_recap(void) {
+    fresh();
+    const pod_agent_t *a = pod_model_find(&M, "a1");
+    pod_model_needs_on(&M, true, true);
+    pod_model_turn(&M, "a1", "started", NULL, 0, 100);
+    pod_model_recap(&M, "a1", "Fixed the bug. Added a test.", false);
+    pod_model_turn(&M, "a1", "done", NULL, 0, 200);
+    ht_need_t rows[] = {card("r1", "a1", "Merge the branch?")};
+    pod_model_needs(&M, rows, 1, 300);
+    CHECK(not_asking(a, POD_DONE) && pod_model_opens_on_recap(&M, a));
 }
 
 // The rows are read at every call: what clears today's stored question does not clear a row.
@@ -1336,8 +1674,8 @@ static void pod_model_test_rows_outlive_turns(void) {
     fresh();
     const pod_agent_t *a = pod_model_find(&M, "a1");
     pod_model_needs_on(&M, true, true);
-    ht_need_t rows[] = {card("r1", "a1", "Ship it?")};
-    pod_model_needs(&M, rows, 1, 1, 100);
+    ht_need_t rows[] = {waiting("r1", "a1", "Ship it?")};
+    pod_model_needs(&M, rows, 1, 100);
     pod_model_turn(&M, "a1", "started", NULL, 0, 200);
     CHECK(asks_with(a, "Ship it?"));
     pod_model_turn(&M, "a1", "done", NULL, 0, 300);
@@ -1346,7 +1684,7 @@ static void pod_model_test_rows_outlive_turns(void) {
     pod_model_question(&M, "a1", "Which file?");
     pod_model_question_close(&M, "a1");
     CHECK(asks_with(a, "Ship it?"));
-    pod_model_needs(&M, NULL, 0, 0, 500);                       // a frame without it ends it
+    pod_model_needs(&M, NULL, 0, 500);                       // a frame without it ends it
     CHECK(not_asking(a, POD_WORKING));
 }
 
@@ -1359,8 +1697,8 @@ static void pod_model_test_stored_ask_without_row(void) {
     CHECK(asks_with(a, "Which file?"));
     pod_model_library_status(&M, "a2", "question", 100);       // no words, no row: mid-turn
     CHECK(b->state == POD_WORKING && not_asking(b, POD_WORKING));
-    ht_need_t rows[] = {card("r1", "a1", "Ship it?")};
-    pod_model_needs(&M, rows, 1, 1, 200);
+    ht_need_t rows[] = {waiting("r1", "a1", "Ship it?")};
+    pod_model_needs(&M, rows, 1, 200);
     CHECK(asks_with(a, "Ship it?"));                            // a row's line over the stored words
 }
 
@@ -1405,10 +1743,10 @@ static void pod_model_test_offline_asks(void) {
     CHECK(asks_with(far, "Proceed?"));
     far = offline_member();
     pod_model_needs_on(&M, true, true);
-    ht_need_t rows[] = {card("r1", "far", "Ship it?")};
-    pod_model_needs(&M, rows, 1, 1, 100);
+    ht_need_t rows[] = {waiting("r1", "far", "Ship it?")};
+    pod_model_needs(&M, rows, 1, 100);
     CHECK(asks_with(far, "Ship it?"));
-    pod_model_needs(&M, NULL, 0, 0, 200);
+    pod_model_needs(&M, NULL, 0, 200);
     CHECK(not_asking(far, POD_OFFLINE));
 }
 
@@ -1420,9 +1758,9 @@ static void pod_model_test_notice_count_rows(void) {
     CHECK(pod_notice_count(&M) == 2);                           // needs off: as today
     pod_model_needs_on(&M, true, true);
     ht_need_t rows[] = {card("r1", "a1", "Ship it?"), card("r2", "a1", "Older"), proceeding("r3", "a2")};
-    pod_model_needs(&M, rows, 3, 3, 200);
+    pod_model_needs(&M, rows, 3, 200);
     CHECK(pod_notice_count(&M) == 3 + 1);                       // a proceeding card is a row; a1's entry waits
-    pod_model_needs(&M, NULL, 0, 0, 300);
+    pod_model_needs(&M, NULL, 0, 300);
     CHECK(pod_notice_count(&M) == 2);
 }
 
@@ -1432,10 +1770,10 @@ static void pod_model_test_proceeding_row_goes(void) {
     pod_model_unread_add(&M, "a2", "Beta", "done two", 5, 100);
     pod_model_needs_on(&M, true, true);
     ht_need_t goes[] = {proceeding("r1", "a2")};
-    pod_model_needs(&M, goes, 1, 1, 200);
+    pod_model_needs(&M, goes, 1, 200);
     CHECK(pod_model_holds_row(&M, "a2") && pod_notice_count(&M) == 1);   // the row; a2's entry waits
     ht_need_t next[] = {card("r2", "a1", "Ship it?")};
-    pod_model_needs(&M, next, 1, 1, 300);
+    pod_model_needs(&M, next, 1, 300);
     CHECK(!pod_model_holds_row(&M, "a2") && pod_notice_count(&M) == 1 + 1);
 }
 
@@ -1465,15 +1803,15 @@ static void pod_model_test_needs_off_forgets(void) {
     const pod_agent_t *a = pod_model_find(&M, "a1"), *b = pod_model_find(&M, "a2");
     pod_model_needs_on(&M, true, true);
     CHECK(M.needs_on && M.texts_on);
-    ht_need_t rows[] = {card("r1", "a1", "Ship it?")};
-    pod_model_needs(&M, rows, 1, 1, 100);
+    ht_need_t rows[] = {waiting("r1", "a1", "Ship it?")};
+    pod_model_needs(&M, rows, 1, 100);
     snprintf(M.texts.slot[0].id, sizeof M.texts.slot[0].id, "r1");
     M.texts.slot[0].held = true;
     pod_model_needs_on(&M, true, false);                        // text off: the slots go, the rows stay
     CHECK(M.needs_on && !M.texts_on && !M.texts.slot[0].id[0] && M.needs.count == 1 && asks_with(a, "Ship it?"));
     pod_model_needs_on(&M, false, false);                       // off: the rows go
     CHECK(!M.needs_on && M.needs.count == 0 && !pod_model_asks(&M, a));
-    CHECK(!pod_model_needs(&M, rows, 1, 1, 200) && M.needs.count == 0);   // a frame while off keeps nothing
+    CHECK(!pod_model_needs(&M, rows, 1, 200) && M.needs.count == 0);   // a frame while off keeps nothing
     pod_model_library_status(&M, "a2", "question", 300);       // and who asks is today's again
     CHECK(asks_with(b, ""));
 }
@@ -1487,13 +1825,72 @@ static void pod_model_test_needs_revision(void) {
     pod_model_needs_on(&M, true, true);                         // unchanged: no redraw
     CHECK(M.revision == rev);
     ht_need_t rows[] = {card("r1", "a1", "Ship it?")};
-    CHECK(!pod_model_needs(&M, rows, 1, 1, 100) && M.revision != rev);
+    CHECK(!pod_model_needs(&M, rows, 1, 100) && M.revision != rev);
     rev = M.revision;
     rows[0].ring = true;
-    CHECK(pod_model_needs(&M, rows, 1, 1, 200) && M.revision != rev);   // true: a row rings
+    CHECK(pod_model_needs(&M, rows, 1, 200) && M.revision != rev);   // true: a row rings
     rev = M.revision;
     pod_model_needs_on(&M, false, false);
     CHECK(M.revision != rev);
+}
+
+// #5735: the daemon sends no frame when only ages change, so on a quiet link the clock alone moves a row's age. A row a
+// day old, then the clock alone, an hour a tick from a stamp that wraps on the way: to the ms each tick, 51d 50 days on
+// (past the 49.7 days 32 bits of ms hold) and 99d, the most, 98 days on. The whole seconds past a day move into age_s,
+// so the time since got_ms stays under a day and a second, and a read a few ms before got_ms is still 0 since. Nothing
+// drawn changes: no redraw.
+static void pod_model_test_needs_age_on_a_quiet_link(void) {
+    fresh();
+    pod_model_needs_on(&M, true, true);
+    ht_need_t rows[] = {waiting("r1", "a1", "Ship it?")};
+    rows[0].age_s = 86400;
+    const uint32_t t0 = 0xFFFF0000u;
+    pod_model_needs(&M, rows, 1, t0);
+    const ht_need_t *r = &M.needs.row[0];
+    const uint32_t rev = M.revision;
+    char age[8];
+    for (uint64_t h = 1; h <= 98u * 24u; h++) {
+        const uint64_t on = h * 3600000u + 500u;
+        const uint32_t now = t0 + (uint32_t)on;
+        pod_model_clock(&M, now);
+        CHECK(ht_need_age_ms(r, now) == 86400000u + on);
+        pod_fmt_age(age, sizeof age, (uint32_t)(ht_need_age_ms(r, now) / 1000u));
+        if (h == 50u * 24u) CHECK(!strcmp(age, "51d"));
+    }
+    CHECK(!strcmp(age, "99d") && r->age_s == HT_NEEDS_AGE_MAX_S && M.revision == rev);
+    CHECK(ht_since_ms(M.clock_ms, r->got_ms) < 86401000u && ht_need_age_ms(r, r->got_ms - 5u) == 8553600000ull);
+}
+
+// A tab names an agent by the swarms frame's member id, whether the roster placed it or not (#4860).
+static void pod_model_test_tab_names(void) {
+    fresh();   // a1 a2 a3 on the roster
+    static const char *x[] = {"a1", "a2", "a4"}, *y[] = {"a3", "a5"};   // a4, a5: named, not on the roster
+    const char *const *ids[2] = {x, y};
+    uint8_t cnt[2] = {3, 2};
+    cable_swarm_t it[2] = {{"s1", "Build", 3, 3}, {"s2", "Docs", 2, 2}};
+    cable_tile_t tiles[1] = {{0, 0, 1000, 1000, "a1"}};   // Build selected: a2 and a4 have no tile
+    pod_model_swarms(&M, it, ids, cnt, 2, "s1", tiles, 1);
+    CHECK(M.tabs[0].count == 1 && M.tabs[0].agent[1] < 0);
+    CHECK(pod_model_tab_names(&M, 0, "a1") && pod_model_tab_names(&M, 0, "a2") && pod_model_tab_names(&M, 0, "a4"));   // the tile branch's extra members
+    CHECK(pod_model_tab_names(&M, 1, "a3") && pod_model_tab_names(&M, 1, "a5"));   // the ids branch: placed and unplaced
+    CHECK(M.tabs[1].agent[0] >= 0 && M.tabs[1].agent[1] < 0);
+    CHECK(!pod_model_tab_names(&M, 0, "a3") && !pod_model_tab_names(&M, 1, "a1") && !pod_model_tab_names(&M, 1, "zz"));   // unnamed
+    CHECK(!pod_model_tab_names(&M, 0, "") && !pod_model_tab_names(&M, 0, NULL));
+    CHECK(!pod_model_tab_names(&M, -1, "a1") && !pod_model_tab_names(&M, 2, "a1") && !pod_model_tab_names(&M, POD_TABS_MAX, "a1"));
+}
+
+// A TAB frame's list (pod_nav): a tab's agents in pane order, skipping slots the roster does not hold, at most max.
+static void pod_model_test_tab_agents(void) {
+    fresh();
+    cable_swarm_t it[2] = {{"s1", "Build", 2, 2}, {"s2", "Docs", 3, 3}};
+    const char *const *ids[2] = {ids_a, ids_b};
+    uint8_t cnt[2] = {2, 3};
+    pod_model_swarms(&M, it, ids, cnt, 2, "s1", NULL, 0);
+    const pod_agent_t *l[POD_AGENTS_MAX];
+    CHECK(pod_model_tab_agents(&M, 0, l, POD_AGENTS_MAX) == 2 && !strcmp(l[0]->id, "a1") && !strcmp(l[1]->id, "a2"));
+    CHECK(pod_model_tab_agents(&M, 1, l, POD_AGENTS_MAX) == 2 && !strcmp(l[0]->id, "a3") && !strcmp(l[1]->id, "a1"));   // "ghost" skipped
+    CHECK(pod_model_tab_agents(&M, 1, l, 1) == 1);   // bounded by max
+    CHECK(pod_model_tab_agents(&M, 2, l, POD_AGENTS_MAX) == 0 && pod_model_tab_agents(&M, -7, l, POD_AGENTS_MAX) == 0);
 }
 
 int main(void) {
@@ -1501,6 +1898,7 @@ int main(void) {
     pod_model_test_states();
     pod_model_test_stale_busy();
     pod_model_test_library_vs_turn_order();
+    pod_model_test_library_failed();
     pod_model_test_tabs_with_ids();
     pod_model_test_no_agent_ids();
     pod_model_test_hides_agentless_tabs();
@@ -1513,6 +1911,9 @@ int main(void) {
     pod_model_test_agents_end_keeps_library();
     pod_model_test_library_sweep_drops_stale();
     pod_model_test_library_cap_preference();
+    pod_model_test_full_ring_replaced();
+    pod_model_test_full_ring_mixed();
+    pod_model_test_full_ring_takes_unsent_first();
     pod_model_test_recap_exact_fill();
     pod_model_test_clock_wrap();
     pod_model_test_tiles_beat_ids();
@@ -1526,6 +1927,7 @@ int main(void) {
     pod_model_test_offline_members();
     pod_model_test_unread();
     pod_model_test_unread_expiry();
+    pod_model_test_recap_joined_matches_the_old_join();
     pod_model_test_console_data();
     pod_model_test_step_total_and_fresh();
     pod_model_test_apps();
@@ -1535,7 +1937,13 @@ int main(void) {
     pod_model_test_link_clears_apps();
     pod_model_test_host_names();
     pod_model_test_asks_today();
+    pod_model_test_question_outlives_turns();
+    pod_model_test_needs_stored_ask_ends_with_turn();
+    pod_model_test_needs_link_drop_keeps_the_question();
+    pod_model_test_needs_turn_ends_the_stored_question();
+    pod_model_test_needs_on_ends_a_kept_question();
     pod_model_test_asks_from_rows();
+    pod_model_test_card_keeps_the_recap();
     pod_model_test_rows_outlive_turns();
     pod_model_test_stored_ask_without_row();
     pod_model_test_status_question_keeps_the_turn();
@@ -1545,6 +1953,9 @@ int main(void) {
     pod_model_test_need_who();
     pod_model_test_needs_off_forgets();
     pod_model_test_needs_revision();
+    pod_model_test_needs_age_on_a_quiet_link();
+    pod_model_test_tab_names();
+    pod_model_test_tab_agents();
     printf("Pod model: PASS (%d checks)\n", checks);
     return 0;
 }

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  AGENT_CONFIG, claudeArgs, deniedReads, killAgents, killWorkingIn, profileFault, runAgent, runFollowUp, settingsFor, signIns, spawnGroup, type AgentConfig,
+  AGENT_CONFIG, claudeArgs, deniedReads, judgeEnv, killAgents, killWorkingIn, profileFault, runAgent, runFollowUp, runTurn, sessionEnv, settingsFor, signIns, spawnGroup, type AgentConfig,
 } from './lib/agents.js'
 import { gradeRun, rungOf } from './lib/grade.js'
 import type { Judge } from './lib/judge.js'
@@ -57,10 +57,12 @@ function staged(env: NodeJS.ProcessEnv = {}): Staged {
     condition: 'clean',
     skills: [],
     seed: null,
+    stale: null,
     session: null,
     held: false,
     deny: [],
     reads: [],
+    skillName: 'dial',
   }
 }
 
@@ -126,6 +128,17 @@ describe('claudeArgs', () => {
     expect(plain).not.toContain('--resume')
   })
 
+  it('a fork resumes one id and runs under another; without one the arguments are as before', () => {
+    const [id, fork] = [randomUUID(), randomUUID()]
+    const resumed = claudeArgs(AGENT_CONFIG, staged(), 'Go on.', { id, resume: true })
+    const after = resumed.indexOf(id) + 1
+
+    expect(claudeArgs(AGENT_CONFIG, staged(), 'Go on.', { id, resume: true, fork }))
+      .toEqual([...resumed.slice(0, after), '--fork-session', '--session-id', fork, ...resumed.slice(after)])
+    expect(resumed).not.toContain('--fork-session')
+    expect(resumed).not.toContain('--session-id')
+  })
+
   it('holds no bound of its own: the runner gives each run its share of --timeout-s', () => {
     expect(AGENT_CONFIG).not.toHaveProperty('timeoutMs')
   })
@@ -162,11 +175,16 @@ describe('claudeArgs', () => {
       const argv = claudeArgs(AGENT_CONFIG, { ...staged(), condition }, 'Fix it.')
       return JSON.parse(argv[argv.indexOf('--settings') + 1])
     }
-    const own = settingsFor({ condition: 'clean', reads: [] })
+    const own = settingsFor({ condition: 'clean', reads: [], skillName: 'dial' })
 
     expect(settings('name-only')).toEqual({ ...own, skillOverrides: { dial: 'name-only' } })
     expect(settings('crowd')).toEqual(own)
     expect(settings('clean')).toEqual(own)
+  })
+
+  it('drops the description of the dial skill by the name its text gives', () => {
+    expect(settingsFor({ condition: 'name-only', reads: [], skillName: 'harness-ring' })).toMatchObject({ skillOverrides: { 'harness-ring': 'name-only' } })
+    expect(settingsFor({ condition: 'name-only', reads: [], skillName: 'harness-ring' })).not.toHaveProperty('skillOverrides.dial')
   })
 
   it('never skips permissions', () => {
@@ -231,6 +249,64 @@ describe('the profile', () => {
     for (const name of ['settings.json', '.credentials.json']) symlinkSync(join(home, '.claude', name), join(profile, name))
     for (const at of [profile, join(home, '.claude', 'profiles', 'one'), join(home, '.claude', 'projects'), join(home, '.codexx', 'one'), join(home, '.claude.jsonx'), join(home, '.config'), home, '/profiles/session']) {
       expect(profileFault(at), at).toBeNull()
+    }
+  })
+})
+
+// #5468: Ken's further Claude accounts are signed in on the Desktop, each in its own Harness account folder. The judge
+// alone may run under one, as it reads nothing there; every other run keeps the guard.
+describe("the judge's profile", () => {
+  const DENIED = 'CLAUDE_CONFIG_DIR is in a folder no run may read'
+  const NOT_ACCOUNT = 'JUDGE_CLAUDE_CONFIG_DIR must name a Harness account folder, ~/.harness/claude-profiles/<n>'
+  const accounts = () => join(root, 'home', '.harness', 'claude-profiles')
+  beforeEach(() => {
+    mkdirSync(join(accounts(), '1'), { recursive: true })
+    vi.stubEnv('CLAUDE_CONFIG_DIR', join(root, 'profile'))
+  })
+
+  it('is the session profile when none is given', () => {
+    expect(judgeEnv()).toEqual(sessionEnv())
+  })
+
+  it('is a Harness account folder when one is given, and the rest of the env is the session one', () => {
+    vi.stubEnv('JUDGE_CLAUDE_CONFIG_DIR', join(accounts(), '1'))
+    expect(judgeEnv()).toEqual({ ...sessionEnv(), CLAUDE_CONFIG_DIR: join(accounts(), '1') })
+  })
+
+  it('is refused anywhere but a Harness account folder that is there', () => {
+    mkdirSync(join(root, 'elsewhere'))
+    symlinkSync(join(root, 'elsewhere'), join(accounts(), '2'))
+    mkdirSync(join(root, 'home', '.harness', 'cli'))
+    mkdirSync(join(accounts(), '1', 'inner'))
+    mkdirSync(join(root, 'home', '.codex', 'p'), { recursive: true })
+    for (const at of [join(root, 'home', '.harness'), accounts(), join(accounts(), '1', 'inner'), join(accounts(), '2'), join(accounts(), '3'),
+      join(root, 'home', '.harness', 'cli'), join(root, 'home', '.codex', 'p'), join(root, 'home', '.claude'), join(root, 'elsewhere'), join(root, 'profile')]) {
+      vi.stubEnv('JUDGE_CLAUDE_CONFIG_DIR', at)
+      expect(() => judgeEnv(), at).toThrow(NOT_ACCOUNT)
+    }
+  })
+
+  it('is refused by a relative path, even one that leads to an account folder from here: the judge runs in another folder', () => {
+    vi.spyOn(process, 'cwd').mockReturnValue(accounts())
+    for (const at of ['1', './1', '../claude-profiles/1']) {
+      vi.stubEnv('JUDGE_CLAUDE_CONFIG_DIR', at)
+      expect(() => judgeEnv(), at).toThrow(NOT_ACCOUNT)
+    }
+    vi.restoreAllMocks()
+  })
+
+  it('still needs a session profile the guard allows', () => {
+    vi.stubEnv('JUDGE_CLAUDE_CONFIG_DIR', join(accounts(), '1'))
+    vi.stubEnv('CLAUDE_CONFIG_DIR', join(root, 'home', '.codex', 'p'))
+    expect(() => judgeEnv()).toThrow(DENIED)
+  })
+
+  it('opens no door for an agent: a run under a Harness account folder is still refused, named for the judge or not', () => {
+    for (const judge of [undefined, join(accounts(), '1')]) {
+      if (judge) vi.stubEnv('JUDGE_CLAUDE_CONFIG_DIR', judge)
+      vi.stubEnv('CLAUDE_CONFIG_DIR', join(accounts(), '1'))
+      expect(() => sessionEnv()).toThrow(DENIED)
+      expect(profileFault(join(accounts(), '1'))).toBe(DENIED)
     }
   })
 })
@@ -358,6 +434,18 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(SAMPLE)}))`)
     await expect(runAgent('claude', need, staged(), config(bin))).rejects.toMatchObject({ model: 'claude-opus-5-5', usage: { input_tokens: 7, output_tokens: 3 } })
   })
 
+  it("rejects a failed compaction with what it was billed, which its usage leaves out", async () => {
+    const events = [
+      { type: 'system', subtype: 'init', session_id: 's', model: 'claude-opus-5-5' },
+      { type: 'result', subtype: 'error_during_execution', is_error: true, usage: { input_tokens: 0, output_tokens: 0 },
+        model_usage_since_last_result: { 'claude-opus-5-5': { inputTokens: 7, outputTokens: 3 } } },
+    ]
+    const bin = fake('claude', `process.stdout.write(${JSON.stringify(events.map((e) => `${JSON.stringify(e)}\n`).join(''))}); process.exitCode = 1`)
+
+    await expect(runTurn('claude', '/compact', staged(), config(bin), { id: randomUUID(), resume: true }))
+      .rejects.toMatchObject({ usage: { input_tokens: 7, output_tokens: 3 } })
+  })
+
   it('rejects a timed-out run with the model its stream reported', async () => {
     const bin = shellAgent(`echo '{"type":"assistant","parent_tool_use_id":null,"message":{"model":"claude-opus-5-5","content":[]}}'\n/bin/sleep 600`)
 
@@ -437,6 +525,27 @@ else process.stdout.write(fs.readFileSync(${JSON.stringify(SAMPLE)}))`)
   })
 })
 
+describe('runTurn', () => {
+  it('gives Claude the text and the session, and a stand-in its calls', async () => {
+    const [argvs, rung, calls] = [join(root, 'argv.jsonl'), join(root, 'rung.jsonl'), [['device', 'notify', 'Pick one'], ['device', 'notify', '--done', 'card-1']]]
+    const log = (file: string): string => `require('node:fs').appendFileSync(${JSON.stringify(file)}, JSON.stringify(process.argv.slice(2)) + '\\n')`
+    const bin = fake('claude', `${log(argvs)}\nprocess.stdout.write(require('node:fs').readFileSync(${JSON.stringify(SAMPLE)}))`)
+    fake(join('bin', 'harness'), log(rung))
+    const [st, session] = [staged(), { id: randomUUID(), resume: true, fork: randomUUID() }]
+    const logged = (file: string): unknown[] => readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+
+    expect(await runTurn('claude', 'Use Postgres.', st, config(bin), session, calls)).toEqual(parseClaudeStream(readFileSync(SAMPLE, 'utf8')))
+    expect(logged(argvs)).toEqual([claudeArgs(config(bin), st, 'Use Postgres.', session)])
+    expect(existsSync(rung)).toBe(false)
+
+    expect(await runTurn('oracle', 'Use Postgres.', st, config(bin), session, calls)).toMatchObject({ answer: '', model: null, status: 'ok' })
+    expect(await runTurn('null', 'Use Postgres.', st, config(bin), session)).toMatchObject({ answer: '', model: null, status: 'ok' })
+    expect(logged(rung)).toEqual(calls)
+    expect(logged(argvs)).toHaveLength(1)
+    await expect(runTurn('codex', 'Use Postgres.', st, config(bin), session, calls)).rejects.toThrow(/codex/)
+  })
+})
+
 describe('runFollowUp stand-ins', () => {
   it.each([
     ['oracle', 'answer', 'its ring'],
@@ -497,7 +606,8 @@ console.log('shown')`)
 
 describe('codex', () => {
   it("pins Codex's model and effort", () => {
-    expect(AGENT_CONFIG).toMatchObject({ codexModel: 'gpt-6.2-sol', codexEffort: 'low' })
+    // Codex 0.180.0's own default model, and that model's own default effort.
+    expect(AGENT_CONFIG).toMatchObject({ codexModel: 'gpt-6.3-astra', codexEffort: 'low' })
   })
 
   it('runs no Codex here', async () => {
@@ -544,8 +654,8 @@ describe('killAgents', () => {
     const path = join(root, 'lifeline')
     execFileSync('mkfifo', [path])
     const reader = createReadStream(path, 'utf8')
-    const up = new Promise<number>((resolve) => reader.on('data', (pid: string) => resolve(Number(pid))))
-    const ended = new Promise((resolve, reject) => reader.on('end', resolve).on('error', reject))
+    const up = new Promise<number>((resolve) => reader.on('data', (pid) => resolve(Number(pid.toString()))))
+    const ended = new Promise<void>((resolve, reject) => reader.on('end', () => resolve()).on('error', reject))
     const second = spawnGroup('/bin/sh', ['-c', `exec 3>${path}; echo $$ >&3; exec /bin/sleep 60`], staged(), 0)
     const pid = await up
     rmSync(gone, { recursive: true, force: true })

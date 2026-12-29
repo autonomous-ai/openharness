@@ -1,11 +1,12 @@
 import { clearEngineHomeFixture } from '../testing/engineHomeFixture.js'
 import { nativeConversationFixture } from '../testing/nativeConversationEvidence.js'
 import { darwinProcessImages } from '../testing/darwinProcessImages.js'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'fs'
+import { SYSTEM_FOLDERS } from '../testing/testPath.js'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'fs'
 import { execFileSync, spawn } from 'child_process'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { delimiter, join } from 'path'
 import { continuationOf } from '../engines/sessionFiles.js'
 
 const claudeContinuation = (path: string) => continuationOf('claude', path)
@@ -523,6 +524,9 @@ describe('session repair — a Codex process names its own rollout', () => {
   // idle, more loaded, inside the first live case's budget, and nothing the cases are about. Linux has no helper to
   // build. A build that fails is said by the live cases, which ask for it again; the others never need it.
   beforeAll(() => { if (process.platform === 'darwin') try { darwinProcessImages() } catch { /* said by the live cases */ } }, 120_000)
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983). The live
+  // cases run the system's ps and lsof by name. The file's afterEach unstubs it.
+  beforeEach(() => { vi.stubEnv('PATH', SYSTEM_FOLDERS.join(delimiter)) })
   it('reads the native child of the npm launcher, never another launcher or a nested tool', async () => {
     const { processFilesOf } = await import('./sessionRepair.js')
     const own = '/tmp/profile/sessions/rollout-own.jsonl'
@@ -843,6 +847,117 @@ describe('findResumedTranscript', () => {
     }
   })
 
+  // An agent that went on in another home leaves its first copy where it was, under the same id.
+  describe('with a copy of the conversation in two homes', () => {
+    const id = 'f56f0a36-aa58-4af1-a6e2-a77386122377'
+    /** The default home and a moved one, [id]'s transcript in those named. */
+    async function homes(...holding: ('default' | 'moved')[]) {
+      const home = { default: tempRoot(), moved: tempRoot() }
+      const copy = (name: 'default' | 'moved') => join(home[name], 'projects', '-w', `${id}.jsonl`)
+      for (const name of ['default', 'moved'] as const) mkdirSync(join(home[name], 'projects'))
+      for (const name of holding) writeTranscript(join(home[name], 'projects'), '-w', id, CWD, STARTED_AT)
+      const repair = await load(join(home.default, 'projects'))
+      const engineHomes = await import('./engineHomes.js')
+      engineHomes.adoptEngineHomes({ CLAUDE_CONFIG_DIR: home.moved }, { claudeHome: home.default, codexHome: '/nowhere/.codex' })
+      return { home, copy, repair }
+    }
+    /** What a Claude Code process running in [home] says of itself. */
+    const record = (home: string) => {
+      mkdirSync(join(home, 'sessions'))
+      writeFileSync(join(home, 'sessions', '77.json'), JSON.stringify({ pid: 77, cwd: CWD, sessionId: id, procStart: new Date(STARTED_AT).toUTCString() }))
+    }
+    afterEach(async () => {
+      clearEngineHomeFixture(process.env.ADAPTER_DATA_DIR!)
+      ;(await import('./engineHomes.js')).resetEngineHomes()
+    })
+
+    it('finds the one in the home it is given, and never guesses without one', async () => {
+      const { home, copy, repair } = await homes('default', 'moved')
+      await expect(repair.findResumedTranscript('claude', id, { claudeHome: home.moved })).resolves.toBe(copy('moved'))
+      await expect(repair.findResumedTranscript('claude', id, { claudeHome: home.default })).resolves.toBe(copy('default'))
+      await expect(repair.findResumedTranscript('claude', id)).rejects.toThrow('Conversation identity is held')
+      await expect(repair.findResumedTranscript('claude', id, { claudeHome: null })).rejects.toThrow('Conversation identity is held')
+    })
+
+    // A row back in the default names no home. The path it knew says which home was its own, and a launch that names none
+    // says where a resume would look.
+    describe.each(['claude', 'codex'] as const)('for a row that names no home and has lost its file: %s', engine => {
+      const folder = engine === 'claude' ? 'projects' : 'sessions', variable = engine === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME'
+      async function lost(from: string | 'default' | 'moved', ...holding: ('default' | 'moved')[]) {
+        const home = { default: tempRoot(), moved: tempRoot() }, copies: Partial<typeof home> = {}
+        for (const name of holding) {
+          if (engine === 'claude') writeTranscript(join(home[name], folder), '-w', id, CWD, STARTED_AT)
+          copies[name] = engine === 'claude' ? join(home[name], folder, '-w', `${id}.jsonl`) : writeCodexRollout(home[name], id, CWD, STARTED_AT)
+        }
+        vi.stubEnv('CODEX_HOME', home.default)
+        const repair = await load(join(home.default, 'projects'))
+        ;(await import('./engineHomes.js')).adoptEngineHomes({ [variable]: home.moved }, { claudeHome: home.default, codexHome: home.default })
+        const transcriptPath = join(from === 'default' || from === 'moved' ? home[from] : from, folder, 'gone', `${id}.jsonl`)
+        return { home, copies, find: () => repair.findResumedTranscript(engine, id, { claudeHome: null, transcriptPath }) }
+      }
+
+      it.each(['default', 'moved'] as const)('finds the one in the home its path was in, with a copy in the other: %s', async from => {
+        const { copies, find } = await lost(from, 'default', 'moved')
+        await expect(find()).resolves.toBe(copies[from])
+      })
+
+      it('finds none when only a home it has left holds a copy', async () => {
+        const { find } = await lost('default', 'moved')
+        await expect(find()).resolves.toBeNull()
+      })
+
+      it('finds the one in the home a launch that names none runs in now', async () => {
+        const back = await lost('moved', 'default')
+        await expect(back.find()).resolves.toBe(back.copies.default)
+        const { home, copies, find } = await lost('default', 'moved')
+        vi.stubEnv(variable, home.moved)
+        await expect(find()).resolves.toBe(copies.moved)
+      })
+
+      it('looks in every known home when its path was in none, and never guesses between two', async () => {
+        const one = await lost('/nowhere', 'moved')
+        await expect(one.find()).resolves.toBe(one.copies.moved)
+        const { find } = await lost('/nowhere', 'default', 'moved')
+        await expect(find()).rejects.toThrow('Conversation identity is held')
+      })
+    })
+
+    it('finds none in a home that has none, whatever another holds', async () => {
+      const { home, repair } = await homes('default')
+      await expect(repair.findResumedTranscript('claude', id, { claudeHome: home.moved })).resolves.toBeNull()
+    })
+
+    it('finds the one in the home whose record names the process', async () => {
+      const { home, copy, repair } = await homes('default', 'moved')
+      record(home.moved)
+      await expect(repair.findLiveSession('claude', CWD, STARTED_AT, { pid: 77, bornOnly: true })).resolves.toEqual({ sessionId: id, transcriptPath: copy('moved') })
+      await expect(repair.processSessionOf('claude', 77, CWD, STARTED_AT)).resolves.toEqual({ sessionId: id, transcriptPath: copy('moved') })
+    })
+
+    it('a process whose own home has no copy yet is not given the one it left', async () => {
+      const { home, repair } = await homes('default')
+      record(home.moved)
+      await expect(repair.processSessionEvidence('claude', 77, CWD, STARTED_AT)).resolves.toMatchObject({ session: null, unwritten: id })
+    })
+
+    it('homes that share their folders by a link hold one copy', async () => {
+      const { home, copy, repair } = await homes('default')
+      record(home.default)
+      rmSync(join(home.moved, 'projects'), { recursive: true })
+      for (const folder of ['projects', 'sessions']) symlinkSync(join(home.default, folder), join(home.moved, folder), 'junction')
+      await expect(repair.processSessionOf('claude', 77, CWD, STARTED_AT)).resolves.toEqual({ sessionId: id, transcriptPath: copy('default') })
+    })
+
+    it('Codex: finds the one in the agent\'s own home', async () => {
+      const [left, runs] = [tempRoot(), tempRoot()]
+      writeCodexRollout(left, id, CWD, STARTED_AT)
+      const rollout = writeCodexRollout(runs, id, CWD, STARTED_AT)
+      vi.stubEnv('CODEX_HOME', left)
+      const { repair } = await homes()
+      await expect(repair.findResumedTranscript('codex', id, { codexHome: runs })).resolves.toBe(rollout)
+    })
+  })
+
   it('never treats an argv value that is not a session id as one', async () => {
     const root = tempRoot()
     const { findResumedTranscript } = await load(root)
@@ -915,6 +1030,49 @@ describe('Claude Code\'s Windows process record (procStartFt)', () => {
   it('reads procStartFt as the start when the record also has procStart', async () => {
     await expect(find({ procStartFt: filetime(STARTED_AT + 1_000), procStart: new Date(STARTED_AT).toUTCString() })).resolves.toBeNull()
   })
+})
+
+// Claude Code 2.1.354 on Linux writes `procStart` as its start in clock ticks since boot, the digits of
+// `/proc/<pid>/stat` field 22 (read from a real record, `~/.claude/sessions/<pid>.json`, in a Linux container), never
+// a date. Every such record was held as invalid, so no Linux Claude agent a hook did not bind was ever bound (#5902).
+// The ticks are the process's own (`ProcessIdentity.startTicks`), which no step of the wall clock moves.
+describe('Claude Code\'s Linux process record (procStart in clock ticks)', () => {
+  const id = '11111111-2222-4333-8444-555555555555'
+  const TICKS = 29_114_338
+  const identity = (startTicks?: number) => ({ pid: 77, executable: 'claude', startMarker: new Date(STARTED_AT).toUTCString(),
+    ...(startTicks === undefined ? {} : { startTicks }) })
+  async function find(fields: Record<string, unknown>, startTicks: number | null = TICKS) {
+    const home = tempRoot(); const root = join(home, 'projects')
+    // A busy project: a scan by folder alone names neither, so only the record can.
+    writeTranscript(root, 'project', id, CWD, STARTED_AT)
+    writeTranscript(root, 'project', 'another-session', CWD, STARTED_AT)
+    mkdirSync(join(home, 'sessions'))
+    // The fields 2.1.354 writes beside the four read, so a record as it is reads.
+    writeFileSync(join(home, 'sessions', '77.json'), JSON.stringify({ pid: 77, sessionId: id, cwd: CWD, startedAt: STARTED_AT + 900,
+      procStart: String(TICKS), version: '2.1.354', kind: 'interactive', status: 'idle', ...fields }))
+    const { findLiveSession, processSessionEvidence } = await load(root)
+    // Each lookup starts only when a case asks for it: one left running rejects in the next case's homes.
+    return { found: () => findLiveSession('claude', CWD, STARTED_AT, { pid: 77, bornOnly: true, expectedProcess: identity(startTicks ?? undefined) }), processSessionEvidence }
+  }
+
+  it('finds the session a record in ticks names for this process, by its own ticks', async () => {
+    await expect((await find({})).found()).resolves.toMatchObject({ sessionId: id })
+  })
+
+  it('Stop\'s own read takes the same ticks', async () => {
+    const { processSessionEvidence } = await find({})
+    await expect(processSessionEvidence('claude', 77, CWD, STARTED_AT, undefined, TICKS)).resolves.toMatchObject({ session: { sessionId: id } })
+  })
+
+  it('never binds a record of other ticks or another pid', async () => {
+    await expect((await find({}, TICKS + 1)).found()).resolves.toBeNull()
+    await expect((await find({ pid: 78 })).found()).resolves.toBeNull()
+  })
+
+  it.each([['no ticks to compare', null, {}], ['ticks past a safe integer', TICKS, { procStart: '9'.repeat(16) }]] as const)(
+    'holds the identity with %s, as before', async (_, ticks, fields) => {
+      await expect((await find(fields, ticks)).found()).rejects.toThrow('Conversation identity is held')
+    })
 })
 
 // Claude Code names its session in the record at once but writes the transcript only with the first prompt: a

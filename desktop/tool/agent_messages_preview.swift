@@ -5,7 +5,7 @@
 // to hit by mistake and turned a tab off, failing a waiting message (owner,
 // 2026-10-12). The window is never shown; no Flutter, daemon, account or saved
 // app data is involved.
-// HARNESS_AGENT_MESSAGES_PREVIEW_DIR=<dir> bash tool/check_swarm_titlebar.sh <flutter> --agent-messages-preview
+// HARNESS_AGENT_MESSAGES_PREVIEW_DIR=<dir> bash tool/check_native_window.sh <flutter> --agent-messages-preview
 private final class PreviewMessenger: NSObject, FlutterBinaryMessenger {
   private var handlers: [String: FlutterBinaryMessageHandler] = [:]
   func send(onChannel channel: String, message: Data?) {}
@@ -75,8 +75,8 @@ private func mark(_ glyph: String, _ label: String, dark: Int64, light: Int64) -
 }
 // darkTerminalTheme and lightTerminalTheme (lib/terminal/terminal_theme.dart).
 private let working = mark("⠋", "Working", dark: 0xff11a8cd, light: 0xff1b7c83)
-private let needsInput = mark("?", "Needs your input", dark: 0xffe5e510, light: 0xff4d2d00)
-private let ready = mark("✓", "Finished · unread", dark: 0xff0dbc79, light: 0xff116329)
+private let needsInput = mark("?", "Needs you", dark: 0xffe5e510, light: 0xff4d2d00)
+private let ready = mark("✓", "Done · unread", dark: 0xff0dbc79, light: 0xff116329)
 
 private func previewWindow(width: CGFloat, palette: [String: Any], tabs: [PreviewTab],
                            active: String) -> (NSWindow, SwarmTitlebar) {
@@ -85,7 +85,7 @@ private func previewWindow(width: CGFloat, palette: [String: Any], tabs: [Previe
   window.isReleasedWhenClosed = false
   window.contentView = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 200))
   let messenger = PreviewMessenger()
-  let titlebar = SwarmTitlebar(window: window, messenger: messenger, installStatusItem: false)
+  let titlebar = SwarmTitlebar(window: window, messenger: messenger)
   messenger.receive("configure", ["palette": palette])
   let rows: [[String: Any]] = tabs.map { tab in
     var row: [String: Any] = ["id": tab.id, "name": tab.id, "label": tab.id]

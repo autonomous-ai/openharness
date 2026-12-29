@@ -1,8 +1,8 @@
 // ⌘B's router on a snapshot of a real desk: deciding only, nothing is ever sent (README.md).
 // usage (from cli/): npx tsx scripts/route-eval/eval.mts <desk.json> <cases.json[,more.json]> [runs]
 import { readFileSync } from 'node:fs'
-import { createJevDecide } from '../../src/lib/jev/jevClient.ts'
-import { decideRoute, type RouteSession } from '../../src/lib/routeDecide.ts'
+import { createJevDecide } from '../../src/lib/jev/jevClient.js'
+import { decideRoute, type RouteSession } from '../../src/lib/routeDecide.js'
 type D = { id: string; name: string; machine: string; at: number; asks: string[]; about?: string; stoppedAgoMs?: number }
 type Case = { text: string; want: (number | 'new')[]; last?: number }
 const desk: D[] = JSON.parse(readFileSync(process.argv[2], 'utf8'))

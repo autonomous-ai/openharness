@@ -1,0 +1,8 @@
+────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m[38;5;248m · [39mBeds
+
+  Where should the tomatoes go this spring?
+  [38;5;153m❯[39m [38;5;248m2.[39m [38;5;153mPlant the tomatoes along the south wall, next to the old shed
+[39m       [38;5;248mMost sun, and close to the water
+[39m  [38;5;248m+3 more options
+[39m  [38;5;248m↑/↓ to navigate · enter to select · esc to cancel

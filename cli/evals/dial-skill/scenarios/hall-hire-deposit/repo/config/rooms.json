@@ -1,0 +1,4 @@
+{
+  "main": { "name": "Main hall", "hourly": 2200, "deposit": 7500 },
+  "small": { "name": "Small room", "hourly": 1200, "deposit": 3000 }
+}

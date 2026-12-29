@@ -331,11 +331,6 @@ class _TerminalDebuggerHandler implements EscapeHandler {
   }
 
   @override
-  void resize(int cols, int rows) {
-    onCommand('resize($cols, $rows)');
-  }
-
-  @override
   void sendSize() {
     onCommand('sendSize');
   }
@@ -594,7 +589,7 @@ class _TerminalDebuggerHandler implements EscapeHandler {
   }
 
   @override
-  void unknownOSC(String code, List<String> args) {
+  void unknownOSC(String code, List<String> args, {bool wrapped = false}) {
     onCommand('unknownOSC($code, $args)', error: true);
   }
 }

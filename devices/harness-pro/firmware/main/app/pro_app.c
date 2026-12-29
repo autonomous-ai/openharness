@@ -13,16 +13,21 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "app/frame_stats.h"
 #include "app/pro_touch.h"
 #include "app/pro_voice.h"
 #include "audio/audio_capture.h"
 #include "audio/pro_recorder.h"
+#include "board/power.h"
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
+#include "display/touch_health.h"
+#include "pod/pod_wake.h"
 #include "pro_app_api.h"
 #include "pro_display.h"
 #include "pro_frame.h"
 #include "sys/config_store.h"
+#include "sys/cpu_load.h"
 #include "sys/fw_update.h"
 #include "sys/last_words.h"
 #include "sys/ram_telemetry.h"
@@ -45,7 +50,6 @@
 
 static const char *TAG = "pro";
 
-#define IDLE_SLEEP_MS 300000u       // no touch for this long and the screen sleeps (R / P25)
 #define HEARTBEAT_MS 60000u
 #define FX_MAX 4                    // effects queued under the lock until leave()
 #define SCROLL_MAX 16               // recap-scroll reports queued by the touch task
@@ -80,6 +84,14 @@ static int s_fxn;
 // Under the lock: a voice start is queued or its pro_voice_begin has not returned. Until then no voice is no voice yet,
 // not none: the tick's R11 leaves Talk and a Reply alone.
 static bool s_begin_pending;
+static char s_begin_upload[24];   // the id the last begin records under (settle makes it; voice_begin_effect and a reply read it)
+// Under the lock: pro_app_voice_result has closed the voice (or is about to) and has not applied the result yet. The
+// voice closes without the lock (pro_voice.h), so a tick in that gap would see a Reply or Talk with no voice behind it;
+// its R11 leaves them to the result. Set and cleared only inside pro_app_voice_result and voice_reached, on the cable_link
+// task alone.
+static bool s_result_arriving;
+// Under the lock: the agent the last voice that started records for, so its turn can stand in for a result the link lost.
+static char s_voice_agent[ID_MAX];
 static bool s_beepq;   // an alert landed and the last beep is old enough: beep once after the lock is released
 static bool s_wakeq;   // an alert landed: light a dark glass after the lock is released
 static bool s_beep_set;
@@ -101,20 +113,44 @@ static atomic_bool s_asleep, s_force_frame;
 static atomic_bool s_updating, s_painted;   // a firmware image is being written (mirrors pod_ui_updating, readable without the lock); the first frame is out
 static char s_ota_from[24], s_ota_to[24];   // the update screen's versions, set at its begin
 static char s_updated[24];                  // "Updated to X": set by pro_app_note_update, shown (3 s) once the cable is up
-static atomic_uint s_last_activity;
+// The glass's two clocks (pod_wake.h). s_last_activity: the last touch, press or wake (pro_app_wake, the glass lit or
+// not), or a recording or the update under way; the locked minute counts from it. s_change_ms: the last change
+// (noticed()); the 10 minutes to the rest screen count from it. s_locked: the computer locked, its `sleep` come and no
+// `wake`, session end or new session since (#5553).
+static atomic_uint s_last_activity, s_change_ms;
+static atomic_bool s_locked;
+// The `frames` line (frame_stats.h). s_touch_us, under the lock: the first touch that changed the scene since it was last
+// drawn (0 none). The render task's own: the screen and that touch of the scene it drew last, and the window.
+static int64_t s_touch_us;
+static const char *s_shown = "other";
+static frame_touch_t s_shown_touch;
+static frame_stats_t s_frames;
 
 static uint32_t ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
 // ---- the lock, the dirty flag, the effect queue ---------------------------------------------------------
 
+// The lock's minute (#5478): the longest wait for it and the longest outermost hold, timer reads only, no log under it.
+// The depth and the hold's start are its holder's alone.
+static meter_t s_lock_wait, s_lock_hold, s_scene_build;
+static int s_lock_depth;
+static int64_t s_lock_since;
+
 void pro_app_lock(void)
 {
-    if (s_lock) xSemaphoreTakeRecursive(s_lock, portMAX_DELAY);
+    if (!s_lock) return;
+    const int64_t asked = esp_timer_get_time();
+    xSemaphoreTakeRecursive(s_lock, portMAX_DELAY);
+    if (s_lock_depth++) return;   // a recursive take: already held, and timed from the outermost
+    s_lock_since = esp_timer_get_time();
+    meter_note(&s_lock_wait, s_lock_since - asked);
 }
 
 void pro_app_unlock(void)
 {
-    if (s_lock) xSemaphoreGiveRecursive(s_lock);
+    if (!s_lock) return;
+    if (--s_lock_depth == 0) meter_note(&s_lock_hold, esp_timer_get_time() - s_lock_since);
+    xSemaphoreGiveRecursive(s_lock);
 }
 
 // Mark the scene stale and wake the renderer (UH change()).
@@ -129,7 +165,12 @@ static void settle(pod_out_t o)
 {
     if (o.fx != POD_FX_NONE && s_fxn < FX_MAX) {
         s_fxq[s_fxn++] = o;
-        if (o.fx == POD_FX_VOICE_BEGIN) s_begin_pending = true;   // in the lock that put Talk or the Reply up
+        if (o.fx == POD_FX_VOICE_BEGIN) {   // in the lock that put Talk or the Reply up
+            s_begin_pending = true;
+            // The recording's id, made before its voice.begin goes out (#5666): the cable still holds the last turn's id
+            // until then, and that turn's late reply must not end this one (pro_app_voice_result).
+            snprintf(s_begin_upload, sizeof s_begin_upload, "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+        }
     }
     (void)pod_ui_start(&s_pod, ms());   // Pets: after the first swarms of a link, enter tab 0 (device-local: no agent.open to the desktop)
     if (pod_ui_take_changed(&s_pod)) change();
@@ -137,14 +178,33 @@ static void settle(pod_out_t o)
 
 static void voice_begin_effect(const char *agent, const char *row);
 static void voice_end_effect(void);
-static void clarify_effect(const char *agent, const char *row);
+static void voice_abort(void);
+static void voice_reached(const char *agent);
+static bool clarify_effect(const char *agent, const char *row);
+static bool pick_effect(const char *row, const char *key);
+static bool ask_effect(const char *agent, const char *ask);
 static void send_library(uint32_t request, int offset);
 
+// Diego's glass rule (2026-12-16, #5553): a change starts the lit glass's 10 minutes to the rest screen again
+// (pod_wake.h) and ends the rest screen that is up. A change is something new for the person: a new Needs you row, a
+// card taking the screen, an alert, a turn starting or ending, a touch, the button; and the glass lighting, which one
+// of those, the update or the unlock does. An activity line, a step or a verb ticking inside a running turn is none: an
+// agent at work for an hour is no reason to keep the clock away. The caller holds the lock.
+static void noticed(void)
+{
+    atomic_store(&s_change_ms, ms());
+    if (!pod_ui_resting(&s_pod)) return;
+    pod_ui_rest_end(&s_pod);
+    change();
+}
+
 // An alert for someone else's screen (the caller holds the lock): wake the glass, and beep unless one was queued in the last
-// POD_BEEP_COALESCE_MS. Quiet over the update: the Inbox has it.
+// POD_BEEP_COALESCE_MS. Quiet over the update: the Inbox has it. A change, noticed under this lock: a touch that takes
+// the lock before the wake must not find the clock still over the banner.
 static void alert_locked(void)
 {
     if (pod_ui_updating(&s_pod)) return;
+    noticed();
     s_wakeq = true;
     const uint32_t now = ms();
     if (!s_beep_set || (int32_t)(now - s_beep_ms) >= POD_BEEP_COALESCE_MS) {
@@ -154,19 +214,36 @@ static void alert_locked(void)
     }
 }
 
-static void perform(const pod_out_t *o)
+// False: a person's action the link was too busy to take (#5475), which leave() shows as "Not sent": an open, an app
+// pick, a ✕, a Clarify or a menu's Send (whose buttons also come back). Voice says its own failure.
+// Not inlined into leave(): its effects' locals would sit in leave's frame, which every entry's caller carries (1 KB cap).
+__attribute__((noinline)) static bool perform(const pod_out_t *o)
 {
     switch (o->fx) {
-    case POD_FX_AGENT_OPEN:   // agent.open, as the desktop's button (P3)
-        pro_cable_send_open(o->agent, o->row, o->swipe);
-        break;
+    case POD_FX_AGENT_OPEN: return pro_cable_send_open(o->agent, o->row, o->swipe);   // agent.open, as the desktop's button (P3)
     case POD_FX_VOICE_BEGIN: voice_begin_effect(o->agent, o->row); break;
     case POD_FX_VOICE_END: voice_end_effect(); break;
-    case POD_FX_VOICE_ABORT: pro_voice_end(false); break;
-    case POD_FX_APP_PICK: pro_cable_send_app_pick(o->agent); break;
-    case POD_FX_CLARIFY: clarify_effect(o->agent, o->row); break;
+    case POD_FX_VOICE_ABORT: voice_abort(); break;
+    case POD_FX_APP_PICK: return pro_cable_send_app_pick(o->agent);
+    case POD_FX_CLARIFY: return clarify_effect(o->agent, o->row);
+    // One that does not go changes nothing more than the notice: the row stays gone on this Pro until the next frame.
+    case POD_FX_NEEDS_IGNORE: return pro_cable_needs_ignore(o->row);
+    case POD_FX_NEEDS_PICK: return pick_effect(o->row, o->agent);
+    case POD_FX_ASK: return ask_effect(o->agent, o->row);
     case POD_FX_NONE: break;
     }
+    return true;
+}
+
+// The entries read on the Pod, told to the host with no lock held. A frame of its own (448 B of receipts), taken after
+// leave()'s effects: leave() keeps the effect queue on its frame, and the 1 KB cap is per function.
+__attribute__((noinline)) static void send_reads(void)
+{
+    pod_read_out_t reads[POD_READS_MAX];
+    pro_app_lock();
+    const int n = pod_ui_take_reads(&s_pod, reads, POD_READS_MAX);
+    pro_app_unlock();
+    for (int i = 0; i < n; i++) (void)pro_cable_send_notif_read(reads[i].agent, reads[i].token);
 }
 
 // Release the lock, then do what the feeds asked for. Every entry that took the lock ends here.
@@ -182,17 +259,23 @@ static void leave(void)
     s_libq.on = false;
     const bool beep = s_beepq, wake = s_wakeq;
     s_beepq = s_wakeq = false;
-    pod_read_out_t reads[POD_READS_MAX];
-    const int read_n = pod_ui_take_reads(&s_pod, reads, POD_READS_MAX);   // entries read on the Pod: tell the host
     // Whole texts to ask (needs.text), their retry included: taken at every leave, the tick's too, so it runs while the glass sleeps.
     char asks[2][16];
     const int ask_n = pod_ui_take_text_asks(&s_pod, ms(), asks);
+    // Whether a voice is open, for the pet's hold (pod_ui_voice_out). Read at every entry's end, so the voice's own
+    // begin, result, abort and link drop tell it at once, and a close pro_voice made alone (its 65 s wait) by the tick's.
+    if (pod_ui_voice_out(&s_pod, pro_voice_open())) change();
     pro_app_unlock();
-    for (int i = 0; i < n; i++) perform(&q[i]);
-    for (int i = 0; i < read_n; i++) pro_cable_send_notif_read(reads[i].agent, reads[i].token);
-    for (int i = 0; i < ask_n; i++) pro_cable_needs_text(asks[i]);
-    if (wake) pro_app_wake();   // an alert: light a dark glass so its banner is seen
-    if (beep && !pro_settings_muted() && !atomic_load(&s_updating)) audio_beep();   // and chime, unless muted
+    bool sent = true;
+    for (int i = 0; i < n; i++) sent &= perform(&q[i]);
+    if (!sent) pro_app_notice("Not sent");   // never a person's action lost quietly (#5475)
+    // Read receipts and whole-text asks are no action: a full queue drops them (the text is asked again), unsaid.
+    send_reads();
+    for (int i = 0; i < ask_n; i++) (void)pro_cable_needs_text(asks[i]);
+    if (wake) pro_app_wake(PRO_WAKE_ALERT);   // an alert: light a dark glass so its banner is seen
+    // And chime, unless muted, or while this boot runs a new image not confirmed yet: the first beep after an update
+    // once hung the V3 Pro until the LP watchdog reset it, which rolled the image back (#4851).
+    if (beep && !pro_settings_muted() && !atomic_load(&s_updating) && !fw_update_unconfirmed()) audio_beep();
     if (lib) send_library(lib_request, lib_offset);
 }
 
@@ -211,97 +294,6 @@ static void copy_cut(char *dst, size_t cap, const char *src)
     dst[n] = 0;
 }
 
-// UH recap_preview: collapses whitespace, keeps whole UTF-8 characters, replaces invalid bytes with '?', rewrites a
-// trailing U+2026 to '+'. Used for the `action` sentence under the pet (R3).
-static void recap_preview(char *dst, size_t cap, const char *src)
-{
-    if (!cap) return;
-    size_t used = 0;
-    bool space = false;
-    const unsigned char *p = (const unsigned char *)(src ? src : "");
-    while (*p) {
-        if (*p == ' ' || (*p >= '\t' && *p <= '\r')) {
-            space = used > 0;
-            p++;
-            continue;
-        }
-        size_t n = *p < 0x80 ? 1 : *p >= 0xc2 && *p <= 0xdf ? 2 : *p >= 0xe0 && *p <= 0xef ? 3 : *p >= 0xf0 && *p <= 0xf4 ? 4 : 0;
-        for (size_t i = 1; i < n; i++) {
-            if ((p[i] & 0xc0) != 0x80) {
-                n = 0;
-                break;
-            }
-        }
-        size_t bytes = n ? n : 1;
-        if (used + space + bytes >= cap) break;   // keep whole UTF-8 characters, including at the buffer edge
-        if (space) dst[used++] = ' ';
-        if (n) memcpy(dst + used, p, n);
-        else dst[used] = '?';
-        used += bytes;
-        p += bytes;
-        space = false;
-    }
-    if (used >= 3 && !memcmp(dst + used - 3, "\xe2\x80\xa6", 3)) {
-        dst[used - 3] = '+';
-        used -= 2;
-    }
-    if (used > 1 && dst[used - 1] == '+' && dst[used - 2] != '+' && dst[used - 2] != ' ' && used + 1 < cap) {
-        dst[used - 1] = ' ';
-        dst[used++] = '+';
-    }
-    dst[used] = 0;
-}
-
-// UH activity_text: the engine's word without the spinner dots (R2).
-static void activity_text(char *dst, size_t cap, const char *src)
-{
-    while (src && (*src == ' ' || *src == '\t' || *src == '\r' || *src == '\n')) src++;
-    copy_cut(dst, cap, src);
-    size_t n = strlen(dst);
-    while (n && (dst[n - 1] == ' ' || dst[n - 1] == '\t' || dst[n - 1] == '\r' || dst[n - 1] == '\n')) dst[--n] = 0;
-    if (n >= 3 && (!memcmp(dst + n - 3, "...", 3) || !memcmp(dst + n - 3, "\xe2\x80\xa6", 3))) {
-        n -= 3;
-        dst[n] = 0;
-    }
-    while (n && dst[n - 1] == ' ') dst[--n] = 0;
-}
-
-// ---- tables keyed by agent id ---------------------------------------------------------------------------
-
-static bool held(const char *id) { return pod_model_find(&s_pod.model, id) != NULL; }
-
-static bool id_ok(const char *id) { return id && id[0] && strnlen(id, ID_MAX) < ID_MAX; }
-
-static int set_find(char (*set)[ID_MAX], const char *id)
-{
-    for (int i = 0; i < POD_AGENTS_MAX; i++)
-        if (set[i][0] && !strcmp(set[i], id)) return i;
-    return -1;
-}
-
-// Add `id`; a full table first drops entries for agents Pod no longer holds. False when it is still full.
-static bool set_add(char (*set)[ID_MAX], const char *id)
-{
-    if (set_find(set, id) >= 0) return true;
-    for (int pass = 0; pass < 2; pass++) {
-        for (int i = 0; i < POD_AGENTS_MAX; i++) {
-            if (!set[i][0]) {
-                copy_cut(set[i], ID_MAX, id);
-                return true;
-            }
-        }
-        for (int i = 0; i < POD_AGENTS_MAX; i++)
-            if (!held(set[i])) set[i][0] = 0;
-    }
-    return false;
-}
-
-static void set_remove(char (*set)[ID_MAX], const char *id)
-{
-    const int i = set_find(set, id);
-    if (i >= 0) set[i][0] = 0;
-}
-
 static void show_updated(void);
 
 // ---- the link -------------------------------------------------------------------------------------------
@@ -311,10 +303,13 @@ void pro_app_link(bool up, const char *machine)
     (void)machine;
     if (!up) pro_voice_link_lost();   // the cable is dead: end the recording without telling the daemon (P7)
     pro_app_lock();
+    const uint32_t asks_failed = s_pod.asks_failed;
     if (!up) {
         // A drop clears everything the daemon told us: no busy agent outlives its link (owner decision 1), a sweep
         // is abandoned and the next link starts it again from offset 0.
         s_linked = false;
+        // Nobody will send the unlock's `wake`: the Pro forgets the lock, and a glass lit again stays lit (#5553).
+        atomic_store(&s_locked, false);
         memset(s_busy, 0, sizeof s_busy);
         memset(s_quest, 0, sizeof s_quest);
         s_mach_n = 0;
@@ -326,6 +321,9 @@ void pro_app_link(bool up, const char *machine)
     } else {
         const bool was = s_linked;
         s_linked = true;
+        // A session starts (#5553): the lock was the last session's word; the daemon says `sleep` again after the
+        // welcome if this computer is locked.
+        atomic_store(&s_locked, false);
         s_lib_pending = false;
         s_sweep_offset = 0;
         // Another computer on a live link: the last one's apps are not its, and an older daemon there sends none to replace
@@ -333,11 +331,40 @@ void pro_app_link(bool up, const char *machine)
         // so a pick waiting for the last computer's ring ends here.
         if (was) settle(pod_ui_apps(&s_pod, NULL, 0, "", ms()));
         const pod_out_t fx = pod_ui_link(&s_pod, true);
-        if (was) s_pod.sweep.restart = true;   // another computer: look the library up again
+        // Another computer: look the library up again, from a fresh walk. The last computer's half-walked one would keep
+        // its page marks (its agents past this one's first page) and hold the request back for the 1 s retry.
+        if (was) {
+            pod_ui_sweep_abort(&s_pod);
+            s_pod.sweep.restart = true;
+        }
         settle(fx);
         if (s_updated[0]) show_updated();   // the first screen the new image shows with a cable (owner, 2026-10-11): "Updated to X.Y.Z", 3 s
     }
+    const bool ask_lost = s_pod.asks_failed != asks_failed;   // the drop forgot the ask out (pod_ui_link)
     change();
+    leave();
+    if (ask_lost) ESP_LOGW(TAG, "ask: failed (link)");
+}
+
+// The unplug took the request in flight and pro_cable drops the page the daemon sends unasked, so a turn that ended
+// while unplugged would show only at the next sweep, up to POD_SWEEP_MS later. A half-walked sweep starts over: its
+// next page was never answered.
+void pro_app_relink(void)
+{
+    pro_app_lock();
+    atomic_store(&s_locked, false);   // a session starts: the lock was the last one's word, as pro_app_link's (#5553)
+    s_lib_pending = false;
+    s_sweep_offset = 0;
+    pod_ui_sweep_abort(&s_pod);
+    s_pod.sweep.restart = true;
+    pro_app_unlock();
+}
+
+void pro_app_link_hint(pod_link_hint_t hint)
+{
+    pro_app_lock();
+    pod_ui_link_hint(&s_pod, hint);
+    settle((pod_out_t){0});
     leave();
 }
 
@@ -351,7 +378,7 @@ void pro_app_agents(const pro_agent_row_t *rows, int n, bool machine_view, bool 
     memset(s_info, 0, sizeof s_info);
     for (int i = 0; i < n && m < POD_AGENTS_MAX; i++) {
         const pro_agent_row_t *r = &rows[i];
-        if (!id_ok(r->id)) continue;
+        if (!pod_id_ok(r->id)) continue;
         bool dup = false;
         for (int k = 0; k < m; k++)
             if (!strcmp(s_rows[k].id, r->id)) dup = true;
@@ -440,6 +467,12 @@ void pro_app_library(const pro_library_row_t *rows, int count, int offset, int t
     } else {
         fx = pod_ui_library_rows(&s_pod, lib, count, now);   // a page someone else asked for: status and roster only
     }
+    // A row the model now holds as out of its turn ends the turn here too: its turn.done may have been lost while
+    // unplugged inside the relink's hold, which keeps s_busy, and the next turn.started must start a new clock (R1).
+    for (int i = 0; i < count; i++) {
+        const pod_agent_t *pa = pod_id_ok(lib[i].id) ? pod_model_find(&s_pod.model, lib[i].id) : NULL;
+        if (pa && pa->state != POD_WORKING && pa->state != POD_ASKING) pod_id_set_remove(s_busy, lib[i].id);
+    }
     settle(fx);
     leave();
 }
@@ -460,11 +493,6 @@ void pro_app_machines(const cable_machine_t *rows, int count, const char *select
 
 // ---- turns, recaps, questions, focus --------------------------------------------------------------------
 
-static bool generic_label(const char *text)
-{
-    return !strcmp(text, "Processing") || !strcmp(text, "Summarizing...") || !strcmp(text, "Summarizing\xe2\x80\xa6");
-}
-
 static int model_elapsed(const char *id)
 {
     const pod_agent_t *pa = pod_model_find(&s_pod.model, id);
@@ -475,33 +503,40 @@ static int model_elapsed(const char *id)
 static void feed_verb(const char *id, const char *text, uint32_t now)
 {
     char word[PRO_VERB_BYTES];
-    if (!text || !text[0] || generic_label(text)) return;
-    activity_text(word, sizeof word, text);
+    if (!text || !text[0] || pod_generic_label(text)) return;
+    pod_activity_text(word, sizeof word, text);
     if (word[0]) settle(pod_ui_turn(&s_pod, id, "verb", word, model_elapsed(id), now));
 }
 
-static void turn_locked(const char *id, const char *kind, const char *text, int elapsed_s)
+// True: a new turn of the agent a sent voice waits on, so its words reached it (#5173).
+static bool turn_locked(const char *id, const char *kind, const char *text, int elapsed_s)
 {
     const uint32_t now = ms();
-    if (!held(id)) return;   // an agent Pod does not hold: ignored (owner decision 5)
+    if (!pod_model_holds(&s_pod.model, id)) return false;   // an agent Pod does not hold: ignored (owner decision 5)
     if (!strcmp(kind, "started")) {
-        if (!s_linked) return;
+        if (!s_linked) return false;
         // R1: only a NEW turn starts the clock; a heartbeat refreshes the word it carries.
-        const bool new_turn = set_find(s_busy, id) < 0;
-        if (!set_add(s_busy, id)) return;
-        // Only turn.started or question.close ends a question.
-        set_remove(s_quest, id);
-        if (new_turn) settle(pod_ui_turn(&s_pod, id, "started", "", 0, now));
+        const bool new_turn = pod_id_set_find(s_busy, id) < 0;
+        if (!pod_id_set_add(&s_pod.model, s_busy, id)) return false;
+        // Without needs, only the daemon's close or a link drop ends a question. With needs on, a turn.started forgets
+        // its request, as it always has (needs on keeps its rules, 2026-12-06).
+        if (s_pod.model.needs_on) pod_id_set_remove(s_quest, id);
+        if (new_turn) {
+            noticed();
+            settle(pod_ui_turn(&s_pod, id, "started", "", 0, now));
+        }
         feed_verb(id, text, now);
+        // A turn already running at the send, or one that began while recording, is not the words arriving.
+        return new_turn && pro_voice_waiting() && !strcmp(s_voice_agent, id);
     } else if (!strcmp(kind, "verb")) {
-        if (set_find(s_busy, id) >= 0) feed_verb(id, text, now);   // a late read never revives an idle pane
+        if (pod_id_set_find(s_busy, id) >= 0) feed_verb(id, text, now);   // a late read never revives an idle pane
     } else if (!strcmp(kind, "activity")) {
-        if (set_find(s_busy, id) < 0) return;
+        if (pod_id_set_find(s_busy, id) < 0) return false;
         const bool has_text = text && text[0];
         const bool has_elapsed = elapsed_s >= 0 && elapsed_s <= 2592000;
-        if (!has_text && !has_elapsed) return;
+        if (!has_text && !has_elapsed) return false;
         char clean[PRO_ACTION_BYTES];
-        recap_preview(clean, sizeof clean, has_text ? text : "");
+        pod_recap_preview(clean, sizeof clean, has_text ? text : "", true);
         // The sentence only; an absent one blanks nothing and an absent elapsed keeps the model's (R3).
         settle(pod_ui_turn(&s_pod, id, "activity", clean, has_elapsed ? elapsed_s : model_elapsed(id), now));
     } else if (!strcmp(kind, "step")) {
@@ -510,26 +545,29 @@ static void turn_locked(const char *id, const char *kind, const char *text, int 
         if (text && text[0] && pa && pa->state == POD_WORKING)
             settle(pod_ui_turn(&s_pod, id, "step", text, (int)pa->elapsed_s, now));
     } else if (!strcmp(kind, "done") || !strcmp(kind, "error")) {
-        set_remove(s_busy, id);
+        noticed();
+        pod_id_set_remove(s_busy, id);
         settle(pod_ui_turn(&s_pod, id, kind, "", 0, now));
         if (!strcmp(kind, "error")) {   // a failure is always an alert, whatever the daemon's tiers say
             if (pod_ui_notify_text(&s_pod, id, POD_TIER_ALERT, text && text[0] ? text : "The turn failed", false, !pro_app_asleep(), now)) alert_locked();
             change();
         }
     }
+    return false;
 }
 
 void pro_app_turn(const char *id, const char *kind, const char *text, int elapsed_s)
 {
-    if (!id_ok(id) || !kind) return;
+    if (!pod_id_ok(id) || !kind) return;
     pro_app_lock();
-    turn_locked(id, kind, text, elapsed_s);
+    const bool reached = turn_locked(id, kind, text, elapsed_s);
     leave();
+    if (reached) voice_reached(id);   // no lock held: it closes the voice (pro_voice.h)
 }
 
 void pro_app_turn_stats(const char *id, int tests_passed, int tests_failed, int commits, int tokens_in, int tokens_out)
 {
-    if (!id_ok(id)) return;
+    if (!pod_id_ok(id)) return;
     pro_app_lock();
     settle(pod_ui_turn_stats(&s_pod, id, tests_passed, tests_failed, commits, tokens_in, tokens_out));
     leave();
@@ -537,12 +575,13 @@ void pro_app_turn_stats(const char *id, int tests_passed, int tests_failed, int 
 
 void pro_app_summary(const char *id, const char *text, const char *recap, const char *full, bool restore, pod_tier_t tier)
 {
-    if (!id_ok(id)) return;
+    if (!pod_id_ok(id)) return;
     pro_app_lock();
-    if (held(id)) {
+    if (pod_model_holds(&s_pod.model, id)) {
         const uint32_t now = ms();
         if (!restore) {   // R5: a live summary ends the turn
-            set_remove(s_busy, id);
+            noticed();
+            pod_id_set_remove(s_busy, id);
             settle(pod_ui_turn(&s_pod, id, "done", "", 0, now));
         }
         const bool has_text = text && text[0] && strcmp(text, "done");
@@ -562,7 +601,7 @@ void pro_app_notif_replace(const pro_notif_row_t *rows, int n)
     const uint32_t now = ms();
     pod_ui_notif_begin(&s_pod);
     for (int i = 0; i < n; i++)
-        if (id_ok(rows[i].agent_id)) pod_ui_notif_row(&s_pod, rows[i].agent_id, rows[i].name, rows[i].token, rows[i].summary, now);
+        if (pod_id_ok(rows[i].agent_id)) pod_ui_notif_row(&s_pod, rows[i].agent_id, rows[i].name, rows[i].token, rows[i].summary, now);
     pod_ui_notif_end(&s_pod);
     settle((pod_out_t){0});
     leave();
@@ -570,7 +609,7 @@ void pro_app_notif_replace(const pro_notif_row_t *rows, int n)
 
 void pro_app_notif_seen(const char *id, const char *token)
 {
-    if (!id_ok(id)) return;
+    if (!pod_id_ok(id)) return;
     pro_app_lock();
     pod_ui_notif_seen(&s_pod, id, token);
     settle((pod_out_t){0});
@@ -579,10 +618,10 @@ void pro_app_notif_seen(const char *id, const char *token)
 
 void pro_app_question(const char *id, const char *request, const char *text, bool list)
 {
-    if (!id_ok(id)) return;
+    if (!pod_id_ok(id)) return;
     pro_app_lock();
-    if (s_linked && held(id) && set_add(s_quest, id)) {
-        char *req = s_quest_req[set_find(s_quest, id)];
+    if (s_linked && pod_model_holds(&s_pod.model, id) && pod_id_set_add(&s_pod.model, s_quest, id)) {
+        char *req = s_quest_req[pod_id_set_find(s_quest, id)];
         req[0] = 0;
         if (request && strnlen(request, sizeof s_quest_req[0]) < sizeof s_quest_req[0]) strcpy(req, request);
         const char *q = text && text[0] ? text : "Needs your answer";
@@ -593,9 +632,9 @@ void pro_app_question(const char *id, const char *request, const char *text, boo
             for (const char *c = request ? request : ""; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
             h = (h ^ 0u) * 16777619u;
             for (const char *c = q; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
-            int a = set_find(s_alerted, id);
+            int a = pod_id_set_find(s_alerted, id);
             const bool again = a >= 0 && s_alerted_h[a] == h;   // filed already, re-sent after a relink: no second beep
-            if (!again && set_add(s_alerted, id)) { a = set_find(s_alerted, id); s_alerted_h[a] = h; }
+            if (!again && pod_id_set_add(&s_pod.model, s_alerted, id)) { a = pod_id_set_find(s_alerted, id); s_alerted_h[a] = h; }
             // A question is an alert unless the daemon tells it again; filed again after a relink it is the same one, and
             // only the row returns.
             const pod_tier_t tier = list ? POD_TIER_LIST : POD_TIER_ALERT;
@@ -608,14 +647,14 @@ void pro_app_question(const char *id, const char *request, const char *text, boo
 
 void pro_app_question_close(const char *id, const char *request)
 {
-    if (!id_ok(id)) return;
+    if (!pod_id_ok(id)) return;
     pro_app_lock();
     // The daemon closes a card's or a wait's question of the same agent too: a close of another request leaves the stored
     // one asking. One stored with no request known (or none stored, as after a link drop) is closed by any.
-    const int q = set_find(s_quest, id);
+    const int q = pod_id_set_find(s_quest, id);
     if (q < 0 || !s_quest_req[q][0] || (request && !strcmp(s_quest_req[q], request))) {
-        set_remove(s_quest, id);
-        set_remove(s_alerted, id);
+        pod_id_set_remove(s_quest, id);
+        pod_id_set_remove(s_alerted, id);
         settle(pod_ui_question_close(&s_pod, id));
     }
     leave();
@@ -623,16 +662,16 @@ void pro_app_question_close(const char *id, const char *request)
 
 bool pro_app_question_open(const char *agent_id)
 {
-    if (!id_ok(agent_id)) return false;
+    if (!pod_id_ok(agent_id)) return false;
     pro_app_lock();
-    const bool open = set_find(s_quest, agent_id) >= 0;
+    const bool open = pod_id_set_find(s_quest, agent_id) >= 0;
     pro_app_unlock();
     return open;
 }
 
 void pro_app_focus(const char *id)
 {
-    if (!id_ok(id)) return;
+    if (!pod_id_ok(id)) return;
     pro_app_lock();
     settle(pod_ui_focus(&s_pod, id, ms()));   // the 4 s / 0.8 s / 5 s timers are the glue's (R7, owner decision 8)
     leave();
@@ -643,24 +682,47 @@ void pro_app_focus(const char *id)
 void pro_app_needs_on(bool needs, bool text)
 {
     pro_app_lock();
-    pod_ui_needs_on(&s_pod, needs, text, ms());
+    pod_ui_needs_on(&s_pod, needs, text, pro_cable_needs_ignore_supported(), ms());
     settle((pod_out_t){0});
     leave();
 }
 
+typedef char need_id_t[sizeof s_need_rows[0].id];
+
+// A new Needs you row (a change, noticed()): one in the list the frame left that the list did not hold before it. A
+// frame with needs off leaves the list as it was: nothing new.
+static bool needs_new_row(const ht_needs_t *list, const need_id_t *held, int held_n)
+{
+    for (int i = 0; i < list->count; i++) {
+        bool was = false;
+        for (int j = 0; j < held_n && !was; j++) was = !strcmp(list->row[i].id, held[j]);
+        if (!was) return true;
+    }
+    return false;
+}
+
 // The rows, their lines cleaned as the round's ui_needs_replace cleans them. A ring is an alert (mute, the update and the
-// beep's coalescing as for any other); a page that takes the screen lights a dark glass.
-void pro_app_needs(const ht_need_t *rows, int count, int total)
+// beep's coalescing as for any other); a page that takes the screen lights a dark glass. With the clock up, any row that
+// waits on the person takes it too, in the clock's place (#5553): a new one, or one held there that comes to wait (a
+// button given: no new row). So the take runs before the ring or the new row, a change, ends the clock.
+void pro_app_needs(const ht_need_t *rows, int count)
 {
     if (count > HT_NEEDS_MAX) count = HT_NEEDS_MAX;
     pro_app_lock();
     const uint32_t now = ms();
     for (int i = 0; i < count; i++) {
         s_need_rows[i] = rows[i];
-        recap_preview(s_need_rows[i].text, sizeof s_need_rows[i].text, rows[i].text);
+        pod_recap_preview(s_need_rows[i].text, sizeof s_need_rows[i].text, rows[i].text, false);
     }
-    if (pod_ui_needs(&s_pod, s_need_rows, count, total, now)) alert_locked();
-    if (pod_ui_needs_take(&s_pod, now)) s_wakeq = true;
+    const ht_needs_t *list = &s_pod.model.needs;
+    need_id_t held[HT_NEEDS_MAX];
+    const int held_n = list->count;
+    for (int i = 0; i < held_n; i++) memcpy(held[i], list->row[i].id, sizeof held[i]);
+    const bool rings = pod_ui_needs(&s_pod, s_need_rows, count, now);
+    const bool took = pod_ui_needs_take(&s_pod, now);
+    if (rings) alert_locked();
+    if (took || needs_new_row(list, held, held_n)) noticed();   // a card taking the screen: under the lock that puts it up
+    if (took) s_wakeq = true;
     settle((pod_out_t){0});
     leave();
 }
@@ -668,7 +730,7 @@ void pro_app_needs(const ht_need_t *rows, int count, int total)
 void pro_app_needs_text(const char *id, const char *text)
 {
     pro_app_lock();
-    recap_preview(s_need_text, sizeof s_need_text, text);
+    pod_recap_preview(s_need_text, sizeof s_need_text, text, false);
     pod_ui_needs_text(&s_pod, id, s_need_text);
     settle((pod_out_t){0});
     leave();
@@ -676,7 +738,8 @@ void pro_app_needs_text(const char *id, const char *text)
 
 // A Clarify press: a fresh request each, in the round's form. The card marks its send before the press goes, since the
 // answer may land before the send returns; a send that did not go ends that mark, its buttons on again.
-static void clarify_effect(const char *agent, const char *row)
+// False: the press did not go, which leave() says as "Not sent" (#5475).
+static bool clarify_effect(const char *agent, const char *row)
 {
     char request[24];
     snprintf(request, sizeof request, "c-%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
@@ -684,17 +747,79 @@ static void clarify_effect(const char *agent, const char *row)
     const bool marked = pod_ui_clarify(&s_pod, row, agent, request, ms());
     if (marked) change();
     leave();
-    if (!marked || pro_cable_clarify(row, request)) return;   // not marked: its page went meanwhile, the press is for nothing
+    if (!marked || pro_cable_clarify(row, request)) return true;   // not marked: its page went meanwhile, the press is for nothing
     pro_app_lock();
     pod_ui_clarify_unsent(&s_pod, row, request);
     change();
     leave();
+    return false;
+}
+
+// A menu's Send (#5326): the card marked it on its way under the lock that took the tap. A list that comes while the
+// frame waits on a busy link is not its answer: once it went, the next list is. One that did not go ends that mark, its
+// Send on again for the same pick.
+static bool pick_effect(const char *row, const char *key)
+{
+    const bool went = pro_cable_needs_pick(row, key);
+    pro_app_lock();
+    pod_ui_pick_sent(&s_pod, row, went);
+    if (!went) change();
+    leave();
+    return went;
 }
 
 void pro_app_clarify_result(const char *id, const char *request, bool ok, const char *message)
 {
     pro_app_lock();
     pod_ui_clarify_result(&s_pod, id, request, ok, message, ms());
+    settle((pod_out_t){0});
+    leave();
+}
+
+// ---- the two asks (#5643) ------------------------------------------------------------------------------
+
+void pro_app_asks_on(bool on)
+{
+    pro_app_lock();
+    pod_ui_asks_on(&s_pod, on);
+    settle((pod_out_t){0});
+    leave();
+}
+
+// The ask's answer: the daemon's, or `why` it failed here. One that fails (the glue counts it, as the ask out's) logs a
+// line with no id, after the lock.
+static void ask_answer(const char *agent, const char *ask, bool ok, const char *why)
+{
+    pro_app_lock();
+    const uint32_t failed = s_pod.asks_failed;
+    settle(pod_ui_ask_done(&s_pod, agent, ask, ok, ms()));
+    const bool fails = s_pod.asks_failed != failed;
+    leave();
+    if (fails) ESP_LOGW(TAG, "ask: failed (%s)", why);
+}
+
+void pro_app_ask_done(const char *agent, const char *ask, bool ok) { ask_answer(agent, ask, ok, "refused"); }
+
+// The pet's ask, after the lock that took its tap: counted once the cable took it. One that does not go is answered as
+// a refusal: its sending screen goes and "Not sent" says so, its own words, so leave() adds none.
+static bool ask_effect(const char *agent, const char *ask)
+{
+    if (!pro_cable_ask(agent, ask)) {
+        ask_answer(agent, ask, false, "not sent");
+        return true;
+    }
+    pro_app_lock();
+    pod_ui_ask_went(&s_pod, ask);
+    pro_app_unlock();
+    return true;
+}
+
+// ---- the wall clock ---------------------------------------------------------------------------------
+
+void pro_app_wall(uint32_t epoch_s, int offset_min)
+{
+    pro_app_lock();
+    pod_model_wall(&s_pod.model, epoch_s, offset_min, ms());
     settle((pod_out_t){0});
     leave();
 }
@@ -706,6 +831,14 @@ void pro_app_notice(const char *text)
     pro_app_lock();
     pod_ui_notice(&s_pod, text, ms());
     change();
+    pro_app_unlock();
+}
+
+// The daemon's toast: the notice now, or held by the glue behind a card or Talk until the render task's tick shows it.
+void pro_app_toast(const char *text)
+{
+    pro_app_lock();
+    if (pod_ui_toast(&s_pod, text, ms())) change();
     pro_app_unlock();
 }
 
@@ -725,7 +858,7 @@ static const char *block_reason(const char *agent_id, bool *see_it, bool reply)
     const char *why = NULL;
     if (see_it) *see_it = false;
     pro_app_lock();
-    const pod_agent_t *pa = id_ok(agent_id) ? pod_model_find(&s_pod.model, agent_id) : NULL;
+    const pod_agent_t *pa = pod_id_ok(agent_id) ? pod_model_find(&s_pod.model, agent_id) : NULL;
     if (pod_ui_updating(&s_pod) || atomic_load(&s_updating)) {   // the flag alone: an offer's gate holds voice off before its screen
         why = "Updating";   // a recording over a firmware write would starve it (owner, 2026-10-11)
     } else if (!s_linked) {
@@ -746,8 +879,9 @@ static const char *block_reason(const char *agent_id, bool *see_it, bool reply)
         if (!reply && !strcmp(pa->engine, "terminal")) why = "Choose an agent pane.";
         else if (mach && !strcmp(mach->state, "offline")) why = "This computer is offline.";
         else if (mach && !strcmp(mach->state, "needs-link")) why = "Link this computer in Harness.";
-        // With needs on, who asks is the model's (a row, or a pane question's words; a library status alone is not asking).
-        else if (!reply && (s_pod.model.needs_on ? pod_model_asks(&s_pod.model, pa) != NULL : set_find(s_quest, agent_id) >= 0))
+        // With needs on, who asks is the model's (a wait or pane row, or a pane question's words; a card or a library
+        // status alone is not asking, as on the round dial).
+        else if (!reply && (s_pod.model.needs_on ? pod_model_asks(&s_pod.model, pa) != NULL : pod_id_set_find(s_quest, agent_id) >= 0))
             why = "Answer its question first.";
     }
     pro_app_unlock();
@@ -756,19 +890,28 @@ static const char *block_reason(const char *agent_id, bool *see_it, bool reply)
 
 const char *pro_app_voice_block_reason(const char *agent_id) { return block_reason(agent_id, NULL, false); }
 
-void pro_app_voice_result(int kind, const char *text)
+void pro_app_voice_result(int kind, const char *text, const char *upload_id)
 {
     if (!pro_voice_open()) return;   // a reply nobody waits for
+    pro_app_lock();
+    const bool other = upload_id && strcmp(upload_id, s_begin_upload);   // the last turn's, late (#5666)
+    pro_app_unlock();
+    if (other) return;
+    pro_app_lock();
+    s_result_arriving = true;   // before the close: the tick must not end the Reply or Talk this result ends (#4943)
+    pro_app_unlock();
     pro_voice_close();               // MUST end the state, or the next start is refused (P22)
     pro_app_lock();
+    s_result_arriving = false;   // cleared in the same lock that applies the result: no path out of here leaves it set
     const uint32_t now = ms();
     const bool reply = pod_ui_replying(&s_pod);
-    // A card's Reply ends on the card: reached, its agent's screen (no Working of Talk's); else back on its page.
+    // A card's Reply ends on the card: reached, its agent's screen (no Working of Talk's); else back on its page. No
+    // ask's screen can be up: the pet takes no hold while a voice is out (pod_ui_voice_out).
     if (reply && kind == PRO_VOICE_OK) (void)pod_ui_reply_reached(&s_pod, text ? text : "", now);
     else if (reply) pod_ui_reply_over(&s_pod, text, now);
     // An error leaves the voice screen; a sent clip stays on it, sending, until its turn speaks.
     else if (kind != PRO_VOICE_OK) pod_ui_talk_over(&s_pod, now);
-    else if (text && text[0] && held(text)) settle(pod_ui_sent(&s_pod, text, now));   // Working until its turn speaks
+    else if (text && text[0] && pod_model_holds(&s_pod.model, text)) settle(pod_ui_sent(&s_pod, text, now));   // Working until its turn speaks
     // owner decision 2: the daemon's message, as Pod's notice. A Reply's page says "Didn't catch that" as Again instead.
     if (kind == PRO_VOICE_ERROR && !(reply && text && !strcmp(text, "Didn't catch that")))
         pod_ui_notice(&s_pod, text && text[0] ? text : "Voice failed", now);
@@ -776,15 +919,39 @@ void pro_app_voice_result(int kind, const char *text)
     leave();   // the page that came back asks its texts now, not at the next tick
 }
 
+// A sent voice's agent began a turn: its words reached it, though the link lost the result, and the daemon's replay of it
+// at a resync too (or a daemon from before that replay, #5173). The voice ends here as a result that reached would end it,
+// quietly, so the next press is not refused and no "No response yet" follows. Talk already shows the agent (pod_nav's
+// release_send); a card's Reply ends as reached. A result that comes after all finds no voice open and is dropped.
+static void voice_reached(const char *agent)
+{
+    if (!pro_voice_waiting()) return;   // its result, the 65 s wait or an abort ended it meanwhile
+    pro_app_lock();
+    s_result_arriving = true;   // as for a result: the tick must not end the Reply in the gap
+    pro_app_unlock();
+    pro_voice_close();
+    pro_app_lock();
+    s_result_arriving = false;
+    if (pod_ui_replying(&s_pod)) (void)pod_ui_reply_reached(&s_pod, agent, ms());
+    change();
+    leave();
+}
+
 // Pod asked to record (R8, P3). The gate and the recorder run without the lock; the refusal path takes it.
 // `row`: the card a Reply answers, "" for Talk.
 static void voice_begin_effect(const char *agent, const char *row)
 {
+    // The id settle made for this begin, in the lock that put its Talk up (#5666). Begins come from the touch task alone,
+    // which runs this effect before it opens another Talk, so no later begin has replaced it.
+    char upload[sizeof s_begin_upload];
+    pro_app_lock();
+    memcpy(upload, s_begin_upload, sizeof upload);
+    pro_app_unlock();
     bool see_it;
     const char *why = block_reason(agent, &see_it, row[0] != 0);
     const bool was_open = pro_voice_open();
     if (!why) {
-        pro_voice_begin(agent, row[0] ? row : NULL);
+        pro_voice_begin(agent, row[0] ? row : NULL, upload);
         // The offer's gate raises s_updating BEFORE it reads whether voice is open, and a start opens voice BEFORE this reads
         // s_updating: one of the two always sees the other, so a recording never starts over an accepted update.
         if (atomic_load(&s_updating)) { pro_voice_end(false); why = "Updating"; }
@@ -793,13 +960,26 @@ static void voice_begin_effect(const char *agent, const char *row)
     s_begin_pending = false;   // the begin ran: from here a voice that is not open is none
     if (why || !pro_voice_start_pending()) {
         // A start that was refused must not leave Talk up (a card's Reply: back on its page), and says why for a moment.
+        // A link that is down says so on Home, the unlinked hint, as the round dial's does: no pill over it.
         const uint32_t now = ms();
         pod_ui_talk_over(&s_pod, now);
-        pod_ui_notice(&s_pod, why ? why : !s_linked ? "Not connected" : was_open ? "Still sending the last message" : "Can't talk right now", now);
-        if (see_it) s_pod.notice_until = now + POD_SEE_IT_MS;
+        if (s_linked) {
+            pod_ui_notice(&s_pod, why ? why : was_open ? "Still sending the last message" : "Can't talk right now", now);
+            if (see_it) s_pod.notice_until = now + POD_SEE_IT_MS;
+        }
         change();
+    } else {
+        copy_cut(s_voice_agent, sizeof s_voice_agent, agent);
     }
-    pro_app_unlock();
+    leave();
+}
+
+// Discard the voice, no lock held (it may notify pro_app and send on the cable), then end in leave() as every entry does.
+static void voice_abort(void)
+{
+    pro_voice_end(false);
+    pro_app_lock();
+    leave();
 }
 
 // R12: stopped before the recorder even started means nothing was recorded: cancel the start, say "Not sent".
@@ -810,7 +990,7 @@ static void voice_end_effect(void)
         pro_app_lock();
         pod_ui_unsend(&s_pod, ms());
         change();
-        pro_app_unlock();
+        leave();
     } else {
         pro_voice_end(true);
     }
@@ -863,9 +1043,14 @@ bool pro_app_touch(bool down, int x, int y)
     }
     pod_ui_scroll_sink(&s_pod, scroll_emit, NULL, false);   // before every contact (P5); no reversed setting on the Pro
     bool redraw = false;
-    const pod_out_t fx = pod_ui_touch(&s_pod, down, x, y, ms(), &redraw);
+    const int64_t now_us = esp_timer_get_time();
+    const uint32_t now = (uint32_t)(now_us / 1000);
+    const bool was_dirty = s_dirty;
+    const pod_out_t fx = pod_ui_touch(&s_pod, down, x, y, now, &redraw);
+    noticed();   // after the touch: a DOWN on the rest screen is the clock's (pod_glue.h), never the screen's under it
     if (redraw) change();
     settle(fx);
+    if (!s_touch_us && (redraw || (s_dirty && !was_dirty))) s_touch_us = now_us;   // touch to glass: from a touch that changed the scene
     leave();
     flush_scroll();
     return true;
@@ -885,19 +1070,179 @@ bool pro_app_asleep(void) { return atomic_load(&s_asleep); }
 
 void pro_app_bump_activity(void) { atomic_store(&s_last_activity, ms()); }
 
-void pro_app_sleep(void)
+// Awake and asleep since boot, and the wakes by kind (#5478): the totals of the spans before the one under way, in
+// 64-bit ms from the 64-bit clock, so a Pro asleep for months still adds up. All under the lock, the flag's flip with
+// its span: a wake from the touch task cannot land between a sleep's flip and its accounting. The sleeps by kind, the
+// computer's locks a voice held off and the rest screens shown (#5553) likewise.
+static uint64_t s_awake_ms, s_asleep_ms;
+static int64_t s_span_since_ms;
+static uint32_t s_wakes[PRO_WAKE_KINDS], s_sleeps[PRO_SLEEP_KINDS], s_deferred, s_rests;
+
+static int64_t clock_ms(void) { return esp_timer_get_time() / 1000; }
+
+// The span under way ends now, into its total. Under the lock.
+static void span_end(bool was_asleep)
 {
-    if (atomic_load(&s_updating)) return;   // the glass stays lit while an image is written (owner, 2026-10-11)
-    if (atomic_exchange(&s_asleep, true)) return;
+    const int64_t now = clock_ms();
+    *(was_asleep ? &s_asleep_ms : &s_awake_ms) += (uint64_t)(now - s_span_since_ms);
+    s_span_since_ms = now;
+}
+
+bool pro_app_sleep(pro_sleep_t why)
+{
+    pro_app_lock();
+    // The glass stays lit while an image is written (owner, 2026-10-11).
+    const bool dark = !atomic_load(&s_updating) && !atomic_exchange(&s_asleep, true);
+    if (dark) {
+        span_end(false);
+        if (why < PRO_SLEEP_KINDS) s_sleeps[why]++;
+        // A touch not yet built is not timed across the dark: nothing is built while dark (#5473).
+        s_touch_us = 0;
+        // The clock is the lit glass's. Left up in the dark, a row that comes to wait would replace it and light the
+        // glass (pod_ui_needs_take), which only a row that may take the screen does; what lights it again ends it anyway.
+        // Stale at once: the wake draws the screen under it, never the clock's last frame until its next tick.
+        if (pod_ui_resting(&s_pod)) {
+            pod_ui_rest_end(&s_pod);
+            change();
+        }
+        if (pod_ui_asks_close(&s_pod)) change();   // the pet's asks close with the glass
+    }
+    pro_app_unlock();
+    if (dark && s_renderer) xTaskNotifyGive(s_renderer);
+    return dark;
+}
+
+// The wake (#5473): when a dark glass was asked to light, and by what, until the first frame after it is out. Under the
+// lock; the render task takes it and says it outside.
+static int64_t s_wake_us;
+static pro_wake_t s_wake_why;
+static atomic_bool s_wake_pending;   // looked at first, so a frame with no wake before it takes no lock
+static const char *const WAKE_WORDS[] = { "touch", "button", "alert", "update", "unlock" };
+_Static_assert(sizeof WAKE_WORDS / sizeof WAKE_WORDS[0] == PRO_WAKE_KINDS, "a word for each wake kind");
+
+// After a frame went out: how long the wake before it took, once.
+static void wake_lit(void)
+{
+    if (!atomic_load(&s_wake_pending)) return;
+    pro_app_lock();
+    // Taken under the lock with its stamp: a sleep and another wake between the look and the lock are this one.
+    atomic_store(&s_wake_pending, false);
+    const int64_t at = s_wake_us;
+    const pro_wake_t why = s_wake_why;
+    s_wake_us = 0;
+    pro_app_unlock();
+    if (at) ESP_LOGI(TAG, "glass: lit in %lu ms (%s)", (unsigned long)((esp_timer_get_time() - at + 500) / 1000), WAKE_WORDS[why]);
+}
+
+void pro_app_wake(pro_wake_t why)
+{
+    pro_app_lock();
+    // A wake by a person, the update or the unlock, the glass already lit or not, is a change. An alert's was noticed
+    // under the lock that brought it (alert_locked, a card taking the screen): once per change.
+    if (why != PRO_WAKE_ALERT) noticed();
+    // The locked minute counts from here, the glass already lit or not: an alert's banner gets its minute to be seen.
+    // Under the lock that lights it, never from the touch before it went dark.
+    pro_app_bump_activity();
+    const bool was = atomic_exchange(&s_asleep, false);
+    if (was) {
+        span_end(true);
+        if (why < PRO_WAKE_KINDS) s_wakes[why]++;
+        s_wake_us = esp_timer_get_time();
+        s_wake_why = why < PRO_WAKE_KINDS ? why : PRO_WAKE_TOUCH;
+        atomic_store(&s_wake_pending, true);
+    }
+    pro_app_unlock();
+    if (!was) return;
+    atomic_store(&s_force_frame, true);
     if (s_renderer) xTaskNotifyGive(s_renderer);
 }
 
-void pro_app_wake(void)
+void pro_app_field_measures(field_measures_t *out)
 {
-    if (!atomic_exchange(&s_asleep, false)) return;
-    pro_app_bump_activity();
-    atomic_store(&s_force_frame, true);
-    if (s_renderer) xTaskNotifyGive(s_renderer);
+    pro_app_lock();
+    const bool asleep = pro_app_asleep();
+    const uint64_t span = (uint64_t)(clock_ms() - s_span_since_ms);   // the span under way, counted without ending it
+    const uint64_t awake_ms = s_awake_ms + (asleep ? 0 : span), asleep_ms = s_asleep_ms + (asleep ? span : 0);
+    uint32_t wakes[PRO_WAKE_KINDS], sleeps[PRO_SLEEP_KINDS];
+    memcpy(wakes, s_wakes, sizeof wakes);
+    memcpy(sleeps, s_sleeps, sizeof sleeps);
+    const uint32_t deferred = s_deferred, rests = s_rests;
+    const uint32_t asks_status = s_pod.asks_status, asks_needs = s_pod.asks_needs, asks_failed = s_pod.asks_failed,
+                   asks_closed = s_pod.asks_closed;
+    pro_app_unlock();
+    *out = (field_measures_t){
+        .lock_wait_max_us = meter_take(&s_lock_wait),
+        .lock_hold_max_us = meter_take(&s_lock_hold),
+        .scene_max_us = meter_take(&s_scene_build),
+        .send_max_us = cable_link_send_max_take(),
+        .awake_s = awake_ms / 1000 > UINT32_MAX ? UINT32_MAX : (uint32_t)(awake_ms / 1000),
+        .asleep_s = asleep_ms / 1000 > UINT32_MAX ? UINT32_MAX : (uint32_t)(asleep_ms / 1000),
+        .wakes_touch = wakes[PRO_WAKE_TOUCH],
+        .wakes_button = wakes[PRO_WAKE_BUTTON],
+        .wakes_alert = wakes[PRO_WAKE_ALERT],
+        .wakes_update = wakes[PRO_WAKE_UPDATE],
+        .wakes_unlock = wakes[PRO_WAKE_UNLOCK],
+        .sleeps_lock = sleeps[PRO_SLEEP_LOCK],
+        .sleeps_button = sleeps[PRO_SLEEP_BUTTON],
+        .sleeps_locked = sleeps[PRO_SLEEP_LOCKED],
+        .sleeps_deferred = deferred,
+        .rests = rests,
+        .asks_status = asks_status,
+        .asks_needs = asks_needs,
+        .asks_failed = asks_failed,
+        .asks_closed = asks_closed,
+    };
+}
+
+// The rest due (pod_glue.h): the rest screen (REST_CLOCK), counted each time it comes up, or the Needs you card that
+// waits, drawn in its place as a row that takes the screen is (REST_CARD, #5553). The caller holds the lock. REST_NONE:
+// the clock was up already, a card shows, or Talk or the update keeps it away.
+typedef enum { REST_NONE, REST_CLOCK, REST_CARD } rest_t;
+static rest_t rest_begin(void)
+{
+    if (pod_ui_resting(&s_pod)) return REST_NONE;
+    const bool up = pod_ui_card_up(&s_pod);
+    pod_ui_rest_begin(&s_pod, ms());
+    if (pod_ui_take_changed(&s_pod)) change();
+    if (!pod_ui_resting(&s_pod)) return !up && pod_ui_card_up(&s_pod) ? REST_CARD : REST_NONE;
+    s_rests++;
+    return REST_CLOCK;
+}
+static const char *const REST_WORDS[] = {"no rest", "rest", "card"};   // the unlock's log, by rest_t
+
+// The computer locked (pro_app_api.h, #5553): dark as the button's hold makes it, with no beep. Not while a voice is
+// under way (Talk or a card's Reply opening its recording, recording, or its send awaiting the reply): dark with the
+// mic on, the next tap would be swallowed as the wake tap. That `sleep` is counted as deferred and the lock stands:
+// pro_app_tick counts an open voice as activity, so the locked minute darkens the glass a minute after it ends.
+void pro_app_host_sleep(void)
+{
+    pro_app_lock();
+    atomic_store(&s_locked, true);
+    const bool voice = pro_voice_open() || s_begin_pending, deferred = voice && !pro_app_asleep();
+    if (deferred) s_deferred++;
+    const bool dark = !voice && pro_app_sleep(PRO_SLEEP_LOCK);
+    pro_app_unlock();
+    if (dark) ESP_LOGI(TAG, "glass: lock sleep");
+    if (deferred) ESP_LOGI(TAG, "glass: lock sleep deferred (voice)");
+}
+
+// The computer unlocked (pro_app_api.h, #5553): a dark glass lights with no beep, counted as an unlock, to the Needs
+// you card that is up, else the first that waits, else the rest screen; a lit one, the rest screen included, stays as
+// it is and counts nothing.
+// Dark or not is decided under the lock with the wake, so a touch that lit the glass first is never covered by a rest
+// screen.
+void pro_app_host_wake(void)
+{
+    pro_app_lock();
+    atomic_store(&s_locked, false);
+    if (!pro_app_asleep()) {
+        pro_app_unlock();
+        return;
+    }
+    pro_app_wake(PRO_WAKE_UNLOCK);
+    const rest_t rest = rest_begin();
+    pro_app_unlock();
+    ESP_LOGI(TAG, "glass: unlock wake (%s)", REST_WORDS[rest]);
 }
 
 // ---- the side button (board/ptt_pro.c calls these on its own task) ----------------------------------------
@@ -911,9 +1256,19 @@ static bool s_button_woke;   // under the lock: the press in progress woke the s
 void pro_app_button_press(void)
 {
     pro_app_lock();
-    s_button_woke = pro_app_asleep();
-    if (s_button_woke) pro_app_wake();
-    else pro_app_bump_activity();
+    // A press on the rest screen (#5465) ends it, and does nothing else: what is under it was not on the glass. On a lit
+    // glass it is the tap on the clock (#5553): a Needs you card that waits shows. A dark glass lights as it wakes.
+    s_button_woke = pro_app_asleep() || pod_ui_resting(&s_pod);
+    if (s_button_woke) {
+        if (!pro_app_asleep()) {
+            pod_ui_rest_leave(&s_pod, ms());
+            change();
+        }
+        pro_app_wake(PRO_WAKE_BUTTON);
+    } else {
+        pro_app_bump_activity();
+        noticed();
+    }
     const bool updating = pod_ui_updating(&s_pod);
     // A Reply still starting has no voice open yet: it ends as one that has, or the card would close under it and come back
     const bool replying = pod_ui_replying(&s_pod);
@@ -945,8 +1300,8 @@ void pro_app_button_hold(void)
 {
     pro_app_lock();
     if (!s_button_woke) {
-        if (pro_app_asleep()) pro_app_wake();
-        else pro_app_sleep();
+        if (pro_app_asleep()) pro_app_wake(PRO_WAKE_BUTTON);
+        else (void)pro_app_sleep(PRO_SLEEP_BUTTON);
     }
     pro_app_unlock();
 }
@@ -958,6 +1313,9 @@ void pro_app_tick(void)
     const uint32_t now = ms();
     pro_voice_tick(now);
     pro_app_lock();
+    // The model's clock moves on while the glass sleeps too, and the wall clock's base with it (pod_model_clock): with no draw
+    // and no feed for 49.7 days the wall's ms difference would wrap. Read under the lock, as the wall's own stamp is.
+    pod_model_clock(&s_pod.model, ms());
     // Read under the lock, once: s_begin_pending is read with it, and both checks below judge the same voice.
     const bool voice_open = pro_voice_open(), voice_waiting = pro_voice_waiting();
     if (voice_open || atomic_load(&s_updating)) pro_app_bump_activity();
@@ -965,9 +1323,11 @@ void pro_app_tick(void)
     // already stopped and sent. A later back must not abort a message that is already on its way.
     // A tapped stop is not that: the voice screen stays up, sending, until the agent's turn begins (pod_nav.c).
     // A card's Reply is drawn by the card, not as Talk: it ends here only with no voice behind it at all, since its
-    // send, the cap's too, stays up until its result. Neither ends while its begin is still to open the voice.
-    if (!s_begin_pending && ((pod_ui_talking(&s_pod) && !s_pod.nav.sending && (!voice_open || voice_waiting)) ||
-                             (pod_ui_replying(&s_pod) && !voice_open))) {
+    // send, the cap's too, stays up until its result. Neither ends while its begin is still to open the voice, nor while
+    // a result that closed the voice is still to take the lock (its result ends them).
+    if (!s_begin_pending && !s_result_arriving &&
+        ((pod_ui_talking(&s_pod) && !s_pod.nav.sending && (!voice_open || voice_waiting)) ||
+         (pod_ui_replying(&s_pod) && !voice_open))) {
         pod_ui_talk_over(&s_pod, now);
         change();
     }
@@ -978,10 +1338,13 @@ void pro_app_tick(void)
                         !(pod_ui_replying(&s_pod) && pod_ui_card_up(&s_pod));
     // A row held back (a touch under 2 s old, a finger, Talk) takes the screen once that clears, the glass asleep or not.
     if (pod_ui_needs_take(&s_pod, now)) {
+        noticed();   // under the lock that puts the card up, as alert_locked
         s_wakeq = true;
         change();
     }
+    const uint32_t asks_failed = s_pod.asks_failed;
     if (!pro_app_asleep() && pod_ui_clock_tick(&s_pod, now)) change();
+    const bool unheard = s_pod.asks_failed != asks_failed;   // the ask's answer time ran out (pod_ui_clock_tick)
     // R15: the library sweep (pod_glue.h). The request is pinned by its id; a request nobody answered is retried
     // after 3 s, one that could not be sent after 1 s.
     if (s_linked && pro_cable_library_supported()) {
@@ -998,7 +1361,8 @@ void pro_app_tick(void)
         }
     }
     leave();
-    if (orphan) pro_voice_end(false);   // no lock held: it may notify pro_app and send on the cable
+    if (unheard) ESP_LOGW(TAG, "ask: failed (no answer)");
+    if (orphan) voice_abort();
 }
 
 uint32_t pro_app_next_wake_ms(void)
@@ -1010,19 +1374,99 @@ uint32_t pro_app_next_wake_ms(void)
     return wake;
 }
 
+static uint32_t us_since(int64_t from, int64_t to) { return to > from ? (uint32_t)(to - from) : 0; }
+
 bool pro_app_take_scene(ht_scene_t *scene)
 {
     bool fresh = false;
+    const int64_t asked = esp_timer_get_time();
     pro_app_lock();
-    if (s_dirty) {   // R9; the hits stay in s_pod.frame for the touch task
+    const int64_t got = esp_timer_get_time();
+    // Dark, nothing is built (#5473): the scene stays dirty and the first lit pass builds it once, so a dark Pro does no
+    // scene work for each cable update. A touch on dark glass only wakes it: the hits of the last lit frame are not used.
+    if (s_dirty && !pro_app_asleep()) {   // R9; the hits stay in s_pod.frame for the touch task
         s_dirty = false;
         ht_scene_clear(scene, ht_rgb(HT_THEME_CANVAS));
         s_pod.frame.mic_level = (int)pro_rec_level();   // the Pets voice wave
+        const int64_t built = esp_timer_get_time();
         pod_ui_render(&s_pod, scene, ms());
+        meter_note(&s_scene_build, esp_timer_get_time() - built);
+        s_shown = pod_ui_screen_name(&s_pod);
+        // Where the touch's time went before the paint (#5491). A touch that took the lock after `asked` has no wait:
+        // its own handling is then in the lock wait.
+        s_shown_touch = (frame_touch_t){0};
+        if (s_touch_us) {
+            s_shown_touch.ms = (uint32_t)(s_touch_us / 1000);
+            s_shown_touch.wait_us = us_since(s_touch_us, asked);
+            s_shown_touch.lock_us = us_since(asked, got);
+            s_shown_touch.build_us = us_since(got, esp_timer_get_time());
+        }
+        s_touch_us = 0;
         fresh = true;
     }
     pro_app_unlock();
     return fresh;
+}
+
+static void frames_log(const frame_stats_t *w)
+{
+    char line[FRAME_STATS_LINE_MAX];
+    frame_stats_line(w, line, sizeof line);
+    ESP_LOGI(TAG, "%s", line);
+}
+
+// What the lit glass does now (pod_wake.h); a dark one waits for a touch, the button, an alert, the update or the
+// unlock.
+static pod_wake_do_t glass_due(void)
+{
+    if (pro_app_asleep()) return POD_WAKE_STAY;
+    // The stamps before the clock: the touch task stamps the activity without the lock, and a stamp read after the
+    // clock could be the newer.
+    const bool locked = atomic_load(&s_locked);
+    const uint32_t changed = atomic_load(&s_change_ms), activity = atomic_load(&s_last_activity);
+    return pod_wake_due(locked, ms(), changed, activity);
+}
+
+void pro_app_glass_tick(void)
+{
+    if (glass_due() == POD_WAKE_STAY) return;   // read without the lock on every pass, decided under it
+    pro_app_lock();
+    // A touch, a press or a frame that took the lock first has had its say: judge again.
+    const pod_wake_do_t due = glass_due();
+    const bool dark = due == POD_WAKE_SLEEP && pro_app_sleep(PRO_SLEEP_LOCKED);
+    rest_t rest = REST_NONE;
+    if (due == POD_WAKE_REST) {
+        atomic_store(&s_change_ms, ms());   // asked again 10 min on: a card, Talk or the update up keeps the clock away now
+        rest = rest_begin();
+    }
+    pro_app_unlock();
+    if (dark) ESP_LOGI(TAG, "glass: locked sleep (untouched 1 min)");
+    if (rest == REST_CLOCK) ESP_LOGI(TAG, "glass: rest (unchanged 10 min)");
+    if (rest == REST_CARD) ESP_LOGI(TAG, "glass: rest card (unchanged 10 min)");
+}
+
+// The CPU's minute (#5473), lit or dark: no power meter here, so the Pro's own run-time counters tell the two apart.
+// Lit, dark or mixed by which of the awake and asleep seconds grew over the minute. The snapshots are in PSRAM.
+static void cpu_minute(const field_measures_t *m)
+{
+    static EXT_RAM_BSS_ATTR cpu_snapshot_t s_cpu[2];
+    static int s_last = -1;
+    static uint32_t s_awake_was, s_asleep_was;
+    const int now = s_last == 0 ? 1 : 0;
+    const int64_t started = esp_timer_get_time();
+    cpu_load_sample(&s_cpu[now]);
+    const uint32_t sample_us = (uint32_t)(esp_timer_get_time() - started);
+    const uint32_t lit = m->awake_s - s_awake_was, dark = m->asleep_s - s_asleep_was;
+    s_awake_was = m->awake_s;
+    s_asleep_was = m->asleep_s;
+    // A snapshot not taken (n 0) at either end makes no minute: its counters would read from boot.
+    if (s_last >= 0 && s_cpu[s_last].n && s_cpu[now].n) {
+        char line[CPU_LOAD_LINE_MAX];
+        cpu_load_line(line, sizeof line, &s_cpu[s_last], &s_cpu[now], lit && dark ? "mixed" : dark ? "dark" : "lit",
+                      sample_us);
+        ESP_LOGI(TAG, "%s", line);
+    }
+    s_last = now;
 }
 
 static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_max_us)
@@ -1037,11 +1481,16 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
     last = now;
     pro_touch_stats_t touch;
     pro_touch_stats(&touch);
+    touch_health_watch(now);
+    touch_health_stats_t reads;
+    touch_health_stats(&reads);
     const cable_link_stats_t link = cable_link_stats();
+    uint32_t send_max_us[CABLE_SENDERS];   // the longest send call per task since the last line (#5475)
+    cable_link_sender_max_take(send_max_us);
     uint32_t bad = 0, unknown = 0;
     pro_cable_counters(&bad, &unknown);
     // The host watches this line while the renderer is alive, including while asleep.
-    ESP_LOGI(TAG, "alive up=%lus heap=%u/%u psram=%u touches=%lu read_fails=%lu frames=%lu raster_max_us=%lu frame_max_us=%lu stack_free=%u muted=%d isr_rx=%lu ring_drop=%lu seq_gaps=%lu link_rx=%lu link_frames=%lu link_corrupt=%lu link_discarded=%lu link_dropped_logs=%lu msg_bad=%lu msg_unknown=%lu%s%s",
+    ESP_LOGI(TAG, "alive up=%lus heap=%u/%u psram=%u touches=%lu read_fails=%lu frames=%lu raster_max_us=%lu frame_max_us=%lu stack_free=%u muted=%d isr_rx=%lu ring_drop=%lu seq_gaps=%lu link_rx=%lu link_frames=%lu link_corrupt=%lu link_discarded=%lu link_dropped_logs=%lu link_expired=%lu link_expired_late=%lu link_tx_shed=%lu link_tx_dropped=%lu link_away_max_ms=%lu msg_bad=%lu msg_unknown=%lu%s%s",
              (unsigned long)(now / 1000), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
              (unsigned long)touch.presses, (unsigned long)touch.read_failures, (unsigned long)frames,
@@ -1049,9 +1498,36 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
              (unsigned)uxTaskGetStackHighWaterMark(NULL), (int)pro_settings_muted(),
              (unsigned long)link.isr_rx, (unsigned long)link.ring_drop, (unsigned long)pro_cable_seq_gaps(),
              (unsigned long)link.rx_bytes, (unsigned long)link.frames_ok, (unsigned long)link.corrupt_frames,
-             (unsigned long)link.discarded_bytes, (unsigned long)link.dropped_logs, (unsigned long)bad, (unsigned long)unknown,
+             (unsigned long)link.discarded_bytes, (unsigned long)link.dropped_logs, (unsigned long)link.expired,
+             (unsigned long)link.expired_late, (unsigned long)link.tx_shed, (unsigned long)link.tx_dropped,
+             (unsigned long)link.away_max_ms, (unsigned long)bad, (unsigned long)unknown,
              touch.controller_ok ? "" : " TOUCH-DEAD", pro_app_asleep() ? " asleep" : "");
-    ram_telemetry_periodic("alive");   // the heap checkpoint, and every tenth time the long-lived tasks' stack marks
+    // On their own line: on the alive line they would push its tail past the cable's 511-byte cut of a log line.
+    ESP_LOGI(TAG, "sends touch_send_max_us=%lu render_send_max_us=%lu button_send_max_us=%lu voice_send_max_us=%lu tx_send_max_us=%lu",
+             (unsigned long)send_max_us[CABLE_SENDER_TOUCH], (unsigned long)send_max_us[CABLE_SENDER_RENDER],
+             (unsigned long)send_max_us[CABLE_SENDER_BUTTON], (unsigned long)send_max_us[CABLE_SENDER_VOICE],
+             (unsigned long)send_max_us[CABLE_SENDER_TX]);
+    // The touch reads (#5471) and press to read and held reads (#5491), on a line of their own for the same reason
+    ESP_LOGI(TAG, "reads touch_reads=%lu touch_read_timeouts=%lu touch_read_max_ms=%lu touch_press_n=%lu "
+             "touch_press_avg_us=%lu touch_press_max_us=%lu touch_held_reads_per_s=%lu", (unsigned long)reads.reads,
+             (unsigned long)reads.timeouts, (unsigned long)reads.read_max_ms, (unsigned long)reads.press_n,
+             (unsigned long)(reads.press_n ? reads.press_sum_us / reads.press_n : 0), (unsigned long)reads.press_max_us,
+             (unsigned long)(reads.held_sum_us ? (uint64_t)reads.held_n * 1000000u / reads.held_sum_us : 0));
+    field_measures_t measures;
+    pro_app_field_measures(&measures);
+    ram_telemetry_periodic("alive", &measures);   // the heap checkpoint and the field measures; every tenth time the stacks
+    cpu_minute(&measures);
+    // The supply's minute read and its line (#5474) run here rather than on a task of its own: this task already wakes
+    // once a minute. The read is 10 one-byte I2C transfers (19 if every ADC value is read again) and stops at the first
+    // that fails. ESP-IDF 5.5.4 gives one at most ~200 ms: 50 ms each for the bus lock, a bus clear, the command and its
+    // event, and a NACK's busy spin and bus clear on the one that fails. So ~2 s at the very worst (~4 s with every
+    // retry), inside the 10 s task watchdog this loop is under. Its own crumb, so a hang there is not taken for the
+    // render's. Outside pro_app's lock.
+    last_words_phase(LW_RENDER, "power.read");
+    power_read_supply();
+    last_words_phase(LW_RENDER, "render");
+    frame_stats_t done;
+    if (frame_stats_close(&s_frames, now, &done)) frames_log(&done);
 }
 
 static void render_task(void *arg)
@@ -1060,6 +1536,7 @@ static void render_task(void *arg)
     // Under the task watchdog: a render task that stops turning (a blocked panel call) is a reboot whose reason and
     // last log lines come back over the cable (last_words.c), not a frozen glass.
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
+    cable_link_sender(CABLE_SENDER_RENDER);
     int front = 0;
     bool painted = false, panel_on = true;
     uint32_t frames = 0, raster_max_us = 0, frame_max_us = 0;
@@ -1067,17 +1544,22 @@ static void render_task(void *arg)
         ESP_ERROR_CHECK(esp_task_wdt_reset());
         last_words_phase(LW_RENDER, "render");
         pro_app_tick();
-        const bool fresh = pro_app_take_scene(&s_scene[front ^ 1]);
+        bool fresh = pro_app_take_scene(&s_scene[front ^ 1]);
         uint32_t wake_ms = pro_app_next_wake_ms();
         const int64_t wake_at = esp_timer_get_time() + (int64_t)wake_ms * 1000;
         const bool on = !pro_app_asleep();
         if (on != panel_on) {
+            frame_stats_t done;   // asleep is no screen: the dark time counts in no window
+            if (frame_stats_close(&s_frames, ms(), &done)) frames_log(&done);
             // Backlit, so "off" is the light: cutting the DSI stream would need a full re-init to come back from.
             pro_display_power(on);
             panel_on = on;
         }
         // A touch or power wake can arrive after `on` was sampled; keep its repaint request until an awake pass.
         const bool force = on && atomic_exchange(&s_force_frame, false);
+        // A wake that landed after take_scene found the glass dark and built nothing (#5473): build now, so the first lit
+        // frame is the scene of now, never the last one lit before the dark.
+        if (force && !fresh) fresh = pro_app_take_scene(&s_scene[front ^ 1]);
         if (on && (fresh || force)) {
             if (!fresh) s_scene[front ^ 1] = s_scene[front];
             const int64_t started = esp_timer_get_time();
@@ -1088,21 +1570,24 @@ static void render_task(void *arg)
                 if (raster_us > raster_max_us) raster_max_us = raster_us;   // dilute the heartbeat's frame count or hide the slowest real frame
                 if (frame_us > frame_max_us) frame_max_us = frame_us;
                 frames++;
+                frame_stats_t done;
+                if (frame_stats_frame(&s_frames, s_shown, ms(), raster_us, frame_us, pushed_px, fresh ? s_shown_touch : (frame_touch_t){0}, &done)) frames_log(&done);
             }
             front ^= 1;
             painted = true;
             atomic_store(&s_painted, true);
+            wake_lit();
         }
         if (!on && fresh) {
             front ^= 1;
             painted = false;
         }
-        if (on && ms() - atomic_load(&s_last_activity) > IDLE_SLEEP_MS) {
-            pro_app_lock();
-            // A touch may have refreshed the activity while we waited for the lock: do not act on the stale reading.
-            if (ms() - atomic_load(&s_last_activity) > IDLE_SLEEP_MS) pro_app_sleep();
-            pro_app_unlock();
-        }
+        pro_app_glass_tick();
+        // The awake minutes of each hour (#5465's measure; since #5553 60 while the computer is unlocked, few while
+        // locked).
+        static pod_wake_hour_t awake_hour;
+        unsigned awake_min;
+        if (pod_wake_hour(&awake_hour, !pro_app_asleep(), ms(), &awake_min)) ESP_LOGI(TAG, "glass: awake %u min in the last hour", awake_min);
         heartbeat(frames, raster_max_us, frame_max_us);
         // Painting used part of this frame's budget: waiting the whole interval again would halve the pet's cadence.
         const int64_t remaining = (wake_at - esp_timer_get_time() + 999) / 1000;
@@ -1120,10 +1605,13 @@ void pro_app_start(void)
     s_lock = xSemaphoreCreateRecursiveMutex();
     assert(s_lock);
     pod_ui_init(&s_pod);
+    s_pod.voice_refusal = pro_app_voice_block_reason;   // the pet's hold follows the voice gate (#5643)
     s_dirty = true;
     pro_frame_init();
     pro_display_set_brightness(config_load_brightness());
     pro_app_bump_activity();
+    atomic_store(&s_change_ms, ms());
+    (void)fw_update_unconfirmed();   // the image's state, read here at boot rather than by the first beep's task
     BaseType_t ok = xTaskCreatePinnedToCore(render_task, "pro_render", STACK_RENDER, NULL, 5, &s_renderer, 1);
     assert(ok == pdPASS);
     (void)ok;
@@ -1164,7 +1652,7 @@ void fw_update_ui_begin(const char *from, const char *to)
     snprintf(s_ota_from, sizeof s_ota_from, "%s", from ? from : "");
     snprintf(s_ota_to, sizeof s_ota_to, "%s", to ? to : "");
     ota_screen(s_ota_from, s_ota_to, 0, false);
-    pro_app_wake();   // a dark glass lights for it, and stays lit (pro_app_sleep refuses)
+    pro_app_wake(PRO_WAKE_UPDATE);   // a dark glass lights for it, and stays lit (pro_app_sleep refuses)
 }
 void fw_update_ui_pct(int pct) { ota_screen(s_ota_from, s_ota_to, pct < 0 ? 0 : pct, false); }
 void fw_update_ui_restarting(const char *to)
@@ -1227,8 +1715,11 @@ bool pro_app_test_take_dirty(void)
 
 void pro_app_test_reset(void)
 {
+    s_wake_us = 0;
+    atomic_store(&s_wake_pending, false);
     if (!s_lock) s_lock = xSemaphoreCreateRecursiveMutex();
     pod_ui_init(&s_pod);
+    s_pod.voice_refusal = pro_app_voice_block_reason;   // the pet's hold follows the voice gate (#5643)
     memset(s_info, 0, sizeof s_info);
     memset(s_busy, 0, sizeof s_busy);
     memset(s_quest, 0, sizeof s_quest);
@@ -1247,6 +1738,17 @@ void pro_app_test_reset(void)
     s_lib_asked_ms = 0;
     s_lib_pending = false;
     atomic_store(&s_asleep, false);
+    atomic_store(&s_locked, false);
+    pro_app_bump_activity();
+    atomic_store(&s_change_ms, ms());
+    s_awake_ms = s_asleep_ms = 0;
+    s_span_since_ms = clock_ms();
+    memset(s_wakes, 0, sizeof s_wakes);
+    memset(s_sleeps, 0, sizeof s_sleeps);
+    s_deferred = s_rests = 0;
+    meter_take(&s_lock_wait);
+    meter_take(&s_lock_hold);
+    meter_take(&s_scene_build);
     atomic_store(&s_force_frame, false);
     atomic_store(&s_updating, false);
     s_updated[0] = 0;

@@ -131,10 +131,7 @@ void main() {
         lessThan(tester.getTopLeft(email).dy),
       );
       expect(tester.getCenter(email).dy, tester.getCenter(scan).dy);
-      expect(
-        tester.getCenter(email).dx,
-        lessThan(tester.getCenter(scan).dx),
-      );
+      expect(tester.getCenter(email).dx, lessThan(tester.getCenter(scan).dx));
 
       // Not the camera, the sample, or the steps on the computer of the first screen before it.
       expect(find.byType(ScanToConnectPage), findsNothing);
@@ -323,76 +320,77 @@ void main() {
     },
   );
 
-  testWidgets('QR code: the camera, with no "Use email instead" — back is the way out', (
-    tester,
-  ) async {
-    await pump(tester);
-    await tester.tap(scan);
-    await tester.pump();
-    expect(find.byType(ScanToConnectPage), findsOneWidget);
-    // Continue with email is beside QR code on the welcome, one back away (owner, 2026-10-14).
-    expect(find.text('Use email instead'), findsNothing);
+  testWidgets(
+    'QR code: the camera, with no "Use email instead" — back is the way out',
+    (tester) async {
+      await pump(tester);
+      await tester.tap(scan);
+      await tester.pump();
+      expect(find.byType(ScanToConnectPage), findsOneWidget);
+      // Continue with email is beside QR code on the welcome, one back away (owner, 2026-10-14).
+      expect(find.text('Use email instead'), findsNothing);
 
-    // Under the camera, how the code comes up on the computer (owner, 2026-10-14): Harness from
-    // ②'s address, signed in, then Add Phone — in that order.
-    expect(find.text('How to get the QR code'), findsOneWidget);
-    final steps = [
-      find.text(OnboardingCopy.goToHeadline),
-      find.text('Sign in'),
-      find.text('Click "Add Phone"'),
-    ];
-    for (final step in steps) {
-      expect(step, findsOneWidget);
-    }
-    for (var i = 1; i < steps.length; i++) {
+      // Under the camera, how the code comes up on the computer (owner, 2026-10-14): Harness from
+      // ②'s address, signed in, then Add Phone — in that order.
+      expect(find.text('How to get the QR code'), findsOneWidget);
+      final steps = [
+        find.text(OnboardingCopy.goToHeadline),
+        find.text('Sign in'),
+        find.text('Click "Add Phone"'),
+      ];
+      for (final step in steps) {
+        expect(step, findsOneWidget);
+      }
+      for (var i = 1; i < steps.length; i++) {
+        expect(
+          tester.getTopLeft(steps[i - 1]).dy,
+          lessThan(tester.getTopLeft(steps[i]).dy),
+        );
+      }
+      // The first step is ②'s words (owner, 2026-10-15): "On your computer, go to", the address,
+      // then "Download and install Tim" — all above the sign-in. The address is words in the
+      // step, not ②'s green button, which outweighed the camera.
+      final address = find.byKey(const ValueKey('go-address'));
+      final install = find.text(OnboardingCopy.installStep);
+      expect(address, findsOneWidget);
+      expect(install, findsOneWidget);
       expect(
-        tester.getTopLeft(steps[i - 1]).dy,
-        lessThan(tester.getTopLeft(steps[i]).dy),
+        tester.widget<GoAddressButton>(find.byType(GoAddressButton)).inline,
+        isTrue,
       );
-    }
-    // The first step is ②'s words (owner, 2026-10-15): "On your computer, go to", the address,
-    // then "Download and install Harness" — all above the sign-in. The address is words in the
-    // step, not ②'s green button, which outweighed the camera.
-    final address = find.byKey(const ValueKey('go-address'));
-    final install = find.text(OnboardingCopy.installStep);
-    expect(address, findsOneWidget);
-    expect(install, findsOneWidget);
-    expect(
-      tester.widget<GoAddressButton>(find.byType(GoAddressButton)).inline,
-      isTrue,
-    );
-    expect(
-      find.descendant(
-        of: address,
-        matching: find.text(OnboardingCopy.goAddress),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      tester.getBottomLeft(steps[0]).dy,
-      lessThanOrEqualTo(tester.getTopLeft(address).dy),
-    );
-    expect(
-      tester.getBottomLeft(address).dy,
-      lessThanOrEqualTo(tester.getTopLeft(install).dy),
-    );
-    expect(
-      tester.getBottomLeft(install).dy,
-      lessThanOrEqualTo(tester.getTopLeft(steps[1]).dy),
-    );
-    // Indented with the step's words, not out at the ring.
-    expect(tester.getTopLeft(address).dx, tester.getTopLeft(steps[0]).dx);
-    expect(find.text('Go to autonomous.ai/go'), findsNothing);
-    expect(find.text('Download and install on your computer'), findsNothing);
-    expect(find.text(kAddPhoneWhere), findsOneWidget);
-    // Signed out, there is no account for the sign-in to name.
-    expect(find.textContaining('Use '), findsNothing);
+      expect(
+        find.descendant(
+          of: address,
+          matching: find.text(OnboardingCopy.goAddress),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester.getBottomLeft(steps[0]).dy,
+        lessThanOrEqualTo(tester.getTopLeft(address).dy),
+      );
+      expect(
+        tester.getBottomLeft(address).dy,
+        lessThanOrEqualTo(tester.getTopLeft(install).dy),
+      );
+      expect(
+        tester.getBottomLeft(install).dy,
+        lessThanOrEqualTo(tester.getTopLeft(steps[1]).dy),
+      );
+      // Indented with the step's words, not out at the ring.
+      expect(tester.getTopLeft(address).dx, tester.getTopLeft(steps[0]).dx);
+      expect(find.text('Go to autonomous.ai/go'), findsNothing);
+      expect(find.text('Download and install on your computer'), findsNothing);
+      expect(find.text(kAddPhoneWhere), findsOneWidget);
+      // Signed out, there is no account for the sign-in to name.
+      expect(find.textContaining('Use '), findsNothing);
 
-    await tester.binding.handlePopRoute();
-    await tester.pump();
-    expect(find.text(OnboardingCopy.welcome), findsOneWidget);
-    expect(email, findsOneWidget);
-  });
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(find.text(OnboardingCopy.welcome), findsOneWidget);
+      expect(email, findsOneWidget);
+    },
+  );
 
   testWidgets(
     'QR code: the address under the camera\'s first step sends the link',
@@ -421,50 +419,51 @@ void main() {
     expect(first.title, OnboardingCopy.goToHeadline);
     expect(first.note, OnboardingCopy.installStep);
     // The step says the link is the download (owner, 2026-10-19).
-    expect(first.note, 'Download and install Harness');
+    expect(first.note, 'Download and install Tim');
     expect(first.note, goToSteps(null).first.title);
   });
 
-  testWidgets('StepsTimeline: the link stands under the first title, over its note', (
-    tester,
-  ) async {
-    const steps = <ComputerStep>[
-      (title: 'First', note: 'First note'),
-      (title: 'Second', note: 'Second note'),
-    ];
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(
-          body: StepsTimeline(
-            steps: steps,
-            link: SizedBox(key: ValueKey('link'), height: 40),
+  testWidgets(
+    'StepsTimeline: the link stands under the first title, over its note',
+    (tester) async {
+      const steps = <ComputerStep>[
+        (title: 'First', note: 'First note'),
+        (title: 'Second', note: 'Second note'),
+      ];
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: StepsTimeline(
+              steps: steps,
+              link: SizedBox(key: ValueKey('link'), height: 40),
+            ),
           ),
         ),
-      ),
-    );
-    final link = find.byKey(const ValueKey('link'));
-    expect(link, findsOneWidget);
-    expect(
-      tester.getBottomLeft(find.text('First')).dy,
-      lessThanOrEqualTo(tester.getTopLeft(link).dy),
-    );
-    expect(
-      tester.getBottomLeft(link).dy,
-      lessThanOrEqualTo(tester.getTopLeft(find.text('First note')).dy),
-    );
-    expect(
-      tester.getTopLeft(find.text('Second')).dy,
-      greaterThan(tester.getBottomLeft(find.text('First note')).dy),
-    );
+      );
+      final link = find.byKey(const ValueKey('link'));
+      expect(link, findsOneWidget);
+      expect(
+        tester.getBottomLeft(find.text('First')).dy,
+        lessThanOrEqualTo(tester.getTopLeft(link).dy),
+      );
+      expect(
+        tester.getBottomLeft(link).dy,
+        lessThanOrEqualTo(tester.getTopLeft(find.text('First note')).dy),
+      );
+      expect(
+        tester.getTopLeft(find.text('Second')).dy,
+        greaterThan(tester.getBottomLeft(find.text('First note')).dy),
+      );
 
-    // With none, nothing stands between a title and its note.
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(body: StepsTimeline(steps: steps)),
-      ),
-    );
-    expect(link, findsNothing);
-  });
+      // With none, nothing stands between a title and its note.
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(body: StepsTimeline(steps: steps)),
+        ),
+      );
+      expect(link, findsNothing);
+    },
+  );
 
   test('the camera\'s sign-in step names the account, when there is one', () {
     final signedIn = computerSteps('ada@example.com');
@@ -479,7 +478,7 @@ void main() {
     expect(computerSteps(null)[1].note, isNull);
   });
 
-  testWidgets('the emailed code: the address, then the four digits, and back', (
+  testWidgets('the emailed code: the address, then the six digits, and back', (
     tester,
   ) async {
     await pump(tester);
@@ -495,11 +494,11 @@ void main() {
     expect(find.text('Check your email'), findsOneWidget);
     expect(find.textContaining('ada@example.com'), findsOneWidget);
 
-    // The last digit signs in by itself.
-    await tester.enterText(find.byType(TextField), '4242');
+    // The sixth digit signs in by itself.
+    await tester.enterText(find.byType(TextField), '424242');
     await tester.pump();
     await tester.pump();
-    expect(signedIn, [('ada@example.com', '4242')]);
+    expect(signedIn, [('ada@example.com', '424242')]);
 
     // Back from the code is the email, and back from that the welcome.
     await tester.binding.handlePopRoute();

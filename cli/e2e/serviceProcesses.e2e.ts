@@ -11,7 +11,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
+import { afterEach, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
 import { LocalClient, type Frame } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 import { Ledger, ledgerPath } from '../src/agentClient/ledger.js'
@@ -250,23 +250,40 @@ describe('the edge host: several services in one process of their own', () => {
   // The probe of this machine's engines left the core's process for this one (the audit of 2026-11-12): a full
   // probe starts up to sixteen login shells.
   it('names the engines here, and a probe asked while it is down waits for it to be back', async () => {
-    const d = await fresh()
+    // Absent at first, so the probe connects; there before the kill, so the restarted host's probe stays off the core
+    // until the test lets it go, and the probe asked meanwhile is held for as long as that takes.
+    const holdDir = mkdtempSync(join(tmpdir(), 'probe-hold-'))
+    const hold = join(holdDir, 'hold')
+    onTestFinished(() => rmSync(holdDir, { recursive: true, force: true }))
+    const d = await fresh({ HARNESSD_TEST_HOLD_CONNECT: `engineProbe:${hold}` })
     const client = await LocalClient.connect(d)
     const connected = () => d.log().split('[services] engineProbe connected').length - 1
-    await until('the engine probe to connect to the core', () => connected() >= 1 || null, 30_000, 200)
-    const installed = async () => {
-      const answer = await client.request('engines_probe', { engines: ['claude', 'codex'] }, 60_000)
+    // The others too: one killed before it ever connected would never be seen to connect again.
+    await until('the engine probe and every edge service to connect to the core', () => (connected() >= 1 && edgeConnections(d) >= 1) || null, 30_000, 200)
+    const probe = () => client.request('engines_probe', { engines: ['claude', 'codex'] }, 60_000)
+    const installed = (answer: Record<string, any>) => {
       expect(answer.error, JSON.stringify(answer)).toBeUndefined()
       return answer.engines.map((entry: Record<string, any>) => [entry.engine, entry.installed, entry.signedIn])
     }
-    expect(await installed()).toEqual([['claude', true, true], ['codex', true, true]])
+    expect(installed(await probe())).toEqual([['claude', true, true], ['codex', true, true]])
     // A caller told nothing would take it for no engine here: asked while the host is gone, the answer waits for the one
     // the master starts.
+    writeFileSync(hold, '')
     const before = edgePids(d)
     expect(before).toHaveLength(1)
     for (const pid of before) process.kill(pid, 'SIGKILL')
-    await until('the core to see the edge host gone', async () => (await client.request('fs_list_dir', {}, 30_000)).error === 'SERVICE_UNAVAILABLE' || null, 30_000, 50)
-    expect(await installed()).toEqual([['claude', true, true], ['codex', true, true]])
+    // Down as the core sees the probe itself. Another service's answer is no sign: in CI runs 47359556439 and
+    // 48219911340 the projects reader had not connected yet, so fs_list_dir was refused while the host was still up,
+    // and the probe went out on the dying connection. The core answers such a request SERVICE_UNAVAILABLE as that
+    // connection closes, by design: one already sent is never sent again, so a command never does its work twice.
+    await until('the core to see the engine probe gone', () => d.log().includes('[services] engineProbe disconnected') || null, 30_000, 50)
+    const asked = probe()
+    // The host back with every other service, the probe still held: the ask waits for the probe itself. Released at the
+    // master's restart, the hold was gone before the new host first dialed, and held nothing.
+    await until('the restarted edge host\'s other services to connect', () => edgeConnections(d) >= 2 || null, 30_000, 200)
+    expect(connected()).toBe(1)
+    rmSync(hold)
+    expect(installed(await asked)).toEqual([['claude', true, true], ['codex', true, true]])
     expect(connected()).toBe(2)
     expect(edgePids(d).some((pid) => !before.includes(pid))).toBe(true)
     expect(d.coresStarted()).toBe(1)
@@ -487,7 +504,7 @@ describe('models in its own process', () => {
       const [claude, codex] = discovered
       await until('codex classified from its argv after models returns', async () => {
         const now = await row(client, codex.id)
-        return now?.sessionId === codex.sessionId && now.grid?.baseUrl === grid.baseUrl && now.grid?.model === grid.model ? now : null
+        return now && now.sessionId === codex.sessionId && now.grid?.baseUrl === grid.baseUrl && now.grid?.model === grid.model ? now : null
       }, 45_000, 250)
       // Its endpoint is in its environment alone, which the daemon never reads.
       expect((await row(client, claude.id))?.grid ?? null).toBeNull()
@@ -718,7 +735,9 @@ describe('models in its own process', () => {
     const client = await LocalClient.connect(d)
     const agent = await create(d, client, 'codex', 'models-crash-loop')
     await until('the master to park models', () => d.log().includes('[harnessd] service models ended 3 times') || null, 60_000, 250)
-    expect(await client.request('grid_fleet_models_list', {}, 10_000)).toMatchObject({ error: 'SERVICE_UNAVAILABLE', service: 'models', retryable: true })
+    // It may have crashed each time before it connected: the core then gives the first ask its start wait (20 s,
+    // core/serviceLinks.ts `ON_DEMAND_START_MS`), and answers every one after it at once.
+    expect(await client.request('grid_fleet_models_list', {}, 45_000)).toMatchObject({ error: 'SERVICE_UNAVAILABLE', service: 'models', retryable: true })
     expect(await client.request('models_list', { agentId: agent.id }, 10_000)).toMatchObject({ error: 'SERVICE_UNAVAILABLE', service: 'models', retryable: true })
     expect(await createOnGrid(client, d)).toMatchObject({ error: 'GRID_UNAVAILABLE' })
     // The handshake is the core's: the Grid harness is told its command was refused, not to update Harness.

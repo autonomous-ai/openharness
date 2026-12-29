@@ -71,6 +71,8 @@ const FAKE_APPS = {
   'terminal-app': { bundle: 'Terminal', id: 'com.apple.Terminal', exe: 'Terminal' },
   // The Claude app, whose Code sessions run Claude Code under it.
   'claude-app': { bundle: 'Claude', id: 'com.anthropic.claudefordesktop', exe: 'claude-desktop' },
+  // macOS only.
+  cterm: { bundle: 'CTerm', id: 'net.doubletapsoftware.cterm', exe: 'CTerm' },
   // Its tabs run under its server (underApp). macOS only.
   iterm: { bundle: 'iTerm', id: 'com.googlecode.iterm2', exe: 'iTerm2' },
 } as const

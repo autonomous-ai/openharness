@@ -156,6 +156,51 @@ void main() {
       );
     });
 
+    test('a record is one line, each break in it marked, its stack below', () {
+      log.warn('desk', 'one\ntwo', error: 'three\r\nfour');
+      log.failure('flutter', 'threw', error: 'x\nat 1');
+      // The same first line is the same burst, whatever is below it.
+      log.failure('flutter', 'threw', error: 'x\nat 2');
+
+      expect(lines(), [
+        '[2026-09-27 09:05:07] WARN  desk    one ⏎ two  err=three ⏎ four',
+        '[2026-09-27 09:05:07] ERROR flutter threw  err=x ⏎ at 1',
+      ]);
+    });
+
+    test('a masked value still ends where its line did', () {
+      log.warn('api', 'code: 4829\nerrno = 61');
+      log.warn('api', 'code: {4829\nerrno = 61');
+      log.warn('api', 'https://h.invalid/a?b=4829\nerrno = 61');
+      log.warn('api', 'code: "4829\nerrno = 61');
+
+      expect(lines(), [
+        for (final text in [
+          'code: <redacted>',
+          'code: <redacted>',
+          'https://h.invalid/a?b=<redacted>',
+          'code: "<redacted>',
+        ])
+          '[2026-09-27 09:05:07] WARN  api     $text ⏎ errno = 61',
+      ]);
+    });
+
+    test('a value is masked whole over a break that ends no line', () {
+      for (final end in ['\r', '\v', '\f', '\x85', '\u2028', '\u2029']) {
+        log.warn('api', 'code: {48${end}77} x');
+        log.warn('api', 'code: "48${end}77" x');
+        // A `\r` ends a bare value, as a space does.
+        if (end == '\r') continue;
+        log.warn('api', 'code: 48${end}77 x');
+        log.warn('api', 'https://h.invalid/a?b=48${end}77 x');
+      }
+
+      expect(lines(), hasLength(22));
+      expect(lines(), everyElement(endsWith(' x')));
+      expect(lines(), everyElement(contains('<redacted>')));
+      expect(lines(), everyElement(isNot(contains('77'))));
+    });
+
     test('lower levels are said once by choice and never filtered', () {
       log.warn('ws', 'redialling');
       log.warn('ws', 'redialling');

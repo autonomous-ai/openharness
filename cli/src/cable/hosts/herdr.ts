@@ -14,14 +14,18 @@
  * A tap, a rest and the words take turns per pane, as Orca's switch and send do (orca.ts). The turn is held here, as
  * this file alone holds both the command and the client, and the herdr source's words come through it too: its bare
  * id and the id with its app share one turn.
+ *
+ * A pane's visible screen is read over the socket (`pane.read`) for a startup dialog of an agent no hook has told of
+ * (#5624). A read takes no turn: it moves nothing in the pane.
  */
 import { type HostAdapter, oncePerCaller, type Pane, type Place } from './adapter.js'
 import { HERDR_PANE, HERDR_PANE_FORM, herdrPaneKey, type HerdrClient, type HerdrPrompt } from './herdrClient.js'
 import { APP_IDS } from './hostDetect.js'
 import { RUN_TIMEOUT_MS, type OrcaDeps } from './orca.js'
+import { cutScreen } from './screenRead.js'
 
 export interface HerdrAdapterDeps extends OrcaDeps {
-  client: Pick<HerdrClient, 'prompt' | 'socketStamp' | 'binary'>
+  client: Pick<HerdrClient, 'prompt' | 'socketStamp' | 'binary' | 'request'>
   /** The app in front, which a rest asks for. */
   front(): string | undefined
   /** Whether herdr's list names a session in that pane (herdrSource.ts). */
@@ -130,6 +134,20 @@ export function createHerdrAdapter(deps: HerdrAdapterDeps): HerdrAdapter {
     // listens: the words then skip herdr, and no other app types into a multiplexer's pane (orca.ts), so the agent's
     // voice is its mod's or the Codex queue's alone.
     canType: () => deps.client.socketStamp() !== undefined,
+    async readScreen(pane, bounds) {
+      const parts = herdrPaneParts(pane)
+      if (!parts) return null
+      // The client's own deadline is the commands' 10 s: a screen read holds the look's next read up for 2 s at most.
+      let late: ReturnType<typeof setTimeout> | undefined
+      const answer = await Promise.race([
+        deps.client.request('pane.read', { pane_id: parts.id, source: 'visible' }),
+        new Promise<null>((resolve) => { late = setTimeout(() => resolve(null), bounds.timeoutMs) }),
+      ]).finally(() => clearTimeout(late))
+      // herdr 0.9.5 answers `{ type: 'pane_read', read: { text, … } }`, its colours stripped (recordedHerdr.ts paneRead).
+      const read = answer?.ok ? answer.result.read : undefined
+      const text = typeof read === 'object' && read !== null ? (read as Record<string, unknown>).text : undefined
+      return typeof text === 'string' ? cutScreen(text, bounds) : null
+    },
     paneKey: (pane) => herdrPaneKey(herdrPaneParts(pane)?.id ?? pane.id),
     prompt,
   }

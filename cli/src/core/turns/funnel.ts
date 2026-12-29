@@ -47,7 +47,7 @@ export interface FunnelDeps {
   turnActivity: Pick<TurnActivity, 'observe' | 'snapshot'>
   isSubagentSession: (sessionId: string) => boolean
   /** Whether the turn open in a session was started by a quiet delivery (core/turns/recaps.ts `quietTurnOpen`): a line
-   *  the daemon typed for the agent alone, as Hachi's wake is. Absent, none is. */
+   *  the daemon typed for the agent alone, as the agent browser's ready and stopped lines are. Absent, none is. */
   quietTurnOpen?: (sessionId: string) => boolean
   clients: Pick<FunnelClients, 'send'>
   search: { touch(sessionId: string): void } | null | undefined
@@ -55,13 +55,13 @@ export interface FunnelDeps {
   /** The prompt of each agent's last turn start, by agent, for the one-line summary of what it does (turns/summaries.ts).
    *  Not cleared when the turn ends: an idle agent with no recap is summarised by its last prompt. */
   prompts?: Map<string, string>
-  input: Pick<SessionInputController, 'onTurnStarted' | 'onTurnEnded'>
+  input: Pick<SessionInputController, 'onTurnStarted' | 'onTurnEnded' | 'onTurnOutput'>
   deviceInput: Pick<AutonomousDeviceInput, 'onTurnStarted' | 'onTurnEnded'>
   /** Which engines take a message typed mid-turn into their own queue (their declared submission policy). */
   submission: Pick<SubmissionReader, 'policy'>
   device: () => Pick<WifiFeed, 'turnStarted' | 'turnEnded' | 'stream'> | undefined
   startHeartbeat: (sessionId: string) => void
-  questionWatcher: Pick<QuestionWatcher, 'start' | 'noteTurnStart' | 'stop'>
+  questionWatcher: Pick<QuestionWatcher, 'start' | 'noteTurnStart' | 'linger'>
   mirror: Pick<TurnRecaps, 'ingest'>
   /** How a consumer outside the core is called ([outsideConsumers]). */
   outside?: OutsideConsumers
@@ -150,9 +150,9 @@ export function funnelFor({
       if (event.type === 'turn_ended') {
         if (opts?.resumed || opts?.replay) frame.replay = true
         if (isSubagentSession(sessionId)) frame.subagent = true
-        // A turn the daemon started with a line of its own (a quiet delivery, as Hachi's wake is) is no one's news either:
-        // the person did not ask for it, so the window makes no unread mark or done notice of it
-        // (docs/design/2026-11-12-hachi.md, "Hachi's own turns"). Read before the recaps hear this batch, which ends the mark.
+        // A turn the daemon started with a line of its own (a quiet delivery, as the agent browser's ready and stopped
+        // lines are) is no one's news either: the person did not ask for it, so the window makes no unread mark or done
+        // notice of it. Read before the recaps hear this batch, which ends the mark.
         else if (!replay && quietTurnOpen?.(sessionId)) frame.subagent = true
       }
       clients.send(withoutOutputTail(frame))
@@ -186,15 +186,20 @@ export function funnelFor({
           outside('devices', () => device()?.turnEnded(agentId, event.payload.aborted === true))
           deviceInput.onTurnEnded(agentId)
         }
-        input.onTurnEnded(agentIdFor(sessionId))
+        input.onTurnEnded(agentIdFor(sessionId), false, event.payload.aborted === true)
+        // The turn's question closes with it, and the pane is read on for a while, not stopped at once: an engine
+        // can draw a dialog as its turn ends, after this end is read (#5326).
         // Command Code asks AFTER the turn: `ask_user_question` ends the turn (its Stop hook fires), the
         // dialog goes up, and the answer opens a NEW turn. Stopping the watcher here is what left the
-        // terminal sitting on a question the device never showed. Its watcher runs off the session, not
-        // the turn — see the attach path — so leave it alone.
-        if (bySession(sessionId)?.engine !== 'commandcode') questionWatcher.stop(sessionId)
+        // terminal sitting on a question the device never showed. Its watcher, started with its turn, runs
+        // on past it, so leave it alone.
+        if (bySession(sessionId)?.engine !== 'commandcode') questionWatcher.linger(sessionId, 'turn')
         // Do NOT stop the heartbeat here: the turn is closed but its recap is just being cut (the recaps
         // hear the batch below and say its card is busy). The timer keeps beating for the device's card and
         // stops once mirror.heartbeat() reads it idle, which is at once while the recaps are off.
+      } else {
+        // The turn's record holds more than its prompt: a prompt a Stop put back is no longer one nothing answered (#6252).
+        input.onTurnOutput(agentIdFor(sessionId))
       }
     }
     mirror.ingest(events, sessionId, { replay: !!(opts?.resumed || opts?.replay) })

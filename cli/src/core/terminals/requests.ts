@@ -13,7 +13,7 @@ export interface TerminalRequestDeps {
   resolve: (id: string) => RegisteredSession | undefined
   /** The pane's own backend's word on it (`TerminalBackend.paneInfo`), asked with the row's runtime: never the
    *  bare `tmuxPane`, which is a ptyhost pane's id on a ptyhost row. */
-  paneInfo: (runtime: TerminalRuntimeRef) => Promise<TerminalPaneInfo | null>
+  paneInfo: (agentId: string, runtime: TerminalRuntimeRef) => Promise<TerminalPaneInfo | null>
   /** Makes a pair of colours this machine's tmux `window-style` (cli.ts). */
   applyTheme: (theme: HostTheme) => void
 }
@@ -28,7 +28,7 @@ export function createTerminalRequests({ resolve, paneInfo, applyTheme }: Termin
     const id = payload.agentId
     const agent = typeof id === 'string' ? resolve(id) : undefined
     if (!agent?.runtimes.length) { reply({ error: 'AGENT_NOT_FOUND' }); return }
-    void paneInfo(primaryRuntime(agent)).then(info => reply(info ? { ...info } : { error: 'PANE_NOT_FOUND' }))
+    void paneInfo(agent.agentId, primaryRuntime(agent)).then(info => reply(info ? { ...info } : { error: 'PANE_NOT_FOUND' }))
   }
 
   /**

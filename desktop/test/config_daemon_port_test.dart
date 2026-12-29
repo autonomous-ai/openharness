@@ -29,8 +29,15 @@ void main() {
         .toList();
     expect(offenders, ['lib/core/config.dart']);
     final config = File('lib/core/config.dart').readAsStringSync();
-    expect(literal.allMatches(config).length, 1,
-        reason: 'the define default is the only 18473');
-    expect(config, contains("int.fromEnvironment('HARNESS_DAEMON_PORT'"));
+    expect(
+      literal.allMatches(config).length,
+      1,
+      reason: 'the define default is the only 18473',
+    );
+    // The call, however the formatter breaks its lines (#5405).
+    expect(
+      config,
+      matches(RegExp(r"int\.fromEnvironment\(\s*'HARNESS_DAEMON_PORT'")),
+    );
   });
 }

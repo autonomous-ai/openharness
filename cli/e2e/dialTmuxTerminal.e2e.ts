@@ -74,7 +74,7 @@ describe.skipIf(process.platform !== 'darwin')("an agent in the person's tmux, o
    * daemon's data folder and the devices' socket in it, never this Mac's. Terminal is in front from its first line.
    */
   const watch = (d: IsolatedDaemon) => {
-    const env = { ...d.env, TMUX_PANE: '' }
+    const env: NodeJS.ProcessEnv = { ...d.env, TMUX_PANE: '' }
     expect(env.ADAPTER_DATA_DIR).toBe(d.dataDir)
     expect(d.dataDir.startsWith(d.root + sep)).toBe(true)
     expect(devicesListenerPath(d.dataDir, process.platform, env.HOME)).toBe(join(d.dataDir, 'devices.sock'))

@@ -424,8 +424,8 @@ on both production revisions. It runs without showing a window or accessing
 saved application state:
 
 ```sh
-bash desktop/tool/check_swarm_titlebar.sh /path/to/flutter --history
+bash desktop/tool/check_native_window.sh /path/to/flutter --history
 HARNESS_TITLEBAR_PERF_OUTPUT=/private/tmp/history-run.json \
 HARNESS_PERF_REVISION=YOUR_REVISION \
-bash desktop/tool/check_swarm_titlebar.sh /path/to/flutter --history-performance
+bash desktop/tool/check_native_window.sh /path/to/flutter --history-performance
 ```

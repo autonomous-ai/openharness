@@ -20,7 +20,7 @@ export default function setup(): (() => void) | undefined {
   const asked = process.env.E2E_BUNDLE
   if (!asked || asked === '0') return undefined
   const out = mkdtempSync(join(tmpdir(), 'harness-e2e-bundle-'))
-  execFileSync(process.execPath, ['build-bundle.mjs'], { cwd: CLI_ROOT, env: { ...process.env, BUNDLE_OUT_DIR: out }, stdio: 'pipe' })
+  execFileSync(process.execPath, ['build-bundle.mjs', '--test-home'], { cwd: CLI_ROOT, env: { ...process.env, BUNDLE_OUT_DIR: out }, stdio: 'pipe' })
   // Read by every daemon the run starts (`IsolatedDaemon.start`); the workers inherit it.
   process.env.E2E_BUNDLE_PATH = join(out, 'cli.js')
   return () => rmSync(out, { recursive: true, force: true })

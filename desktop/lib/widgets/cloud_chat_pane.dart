@@ -374,7 +374,7 @@ class _CloudChatPaneState extends State<CloudChatPane> {
         Expanded(
           child: question.options.isEmpty
               ? Text(
-                  'Waiting for your answer',
+                  'Needs you',
                   style: workspaceBarTextStyle(color: AppColors.warning),
                 )
               : Wrap(

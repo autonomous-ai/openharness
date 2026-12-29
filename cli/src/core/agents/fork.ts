@@ -16,6 +16,7 @@ import { harnessEnvToClear } from '../../dsh/launch.js'
 import type { DshThrough } from './dshThrough.js'
 import * as opencodeLaunch from '../../engines/launchControl.js'
 import type { TurnRecaps } from '../turns/recaps.js'
+import type { AgentCreationReceipts } from '../../lib/agentCreationReceipt.js'
 import { createAndRegisterPane } from '../../lib/createAgentPane.js'
 import { enginePathOverride } from '../../lib/engineBin.js'
 import { engineInstallRecipe } from '../../lib/engineInstall.js'
@@ -23,6 +24,7 @@ import { buildEngineCommandArgv, buildEngineLaunchArgv, engineLaunchEnv, launchA
 import { forkName, planFork } from '../../lib/forkAgent.js'
 import { buildHarnessSessionLabel } from '../../lib/harnessSessionLabel.js'
 import { projectDisplayName, type registry, type RegisteredSession } from '../../lib/registry.js'
+import { firstDispatch } from '../../lib/restoreAgents.js'
 import type { TerminalBackend } from '../../lib/terminalBackend.js'
 import { windowsLaunchRefusal } from '../../lib/windows/launch.js'
 import { folderNotAnswering } from '../../lib/workspaceCheck.js'
@@ -34,7 +36,7 @@ import type { createPaneWatcher } from './newPane.js'
 import type { NativeLaunchResult, NativeLaunchSource } from '../../engines/nativeLaunch.js'
 import type { LaunchAuthority, LaunchPreparation } from '../../lib/launchPreparation.js'
 import type { LaunchOverridesDeps } from '../../lib/launchOverrides.js'
-import type { AgentEngine } from '../../engines/types.js'
+import { isTerminalEngine, type AgentEngine } from '../../engines/types.js'
 import { nativeHookLocations } from '../../engines/kit/nativeLocations.js'
 import { hooksHeldDetail } from '../../engines/kit/hooksHeldDetail.js'
 import { GUEST_HARNESS_REFUSAL } from '../guestPolicy.js'
@@ -44,6 +46,7 @@ import { codeOrLength } from '../../lib/log.js'
 type ForkAgent = NonNullable<BackendSocket['onForkAgent']>
 
 export interface ForkAgentDeps {
+  receipts: Pick<AgentCreationReceipts, 'runFirst'>
   native?: (engine: AgentEngine, source: NativeLaunchSource, authority: LaunchAuthority) => Promise<NativeLaunchResult>
   prepareNative?: LaunchOverridesDeps['prepareNative']
   authority?: (agentId: string) => () => boolean
@@ -69,6 +72,7 @@ export interface ForkAgentDeps {
 }
 
 export function createAgentForker({
+  receipts,
   native: inspectNative, prepareNative, authority: captureAuthority,
   createBackend, noBackendCode = 'TMUX_UNAVAILABLE', registry, mirror, pendingForkInherit, watchNewPane, announceSession, attach, prepareApiTools, relaunchOverrides, gridName, dshLaunch,
 }: ForkAgentDeps) {
@@ -159,6 +163,11 @@ export function createAgentForker({
     const firstPrompt = plan.level === 'native' ? (prompt ?? undefined) : plan.firstPrompt
     // An engine that takes it typed gets it on its row instead, typed once its pane is ready (core/agents/bind.ts).
     const firstTask = typedFirstPrompt(engine, firstPrompt)
+    // The session being forked from, so a Change agent right after the fork reads exactly that conversation.
+    const forkedFrom = {
+      agentId: source.agentId, name: sourceName,
+      ...(source.sessionId ? { sessionId: source.sessionId, ...(source.transcriptPath ? { transcriptPath: source.transcriptPath } : {}) } : {}),
+    }
     // The fork's own id, chosen before its pane, as create chooses one (engineLaunch.ts `agentId`).
     const forkId = randomUUID()
     const launchOptions = {
@@ -192,17 +201,19 @@ export function createAgentForker({
       argv = buildEngineLaunchArgv(engine, launchOptions)
     } catch (error) { return windowsLaunchRefusal(error) }
     return { ok: true, dispatch: async () => {
-    if (!dispatchCurrent()) return changed
+    const first = firstDispatch({ creationId, engine, forkedFrom }, built.overrides.native, argv)
+    const forkCurrent = first.guarded ? owner : dispatchCurrent
+    if (!forkCurrent()) return changed
     const result = await createAndRegisterPane({
-      current: dispatchCurrent, agentId: forkId, ...(built.overrides.native ? { nativeToken: built.overrides.native.token } : {}),
+      current: forkCurrent, agentId: forkId, ...(built.overrides.native ? { nativeToken: built.overrides.native.token } : {}),
       tmuxBackend: createBackend,
       registry,
       engine,
       cwd: source.cwd,
       sessionLabel: label,
-      argv: launchAttempts(argv, () => buildEngineLaunchArgv(engine, launchOptions)),
+      argv: launchAttempts(first.argv, () => buildEngineLaunchArgv(engine, launchOptions)),
       // Windows: the workspace to start in and the shell the pane becomes after the engine (lib/windows/engineStart.ts).
-      paneLaunch: windowsPaneLaunch(engine, { ...launchOptions, held: isWindowsHeldPane(argv) }),
+      paneLaunch: windowsPaneLaunch(engine, { ...launchOptions, held: isWindowsHeldPane(first.argv) }),
       // The SCM's environment last, after the harness context's, as at create and relaunch.
       // Windows: the variables the argv's `/usr/bin/env` prefix carries elsewhere, last (engineLaunchEnv).
       env: mergedLaunchEnv(mergedLaunchEnv(mergedLaunchEnv(Object.keys(built.overrides.env).length ? built.overrides.env : undefined, dshEnv),
@@ -224,13 +235,9 @@ export function createAgentForker({
       permissionMode: source.permissionMode ?? null,
       defaultName: name ?? forkName(sourceName),
       label: dshLabel,
-      // The session being forked from, so a Change agent right after the fork reads exactly that conversation.
-      forkedFrom: {
-        agentId: source.agentId, name: sourceName,
-        ...(source.sessionId ? { sessionId: source.sessionId, ...(source.transcriptPath ? { transcriptPath: source.transcriptPath } : {}) } : {}),
-      },
+      forkedFrom,
       ...(firstTask ? { firstTask } : {}),
-      // The receipt the fork was asked under, so a launch the native guard holds is recovered from it.
+      // The caller's or the computer's receipt, so a launch the native guard holds is recovered from it.
       ...(creationId ? { creationId } : {}),
     })
     if (!result.ok) return { ok: false, error: result.error, detail: result.detail }
@@ -246,9 +253,14 @@ export function createAgentForker({
     } }
   }
   const forkAgent: ForkAgent = async input => {
-    const label = buildHarnessSessionLabel(registry.byAgent(input.agentId)?.engine ?? 'terminal')
-    const prepared = await prepare(input, { id: label, label, current: () => true, hold: () => {} })
-    return prepared.ok ? prepared.dispatch() : prepared
+    const source = registry.byAgent(input.agentId)
+    const label = buildHarnessSessionLabel(source?.engine ?? 'terminal')
+    const launch = async (creationId?: string) => {
+      const prepared = await prepare({ ...input, creationId }, { id: label, label, current: () => true, hold: () => {} })
+      return prepared.ok ? prepared.dispatch() : prepared
+    }
+    if (input.creationId || !source || source.guest || isTerminalEngine(source.engine)) return launch(input.creationId)
+    return receipts.runFirst('fork', input.prompt, launch)
   }
   return Object.assign(forkAgent, { prepare })
 }

@@ -12,7 +12,7 @@ import { isAbsolute } from 'node:path'
 import type { LiveStamp } from '../../engines/worker/liveProtocol.js'
 import type { LiveEvent } from '../../engines/kit/events.js'
 import {
-  boundedStreamReply, streamFrame, streamOpened, streamTurn, STREAM_OP, STREAM_OP_WAIT_MS, STREAM_OPEN, STREAM_STORE, STREAM_OPEN_WAIT_MS, STREAM_VERSION, STREAMS_WAIT,
+  boundedStreamReply, streamFrame, streamOpened, streamTurn, STREAM_OP, STREAM_OP_WAIT_MS, STREAM_OPEN, STREAM_STORE, STREAM_OPEN_WAIT_MS, STREAM_VERSION, STREAMS_WAIT, STREAM_WAITING_MS, waitingList,
   STREAMS_WAIT_MS, STREAMS_MAX, STREAM_FRAMES_MAX, streamEvents, type StreamFrame, type StreamOp, type StreamOpened, type StreamTurn,
 } from '../../engines/worker/otherStreamProtocol.js'
 import { READER_PART, READER_VERSION, record } from '../../engines/worker/protocol.js'
@@ -83,7 +83,7 @@ interface Handle extends OtherStream {
   quietUntil: number
 }
 
-const ANSWER_KEYS = ['frames', 'turn', 'events', 'closed', 'quietFor']
+const ANSWER_KEYS = ['frames', 'turn', 'events', 'closed', 'quietFor', 'waiting']
 
 export function createOtherStreams(deps: OtherStreamsDeps) {
   const log = deps.log ?? ((line: string) => console.warn(line))
@@ -224,11 +224,11 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
   const answerOf = (reply: Record<string, unknown>): Record<string, unknown> | null =>
     reply.version === STREAM_VERSION && reply.error === undefined && record(reply.answer) ? reply.answer : null
 
-  const op = async (handle: Handle, kind: StreamOp, data: Record<string, unknown> = {}): Promise<Record<string, unknown> | null> => {
+  const op = async (handle: Handle, kind: StreamOp, data: Record<string, unknown> = {}, waitMs = STREAM_OP_WAIT_MS): Promise<Record<string, unknown> | null> => {
     if (handle.orphan || stopped) return null
     const token = handle.token, at = generation, applied = handle.applied
     let reply: Record<string, unknown>
-    try { reply = await call(STREAM_OP, { version: STREAM_VERSION, token, op: kind, ...data }, STREAM_OP_WAIT_MS) } catch { return null }
+    try { reply = await call(STREAM_OP, { version: STREAM_VERSION, token, op: kind, ...data }, waitMs) } catch { return null }
     // A reconnect reuses the handle, but no result from its old connection belongs to the new stream.
     if (stopped || at !== generation || handle.token !== token || byToken.get(token) !== handle) return null
     const answer = answerOf(reply)
@@ -495,6 +495,12 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
     task(sessionId: string, toolUseId: string, input: unknown): void {
       const handle = handles.get(sessionId)
       if (handle) void op(handle, 'task', { toolUseId, input })
+    },
+    /** The commands the engine's own record says wait for the person, in a pane [rows] high; null when it can't say, or doesn't within a second. */
+    async waiting(sessionId: string, rows: number | null): Promise<string[] | null> {
+      const handle = handles.get(sessionId)
+      const answer = handle ? await op(handle, 'waiting', { rows }, STREAM_WAITING_MS) : null
+      return waitingList(answer?.waiting) ? answer.waiting : null
     },
     /** A bind pass read OpenClaw's pane: whether a stream takes it. */
     paneRead(sessionId: string, reading: { ready: boolean; gatewayLost: boolean; running: boolean }): boolean {

@@ -8,12 +8,16 @@ import NotificationsPage from '../notifications/page';
 import { Header } from './Header';
 import { ExploreIntro } from './ExploreIntro';
 import { HubFooter } from './HubFooter';
+import { ForkButton } from './ForkButton';
+import ForkPage from '../[id]/fork/page';
 import { CommunityError, emptySocial } from '@/lib/community/client';
 import { starterHarnesses } from '@/lib/community/starters';
 import type { OpenHarness } from '@/lib/community/types';
 
 const request = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/community/client', async importActual => ({ ...await importActual<typeof import('@/lib/community/client')>(), communityRequest: request }));
+const publicHarness = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/community/server', () => ({ getPublicHarness: publicHarness }));
 const sample: OpenHarness = { id: 'starter-orbit', title: 'Orbit', description: 'A small model', category: 'Experiments', engine: 'Codex', authorId: 'harness', authorName: 'Harness', createdAt: '2026-10-05', files: [{ path: 'index.html', content: '<h1>Orbit</h1>' }], viewerPath: 'index.html', conversation: [{ role: 'user', text: 'Make an orbit.' }], example: true };
 // A block, not an expression: vitest runs a function returned from beforeEach as the test's cleanup.
 beforeEach(() => { request.mockReset(); });
@@ -495,10 +499,22 @@ describe('community navigation', () => {
     expect(screen.getByRole('link', { name: /Di commented on Lamp/ })).toHaveAttribute('href', '/hub/lamp-h2?comments=1');
     await waitFor(() => expect(request).toHaveBeenCalledWith('notifications/read', { method: 'POST' }));
   });
+  it('hands a fork to Tim, the app a computer opens', async () => {
+    render(<ForkButton harness={sample} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Tim' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Opening Tim…');
+  });
+  it('tells a fork page reader the browser asks to open Tim', async () => {
+    request.mockResolvedValue({ harness: null, social: emptySocial });
+    publicHarness.mockResolvedValueOnce(sample);
+    render(await ForkPage({ params: Promise.resolve({ id: sample.id }) }));
+    expect(screen.getByText('Open this project in Tim. The files and published conversation come with it. Your version stays private until you publish.')).toBeInTheDocument();
+    expect(document.body).toHaveTextContent('Your browser may ask to open Tim. Choose Open to continue.');
+  });
   it('sends a reader who wants the desktop app to the download page', () => {
     render(<><ExploreIntro /><HubFooter /></>);
-    expect(screen.getByRole('link', { name: 'Get the Harness desktop app' })).toHaveAttribute('href', '/download');
-    expect(screen.getByRole('link', { name: 'Harness desktop app' })).toHaveAttribute('href', '/download');
+    expect(screen.getByRole('link', { name: 'Get Tim, the desktop app' })).toHaveAttribute('href', '/download');
+    expect(screen.getByRole('link', { name: 'Tim desktop app' })).toHaveAttribute('href', '/download');
   });
   it('offers the device’s own share sheet in the menu where there is one, and closes on a click outside', async () => {
     request.mockResolvedValue({ harness: null, social: emptySocial });

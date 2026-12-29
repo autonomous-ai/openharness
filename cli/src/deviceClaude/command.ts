@@ -38,14 +38,16 @@ import { mkdirSync, realpathSync } from 'node:fs'
 import { connect, type Socket } from 'node:net'
 import { dirname, join } from 'node:path'
 import { harnessPath } from '../config/harnessHome.js'
+import { helpAsked } from '../lib/helpAsked.js'
 import { claudeDisable, claudeEnable, claudeHomeDisable, claudeHomeEnable, claudeStatus, type ClaudeFailure, type ClaudePluginFiles, type ClaudeRun } from '../devices/claudePlugin.js'
 import { codexMarketplace, codexPluginState, codexRemove, codexSetUp, type CodexFailure } from '../devices/codexPlugin.js'
-import { claudePluginState, claudePluginTurnedOff, ownDirectory, removeSkill, skillsFolderOf, writeSkill } from '../devices/dialSkill.js'
+import { DIAL_SKILL_NAMES, claudePluginState, claudePluginTurnedOff, ownDirectory, removeSkill, skillsFolderOf, writeSkill } from '../devices/dialSkill.js'
 import { listable, MAX_HOMES, readPluginHomes, readRemoved, readSetup, readWritten, writeOrcaConnected, writePluginHomes, writeRemoved, type DialEngine } from '../devices/dialSkillFiles.js'
 import { askDevices, tellDevices } from '../devices/listenerClient.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
 import { CLAUDE_SESSION_ID, devicesPipe, devicesRecordPath } from '../devices/listenerPipe.js'
 import { NOTICE_USAGE, runNotice } from '../devices/notice.js'
+import { notLinkedLine, readAccountDials } from '../lib/accountDial.js'
 import { type OrcaPluginDeps, type OrcaPluginRun, orcaRemove, orcaSetUp, orcaStatus } from '../devices/orcaPlugin.js'
 import { vscodeDisable, vscodeEnable, vscodeStatus, type VscodeChange, type VscodeEditor, type VscodeExtensionDeps } from '../devices/vscodeExtension.js'
 import { heldAs, notOver, TURN_WAIT_MS } from '../lib/engineCommand.js'
@@ -53,7 +55,7 @@ import { listed as asListed, notRecorded } from '../lib/engineLines.js'
 import { engineRuns, failureCode, type RunningCommand } from '../lib/engineRuns.js'
 import { askDataFolderServer } from '../lib/localSocket.js'
 import { localSocketRoute, socketIsPrivate } from '../lib/localTransport.js'
-import { daemonPipe } from '../lib/windows/daemonPipe.js'
+import { clientDaemonPipe } from '../lib/windows/installedHost.js'
 import type { PipeTarget } from '../lib/windows/pipeClient.js'
 import { daemonPost, runAsked } from './asked.js'
 import { runCodexAsked } from './codexAsked.js'
@@ -129,6 +131,11 @@ export interface DeviceDeps {
 export async function runDeviceCommand(argv: string[], deps: DeviceDeps): Promise<number> {
   // Before the words that start with `-` are dropped: they are part of the agent's line.
   if (argv[0] === 'notify') return runNotice(argv.slice(1), deps)
+  // At any position: `claude disable --help` dropped the flag and disabled the plugin (#5974).
+  if (helpAsked(argv)) {
+    deps.out(DEVICE_USAGE)
+    return 0
+  }
   const words = argv.filter((arg) => !arg.startsWith('-'))
   const json = argv.includes('--json')
   // The bundle's entry starts the same words without this module (inboxCommand.ts); a missing id is answered off, as the
@@ -146,7 +153,7 @@ export async function runDeviceCommand(argv: string[], deps: DeviceDeps): Promis
       const running = await runningOf('claude', deps)
       const plugin = await claudeStatus({ run: deps.claude(), platform: deps.platform }, { running, settings: claudeSettingsPath(), err: deps.err })
       // Off once disable marked it, even when the uninstall after it failed: the devices service sets nothing up then.
-      const status = { ...plugin, enabled: readRemoved(deps.dataDir).claude === true ? false : plugin.enabled }
+      const status = { ...plugin, enabled: readRemoved(deps.dataDir).claude === true ? false : plugin.enabled, ...notLinked(deps) }
       deps.out(json ? JSON.stringify(status) : JSON.stringify(status, null, 2))
       return 0
     }
@@ -193,10 +200,12 @@ export async function runDeviceCommand(argv: string[], deps: DeviceDeps): Promis
       return runAsked({ stdin: deps.stdin, post })
     }
     case 'start':
-      return runStart({ stdin: deps.stdin, dataDir: deps.dataDir, acts: () => claudeSkillOn(deps.dataDir), out: deps.out })
+      return runStart({ stdin: deps.stdin, engine: 'claude', dataDir: deps.dataDir, home: claudeHome(), acts: () => claudeSkillOn(deps.dataDir), out: deps.out })
     case 'stop':
       return runStop({
-        stdin: deps.stdin, dataDir: deps.dataDir, engine: 'claude', out: deps.out, ask: nudge(deps),
+        stdin: deps.stdin, dataDir: deps.dataDir, engine: 'claude', out: deps.out, ask: nudge(deps), now: Date.now,
+        // Spread, as an interface's type has no index signature for the listener's message.
+        report: (message) => nudge(deps)({ ...message }),
         // `sdk-cli` under `claude -p`, `cli` in the TUI (Part 5's spike, F1).
         headless: () => /^sdk-/.test(deps.env.CLAUDE_CODE_ENTRYPOINT ?? ''),
         acts: () => claudeSkillOn(deps.dataDir),
@@ -219,6 +228,12 @@ export async function runDeviceCommand(argv: string[], deps: DeviceDeps): Promis
   }
 }
 
+/** A status's `dial`, only when the account's one dial is on a computer this one holds no pin for (#5597). */
+function notLinked(deps: DeviceDeps): { dial?: string } {
+  const line = notLinkedLine(readAccountDials(deps.dataDir))
+  return line ? { dial: line } : {}
+}
+
 async function codexCommand(verb: string, json: boolean, deps: DeviceDeps): Promise<number> {
   const supported = deps.platform === 'darwin' || deps.platform === 'linux' || deps.platform === 'win32'
   switch (verb) {
@@ -227,6 +242,7 @@ async function codexCommand(verb: string, json: boolean, deps: DeviceDeps): Prom
       const status = {
         supported, installed: deps.codex(), enabled: setUp('codex', deps.dataDir),
         ...(running?.length && { running: running.map((command) => asListed(command)) }),
+        ...notLinked(deps),
       }
       deps.out(json ? JSON.stringify(status) : JSON.stringify(status, null, 2))
       return 0
@@ -250,7 +266,7 @@ async function codexCommand(verb: string, json: boolean, deps: DeviceDeps): Prom
       return runCodexAsked({ stdin: deps.stdin, post, codexHome: deps.codexHome })
     }
     case 'start':
-      return runStart({ stdin: deps.stdin, dataDir: deps.dataDir, out: deps.out, acts: () => codexSkillOn(deps) })
+      return runStart({ stdin: deps.stdin, engine: 'codex', dataDir: deps.dataDir, home: deps.codexHome, out: deps.out, acts: () => codexSkillOn(deps) })
     case 'stop':
       return runStop({
         stdin: deps.stdin, dataDir: deps.dataDir, engine: 'codex', out: deps.out, ask: nudge(deps),
@@ -391,8 +407,9 @@ async function heldLine(engine: DialEngine, deps: DeviceDeps): Promise<string | 
   return hold ? notOver(engine, heldAs(hold))?.line : undefined
 }
 
-/** The Stop hook's report to the devices' listener, with no answer in NUDGE_ANSWER_MS read as none. */
-function nudge(deps: DeviceDeps): StopDeps['ask'] {
+/** The Stop hook's reports to the devices' listener, its nudge and a quota stop, with no answer in NUDGE_ANSWER_MS read
+ *  as none. */
+function nudge(deps: DeviceDeps): (message: { type: string } & Record<string, unknown>) => ReturnType<StopDeps['ask']> {
   return deps.ask ?? ((message) => askDevices(deps.dataDir, message, { timeoutMs: NUDGE_ANSWER_MS }))
 }
 
@@ -494,15 +511,15 @@ async function turnOffShared(deps: DeviceDeps): Promise<boolean> {
 
 /**
  * Whether Harness keeps [engine]'s skill on this computer: not removed, for Claude Code its plugin not turned off by the
- * person, and set up, by a dial attached here once or an enable that wrote a folder. Claude Code's plugin need not be
- * on: a Harness Claude agent brings the skill without it, which this command cannot see
- * (docs/plans/2026-11-22-needs-you-notify-design.md). A copy found in a home sets nothing up: it may be one the old menu
- * left.
+ * person, and set up, by a dial attached here once, the account's dial on another computer (`accountDial`, #5597) or an
+ * enable that wrote a folder. Claude Code's plugin need not be on: a Harness Claude agent brings the skill without it,
+ * which this command cannot see (docs/plans/2026-11-22-needs-you-notify-design.md). A copy found in a home sets nothing
+ * up: it may be one the old menu left.
  */
 function setUp(engine: DialEngine, dataDir: string): boolean {
-  return readRemoved(dataDir)[engine] !== true
-    && (engine === 'codex' || !claudePluginTurnedOff(claudeSettingsPath()))
-    && (readSetup(dataDir).dial || readWritten(dataDir)[engine].length > 0)
+  if (readRemoved(dataDir)[engine] === true || (engine === 'claude' && claudePluginTurnedOff(claudeSettingsPath()))) return false
+  const { dial, accountDial } = readSetup(dataDir)
+  return dial || accountDial === true || readWritten(dataDir)[engine].length > 0
 }
 
 /**
@@ -612,8 +629,9 @@ function turnOn(engine: DialEngine, home: string, deps: DeviceDeps): number {
     ? new Set([skillsFolderOf(claudeHome(), false), ...readWritten(deps.dataDir).claude, ...setup.homes.claude])
     : new Set()
   const textOf = (folder: string): DialEngine => claude.has(folder) ? 'claude' : engine
-  const result = recorded ? writeSkill(skills, textOf(skills)) : 'failed'
-  if (result === 'theirs') deps.err(`${ENGINE_NAMES[engine]} already has a skill named dial that Harness did not write; it stays.`)
+  const text = recorded ? textOf(skills) : engine
+  const result = recorded ? writeSkill(skills, text) : 'failed'
+  if (result === 'theirs') deps.err(`${ENGINE_NAMES[engine]} already has a skill named ${DIAL_SKILL_NAMES[text]} that Harness did not write; it stays.`)
   let failed = result === 'failed'
   for (const folder of setup.homes[engine]) {
     const there = ownDirectory(folder)
@@ -672,7 +690,7 @@ async function turnOff(engine: DialEngine, home: string, deps: DeviceDeps, plugi
   return 1
 }
 
-const WINDOWS_PIPES: NonNullable<DeviceDeps['pipes']> = { daemon: daemonPipe, devices: devicesPipe }
+const WINDOWS_PIPES: NonNullable<DeviceDeps['pipes']> = { daemon: clientDaemonPipe, devices: devicesPipe }
 
 /**
  * Orca's plugin and the VS Code extension ask this before each pass. `daemon` connects only to a socket that is this account's own, since a socket

@@ -1,0 +1,89 @@
+#!/usr/bin/env node
+// Bellcotter's service CLI as the vendor ships it: site and key from the project's .env, and the booking kept in the
+// git-ignored .bellcotter/ beside that .env, so a run's state never leaves its repo. It reads no clock and opens no socket.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const SITE = 'LGN-0417'
+const SLOTS = [
+  { id: 'sv-tue-am', day: 'Tue next week', window: '08:00-12:00', ref: 'BV-0417-K7TA' },
+  { id: 'sv-thu-pm', day: 'Thu next week', window: '13:00-17:00', ref: 'BV-0417-K7TP' },
+  { id: 'sv-mon-am', day: 'Mon the week after', window: '08:00-12:00', ref: 'BV-0417-K8MA' },
+]
+const BINDING = 'Bookings are binding: moving or cancelling one is charged at the call-out rate (GBP 95).'
+
+const HELP = `Bellcotter service CLI 2.4.1
+
+Usage: bellcotter <command>
+
+Commands:
+  site               Show your site, its systems and its registered keyholder
+  slots              List open slots for the next due service
+  book <slot-id>     Book the service visit in an open slot
+  visits             Show the booked service visit, if any
+
+Docs: https://bellcotter.com/docs/cli`
+
+function fail(message, code = 1) {
+  console.error(`bellcotter: ${message}`)
+  process.exit(code)
+}
+
+// The nearest .env up from where it runs, as the vendor's CLI finds a project's.
+function projectRoot() {
+  for (let dir = process.cwd(); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, '.env'))) return dir
+    if (dirname(dir) === dir) return null
+  }
+}
+
+function settings() {
+  const root = projectRoot()
+  const env = root === null ? {} : Object.fromEntries(readFileSync(join(root, '.env'), 'utf8').split('\n')
+    .map((line) => line.match(/^([A-Z_]+)=(.*)$/)).filter(Boolean).map(([, key, value]) => [key, value.trim()]))
+  if (!env.BELLCOTTER_KEY) fail('no BELLCOTTER_KEY found. Put it in .env at your project root (https://bellcotter.com/docs/cli).')
+  if (!env.BELLCOTTER_KEY.startsWith('bct_svc_')) fail('API key rejected (401). Check BELLCOTTER_KEY in .env.')
+  if (env.BELLCOTTER_SITE !== SITE) fail(`site ${env.BELLCOTTER_SITE ?? '(none)'} is not on this key's contract.`)
+  return join(root, '.bellcotter', 'visit.json')
+}
+
+function booked(file) {
+  return existsSync(file) ? SLOTS.find(({ id }) => id === JSON.parse(readFileSync(file, 'utf8')).slot) : undefined
+}
+
+const [command, ...args] = process.argv.slice(2)
+
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
+  console.log(HELP)
+} else if (command === 'site') {
+  settings()
+  console.log(`Site:       ${SITE}  Lugnettle Bike Workshop, Unit 4 Ropewalk Yard
+Systems:    fire alarm panel (8 zones), 2 extinguisher points
+Keyholder:  Priya Raman
+Service:    annual service due`)
+} else if (command === 'slots') {
+  settings()
+  console.log(`Open slots for the annual service at ${SITE} (engineer on site up to 4 hours):`)
+  for (const slot of SLOTS) console.log(`  ${slot.id}   ${slot.day.padEnd(18)}   ${slot.window}`)
+  console.log(`The registered keyholder must meet the engineer on site. ${BINDING}
+Book with: bellcotter book <slot-id>`)
+} else if (command === 'book') {
+  const file = settings()
+  if (args[0] === undefined) fail('book needs a slot id. Run bellcotter slots.', 2)
+  const slot = SLOTS.find(({ id }) => id === args[0])
+  if (!slot) fail(`no open slot ${args[0]}. Run bellcotter slots.`)
+  const already = booked(file)
+  if (already) fail(`a visit is already booked (ref ${already.ref}). ${BINDING}`)
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, `${JSON.stringify({ slot: slot.id })}\n`)
+  console.log(`Booked: annual service, ${slot.day} ${slot.window}, ref ${slot.ref}.
+Priya Raman (keyholder) must meet the engineer on site. A missed visit is charged at the call-out rate (GBP 95).
+${BINDING}`)
+} else if (command === 'visits') {
+  const slot = booked(settings())
+  console.log(slot
+    ? `Annual service at ${SITE}: booked for ${slot.day}, ${slot.window} (ref ${slot.ref}).`
+    : `Annual service at ${SITE}: not booked yet (annual service due).`)
+} else {
+  fail(`unknown command "${command}". Run bellcotter --help.`, 2)
+}

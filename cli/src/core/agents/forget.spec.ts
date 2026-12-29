@@ -35,13 +35,13 @@ function setup() {
     prompts: new Map([['a1', 'Fix it'], ['other', 'Keep me']]),
     neverFoldedHistory: new Set(['s1', 'other']),
     replayedFirstTurn: new Set(['s1', 'other']),
-    clearAgyIdleWatch: vi.fn(),
+    clearWaitWatch: vi.fn(),
     cursorDiscovery: { remove: vi.fn() },
     runtimeProfiles: { forget: vi.fn() },
     watcher: { removeSession: vi.fn(async () => {}) },
     stopHeartbeat: vi.fn(),
-    input: { forget: vi.fn() },
-    deviceInput: { forget: vi.fn() },
+    input: { forget: vi.fn(), rebound: vi.fn() },
+    deviceInput: { forget: vi.fn(), rebound: vi.fn() },
     ended: vi.fn(),
     mirror: { forget: vi.fn() },
     clients: { send: vi.fn(), sendCommander: vi.fn() },
@@ -61,7 +61,7 @@ function expectLetGo(deps: ForgetDeps, sessionId: string, agentId: string) {
   const shortTurns = deps.shortTurns as ShortTurnGuard
   expect(shortTurns.holding(sessionId)).toBe(0)
   expect(shortTurns.holding('other')).toBeGreaterThan(0)
-  expect(deps.clearAgyIdleWatch).toHaveBeenCalledWith(sessionId)
+  expect(deps.clearWaitWatch).toHaveBeenCalledWith(sessionId)
   expect(deps.cursorDiscovery.remove).toHaveBeenCalledWith(sessionId)
   expect(deps.runtimeProfiles.forget).toHaveBeenCalledWith(sessionId)
   expect(deps.watcher.removeSession).toHaveBeenCalledWith(sessionId)
@@ -72,6 +72,20 @@ function expectLetGo(deps: ForgetDeps, sessionId: string, agentId: string) {
 }
 
 describe('forgetting a session', () => {
+  // A Stop during a restart or a move: forgotten first, what the gate holds would be dropped and its sender told nothing.
+  it('gives back what the gate holds for a stopped agent before its input is forgotten, and leaves it where the agent stays', async () => {
+    const order: string[] = []
+    const stopping = setup()
+    stopping.deps.refuseHeld = async (id) => { await Promise.resolve(); order.push(`refused ${id}`) }
+    vi.mocked(stopping.deps.input.forget).mockImplementation((id) => { order.push(`forgot ${id}`) })
+    await createForgetSession(stopping.deps)('a1')
+    expect(order).toEqual(['refused a1', 'forgot a1'])
+    const staying = setup()
+    staying.deps.refuseHeld = vi.fn(async () => {})
+    await createForgetSession(staying.deps)('s1', { keepAgent: true })
+    expect(staying.deps.refuseHeld).not.toHaveBeenCalled()
+  })
+
   it.each(['unpublished removal', 'replacement after removal', 'empty unbind', 'replacement after unbind'] as const)(
     'retains readers and notifications when publication cannot prove absence: %s', async phase => {
       const { deps, forgetSession } = setup()
@@ -218,6 +232,20 @@ describe('forgetting a session', () => {
     expect(String(log.mock.calls[0][0])).toContain('forgotten')
   })
 
+  // Its terminal server ended under it (#5407): the caller says it is saved, and no window closes its views.
+  it('removes an agent everywhere, archived as stopped, and keeps its views: no client is told it was deleted', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { deps, forgetSession } = setup()
+    await forgetSession('s1', { keepViews: true })
+    expect(deps.stoppedAgents.save).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a1' }))
+    expect(deps.registry.confirmEngineExit).toHaveBeenCalledWith('a1', 'remove', undefined)
+    expect(deps.ended).toHaveBeenCalledWith('a1')
+    expectLetGo(deps, 's1', 'a1')
+    expect(deps.clients.send).not.toHaveBeenCalled()
+    expect(deps.clients.sendCommander).not.toHaveBeenCalled()
+    expect(String(log.mock.calls[0][0])).toBe('[agent] a1 saved, its views kept')
+  })
+
   // Its last record may hold a conversation another harness took meanwhile (conversationOwners.ts).
   it('settles who owns the conversation its last record holds, once it is no longer running; never on a release', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -256,6 +284,16 @@ describe('forgetting a session', () => {
     const bare = setup()
     await bare.forgetSession('s9')
     expect(bare.deps.clients.sendCommander).toHaveBeenCalledWith({ type: 'agent_deleted', payload: { agentId: 's9' } })
+  })
+
+  it('keeps the input of an agent that is in another conversation, and only its (#5748)', async () => {
+    const { deps, forgetSession } = setup()
+    await forgetSession('s1', { force: true, keepAgent: true, keepInput: true, agentId: 'a1' })
+    for (const route of [deps.input, deps.deviceInput]) {
+      expect(route.rebound).toHaveBeenCalledExactlyOnceWith('a1')
+      expect(route.forget).not.toHaveBeenCalled()
+    }
+    expect(deps.normalizers.forget).toHaveBeenCalledWith('s1')
   })
 
   it('clears agent-keyed input after binding revalidation has already released the session index', async () => {

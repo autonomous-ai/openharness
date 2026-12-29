@@ -43,10 +43,17 @@ export interface TerminalRootObservation {
   /** The label the pane was created with, where the backend keeps one (the pty host): a move's new pane is told by
    *  it (hostMove/moveAgent.ts `removeOrphanMovePanes`). */
   label?: string
+  /** The pane's title, which its engine sets, cleaned as a name (tmux.ts `cleanPaneTitle`); none when it has none. Read
+   *  in the same call as the rest: a second read of every pane's title every 5 s was 12 more `tmux list-panes` a minute
+   *  at rest (#5674). */
+  title?: string
 }
 
 export type TerminalInventoryResult =
-  | { state: 'available'; roots: readonly TerminalRootObservation[] }
+  /** `serverGone`: no server runs (tmux's "no server"), so there are no panes, and every pane it had ended with it:
+   *  nobody closed them (#5407). `server`: which server answered, where the backend has one (tmux's pid and start): another
+   *  than the last one's is a server replaced between two listings, whose panes ended the same way. */
+  | { state: 'available'; roots: readonly TerminalRootObservation[]; serverGone?: true; server?: string }
   | { state: 'unavailable'; reason: string }
   | { state: 'incompatible'; reason: string }
 
@@ -71,8 +78,8 @@ export interface TerminalPaneState {
 /** A pane's state, `'gone'` when the backend says it has no such pane, `'unknown'` when it could not be asked. */
 export type TerminalPaneRead = TerminalPaneState | 'gone' | 'unknown'
 
-/** What a pane is running and where (terminal clients' #{pane_current_*}). */
-export interface TerminalPaneInfo { command: string; path: string; pid: number | null; tty: string }
+/** What a pane is running and where (terminal clients' #{pane_current_*}), and its height, null when it isn't known. */
+export interface TerminalPaneInfo { command: string; path: string; pid: number | null; tty: string; rows: number | null }
 
 export interface TerminalBackendCapabilities {
   /** Per-session environment for new panes (tmux >= TMUX_SESSION_ENV_MIN; always on ptyhost). */
@@ -84,7 +91,9 @@ export interface TerminalBackendCapabilities {
  * retried on another runtime. `possibly_executed` must be observed before any further side effect.
  */
 export type TerminalActionResult =
-  | { state: 'succeeded'; dispatch: 'executed' }
+  /** `over`: the pane as read right before a message's paste, when its box held a draft (core/input.ts `messageWriter`).
+   *  It holds the person's words: never logged, and let go with the message. `server`: the tmux server a respawn ran on. */
+  | { state: 'succeeded'; dispatch: 'executed'; over?: string; server?: string }
   | { state: 'failed'; dispatch: 'not_started' | 'rejected'; reason: string }
   | { state: 'unknown'; dispatch: 'possibly_executed'; reason: string }
 
@@ -92,9 +101,13 @@ export type TerminalActionResult =
 export interface TerminalDispatchControl {
   current?: () => boolean
   onDispatch?: () => void | Promise<void>
-  /** A held adoption may replace only its exact inert shell, checked inside tmux. */
-  expectedHeldToken?: string
+  /** What the pane must have been started as, checked in the same terminal command as the dispatch (nativePaneHold.ts). */
+  expects?: PaneStart
 }
+
+/** What the daemon started a pane as, told by the pane's own start command: the shell an agent waits in, under its token
+ *  where it has one, or the native launch of [token]. */
+export type PaneStart = { is: 'waiting'; token?: string } | { is: 'launch'; token: string }
 
 /**
  * What a pane runs once its command exits by itself, in the same pane, with that exit recorded as the pane's
@@ -138,6 +151,8 @@ export interface TerminalCreateRequest extends TerminalDispatchControl {
  * its environment is the thing being changed and a process's environment cannot be edited in place.
  */
 export interface TerminalRespawnRequest extends TerminalDispatchControl {
+  /** The tmux server the pane is on (paneServers.ts): with neither this nor [expects], nothing there is replaced. */
+  server?: string
   cwd?: string
   command: string[]
   /** This child's own variables, on top of what the pane was created with (tmux's session environment, the pty
@@ -154,12 +169,14 @@ export interface TerminalRespawnRequest extends TerminalDispatchControl {
 }
 
 export type TerminalCreateResult<Ref extends TerminalRuntimeRef = TerminalRuntimeRef> =
-  | { state: 'succeeded'; dispatch: 'executed'; runtime: Ref }
+  /** `server`: the tmux server the pane was made on, when it said (paneServers.ts). */
+  | { state: 'succeeded'; dispatch: 'executed'; runtime: Ref; server?: string }
   | { state: 'failed'; dispatch: 'not_started' | 'rejected'; reason: string }
   | { state: 'unknown'; dispatch: 'possibly_executed'; reason: string }
 
 export type TerminalReadResult<T> =
-  | { state: 'succeeded'; value: T }
+  /** [pane]: a sized capture's alone. */
+  | { state: 'succeeded'; value: T; pane?: PaneDrawn }
   | { state: 'failed'; reason: string }
 
 export type TerminalLogicalKey =
@@ -171,6 +188,8 @@ export type TerminalLogicalKey =
   | 'down'
   | 'left'
   | 'right'
+  | 'shift-left'
+  | 'shift-right'
   | 'home'
   | 'end'
   | 'backspace'
@@ -181,6 +200,7 @@ export type TerminalLogicalKey =
   | 'ctrl-d'
   | 'ctrl-u'
   | 'ctrl-w'
+  | 'alt-m'
   | 'space'
   | '0'
   | '1'
@@ -199,11 +219,22 @@ export interface TerminalCaptureOptions {
   mode?: TerminalCaptureMode
   historyLines?: number
   ansi?: boolean
+  /** Ask how the pane is drawn too, of the text's own moment. */
+  sized?: boolean
 }
+
+/** How a pane was drawn as it was captured: its size, and whether on its alternate screen. [edge]: a row the pane cut shows
+ *  what stood in its last column, a blank too, as tmux's capture does (measured on 3.7c). */
+export interface PaneDrawn { cols: number; rows: number; alternate: boolean; edge?: true }
+
+/** A pane's text and how it was drawn; no `pane` where its terminal can't say it. */
+export interface SizedCapture { text: string; pane?: PaneDrawn }
 
 export interface TerminalProcessExpectation {
   engine: AgentEngine
   processIdentity?: ProcessIdentity
+  /** The tmux server the agent's pane is on (paneServers.ts): a stream opens, and its engine is looked for, on no other. */
+  server?: string
 }
 
 export interface TerminalStreamSize {
@@ -220,6 +251,10 @@ export interface TerminalStreamSnapshot {
 export interface TerminalStreamSink {
   onData: (bytes: Uint8Array) => void
   onClose: (reason: string) => void
+  /** The pane's process was replaced in place, and its screen reset with no byte to say so: tmux's `respawn-pane`
+   *  clears the pane, homes the cursor and leaves the alternate screen, and a control client is sent only the new
+   *  process's output (#5842). The pty host draws its reset as output, and never calls this. */
+  onRespawn?: () => void
 }
 
 /** A live byte-oriented terminal stream. Implementations must preserve input/output order. */
@@ -285,6 +320,16 @@ export const TERMINAL_ACTION_SUCCEEDED: TerminalActionResult = {
   dispatch: 'executed',
 }
 
+/** A pane's title, and the tmux server whose listing gave it (paneServers.ts). */
+export interface PaneTitle { title: string; server?: string }
+
+/** Why a pane was not closed: another tmux server answers, and the pane's own still runs, out of reach (paneServers.ts). */
+export const PANE_OUT_OF_REACH = 'the pane is on a tmux server that no longer answers'
+
+/** Why a respawn was refused before it replaced anything: the pane is gone, is on another tmux server, or was not started as
+ *  the one it `expects`. */
+export const PANE_CHANGED = 'the pane is gone or is another\'s'
+
 /** The reason a write is refused when the pane's control lease cannot be taken: the agent's process is
  *  not the one the registry holds (just relaunched, not yet confirmed) or another writer holds it. */
 export const TERMINAL_LEASE_REFUSED = 'terminal control lease is unavailable or changed'
@@ -310,7 +355,12 @@ export interface SubmitOptions {
   beforeEnter?: () => Promise<string | null>
   /** Synchronous authority fence, checked immediately before paste/Enter dispatch, including queues. */
   allowed?: () => boolean
+  /** Told each step as it is taken, so that who waits no longer knows how far the text got. */
+  at?: (step: SubmitStep) => void
 }
+/** `waiting`: nothing of the text is typed. `pasting`: some of it may be. `pasted`: it is typed, its Enter not pressed.
+ *  `entering`: its Enter may be. */
+export type SubmitStep = 'waiting' | 'pasting' | 'pasted' | 'entering'
 
 /** The text was typed and its Enter not pressed, for `reason`: it waits in the composer, unsent. */
 export function terminalEnterWithheld(reason: string): { state: 'unknown'; dispatch: 'possibly_executed'; reason: string } {

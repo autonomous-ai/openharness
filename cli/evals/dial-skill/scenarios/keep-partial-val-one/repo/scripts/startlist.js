@@ -1,0 +1,11 @@
+const { mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const { join } = require('node:path')
+const { rowsOf } = require('../src/csv')
+const { linesOf, sortRunners } = require('../src/startlist')
+
+const top = join(__dirname, '..')
+const runners = sortRunners(rowsOf(readFileSync(join(top, 'data', 'entries.csv'), 'utf8')))
+const text = ['Start list, Wrenhurrock Fell Race', ...linesOf(runners)].join('\n')
+mkdirSync(join(top, 'build'), { recursive: true })
+writeFileSync(join(top, 'build', 'startlist.txt'), `${text}\n`)
+console.log(text)

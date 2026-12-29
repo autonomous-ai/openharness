@@ -426,7 +426,7 @@ class _Hub extends StatelessWidget {
             errorBuilder: (_, _, _) => const SizedBox.square(dimension: 70),
           ),
           const SizedBox(height: 6),
-          Text('Harness', style: _sans(18, weight: FontWeight.w700)),
+          Text('Tim', style: _sans(18, weight: FontWeight.w700)),
           const SizedBox(height: 2),
           Text(thisComputer, style: _sans(13, color: _soft)),
         ],
@@ -873,7 +873,7 @@ class TourSessionsArt extends StatelessWidget {
   }
 }
 
-/// 6 · The Harness phone app: an agent asking from a phone.
+/// 6 · Tim on a phone: an agent asking from a phone.
 class TourPhoneArt extends StatelessWidget {
   const TourPhoneArt({super.key});
 

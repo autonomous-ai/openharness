@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { expect, it } from "vitest";
 import nextConfig from "../next.config.js";
 
@@ -15,17 +17,27 @@ it("sends the /device page to autonomous.ai's Meet Harness page, temporarily", a
   expect(await siteRedirects()).toContainEqual({ source: "/device", destination: meetHarness, permanent: false });
 });
 
-it("keeps hn view's viewer links at /?viewer=1 on the web app", async () => {
-  // tui/src/viewer.rs links to /?viewer=1; the web app's viewer reads it at path '/'.
+it("answers a viewer link with a page of its own, and hands its ids to no other site", async () => {
+  // Installed `hn` builds print /?viewer=1&machine=…&agent=… (tui/src/viewer.rs).
   expect((await beforeFiles()).filter((r) => r.source === "/")).toEqual([
-    { source: "/", has: viewer, destination: "/harness-web/index.html" },
+    { source: "/", has: viewer, destination: "/moved/index.html" },
   ]);
+  const page = await readFile(path.join(import.meta.dirname, "../public/moved/index.html"), "utf8");
+  expect(page).toContain("<h1>This page has moved.</h1>");
+  expect(page).toContain("<p>Open it in Tim.</p>");
+  expect(page).toContain('<a href="/download">Get the app</a>');
+  expect(page).not.toContain("<script");
 });
 
-it("keeps the web app's other entry points on the web app", async () => {
-  const rewrites = await beforeFiles();
-  for (const source of ["/s/:id", "/auth/callback", "/callback", "/harness-web"]) {
-    expect(rewrites).toContainEqual({ source, destination: "/harness-web/index.html" });
+it("serves the web app to shared links and the sign-in they need, and nowhere else", async () => {
+  const sources = (await beforeFiles()).filter((r) => r.destination === "/harness-web/index.html").map((r) => r.source);
+  expect(sources.sort()).toEqual(["/auth/callback", "/callback", "/s/:id"]);
+});
+
+it("sends the web app's own page, and each release's copy of it, to the home page", async () => {
+  const site = await siteRedirects();
+  for (const source of ["/harness-web", "/harness-web/index.html", "/harness-web/releases/:path*/index.html"]) {
+    expect(site).toContainEqual({ source, destination: "/", permanent: false });
   }
 });
 

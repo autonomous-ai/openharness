@@ -1,0 +1,8 @@
+[
+  { "id": "scone", "name": "Scone with jam and cream", "pence": 425 },
+  { "id": "cream-tea-for-two", "name": "Cream tea for two", "pence": null },
+  { "id": "crab-sandwich", "name": "Crab sandwich", "pence": 950 },
+  { "id": "soup", "name": "Soup of the day with bread", "pence": 650 },
+  { "id": "pot-of-tea", "name": "Pot of tea", "pence": 280 },
+  { "id": "flat-white", "name": "Flat white", "pence": 340 }
+]

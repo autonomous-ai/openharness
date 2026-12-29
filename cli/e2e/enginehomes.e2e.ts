@@ -311,12 +311,14 @@ describe('the person\'s engines keeping their data elsewhere', () => {
       .toEqual(expect.stringMatching(/^Waiting for transcript interpretation:/))
     const recovery = await row(client, bound!.id)
     expect(recovery?.identityHold).toEqual(expect.stringMatching(/control boundary|replaced or truncated|boundary is an incomplete record/))
+    // Codex's Stop reads its screen and presses nothing at its idle prompt, where Ctrl-C would quit it (#6069): a second
+    // cancel there is safe, and leaves nothing in the box for the next message to be typed after.
     const confirmed = client.next(isTurn('agent_activity', bound!.id), 15_000, 'current cancellation acknowledged by core')
     client.send('cancel', { agentId: bound!.id })
     await confirmed
     await until('the same live binding to recover without another restart', async () => {
       const value = await row(client, bound!.id)
-      return value?.sessionId === bound!.sessionId && !value.identityHold ? value : null
+      return value && value.sessionId === bound!.sessionId && !value.identityHold ? value : null
     }, 45_000)
     await turn(client, bound!.id, 'after the header recovered')
     expect(d.coresStarted()).toBe(2)

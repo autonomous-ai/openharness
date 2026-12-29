@@ -1,0 +1,15 @@
+{
+  "name": "stackhollin-desk",
+  "version": "0.9.3",
+  "private": true,
+  "description": "The circulation desk's tools at Stackhollin Library: holds queue, overdue list, hold-shelf slips",
+  "scripts": {
+    "test": "node --test",
+    "sync": "node src/sync.js",
+    "overdue": "node tools/overdue-list.js",
+    "slips": "node tools/print-slips.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,40 @@
+ ▐▛███▜▌   Claude Code v2.1.209
+▝▜█████▛▘  Opus 4.8 (1M context) · API Usage Billing
+  ▘▘ ▝▝    /tmp/rec/x-plan-60/project
+
+
+❯ DO:Write {"file_path":"$PLAN","content":"# Plan\n\n1.
+  Make a file\n"}
+  DO:ToolSearch
+  {"query":"select:ExitPlanMode","max_results":1}
+  DO:ExitPlanMode {"plan":"1. Make a file"}
+
+● Updated plan
+  ⎿  /plan to preview
+
+────────────────────────────────────────────────────────────
+ Ready to code?
+
+ Here is Claude's plan:
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Plan
+
+ 1. Make a file
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+────────────────────────────────────────────────────────────
+ Claude has written up a plan and is ready to execute.
+ Would you like to proceed?
+
+ ❯ 1. Yes, and use auto mode
+   2. Yes, manually approve edits
+   3. Tell Claude what to change
+      shift+tab to approve with this feedback
+
+
+
+
+
+
+
+

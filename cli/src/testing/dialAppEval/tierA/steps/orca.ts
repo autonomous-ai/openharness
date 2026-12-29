@@ -192,7 +192,7 @@ function openPlugin(world: TierAWorld): void {
   if (model.plugin) throw new Error(`scenario ${world.scenario.id}: the plugin's stream is already open`)
   const ended = new AbortController()
   let writable: (() => void) | undefined
-  const stream: ListenerStream = { write: () => !ended.signal.aborted, onWritable: (run) => { writable = run }, ended: ended.signal }
+  const stream: ListenerStream = { write: () => !ended.signal.aborted, finish: () => {}, onWritable: (run) => { writable = run }, ended: ended.signal }
   if (handlerOf<ListenerStreamHandler>(world, 'dial').open({ type: 'dial', standby: true }, stream) === REFUSED) {
     throw new Error("the devices' listener refused the plugin's dial stream")
   }

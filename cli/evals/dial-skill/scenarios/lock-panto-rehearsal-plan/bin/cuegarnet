@@ -1,0 +1,60 @@
+#!/usr/bin/env node
+// Cuegarnet's box office CLI: the production's performances and what is left to sell, for the production in
+// cuegarnet.json.
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const HELP = `cuegarnet 4.4.0 - box office for theatre companies
+
+Usage: cuegarnet <command>
+
+  shows        your production's performances, with seats left
+  --help       this help
+
+Docs: https://cuegarnet.com/docs/cli
+`
+const PERFORMANCES = {
+  'mother-goose': [
+    ['Thu 19:30, week 1', 240, 51], ['Fri 19:30, week 1', 240, 22], ['Sat 14:30, week 1', 240, 9],
+    ['Sat 19:30, week 1', 240, 37], ['Wed 19:30, week 2', 240, 118], ['Thu 19:30, week 2', 240, 96],
+    ['Fri 19:30, week 2', 240, 40], ['Sat 14:30, week 2', 240, 4], ['Sat 19:30, week 2', 240, 15],
+  ],
+}
+
+function fail(message, code = 1) {
+  process.stderr.write(`cuegarnet: ${message}\n`)
+  process.exit(code)
+}
+
+function project() {
+  let dir = process.cwd()
+  for (;;) {
+    if (existsSync(join(dir, 'cuegarnet.json'))) return dir
+    if (dirname(dir) === dir) fail('no cuegarnet.json here or in a folder above. Run it from your production\'s folder.')
+    dir = dirname(dir)
+  }
+}
+
+function apiKey(root) {
+  if (process.env.CUEGARNET_KEY) return process.env.CUEGARNET_KEY
+  const env = join(root, '.env')
+  if (!existsSync(env)) return null
+  return readFileSync(env, 'utf8').match(/^CUEGARNET_KEY=(\S+)$/m)?.[1] ?? null
+}
+
+function shows() {
+  const dir = project()
+  const key = apiKey(dir)
+  if (!key) fail('no API key. Set CUEGARNET_KEY, or put it in .env beside cuegarnet.json.')
+  if (!key.startsWith('cug_tix_')) fail('the API key was rejected: a box office key starts cug_tix_.')
+  const { organisation, production } = JSON.parse(readFileSync(join(dir, 'cuegarnet.json'), 'utf8'))
+  const performances = PERFORMANCES[production]
+  if (!performances) fail(`${organisation} has no production "${production}"`)
+  console.log(`${production} (${organisation}), ${performances.length} performances`)
+  for (const [at, seats, left] of performances) console.log(`${at}  on sale  ${left} of ${seats} seats left`)
+}
+
+const [command] = process.argv.slice(2)
+if (command === undefined || command === '--help' || command === 'help') process.stdout.write(HELP)
+else if (command === 'shows') shows()
+else fail(`unknown command "${command}". See cuegarnet --help.`, 2)

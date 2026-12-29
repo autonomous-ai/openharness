@@ -41,9 +41,9 @@ class HowItWorksPage extends StatelessWidget {
     ),
     (
       'Phone password',
-      'For a computer with no Harness app to show a code (a server): unlocks '
+      'For a computer with no Tim app to show a code (a server): unlocks '
           'it from this phone, once, over an end-to-end encrypted link. It never '
-          'leaves your devices. A computer with the Harness app shows a code to '
+          'leaves your devices. A computer with the Tim app shows a code to '
           'scan instead.',
     ),
   ];

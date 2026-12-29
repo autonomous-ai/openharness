@@ -1,11 +1,12 @@
 /** Filesystem evidence for binding, declared by each engine and available before optional readers load. */
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import type { Stats } from 'node:fs'
+import type { BigIntStats } from 'node:fs'
 import { readlink, stat } from 'node:fs/promises'
 import { basename, isAbsolute, join, sep } from 'node:path'
 import { promisify } from 'node:util'
-import { identityEntries, identityFile, identityScanBudget, IdentityReadUnavailable } from './identityScan.js'
+import { identityEntries, identityFile, identityScanBudget, IdentityReadUnavailable, listingHeld, mtimeMsUp } from './identityScan.js'
+import { nativeFileKey } from './nativePaths.js'
 
 export type TranscriptLocation = { id: RegExp; root: string } & (
   | { kind: 'direct'; file: readonly string[] }
@@ -18,34 +19,43 @@ export type ProcessSessionLocation = { id: RegExp; root: string; suffix: string 
   | { kind: 'open-lock'; timeoutMs: number }
 )
 
-async function inspect(path: string): Promise<Stats | null> {
-  try { return await stat(path) }
+// A bigint stat: NTFS ids above 2^53 round as Numbers, so two files would read as one (#5007).
+async function inspect(path: string): Promise<BigIntStats | null> {
+  try { return await stat(path, { bigint: true }) }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw new IdentityReadUnavailable('a native location could not be inspected')
   }
 }
-async function fileInfo(path: string): Promise<Stats | null> {
+async function fileInfo(path: string): Promise<BigIntStats | null> {
   const info = await inspect(path)
   if (info && !info.isFile()) throw new IdentityReadUnavailable('a native identity location is not a regular file')
   return info
 }
-const signature = (info: Stats | null) => info && `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
-const fileIdentity = (info: Stats | null) => info && `${info.dev}:${info.ino}`
+const signature = (info: BigIntStats | null) => info && `${nativeFileKey(info)}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`
+const fileIdentity = (info: BigIntStats | null) => info && nativeFileKey(info)
+// A root the stamp saw missing has no time, so it is always listed again: a missing folder lists as empty.
+const stampTime = (info: BigIntStats | null) => info ? mtimeMsUp(info) : null
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 type WorkspaceProof = { path: string; digest: string }
 async function verifyWorkspace(proof: WorkspaceProof): Promise<void> {
   const current = await identityFile(proof.path).catch(() => { throw new IdentityReadUnavailable('a workspace sidecar became unavailable during lookup') })
   if (digest(current) !== proof.digest) throw new IdentityReadUnavailable('a workspace sidecar changed during lookup')
 }
-// Evidence belongs to this one listing, not a cache reused by later polls.
-const groupProofs = new WeakMap<readonly string[], { root: string; signature: string | null }>()
+// Evidence belongs to this one listing, not a cache reused by later polls. A root's signature cannot show a child
+// added in the same Windows clock tick (#4924), so the proof keeps every name the root listed, to list it again when
+// its stamp cannot tell, and the stamp's own time, so a shared listing is judged by when it was taken.
+type GroupProof = {
+  root: string; signature: string | null; names: readonly string[]; mtimeMs: number | null; stampedAt: number
+}
+const groupProofs = new WeakMap<readonly string[], GroupProof>()
 
 /** A complete bounded listing. An unreadable directory is not an empty store. */
 export async function transcriptGroups(home: string, rule: TranscriptLocation): Promise<string[]> {
-  const root = join(home, rule.root), groups: string[] = []
-  const before = signature(await inspect(root))
+  const root = join(home, rule.root), groups: string[] = [], names: string[] = []
+  const stampedAt = Date.now(), first = await inspect(root), before = signature(first), mtimeMs = stampTime(first)
   for await (const entry of identityEntries(root, identityScanBudget())) {
+    names.push(entry.name)
     if (entry.isDirectory()) groups.push(entry.name)
     else if (entry.isSymbolicLink()) {
       const info = await inspect(join(root, entry.name))
@@ -53,9 +63,21 @@ export async function transcriptGroups(home: string, rule: TranscriptLocation): 
       if (info.isDirectory()) groups.push(entry.name)
     }
   }
-  if (signature(await inspect(root)) !== before) throw new IdentityReadUnavailable('the native directory list changed during lookup')
-  groupProofs.set(groups, { root, signature: before })
+  if (signature(await inspect(root)) !== before || !await listingHeld(root, names, mtimeMs, stampedAt)) {
+    throw new IdentityReadUnavailable('the native directory list changed during lookup')
+  }
+  groupProofs.set(groups, { root, signature: before, names, mtimeMs, stampedAt })
   return groups
+}
+
+/** Whether `path` is named as the transcript of conversation `id` in this layout: its last steps are the ones
+ *  `locateTranscript` builds below a root. Windows separates steps with either slash; elsewhere `\` can be part of a name. */
+export function transcriptNamed(rule: TranscriptLocation, id: string, path: string, windows = false): boolean {
+  if (!rule.id.test(id)) return false
+  const named = rule.kind === 'direct' ? [id, ...rule.file]
+    : rule.kind === 'projects' ? [rule.folder, id, `${id}${rule.suffix}`] : [id, rule.file]
+  const steps = path.split(windows ? /[\\/]/ : '/'), at = steps.length - named.length
+  return at > 0 && named.every((step, index) => steps[at + index] === step)
 }
 
 /** One known id in a complete pool. Two different files cannot both be its authoritative transcript. */
@@ -73,10 +95,10 @@ export async function locateTranscript(rule: TranscriptLocation, home: string, i
   const shared = options.groups && groupProofs.get(options.groups)
   const groups = shared?.root === root ? options.groups! : await transcriptGroups(home, rule)
   const proof = groupProofs.get(groups)!
-  const files: { path: string; info: Stats | null }[] = []
+  const files: { path: string; info: BigIntStats | null }[] = []
   // Keep fixed-size digests, not up to 64 KiB of retained text for every project.
   const sidecars: WorkspaceProof[] = []
-  let selected: { path: string; info: Stats; workspace?: WorkspaceProof } | null = null
+  let selected: { path: string; info: BigIntStats; workspace?: WorkspaceProof } | null = null
   for (const group of groups) {
     const directory = join(root, group)
     const path = rule.kind === 'projects'
@@ -101,7 +123,7 @@ export async function locateTranscript(rule: TranscriptLocation, home: string, i
     }
     // Only an existing candidate pays for the registry's synchronous realpath validation.
     if (options.valid && !options.valid(path)) continue
-    if (selected && (selected.info.dev !== info.dev || selected.info.ino !== info.ino)) {
+    if (selected && nativeFileKey(selected.info) !== nativeFileKey(info)) {
       throw new IdentityReadUnavailable('more than one transcript matches the conversation')
     }
     selected ??= { path, info, workspace }
@@ -115,7 +137,11 @@ export async function locateTranscript(rule: TranscriptLocation, home: string, i
   for (const sidecar of sidecars) {
     if (sidecar !== selected?.workspace) await verifyWorkspace(sidecar)
   }
-  if (signature(await inspect(root)) !== proof.signature) throw new IdentityReadUnavailable('the native directory list changed during lookup')
+  // The root is listed again only when the listing's own stamp cannot tell a child added since (#4924).
+  if (signature(await inspect(root)) !== proof.signature
+    || !await listingHeld(root, proof.names, proof.mtimeMs, proof.stampedAt)) {
+    throw new IdentityReadUnavailable('the native directory list changed during lookup')
+  }
   if (!selected) return null
   // Appending conversation records does not change the identity of its file.
   if (fileIdentity(await fileInfo(selected.path)) !== fileIdentity(selected.info)) {
@@ -135,11 +161,12 @@ export async function locateProcessSession(rule: ProcessSessionLocation, home: s
   if (!Number.isSafeInteger(pid) || pid <= 0) return null
   const root = join(home, rule.root)
   if (rule.kind === 'newest-lock') {
-    const before = signature(await inspect(root))
-    const claims: { path: string; id: string; info: Stats | null }[] = []
+    const stampedAt = Date.now(), first = await inspect(root), before = signature(first)
+    const claims: { path: string; id: string; info: BigIntStats | null }[] = [], names: string[] = []
     let best: typeof claims[number] | null = null
     let tied = false
     for await (const entry of identityEntries(root, identityScanBudget())) {
+      names.push(entry.name)
       if (!rule.id.test(entry.name)) continue
       if (entry.isSymbolicLink()) throw new IdentityReadUnavailable('a native session directory is a symbolic link')
       if (!entry.isDirectory()) continue
@@ -147,8 +174,9 @@ export async function locateProcessSession(rule: ProcessSessionLocation, home: s
       const claim = { path, id: entry.name, info: await fileInfo(path) }
       claims.push(claim)
       if (!claim.info) continue
-      if (!best || claim.info.mtimeMs > best.info!.mtimeMs) { best = claim; tied = false }
-      else if (claim.info.mtimeMs === best.info!.mtimeMs) tied = true
+      // In nanoseconds: a bigint stat's mtimeMs is whole milliseconds, so two locks 1 µs apart would read as tied.
+      if (!best || claim.info.mtimeNs > best.info!.mtimeNs) { best = claim; tied = false }
+      else if (claim.info.mtimeNs === best.info!.mtimeNs) tied = true
     }
     if (tied) throw new IdentityReadUnavailable('the newest process lock is ambiguous')
     // A current claim is checked last so no later native await can make its answer stale.
@@ -157,7 +185,11 @@ export async function locateProcessSession(rule: ProcessSessionLocation, home: s
         throw new IdentityReadUnavailable('a process lock changed during lookup')
       }
     }
-    if (signature(await inspect(root)) !== before) throw new IdentityReadUnavailable('the native session directories changed during lookup')
+    // The root's signature misses a session folder added in its clock tick (#4924), so the root is listed again when
+    // its stamp cannot tell.
+    if (signature(await inspect(root)) !== before || !await listingHeld(root, names, stampTime(first), stampedAt)) {
+      throw new IdentityReadUnavailable('the native session directories changed during lookup')
+    }
     if (best && signature(await fileInfo(best.path)) !== signature(best.info)) {
       throw new IdentityReadUnavailable('a process lock changed during lookup')
     }

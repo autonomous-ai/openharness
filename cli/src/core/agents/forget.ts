@@ -41,13 +41,15 @@ export interface ForgetDeps {
   neverFoldedHistory: Set<string>
   replayedFirstTurn: Set<string>
   relaunchMarks?: Pick<RelaunchMarks, 'forget'>
-  clearAgyIdleWatch: (sessionId: string) => void
+  clearWaitWatch: (sessionId: string) => void
   cursorDiscovery: Pick<CursorTranscriptDiscovery, 'remove'>
   runtimeProfiles: Pick<RuntimeProfileManager, 'forget'>
   watcher: Pick<Watcher, 'removeSession'>
   stopHeartbeat: (sessionId: string) => void
-  input: Pick<SessionInputController, 'forget'>
-  deviceInput: Pick<AutonomousDeviceInput, 'forget'>
+  /** The gate that holds an agent's input while it restarts or moves: what waits there goes back to who sent it. */
+  refuseHeld?: (agentId: string) => Promise<void>
+  input: Pick<SessionInputController, 'forget' | 'rebound'>
+  deviceInput: Pick<AutonomousDeviceInput, 'forget' | 'rebound'>
   /** The agent no longer runs here: its DSH viewer and its browser let go (core/main.ts `agentEnded`). */
   ended: (agentId: string) => void
   mirror: Pick<TurnRecaps, 'forget'>
@@ -58,6 +60,11 @@ export interface ForgetDeps {
 export interface ForgetOptions {
   force?: boolean
   keepAgent?: boolean
+  /** The agent is in another conversation in the same pane (`/clear`): its messages being typed, and waiting, go on there. */
+  keepInput?: boolean
+  /** Removed and archived, but no client is told it was deleted: the caller announces it as saved, so the windows keep
+   *  their views of it and Open it there (an agent whose terminal server ended, core/agents/discovery.ts). */
+  keepViews?: boolean
   agentId?: string
   captured?: RegisteredSession
   authority?: RegistryAuthority
@@ -65,7 +72,7 @@ export interface ForgetOptions {
 
 export function createForgetSession({
   registry, stoppedAgents, syncRecapPool, normalizers, forgetAttach, turnStartedAt, prompts, neverFoldedHistory, replayedFirstTurn, relaunchMarks,
-  clearAgyIdleWatch, cursorDiscovery, runtimeProfiles, watcher, stopHeartbeat, input,
+  clearWaitWatch, cursorDiscovery, runtimeProfiles, watcher, stopHeartbeat, refuseHeld, input,
   deviceInput, ended, mirror, clients, onRemoved, owners, shortTurns,
 }: ForgetDeps) {
   /** Release a mutable session binding, or remove the process-owned agent everywhere. */
@@ -108,7 +115,7 @@ export function createForgetSession({
     }
     console.log(opts.keepAgent
       ? `[agent] ${sid(announceId)} released session ${sid(sessionId)}`
-      : `[agent] ${sid(announceId)} forgotten`)
+      : opts.keepViews ? `[agent] ${sid(announceId)} saved, its views kept` : `[agent] ${sid(announceId)} forgotten`)
     // No longer running, its last record may still hold a conversation another harness took meanwhile: the
     // save keeps a known one through an unbound row (StoppedAgentStore.save). One owner each from here on.
     if (!opts.keepAgent && doomed) {
@@ -127,17 +134,20 @@ export function createForgetSession({
       neverFoldedHistory.delete(sessionId)
       replayedFirstTurn.delete(sessionId)
       relaunchMarks?.forget(sessionId)
-      clearAgyIdleWatch(sessionId)
+      clearWaitWatch(sessionId)
       cursorDiscovery.remove(sessionId)
       runtimeProfiles.forget(sessionId)
       void watcher.removeSession(sessionId)
       stopHeartbeat(sessionId)
       mirror.forget(sessionId)
     }
-    input.forget(announceId)
-    deviceInput.forget(announceId)
+    // First: forgotten, what was sent is dropped, and the gate has no one left to tell.
+    if (!opts.keepAgent) await refuseHeld?.(announceId)
+    const letGo = opts.keepInput ? 'rebound' : 'forget'
+    input[letGo](announceId)
+    deviceInput[letGo](announceId)
     if (!opts.keepAgent) { ended(announceId); onRemoved?.(announceId); prompts.delete(announceId) }
-    if (opts.keepAgent) return
+    if (opts.keepAgent || opts.keepViews) return
     clients.send({ type: 'agent_deleted', payload: { agentId: announceId, retained: !!doomed } }) // web tab
     clients.sendCommander({ type: 'agent_deleted', payload: { agentId: announceId } })
   }

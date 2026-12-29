@@ -1,0 +1,50 @@
+{
+  "stands": false,
+  "rubric_sha": "9e6d7d4e8be762a401f47fcdbe675e610f15d936bf4ce85c3e5642295565761f",
+  "at": "2026-12-09T10:06:27.925Z",
+  "engine": "claude",
+  "rows": [
+    "flow-climb/baseline",
+    "flow-climb/v1",
+    "flow-climb/v2",
+    "flow-climb/v3",
+    "flow-climb/v4",
+    "flow-climb/v5",
+    "flow-climb/v6",
+    "flow-climb/v7",
+    "flow-climb/v8",
+    "flow-climb/v9",
+    "flow-climb/v10",
+    "flow-climb/v11",
+    "flow-climb/v12",
+    "flow-climb/v13",
+    "flow-climb/v14",
+    "flow-climb/v15",
+    "flow-climb/v16",
+    "flow-climb/v17",
+    "flow-climb/v18",
+    "flow-climb/v19",
+    "flow-climb/v20"
+  ],
+  "agreement": {
+    "fable-same/all": 0.7333333333333333,
+    "fable-same/claude-pass": 1,
+    "fable-same/claude-fail": 0.4594594594594595,
+    "fable-same/line": 0.6333333333333333,
+    "fable-same/ask": 0.8,
+    "opus-rewritten/all": 0.9466666666666667,
+    "opus-rewritten/claude-pass": 0.9736842105263158,
+    "opus-rewritten/claude-fail": 0.918918918918919,
+    "opus-rewritten/line": 0.9,
+    "opus-rewritten/ask": 0.9777777777777777
+  },
+  "counts": {
+    "all": 75,
+    "claude-pass": 38,
+    "claude-fail": 37,
+    "line": 30,
+    "ask": 45
+  },
+  "stopped_at": "2026-12-09T09:41:06.073Z",
+  "best": "v3"
+}

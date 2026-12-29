@@ -18,6 +18,10 @@ const int e2eVersion = 1;
 const Set<String> encryptedDownTypes = {
   'harness_devices_list',
   'harness_device_settings',
+  // What a closing agent started, and Only's keep (`AppNotifier.childrenOf`, `keepChildren`). The CLI
+  // refuses Agent Messages unsealed (messages/wire.ts): sent in the clear, every close of a harness
+  // would warn that its children could not be checked.
+  'agent_messages',
   'message',
   'question_response',
   'agents_list',
@@ -48,6 +52,10 @@ const Set<String> encryptedDownTypes = {
   'agent_read_file',
   'fs_list_dir',
   'project_preview',
+  // A clone followed and cancelled (CLI services/workspaces.ts): the address a person typed and the
+  // repository it clones. A `MACHINE_REQUESTS` type in the CLI, listed before the phone sends it.
+  'project_clone_watch',
+  'project_clone_cancel',
   // The branches of a folder on that machine, for the New Harness form
   // (`AppNotifier.readGitProject`).
   //
@@ -76,12 +84,22 @@ const Set<String> encryptedDownTypes = {
   // A sign-in this phone caught for a page a harness's program opened (`AppNotifier.browserCallback`): it
   // carries the code. A `MACHINE_REQUESTS` type in the CLI.
   'browser_callback',
-  // Claude Code or Codex signed in from Chat UI (`AppNotifier.engineSignIn`, CLI services/engineProbe.ts): its page,
-  // its redirect and its code. A `MACHINE_REQUESTS` type in the CLI.
+  // Claude Code or Codex signed in from Accounts or Chat UI (`AccountsController.askSignIn`, CLI
+  // services/engineProbe.ts): its page, its redirect and its code. A `MACHINE_REQUESTS` type in the CLI.
   'engine_sign_in',
   // A Harness OS computer managed from here (`AppNotifier.osDevice`, CLI services/osDevice.ts): its
   // update, and its Wi-Fi with the password. A `MACHINE_REQUESTS` type in the CLI.
   'os_device',
+  // A computer's Claude Code and Codex accounts (CLI services/accounts.ts): names, emails and folders.
+  // `MACHINE_REQUESTS` types in the CLI.
+  'accounts_list',
+  'accounts_update',
+  'accounts_add',
+  'accounts_remove',
+  'accounts_choices',
+  'accounts_switch',
+  'claude_profiles_list',
+  'claude_profile_link',
   'codex_profiles_list',
   'codex_profile_link',
   // Asks the machine to read its OWN agent accounts' usage (cli/src/lib/accountUsage.ts). Missing
@@ -110,6 +128,14 @@ const Set<String> encryptedDownTypes = {
   'terminal_scroll',
   'terminal_chunked_upload_begin',
   'terminal_chunked_upload_cancel',
+  // Another account's harness, opened through one of the account's own computers
+  // (`sharing/shared_window.dart`): which share, on whose machine. The computer's gateway takes it
+  // sealed only, and the relay never learns it.
+  'shared_window_open',
+  // A shared agent's chat, asked on that window (`SharedWindow.request`): which agent, and what the
+  // guest typed. Sealed as the open is.
+  'observer_chat_read',
+  'observer_chat_send',
   'p2p_offer',
   'p2p_answer',
   'p2p_ice_candidate',

@@ -9,7 +9,7 @@
 # it could not keep to itself. Every app it runs is a test build whose bundle id is ai.autonomous.harness.device.e2e,
 # run from its own folder with a scratch HOME (and CFFIXED_USER_HOME, which AppKit and WebKit read) and state that says
 # the login item is done, so it never meets the installed Harness Device, its folders or its login item, and never
-# registers one. Only its (empty) defaults land in the account's own Preferences, under that bundle id, and go with the
+# registers one: the menu's row, read of the test's own id, is off. Only its (empty) defaults land in the account's own Preferences, under that bundle id, and go with the
 # run. It reaches no CLI but the fake, no account and no backend, and ends only the processes it started.
 set -euo pipefail
 
@@ -182,7 +182,7 @@ if [[ -z "$update" ]]; then
   # The desktop app's row follows what AppKit says of it on this Mac, as the app reads it.
   desktop="$(osascript -l JavaScript -e 'ObjC.import("AppKit");
     $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier("ai.autonomous.harness").isNil() ? "" : "y"')"
-  menu="menu: Plug in your device | Sign in… | ${desktop:+Open Harness | }Export logs | About | Quit"
+  menu="menu: Plug in your device | Sign in… | Start at login | ${desktop:+Open Tim | }Export logs | About | Quit"
 
   launch HARNESS_DEVICE_CLI="$fake_cli" FAKE_HARNESS="$fake"
   waits logged "$menu" || fail "the menu reads ${menu#menu: }"

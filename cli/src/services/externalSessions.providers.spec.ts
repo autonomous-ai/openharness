@@ -2,7 +2,7 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { claudeProvider } from '../lib/sessionSearch/externals/claude.js'
 import { codexProvider } from '../lib/sessionSearch/externals/codex.js'
 import { grokProvider } from '../lib/sessionSearch/externals/grok.js'
@@ -10,7 +10,14 @@ import type { ProcessView, RunningProcess } from '../lib/sessionSearch/externals
 import { createExternalSessions } from './externalSessions.js'
 
 const roots: string[] = []
-afterEach(() => { for (const path of roots.splice(0)) rmSync(path, { recursive: true, force: true }) })
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => {
+  vi.unstubAllEnvs()
+  for (const path of roots.splice(0)) rmSync(path, { recursive: true, force: true })
+})
 const id = '11111111-1111-4111-8111-111111111111', started = 1_787_839_600_000
 const json = (path: string, value: unknown) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, JSON.stringify(value) + '\n') }
 function setup(engine: 'claude' | 'grok') {

@@ -20,7 +20,7 @@ import { hostname } from 'os'
 import { backendName, env } from '../config/env.js'
 import { tuiPresence, WINDOW_SURFACES, type LocalWindows, type WindowSurface } from '../lib/windowSurfaces.js'
 import { AuthSessionError } from '../lib/authSession.js'
-import { AuthSessionManager } from '../lib/authRefresh.js'
+import { AuthSessionManager, renewalReason } from '../lib/authRefresh.js'
 import { backendHttpBase } from '../lib/backendHttpBase.js'
 import { BACKEND_IDLE_DEADLINE_MS, watchSocketLiveness, type LivenessWatch } from '../lib/wsLiveness.js'
 import { decodeTerminalHop, TerminalHopDirection } from '../lib/terminalBinary.js'
@@ -46,7 +46,13 @@ const MAX_DELAY_MS = 30_000
 // showed 76% of relay sockets living under a second (#1795). A link that outlived the longest wait was
 // a real connection.
 const STABLE_MS = MAX_DELAY_MS
+/** A reason for no renewal that comes back is said again only after this: one that changes with each try, for hours, would
+ *  fill the log (38 lines in 9 minutes, measured). */
+const REASON_AGAIN_MS = 10 * 60_000
 const QUEUE_MAX = 2_000
+/** How long a stop waits for what is queued to go out. Local writes take far less; a socket that takes nothing must not
+ *  hold the process's own stop, which has a moment for everything. */
+export const DRAIN_WITHIN_MS = 250
 
 export type OutboundEnvelope = Record<string, unknown>
 
@@ -109,6 +115,15 @@ export class UpstreamLink {
   private connecting = false
   /** A 401 on the upgrade is being answered with a token refresh; that refresh owns the next connect. */
   private retryingAuth = false
+  /** Why the sign-in is not renewed, as the log last said it: forgotten once a token is had. */
+  private notRenewed: string | null = null
+  /** When each reason was last said: a handful, each a kind of error or a status. */
+  private readonly reasonSaidAt = new Map<string, number>()
+  /** The token the backend last refused: read again from disk, it is not a token had. */
+  private refusedToken: string | null = null
+  /** When the link was lost or its first try failed; null while it is up. By `Date`, the one clock that counts a sleep
+   *  on every platform. */
+  private awaySince: number | null = null
   private readonly auth: Pick<AuthSessionManager, 'accessToken'>
   /** Constructor-without-auth is retained for isolated unit tests only. */
   private readonly testToken?: string
@@ -119,6 +134,10 @@ export class UpstreamLink {
   /** The pending redial, kept so a stop cancels it rather than leaving the process waiting up to 30 s. */
   private redialTimer: NodeJS.Timeout | null = null
   private closed = false
+  /** The stop under way or done: a second one waits for the same end. */
+  private stopping: Promise<void> | null = null
+  /** Set while a stop waits for the queue: told once nothing more will go out. */
+  private drained: (() => void) | null = null
   private queue: QueueItem[] = []
   private draining = false
   private nextQueueId = 1
@@ -175,15 +194,18 @@ export class UpstreamLink {
       token = this.testToken ?? await this.auth.accessToken()
     } catch (err) {
       this.connecting = false
+      this.awaySince ??= Date.now()
       this.events.status(false)
       // Anything but a rejected refresh token (the backend down, another process refreshing) re-enters
       // the backoff: a flat second had every signed-in machine asking /api/auth/refresh once a second
       // for as long as the backend was away.
       // Nor does one SSO has stopped confirming ("sign in again"): it waits the longest, until the person signs in.
       const delay = err instanceof AuthSessionError && (err.code === 'INVALID_REFRESH' || err.code === 'SIGN_IN_AGAIN') ? MAX_DELAY_MS : reconnectDelay(this.attempts++)
+      this.sayNotRenewed(err, delay)
       if (!this.closed) this.redialIn(delay)
       return
     }
+    if (token !== this.refusedToken) this.notRenewed = null
     if (this.closed) { this.connecting = false; return }
     // On timeout `ws` emits 'error' ("Opening handshake has timed out") then 'close', which lands in
     // onGone below and re-enters the ordinary backoff — the same path a refused connection takes.
@@ -194,7 +216,9 @@ export class UpstreamLink {
     ws.on('open', () => {
       this.openedAt = Date.now()
       // `harness start` waits for the marker (lib/daemonLaunch.ts); the URL names this computer's hostname.
-      console.log(`[backend] connected · ${backendName(this.url)}`)
+      const away = this.awaySince === null ? '' : ` · back after ${Math.round(Math.max(0, Date.now() - this.awaySince) / 1000)}s`
+      this.awaySince = null
+      console.log(`[backend] connected · ${backendName(this.url)}${away}`)
       this.events.status(true)
       this.drainQueue()
       this.events.up()
@@ -241,11 +265,15 @@ export class UpstreamLink {
     const onGone = (why: string): void => {
       if (this.ws !== ws) return
       this.ws = null
+      this.awaySince ??= Date.now()
       if (this.openedAt && Date.now() - this.openedAt >= STABLE_MS) this.attempts = 0
       this.openedAt = 0
       if (this.heartbeat) { this.heartbeat.stop(); this.heartbeat = null }
       if (this.appPing) { clearInterval(this.appPing); this.appPing = null }
       this.draining = false
+      // A stopped link says nothing more: the backend closes it when this machine's next link connects, and its
+      // "disconnected" would come after that one's "connected".
+      if (this.stopping) { this.drained?.(); return }
       this.events.gone()
       this.events.status(false)
       if (this.closed) return
@@ -272,9 +300,11 @@ export class UpstreamLink {
       // session is over; everything else is a transient and re-enters the backoff.
       if (/Unexpected server response: 401\b/.test(msg) && !this.retryingAuth) {
         this.retryingAuth = true
+        this.refusedToken = token
         void this.auth.accessToken({ force: true, failedToken: token })
           .then(() => {
             this.retryingAuth = false
+            this.notRenewed = null
             if (this.closed) return
             // onGone has normally run by now (the close lands long before a network round trip
             // returns); if this socket is somehow still ours, let go of it before dialing again.
@@ -290,6 +320,7 @@ export class UpstreamLink {
             this.retryingAuth = false
             // No session to refresh, or a refresh token the backend rejects: the session is over.
             if (error instanceof AuthSessionError && (error.code === 'INVALID_REFRESH' || error.code === 'MISSING')) {
+              this.sayNotRenewed(error)
               this.closed = true
               this.events.revoked()
               return
@@ -297,7 +328,7 @@ export class UpstreamLink {
             if (this.closed) return
             if (this.ws === ws) { this.ws = null; try { ws.terminate() } catch { /* ignore */ } }
             const delay = reconnectDelay(this.attempts++)
-            console.log(`[backend] token refresh failed (${errorKind(error)}) — retrying in ${Math.round(delay / 1000)}s (attempt ${this.attempts})`)
+            this.sayNotRenewed(error, delay)
             this.redialIn(delay)
           })
       } else if (/Unexpected server response: 40[13]\b/.test(msg)) {
@@ -314,6 +345,18 @@ export class UpstreamLink {
     })
   }
 
+  /** Say why the sign-in was not renewed, once for each change of reason, and one that comes back once in 10 minutes: the
+   *  tries go on for as long as it lasts. With no [delay] the link stops here. A link stopped already says nothing. */
+  private sayNotRenewed(error: unknown, delay?: number): void {
+    const reason = renewalReason(error)
+    if (this.closed || reason === this.notRenewed) return
+    const now = Date.now()
+    if (delay !== undefined && Math.abs(now - (this.reasonSaidAt.get(reason) ?? -Infinity)) < REASON_AGAIN_MS) return
+    this.notRenewed = reason
+    this.reasonSaidAt.set(reason, now)
+    console.log(`[backend] sign-in not renewed (${reason})${delay === undefined ? '' : ` — next try in ${Math.round(delay / 1000)}s`}`)
+  }
+
   private redialIn(delay: number): void {
     this.cancelRedial()
     this.redialTimer = setTimeout(() => { this.redialTimer = null; this.connect() }, delay)
@@ -326,11 +369,23 @@ export class UpstreamLink {
     if (this.redialTimer) { clearTimeout(this.redialTimer); this.redialTimer = null }
   }
 
-  stop(): void {
-    this.closed = true
-    this.cancelRedial()
+  /** Stop, once what is queued has gone out: the last answers before an update are behind other frames. With nothing
+   *  queued, or no open socket to send it on, the link closes before this returns. */
+  stop(): Promise<void> {
+    return this.stopping ??= this.drainAndClose()
+  }
+
+  private async drainAndClose(): Promise<void> {
+    this.close()
     if (this.heartbeat) this.heartbeat.stop()
     if (this.appPing) clearInterval(this.appPing)
+    if (this.isConnected() && this.queue.length) {
+      await new Promise<void>((resolve) => {
+        const giveUp = setTimeout(resolve, DRAIN_WITHIN_MS)
+        this.drained = () => { clearTimeout(giveUp); resolve() }
+      })
+    }
+    if (this.queue.length) console.warn(`[backend] link stopped; dropped ${this.queue.length} queued frame(s)`)
     try { this.ws?.close() } catch { /* ignore */ }
     this.ws = null
   }
@@ -406,11 +461,14 @@ export class UpstreamLink {
           this.draining = false
           console.error(`[backend] queued send failed (id=${item.id}, attempts=${item.attempts}):`, errorKind(err))
           try { ws.close() } catch { /* ignore */ }
+          this.drained?.()
           return
         }
         if (this.queue[0] === item) this.queue.shift()
         this.draining = false
         this.drainQueue()
+        // Nothing went out after it: the queue is empty, or the socket takes no more.
+        if (!this.draining) this.drained?.()
       })
     } catch (err) {
       item.attempts++

@@ -7,8 +7,7 @@
 import { join } from 'node:path'
 import { externalEvidenceActive, externalReadFailed } from '../../lib/sessionSearch/evidence.js'
 
-import { agentCommandOwnershipSnapshot } from '../../lib/engineBin.js'
-import { absoluteFolder, entries, fileStamp, firstLine, parseLine, readHead, readJson, readTail, readText, record, text } from '../../lib/sessionSearch/externals/support.js'
+import { absoluteFolder, entries, fileStamp, firstLine, ownershipOf, parseLine, readHead, readJson, readTail, readText, record, text } from '../../lib/sessionSearch/externals/support.js'
 import { argvTokens, commandOf, engineProcessMatch, resumeSessionId } from '../../lib/processTable.js'
 import {
   type ExternalEngine, type ExternalOrigin, type ExternalProvider, type ExternalSession, type OwnerClaim, type Ownership, type ProcessView,
@@ -174,7 +173,7 @@ async function recordOwners(engine: ExternalEngine, owners: Extract<Owners, { re
     const records = (await entries(dir)).filter((file) => file.isFile() && file.name.endsWith(owners.suffix))
     if (!records.length) continue
     const processes = new Map((await view.list()).map((process): [number, RunningProcess] => [process.pid, process]))
-    const ownership = agentCommandOwnershipSnapshot()
+    const ownership = await ownershipOf(view)
     for (const file of records) {
       const path = join(dir, file.name)
       const row = record(await readJson(path))
@@ -200,7 +199,7 @@ async function recordOwners(engine: ExternalEngine, owners: Extract<Owners, { re
   }
   const unresolved: Array<{ pid: number; named?: string }> = []
   if (externalEvidenceActive()) {
-    const ownership = agentCommandOwnershipSnapshot()
+    const ownership = await ownershipOf(view)
     for (const process of await view.list()) {
       if (!view.alive(process.pid) || engineProcessMatch(process, engine as never, ownership).score <= 0) continue
       const ids = new Set(claims.filter(claim => claim.pid === process.pid).map(claim => claim.sessionId))
@@ -227,7 +226,7 @@ async function openFileOwners(engine: ExternalEngine, open: Extract<Owners, { op
   const held = await view.openFilesOf(open.commands)
   if (!held.size) return claims
   const processes = new Map((await view.list()).map((row): [number, RunningProcess] => [row.pid, row]))
-  const ownership = agentCommandOwnershipSnapshot()
+  const ownership = await ownershipOf(view)
   for (const [pid, files] of held) {
     const records = files.filter(path => open.id.test(path) && path.includes(open.contains))
     if (!records.length) continue

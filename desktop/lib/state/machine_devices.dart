@@ -11,6 +11,13 @@ const otherAccountMessage =
     'The device list now belongs to a different account than the one you signed in with. '
     'Sign in again to switch accounts.';
 
+/// What a press that could not be saved says.
+const deviceUnsavedMessage = 'Couldn’t save that. Try again.';
+
+/// What a removal of [name] says when nobody answered it.
+String removalAskedMessage(String name) =>
+    'Asked to remove $name. Not confirmed yet.';
+
 /// Asks the person one yes/no question: [title], [detail], and the confirming [action]. True only on
 /// the confirming button.
 typedef DeviceConfirm = Future<bool> Function(
@@ -34,20 +41,16 @@ class MachineDevices extends ChangeNotifier {
   AccountDevices? devices;
   bool loaded = false;
 
+  /// The last read failed. What the one before it said stays.
+  bool unread = false;
+
   /// Bumped on every read that lands, so a row built from the last one knows it is stale.
   int stamp = 0;
   int _revision = -1;
   bool _started = false, _disposed = false, _reading = false, _again = false;
 
-  /// Whether the first read marks the devices it shows as seen. True when the person opened
-  /// Machines; false when the picker opened on its own (a machine asking to be linked), which nobody
-  /// chose to look at.
-  bool markSeen = true;
-  bool _marked = false;
-
-  /// The devices that were new when the list opened: they keep their `New` mark for the visit, though
-  /// opening the list clears the banner that announced them.
-  final Set<String> newPubs = {};
+  /// Said to be the person's own, until the list read after says so.
+  final _settled = <String>{};
   final Set<String> removing = {};
   bool removingUnused = false;
   String? error;
@@ -55,13 +58,15 @@ class MachineDevices extends ChangeNotifier {
   /// The error is a state to review again (another account, a list that changed), not a failure: amber.
   bool errorIsNotice = false;
 
+  /// The key of the device whose removal the error says is not confirmed yet.
+  String? _asked;
+
   /// "Got it" was pressed on the baseline notice: hidden at once, whatever the write takes.
   bool baselineDone = false;
 
   void start() {
     if (_started || _disposed) return;
     _started = true;
-    newPubs.addAll(app.newDevices.map((d) => d.pub));
     app.addListener(_appChanged);
     unawaited(load());
   }
@@ -82,37 +87,25 @@ class MachineDevices extends ChangeNotifier {
     }
     _reading = true;
     _revision = app.devicesRevision;
-    List<String>? banner;
     AccountDevices? next;
-    var read = false;
+    final readable = app.accountDevicesReadable;
     try {
-      if (app.accountDevicesReadable) {
-        next = await app.loadDevices(onListed: (b) => banner = b);
-        read = true;
-      }
+      if (readable) next = await app.loadDevices();
     } catch (_) {
-      next = null;
+      // Said on the page.
     }
     _reading = false;
     if (_disposed) return;
-    devices = next;
+    unread = readable && next == null;
+    if (!unread) devices = next;
     loaded = true;
     stamp++;
-    // What the log kept as new (it outlives the banner and a restart) is marked alongside the
-    // banner's — on every read, so a device that turns up while the list is open is marked too.
-    if (next != null) newPubs.addAll(next.pending);
-    newPubs.addAll(app.newDevices.map((d) => d.pub));
-    _changed();
-    // Looking at the list IS reviewing the new devices: the banner that pointed here is done. After
-    // the first read that answered, so the pending keys are in [newPubs] before they are marked seen.
-    if (read && next != null && markSeen && !_marked) {
-      _marked = true;
-      app.seenNewDevices(
-        pending: next.pending,
-        shown: banner,
-        departed: next.departed,
-      );
+    _settled.clear();
+    if (_asked case final asked?
+        when !unread && !app.removalAsked(asked, devices)) {
+      _say(null);
     }
+    _changed();
     if (_again) {
       _again = false;
       unawaited(load());
@@ -121,8 +114,25 @@ class MachineDevices extends ChangeNotifier {
 
   AccountDevice? get self => devices?.self;
 
-  /// The account's key for the machine [machineId], when it has one.
-  AccountDevice? forMachine(String machineId) {
+  /// The account's key for the machine [machineId], when it has one. This computer's is its own key, never
+  /// another that holds its place on the list.
+  AccountDevice? forMachine(String machineId) =>
+      isThisComputer(machineId) ? self : _listedFor(machineId);
+
+  /// This computer's own code, when [machineId] is this computer and its key is not on the list.
+  String? ownCodeOf(String machineId) =>
+      self == null && isThisComputer(machineId) ? devices?.ownCode : null;
+
+  /// By its own daemon's word: the id it goes by, or the key it says holds its place. The account's list of
+  /// machines counts only until the daemon is found.
+  bool isThisComputer(String machineId) {
+    final holder = devices?.conflict?.pub;
+    if (holder != null && _listedFor(machineId)?.pub == holder) return true;
+    if (app.ownDaemonMachineId case final own?) return own == machineId;
+    return app.stateOf(machineId)?.isLocalMachine == true;
+  }
+
+  AccountDevice? _listedFor(String machineId) {
     if (machineId.isEmpty) return null;
     for (final d in devices?.devices ?? const <AccountDevice>[]) {
       if (d.isMachine && d.machineId == machineId) return d;
@@ -146,13 +156,38 @@ class MachineDevices extends ChangeNotifier {
     bool own(AccountDevice d) =>
         !d.isMachine || !machineIds.contains(d.machineId);
     return [
-      if (list.self case final self? when own(self)) self,
-      for (final d in list.listed(newPubs))
+      if (list.self case final self?
+          when own(self) && !machineIds.any(isThisComputer))
+        self,
+      for (final d in list.listed())
         if (own(d)) d,
     ];
   }
 
-  bool isNew(AccountDevice d) => newPubs.contains(d.pub) || d.pending;
+  /// Until "It's mine" or Remove, and as long as it waits for its link.
+  bool isNew(AccountDevice d) =>
+      app.waitsForLink(d) || (d.pending && !_settled.contains(d.pub));
+
+  /// "It's mine" is offered on [d].
+  bool canBeMine(AccountDevice d) =>
+      !d.self && isNew(d) && !app.waitsForLink(d);
+
+  /// What [d] waits for, when it waits for its link.
+  String? waitsLine(AccountDevice d) => app.waitsForLink(d)
+      ? d.waitsSentence(
+          d.label.trim().isEmpty ? 'Unnamed device' : d.label.trim(),
+        )
+      : null;
+
+  /// Its removal was asked for, and is not confirmed yet.
+  bool removalAsked(AccountDevice d) => app.removalAsked(d.pub, devices);
+
+  /// The same of the computer [machineId], also once its key is off a list that proves nothing.
+  bool computerRemovalAsked(String machineId) =>
+      switch (app.computersAsked[machineId]) {
+        final pub? => app.removalAsked(pub, devices),
+        null => false,
+      };
 
   /// What the row under the device's name says: `App · active now`, `Computer · added 2 days ago`, and
   /// whether it is this one, new or suspended.
@@ -160,6 +195,7 @@ class MachineDevices extends ChangeNotifier {
     deviceDetailLine(
       d,
       now: now ?? DateTime.now(),
+      asked: removalAsked(d),
       sameName: devices?.sharedNames.contains(d.label.trim()) ?? false,
     ),
     if (d.self) 'This device',
@@ -187,15 +223,27 @@ class MachineDevices extends ChangeNotifier {
   }
 
   /// "It's mine" on a device that is new: it stops being announced. A suspension it shows is lifted.
-  void mine(AccountDevice d) {
-    app.dismissNewDevice(d.pub, liftSuspension: d.suspended);
-    newPubs.remove(d.pub);
+  Future<void> mine(AccountDevice d) async {
+    _settled.add(d.pub);
+    _say(null);
+    stamp++;
+    _changed();
+    if (await app.dismissNewDevice(d.pub, liftSuspension: d.suspended)) return;
+    _settled.remove(d.pub);
+    _say(deviceUnsavedMessage);
+    stamp++;
     _changed();
   }
 
   void _say(String? message, {bool notice = false}) {
     error = message;
     errorIsNotice = notice;
+    _asked = null;
+  }
+
+  void _sayAsked(String pub, String name) {
+    _say(removalAskedMessage(name), notice: true);
+    _asked = pub;
   }
 
   /// Signs [d] out of the account on every device. Null when done, else why not.
@@ -206,35 +254,50 @@ class MachineDevices extends ChangeNotifier {
     _changed();
     String? failure;
     try {
-      failure = await app.removeDevice(d.pub);
+      failure = await app.removeDevice(d.pub, machineId: d.machineId);
     } catch (_) {
       failure = 'UNREACHABLE';
     }
     removing.remove(d.pub);
-    if (failure != null) _say('Couldn’t remove $name ($failure). Try again.');
+    if (failure == AppNotifier.removalUnconfirmed) {
+      _sayAsked(d.pub, name);
+    } else if (failure != null) {
+      _say('Couldn’t remove $name ($failure). Try again.');
+    }
     _changed();
     return failure == null ? null : error;
   }
 
   /// A computer out of the account: signs [device] out when it is known, then deletes the machine
-  /// record [machineId]. Null when both are done, else why not. A sign-out that fails stops before the
-  /// record is touched.
+  /// record [machineId]. Null when both are done, else why not. A sign-out that fails, or is not confirmed
+  /// yet, stops before the record is touched; the second is said on the page ([error]).
   Future<String?> removeComputer({
     required String machineId,
     required String name,
     AccountDevice? device,
   }) async {
+    // Its key is off a list that proves nothing: the record waits for one that does.
+    if (device == null && computerRemovalAsked(machineId)) {
+      _sayAsked(app.computersAsked[machineId]!, name);
+      _changed();
+      return null;
+    }
     if (device != null) {
       removing.add(device.pub);
       _changed();
       String? failure;
       try {
-        failure = await app.removeDevice(device.pub);
+        failure = await app.removeDevice(device.pub, machineId: machineId);
       } catch (_) {
         failure = 'UNREACHABLE';
       }
       removing.remove(device.pub);
       _changed();
+      if (failure == AppNotifier.removalUnconfirmed) {
+        _sayAsked(device.pub, name);
+        _changed();
+        return null;
+      }
       if (failure != null) {
         return 'Couldn’t sign $name out ($failure). Try again.';
       }
@@ -246,7 +309,7 @@ class MachineDevices extends ChangeNotifier {
         : '$name is signed out, but its machine record could not be deleted ($failure). Try again.';
   }
 
-  /// Signs out every app unused for 90 days, after [confirm].
+  /// Signs out every app unused for 90 days, after [confirm], up to the first one nobody answers for.
   Future<void> removeUnused(DeviceConfirm confirm) async {
     final list = unused();
     if (list.isEmpty || removingUnused) return;
@@ -263,21 +326,27 @@ class MachineDevices extends ChangeNotifier {
     _say(null);
     _changed();
     final failed = <String>[];
+    AccountDevice? asked;
     for (final d in list) {
       String? failure;
       try {
-        failure = await app.removeDevice(d.pub);
+        failure = await app.removeDevice(d.pub, machineId: d.machineId);
       } catch (_) {
         failure = 'UNREACHABLE';
+      }
+      // The backend does not answer: the rest would each wait as long.
+      if (failure == AppNotifier.removalUnconfirmed) {
+        asked = d;
+        break;
       }
       if (failure != null) failed.add(d.label.isEmpty ? 'an app' : d.label);
     }
     removingUnused = false;
-    _say(
-      failed.isEmpty
-          ? null
-          : 'Couldn’t remove ${failed.join(', ')}. Try again.',
-    );
+    if (failed.isNotEmpty) {
+      _say('Couldn’t remove ${failed.join(', ')}. Try again.');
+    } else if (asked != null) {
+      _sayAsked(asked.pub, asked.label.isEmpty ? 'an app' : asked.label);
+    }
     _changed();
   }
 

@@ -10,6 +10,7 @@ import { handoffSessionFact, HandoffError as PublicationError } from './handoffA
 import { conversationReads } from '../core/conversationQueries.js'
 import { redactSecretsInText } from './redactSecrets.js'
 import { LOADED_HANDOFF_MS, LOADED_HANDOFF_TEST_MS } from '../testing/handoffLimits.js'
+import { loopHold } from '../testing/loopHold.js'
 import type { LiveEvent } from './normalize.js'
 import type { RegisteredSession } from './registry.js'
 import type { IndexedTurn } from './sessionSearch/turns.js'
@@ -100,7 +101,8 @@ let root: string
 let ws: string
 let outside: string
 beforeEach(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), 'agent-handoff-')))
+  // The temp folder as git and the review name it: a runner's TEMP can be 8.3 (RUNNER~1), which JS realpathSync keeps.
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), 'agent-handoff-')))
   ws = join(root, 'ws')
   outside = join(root, 'outside')
   mkdirSync(ws)
@@ -328,10 +330,16 @@ describe('redactHandoffSecrets', () => {
   })
 
   it('does not spend quadratic time on a line of leading spaces', () => {
-    const started = performance.now()
+    // This process's CPU time, not the wall clock, which counts the time a loaded Mac keeps it waiting (101 ms at load
+    // 13-31, #4961). The two linear passes spend 3-12 ms of it; a backtracking regex quadratic in the run, as
+    // `/[ \t]+$/` on these 200,000 spaces, spends about 24 s (1.5 s at 50,000, on the same Mac): 1 s lies between.
+    const started = process.cpuUsage()
     redactHandoffSecrets(`${' '.repeat(200_000)}!\n-----END X-----`)
+    // The process is off the CPU for 100 ms between the passes, as on a loaded Mac.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
     redactHandoffSecrets(`${' '.repeat(200_000)}-----END X-----`)
-    expect(performance.now() - started).toBeLessThan(100)
+    const spent = process.cpuUsage(started)
+    expect((spent.user + spent.system) / 1_000).toBeLessThan(1_000)
   })
 
   it('secureText also applies the shared redaction', () => {
@@ -479,13 +487,18 @@ describe('prepareAgentHandoff: a repository', () => {
     expect(readFileSync(join(ws, '.git', 'info', 'exclude'), 'utf8')).toContain('**/.harness/handoff/')
   })
 
-  it('keeps the folder out of git, once, and locks the files down', async () => {
+  it('keeps the folder out of git, once', async () => {
     await prepareAgentHandoff(depsFor([session()]), request(cid(1)))
     await prepareAgentHandoff(depsFor([session()]), request(cid(2)))
     const exclude = readFileSync(join(ws, '.git', 'info', 'exclude'), 'utf8')
     expect(exclude.split('\n').filter((line) => line === '**/.harness/handoff/')).toHaveLength(1)
     expect(git('status', '--porcelain', '--untracked-files=all')).not.toContain('.harness')
     expect(readFileSync(join(hdir(), '.gitignore'), 'utf8')).toBe('*\n')
+  })
+
+  // Windows has no POSIX mode: Node reports 0o666 for a writable file there and 0o777 for a folder.
+  it.skipIf(process.platform === 'win32')('locks the files down', async () => {
+    await prepareAgentHandoff(depsFor([session()]), request(cid(1)))
     expect(mode(mdOf(cid(1)))).toBe(0o600)
     expect(mode(join(hdir(), `agent-1-${cid(1)}.transcript.md`))).toBe(0o600)
     expect(mode(join(ws, '.harness'))).toBe(0o700)
@@ -667,7 +680,8 @@ describe('prepareAgentHandoff: a repository', () => {
     expect(transcript).toContain('Tail sentence.')
   })
 
-  it('starts no git after a TIMEOUT', async () => {
+  // The fake git is a POSIX shell script, which Windows cannot run as a program.
+  it.skipIf(process.platform === 'win32')('starts no git after a TIMEOUT', async () => {
     const log = join(root, 'git.log')
     writeFileSync(log, '')
     const lines = () => readFileSync(log, 'utf8').split('\n').filter(Boolean)
@@ -692,7 +706,8 @@ describe('prepareAgentHandoff: a repository', () => {
   }, 30_000)
 
   // The git limits are raised: under a loaded suite a 2 s limit made the repository look "unclear" and nothing was written.
-  it('says a git field is not available when its command failed, and "(none)" when it ran and found nothing', async () => {
+  // The fake git is a POSIX shell script, which Windows cannot run as a program.
+  it.skipIf(process.platform === 'win32')('says a git field is not available when its command failed, and "(none)" when it ran and found nothing', async () => {
     const failed = await prepareAgentHandoff(depsFor([session()], { git: fakeGit('case " $* " in *" status "*) exit 1;; esac'), gitTimeoutMs: 30_000, deadlineMs: 60_000 }), request(cid(1)))
     expect(failed.file).not.toBeNull()
     const broken = readFileSync(mdOf(cid(1)), 'utf8')
@@ -706,7 +721,8 @@ describe('prepareAgentHandoff: a repository', () => {
     expect(section(clean, 'Uncommitted changes', 'Diff against HEAD')).not.toMatch(/not available/)
   })
 
-  it('finds the exclude file with the same git environment it found the repository with', async () => {
+  // The fake git is a POSIX shell script, which Windows cannot run as a program.
+  it.skipIf(process.platform === 'win32')('finds the exclude file with the same git environment it found the repository with', async () => {
     // A git that only works with the user's own config (as a repo needing safe.directory does): refuses when
     // handed the bare-config environment `publish.ts` gives its own git calls.
     const picky = fakeGit('if [ -n "$GIT_CONFIG_GLOBAL" ]; then case " $* " in *" --git-path "*) exit 128;; esac; fi')
@@ -722,7 +738,8 @@ describe('prepareAgentHandoff: a repository', () => {
     expect(existsSync(mdOf())).toBe(false)
   })
 
-  it('goes by one clock: past its deadline mid-read, or after the read and before git, it spawns and writes nothing more', async () => {
+  // The fake git is a POSIX shell script, which Windows cannot run as a program.
+  it.skipIf(process.platform === 'win32')('goes by one clock: past its deadline mid-read, or after the read and before git, it spawns and writes nothing more', async () => {
     const log = join(root, 'git.log')
     writeFileSync(log, '')
     const gitPath = fakeGit(`echo "$*" >> ${log}`)
@@ -754,17 +771,19 @@ describe('prepareAgentHandoff: a repository', () => {
     const words = `${'ab-'.repeat(100)} `.repeat(33)
     for (let i = 0; i < 220; i += 1) lines.push(claude.prompt(`ask ${i}`, i % 60), claude.answer(words, i % 60))
     writeFileSync(tx, lines.join('\n') + '\n')
-    let worst = 0
-    let last = performance.now()
-    const timer = setInterval(() => { const now = performance.now(); worst = Math.max(worst, now - last); last = now }, 5)
+    const hold = loopHold()
+    let longest = 0
     let result: HandoffResult | undefined
     try {
       result = await prepareAgentHandoff(depsFor([session()], { deadlineMs: 30_000 }), request())
-    } finally { clearInterval(timer) }
+    } finally { longest = hold.stop() }
     expect(result?.file).toBe(`${HANDOFF_DIR}/agent-1-${C}.md`)
-    // Before the bounded scheme, one whole-document pass over this held the thread for seconds.
-    expect(worst).toBeLessThan(1_000)
     const transcript = readFileSync(join(hdir(), `agent-1-${C}.transcript.md`), 'utf8')
+    // Against one pass over the whole document on this same machine, so its speed does not matter: the blocks hold the
+    // thread for a sixth of it (29 of 175 ms on a Mac). One pass in the product holds for all of it.
+    const onePass = loopHold()
+    secureText(transcript)
+    expect(longest).toBeLessThan(onePass.stop() / 2)
     expect(transcript.length).toBeLessThanOrEqual(2_000_000)
     expect(transcript).toContain('ask 219')
     expect(transcript).toMatch(/older turns? omitted/)
@@ -776,19 +795,18 @@ describe('prepareAgentHandoff: a repository', () => {
     git('add', 'c.txt')
     git('commit', '-q', '-m', run)
     writeFileSync(tx, `${claude.prompt(run, 0)}\n${claude.answer(run, 1)}\n`)
-    let worst = 0
-    let last = performance.now()
-    const timer = setInterval(() => { const at = performance.now(); worst = Math.max(worst, at - last); last = at }, 5)
+    const hold = loopHold()
+    let longest = 0
     // This process's CPU time, not the wall clock: a pass that is quadratic in a run's length spends seconds of it, while
     // git's children, the publication's disk flushes and a busy machine's run queue spend none (2,031 ms of wall at load 10).
     const started = process.cpuUsage()
     let result: HandoffResult | undefined
     try {
       result = await prepareAgentHandoff(depsFor([session()], { lastFullText: () => run, deadlineMs: 20_000 }), request())
-    } finally { clearInterval(timer) }
+    } finally { longest = hold.stop() }
     const spent = process.cpuUsage(started)
     expect((spent.user + spent.system) / 1_000).toBeLessThan(2_000)
-    expect(worst).toBeLessThan(1_000)
+    expect(longest).toBeLessThan(1_000)
     expect(result?.file).toBe(`${HANDOFF_DIR}/agent-1-${C}.md`)
     const md = readFileSync(mdOf(), 'utf8')
     expect(md).toContain('characters omitted')
@@ -956,9 +974,16 @@ describe('prepareAgentHandoff: refusals and limits', () => {
       mkdirSync(cwd)
       return session({ agentId, sessionId: `s-${agentId}`, engine: 'opencode', transcriptPath: null, cwd })
     })
-    const d = depsFor(sessions, { readHistory: () => async () => { await gate; return events } })
+    // A change holds its agent's place once it reads its history. The folder checks before that are stats on the pool,
+    // which come back in no set order: a third call's check of a1 that came back before the first's took a1's place, the
+    // first was BUSY, and the third waited on the gate past its deadline (CI, 2026-12-07). The two go in flight first.
+    let reading = 0
+    let bothReading!: () => void
+    const twoInFlight = new Promise<void>((resolve) => { bothReading = resolve })
+    const d = depsFor(sessions, { readHistory: () => async () => { if (++reading === 2) bothReading(); await gate; return events } })
     const first = prepareAgentHandoff(d, request(cid(1), 'a1'))
     const second = prepareAgentHandoff(d, request(cid(2), 'a2'))
+    await twoInFlight
     await expect(prepareAgentHandoff(d, request(cid(3), 'a1'))).rejects.toMatchObject({ name: 'HandoffError', code: 'BUSY' })
     await expect(prepareAgentHandoff(d, request(cid(4), 'a3'))).rejects.toMatchObject({ name: 'HandoffError', code: 'BUSY' })
     release()
@@ -1071,7 +1096,8 @@ describe('renderHandoff', () => {
 
   it('lists the files changed and skips turns with nothing said', () => {
     const md = render({ turns: [turn(0, { tools: 'Edit /w/src/a.ts' }), talk(1, 'q', 'a')] })
-    expect(section(md, '### Files changed', '## Looking')).toContain('- `src/a.ts`')
+    // A changed file is named relative to the folder with the host's separator: `src\a.ts` on Windows.
+    expect(section(md, '### Files changed', '## Looking')).toContain(`- \`${join('src', 'a.ts')}\``)
     expect(section(md, '## Conversation', '## Where')).not.toContain('### Turn 1')
   })
 
@@ -1102,7 +1128,8 @@ describe('renderHandoff', () => {
       summary: 'The user is building a reporting service.',
       git: { branch: 'main', head: 'abc123 init', commits: ['abc123 init'], status: [' M db/schema.sql'], statusMore: 0, diffStat: [' db/schema.sql | 4 ++'], diffMore: 0 },
     })
-    await expect(md).toMatchFileSnapshot('./__fixtures__/handoff-record.golden.md')
+    // The golden record is written with '/': Windows names the changed file with its own separator, as the case above checks.
+    await expect(md.replace(`- \`${join('db', 'schema.sql')}\``, '- `db/schema.sql`')).toMatchFileSnapshot('./__fixtures__/handoff-record.golden.md')
   })
 })
 
@@ -1267,9 +1294,32 @@ describe('prepareAgentHandoff: a fork that has no history of its own yet', () =>
       rmSync(ptx)
       d.findTranscript.mockResolvedValue(copy)
       const result = await prepareAgentHandoff(d, request(C, 'fork-1'))
-      expect(d.findTranscript).toHaveBeenCalledWith('claude', 'p-sess', { codexHome: undefined })
+      expect(d.findTranscript).toHaveBeenCalledWith('claude', 'p-sess', { transcriptPath: ptx })
       expect(result.file).not.toBeNull()
       expect(forkMd()).toContain('Add a retry')
+    })
+
+    // A conversation that went on in another home leaves its copy, under the same id, in the one it left.
+    it('looks in the parent\'s home while the parent is still on that session', async () => {
+      const ptx = parentTranscript(), copy = rec('b/p-sess.jsonl', readFileSync(ptx, 'utf8').trim().split('\n'))
+      rmSync(ptx)
+      const d = forkDeps([parentOf('/b/p-sess.jsonl', { claudeHome: '/b' }), forkOf({}, { sessionId: 'p-sess', transcriptPath: ptx })])
+      d.findTranscript.mockImplementation(async (_engine, _id, options) => options.claudeHome === '/b' ? copy : null)
+      await prepareAgentHandoff(d, request(C, 'fork-1'))
+      expect(forkMd()).toContain('Add a retry')
+      expect(d.findTranscript.mock.calls).toEqual([['claude', 'p-sess', { claudeHome: '/b', transcriptPath: '/b/p-sess.jsonl' }]])
+    })
+
+    it('looks in the fork\'s own home first once the parent has gone on to another session, in another home', async () => {
+      const ptx = parentTranscript(), copy = rec('a/p-sess.jsonl', readFileSync(ptx, 'utf8').trim().split('\n'))
+      rmSync(ptx)
+      const stale = rec('c/p-sess.jsonl', [claude.prompt('OLD COPY ask', 0), claude.answer('old', 1)])
+      const parent = parentOf('/c/p-new.jsonl', { sessionId: 'p-new', boundAt: ts(15), claudeHome: '/c' })
+      const d = forkDeps([parent, forkOf({ claudeHome: '/a' }, { sessionId: 'p-sess', transcriptPath: ptx })])
+      d.findTranscript.mockImplementation(async (_engine, _id, options) => options.claudeHome === '/a' ? copy : stale)
+      await prepareAgentHandoff(d, request(C, 'fork-1'))
+      expect(forkMd()).toContain('Add a retry')
+      expect(forkMd()).not.toContain('OLD COPY ask')
     })
 
     it('never falls back to the parent\'s current session', async () => {
@@ -1283,7 +1333,7 @@ describe('prepareAgentHandoff: a fork that has no history of its own yet', () =>
     it('treats a path the daemon will not vouch for the same way', async () => {
       const { d, ptx } = setup({ transcriptOk: () => false })
       await expect(prepareAgentHandoff(d, request(C, 'fork-1'))).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' })
-      expect(d.findTranscript).toHaveBeenCalledWith('claude', 'p-sess', { codexHome: undefined })
+      expect(d.findTranscript).toHaveBeenCalledWith('claude', 'p-sess', { transcriptPath: ptx })
       expect(existsSync(ptx)).toBe(true)
     })
 
@@ -1596,16 +1646,15 @@ describe('prepareAgentHandoff: inheritance edge cases (unit verifier)', () => {
     await expect(prepareAgentHandoff(d, request(C, 'fork-1'))).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' })
   })
 
-  it('looks a codex parent\'s session up in that parent\'s codex home, and vouches for paths with it', async () => {
-    const seen: Array<[string, string, string | null]> = []
+  it('looks a session a codex parent has left up in the fork\'s codex home, then the parent\'s, and vouches for paths with each', async () => {
+    const seen: Array<[string, string, string | null]> = [], transcriptPath = join(root, 'p-sess-gone.jsonl')
     const parent = parentOf(join(root, 'gone.jsonl'), { engine: 'codex', sessionId: 'p-new', codexHome: '/h/codex' })
-    const d = forkDeps([parent, forkOf({}, { sessionId: 'p-sess', transcriptPath: join(root, 'p-sess-gone.jsonl') })], {
+    const d = forkDeps([parent, forkOf({ engine: 'codex', codexHome: '/h/left' }, { sessionId: 'p-sess', transcriptPath })], {
       transcriptOk: (engine, path, home) => { seen.push([engine, path, home]); return false },
     })
     await expect(prepareAgentHandoff(d, request(C, 'fork-1'))).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' })
-    expect(d.findTranscript).toHaveBeenCalledWith('codex', 'p-sess', { codexHome: '/h/codex' })
-    expect(seen.length).toBeGreaterThan(0)
-    for (const [engine, , home] of seen) { expect(engine).toBe('codex'); expect(home).toBe('/h/codex') }
+    expect(d.findTranscript.mock.calls).toEqual(['/h/left', '/h/codex'].map(codexHome => ['codex', 'p-sess', { codexHome, transcriptPath }]))
+    expect(seen).toEqual(['/h/left', '/h/codex'].map(home => ['codex', transcriptPath, home]))
   })
 
   it('nothing for a fork whose own fork time is unknown', async () => {

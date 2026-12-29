@@ -1,6 +1,6 @@
 /**
- * The Share relay through the gateway: a window that cannot watch a shared harness is told why in the
- * words and the close the local socket gave it when the Share relay ran in the core (sharing/relay.ts's
+ * The Share relay through the gateway: a window that cannot watch a shared harness is told why by a relay
+ * code and the close the local socket gave it when the Share relay ran in the core (sharing/relay.ts's
  * errors, mapped where the relay now runs). Each case fails if the mapping was lost in the move.
  */
 import { describe, expect, it, vi } from 'vitest'
@@ -8,6 +8,8 @@ import { RelayConnectError } from '../lib/relayFrames.js'
 import { SharingEndedError } from '../sharing/relay.js'
 import { SHARE_ENDED, SHARE_UNREACHABLE, shareWindows } from './share.js'
 
+/** Another program's words: one long, odd message with markup and a stack line (#5366). */
+const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
 const sink = { sendFrame: () => true, sendBinary: () => true }
 
 describe('a window watching a shared harness, through the gateway', () => {
@@ -23,11 +25,14 @@ describe('a window watching a shared harness, through the gateway', () => {
     const failing = (error: unknown) => shareWindows({ acquire: async () => { throw error } })('m', 's', sink, () => {})
     const ended = await failing(new SharingEndedError('Sharing ended or invitation expired')).catch((error: unknown) => error)
     expect(ended).toBeInstanceOf(RelayConnectError)
-    expect(ended).toMatchObject({ message: 'Sharing ended or invitation expired', closeCode: SHARE_ENDED })
+    expect(ended).toMatchObject({ message: 'SHARING_ENDED', closeCode: SHARE_ENDED })
     expect(SHARE_ENDED).toBe(4403)
-    expect(await failing(new Error('The owner’s machine is offline.')).catch((error: unknown) => error))
-      .toMatchObject({ message: 'The owner’s machine is offline.', closeCode: SHARE_UNREACHABLE })
+    expect(await failing(new Error('OWNER_OFFLINE')).catch((error: unknown) => error))
+      .toMatchObject({ message: 'OWNER_OFFLINE', closeCode: SHARE_UNREACHABLE })
     expect(SHARE_UNREACHABLE).toBe(1013)
-    expect(await failing('down').catch((error: unknown) => error)).toMatchObject({ message: 'Sharing unavailable', closeCode: 1013 })
+    // Anything but a relay code the daemon lists is never sent on: the window is told a fixed token (#5366).
+    for (const thrown of [new Error(OUTSIDE), 'down']) {
+      expect(await failing(thrown).catch((error: unknown) => error)).toMatchObject({ message: 'SHARE_UNAVAILABLE', closeCode: 1013 })
+    }
   })
 })

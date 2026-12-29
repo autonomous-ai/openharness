@@ -1,5 +1,3 @@
-import 'package:xterm/src/utils/hash_values.dart';
-
 class CellData {
   CellData({
     required this.foreground,
@@ -24,10 +22,6 @@ class CellData {
   int flags;
 
   int content;
-
-  int getHash() {
-    return hashValues(foreground, background, flags, content);
-  }
 
   @override
   String toString() {

@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir, uptime, userInfo } from 'node:os'
+import { tmpdir, uptime, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { fakePlatform, type FakePlatform } from '../testing/fakePlatform.js'
@@ -252,10 +252,10 @@ describe('the default dependencies', { timeout: FAKE_COMMANDS_TIMEOUT_MS }, () =
     expect(deps.readFile(file)).toBe('plain \u00e9')
   })
 
-  it('take this process\'s user, home and environment unless told otherwise, and an absolute XDG_CONFIG_HOME only', () => {
-    const own = defaultPlatformDeps()
+  it('take this process\'s user and environment unless told otherwise, the home given, and an absolute XDG_CONFIG_HOME only', () => {
+    const own = defaultPlatformDeps({ home: '/given' })
     expect(own.uid).toBe(process.getuid!())
-    expect(own.home).toBe(homedir())
+    expect(own.home).toBe('/given')
     expect(defaultPlatformDeps({ env: { XDG_CONFIG_HOME: '/x/config' }, uid: 1, home: '/h' }).configHome).toBe('/x/config')
     expect(defaultPlatformDeps({ env: { XDG_CONFIG_HOME: 'relative' }, uid: 1, home: '/h' }).configHome).toBeUndefined()
     expect(defaultPlatformDeps({ env: {}, uid: 1, home: '/h' }).configHome).toBeUndefined()
@@ -263,8 +263,8 @@ describe('the default dependencies', { timeout: FAKE_COMMANDS_TIMEOUT_MS }, () =
     const windows = defaultPlatformDeps({ env: { USERDOMAIN: 'WORKGROUP', USERNAME: 'Demo' }, home: '/h', dataDir: '/h/data' })
     expect(windows.user).toBe('Demo')
     expect(windows.dataDir).toBe('/h/data')
-    expect(defaultPlatformDeps({ env: { USERNAME: 'Demo' } }).user).toBe('Demo')
-    expect(defaultPlatformDeps({ env: {} }).user).toBeUndefined()
+    expect(defaultPlatformDeps({ env: { USERNAME: 'Demo' }, home: '/h' }).user).toBe('Demo')
+    expect(defaultPlatformDeps({ env: {}, home: '/h' }).user).toBeUndefined()
     expect(Math.abs(windows.bootTime!() - (Date.now() - uptime() * 1000))).toBeLessThan(2_000)
   })
 })

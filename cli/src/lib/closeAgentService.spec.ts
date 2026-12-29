@@ -1,21 +1,38 @@
 import { removeRegistryAgent } from '../testing/registryFixtures.js'
 import { screenFor } from '../engines/screens.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CloseAgentService, inspectCloseActivity as inspectCloseReading, type CloseActivity, type CloseAgentServiceDeps, type AgentCloseRequest } from './closeAgentService.js'
+import { CloseAgentService, inspectCloseActivity as inspectCloseReading, type CloseActivity, type CloseAgentServiceDeps, type AgentCloseRequest, type Inspected } from './closeAgentService.js'
+import type { PersonDialog, ScreenReading } from '../engines/facets/screen.js'
+import { teamHold } from '../engines/kit/screen.js'
+import { submissionPolicy } from '../engines/submissionPolicies.js'
+import { ENGINES } from '../engines/types.js'
+import * as TAKEOVER from './__fixtures__/takeoverScreens.js'
 import { registry, type RegisteredSession } from './registry.js'
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { env } from '../config/env.js'
 import { SessionCheckpointStore } from './sessionCheckpoint.js'
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import { findResumedTranscript } from './sessionRepair.js'
+import { showsBeforeConversation } from '../core/agents/close.js'
+import { readInlineScreen } from '../testing/inlineScreen.js'
 import { piSessionFolder } from '../engines/repairIdentities.js'
 import { OPENCLAW_FIRST_TASK, OPENCLAW_STATES } from '../engines/openclaw/contract.js'
+import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
+
+// A registry write the disk stalls past its deadline fails by design (the product's 5 s bound); no case here means it
+// to. A loaded runner expired one (#5240): the deadline, and the clock a write checks it on, are held off the host's.
+vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
+const deadline = await vi.hoisted(() => import('../testing/registryDeadline.js'))
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original))
+beforeEach(() => { deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS) })
 
 let row: RegisteredSession
 let service: CloseAgentService
 let deps: CloseAgentServiceDeps
 let time: number
+/** What the close's read saw: the activity, and the dialog on screen that waits on the person (#5479). */
+const seen = (activity: CloseActivity, dialog: PersonDialog | null = null): Inspected => ({ activity, dialog })
 const request = (mode: AgentCloseRequest['mode'] = 'idle'): AgentCloseRequest => ({ agentId: row.agentId,
   sessionId: row.sessionId, createdAt: new Date(row.registeredAt).toISOString(), mode })
 beforeEach(async () => {
@@ -27,7 +44,7 @@ beforeEach(async () => {
   mkdirSync(join(home, 'sessions'), { recursive: true })
   Object.assign(row, { codexHome: home, transcriptPath: join(home, 'sessions', 'history.jsonl') })
   writeFileSync(row.transcriptPath!, '{"history":"fixture"}\n')
-  deps = { registry, now: () => time, activity: vi.fn(async (): Promise<CloseActivity> => 'idle'), checkpoint: vi.fn(async () => {}),
+  deps = { registry, now: () => time, activity: vi.fn(async (): Promise<Inspected> => seen('idle')), checkpoint: vi.fn(async () => {}),
     changed: vi.fn(), stop: vi.fn(async (id, options) => {
       await options.checkpoint?.(row, 'before')
       await options.beforeStop?.(row)
@@ -36,7 +53,13 @@ beforeEach(async () => {
     }) }
   service = new CloseAgentService(deps)
 })
-afterEach(async () => { service.dispose(); vi.useRealTimers(); vi.restoreAllMocks(); for (const s of registry.list()) (await removeRegistryAgent(registry, s.agentId)); await registry.flush() })
+afterEach(async () => {
+  service.dispose(); vi.useRealTimers(); vi.restoreAllMocks()
+  // The restore ends the hold, and the cleanup writes the registry too.
+  deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS)
+  for (const s of registry.list()) (await removeRegistryAgent(registry, s.agentId))
+  await registry.flush()
+})
 
 it('backs up an idle session before stopping, without treating a tab switch as Close', async () => {
   service.start()
@@ -45,8 +68,17 @@ it('backs up an idle session before stopping, without treating a tab switch as C
   expect(deps.checkpoint).toHaveBeenCalledOnce()
   expect(deps.activity).toHaveBeenCalledTimes(2)
 })
+it.each<CloseActivity>(['idle', 'working'])('an inspect of %s says that input is on its way, as it was before the activity was read', async activity => {
+  let underWay = true
+  deps.inputUnderWay = vi.fn(() => underWay)
+  // It is taken as the activity is read.
+  vi.mocked(deps.activity).mockImplementation(async () => { underWay = false; return seen(activity) })
+  expect(await service.request(request('inspect'))).toEqual({ activity, inputUnderWay: true })
+  expect(deps.inputUnderWay).toHaveBeenCalledWith(row.agentId)
+  expect(await service.request(request('inspect'))).toEqual({ activity })
+})
 it.each<CloseActivity>(['working', 'needs_input', 'draft', 'unknown'])('leaves %s work alive until explicitly approved', async activity => {
-  vi.mocked(deps.activity).mockResolvedValue(activity)
+  vi.mocked(deps.activity).mockResolvedValue(seen(activity))
   expect(await service.request(request('inspect'))).toEqual({ activity })
   expect(await service.request(request())).toEqual({ error: 'SESSION_NOT_IDLE', activity })
   expect(deps.stop).not.toHaveBeenCalled()
@@ -62,7 +94,7 @@ it.each(['session', 'creation'] as const)('rejects an outdated %s before reading
   expect(deps.stop).not.toHaveBeenCalled()
 })
 it('rechecks activity after the checkpoint so newly started work stays alive', async () => {
-  vi.mocked(deps.activity).mockResolvedValueOnce('idle').mockResolvedValue('working')
+  vi.mocked(deps.activity).mockResolvedValueOnce(seen('idle')).mockResolvedValue(seen('working'))
   expect(await service.request(request())).toEqual({ error: 'SESSION_NOT_IDLE', activity: 'working' })
   expect(registry.byAgent(row.agentId)).toBe(row)
 })
@@ -149,7 +181,7 @@ it('a new local tab cancels cleanup at the final process fence', async () => {
 })
 it('an explicitly reviewed cleanup closes unknown activity through the history checkpoint', async () => {
   deps.openTabs = { isHidden: () => true, assertHidden: vi.fn(async () => {}) }
-  vi.mocked(deps.activity).mockResolvedValue('unknown')
+  vi.mocked(deps.activity).mockResolvedValue(seen('unknown'))
   expect(await service.request({ ...request('now'), onlyIfHidden: true })).toEqual({ closed: true })
   expect(deps.checkpoint).toHaveBeenCalledOnce()
   expect(deps.openTabs.assertHidden).toHaveBeenCalledTimes(2)
@@ -167,13 +199,13 @@ it('joins repeated clicks and cancels a pending close when reopened during its b
 })
 // Two windows on one agent (e2e/windows.e2e.ts): a request is answered by a job of its own kind only.
 it('a close asked for while another window\'s inspect is still reading is carried out, and each is answered for itself', async () => {
-  let read!: (activity: CloseActivity) => void
+  let read!: (seen: Inspected) => void
   vi.mocked(deps.activity).mockImplementationOnce(() => new Promise(resolve => { read = resolve }))
   const inspecting = service.request(request('inspect'))
   await vi.waitFor(() => expect(read).toBeTypeOf('function'))
   const closing = service.request(request('now'))
   expect(closing).not.toBe(inspecting)
-  read('idle')
+  read(seen('idle'))
   expect(await inspecting).toEqual({ activity: 'idle' })
   expect(await closing).toEqual({ closed: true })
   expect(registry.byAgent(row.agentId)).toBeUndefined()
@@ -224,12 +256,12 @@ it('an inspect of one already closed, the same conversation, is closed', async (
   expect(deps.activity).toHaveBeenCalledOnce()
 })
 it('a close now asked for while a close after the task is being planned closes now', async () => {
-  let read!: (activity: CloseActivity) => void
+  let read!: (seen: Inspected) => void
   vi.mocked(deps.activity).mockImplementationOnce(() => new Promise(resolve => { read = resolve }))
   const deferring = service.request(request('after_task'))
   await vi.waitFor(() => expect(read).toBeTypeOf('function'))
   const closing = service.request(request('now'))
-  read('working')
+  read(seen('working'))
   expect(await deferring).toEqual({ deferred: true })
   expect(await closing).toEqual({ closed: true })
   expect(deps.stop).toHaveBeenCalledOnce()
@@ -247,7 +279,7 @@ it('a person\'s own close is not answered by a cleanup that finds the agent on s
   expect(await closing).toEqual({ closed: true })
 })
 it('persists a deferred close, survives a daemon restart and waits for sustained idle', async () => {
-  vi.mocked(deps.activity).mockResolvedValue('working')
+  vi.mocked(deps.activity).mockResolvedValue(seen('working'))
   expect(await service.request(request('after_task'))).toEqual({ deferred: true })
   const plan = row.closePlan!
   expect(plan.state).toBe('waiting')
@@ -260,7 +292,7 @@ it('persists a deferred close, survives a daemon restart and waits for sustained
   expect(row.closePlan?.id).toBe(plan.id)
   service = new CloseAgentService(deps)
   await service.tick()
-  vi.mocked(deps.activity).mockResolvedValue('idle')
+  vi.mocked(deps.activity).mockResolvedValue(seen('idle'))
   await service.tick()
   expect(deps.stop).not.toHaveBeenCalled()
   time += 5_000
@@ -344,11 +376,11 @@ it('keeps questions and subsequent turns alive during a deferred close', async (
   await service.request(request('after_task'))
   await service.tick()
   time += 5_000
-  vi.mocked(deps.activity).mockResolvedValue('needs_input')
+  vi.mocked(deps.activity).mockResolvedValue(seen('needs_input'))
   await service.tick()
-  vi.mocked(deps.activity).mockResolvedValue('working')
+  vi.mocked(deps.activity).mockResolvedValue(seen('working'))
   await service.tick()
-  vi.mocked(deps.activity).mockResolvedValue('idle')
+  vi.mocked(deps.activity).mockResolvedValue(seen('idle'))
   await service.tick()
   expect(deps.stop).not.toHaveBeenCalled()
   time += 5_000
@@ -392,6 +424,51 @@ it('uses a known empty composer, not inactivity, to establish idle', () => {
   expect(inspectCloseActivity(row, '› A draft\n  100% context left', false, false)).toBe('draft')
   expect(inspectCloseActivity(row, `${screen}\n  ◎ /goal active (41m)`, false, false)).toBe('working')
   expect(inspectCloseActivity({ ...row, engine: 'claude' }, '❯\n  2 background tasks', false, false)).toBe('working')
+})
+it('reads an idle agy as idle, and one with a background task as working', () => {
+  const agy = (name: string) => inspectCloseActivity({ ...row, engine: 'agy' }, readFileSync(new URL(`../engines/agy/__fixtures__/${name}.txt`, import.meta.url), 'utf8'), false, false)
+  expect(agy('idle-after-turn-1.6.3-110x32')).toBe('idle')
+  expect(agy('idle-background-1.6.3-110x32')).toBe('working')
+  expect(agy('background-focused-1.6.3-110x32')).toBe('working')
+})
+
+it('a dialog on screen is the person\'s, even inside an open turn (#5479)', () => {
+  // Claude Code asks which account at a resume or at a turn's API call: the turn stays open, and nothing works until
+  // the person answers in its terminal.
+  expect(inspectCloseActivity({ ...row, engine: 'claude' }, TAKEOVER.CLAUDE_ACCOUNT_PROMPT, true, false)).toBe('needs_input')
+})
+
+it('an inspect of a harness at a dialog names its kind; a close of it is refused as not idle', async () => {
+  vi.mocked(deps.activity).mockResolvedValue(seen('needs_input', 'account'))
+  expect(await service.request(request('inspect'))).toEqual({ activity: 'needs_input', dialog: 'account' })
+  expect(await service.request(request('idle'))).toEqual({ error: 'SESSION_NOT_IDLE', activity: 'needs_input' })
+  expect(deps.stop).not.toHaveBeenCalled()
+})
+
+// #4836: the team hold reads a Claude Code or Codex at work as open to typing, which is how it read `esc to interrupt`
+// under a spinner it does not recognise. That line still says the pane works, here and in the purge's check.
+it('reads a Claude Code or Codex showing esc to interrupt as working, its spinner not recognised', () => {
+  expect(inspectCloseActivity(row, 'Working (esc to interrupt)\n›\n  100% context left', false, false)).toBe('working')
+  const rule = '─'.repeat(60)
+  expect(inspectCloseActivity({ ...row, engine: 'claude' }, [rule, '❯ ', rule,
+    '  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt', ''].join('\n'), false, false)).toBe('working')
+})
+
+// #5661, a real run: Claude Code 2.1.354 at its weekly limit waits for the reset itself, under an empty prompt. Its hold of a
+// teammate's message read as `unknown` here, and the account switch, the restart and Close took that for a harness not idle.
+it('reads Claude Code\'s own wait for a limit\'s reset as idle, its turn closed or not known; an open turn or a dialog as before', () => {
+  const claude = { ...row, engine: 'claude' as const }
+  const fixture = (name: string) => readFileSync(join(import.meta.dirname, '..', 'engines', 'claude', '__fixtures__', name), 'utf8')
+  for (const name of ['limit-wait-2.1.354-80x24.txt', 'limit-wait-2.1.353-transcribed.txt']) {
+    const wait = fixture(name)
+    expect(inspectCloseActivity(claude, wait, false, false), name).toBe('idle')
+    expect(inspectCloseActivity(claude, wait, undefined, false), name).toBe('idle')
+    expect(inspectCloseActivity(claude, wait, true, false), name).toBe('working')
+    expect(inspectCloseActivity(claude, wait, false, true), name).toBe('needs_input')
+    expect(inspectCloseActivity(claude, wait.replace('  ⚠ Usage limit reached', '✻ Pondering… (12s · esc to interrupt)\n  ⚠ Usage limit reached'),
+      false, false), name).toBe('working')
+  }
+  expect(inspectCloseActivity(claude, fixture('question-2opt-2.1.339-60x13.txt'), false, false)).toBe('needs_input')
 })
 
 // Found end to end (e2e/openclawShow.e2e.ts row 5): an OpenClaw whose launch failed, its first task never taken over a
@@ -437,18 +514,20 @@ it('reads Codex browsing its transcript as someone at the pane, not as idle', ()
   expect(inspectCloseActivity(row, browsing, false, false)).toBe('needs_input')
 })
 
+const agyScreen = (name: string) => readFileSync(join(import.meta.dirname, '..', 'engines', 'agy', '__fixtures__', `${name}.txt`), 'utf8')
 const unusedScreens = {
+  agy: agyScreen('idle-first-1.6.3-110x32'),
   // Prompt/footer styling observed in the unused Companions terminal; path redacted.
   codex: '\u001b[1m\u001b[38;5;215m›\u001b[0m\u001b[48;5;234m \u001b[2mAsk Codex to do anything\u001b[0m\n\n  GPT-6-Astra max · /tmp/companions\n  ? for shortcuts · 1 warning · f2 to view',
   claude: '────────────\n❯\u00a0\u001b[2mAsk about the codebase\u001b[0m\n────────────\n  ? for shortcuts',
 }
 
-it.each(['claude', 'codex'] as const)('closes an unused %s chat only after saving its screen', async engine => {
+it.each(['claude', 'codex', 'agy'] as const)('closes an unused %s chat only after saving its screen', async engine => {
   Object.assign(row, { engine, sessionId: '', transcriptPath: null, launch: { state: 'ready' } })
   const screen = unusedScreens[engine]
   const directory = join(env.ADAPTER_DATA_DIR, 'unused-checkpoints', row.agentId)
   const store = new SessionCheckpointStore(directory)
-  deps.activity = vi.fn(async () => inspectCloseActivity(row, screen, undefined, false))
+  deps.activity = vi.fn(async () => seen(inspectCloseActivity(row, screen, undefined, false)))
   deps.checkpoint = vi.fn((s, phase) => store.save(s, { screen: phase === 'before' ? screen : null }))
   deps.stop = vi.fn(async (id, options) => {
     await options.checkpoint!(row, 'before')
@@ -495,9 +574,91 @@ it.each([
   expect(inspectCloseActivity(session, '›\n\n  100% context left', undefined, false)).toBe('unknown')
 })
 
+/** A screen with nothing on it that waits, works or holds a message; [idle]: whether its empty prompt was seen. */
+const quiet = (idle: boolean, hold: string | null = null): ScreenReading => ({ activity: null, busy: false, stoppedGoal: false,
+  pane: { idle, plan: false, dialog: false, draft: false }, question: null, messageHold: null, teamHold: hold, dialog: null })
+const unused = { sessionId: '', transcriptPath: null, boundAt: null }
+
+// An engine typed into while it works has no hold there, so no hold is not idle: only its prompt seen idle says it (#6050).
+it('reads a screen with no hold and no idle prompt as unknown, its turn closed', () => {
+  expect(inspectCloseReading(row, quiet(false), false, false)).toBe('unknown')
+})
+
+it('reads an unused chat with no hold and no idle prompt on its screen as unknown', () => {
+  expect(inspectCloseReading({ ...unused, engine: 'claude' }, quiet(false), undefined, false)).toBe('unknown')
+})
+
+it('reads Claude Code\'s wait for a limit\'s reset as idle by its hold, before its prompt is asked (#5661)', () => {
+  expect(inspectCloseReading({ ...row, engine: 'claude' }, quiet(false, 'team_waiting_limit'), false, false)).toBe('idle')
+})
+
+it.each(ENGINES)('reads an unused %s at its idle prompt as idle exactly when Harness reads its box', engine => {
+  expect(inspectCloseReading({ ...unused, engine }, quiet(true), undefined, false)).toBe(submissionPolicy(engine) ? 'idle' : 'unknown')
+  expect(inspectCloseReading({ ...unused, engine }, quiet(true), false, false)).toBe('idle')
+})
+
+// An unused agy read `unknown` whatever it showed, and could be closed only with --now (#6050).
+it.each([
+  ['idle-first-1.6.3-110x32', 'idle'],
+  ['idle-first-1.6.3-42x18', 'idle'],
+  ['trust-1.6.3-110x32', 'needs_input'],
+  ['sign-in-1.6.3-110x32', 'needs_input'],
+  ['draft-1.6.3-42x18', 'draft'],
+  // The person's own status line in place of agy's idle hint: nothing says it is idle.
+  ['idle-custom-statusline-1.6.3-90x20', 'unknown'],
+] as const)('reads an unused agy showing %s as %s', (screen, activity) => {
+  expect(inspectCloseActivity({ ...unused, engine: 'agy' }, agyScreen(screen), undefined, false)).toBe(activity)
+})
+
+it.each([{ sessionId: 'a-conversation' }, { launch: { state: 'starting' as const } }])('reads an idle agy with %j and no turn known as unknown', change => {
+  expect(inspectCloseActivity({ ...unused, engine: 'agy', ...change }, unusedScreens.agy, undefined, false)).toBe('unknown')
+})
+
+/** Every screen the repository has: the engines' fixtures, and the panes the other engines' golden holds whole. */
+const screens = (): Array<{ name: string; text: string }> => {
+  const src = join(import.meta.dirname, '..')
+  const golden = JSON.parse(readFileSync(join(src, 'engines', '__fixtures__', 'other-screens.golden.json'), 'utf8')) as { inputs: Array<{ id: string; text?: string }> }
+  return [
+    ...[...ENGINES.map(engine => join('engines', engine, '__fixtures__')), join('lib', '__fixtures__')].flatMap(folder =>
+      existsSync(join(src, folder)) ? readdirSync(join(src, folder)).filter(name => name.endsWith('.txt'))
+        .map(name => ({ name: join(folder, name), text: readFileSync(join(src, folder, name), 'utf8') })) : []),
+    ...golden.inputs.flatMap(({ id, text }) => text === undefined ? [] : [{ name: id, text }]),
+  ]
+}
+
+// What the test of the prompt must not change: an engine whose screen read idle still does. The kit holds every pane
+// whose prompt is not idle, so none of them gets there without one.
+it('leaves no engine\'s real idle screen unknown: a screen with no hold shows its idle prompt', () => {
+  const all = screens()
+  expect(all.length).toBeGreaterThan(500)
+  const pane = { idle: false, plan: false, dialog: false, draft: false }
+  for (const engine of ENGINES) {
+    const holds = new Set(all.flatMap(({ text }) => [false, true].map(typesWhileBusy => teamHold(engine, text, pane, null, typesWhileBusy))))
+    expect([...holds], engine).toEqual(['team_waiting_idle'])
+    // agy's box may take a message with no idle prompt seen, so its idle screens are named below.
+    if (engine === 'agy') continue
+    const read = all.map(({ name, text }) => ({ name, reading: screenFor(engine).inspect(text) }))
+    expect(read.filter(({ reading }) => reading.teamHold === null && !reading.pane.idle).map(({ name }) => name), engine).toEqual([])
+  }
+})
+
+// The other `idle-*` screens show no idle hint Harness can read (a status line of the person's in its place), or a
+// background task. A sub-agent's permission answered, denied or its agent killed leaves agy at its idle prompt, as does
+// an answer quoting such a card (#6060).
+it('reads agy\'s own screens as idle where its idle prompt can be read, and no other', () => {
+  const folder = join(import.meta.dirname, '..', 'engines', 'agy', '__fixtures__')
+  const idle = readdirSync(folder).sort().filter(name => name.endsWith('.txt')
+    && inspectCloseActivity({ ...row, engine: 'agy' }, readFileSync(join(folder, name), 'utf8'), false, false) === 'idle')
+  expect(idle).toEqual(['after-cancel-1.6.3-110x32', 'after-quote-1.6.3-110x46', 'after-skip-1.6.3-110x52',
+    'after-turn-1.6.3-110x32', 'error-card-1.6.3-110x36', 'esc-hint-1.6.3-110x40', 'first-1.6.3-110x32', 'first-1.6.3-30x24',
+    'first-1.6.3-42x18', 'gauge-1.6.3-110x30', 'plan-1.6.3-110x32', 'short-1.6.3-80x9', 'side-card-1.6.3-110x40',
+    'stacked-statusline-1.6.3-110x30', 'vim-normal-1.6.3-110x30'].map(name => `idle-${name}.txt`).concat(
+    ['approved-1.6.3-110x32', 'denied-1.6.3-110x32', 'killed-1.6.3-110x32', 'quoted-1.6.3-110x40'].map(name => `subagent-${name}.txt`)))
+})
+
 it.each(['working', 'draft', 'unknown'] as const)('retains an unused chat that becomes %s while saving', async activity => {
   Object.assign(row, { sessionId: '', transcriptPath: null })
-  vi.mocked(deps.activity).mockResolvedValueOnce('idle').mockResolvedValue(activity)
+  vi.mocked(deps.activity).mockResolvedValueOnce(seen('idle')).mockResolvedValue(seen(activity))
   expect(await service.request(request('idle'))).toEqual({ error: 'SESSION_NOT_IDLE', activity })
   expect(registry.byAgent(row.agentId)).toBe(row)
 })
@@ -571,7 +732,7 @@ it('rejects a disposed service and a target replaced while reading activity', as
   service.dispose()
   expect(await service.request(request('inspect'))).toEqual({ error: 'AGENT_CHANGED' })
   service = new CloseAgentService(deps)
-  vi.mocked(deps.activity).mockImplementation(async () => { row.processIdentity!.pid++; return 'idle' })
+  vi.mocked(deps.activity).mockImplementation(async () => { row.processIdentity!.pid++; return seen('idle') })
   expect(await service.request(request('inspect'))).toEqual({ error: 'AGENT_CHANGED' })
   expect(deps.stop).not.toHaveBeenCalled()
 })
@@ -581,7 +742,7 @@ it('never automatically closes a shell on an empty composer alone', async () => 
   expect(deps.stop).not.toHaveBeenCalled()
 })
 it('retains the pane if cancellation arrives during the final activity check', async () => {
-  vi.mocked(deps.activity).mockResolvedValueOnce('idle').mockImplementationOnce(async () => { await service.cancel(row.agentId); return 'idle' })
+  vi.mocked(deps.activity).mockResolvedValueOnce(seen('idle')).mockImplementationOnce(async () => { await service.cancel(row.agentId); return seen('idle') })
   expect((await service.request(request())).error).toBe('CLOSE_FAILED')
   expect(registry.byAgent(row.agentId)).toBeTruthy()
 })
@@ -591,7 +752,7 @@ it('returns a useful error when storage throws a non-Error value', async () => {
 })
 it('does not stop a cancelled deferred plan after its activity read finishes', async () => {
   await service.request(request('after_task'))
-  vi.mocked(deps.activity).mockImplementationOnce(async () => { await service.cancel(row.agentId); return 'idle' })
+  vi.mocked(deps.activity).mockImplementationOnce(async () => { await service.cancel(row.agentId); return seen('idle') })
   await service.tick()
   expect(deps.stop).not.toHaveBeenCalled()
 })
@@ -668,10 +829,37 @@ describe('a close of a harness still starting', () => {
     expect(await service.request(request('now'))).toMatchObject({ error: 'IDENTITY_UNAVAILABLE' })
     vi.mocked(deps.atStartupQuestion).mockResolvedValue(true)
     // Not on a close once idle: one at a question waits for the person.
-    vi.mocked(deps.activity).mockResolvedValue('needs_input')
+    vi.mocked(deps.activity).mockResolvedValue(seen('needs_input'))
     expect(await service.request(request('idle'))).toEqual({ error: 'SESSION_NOT_IDLE', activity: 'needs_input' })
     expect(await service.request(request('now'))).toEqual({ closed: true, withoutConversation: true })
     expect(registry.byAgent(row.agentId)).toBeUndefined()
+  })
+  // Claude Code 2.1.351's screens drawn before any conversation, one of each kind, read from its pane as the core reads
+  // it (#5640): a chat held at its bypass warning, say, was refused every close as the folder's trust alone was read.
+  const startScreen = (file: string) => readFileSync(new URL(`../engines/claude/__fixtures__/${file}`, import.meta.url), 'utf8')
+  const pastItsStart = (fixture: string) => {
+    time = row.registeredAt + 18 * 60_000
+    Object.assign(row, { engine: 'claude', launch: { state: 'ready' } })
+    vi.mocked(deps.stop).mockImplementation(async (id, options) => {
+      if (!options.withoutConversation) throw held()
+      options.withoutConversation()
+      ;(await removeRegistryAgent(registry, id))
+    })
+    deps.atStartupQuestion = s => showsBeforeConversation(readInlineScreen, async () => fixture, s)
+    service = new CloseAgentService(deps)
+  }
+  it.each([
+    'trust-2.1.351-100x30.txt', 'bypass-warning-2.1.351-100x30.txt', 'apikey-approve-2.1.351-100x30.txt',
+    'org-settings-2.1.351-from-source.txt', 'fullscreen-offer-2.1.351-100x30.txt',
+  ])('past its start, held at %s, is closed now without one (#5640)', async file => {
+    pastItsStart(startScreen(file))
+    expect(await service.request(request('now'))).toEqual({ closed: true, withoutConversation: true })
+    expect(registry.byAgent(row.agentId)).toBeUndefined()
+  })
+  it('past its start, held at a message another session sent, is not closed that way (#5640)', async () => {
+    pastItsStart(startScreen('cross-session-held-2.1.351-100x30.txt'))
+    expect(await service.request(request('now'))).toMatchObject({ error: 'IDENTITY_UNAVAILABLE' })
+    expect(registry.byAgent(row.agentId)).toBeDefined()
   })
   it('never lets a conversation go that way, whatever its screen shows', async () => {
     time = row.registeredAt + 18 * 60_000
@@ -691,9 +879,9 @@ describe('a close of a harness still starting', () => {
       if (!options.withoutConversation) throw held()
       ;(await removeRegistryAgent(registry, id))
     })
-    vi.mocked(deps.activity).mockResolvedValue('working')
+    vi.mocked(deps.activity).mockResolvedValue(seen('working'))
     expect(await service.request(request('idle'))).toEqual({ error: 'SESSION_NOT_IDLE', activity: 'working' })
-    vi.mocked(deps.activity).mockResolvedValue('idle')
+    vi.mocked(deps.activity).mockResolvedValue(seen('idle'))
     // A stop that saved no record and never says it went without a conversation is answered as before.
     expect(await service.request(request('idle'))).toEqual({ closed: true })
   })
@@ -920,12 +1108,12 @@ describe('background commands', () => {
   it('an inspect of an idle harness says how many it runs, and of any other says nothing', async () => {
     const { svc, backgroundCommands } = withCount(async () => 2)
     expect(await svc.request(request('inspect'))).toEqual({ activity: 'idle', backgroundCommands: 2 })
-    vi.mocked(deps.activity).mockResolvedValue('working')
+    vi.mocked(deps.activity).mockResolvedValue(seen('working'))
     expect(await svc.request(request('inspect'))).toEqual({ activity: 'working' })
     expect(backgroundCommands).toHaveBeenCalledTimes(1)
     // No reader (a build without one), no field; a reader that fails is unknown.
     expect(await service.request(request('inspect'))).toEqual({ activity: 'working' })
-    vi.mocked(deps.activity).mockResolvedValue('idle')
+    vi.mocked(deps.activity).mockResolvedValue(seen('idle'))
     expect(await service.request(request('inspect'))).toEqual({ activity: 'idle' })
     expect(await withCount(async () => { throw new Error('ps') }).svc.request(request('inspect'))).toEqual({ activity: 'idle', backgroundCommands: null })
   })
@@ -978,6 +1166,21 @@ describe('background commands', () => {
     const { svc } = withCount(async () => { row.sessionId = 'another'; return 0 })
     expect(await svc.request({ ...request('idle'), background: 'refuse' })).toEqual({ error: 'AGENT_CHANGED' })
     expect(deps.stop).not.toHaveBeenCalled()
+  })
+
+  it('only an inspect asks what runs once the turn is over, and no close answers it', async () => {
+    const { svc } = withCount(async () => 1)
+    vi.mocked(deps.activity).mockResolvedValue({ ...seen('idle'), over: { screen: { busy: false, background: 1 } } })
+    vi.mocked(deps.stop).mockImplementation(async (_id, options) => { await options.beforeStop?.(row) })
+    expect(await svc.request({ ...request('idle'), background: 'refuse' })).toEqual({ error: 'SESSION_NOT_IDLE', activity: 'idle', backgroundCommands: 1 })
+    expect(await svc.request(request('idle'))).toEqual({ closed: true })
+    expect(await svc.request(request('now'))).toEqual({ closed: true })
+    expect(await svc.request(request('after_task'))).toEqual({ deferred: true })
+    await svc.tick()
+    for (const asked of vi.mocked(deps.activity).mock.calls) expect(asked).toEqual([row])
+    expect(await svc.request(request('inspect'))).toEqual({ activity: 'idle', backgroundCommands: 1, background: { count: 1 } })
+    expect(deps.activity).toHaveBeenLastCalledWith(row, true)
+    svc.dispose()
   })
 
   // The cleanup preview leaves a changing harness out of the batch it reviews by this answer (core/agents/close.ts).

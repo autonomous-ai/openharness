@@ -7,11 +7,14 @@ import { env } from '../config/env.js'
 import { RemoteRelayPool } from './remoteRelay.js'
 import { TerminalP2pInitiator } from './terminalP2p.js'
 import { b64e, newIdentity } from './e2ee/core.js'
+import { RelayConnectError } from './relayFrames.js'
 import { E2eeManager } from './e2ee/manager.js'
 import { MachinePeerStore } from './e2ee/machinePeers.js'
 import { E2eeStore } from './e2ee/store.js'
 import { StateFileUnreadable } from './secureState.js'
 import { TerminalBinaryKind } from './terminalBinary.js'
+import { HourlyCounts } from './hourlyCounts.js'
+import { REPLY_COUNTS, ReplyRoutes } from './replyRoutes.js'
 
 /** Minimal fake of the private `Entry` shape `noteTerminalResponse`/`demoteP2p` operate on — exercised
  *  directly (bypassing the class's `private` marker, the lightest way to unit-test this without a real
@@ -31,6 +34,10 @@ function fakeEntry(overrides: Partial<Record<string, unknown>> = {}) {
     p2pStreams: new Set<string>(),
     streams: new Set<string>(),
     p2pMigrating: new Map<string, number>(),
+    p2pFloor: new Map<string, number>(),
+    p2pJsonFloor: new Map<string, number>(),
+    p2pConfirmedAt: new Map<string, number>(),
+    lateNoted: new Set<string>(),
     p2pRetryTimestamps: [] as number[],
     p2pRetryTimer: null,
     upgradeAttempts: 0,
@@ -42,6 +49,7 @@ function fakeEntry(overrides: Partial<Record<string, unknown>> = {}) {
     upgradeDone: false,
     browserStreams: new Map<string, unknown>(),
     browserOpens: new Map<string, unknown>(),
+    replies: new ReplyRoutes(new HourlyCounts('[relay] replies hour', REPLY_COUNTS, Date.now), Date.now),
     ...overrides,
   }
 }
@@ -52,7 +60,7 @@ describe('RemoteRelayPool reports terminal_link_mode to the local sink', () => {
     { accessToken: async () => 'unused' } as never,
     'ws://unused',
     { pub: new Uint8Array(), priv: new Uint8Array() } as never,
-    { pin: () => {}, get: () => null } as never,
+    { pin: () => {}, get: () => null, pinnedKey: () => undefined, gone: () => new Set() } as never,
   ) as unknown as {
     noteTerminalResponse: (entry: ReturnType<typeof fakeEntry>, frame: Record<string, unknown>, transport: 'p2p' | 'relay') => void
     demoteP2p: (machineId: string, entry: ReturnType<typeof fakeEntry>, reason: string) => void
@@ -77,7 +85,7 @@ describe('RemoteRelayPool reports terminal_link_mode to the local sink', () => {
     // The data channel is up either way; what differs is which candidate pair ICE nominated. A relay
     // pair means every byte is going through Cloudflare TURN, which is the state that costs money —
     // and the one the badge could not tell apart before. A null pair keeps the pre-TURN optimism.
-    const entry = fakeEntry({ p2pPendingOpens: new Set(['req-turn']), p2p: { transport } })
+    const entry = fakeEntry({ p2pPendingOpens: new Set(['req-turn']), p2p: { transport, watch: vi.fn(), asked: vi.fn() } })
     pool.noteTerminalResponse(entry, { type: 'terminal_ready', payload: { requestId: 'req-turn', streamId: 'stream-turn' } }, 'p2p')
 
     expect(entry.p2pStreams.has('stream-turn')).toBe(true)
@@ -90,7 +98,7 @@ describe('RemoteRelayPool reports terminal_link_mode to the local sink', () => {
   it('a stream with no data channel stays mode:relay however the ICE pair reads', () => {
     // Guards the additive rename: 'relay' must keep meaning "on the backend WebSocket" so an older
     // Desktop build can never read a TURN session as a WS one.
-    const entry = fakeEntry({ p2pPendingOpens: new Set(['req-ws']), p2p: { transport: 'relay' } })
+    const entry = fakeEntry({ p2pPendingOpens: new Set(['req-ws']), p2p: { transport: 'relay', watch: vi.fn(), asked: vi.fn() } })
     pool.noteTerminalResponse(entry, { type: 'terminal_ready', payload: { requestId: 'req-ws', streamId: 'stream-ws' } }, 'relay')
 
     expect(entry.sink.sendFrame).toHaveBeenCalledWith({
@@ -167,7 +175,7 @@ describe('RemoteRelayPool p2p retry policy', () => {
     { accessToken: async () => 'unused' } as never,
     'ws://unused',
     { pub: new Uint8Array(), priv: new Uint8Array() } as never,
-    { pin: () => {}, get: () => null } as never,
+    { pin: () => {}, get: () => null, pinnedKey: () => undefined, gone: () => new Set() } as never,
   ) as unknown as {
     scheduleP2pRetry: (machineId: string, entry: ReturnType<typeof fakeEntry>) => void
     demoteP2p: (machineId: string, entry: ReturnType<typeof fakeEntry>, reason: string) => void
@@ -207,18 +215,20 @@ describe('RemoteRelayPool p2p retry policy', () => {
 
   // Seen 2026-10-16: one failed negotiation left a shared machine's terminal on the ws relay — every
   // keystroke through the backend — for a whole minute before the first retry.
-  it('retries after 5s first, then backs off through 15s and 30s to every minute', () => {
+  it('retries after 5s first, then backs off through 15s and 30s to every minute', async () => {
     vi.useFakeTimers()
     const start = vi.spyOn(TerminalP2pInitiator.prototype, 'start').mockImplementation(() => {})
     try {
-      const entry = fakeEntry({ p2pPolicy: { enabled: true, protocolVersion: 1, stunUrls: [], openWaitMs: 1500 } })
+      // A backend that refused the ask for a newer policy (#6191): the retry starts at its timer, as it did before
+      // the ask. The ask itself, and its 3 s, are remoteRelayTurnRenew.spec.ts's.
+      const entry = fakeEntry({ p2pPolicy: { enabled: true, protocolVersion: 1, stunUrls: [], openWaitMs: 1500 }, policyRefused: true })
       ;(pool as unknown as { entries: Map<string, unknown> }).entries.set('machine-1', entry)
       for (const seconds of [5, 15, 30, 60, 60]) {
         pool.scheduleP2pRetry('machine-1', entry)
         expect(logSpy).toHaveBeenLastCalledWith(expect.stringContaining(`[p2p] retry scheduled · machine=machine- in ${seconds}s`))
-        vi.advanceTimersByTime(seconds * 1000 - 1)
+        await vi.advanceTimersByTimeAsync(seconds * 1000 - 1)
         expect(entry.p2p, `not before ${seconds}s`).toBeNull()
-        vi.advanceTimersByTime(1)
+        await vi.advanceTimersByTimeAsync(1)
         expect(entry.p2p, `at ${seconds}s`).not.toBeNull()
         entry.p2p = null
       }
@@ -295,7 +305,7 @@ describe('RemoteRelayPool live-migration of already-open streams onto p2p', () =
     { accessToken: async () => 'unused' } as never,
     'ws://unused',
     { pub: new Uint8Array(), priv: new Uint8Array() } as never,
-    { pin: () => {}, get: () => null } as never,
+    { pin: () => {}, get: () => null, pinnedKey: () => undefined, gone: () => new Set() } as never,
   ) as unknown as {
     promoteOpenStreams: (machineId: string, entry: ReturnType<typeof fakeEntry>) => void
     commitMigration: (machineId: string, entry: ReturnType<typeof fakeEntry>, streamId: string) => void
@@ -323,7 +333,7 @@ describe('RemoteRelayPool live-migration of already-open streams onto p2p', () =
     const entry = fakeEntry({
       streams: new Set(['s1']),
       p2pMigrating: new Map([['s1', Date.now()]]),
-      p2p: { isReady: true, send: p2pSend },
+      p2p: { isReady: true, send: p2pSend, watch: vi.fn(), asked: vi.fn() },
     })
     pool.commitMigration('machine-1', entry, 's1')
 
@@ -362,7 +372,7 @@ describe('RemoteRelayPool live-migration of already-open streams onto p2p', () =
   })
 })
 
-/** Minimal fake of the TerminalP2pInitiator surface promoteToDirect()/scheduleUpgradeAttempt() touch —
+/** Minimal fake of the TerminalP2pInitiator surface promoteShadow()/scheduleUpgradeAttempt() touch —
  *  a real one requires a live WebRTC negotiation, exactly why startP2p() itself has no dedicated test at
  *  this level either; this mirrors that existing limit rather than trying to route around it. */
 function fakeP2p(overrides: Partial<Record<string, unknown>> = {}) {
@@ -373,6 +383,7 @@ function fakeP2p(overrides: Partial<Record<string, unknown>> = {}) {
     send: vi.fn(() => true),
     sendWithBackpressureRetry: vi.fn(async () => true),
     stop: vi.fn(async () => {}),
+    watch: vi.fn(), asked: vi.fn(),
     ...overrides,
   }
 }
@@ -382,13 +393,13 @@ describe('RemoteRelayPool TURN-to-direct upgrade', () => {
     { accessToken: async () => 'unused' } as never,
     'ws://unused',
     { pub: new Uint8Array(), priv: new Uint8Array() } as never,
-    { pin: () => {}, get: () => null } as never,
+    { pin: () => {}, get: () => null, pinnedKey: () => undefined, gone: () => new Set() } as never,
   ) as unknown as {
     scheduleUpgradeAttempt: (machineId: string, entry: ReturnType<typeof fakeEntry>) => void
     finishUpgradeAttempt: (machineId: string, entry: ReturnType<typeof fakeEntry>) => void
-    promoteToDirect: (machineId: string, entry: ReturnType<typeof fakeEntry>, shadow: ReturnType<typeof fakeP2p>) => Promise<void>
+    promoteShadow: (machineId: string, entry: ReturnType<typeof fakeEntry>, shadow: ReturnType<typeof fakeP2p>) => Promise<void>
     demoteP2p: (machineId: string, entry: ReturnType<typeof fakeEntry>, reason: string) => void
-    // promoteToDirect() re-checks `this.entries.get(machineId) === entry` after every await (the same
+    // promoteShadow() re-checks `this.entries.get(machineId) === entry` after every await (the same
     // liveness guard scheduleP2pRetry's timer callback uses) — these tests register the fake entry here
     // directly rather than going through a real dial(), the same shortcut fakeEntry() already takes.
     entries: Map<string, ReturnType<typeof fakeEntry>>
@@ -429,7 +440,7 @@ describe('RemoteRelayPool TURN-to-direct upgrade', () => {
     const entry = fakeEntry({ p2p: old, upgradeShadow: shadow })
     pool.entries.set('machine-1', entry)
 
-    const promoted = pool.promoteToDirect('machine-1', entry, shadow)
+    const promoted = pool.promoteShadow('machine-1', entry, shadow)
     // No streams means no drain wait — only the promote-ack wait is outstanding.
     expect(entry.upgradeWaitResolve).not.toBeNull()
     expect(entry.p2p).toBe(shadow) // cutover already happened, ack notwithstanding
@@ -447,14 +458,14 @@ describe('RemoteRelayPool TURN-to-direct upgrade', () => {
     const entry = fakeEntry({ p2p: old, upgradeShadow: shadow, p2pStreams: new Set(['s1']) })
     pool.entries.set('machine-1', entry)
 
-    const promoted = pool.promoteToDirect('machine-1', entry, shadow)
+    const promoted = pool.promoteShadow('machine-1', entry, shadow)
     // Drain resync went out over the OLD connection — cutover has NOT happened yet.
     expect(old.send).toHaveBeenCalledWith(JSON.stringify({ type: 'terminal_resync', payload: { streamId: 's1' } }))
     expect(entry.p2p).toBe(old)
     expect(entry.upgradeDraining.has('s1')).toBe(true)
 
     entry.upgradeWaitResolve!() // simulate the drain-confirmation keyframe arriving
-    await Promise.resolve() // let promoteToDirect's await settle onto phase 2
+    await Promise.resolve() // let promoteShadow's await settle onto phase 2
     await Promise.resolve()
 
     expect(entry.p2p).toBe(shadow) // NOW cut over
@@ -475,7 +486,7 @@ describe('RemoteRelayPool TURN-to-direct upgrade', () => {
       const entry = fakeEntry({ p2p: old, upgradeShadow: shadow, p2pStreams: new Set(['s1']) })
       pool.entries.set('machine-1', entry)
 
-      const promoted = pool.promoteToDirect('machine-1', entry, shadow)
+      const promoted = pool.promoteShadow('machine-1', entry, shadow)
       await vi.advanceTimersByTimeAsync(5_000)
       await promoted
 
@@ -497,7 +508,7 @@ describe('RemoteRelayPool TURN-to-direct upgrade', () => {
       const entry = fakeEntry({ p2p: old, upgradeShadow: shadow })
       pool.entries.set('machine-1', entry)
 
-      const promoted = pool.promoteToDirect('machine-1', entry, shadow)
+      const promoted = pool.promoteShadow('machine-1', entry, shadow)
       await vi.advanceTimersByTimeAsync(5_000)
       await promoted
 
@@ -533,7 +544,7 @@ describe('RemoteRelayPool sendBinary backpressure handling', () => {
     { accessToken: async () => 'unused' } as never,
     'ws://unused',
     { pub: new Uint8Array(), priv: new Uint8Array() } as never,
-    { pin: () => {}, get: () => null } as never,
+    { pin: () => {}, get: () => null, pinnedKey: () => undefined, gone: () => new Set() } as never,
   ) as unknown as {
     sessionFor: (machineId: string, entry: ReturnType<typeof fakeEntry>) => { sendBinary: (clear: { streamId: string }) => Promise<void> }
     demoteP2p: (machineId: string, entry: ReturnType<typeof fakeEntry>, reason: string) => void
@@ -580,33 +591,34 @@ describe('RemoteRelayPool sendBinary backpressure handling', () => {
   })
 })
 
-describe('RemoteRelayPool shares one upstream between every local client selected onto a machine', () => {
-  // `acquire` on an entry that already exists never dials: it attaches. So the pool is seeded with an
-  // entry the way a completed dial leaves one, and acquire/detach are driven from there.
-  function poolWithEntry() {
-    const pool = new RemoteRelayPool(
-      { accessToken: async () => 'unused' } as never,
-      'ws://unused',
-      { pub: new Uint8Array(), priv: new Uint8Array() } as never,
-      { pin: () => {}, get: () => null } as never,
-    )
-    const entry = fakeEntry({ attached: new Set(), sink: null, ws: { send: vi.fn(), close: vi.fn() }, viewers: { reset: vi.fn(), close: vi.fn() } }) as unknown as {
-      attached: Set<unknown>
-      sink: { sendFrame: (frame: unknown) => boolean; sendBinary: (frame: Uint8Array) => boolean } | null
-      onClosed: ((code: number, reason: string) => void) | null
-      lingerTimer: ReturnType<typeof setTimeout> | null
-      viewers: { reset: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }
-      ws: { send: ReturnType<typeof vi.fn> }
-      p2p: { isReady: boolean; send: ReturnType<typeof vi.fn> } | null
-    }
-    ;(pool as unknown as { entries: Map<string, unknown> }).entries.set('m1', entry)
-    return { pool, entry }
+// `acquire` on an entry that already exists never dials: it attaches. So the pool is seeded with an
+// entry the way a completed dial leaves one, and acquire/detach are driven from there.
+function poolWithEntry() {
+  const pool = new RemoteRelayPool(
+    { accessToken: async () => 'unused' } as never,
+    'ws://unused',
+    { pub: new Uint8Array(), priv: new Uint8Array() } as never,
+    { pin: () => {}, get: () => null, pinnedKey: () => undefined, gone: () => new Set() } as never,
+  )
+  const entry = fakeEntry({ attached: new Set(), sink: null, ws: { send: vi.fn(), close: vi.fn(), terminate: vi.fn() }, viewers: { reset: vi.fn(), close: vi.fn() } }) as unknown as {
+    attached: Set<unknown>
+    sink: { sendFrame: (frame: unknown) => boolean; sendBinary: (frame: Uint8Array) => boolean } | null
+    onClosed: ((code: number, reason: string) => void) | null
+    lingerTimer: ReturnType<typeof setTimeout> | null
+    viewers: { reset: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }
+    ws: { send: ReturnType<typeof vi.fn> }
+    p2p: { isReady: boolean; send: ReturnType<typeof vi.fn>; watch: ReturnType<typeof vi.fn>; asked: ReturnType<typeof vi.fn> } | null
+    replies: ReplyRoutes<unknown>
   }
-  const sink = () => ({ sendFrame: vi.fn(() => true), sendBinary: vi.fn(() => true) })
+  ;(pool as unknown as { entries: Map<string, unknown> }).entries.set('m1', entry)
+  return { pool, entry }
+}
+const sink = () => ({ sendFrame: vi.fn(() => true), sendBinary: vi.fn(() => true) })
 
+describe('RemoteRelayPool shares one upstream between every local client selected onto a machine', () => {
   it.each(['relay', 'p2p'])('preserves distinct view ownership on terminal opens over %s', async (transport) => {
     const { pool, entry } = poolWithEntry()
-    if (transport === 'p2p') entry.p2p = { isReady: true, send: vi.fn(() => true) }
+    if (transport === 'p2p') entry.p2p = { isReady: true, send: vi.fn(() => true), watch: vi.fn(), asked: vi.fn() }
     const a = await pool.acquire('m1', 'env', { type: 'machine_select', payload: {} }, sink(), vi.fn())
     const b = await pool.acquire('m1', 'env', { type: 'machine_select', payload: {} }, sink(), vi.fn())
     const open = { type: 'terminal_open', payload: { requestId: 'one', agentId: 'agent-1', takeover: false, viewId: 'caller-value' } }
@@ -692,12 +704,196 @@ describe('RemoteRelayPool shares one upstream between every local client selecte
   })
 })
 
+// An idle Desktop got 5,755 agent_messages_result frames on 2026-12-13, each the answer to an ask the messages service
+// made on the relay entry the Desktop's window shares (#5299). A reply goes to the client whose request carried its id;
+// anything else still goes to every client.
+describe('RemoteRelayPool gives each reply only to the client that asked (#5299)', () => {
+  const select = { type: 'machine_select', payload: {} }
+  const reply = (type: string, requestId: string, more: Record<string, unknown> = {}) => ({ type, payload: { requestId, ...more } })
+  const status = (requestId: string) => ({ type: 'agent_messages', payload: { action: 'status', requestId } })
+
+  it('the privacy test: another client on the entry never reads a reply it did not ask for', async () => {
+    const { pool, entry } = poolWithEntry()
+    const desktop = sink()
+    const messages = sink()
+    await pool.acquire('m1', 'env', select, desktop, vi.fn())
+    const line = await pool.acquire('m1', 'env', select, messages, vi.fn())
+    await line.send(status('m-1'))
+    const answer = reply('agent_messages_result', 'm-1', { statuses: [] })
+    entry.sink!.sendFrame(answer)
+    expect(messages.sendFrame).toHaveBeenCalledWith(answer)
+    expect(desktop.sendFrame).not.toHaveBeenCalledWith(answer)
+  })
+
+  it('a frame no one asked for (a push) still reaches every client', async () => {
+    const { pool, entry } = poolWithEntry()
+    const desktop = sink()
+    const messages = sink()
+    await pool.acquire('m1', 'env', select, desktop, vi.fn())
+    const line = await pool.acquire('m1', 'env', select, messages, vi.fn())
+    await line.send(status('m-1'))
+    for (const push of [{ type: 'agent_created', payload: { agent: { id: 'a1' } } }, { type: 'machines_changed', payload: {} }]) {
+      entry.sink!.sendFrame(push)
+      expect(desktop.sendFrame).toHaveBeenCalledWith(push)
+      expect(messages.sendFrame).toHaveBeenCalledWith(push)
+    }
+  })
+
+  // The request shapes the relay sees from each client of spec §5.
+  it('each client kind still gets its own replies, and no other client does', async () => {
+    const { pool, entry } = poolWithEntry()
+    const clients = { desktop: sink(), tui: sink(), messages: sink() }
+    const desktop = await pool.acquire('m1', 'env', select, clients.desktop, vi.fn())
+    const tui = await pool.acquire('m1', 'env', select, clients.tui, vi.fn())
+    const messages = await pool.acquire('m1', 'env', select, clients.messages, vi.fn())
+    /** `frame` comes from the machine and reaches `asker` alone. */
+    const reachesOnly = (asker: keyof typeof clients, frame: Record<string, unknown>) => {
+      entry.sink!.sendFrame(frame)
+      for (const [name, client] of Object.entries(clients)) {
+        if (name === asker) expect(client.sendFrame, name).toHaveBeenCalledWith(frame)
+        else expect(client.sendFrame, name).not.toHaveBeenCalledWith(frame)
+      }
+    }
+    // The Desktop's ids: dsk_ and 32 hex for a request; term_ and brw_ for a terminal's and a browser's open.
+    const dsk = `dsk_${'0123456789abcdef'.repeat(2)}`
+    await desktop.send({ type: 'agents_list', payload: { requestId: dsk } })
+    reachesOnly('desktop', reply('agents_list_result', dsk, { agents: [] }))
+    await desktop.send({ type: 'terminal_open', payload: { requestId: 'term_1', agentId: 'a1' } })
+    reachesOnly('desktop', reply('terminal_ready', 'term_1', { streamId: 's1' }))
+    await desktop.send({ type: 'terminal_open', payload: { requestId: 'term_2', agentId: 'a1' } })
+    reachesOnly('desktop', reply('terminal_error', 'term_2', { error: 'AGENT_NOT_FOUND' }))
+    // A browser's open leaves on a path of its own (sendBrowserFrame), here the relay: entry.p2p is null.
+    await desktop.send({ type: 'agent_browser_open', payload: { requestId: 'brw_1', agentId: 'a1' } })
+    reachesOnly('desktop', reply('agent_browser_open_result', 'brw_1', { streamId: 'b1' }))
+    // The TUI answers a question with the question's own id, and the close that id also carries is every window's.
+    await tui.send({ type: 'question_response', payload: { requestId: 'q-1', answer: 'yes' } })
+    const close = reply('commander_question_close', 'q-1')
+    entry.sink!.sendFrame(close)
+    for (const client of Object.values(clients)) expect(client.sendFrame).toHaveBeenCalledWith(close)
+    reachesOnly('tui', reply('question_response_result', 'q-1', { ok: true }))
+    await messages.send(status('m-1'))
+    reachesOnly('messages', reply('agent_messages_result', 'm-1', { statuses: [] }))
+  })
+
+  // The messages service's line closes when its own wait ends: the common late reply. Broadcast, it would bring back
+  // the very leak this closes.
+  it('a late reply to an asker that detached is dropped, never broadcast', async () => {
+    const { pool, entry } = poolWithEntry()
+    const desktop = sink()
+    const messages = sink()
+    await pool.acquire('m1', 'env', select, desktop, vi.fn())
+    const line = await pool.acquire('m1', 'env', select, messages, vi.fn())
+    await line.send(status('m-1'))
+    line.detach()
+    const late = reply('agent_messages_result', 'm-1', { statuses: [] })
+    // Nobody is dropped for it: it went where it had to, nowhere.
+    expect(entry.sink!.sendFrame(late)).toBe(true)
+    expect(desktop.sendFrame).not.toHaveBeenCalledWith(late)
+    expect(messages.sendFrame).not.toHaveBeenCalledWith(late)
+    expect(entry.attached.size).toBe(1)
+  })
+
+  it.each(['frame', 'binary frame'] as const)('a client dropped for refusing a %s loses its replies too', async (kind) => {
+    const { pool, entry } = poolWithEntry()
+    const desktop = sink()
+    const messages = { sendFrame: vi.fn(() => false), sendBinary: vi.fn(() => false) }
+    await pool.acquire('m1', 'env', select, desktop, vi.fn())
+    const line = await pool.acquire('m1', 'env', select, messages, vi.fn())
+    await line.send(status('m-1'))
+    if (kind === 'frame') entry.sink!.sendFrame({ type: 'agent_created', payload: {} })
+    else entry.sink!.sendBinary(new Uint8Array([1]))
+    expect(entry.attached.size).toBe(1)
+    const late = reply('agent_messages_result', 'm-1', { statuses: [] })
+    entry.sink!.sendFrame(late)
+    expect(desktop.sendFrame).not.toHaveBeenCalledWith(late)
+    expect(messages.sendFrame).not.toHaveBeenCalledWith(late)
+  })
+
+  // Review focus 2: a Desktop that reconnects inside the linger. It failed its pending requests as its socket closed
+  // (ws_conn.dart `_rejectPending`), so nothing waits on the old reply.
+  it('a client that reconnects gets its new replies, not its old one\'s', async () => {
+    const { pool, entry } = poolWithEntry()
+    const desktop = sink()
+    const before = sink()
+    const after = sink()
+    await pool.acquire('m1', 'env', select, desktop, vi.fn())
+    const first = await pool.acquire('m1', 'env', select, before, vi.fn())
+    await first.send(status('m-1'))
+    first.detach()
+    const second = await pool.acquire('m1', 'env', select, after, vi.fn())
+    await second.send(status('m-2'))
+    const old = reply('agent_messages_result', 'm-1', { statuses: [] })
+    entry.sink!.sendFrame(old)
+    for (const client of [desktop, before, after]) expect(client.sendFrame).not.toHaveBeenCalledWith(old)
+    const fresh = reply('agent_messages_result', 'm-2', { statuses: [] })
+    entry.sink!.sendFrame(fresh)
+    expect(after.sendFrame).toHaveBeenCalledWith(fresh)
+    expect(desktop.sendFrame).not.toHaveBeenCalledWith(fresh)
+  })
+
+  // Review focus 1: the first frame of the reply type takes the record. No client of spec §5 sends a request answered
+  // twice; were one to, the rest go to every client, as before: never lost.
+  it('a second frame of the reply type goes to every client', async () => {
+    const { pool, entry } = poolWithEntry()
+    const desktop = sink()
+    const messages = sink()
+    const window = await pool.acquire('m1', 'env', select, desktop, vi.fn())
+    await pool.acquire('m1', 'env', select, messages, vi.fn())
+    await window.send({ type: 'agents_list', payload: { requestId: 'dsk_1' } })
+    const first = reply('agents_list_result', 'dsk_1', { agents: [{ id: 'a1' }] })
+    const second = reply('agents_list_result', 'dsk_1', { agents: [{ id: 'a2' }] })
+    entry.sink!.sendFrame(first)
+    expect(desktop.sendFrame).toHaveBeenCalledWith(first)
+    expect(messages.sendFrame).not.toHaveBeenCalledWith(first)
+    entry.sink!.sendFrame(second)
+    expect(desktop.sendFrame).toHaveBeenCalledWith(second)
+    expect(messages.sendFrame).toHaveBeenCalledWith(second)
+  })
+
+  it('an internal terminal_resync records nothing', async () => {
+    const { pool, entry } = poolWithEntry()
+    const window = await pool.acquire('m1', 'env', select, sink(), vi.fn())
+    // A migration's resync is the pool's own (sessionFor with no client): no client waits on it.
+    const internal = (pool as unknown as { sessionFor: (machineId: string, entry: unknown) => { send: (frame: Record<string, unknown>) => Promise<void> } })
+      .sessionFor('m1', entry)
+    await internal.send({ type: 'terminal_resync', payload: { streamId: 's1', requestId: 'resync-1' } })
+    expect(entry.replies.size).toBe(0)
+    await window.send({ type: 'agents_list', payload: { requestId: 'dsk_1' } })
+    expect(entry.replies.size).toBe(1)
+  })
+
+  // A forceReconnect select: the pool drops the entry and dials a new one (here, one left as a completed dial leaves
+  // it). A reply to the old session cannot arrive on the new one, which knows no request of the old.
+  it('an entry that is replaced takes its records with it', async () => {
+    const { pool, entry } = poolWithEntry()
+    const desktop = sink()
+    const messages = sink()
+    const window = await pool.acquire('m1', 'env', select, desktop, vi.fn())
+    await pool.acquire('m1', 'env', select, messages, vi.fn())
+    await window.send({ type: 'agents_list', payload: { requestId: 'dsk_1' } })
+    expect(entry.replies.size).toBe(1)
+    const next = poolWithEntry().entry
+    const connect = vi.spyOn(pool as unknown as { connect: () => Promise<unknown> }, 'connect').mockResolvedValue(next)
+    try {
+      pool.invalidate('m1')
+      await pool.acquire('m1', 'env', select, desktop, vi.fn())
+      await pool.acquire('m1', 'env', select, messages, vi.fn())
+      expect(next.replies.size).toBe(0)
+      const stale = reply('agents_list_result', 'dsk_1', { agents: [] })
+      next.sink!.sendFrame(stale)
+      expect(messages.sendFrame).toHaveBeenCalledWith(stale)
+    } finally {
+      connect.mockRestore()
+    }
+  })
+})
+
 describe('RemoteRelayPool keeps background (isolated) clients cheap', () => {
   const ctorArgs = [
     { accessToken: async () => 'unused' } as never,
     'ws://unused',
     { pub: new Uint8Array(), priv: new Uint8Array() } as never,
-    { pin: () => {}, get: () => null } as never,
+    { pin: () => {}, get: () => null, pinnedKey: () => undefined, gone: () => new Set() } as never,
   ] as const
   const sink = () => ({ sendFrame: vi.fn(() => true), sendBinary: vi.fn(() => true) })
   const select = { type: 'machine_select', payload: { relayIsolation: true } }
@@ -812,35 +1008,113 @@ describe('RemoteRelayPool keeps background (isolated) clients cheap', () => {
     }
   })
 
-  // A watch lives as long as its connection on the other machine (gateway/harnessWatch.ts). Shelved, the connection would
-  // outlive the tool that asked, and the next background client handed it would be told that harness's changes unasked.
-  it('a background session that asked for a harness_watch is closed when its client detaches, never shelved', async () => {
-    const pool = new RemoteRelayPool(...ctorArgs)
-    const made: Array<{ ws: { close: ReturnType<typeof vi.fn>; terminate: ReturnType<typeof vi.fn> }; lingerTimer: ReturnType<typeof setTimeout> | null }> = []
+  it.each(([
+    ['taken out', null, 'MACHINE_REMOVED', [4404, 'MACHINE_REMOVED']],
+    ['unlinked', null, null, [4404, 'NO_PEER_LINK']],
+    ['linked with another key', 'next', null, [1012, 'RELAY_CLOSED']],
+    ['marked gone, its pin still there', 'gone', null, [4404, 'NO_PEER_LINK']],
+  ] as Array<[string, string | null, string | null, [number, string]]>).flatMap((row) => [[...row, true], [...row, false]] as Array<[...typeof row, boolean]>))('a machine %s: every session with its old key ends, in use too, and the windows on them hear why (%#)', async (_name, pinned, why, said, byKey) => {
+    let pub: string | null = 'old'
+    let unreadable = false
+    const pinnedKey = (machineId: string) => {
+      if (unreadable) throw new Error('unreadable')
+      return machineId === 'm2' ? 'other' : pub === 'gone' ? 'old' : pub ?? undefined
+    }
+    const peers = { get: (machineId: string) => { const key = pinnedKey(machineId); return key ? { pub: key } : null }, pinnedKey, gone: () => new Set(pub === 'gone' ? ['m1'] : []) }
+    const pool = new RemoteRelayPool(ctorArgs[0], ctorArgs[1], ctorArgs[2], peers as never, { unlinkedWhy: () => why })
+    const made: Array<{ machineId: string; ws: { terminate: ReturnType<typeof vi.fn> }; lingerTimer: ReturnType<typeof setTimeout> | null }> = []
     const dialSpy = vi.spyOn(RemoteRelayPool.prototype as unknown as { connect: (machineId: string) => Promise<unknown> }, 'connect')
       .mockImplementation(async function (this: unknown, machineId: string) {
-        const entry = fakeEntry({ attached: new Set(), sink: null, ws: { send: vi.fn(), close: vi.fn(), terminate: vi.fn() }, viewers: { reset: vi.fn(), close: vi.fn() } })
-        made.push(entry as unknown as typeof made[number])
+        const entry = fakeEntry({ pub: machineId === 'm2' ? 'other' : pub, attached: new Set(), sink: null, ws: { send: vi.fn(), close: vi.fn(), terminate: vi.fn() }, viewers: { reset: vi.fn(), close: vi.fn() } })
+        made.push(Object.assign(entry, { machineId }) as unknown as typeof made[number])
+        ;(this as { entries: Map<string, unknown> }).entries.set(machineId, entry)
+        return entry
+      })
+    const ended = () => made.filter((entry) => entry.ws.terminate.mock.calls.length > 0).map((entry) => entry.machineId)
+    try {
+      const [shared, second, busy, left, other] = [vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn()]
+      await pool.acquire('m1', 'env', select, sink(), shared)
+      await pool.acquire('m1', 'env', select, sink(), second)
+      const using = await pool.acquireIsolated('m1', 'env', select, sink(), busy)
+      ;(await pool.acquireIsolated('m1', 'env', select, sink(), left)).detach()
+      await pool.acquireIsolated('m2', 'env', select, sink(), other)
+      await pool.acquire('m2', 'env', select, sink(), other)
+      pool.cut('m1')
+      expect(ended()).toEqual([]) // its key is still the one pinned
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      unreadable = true
+      pool.cut('m1')
+      expect(ended()).toEqual([]) // which key it has is not known: not the same as none
+      unreadable = false
+
+      // A window that fails as it is told does not keep the others from it.
+      shared.mockImplementationOnce(() => { throw new Error('gone') })
+      pub = pinned
+      if (byKey) pool.cutKey('old')
+      else pool.cut('m1')
+      expect(ended()).toEqual(['m1', 'm1', 'm1'])
+      pool.cut('m1')
+      for (const told of [shared, second, busy]) expect(told.mock.calls).toEqual([said])
+      warn.mockRestore()
+      expect(left).not.toHaveBeenCalled()
+      expect(other).not.toHaveBeenCalled()
+      expect(ended()).toEqual(['m1', 'm1', 'm1'])
+      using.detach()
+      dialSpy.mockRejectedValueOnce(new Error('refused'))
+      await expect(pool.acquireIsolated('m3', 'env', select, sink(), vi.fn())).rejects.toThrow('refused')
+      const inUse = () => [...(pool as unknown as { busyIsolated: Map<string, unknown> }).busyIsolated.keys()]
+      expect(inUse()).toEqual(['m2'])
+      made.filter((entry) => entry.machineId === 'm2').forEach((entry) => (entry as unknown as { onClosed(code: number, reason: string): void }).onClosed(1006, ''))
+      expect(inUse()).toEqual([]) // one its machine closed is not kept, though its window never lets go of it
+    } finally {
+      for (const entry of made) if (entry.lingerTimer) clearTimeout(entry.lingerTimer)
+      dialSpy.mockRestore()
+    }
+  })
+
+  it('a machine that refuses a background session for good ends the window\'s too; a session whose key went is not handed out again', async () => {
+    let pub: string | null = 'old'
+    const peers = { get: () => (pub ? { pub } : null), pinnedKey: () => pub ?? undefined, gone: () => new Set(), unlink: () => { pub = null; return true }, markGone: () => { pub = null } }
+    const pool = new RemoteRelayPool(ctorArgs[0], ctorArgs[1], ctorArgs[2], peers as never)
+    const dialSpy = vi.spyOn(RemoteRelayPool.prototype as unknown as { connect: (machineId: string) => Promise<unknown> }, 'connect')
+      .mockImplementation(async function (this: unknown, machineId: string) {
+        const entry = fakeEntry({ machineId, pub, attached: new Set(), sink: null, ws: { send: vi.fn(), close: vi.fn(), terminate: vi.fn() }, viewers: { reset: vi.fn(), close: vi.fn() } })
         ;(this as { entries: Map<string, unknown> }).entries.set(machineId, entry)
         return entry
       })
     try {
-      const watcher = await pool.acquireIsolated('m1', 'env', select, sink(), vi.fn())
-      await watcher.send({ type: 'agents_list', payload: { requestId: 'r' } }).catch(() => {})
-      await watcher.send({ type: 'harness_watch', payload: { requestId: 'w', agentIds: ['a1'] } }).catch(() => {})
-      watcher.detach()
-      expect(pool.idleIsolatedCount('m1')).toBe(0)
-      expect(made[0].ws.close).toHaveBeenCalledWith(1000, 'watch ended')
-      // The next background client dials its own connection.
-      const next = await pool.acquireIsolated('m1', 'env', select, sink(), vi.fn())
-      expect(dialSpy).toHaveBeenCalledTimes(2)
-      next.detach()
-      expect(pool.idleIsolatedCount('m1')).toBe(1)
-      for (const entry of made) clearTimeout(entry.lingerTimer!)
-      pool.invalidateIsolated('m1')
-    } finally {
-      dialSpy.mockRestore()
-    }
+      const [shared, busy] = [vi.fn(), vi.fn()]
+      await pool.acquire('m1', 'env', select, sink(), shared)
+      await pool.acquireIsolated('m1', 'env', select, sink(), busy)
+      const [background] = [...(pool as unknown as { busyIsolated: Map<string, Set<{ denied(id: string): void }>> }).busyIsolated.get('m1')!]
+      background.denied('m1')
+      expect(shared.mock.calls).toEqual([[4404, 'E2E_DENIED']])
+      expect(busy.mock.calls).toEqual([[4404, 'E2E_DENIED']])
+
+      // Nor does the window's outlive the backend's word that the machine was deleted.
+      pub = 'old'
+      const open = vi.fn()
+      await pool.acquire('m1', 'env', select, sink(), open)
+      ;(background as unknown as { backOff(id: string, error: unknown): void }).backOff('m1', new RelayConnectError('NOT_YOUR_MACHINE', undefined, undefined, 'deleted'))
+      expect(open.mock.calls).toEqual([[4404, 'NO_PEER_LINK']])
+
+      // Nor a key taken out here whose pin could not be removed; another machine's stays.
+      pub = 'old'
+      const kept = vi.fn()
+      await pool.acquire('m1', 'env', select, sink(), kept)
+      pool.cutKey('other')
+      expect(kept).not.toHaveBeenCalled()
+      pool.cutKey('old')
+      expect(kept.mock.calls).toEqual([[4404, 'NO_PEER_LINK']])
+
+      pub = 'next'
+      await pool.acquire('m1', 'env', select, sink(), shared)
+      pub = 'another'
+      const dials = dialSpy.mock.calls.length
+      await pool.acquire('m1', 'env', select, sink(), vi.fn())
+      expect(dialSpy).toHaveBeenCalledTimes(dials + 1)
+      expect(shared).toHaveBeenLastCalledWith(1012, 'RELAY_CLOSED')
+    } finally { dialSpy.mockRestore() }
   })
 
   // WebSocket roadmap Phase 1 item 6. The shelf held 4 per machine, and one more was torn down with no close frame, so
@@ -865,6 +1139,28 @@ describe('RemoteRelayPool keeps background (isolated) clients cheap', () => {
       expect(shut[0].ws.close).toHaveBeenCalledWith(1000, 'shelf full')
       expect(made.some((entry) => entry.ws.terminate.mock.calls.length > 0)).toBe(false)
       for (const entry of made) clearTimeout(entry.lingerTimer!)
+    } finally {
+      pool.close()
+      dialSpy.mockRestore()
+    }
+  })
+
+  // One hourly line for the gateway's relay, whichever pool counted (#5299).
+  it('a background pool counts its replies in the window pool\'s one hourly line', async () => {
+    const pool = new RemoteRelayPool(...ctorArgs)
+    const dialSpy = vi.spyOn(RemoteRelayPool.prototype as unknown as { connect: (machineId: string) => Promise<unknown> }, 'connect')
+      .mockImplementation(async function (this: unknown, machineId: string) {
+        const entry = fakeEntry({ attached: new Set(), sink: null, ws: { send: vi.fn(), close: vi.fn(), terminate: vi.fn() }, viewers: { reset: vi.fn(), close: vi.fn() } })
+        ;(this as { entries: Map<string, unknown> }).entries.set(machineId, entry)
+        return entry
+      })
+    try {
+      const session = await pool.acquireIsolated('m1', 'env', select, sink(), vi.fn())
+      session.detach()
+      const shelved = (pool as unknown as { idleIsolated: Map<string, unknown[]> }).idleIsolated.get('m1')![0]
+      const counts = (owner: unknown) => (owner as { replyCounts?: unknown }).replyCounts
+      expect(counts(pool)).toBeInstanceOf(HourlyCounts)
+      expect(counts(shelved)).toBe(counts(pool))
     } finally {
       pool.close()
       dialSpy.mockRestore()
@@ -919,13 +1215,13 @@ describe('RemoteRelayPool carries agent browser streams on the route they opened
     { accessToken: async () => 'unused' } as never,
     'ws://unused',
     { pub: new Uint8Array(), priv: new Uint8Array() } as never,
-    { pin: () => {}, get: () => null } as never,
+    { pin: () => {}, get: () => null, pinnedKey: () => undefined, gone: () => new Set() } as never,
   ) as unknown as {
     sessionFor: (machineId: string, entry: ReturnType<typeof fakeEntry>) => { send: (frame: Record<string, unknown>) => Promise<void>; sendBinary: (clear: Record<string, unknown>) => Promise<void> }
     noteBrowserResponse: (entry: ReturnType<typeof fakeEntry>, frame: Record<string, unknown>) => void
     handleP2pData: (entry: ReturnType<typeof fakeEntry>, data: unknown) => void
     demoteP2p: (machineId: string, entry: ReturnType<typeof fakeEntry>, reason: string) => void
-    promoteToDirect: (machineId: string, entry: ReturnType<typeof fakeEntry>, shadow: ReturnType<typeof fakeP2p>) => Promise<void>
+    promoteShadow: (machineId: string, entry: ReturnType<typeof fakeEntry>, shadow: ReturnType<typeof fakeP2p>) => Promise<void>
     promoteOpenStreams: (machineId: string, entry: ReturnType<typeof fakeEntry>) => void
     entries: Map<string, ReturnType<typeof fakeEntry>>
   }
@@ -1009,7 +1305,7 @@ describe('RemoteRelayPool carries agent browser streams on the route they opened
       const abandoned = fakeEntry({ p2p: old, upgradeShadow: shadow, p2pStreams: new Set(['terminal-1']) })
       pool.entries.set('m1', abandoned)
       await opened(abandoned)
-      const giveUp = pool.promoteToDirect('m1', abandoned, shadow)
+      const giveUp = pool.promoteShadow('m1', abandoned, shadow)
       await vi.advanceTimersByTimeAsync(5_000)
       await giveUp
       expect(abandoned.sink.sendFrame).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'agent_browser_close' }))
@@ -1018,7 +1314,7 @@ describe('RemoteRelayPool carries agent browser streams on the route they opened
       const entry = fakeEntry({ p2p: old, upgradeShadow: shadow })
       pool.entries.set('m1', entry)
       await opened(entry)
-      const promoted = pool.promoteToDirect('m1', entry, shadow)
+      const promoted = pool.promoteShadow('m1', entry, shadow)
       expect(entry.sink.sendFrame).toHaveBeenCalledWith({ type: 'agent_browser_close', payload: { streamId: STREAM, reason: 'route' } })
       const relayed = sent(entry.ws.send).map(frame => frame.type)
       expect(relayed.indexOf('agent_browser_close')).toBeLessThan(relayed.indexOf('p2p_promote'))
@@ -1043,8 +1339,9 @@ describe('RemoteRelayPool and agent browser frames from the relay', () => {
   const cleanups: Array<() => Promise<void>> = []
   afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup() })
 
-  /** A real relay socket and the remote machine's E2EE session behind it, as remoteRelayRestart.spec.ts builds them. */
-  async function relayed() {
+  /** A real relay socket and the remote machine's E2EE session behind it, as remoteRelayRestart.spec.ts builds them.
+   *  [onClosed] hears the window's close; `server()` is the relay's end of the socket. */
+  async function relayed(onClosed: (code: number, reason: string) => void = () => {}) {
     const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' })
     await new Promise<void>(resolve => wss.once('listening', resolve))
     let socket: WebSocket | null = null
@@ -1068,9 +1365,25 @@ describe('RemoteRelayPool and agent browser frames from the relay', () => {
       await new Promise<void>(resolve => wss.close(() => resolve()))
     })
     const inbox: Array<{ type: string; payload?: Record<string, unknown> }> = []
-    await pool.acquire(machineId, 'prod', { type: 'machine_select', payload: { machineId } }, { sendFrame: frame => { inbox.push(frame as never); return true }, sendBinary: () => true }, () => {})
-    return { inbox, push: (frame: unknown) => socket!.send(JSON.stringify(frame)), seal: (type: string, payload: Record<string, unknown>) => manager.wrapTarget('remote-1', type, payload) }
+    await pool.acquire(machineId, 'prod', { type: 'machine_select', payload: { machineId } }, { sendFrame: frame => { inbox.push(frame as never); return true }, sendBinary: () => true }, onClosed)
+    return { inbox, server: () => socket!, push: (frame: unknown) => socket!.send(JSON.stringify(frame)), seal: (type: string, payload: Record<string, unknown>) => manager.wrapTarget('remote-1', type, payload), broadcast: (frame: { type: string; [key: string]: unknown }) => manager.wrapUp(frame) }
   }
+
+  // The window's close reason (localWsServer.ts) is read by code on the Desktop: a relay's words never become it (#5366).
+  it('a close after the session is up says a known code or RELAY_CLOSED (#5366)', async () => {
+    const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
+    for (const [code, reason, expected] of [
+      [4000, OUTSIDE.slice(0, 120), 'RELAY_CLOSED'],
+      [4403, 'NOT_YOUR_MACHINE', 'NOT_YOUR_MACHINE'],
+      [4000, '', 'RELAY_CLOSED'],
+    ] as const) {
+      const onClosed = vi.fn()
+      const r = await relayed(onClosed)
+      r.server().close(code, reason)
+      await vi.waitFor(() => expect(onClosed).toHaveBeenCalled())
+      expect(onClosed.mock.calls).toEqual([[code, expected]])
+    }
+  })
 
   it('an unsealed agent_browser stream frame from the relay is refused', async () => {
     const r = await relayed()
@@ -1080,19 +1393,42 @@ describe('RemoteRelayPool and agent browser frames from the relay', () => {
     expect(r.inbox.filter(frame => frame.type.startsWith('agent_browser_'))).toEqual([{ type: 'agent_browser_close', payload: { streamId: 'real', reason: 'agent' } }])
   })
 
-  // A harness_event wakes the agent that watches (docs/design/2026-11-12-hachi.md): only the machine it watches says one.
-  it('an unsealed harness_event from the relay is refused; one sealed to this session reaches the tool', async () => {
+  // The app is handed relayed frames opened, so only here can one the relay made up be told from the computer's own (#6057).
+  it('a message_outcome in the clear from the relay is refused; a sealed one passes', async () => {
     const r = await relayed()
-    r.push({ type: 'harness_event', payload: { agentId: 'forged', state: 'needs_person' } })
-    r.push(r.seal('harness_event', { agentId: 'real', state: 'idle' }))
-    await vi.waitFor(() => expect(r.inbox.some(frame => frame.type === 'harness_event')).toBe(true))
-    expect(r.inbox.filter(frame => frame.type === 'harness_event')).toEqual([{ type: 'harness_event', payload: { agentId: 'real', state: 'idle' } }])
+    const outcome = (state: string) => ({ type: 'message_outcome', agentId: 'a1', dbSessionId: 'a1', payload: { messageId: '0f0e0d0c-0b0a-4908-8706-050403020100', state } })
+    r.push(outcome('sent'))
+    r.push({ type: 'message_outcome', agentId: 'a1' })
+    r.push(r.broadcast(outcome('refused')))
+    r.push({ type: 'agent_browser_transport_error', payload: { code: 'RATE' } })
+    await vi.waitFor(() => expect(r.inbox.some(frame => frame.type === 'agent_browser_transport_error')).toBe(true))
+    expect(r.inbox.filter(frame => frame.type === 'message_outcome')).toEqual([outcome('refused')])
   })
 
   it('agent_browser_transport_error sent to this viewing machine reaches the app', async () => {
     const r = await relayed()
     r.push({ type: 'agent_browser_transport_error', payload: { code: 'RATE' } })
     await vi.waitFor(() => expect(r.inbox).toContainEqual({ type: 'agent_browser_transport_error', payload: { code: 'RATE' } }))
+  })
+})
+
+describe('RemoteRelayPool and a machine that is not linked', () => {
+  it('says why when the account’s list does, at each select and without a wait', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let why: string | null = 'MACHINE_REMOVED'
+    const pool = new RemoteRelayPool({ accessToken: async () => 'fixture-token' } as never, 'ws://127.0.0.1:1', newIdentity(),
+      new MachinePeerStore(), { p2p: false, unlinkedWhy: () => { if (why === 'unreadable') throw new Error(why); return why } })
+    const machineId = 'd'.repeat(32)
+    const select = { type: 'machine_select', payload: { machineId } }
+    const sink = { sendFrame: () => true, sendBinary: () => true }
+    await expect(pool.acquire(machineId, 'prod', select, sink, () => {})).rejects.toMatchObject({ message: 'MACHINE_REMOVED', closeCode: 4404 })
+    why = 'MACHINE_SET_UP_AGAIN'
+    await expect(pool.acquire(machineId, 'prod', select, sink, () => {})).rejects.toMatchObject({ message: 'MACHINE_SET_UP_AGAIN', closeCode: 4404 })
+    await expect(pool.acquireIsolated(machineId, 'prod', select, sink, () => {})).rejects.toMatchObject({ message: 'MACHINE_SET_UP_AGAIN', closeCode: 4404 })
+    for (const none of [null, 'unreadable']) {
+      why = none
+      await expect(pool.acquire(machineId, 'prod', select, sink, () => {})).rejects.toThrow('NO_PEER_LINK')
+    }
   })
 })
 
@@ -1126,6 +1462,100 @@ describe('RemoteRelayPool when a machine denies this one', () => {
       await new Promise<void>(resolve => wss.close(() => resolve()))
     }
   }
+
+  it.each([['MACHINE_SET_UP_AGAIN', [4404, 'MACHINE_SET_UP_AGAIN']], [null, [undefined, 'E2EE_WELCOME_INVALID']]])('a machine that answers with another key than its pin, the log saying %s', async (why, said) => {
+    const peers = new MachinePeerStore()
+    peers.pin(machineId, b64e(newIdentity().pub), 'box')
+    const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' })
+    await new Promise<void>((resolve) => wss.once('listening', resolve))
+    wss.on('connection', (ws) => ws.on('message', (raw) => {
+      const { type } = JSON.parse(raw.toString()) as { type: string }
+      if (type === 'machine_select') ws.send(JSON.stringify({ type: 'connected', payload: { machineId } }))
+      else if (type === 'e2e_hello') ws.send(JSON.stringify({ type: 'e2e_welcome', payload: {} }))
+    }))
+    const pool = new RemoteRelayPool({ accessToken: async () => 'fixture-token' } as never,
+      `ws://127.0.0.1:${(wss.address() as AddressInfo).port}`, newIdentity(), peers, { p2p: false, unlinkedWhy: () => why as 'MACHINE_SET_UP_AGAIN' | null })
+    try {
+      const failed = await pool.acquire(machineId, 'prod', { type: 'machine_select', payload: { machineId } },
+        { sendFrame: () => true, sendBinary: () => true }, () => {}).catch((e: unknown) => e as RelayConnectError)
+      expect([(failed as RelayConnectError).closeCode, (failed as RelayConnectError).message]).toEqual(said)
+    } finally {
+      for (const ws of wss.clients) ws.terminate()
+      await new Promise<void>((resolve) => wss.close(() => resolve()))
+    }
+  })
+
+  it.each([['MACHINE_SET_UP_AGAIN', 0], [null, 0], ['MACHINE_SET_UP_AGAIN', 30_000]])('a machine that answers with another key is not dialled for each select, and at once after a link (the log saying %s, a pool that waits %s ms)', async (why, dialCooldownMs) => {
+    const peers = new MachinePeerStore()
+    peers.pin(machineId, b64e(newIdentity().pub), 'box')
+    const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' })
+    await new Promise<void>((resolve) => wss.once('listening', resolve))
+    let dials = 0
+    wss.on('connection', (ws) => { dials++; ws.on('message', (raw) => {
+      const { type } = JSON.parse(raw.toString()) as { type: string }
+      if (type === 'machine_select') ws.send(JSON.stringify({ type: 'connected', payload: { machineId } }))
+      else if (type === 'e2e_hello') ws.send(JSON.stringify({ type: 'e2e_welcome', payload: {} }))
+    }) })
+    let now = 1_000
+    const pool = new RemoteRelayPool({ accessToken: async () => 'fixture-token' } as never,
+      `ws://127.0.0.1:${(wss.address() as AddressInfo).port}`, newIdentity(), peers, { p2p: false, now: () => now, dialCooldownMs, unlinkedWhy: () => why as 'MACHINE_SET_UP_AGAIN' | null })
+    const said = why ?? 'E2EE_WELCOME_INVALID'
+    const select = () => expect(pool.acquire(machineId, 'prod', { type: 'machine_select', payload: { machineId } },
+      { sendFrame: () => true, sendBinary: () => true }, () => {})).rejects.toMatchObject({ message: said })
+    try {
+      for (let i = 0; i < 5; i++) await select()
+      expect(dials).toBe(1)
+      now += 1_000
+      await select()
+      const before = dialCooldownMs ? 1 : 2
+      expect(dials).toBe(before)
+      peers.pin(machineId, b64e(newIdentity().pub), 'box')
+      await select()
+      expect(dials).toBe(before + 1)
+      // The new key's own first step, not the old one's next.
+      now += 1_000
+      await select()
+      expect(dials).toBe(dialCooldownMs ? before + 1 : 4)
+    } finally {
+      for (const ws of wss.clients) ws.terminate()
+      await new Promise<void>((resolve) => wss.close(() => resolve()))
+    }
+  })
+
+  // The daemon's half of the handshake is the real one, so the session does come up.
+  it.each([['unlinked while it is dialled gets no session', false, 'NO_PEER_LINK', 1], ['linked with another key while it is dialled is dialled again by that one', true, 'E2EE_WELCOME_INVALID', 2]])('a machine %s', async (_name, relinked, said, dials) => {
+    const manager = new E2eeManager({ machineId, isConnected: () => true, sendTo: (_id: string, frame: unknown) => socket?.send(JSON.stringify(frame)) })
+    const selfIdentity = newIdentity()
+    manager.trustPeer({ pub: b64e(selfIdentity.pub), kind: 'machine', machineId: '12341234123412341234123412341234', label: 'self' })
+    const store = new E2eeStore(); store.init()
+    let socket: WebSocket | null = null
+    let hellos = 0
+    const peers = new MachinePeerStore()
+    const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' })
+    await new Promise<void>((resolve) => wss.once('listening', resolve))
+    wss.on('connection', (ws) => { socket = ws; ws.on('message', (raw) => {
+      const frame = JSON.parse(raw.toString()) as { type: string }
+      if (frame.type === 'machine_select') ws.send(JSON.stringify({ type: 'connected', payload: { machineId } }))
+      else if (frame.type === 'e2e_hello') {
+        hellos++
+        if (relinked) peers.pin(machineId, b64e(newIdentity().pub), 'box'); else peers.unlink(machineId)
+        manager.handleFrame('c1', frame)
+      }
+    }) })
+    peers.pin(machineId, b64e(store.getIdentity().pub), 'box')
+    const pool = new RemoteRelayPool({ accessToken: async () => 'fixture-token' } as never,
+      `ws://127.0.0.1:${(wss.address() as AddressInfo).port}`, selfIdentity, peers, { p2p: false })
+    try {
+      await expect(pool.acquire(machineId, 'prod', { type: 'machine_select', payload: { machineId } },
+        { sendFrame: () => true, sendBinary: () => true }, () => {})).rejects.toThrow(said)
+      expect(hellos).toBe(dials)
+      await vi.waitFor(() => expect(wss.clients.size).toBe(0)) // no socket is left behind
+    } finally {
+      for (const ws of wss.clients) ws.terminate()
+      await new Promise<void>((resolve) => wss.close(() => resolve()))
+    }
+  })
+
   const pinned = (): MachinePeerStore => {
     const peers = new MachinePeerStore()
     peers.pin(machineId, b64e(newIdentity().pub), 'test remote')
@@ -1136,7 +1566,7 @@ describe('RemoteRelayPool when a machine denies this one', () => {
   // unreadable during the dial (an older build writing it in place) is said, and the dial answers as for any denial.
   it('a pin that cannot be dropped is said, and the relay goes on', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    await expect(deniedDial(pinned(), { onHello: () => writeFileSync(pins, torn) })).rejects.toThrow('NO_PEER_LINK')
+    await expect(deniedDial(pinned(), { onHello: () => writeFileSync(pins, torn) })).rejects.toThrow('E2E_DENIED')
     expect(warn).toHaveBeenCalledWith('[relay] could not drop the pin of a machine that denied this one: StateFileUnreadable')
     expect(readFileSync(pins, 'utf8')).toBe(torn)
   })
@@ -1146,7 +1576,7 @@ describe('RemoteRelayPool when a machine denies this one', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const peers = pinned()
     vi.spyOn(peers, 'unlink').mockImplementation(() => { throw Object.assign(new Error(`EACCES: permission denied, open '${pins}'`), { code: 'EACCES' }) })
-    await expect(deniedDial(peers)).rejects.toThrow('NO_PEER_LINK')
+    await expect(deniedDial(peers)).rejects.toThrow('E2E_DENIED')
     expect(warn).toHaveBeenCalledWith('[relay] could not drop the pin of a machine that denied this one: EACCES')
   })
 
@@ -1155,7 +1585,7 @@ describe('RemoteRelayPool when a machine denies this one', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const peers = pinned()
     const expectsTrust = (): boolean => { throw new StateFileUnreadable('devlog.json', 'not valid JSON') }
-    await expect(deniedDial(peers, { expectsTrust })).rejects.toThrow('NO_PEER_LINK')
+    await expect(deniedDial(peers, { expectsTrust })).rejects.toThrow('E2E_DENIED')
     expect(peers.get(machineId)).toBeNull()
     expect(warn).toHaveBeenCalledWith('[relay] could not tell whether a machine that denied this one will trust it: StateFileUnreadable')
   })

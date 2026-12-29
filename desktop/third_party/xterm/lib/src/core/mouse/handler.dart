@@ -22,12 +22,22 @@ class TerminalMouseEvent {
   /// The platform of the terminal.
   final TerminalTargetPlatform platform;
 
+  /// The pointer entered [position] with [button] down.
+  final bool motion;
+
+  /// The keys held with it.
+  final bool shift, alt, ctrl;
+
   TerminalMouseEvent({
     required this.button,
     required this.buttonState,
     required this.position,
     required this.state,
     required this.platform,
+    this.motion = false,
+    this.shift = false,
+    this.alt = false,
+    this.ctrl = false,
   });
 }
 
@@ -68,6 +78,7 @@ class ClickMouseHandler implements TerminalMouseHandler {
       case MouseMode.clickOnly:
         // Only clicks and only the first 3 buttons are reported.
         if (event.buttonState == TerminalMouseButtonState.down &&
+            !event.motion &&
             (event.button.id < 3)) {
           return MouseReporter.report(
             event.button,
@@ -103,11 +114,17 @@ class UpDownMouseHandler implements TerminalMouseHandler {
             event.buttonState == TerminalMouseButtonState.up) {
           return null;
         }
+        // A motion only to a program that asked for drags.
+        if (event.motion && !event.state.mouseMode.reportsDrags) return null;
         return MouseReporter.report(
           event.button,
           event.buttonState,
           event.position,
           event.state.mouseReportMode,
+          motion: event.motion,
+          shift: event.shift,
+          alt: event.alt,
+          ctrl: event.ctrl,
         );
     }
   }

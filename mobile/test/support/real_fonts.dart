@@ -22,21 +22,12 @@ import 'package:flutter_test/flutter_test.dart';
 /// threshold and let the same layout pass on one CI host and fail on another.
 /// `.github/workflows/ci.yml` installs `fonts-liberation` for exactly this.
 Future<void> loadRealFonts() async {
-  Future<ByteData> bytes(File file) async =>
-      ByteData.view(Uint8List.fromList(await file.readAsBytes()).buffer);
-
   // Register under every family these surfaces can resolve to on EITHER host —
   // the app's own `.AppleSystemUIFont`/`Ubuntu Sans`, and Roboto, which is what
   // an unthemed widget falls back to in a test. Registering both platforms'
   // names rather than branching keeps this helper one code path: a family the
   // running host never asks for costs a no-op registration.
-  final sans = await bytes(
-    _firstExisting('sans', const [
-      '/System/Library/Fonts/Supplemental/Arial.ttf',
-      '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf',
-      '/usr/share/fonts/liberation/LiberationSans-Regular.ttf',
-    ]),
-  );
+  final sans = await _sans();
   for (final family in [
     '.AppleSystemUIFont',
     'SF Pro Text',
@@ -48,7 +39,7 @@ Future<void> loadRealFonts() async {
 
   // A model id is set in mono, and an unregistered mono family falls back to
   // Ahem just as loudly.
-  final mono = await bytes(
+  final mono = await _bytes(
     _firstExisting('mono', const [
       '/System/Library/Fonts/Supplemental/Courier New.ttf',
       '/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf',
@@ -64,6 +55,33 @@ Future<void> loadRealFonts() async {
     await (FontLoader(family)..addFont(Future.value(mono))).load();
   }
 }
+
+/// Loads the same sans as [family], and its bold, whose letters are wider. A
+/// name of its own leaves the test font to the other tests of the file.
+Future<void> loadSansWithBold(String family) async {
+  final bold = _bytes(
+    _firstExisting('bold sans', const [
+      '/System/Library/Fonts/Supplemental/Arial Bold.ttf',
+      '/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf',
+      '/usr/share/fonts/liberation/LiberationSans-Bold.ttf',
+    ]),
+  );
+  await (FontLoader(family)
+        ..addFont(_sans())
+        ..addFont(bold))
+      .load();
+}
+
+Future<ByteData> _sans() => _bytes(
+  _firstExisting('sans', const [
+    '/System/Library/Fonts/Supplemental/Arial.ttf',
+    '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf',
+    '/usr/share/fonts/liberation/LiberationSans-Regular.ttf',
+  ]),
+);
+
+Future<ByteData> _bytes(File file) async =>
+    ByteData.view(Uint8List.fromList(await file.readAsBytes()).buffer);
 
 /// The first candidate that is actually on this host.
 ///

@@ -39,38 +39,43 @@ describe('checkHandedOver: a message another account\'s machine hands over throu
     expect(checked).toEqual({ ok: true, message: expect.objectContaining({ id: 'm0000001', from: expect.objectContaining({ accountId: 'u-alice', account: 'alice' }) }) })
   })
 
+  it('names the sender\'s account by the start of its id where the roster gives it no name', () => {
+    const nameless = { ...roster, owner: { ...roster.owner, email: '\u0007' } }
+    expect(checkHandedOver(nameless, ctx, message(), bob)).toEqual({ ok: true, message: expect.objectContaining({ from: expect.objectContaining({ accountId: 'u-alice', account: 'u-alice' }) }) })
+  })
+
   it('refuses a sender on another machine than the one the relay stamped', () => {
-    expect(checkHandedOver(roster, { ...ctx, from: { machineId: 'carol-pc', userId: 'u-alice' } }, message(), bob)).toEqual({ refused: expect.stringContaining('machine') })
+    expect(checkHandedOver(roster, { ...ctx, from: { machineId: 'carol-pc', userId: 'u-alice' } }, message(), bob)).toEqual({ refused: 'tab_sender_machine' })
   })
 
   it('refuses a sender the roster does not list (a forged `from`)', () => {
-    expect(checkHandedOver(roster, ctx, message({}, { agentId: 'ghost' }), bob)).toEqual({ refused: expect.stringContaining('not in the shared tab') })
+    expect(checkHandedOver(roster, ctx, message({}, { agentId: 'ghost' }), bob)).toEqual({ refused: 'tab_sender_not_in_tab' })
   })
 
   it('refuses a sender the roster lists under another account than the one the relay stamped', () => {
     // Carol's machine relabelled as Alice's harness: the roster lists `web` as Carol's, the relay says Alice sent it.
     const forged = message({}, { machineId: 'carol-pc', agentId: 'web' })
-    expect(checkHandedOver(roster, { ...ctx, from: { machineId: 'carol-pc', userId: 'u-alice' } }, forged, bob)).toEqual({ refused: expect.stringContaining('another account') })
+    expect(checkHandedOver(roster, { ...ctx, from: { machineId: 'carol-pc', userId: 'u-alice' } }, forged, bob)).toEqual({ refused: 'tab_sender_other_account' })
   })
 
   it('refuses a frame from this account itself, whose machines hand messages over through their own relay', () => {
     const own = message({}, { machineId: 'bob-mini', agentId: 'db' })
-    expect(checkHandedOver(roster, { ...ctx, from: { machineId: 'bob-mini', userId: 'u-bob' } }, own, at_('u-bob', 'bob-laptop'))).toEqual({ refused: expect.stringContaining('this account') })
+    expect(checkHandedOver(roster, { ...ctx, from: { machineId: 'bob-mini', userId: 'u-bob' } }, own, at_('u-bob', 'bob-laptop'))).toEqual({ refused: 'tab_own_account' })
   })
 
   it('refuses a message that names another tab than the one it came through, or a roster of another tab', () => {
-    expect(checkHandedOver(roster, ctx, message({ tabId: 'b'.repeat(24) }), bob)).toEqual({ refused: expect.stringContaining('another tab') })
-    expect(checkHandedOver(roster, { ...ctx, sharedTabId: 'b'.repeat(24) }, message({ tabId: 'b'.repeat(24) }), bob)).toEqual({ refused: expect.stringContaining('another tab') })
+    expect(checkHandedOver(roster, ctx, message({ tabId: 'b'.repeat(24) }), bob)).toEqual({ refused: 'tab_other_tab' })
+    expect(checkHandedOver(roster, { ...ctx, sharedTabId: 'b'.repeat(24) }, message({ tabId: 'b'.repeat(24) }), bob)).toEqual({ refused: 'tab_other_tab' })
   })
 
   it('refuses a recipient on this machine the roster does not list under this account, and a message with none here', () => {
-    expect(checkHandedOver(roster, ctx, message({ to: [{ machineId: 'bob-mini', agentId: 'secret', name: 'secret' }] }), bob)).toEqual({ refused: expect.stringContaining('recipient') })
+    expect(checkHandedOver(roster, ctx, message({ to: [{ machineId: 'bob-mini', agentId: 'secret', name: 'secret' }] }), bob)).toEqual({ refused: 'tab_recipient_other_account' })
     // An unshared harness of Bob's that the owner listed under Carol's account (review of B1): not Bob's in this tab.
     const listedAsCarol = { ...roster, harnesses: [...roster.harnesses, { accountId: 'u-carol', machineId: 'bob-mini', machinePublicKey: KEY, agentId: 'private', name: 'private', engine: 'claude' }] }
-    expect(checkHandedOver(listedAsCarol, ctx, message({ to: [{ machineId: 'bob-mini', agentId: 'private', name: 'private' }] }), bob)).toEqual({ refused: expect.stringContaining('recipient') })
+    expect(checkHandedOver(listedAsCarol, ctx, message({ to: [{ machineId: 'bob-mini', agentId: 'private', name: 'private' }] }), bob)).toEqual({ refused: 'tab_recipient_other_account' })
     // Every recipient here must be listed: one listed beside one that is not is still refused.
-    expect(checkHandedOver(roster, ctx, message({ to: [{ machineId: 'bob-mini', agentId: 'api', name: 'api' }, { machineId: 'bob-mini', agentId: 'secret', name: 's' }] }), bob)).toEqual({ refused: expect.stringContaining('recipient') })
-    expect(checkHandedOver(roster, ctx, message({ to: [{ machineId: 'carol-pc', agentId: 'web', name: 'web' }] }), bob)).toEqual({ refused: expect.stringContaining('no harness on this computer') })
+    expect(checkHandedOver(roster, ctx, message({ to: [{ machineId: 'bob-mini', agentId: 'api', name: 'api' }, { machineId: 'bob-mini', agentId: 'secret', name: 's' }] }), bob)).toEqual({ refused: 'tab_recipient_other_account' })
+    expect(checkHandedOver(roster, ctx, message({ to: [{ machineId: 'carol-pc', agentId: 'web', name: 'web' }] }), bob)).toEqual({ refused: 'tab_no_harness_here' })
   })
 
   it('overwrites the account the sender wrote with the stamped account and the roster\'s name for it, never merging the two', () => {
@@ -104,7 +109,7 @@ describe('checkHandedOver: a message another account\'s machine hands over throu
     const asked = at_('u-bob', 'bob-mini', (agentId) => agentId === 'api')
     expect(checkHandedOver(roster, ctx, message(), asked)).toMatchObject({ ok: true })
     const toDb = message({ to: [{ machineId: 'bob-mini', agentId: 'db', name: 'db' }] })
-    expect(checkHandedOver(roster, ctx, toDb, asked)).toEqual({ refused: expect.stringContaining('not put in the shared tab from here'), code: 'NOT_IN_TAB' })
+    expect(checkHandedOver(roster, ctx, toDb, asked)).toEqual({ refused: 'tab_recipient_not_put', code: 'NOT_IN_TAB' })
     // One asked for beside one that is not: refused whole, as an unlisted recipient is.
     expect(checkHandedOver(roster, ctx, message({ to: [{ machineId: 'bob-mini', agentId: 'api', name: 'api' }, { machineId: 'bob-mini', agentId: 'db', name: 'db' }] }), asked))
       .toMatchObject({ code: 'NOT_IN_TAB' })
@@ -131,19 +136,27 @@ describe('the sender\'s side', () => {
   it('puts on the wire the shared tab\'s id, no account of the sender\'s, and names cleaned and cut short', () => {
     const long = 'n'.repeat(300)
     const wire = wireMessage(message({ tabId: 'desk-tab', to: [{ machineId: 'bob-mini', agentId: 'api', name: `\u001b[2J${long}` }, { machineId: 'bob-mini', agentId: 'db', name: '‮' }] },
-      { name: `le\u0007ad${long}`, engine: 'co\u001bdex', machine: '‮', accountId: 'u-alice', account: 'Alice' }), TAB)
+      { name: `le\u0007ad${long}`, engine: 'co\u001bdex', machine: '‮', accountId: 'u-alice', account: 'Alice' }), roster)
     expect(wire).toEqual({ id: 'm0000001', tabId: TAB, text: 'hello', at: 5,
       from: { machineId: 'alice-mac', agentId: 'lead', name: `lead${long}`.slice(0, 200), engine: 'codex', machine: '?' },
       to: [{ machineId: 'bob-mini', agentId: 'api', name: `[2J${long}`.slice(0, WIRE_NAME_MAX) }, { machineId: 'bob-mini', agentId: 'db', name: '?' }] })
-    expect(wireMessage(message({ fyi: true }), TAB).fyi).toBe(true)
+    expect(wireMessage(message({ fyi: true }), roster).fyi).toBe(true)
+  })
+
+  it('names on the wire only the tab\'s harnesses, by computer, agent id and name', () => {
+    // A message to Bob's api, this account's harness in another tab and another account's harness in its own tab.
+    const to = [{ machineId: 'bob-mini', agentId: 'api', name: 'bob/api-api', accountId: 'u-bob', engine: 'claude' },
+      { machineId: 'alice-laptop', agentId: 'docs', name: 'docs-docs' }, { machineId: 'dave-pc', agentId: 'ops', name: 'dave/ops-ops' }]
+    expect(wireMessage(message({ to }), roster).to).toEqual([{ machineId: 'bob-mini', agentId: 'api', name: 'bob/api-api' }])
   })
 
   it('measures a request as the relay carries it: a worst-case message with eight long names does not fit, a plain one does', () => {
-    const plain = wireMessage(message({ text: 'x'.repeat(LIMITS.text) }), TAB)
+    const plain = wireMessage(message({ text: 'x'.repeat(LIMITS.text) }), roster)
     expect(fitsRequest({ action: 'deliver', message: plain })).toBe(true)
     // Every character one JSON writes as six bytes, to eight recipients with the longest ids and escaped names (review of A7).
-    const worst = wireMessage(message({ text: '\u0001'.repeat(LIMITS.text), to: Array.from({ length: 8 }, (_, i) => (
-      { machineId: '\u0001'.repeat(127) + i, agentId: '\u0001'.repeat(160), name: '"'.repeat(200) })) }), TAB)
+    const to = Array.from({ length: 8 }, (_, i) => ({ machineId: '\u0001'.repeat(127) + i, agentId: '\u0001'.repeat(160), name: '"'.repeat(200) }))
+    const listed = { ...roster, harnesses: [...roster.harnesses, ...to.map((r) => ({ ...r, accountId: 'u-bob', machinePublicKey: KEY, engine: 'claude' }))] }
+    const worst = wireMessage(message({ text: '\u0001'.repeat(LIMITS.text), to }), listed)
     expect(fitsRequest({ action: 'deliver', message: worst })).toBe(false)
     // The measure is the frame's, with a request id as long as any.
     const payload = { action: 'deliver', message: plain }
@@ -152,6 +165,7 @@ describe('the sender\'s side', () => {
 
   it('shows another account\'s words cleaned and cut short, and takes only a code that looks like one', () => {
     expect(cleanText('re\u001b[2Jfused‮', 9)).toBe('re[2Jfuse')
+    expect(cleanText('re\u2028fu\u2029sed', 9)).toBe('refused')
     expect(cleanText(42, 9)).toBe('')
     expect(statusCode('NOT_IN_TAB')).toBe('NOT_IN_TAB')
     for (const bad of ['not_in_tab', 'X'.repeat(33), '\u001bA', 7, undefined]) expect(statusCode(bad)).toBeUndefined()
@@ -169,5 +183,13 @@ describe('RateCounter', () => {
     expect(c.take('tab', 3, 1000, 1000)).toBe(true)
     expect(c.take('tab', 3, 1000, 1000)).toBe(false)
     expect(c.room('tab', 3, 1000, 5000)).toBe(true)
+  })
+
+  it('forgets every key it is not told to keep', () => {
+    const c = new RateCounter()
+    for (let i = 0; i < 3; i++) for (const key of ['gone', 'kept']) c.take(key, 3, 1000, i)
+    c.keepOnly(new Set(['kept']))
+    expect(c.room('gone', 3, 1000, 10)).toBe(true)
+    expect(c.room('kept', 3, 1000, 10)).toBe(false)
   })
 })

@@ -19,19 +19,34 @@ SCRATCH = "harness/desktop/.ci/77-1"
 CDN = "https://cdn.example.test"
 ARCHES = ("x64", "arm64")
 
-# Records each call, and keeps a copy of what each `storage cp` copied under the destination's name.
-FAKE_GCLOUD = """#!/bin/sh
-printf '%s\\n' "$*" >> "$FAKE_ROOT/gcloud.log"
-[ "$1 $2" = "storage cp" ] || exit 91
-shift 2
-while [ "$#" -gt 2 ]; do shift; done
-cp "$1" "$FAKE_ROOT/uploaded-$(basename "$2")"
+# A bucket: records each call, and keeps each object as uploaded-<its name>, generation 1 once written.
+FAKE_GCLOUD = f"#!{sys.executable} -I\n" + r"""import json, os, shutil, sys
+from pathlib import Path
+root = Path(os.environ["FAKE_ROOT"])
+args = sys.argv[1:]
+with (root / "gcloud.log").open("a") as log:
+    log.write(" ".join(args) + "\n")
+def stored(uri):
+    return root / ("uploaded-" + uri.split("#")[0].rsplit("/", 1)[-1])
+if args[:3] == ["storage", "objects", "describe"]:
+    if not stored(args[3]).exists():
+        sys.exit(f"ERROR: (gcloud.storage.objects.describe) {args[3]} not found: 404.")
+    print(json.dumps({"generation": "1", "size": stored(args[3]).stat().st_size}))
+elif args[:2] == ["storage", "cat"]:
+    sys.stdout.buffer.write(stored(args[2]).read_bytes())
+elif args[:2] == ["storage", "cp"]:
+    source, target = [arg for arg in args[2:] if not arg.startswith("--")]
+    if "--if-generation-match=0" in args and stored(target).exists():
+        sys.exit("HTTPError 412: At least one of the pre-conditions you specified did not hold.")
+    shutil.copyfile(source, stored(target))
+else:
+    sys.exit(91)
 """
 
 
-def minisign_text(arch):
-    return (f"untrusted comment: signature from minisign secret key\nRUQ{arch}\n"
-            f"trusted comment: timestamp:1\tfile:Harness-linux-{arch}.AppImage\tdesktop-version:{VERSION}\nZmFrZQ==\n")
+def minisign_text(name):
+    return (f"untrusted comment: signature from minisign secret key\nRUQ{name}\n"
+            f"trusted comment: timestamp:1\tfile:{name}\tdesktop-version:{VERSION}\nZmFrZQ==\n")
 
 
 class UploadTest(unittest.TestCase):
@@ -40,12 +55,7 @@ class UploadTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, True)
         self.release = self.root / "linux-release"
         self.release.mkdir()
-        for arch in ARCHES:
-            name = f"Harness-linux-{arch}.AppImage"
-            data = f"AppImage bytes for {arch}\n".encode()
-            (self.release / name).write_bytes(data)
-            (self.release / f"{name}.sha256").write_text(f"{hashlib.sha256(data).hexdigest()}  {name}\n")
-            (self.release / f"{name}.sig").write_text(base64.b64encode(minisign_text(arch).encode()).decode() + "\n")
+        self.add_appimages()
         fakes = self.root / "bin"
         fakes.mkdir()
         (fakes / "gcloud").write_text(FAKE_GCLOUD)
@@ -55,13 +65,24 @@ class UploadTest(unittest.TestCase):
         self.env.update(PATH=f"{fakes}:{os.environ['PATH']}", FAKE_ROOT=str(self.root), GCS_BUCKET="fixture-bucket",
                         ARTIFACT_PREFIX=f"harness/desktop/{VERSION}", SCRATCH_PREFIX=SCRATCH, CDN_ASSET_BASE_URL=CDN)
 
-    def run_upload(self, **env):
-        return subprocess.run(["bash", str(UPLOAD), VERSION, str(self.release)], env=dict(self.env, **env),
+    def add_appimages(self, app="Tim"):
+        for arch in ARCHES:
+            name = f"{app}-linux-{arch}.AppImage"
+            data = f"AppImage bytes for {arch}\n".encode()
+            (self.release / name).write_bytes(data)
+            (self.release / f"{name}.sha256").write_text(f"{hashlib.sha256(data).hexdigest()}  {name}\n")
+            (self.release / f"{name}.sig").write_text(base64.b64encode(minisign_text(name).encode()).decode() + "\n")
+
+    def run_upload(self, *flags, **env):
+        return subprocess.run(["bash", str(UPLOAD), VERSION, str(self.release), *flags], env=dict(self.env, **env),
                               capture_output=True, text=True, timeout=30)
 
     def calls(self):
         log = self.root / "gcloud.log"
         return log.read_text().splitlines() if log.exists() else []
+
+    def copies(self):
+        return [call for call in self.calls() if call.startswith("storage cp ")]
 
     def assert_refused(self, result, reason):
         self.assertNotEqual(result.returncode, 0)
@@ -72,36 +93,71 @@ class UploadTest(unittest.TestCase):
     def test_uploads_both_appimages_create_only_and_writes_each_part_with_its_signature(self):
         result = self.run_upload()
         self.assertEqual(result.returncode, 0, result.stderr)
-        calls = self.calls()
+        calls = self.copies()
         self.assertEqual(len(calls), 4)
         for call in calls:
             self.assertIn("--if-generation-match=0", call)
+        self.assert_uploaded(calls)
+        # The parts follow the files, so a failed upload leaves no part naming bytes that are not there.
+        self.assertTrue(all(call.split()[3].endswith(".AppImage") for call in calls[:2]), calls)
+        self.assertFalse(any("Harness" in call or "harness-linux" in call for call in calls), calls)
+
+    def assert_uploaded(self, calls):
         for arch in ARCHES:
-            name = f"Harness-linux-{arch}.AppImage"
-            upload = next(call for call in calls if call.endswith(f"gs://fixture-bucket/harness/desktop/{VERSION}/{name}"))
+            name = f"Tim-linux-{arch}.AppImage"
+            upload = next(call for call in calls if f"gs://fixture-bucket/harness/desktop/{VERSION}/{name}" in call.split())
             self.assertIn("--cache-control=public, max-age=31536000, immutable", upload)
             data = (self.release / name).read_bytes()
             self.assertEqual((self.root / f"uploaded-{name}").read_bytes(), data)
-            part_call = next(call for call in calls if call.endswith(f"gs://fixture-bucket/{SCRATCH}/linux-{arch}.json"))
+            part_name = f"linux-{arch}.json"
+            part_call = next(call for call in calls if f"gs://fixture-bucket/{SCRATCH}/{part_name}" in call.split())
             self.assertIn("--cache-control=no-cache, no-store, must-revalidate", part_call)
             self.assertIn("--content-type=application/json", part_call)
-            part = json.loads((self.root / f"uploaded-linux-{arch}.json").read_text())
-            self.assertEqual(part, {f"desktop-linux-{arch}": {
+            part = json.loads((self.root / f"uploaded-{part_name}").read_text())
+            self.assertEqual(part, {f"tim-linux-{arch}": {
                 "version": VERSION,
                 "url": f"{CDN}/harness/desktop/{VERSION}/{name}",
                 "sha256": hashlib.sha256(data).hexdigest(),
                 "size": len(data),
                 "signature": (self.release / f"{name}.sig").read_text().strip(),
             }})
-        # The parts follow the files, so a failed upload leaves no part naming bytes that are not there.
-        self.assertTrue(all(call.endswith(".AppImage") for call in calls[:2]), calls)
+
+    def test_the_bridge_flag_is_gone_and_harness_shaped_appimages_are_never_uploaded(self):
+        self.add_appimages("Harness")
+        for flags in (("--bridge",), ("--other",)):
+            with self.subTest(flags=flags):
+                result = self.run_upload(*flags)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("usage:", result.stderr)
+                self.assertEqual(self.calls(), [])
+        self.assertEqual(self.run_upload().returncode, 0)
+        self.assertFalse(any("Harness" in call or "desktop-linux" in call for call in self.calls()), self.calls())
+
+    def test_a_rerun_with_the_same_files_skips_every_upload(self):
+        self.assertEqual(self.run_upload().returncode, 0)
+        result = self.run_upload()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count(">> already uploaded: gs://fixture-bucket/"), 4, result.stdout)
+        self.assertEqual(len(self.copies()), 4)
+
+    def test_a_rerun_with_a_changed_appimage_fails_naming_it_and_overwrites_nothing(self):
+        self.assertEqual(self.run_upload().returncode, 0)
+        name = "Tim-linux-x64.AppImage"
+        data = b"AppImage bytes for x64, built again\n"
+        (self.release / name).write_bytes(data)
+        (self.release / f"{name}.sha256").write_text(f"{hashlib.sha256(data).hexdigest()}  {name}\n")
+        result = self.run_upload()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"error: gs://fixture-bucket/harness/desktop/{VERSION}/{name} already holds different bytes",
+                      result.stderr)
+        self.assertEqual((self.root / f"uploaded-{name}").read_bytes(), b"AppImage bytes for x64\n")
 
     def test_an_appimage_whose_sums_do_not_match_uploads_nothing(self):
-        name = "Harness-linux-arm64.AppImage"
+        name = "Tim-linux-arm64.AppImage"
         cases = {
             "changed byte": lambda: (self.release / name).write_bytes(b"AppImage bytes for arm65\n"),
             # Sums that hold for the other file: `sha256sum --check` alone would pass them.
-            "sums of another file": lambda: shutil.copy(self.release / "Harness-linux-x64.AppImage.sha256",
+            "sums of another file": lambda: shutil.copy(self.release / "Tim-linux-x64.AppImage.sha256",
                                                         self.release / f"{name}.sha256"),
             "no sums": lambda: (self.release / f"{name}.sha256").unlink(),
         }
@@ -113,7 +169,7 @@ class UploadTest(unittest.TestCase):
 
     def test_a_missing_or_two_line_signature_uploads_nothing(self):
         def sig():  # each case's own fresh folder
-            return self.release / "Harness-linux-x64.AppImage.sig"
+            return self.release / "Tim-linux-x64.AppImage.sig"
         cases = {
             "missing": lambda: sig().unlink(),
             "two lines": lambda: sig().write_text(sig().read_text() * 2),
@@ -124,7 +180,7 @@ class UploadTest(unittest.TestCase):
             with self.subTest(case=case):
                 self.setUp()
                 change()
-                self.assert_refused(self.run_upload(), "Harness-linux-x64.AppImage.sig is not one line of base64")
+                self.assert_refused(self.run_upload(), "Tim-linux-x64.AppImage.sig is not one line of base64")
 
     def test_a_prefix_that_is_no_releases_candidates_or_promotion_checks_uploads_nothing(self):
         for prefix in ("harness/desktop", "harness/desktop/1.2.4", "harness/staging/desktop/1.2.3",
@@ -171,12 +227,17 @@ tar -C "$2" -cf "$3" .
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         out = desktop / "build/linux-release"
-        name = f"Harness-linux-{arch}.AppImage"
+        name = f"Tim-linux-{arch}.AppImage"
         self.assertEqual(sorted(path.name for path in out.iterdir()), [name, f"{name}.sha256"])
         check = subprocess.run(["sha256sum", "--check", f"{name}.sha256"], cwd=out, capture_output=True, text=True)
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
         stamped = subprocess.run(["tar", "-xOf", str(out / name), "./usr/bin/version.txt"], capture_output=True, text=True)
         self.assertEqual(stamped.stdout, f"{VERSION}\n")
+        # One argument, the version: the bridge's --bridge is gone.
+        result = subprocess.run(["bash", str(desktop / "scripts" / PACKAGE.name), VERSION, "--bridge"], env=env,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("usage:", result.stderr)
 
 
 if __name__ == "__main__":

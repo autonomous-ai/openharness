@@ -182,6 +182,44 @@ void main() {
     });
   }
 
+  for (final (name, frame, label) in <(String, Map<String, Object?>, String)>[
+    (
+      'the model with its effort',
+      {
+        'selectedModel': 'runtime-v1:a0:claude:opus@high',
+        'modelId': 'claude-opus-5-6',
+      },
+      'Opus 5.6 · High',
+    ),
+    (
+      'a local model by its name alone',
+      {
+        'selectedModel': 'runtime-v1:a0:claude:opus@high',
+        'grid': {'model': 'Qwen-35B'},
+      },
+      'Qwen-35B',
+    ),
+  ]) {
+    testWidgets('its menu names $name, as the header does (#6271)', (
+      tester,
+    ) async {
+      final app = _app();
+      app.machineStates['m']!.agents = [
+        Agent.fromJson({
+          'id': 'a0',
+          'engine': 'claude',
+          'terminal': {'available': true},
+          ...frame,
+        }),
+      ];
+      await _mount(tester, app, chrome: webWorkspaceChrome(app));
+      await tester.tap(find.bySemanticsLabel('Agent and model'));
+      await tester.pump();
+      expect(find.text(label), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   testWidgets('agent and model share one menu that runs both pickers', (
     tester,
   ) async {

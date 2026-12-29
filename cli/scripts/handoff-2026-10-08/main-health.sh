@@ -8,7 +8,7 @@ while true; do
   if [[ $head != $last ]]; then
     git -C $W checkout -q --detach origin/main
     fails=()
-    (cd $W/cli && npx tsc --noEmit -p . > $S/mh-tsc.log 2>&1) || fails+=(tsc)
+    (cd $W/cli && npm run -s typecheck > $S/mh-tsc.log 2>&1) || fails+=(tsc)
     (cd $W/cli && npx vitest run src/architecture.spec.ts > $S/mh-arch.log 2>&1) || fails+=(architecture)
     for g in test:core test:harnessd test:local-models test:resume; do
       (cd $W/cli && npm run -s $g > "$S/mh-$g.log" 2>&1) || (cd $W/cli && npm run -s $g > "$S/mh-$g.log" 2>&1) || fails+=($g)

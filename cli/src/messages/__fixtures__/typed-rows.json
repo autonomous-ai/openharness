@@ -1,0 +1,17 @@
+{
+ "typed": "[Harness] Agent Messages are on in your account. Teammates in tab \"app\":\n  made-up-lead  Codex · studio\n\n[m0abc123 from made-up-lead · Codex · studio]\nFirst line with trailing spaces   \n\n\tIndented with a tab\nA long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line \nUnicode: café — 日本 ✓\n\n\nLast line\n",
+ "rows": {
+  "claude": {
+   "version": "2.1.358",
+   "content": "<pasted_content id=\"c6c8\">\n[Harness] Agent Messages are on in your account. Teammates in tab \"app\":\n  made-up-lead  Codex · studio\n\n[m0abc123 from made-up-lead · Codex · studio]\nFirst line with trailing spaces   \n\n    Indented with a tab\nA long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line \nUnicode: café — 日本 ✓\n\n\nLast line\n</pasted_content id=\"c6c8\">"
+  },
+  "codex": {
+   "version": "0.180.0",
+   "content": "[Harness] Agent Messages are on in your account. Teammates in tab \"app\":\n  made-up-lead  Codex · studio\n\n[m0abc123 from made-up-lead · Codex · studio]\nFirst line with trailing spaces   \n\n\tIndented with a tab\nA long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line \nUnicode: café — 日本 ✓\n\n\nLast line"
+  },
+  "pi": {
+   "version": "1.11.0",
+   "content": "[Harness] Agent Messages are on in your account. Teammates in tab \"app\":\n  made-up-lead  Codex · studio\n\n[m0abc123 from made-up-lead · Codex · studio]\nFirst line with trailing spaces   \n\n    Indented with a tab\nA long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line A long line \nUnicode: café — 日本 ✓\n\n\nLast line"
+  }
+ }
+}

@@ -9,30 +9,15 @@
  * launcher as it is: nothing moves its Node, since it gets no updates (core/updateHandoff.ts).
  */
 import { execFileSync } from 'node:child_process'
-import { chmodSync, constants, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
-import { refuseRosettaNode } from '../src/testing/placeNode.js'
+import { LAUNCHER_UNSET_LINE } from '../src/lib/launchers.js'
 import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
+import { copyNode, nodeCopyRuns } from './harness/nodeCopy.js'
 
-/**
- * Whether a copy of this Node runs by itself. The official builds are one file, as the managed Node is; a Node built
- * against a shared libnode (Homebrew's, some distributions') is not, and its copy dies at start for want of it.
- */
-const copies = ((): boolean => {
-  if (process.platform === 'win32') return false
-  // Outside the try: under Rosetta this copy takes about 15 s to start against its 20 s, and each of the master's links
-  // of the managed copy as long again (testing/placeNode.ts). A skip or a timeout would not name the Node.
-  refuseRosettaNode()
-  const dir = mkdtempSync(join(tmpdir(), 'harnessd-node-copy-'))
-  try {
-    copyFileSync(process.execPath, join(dir, 'node'), constants.COPYFILE_FICLONE)
-    chmodSync(join(dir, 'node'), 0o755)
-    execFileSync(join(dir, 'node'), ['-e', ''], { stdio: 'ignore', timeout: 20_000 })
-    return true
-  } catch { return false } finally { rmSync(dir, { recursive: true, force: true }) }
-})()
+const copies = nodeCopyRuns()
 
 // Not on Windows, which has no launcher file to repoint (lib/nodeReferences.ts), nor on a Node whose copy cannot run.
 describe.skipIf(!copies)('the launcher follows the Node the daemon runs on', { timeout: 240_000 }, () => {
@@ -58,8 +43,7 @@ describe.skipIf(!copies)('the launcher follows the Node the daemon runs on', { t
     copyFileSync(built, join(cli(), 'cli.js'))
     copyFileSync(join(dirname(built), 'notify.mjs'), join(cli(), 'notify.mjs'))
     writeFileSync(join(cli(), 'package.json'), '{"type":"module"}\n')
-    copyFileSync(process.execPath, node(), constants.COPYFILE_FICLONE)
-    chmodSync(node(), 0o755)
+    copyNode(node())
   }, 180_000)
   afterEach(async () => { await daemon?.close(); daemon = undefined })
   afterAll(() => { rmSync(scratch, { recursive: true, force: true }) })
@@ -77,9 +61,19 @@ describe.skipIf(!copies)('the launcher follows the Node the daemon runs on', { t
   it('an installed copy\'s master points the launcher at the Node its core came up on', async () => {
     const d = await start(false)
     await until('the launcher to name the Node the daemon runs on', () => readFileSync(launcher(), 'utf8').includes(`exec '${node()}' `) || null, 60_000, 200)
-    expect(readFileSync(launcher(), 'utf8')).toBe(before().replace(/^exec .*$/m, `exec '${node()}' '${join(cli(), 'cli.js')}' "$@"`))
+    // An earlier release's launcher gets the unset line with its Node (lib/launchers.ts).
+    expect(readFileSync(launcher(), 'utf8')).toBe(before().replace(/^exec .*$/m, () => `${LAUNCHER_UNSET_LINE}\nexec '${node()}' '${join(cli(), 'cli.js')}' "$@"`))
     // Said by the master, which did it, after the file is in place: its line comes over a pipe, so it is waited for.
     await until('the master to say so', () => d.log().includes('[node-runtime] ✓ repointed bin/harness at the new Node') || null, 30_000, 100)
+  })
+
+  // A launcher no master repoints (a Node of its own, or no master) gets the line from the installed CLI's next command.
+  it('an installed CLI command gives an earlier launcher the line, its Node as it was', () => {
+    writeFileSync(launcher(), before(), { mode: 0o755 })
+    const home = join(scratch, 'home')
+    mkdirSync(home, { recursive: true })
+    execFileSync(node(), [join(cli(), 'cli.js'), 'version'], { env: { PATH: process.env.PATH, HOME: home, ...environment() }, stdio: 'pipe' })
+    expect(readFileSync(launcher(), 'utf8')).toBe(before().replace(/^exec /m, () => `${LAUNCHER_UNSET_LINE}\nexec `))
   })
 
   it('a core with no master leaves the launcher as it is', async () => {

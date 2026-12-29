@@ -7,7 +7,8 @@
 # was blocked, and Harness could neither start nor update itself there.
 #
 # Prints, and writes to GITHUB_OUTPUT as signed_zips when it is set, the zips it found signed: `<key>=<sha256>` for each,
-# space-separated. promote-pty-payload.sh promotes only zips named there (PTY_SIGNED_ZIPS). Exits 1 naming each problem.
+# space-separated, a dot after each character of a sum, as GitHub may drop an output.
+# promote-pty-payload.sh promotes only zips named there (PTY_SIGNED_ZIPS). Exits 1 naming each problem.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File cli\scripts\windows-ci\check-pty-signatures.ps1 -Version 0.5.80
 param(
   [Parameter(Mandatory)][string]$Version,
@@ -39,11 +40,11 @@ try {
     Save-HarnessVerified -Source ([string]$entry.url) -Destination $zip -Sha256 ([string]$entry.sha256) -Size $entry.size
     $unpacked = Join-Path $dir 'payload'
     Expand-HarnessZip -Tar $tar -Archive $zip -Destination $unpacked
-    if (-not (Test-HarnessPtyFolder $unpacked)) { $problems += "${key}: the zip lacks one of $($HarnessPtyFiles -join ', ')"; continue }
+    if (-not (Test-HarnessPtyFolder $unpacked)) { $problems += "${key}: the zip does not hold exactly $($HarnessPtyFiles -join ', ')"; continue }
     $found = @(Get-HarnessPtySignatureProblems $unpacked)
     if ($found.Count -gt 0) { $problems += @($found | ForEach-Object { "${key}: $_" }); continue }
     Write-Host "ok   $key $Version, every file signed: $([string]$entry.url)"
-    $signed += "$key=$([string]$entry.sha256)"
+    $signed += "$key=$([string]$entry.sha256 -replace '.', '$0.')"
   }
 } finally {
   Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

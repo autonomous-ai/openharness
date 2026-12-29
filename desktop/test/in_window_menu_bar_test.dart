@@ -441,7 +441,7 @@ void main() {
   ) async {
     await swarmMenuBus.send('update', {'enabled': false});
     await pumpBar(tester);
-    await tap(tester, 'menu-bar-harness');
+    await tap(tester, 'menu-bar-tim');
     await tap(tester, 'menu-bar-settings');
     expect(appActions, ['settings']);
     expect(swarmCalls, isEmpty);
@@ -461,25 +461,25 @@ void main() {
     expect(find.text('View'), findsNothing);
   });
 
-  testWidgets('the Harness menu carries the app-menu commands', (tester) async {
+  testWidgets('the Tim menu carries the app-menu commands', (tester) async {
     await pumpBar(tester);
 
-    await tap(tester, 'menu-bar-harness');
+    await tap(tester, 'menu-bar-tim');
     await tap(tester, 'menu-bar-about');
     expect(appActions.last, 'showAbout');
 
-    await tap(tester, 'menu-bar-harness');
+    await tap(tester, 'menu-bar-tim');
     // The panel it opens is Appearance, as Settings' rail calls it; "…" like Settings… beside it.
     expect(find.text('Appearance…'), findsOneWidget);
     expect(find.text('Customize Harness'), findsNothing);
     await tap(tester, 'menu-bar-customize');
     expect(swarmCalls.last.method, 'customize');
 
-    await tap(tester, 'menu-bar-harness');
+    await tap(tester, 'menu-bar-tim');
     await tap(tester, 'menu-bar-shortcuts');
     expect(appActions.last, 'showShortcuts');
 
-    await tap(tester, 'menu-bar-harness');
+    await tap(tester, 'menu-bar-tim');
     await tap(tester, 'menu-bar-check-for-updates');
     expect(appActions.last, 'checkForUpdates');
   });
@@ -636,6 +636,16 @@ void main() {
     }
   });
 
+  // The way into the inbox on Windows and Linux, View → Notifications… as on a
+  // Mac: the Desktop has no tray icon of its own (#5341). Windows' ☰ has no
+  // Window section.
+  testWidgets('View opens the notifications inbox', (tester) async {
+    await pumpBar(tester);
+    await tap(tester, 'menu-bar-view');
+    await tap(tester, 'menu-bar-notification-inbox');
+    expect(swarmCalls.last.method, 'notificationInbox');
+  });
+
   testWidgets('View shows Tab Activity only where its toggle acts, titled by '
       'whether it is open', (tester) async {
     // Agent Messages alone (a phone-width window) is not enough.
@@ -742,42 +752,6 @@ void main() {
     expect(swarmCalls.last.method, 'commands');
   });
 
-  testWidgets(
-    'File offers Make Leader or Remove Leader only where the pane can take it',
-    (tester) async {
-      // Prose: the row is absent without an offer; with one its title says which.
-      swarmMenuBus.send('update', {
-        'enabled': true,
-        'paneActions': {'toggleLeader': false},
-      });
-      await pumpBar(tester);
-      await tap(tester, 'menu-bar-file');
-      expect(find.byKey(const Key('menu-bar-toggle-leader')), findsNothing);
-      await tap(tester, 'menu-bar-file');
-
-      swarmMenuBus.send('update', {
-        'enabled': true,
-        'paneActions': {'toggleLeader': true},
-        'leaderAction': 'make',
-      });
-      await tester.pump();
-      await tap(tester, 'menu-bar-file');
-      expect(find.text('Make Leader'), findsOneWidget);
-      await tap(tester, 'menu-bar-toggle-leader');
-      expect(swarmCalls.last.method, 'toggleLeader');
-
-      swarmMenuBus.send('update', {
-        'enabled': true,
-        'paneActions': {'toggleLeader': true},
-        'leaderAction': 'remove',
-      });
-      await tester.pump();
-      await tap(tester, 'menu-bar-file');
-      expect(find.text('Remove Leader'), findsOneWidget);
-      expect(find.text('Make Leader'), findsNothing);
-    },
-  );
-
   testWidgets('Windows New Tab menu hint uses the everywhere key', (
     tester,
   ) async {
@@ -882,7 +856,7 @@ void main() {
           (button.key! as ValueKey<String>).value,
       ],
       [
-        'menu-bar-harness',
+        'menu-bar-tim',
         'menu-bar-file',
         'menu-bar-edit',
         'menu-bar-view',
@@ -904,13 +878,13 @@ void main() {
       return shown;
     }
 
-    expect(await rows('menu-bar-harness'), [
-      'menu-bar-about About Harness',
+    expect(await rows('menu-bar-tim'), [
+      'menu-bar-about About Tim',
       'menu-bar-customize Appearance…',
       'menu-bar-settings Settings…',
       'menu-bar-shortcuts Keyboard Shortcuts…',
       'menu-bar-check-for-updates Check for Updates…',
-      'menu-bar-quit Quit Harness',
+      'menu-bar-quit Quit Tim',
     ]);
     expect(await rows('menu-bar-file'), [
       'menu-bar-new-harness New Harness',
@@ -938,6 +912,7 @@ void main() {
       'menu-bar-bigger-font Bigger',
       'menu-bar-smaller-font Smaller',
       'menu-bar-full-screen Enter Full Screen',
+      'menu-bar-notification-inbox Notifications…',
       'menu-bar-notifications Harnesses Needing Input…',
       'menu-bar-machines Machines',
       'menu-bar-models Models',
@@ -960,7 +935,7 @@ void main() {
       'menu-bar-export-logs Export Logs…',
     ]);
   });
-  testWidgets('Quit Harness quits through the platform\'s own path', (
+  testWidgets('Quit Tim quits through the platform\'s own path', (
     tester,
   ) async {
     var quits = 0;
@@ -984,7 +959,7 @@ void main() {
         ),
       ),
     );
-    await tap(tester, 'menu-bar-harness');
+    await tap(tester, 'menu-bar-tim');
     await tap(tester, 'menu-bar-quit');
     expect(quits, 1);
     expect(appActions, isEmpty);

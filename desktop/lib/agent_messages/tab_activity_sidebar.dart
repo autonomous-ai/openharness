@@ -10,6 +10,7 @@ import '../shared/theme/app_icons.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/widgets/skeleton.dart';
 import '../state/app_state.dart';
+import '../state/harness_activity.dart';
 import '../widgets/desktop_chrome.dart';
 import 'shared_tab_errors.dart';
 import 'shared_tab_placement.dart' show plainSharedText, shortSharedText;
@@ -239,7 +240,6 @@ class _Harness {
     required this.name,
     required this.mark,
     required this.line,
-    required this.leader,
     this.owner,
     this.summary = false,
     this.issue,
@@ -253,7 +253,6 @@ class _Harness {
 
   /// Whether [line] is the summary (another account's words).
   final bool summary;
-  final bool leader;
   final String? owner;
   final int? issue;
   final int? paneId;
@@ -485,8 +484,7 @@ class _TabActivitySidebarState extends State<TabActivitySidebar> {
     };
     return {
       for (final (m, a) in keys)
-        if (app.machineStates[m]?.processingAgentIds.contains(a) == true)
-          '$m/$a',
+        if (tabMemberActivity(app, m, a) == HarnessActivity.working) '$m/$a',
     };
   }
 
@@ -559,7 +557,6 @@ class _TabActivitySidebarState extends State<TabActivitySidebar> {
               ),
           ]
         : _rows!;
-    final leader = app.tabLeader(widget.deskTabId);
     final me = app.sharedTabs.snapshot.me;
     final issues = <String, int>{};
     for (final row in tasks.rows) {
@@ -570,7 +567,7 @@ class _TabActivitySidebarState extends State<TabActivitySidebar> {
       }
     }
     final seen = <String>{};
-    final leaders = <_Harness>[], others = <_Harness>[];
+    final rows = <_Harness>[];
     for (final h in source) {
       final key = '${h.machineId}/${h.agentId}';
       if (!seen.add(key)) continue;
@@ -589,13 +586,9 @@ class _TabActivitySidebarState extends State<TabActivitySidebar> {
       final owner = tab == null || accountId == null
           ? null
           : _ownerOf(tab, accountId);
-      final working =
-          machine?.processingAgentIds.contains(h.agentId) == true ||
-          (!own && h.state == TabHarnessState.working);
-      final isLeader =
-          leader != null &&
-          leader.machineId == h.machineId &&
-          leader.agentId == h.agentId;
+      final activity = !own && h.state == TabHarnessState.working
+          ? HarnessActivity.working
+          : tabMemberActivity(app, h.machineId, h.agentId);
       final summary = h.summary == null ? '' : shortSharedText(h.summary!, 120);
       final String mark;
       final String? line;
@@ -609,33 +602,33 @@ class _TabActivitySidebarState extends State<TabActivitySidebar> {
         line = own || (accountId != null && accountId == me?.accountId)
             ? 'computer away'
             : 'waiting for ${who ?? 'its owner'}\'s computer';
-      } else if (working) {
+      } else if (activity == HarnessActivity.working) {
         mark = '●';
         isSummary = summary.isNotEmpty;
-        line = isSummary ? summary : 'working';
+        line = isSummary ? summary : activity.name;
       } else {
         mark = '○';
         isSummary = summary.isNotEmpty;
         final known = h.state != TabHarnessState.unknown || own;
         line = isSummary
-            ? (known ? 'idle · $summary' : summary)
-            : (known ? 'idle' : null);
+            ? (known ? '${activity.name} · $summary' : summary)
+            : (known ? activity.name : null);
       }
-      final row = _Harness(
-        machineId: h.machineId,
-        agentId: h.agentId,
-        name: name,
-        mark: mark,
-        line: line,
-        summary: isSummary,
-        leader: isLeader,
-        owner: owner,
-        issue: issues[key],
-        paneId: _paneOf(h.machineId, h.agentId),
+      rows.add(
+        _Harness(
+          machineId: h.machineId,
+          agentId: h.agentId,
+          name: name,
+          mark: mark,
+          line: line,
+          summary: isSummary,
+          owner: owner,
+          issue: issues[key],
+          paneId: _paneOf(h.machineId, h.agentId),
+        ),
       );
-      (isLeader ? leaders : others).add(row);
     }
-    return [...leaders, ...others];
+    return rows;
   }
 
   static int _rank(TaskStep step) => switch (step) {
@@ -713,7 +706,7 @@ class _TabActivitySidebarState extends State<TabActivitySidebar> {
   Widget build(BuildContext context) {
     grid.AppTheme.watch(context);
     return ListenableBuilder(
-      listenable: Listenable.merge([app, app.sharedTabs]),
+      listenable: Listenable.merge([app, app.agentUnread, app.sharedTabs]),
       builder: (context, _) {
         final tab = _shared;
         final tasks = app.sharedTabs.tasksFor(_tasksKey);
@@ -909,7 +902,6 @@ class _TabActivitySidebarState extends State<TabActivitySidebar> {
       semanticsLabel: [
         h.name,
         ?h.owner,
-        if (h.leader) 'Leader',
         ?h.line,
         if (h.issue case final issue?) 'issue $issue',
       ].join(', '),
@@ -935,15 +927,6 @@ class _TabActivitySidebarState extends State<TabActivitySidebar> {
             ),
           ],
           const SizedBox(width: 6),
-          if (h.leader) ...[
-            Text(
-              'Leader',
-              key: ValueKey('tab-activity-leader:${h.key}'),
-              maxLines: 1,
-              style: DesktopChrome.metadata(color: DesktopChrome.accent),
-            ),
-            const SizedBox(width: 6),
-          ],
           Expanded(
             child: h.line == null
                 ? const SizedBox.shrink()

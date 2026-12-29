@@ -331,11 +331,6 @@ class _TerminalDebuggerHandler implements EscapeHandler {
   }
 
   @override
-  void resize(int cols, int rows) {
-    onCommand('resize($cols, $rows)');
-  }
-
-  @override
   void sendSize() {
     onCommand('sendSize');
   }

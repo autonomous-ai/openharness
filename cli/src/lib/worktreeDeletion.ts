@@ -12,6 +12,8 @@ import { env } from '../config/env.js'
 import { checkFolder, checkFolderAgain } from './folderCheck.js'
 import { inRepositoryTurn, insideGitCheckout } from './gitProject.js'
 import { gitPath } from './gitOnPath.js'
+import { hostPlatform } from '../engines/kit/windowsFiles.js'
+import { sameWindowsPath } from './windows/guestShare.js'
 import type { FileId } from './transcriptBoundary.js'
 import { FOLDER_NOT_ANSWERING } from './workspaceCheck.js'
 import type { WorkspacesPort } from '../core/api.js'
@@ -82,6 +84,19 @@ export async function inspectWorkspace(s: WorkspaceTarget, others: readonly stri
   }
 }
 
+/** git's `worktree list --porcelain -z`: each worktree's path as git prints it, its lines, and whether it is [root], a
+ *  real path. Git for Windows prints `C:/…/tree` where realpath names `C:\…\tree` (the Dell, 2026-12-09): compared as
+ *  text, a fresh worktree read as unregistered and cleanup was never offered there. On Windows any separator and any
+ *  case is the same folder; elsewhere the path is compared as git prints it. */
+export function listedWorktrees(listing: string, root: string, platform: NodeJS.Platform = hostPlatform()):
+  { path: string; lines: string[]; self: boolean }[] {
+  return listing.split('\0\0').flatMap(block => {
+    const lines = block.split('\0')
+    const path = lines.find(line => line.startsWith('worktree '))?.slice(9)
+    return path ? [{ path, lines, self: platform === 'win32' ? sameWindowsPath(path, root) : path === root }] : []
+  })
+}
+
 export async function inspectWorktree(s: WorkspaceTarget, others: readonly string[]): Promise<WorktreeReview> {
   if (!s.cwd) throw new Error('This harness has no working folder.')
   if (await checkFolderAgain(s.cwd) === 'not-answering') throw new Error(FOLDER_NOT_ANSWERING)
@@ -97,15 +112,14 @@ export async function inspectWorktree(s: WorkspaceTarget, others: readonly strin
   }
   const main = dirname(common)
   if (within(root, main)) throw new Error('The main project is inside this folder. It cannot be deleted here.')
-  const worktrees = (await git(main, ['worktree', 'list', '--porcelain', '-z'])).split('\0\0')
-  const listed = worktrees.find(block => block.split('\0').includes('worktree ' + root))
-  if (!listed || listed.split('\0').some(line => line === 'locked' || line.startsWith('locked ') || line.startsWith('prunable'))) {
+  const worktrees = listedWorktrees(await git(main, ['worktree', 'list', '--porcelain', '-z']), root)
+  const listed = worktrees.find(worktree => worktree.self)
+  if (!listed || listed.lines.some(line => line === 'locked' || line.startsWith('locked ') || line.startsWith('prunable'))) {
     throw new Error('This worktree is locked or no longer registered. It cannot be deleted here.')
   }
-  for (const block of worktrees) {
-    const path = block.split('\0').find(line => line.startsWith('worktree '))?.slice(9)
+  for (const { path, self } of worktrees) {
     // A worktree on a computer that does not answer is compared as Git lists it, as another harness's folder is below.
-    if (path && path !== root && within(root, await checkFolder(path) === 'not-answering' ? resolve(path) : await realpath(path).catch(() => resolve(path)))) {
+    if (!self && within(root, await checkFolder(path) === 'not-answering' ? resolve(path) : await realpath(path).catch(() => resolve(path)))) {
       throw new Error('Another Git worktree is inside this folder. It cannot be removed here.')
     }
   }

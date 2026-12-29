@@ -59,7 +59,7 @@ void main() {
 
     expect(
       tester.widget<Text>(find.byKey(_text)).data,
-      'Your dial follows apps and terminal tabs with the Harness menu-bar app.',
+      'Your dial follows apps and terminal tabs with Harness Device.',
     );
     expect(_label(tester, _dismiss), 'Not now');
     expect(_label(tester, _install), 'Install');
@@ -77,7 +77,7 @@ void main() {
 
       expect(
         tester.widget<Text>(find.byKey(_text)).data,
-        'Your dial follows apps with the Harness tray app.',
+        'Your dial follows apps with Harness Device.',
       );
       expect(_label(tester, _dismiss), 'Not now');
       expect(_label(tester, _install), 'Install');

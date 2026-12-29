@@ -34,13 +34,13 @@ function result(context: RuntimeContext, operation: RuntimeOperation): RuntimeAn
 }
 function setup() {
   const s = session(), bindings = new Map([[s.agentId, s]])
-  const changed = vi.fn()
+  const changed = vi.fn(), saveVersion = vi.fn()
   const read = vi.fn(async (_engine: string, context: RuntimeContext, operation: RuntimeOperation) => result(context, operation))
   const sessions = createRuntimeSessions({ resolve: id => bindings.get(id) ?? [...bindings.values()].find(s => s.sessionId === id),
-    transport: { read, connected: vi.fn(), disconnected: vi.fn() }, changed })
+    transport: { read, connected: vi.fn(), disconnected: vi.fn() }, changed, saveVersion })
   active.push(sessions)
   const seed = () => sessions.read(s, { kind: 'records', records: [{ model: 'old', effort: 'low' }] })
-  return { s, bindings, changed, read, sessions, seed }
+  return { s, bindings, changed, saveVersion, read, sessions, seed }
 }
 afterEach(() => { active.splice(0).forEach(s => s.stop()); liveActive.splice(0).forEach(l => void l.stop()); vi.useRealTimers(); vi.restoreAllMocks() })
 
@@ -345,6 +345,20 @@ describe('core runtime profile authority', () => {
     t.sessions.cancelControl(t.s.agentId)
     expect(stale()).toBe(false)
     expect(t.sessions.getState(t.s.agentId).model).toBe('new')
+  })
+
+  // The version is written on the registry's row, which nothing else saves since a settled pass saves nothing (#5674).
+  it('asks for a save when an accepted answer changed the version, and for none when it did not', async () => {
+    const t = setup(); await t.seed()
+    expect(t.saveVersion).not.toHaveBeenCalled()
+    t.saveVersion.mockImplementation(() => { expect(t.s.cliVersion).toBe('2.1.210') })
+    const commit = await t.sessions.prepare(t.s, [{ version: '2.1.210' }])
+    expect(t.saveVersion).not.toHaveBeenCalled()
+    commit()
+    expect(t.saveVersion).toHaveBeenCalledOnce()
+    await t.sessions.read(t.s, { kind: 'records', records: [{ version: '2.1.210', effort: 'high' }] })
+    await t.sessions.read(t.s, { kind: 'config' })
+    expect(t.saveVersion).toHaveBeenCalledOnce()
   })
 
   it('keeps control confirmations, waiters, cancellation and debounced notifications in core', async () => {

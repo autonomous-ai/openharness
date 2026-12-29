@@ -1,5 +1,10 @@
 import type { EngineLaunch } from '../facets/launch.js'
 
+/** Every level Codex's threads run at. Persistent arrived in Codex 0.160; older transcripts and catalog fallbacks retain
+ *  their existing behavior. The core checks a restart's `model_reasoning_effort` against it (worker/restartProtocol.ts),
+ *  so it lives with the launch the core loads. */
+export const CODEX_EFFORTS: ReadonlySet<string> = new Set(['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'])
+
 const permissionModes = {
   auto: ['--approve-for-me'],
   readOnly: ['--sandbox', 'read-only'],

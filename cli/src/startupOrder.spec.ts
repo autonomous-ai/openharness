@@ -164,8 +164,8 @@ describe('the core\'s start-up order (core/main.ts)', () => {
   })
 
   it('settles the installed copy\'s Node record, and leaves the launcher and the service to the master', () => {
-    // A core on Node 24 has nothing left holding it back (lib/nodeMigration.ts `settleNodeMigration`). Pointing the
-    // launcher and the service definition at the Node it runs on is the master's, once this core is up
+    // A core on the pinned Node has nothing left holding it back (lib/nodeMigration.ts `settleNodeMigration`).
+    // Pointing the launcher and the service definition at the Node it runs on is the master's, once this core is up
     // (masterProcess.ts `coreUp`, lib/nodeReferences.ts): the core loaded the platform's launchd, systemd and Task
     // Scheduler code for it, 1,100 lines it ran once a start (the audit of 2026-11-12).
     const source = code(SOURCE)
@@ -210,6 +210,20 @@ describe('the core\'s start-up order (core/main.ts)', () => {
     // A stop exits only once that flush settled (lib/registry.exitFlush.spec.ts: it does with the pool threads held).
     expect(shutdown).toContain('await registry.flush({ exiting: true })')
     expect(shutdown.lastIndexOf('leave()')).toBeGreaterThan(shutdown.indexOf('registry.flush({ exiting: true })'))
+  })
+
+  // A Terminal's messages wait outside the agents' controller (core/input.ts): the step is the one that answers both.
+  it('answers every message that waits before it closes anything, at a stop and at an update', () => {
+    const source = code(SOURCE)
+    const update = source.slice(source.indexOf('const updateTeardown ='), source.indexOf('daemonBoot.applyStagedUpdate ='))
+    const shutdown = source.slice(source.indexOf('const shutdown ='), source.indexOf('daemonBoot.stopHere = (why)'))
+    for (const teardown of [update, shutdown]) {
+      const answered = teardown.indexOf('inputs.answerWaiting()')
+      expect(answered).toBeGreaterThan(-1)
+      for (const closed of ['ports.devices?.stop()', 'agentReconciler.stop()', 'localWsServer.close()', 'backend.stop()']) {
+        expect(teardown.indexOf(closed), closed).toBeGreaterThan(answered)
+      }
+    }
   })
 
   it('on Windows, claims the data folder once no daemon serves it, before reading or listening, and gives it up with the socket', () => {
@@ -320,7 +334,7 @@ describe('the core\'s request gate (core/main.ts)', () => {
     // `publishStoppedAgent` reads these while restoring agents and in the first reconcile, and those
     // frames go out whether or not requests are open.
     const restore = at('await restoreAgents({')
-    for (const provider of ['activityFrameProvider', 'runtimeProfileProvider', 'framePartsProvider']) {
+    for (const provider of ['activityFrameProvider', 'runtimeProfileProvider', 'modelNamesProvider', 'framePartsProvider']) {
       expect(at(`backend.${provider} =`), `backend.${provider} must be bound before restoreAgents`).toBeLessThan(restore)
     }
   })

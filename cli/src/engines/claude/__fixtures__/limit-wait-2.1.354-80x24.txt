@@ -1,0 +1,24 @@
+
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · Claude Ultra
+ ▝▝   ▝▝   ~/work
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+  1 more notice hidden (ctrl+o to expand)
+
+❯ Say hi in three words.
+  ⎿  You've hit your weekly limit · resets 6pm (UTC)
+     You have a limit reset to use by Dec 24: clau.de/reset
+
+∷ Usage limit reached · set to continue automatically at 6pm
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⚠ Usage limit reached · limit resets 6pm
+    Continuing automatically at 6pm · esc to cancel · /usage-credits to
+    continue now
+  ⏵⏵ auto mode on (shift+tab to cycle)

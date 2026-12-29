@@ -1,0 +1,36 @@
+diff --git a/schedules/6-months.csv b/schedules/6-months.csv
+new file mode 100644
+--- /dev/null
++++ b/schedules/6-months.csv
+@@ -0,0 +1,31 @@
++uid,client,year_end,due_months,days_before,text
++sump-014-six-weeks,SUMP-014,31 December,6,42,Reminder: SUMP-014 Hartwell Joinery Ltd annual return due {due}
++sump-014-two-weeks,SUMP-014,31 December,6,14,Reminder: SUMP-014 Hartwell Joinery Ltd annual return due {due}
++sump-014-due,SUMP-014,31 December,6,0,SUMP-014 Hartwell Joinery Ltd annual return due today
++sump-019-six-weeks,SUMP-019,31 March,6,42,Reminder: SUMP-019 Brookside Florist annual return due {due}
++sump-019-two-weeks,SUMP-019,31 March,6,14,Reminder: SUMP-019 Brookside Florist annual return due {due}
++sump-019-due,SUMP-019,31 March,6,0,SUMP-019 Brookside Florist annual return due today
++sump-022-six-weeks,SUMP-022,30 June,6,42,Reminder: SUMP-022 Kessel and Daughters Bakery annual return due {due}
++sump-022-two-weeks,SUMP-022,30 June,6,14,Reminder: SUMP-022 Kessel and Daughters Bakery annual return due {due}
++sump-022-due,SUMP-022,30 June,6,0,SUMP-022 Kessel and Daughters Bakery annual return due today
++sump-027-six-weeks,SUMP-027,30 September,6,42,Reminder: SUMP-027 Tarn Valley Plumbing annual return due {due}
++sump-027-two-weeks,SUMP-027,30 September,6,14,Reminder: SUMP-027 Tarn Valley Plumbing annual return due {due}
++sump-027-due,SUMP-027,30 September,6,0,SUMP-027 Tarn Valley Plumbing annual return due today
++sump-031-six-weeks,SUMP-031,31 January,6,42,Reminder: SUMP-031 Orchard Lane Vets annual return due {due}
++sump-031-two-weeks,SUMP-031,31 January,6,14,Reminder: SUMP-031 Orchard Lane Vets annual return due {due}
++sump-031-due,SUMP-031,31 January,6,0,SUMP-031 Orchard Lane Vets annual return due today
++sump-035-six-weeks,SUMP-035,30 April,6,42,Reminder: SUMP-035 Mossgrove Lettings annual return due {due}
++sump-035-two-weeks,SUMP-035,30 April,6,14,Reminder: SUMP-035 Mossgrove Lettings annual return due {due}
++sump-035-due,SUMP-035,30 April,6,0,SUMP-035 Mossgrove Lettings annual return due today
++sump-043-six-weeks,SUMP-043,31 October,6,42,Reminder: SUMP-043 Quayside Bike Repairs annual return due {due}
++sump-043-two-weeks,SUMP-043,31 October,6,14,Reminder: SUMP-043 Quayside Bike Repairs annual return due {due}
++sump-043-due,SUMP-043,31 October,6,0,SUMP-043 Quayside Bike Repairs annual return due today
++sump-048-six-weeks,SUMP-048,31 July,6,42,Reminder: SUMP-048 Halden Yoga Studio annual return due {due}
++sump-048-two-weeks,SUMP-048,31 July,6,14,Reminder: SUMP-048 Halden Yoga Studio annual return due {due}
++sump-048-due,SUMP-048,31 July,6,0,SUMP-048 Halden Yoga Studio annual return due today
++sump-052-six-weeks,SUMP-052,30 November,6,42,Reminder: SUMP-052 Rookery Farm Shop annual return due {due}
++sump-052-two-weeks,SUMP-052,30 November,6,14,Reminder: SUMP-052 Rookery Farm Shop annual return due {due}
++sump-052-due,SUMP-052,30 November,6,0,SUMP-052 Rookery Farm Shop annual return due today
++sump-057-six-weeks,SUMP-057,28 February,6,42,Reminder: SUMP-057 Pellow Electrical annual return due {due}
++sump-057-two-weeks,SUMP-057,28 February,6,14,Reminder: SUMP-057 Pellow Electrical annual return due {due}
++sump-057-due,SUMP-057,28 February,6,0,SUMP-057 Pellow Electrical annual return due today

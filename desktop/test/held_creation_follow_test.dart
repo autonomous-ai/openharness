@@ -20,6 +20,7 @@ import 'package:harness/state/new_harness.dart';
 import 'package:harness/widgets/new_harness_form.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'support/no_accounts.dart';
 import 'swarm_state_test.dart' show createApp;
 
 const _installing = 'Installing Kilo. The harness starts once it is installed.';
@@ -57,6 +58,7 @@ class _Machine extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     switch (type) {
       case 'engines_probe':
         return {'engines': []};

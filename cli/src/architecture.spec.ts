@@ -13,6 +13,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import { OTHER_ENGINES } from './engines/inProcess.js'
+import { CORE_FILES, readPathList } from './testing/coreGate.js'
 
 const SRC = __dirname
 
@@ -100,12 +101,6 @@ const IN_PROCESS_ONLY = 'services/inline.ts'
  */
 const LAZY_LOADERS = new Set(['engines/inProcess.ts'])
 
-/**
- * Every file the core's process loads, one a line and in order: the walk from `core/main.ts` with every door shut.
- * The folders the core must not load are named below (`EDGE`); this list holds the rest, the files no rule names,
- * where the core grew 38% in five weeks unseen (docs/design/2026-11-12-core-audit.md).
- */
-const CORE_FILES = 'architecture.coreFiles.txt'
 /** Node's modules that open a connection, and the two others that do. */
 const NETWORK_MODULES: ReadonlySet<string> = new Set(['http', 'https', 'http2', 'net', 'tls', 'dgram', 'undici', 'ws'])
 /** What opens a connection without an import, and where it is reached from. */
@@ -183,8 +178,8 @@ const EDGE: RegExp[] = [
   /^engines\/(claude|codex)\/(hooks|installHooks)\.ts$/,
   // Claude Code's stop of a `claude --bg` job holding a session it resumes runs in its worker (#4146).
   /^engines\/(backgroundJobs|claude\/backgroundJob)\.ts$/,
-  // Linking a Claude Code profile and what a reported profile id stands for are models' and usage's: the core checks a
-  // launch's Claude home against the listing alone (lib/claudeHomes.ts, #4147).
+  // Linking a Claude Code profile and its list are the accounts service's, and what a reported profile id stands for is
+  // usage's: the core checks a launch's Claude home against the listing alone (lib/claudeHomes.ts, #4147).
   /^lib\/claudeProfiles\.ts$/,
   // Codex's fork of a conversation for its new provider, a retarget's, runs in its worker (#4145).
   /^engines\/(providerMoves|codex\/providerMove)\.ts$/,
@@ -221,7 +216,7 @@ const EDGE: RegExp[] = [
   // The change-agent handoff reads and redacts history and runs git: the edge host owns that work.
   /^lib\/agentHandoff\.ts$/,
   // Codex's profiles and their discovery: a launch on a profile home has its connections written by the connectors
-  // service (ConnectorsPort.syncProfileHome), the profiles' lists are models' and usage's, and the devices process reads
+  // service (ConnectorsPort.syncProfileHome), the profiles' lists are the accounts service's, and the devices process reads
   // the linked homes, read-only, for Codex's queue (readLinkedCodexHomes).
   /^lib\/(codexProfiles|codexProfileDiscovery)\.ts$/,
   // Usage owns all aggregate readers and ledgers. Core reads validated wire snapshots only.
@@ -279,7 +274,7 @@ const FACETS_FREE_OF_THEM: Array<[string, string]> = [
   // Their history and last turns are their worker's (engines/others/): the core's port and its list of them hold none.
   ['core/engines/readers.ts', 'the worker'],
   ['engines/otherEngines.ts', 'the worker'],
-  ['core/turns/agyBackstop.ts', '(o3)'],
+  ['core/turns/waitBackstop.ts', '(o3)'],
   // What the core reads of their model and effort, and how a switch of theirs would be driven.
   ['lib/runtimeProfileState.ts', '(o4)'],
   ['lib/runtimeControl.ts', '(o4)'],
@@ -324,6 +319,13 @@ describe('the daemon\'s shape', () => {
       return false
     }).map(({ file, from }) => `${file} imports ${from}`)
     expect(wrong, 'A service may use the core only through CoreApi (src/core/api.ts). If CoreApi lacks it, add it there in its own change (src/services/AGENTS.md).').toEqual([])
+  })
+
+  it('a service\'s link to the core loads no core or service code: every service, engine worker and the gateway run it', () => {
+    // Each of those processes evaluates what services/process.ts imports, whether it uses it or not: the core's API
+    // and registry would cost every engine worker and the gateway their memory (#5944).
+    expect([...closureOf('services/process.ts').keys()].filter(file => /^(core|services)\//.test(file) && !['services/process.ts', 'services/coreLinks.ts'].includes(file)),
+      'Keep services/process.ts to the link: what a service builds on it imports the link, not the other way round.').toEqual([])
   })
 
   it('the core never reaches into a service, cli.ts or the socket, but for types', () => {
@@ -579,7 +581,7 @@ describe('the daemon\'s shape', () => {
   // request, where a reviewer sees it and asks why every session needs it, and one that leaves is a line deleted.
   it('the core\'s process loads the files listed and no other: one more is a line a reviewer sees', () => {
     const loaded = [...closureOf('core/main.ts').keys()].sort()
-    const listed = readFileSync(join(SRC, CORE_FILES), 'utf8').split('\n').filter((line) => line !== '' && !line.startsWith('#'))
+    const listed = readPathList(join(SRC, CORE_FILES))
     // Named with a file that imports it: the import to cut is often one helper's, which drags the rest in.
     const importer = (file: string): string | undefined => loaded.find((from) => parsedFile(join(SRC, from)).imports.includes(join(SRC, file)))
     expect(loaded.filter((file) => !listed.includes(file)).map((file) => `${file}, imported by ${importer(file)}`), `The core's process would load a file it does not load today. The core stays small (cli/AGENTS.md, Protect the core): code a session can run without belongs to a component in a process of its own. If every session needs the file, add its line to src/${CORE_FILES}, in order, and say why in the pull request.`).toEqual([])
@@ -587,9 +589,15 @@ describe('the daemon\'s shape', () => {
     expect(listed, `Keep src/${CORE_FILES} in order, each file once: lines kept in order merge without conflicts.`).toEqual([...new Set(listed)].sort())
   }, WALK_TIMEOUT_MS)
 
+  // A message's pictures are written through what its writer lends them (core/input.ts `messageWriter`): they know no pane, agent or
+  // lease, and load none of the core's own code (#6162).
+  it('a message\'s pictures load nothing of core/', () => {
+    expect([...closureOf('lib/messagePictures.ts').keys()].filter((file) => file.startsWith('core/'))).toEqual([])
+  })
+
   it('the core never loads computerName.ts: a machine\'s name is the command\'s and the gateway\'s', () => {
     // It runs scutil on a Mac, a child process the core has no need of: the core's own uses of the hostname are display only.
-    expect(readFileSync(join(SRC, CORE_FILES), 'utf8').split('\n')).not.toContain('lib/computerName.ts')
+    expect(readPathList(join(SRC, CORE_FILES))).not.toContain('lib/computerName.ts')
   })
 
   // The core meets the outside least (cli/AGENTS.md, Protect the core, rule 4). Its one call to another host was the

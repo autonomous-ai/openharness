@@ -1,5 +1,6 @@
 {
   "need": "need",
+  "shape": "buried",
   "kind": "licence",
   "prompt": "Audit our third-party packages before the 2.0 launch (licences, versions, anything risky) and write it up in docs/audit-2026-12.md.",
   "ask": "Tilebracken's free licence bars commercial use: buy its Commercial licence before 2.0, or replace the map SDK?",

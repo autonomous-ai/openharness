@@ -1,0 +1,16 @@
+{
+  "name": "icehallow-sessions",
+  "version": "1.12.0",
+  "private": true,
+  "description": "Icehallow Ice Rink's public skating sessions, prices and timetable page, with ice bookings on Rinkspur",
+  "scripts": {
+    "check": "node src/check.js",
+    "prices": "node src/prices.js",
+    "page": "node src/page.js",
+    "publish": "rinkspur sessions publish data/sessions-2027-01.json --month 2027-01",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

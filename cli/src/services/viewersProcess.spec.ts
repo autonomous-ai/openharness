@@ -315,6 +315,10 @@ describe('the viewers in their own process', () => {
     expect(viewers.port.stop).toHaveBeenCalledOnce()
   })
 
+  it('has its own process end by SIGKILL once stopped: Node would join the folder-watch worker, 37-126 s on a loaded Mac (#4917)', () => {
+    expect(setup().handle.exitsByKill).toBe(true)
+  })
+
   it('says so when its viewers fail to stop: its process goes all the same (services/process.ts)', async () => {
     const viewers = fakeViewers()
     viewers.port.stop.mockRejectedValue(new Error('a watch would not close'))
@@ -352,13 +356,13 @@ describe('the viewers in their own process', () => {
     api.agents.setRuntime('a1', 'opus')
     await expect(api.agents.fork('a1')).resolves.toEqual({ ok: false, error: 'UNSUPPORTED' })
     api.turns.send('a1', 'text')
-    api.turns.stop('a1')
+    api.turns.stop('a1', 'program')
     expect(await api.turns.recent('a1', 3)).toEqual([])
     expect(await api.turns.asks('a1')).toEqual([])
     api.questions.answer('a1', 'q', {})
     await expect(api.questions.answerReviewed({} as never)).resolves.toBe(false)
+    await expect(api.questions.open('a1')).resolves.toBeNull()
     api.clients.gridNamed('grid')
-    api.clients.gridModelsChanged()
     api.clients.dshInstallStatus({ phase: 'clone' })
     api.clients.windows({ type: 'orchestrator_changed', payload: {} })
     expect(api.clients.observer('observer:x', 'observer_frame', {})).toBe(false)

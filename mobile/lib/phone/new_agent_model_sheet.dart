@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:harness_mobile/accounts/account_lines.dart';
+import 'package:harness_mobile/accounts/accounts_models.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/core/test_run.dart';
 import 'package:harness_mobile/state/app_state.dart';
@@ -30,7 +32,7 @@ Future<NewAgentModelChoice?> showNewAgentModelSheet(
   required String machineId,
   required String engine,
   GridModel? selected,
-  String? profileLabel,
+  String? accountLabel,
 }) => showModalBottomSheet<NewAgentModelChoice>(
   context: context,
   useRootNavigator: true,
@@ -48,7 +50,7 @@ Future<NewAgentModelChoice?> showNewAgentModelSheet(
       machineId: machineId,
       engine: engine,
       selected: selected,
-      profileLabel: profileLabel,
+      accountLabel: accountLabel,
     ),
   ),
 );
@@ -59,13 +61,15 @@ class _ModelChooser extends StatefulWidget {
     required this.machineId,
     required this.engine,
     this.selected,
-    this.profileLabel,
+    this.accountLabel,
   });
 
   final AppNotifier notifier;
   final String machineId, engine;
   final GridModel? selected;
-  final String? profileLabel;
+
+  /// The account picked for the agent, by its name; null where nobody picked one.
+  final String? accountLabel;
 
   @override
   State<_ModelChooser> createState() => _ModelChooserState();
@@ -75,24 +79,46 @@ class _ModelChooserState extends State<_ModelChooser> {
   final _search = TextEditingController();
   final _focus = FocusNode();
   GridModels? _catalog;
-  bool _loading = false;
+  bool _loading = false, _usageRead = false;
   String _query = '';
   late final _usage = ModelsMenuController(
     // An engine can use a different subscription on each computer. Only this
     // computer's default account belongs beside the subscription choice.
-    remote: () => widget.notifier.readRemoteUsage(machineId: widget.machineId),
+    readMachine: widget.notifier.readMachineUsage,
+    machineIds: () =>
+        widget.notifier.usageMachineIds.where((id) => id == widget.machineId),
   );
 
   @override
   void initState() {
     super.initState();
     _usage.addListener(_changed);
-    if (!kUnderTest && widget.profileLabel == null) unawaited(_usage.refresh());
+    widget.notifier.addListener(_changed);
+    _readUsage();
     unawaited(_load());
   }
 
   void _changed() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    _readUsage();
+    setState(() {});
+  }
+
+  /// The account the agent starts on ([AccountsController.startsOn]), unless one was picked for it.
+  ({EngineAccount? account})? get _start => widget.accountLabel != null
+      ? null
+      : widget.notifier.accounts.startsOn(widget.machineId, widget.engine);
+
+  /// Reads what is used of the engine's own login there, once, where that is what the agent starts on.
+  void _readUsage() {
+    if (kUnderTest ||
+        _usageRead ||
+        widget.accountLabel != null ||
+        _start != null) {
+      return;
+    }
+    _usageRead = true;
+    unawaited(_usage.refresh());
   }
 
   Future<void> _load() async {
@@ -116,6 +142,7 @@ class _ModelChooserState extends State<_ModelChooser> {
 
   @override
   void dispose() {
+    widget.notifier.removeListener(_changed);
     _usage.removeListener(_changed);
     _usage.dispose();
     _search.dispose();
@@ -130,13 +157,22 @@ class _ModelChooserState extends State<_ModelChooser> {
         widget.notifier.stateOf(widget.machineId)?.machine.displayName ??
         'this computer';
     final title = modelSubscriptionLabel(widget.engine);
-    final usage = widget.profileLabel == null
+    final accounts = widget.notifier.accounts;
+    final usage = widget.accountLabel == null
         ? _usage.rows.where((row) => row['engine'] == widget.engine).firstOrNull
         : null;
-    final detail = [
-      '${widget.profileLabel ?? 'Default account'} on $machine',
-      if (usage?['status'] case final String status) status,
-    ].join(' · ');
+    final detail = switch (_start) {
+      null => [
+        '${widget.accountLabel ?? kSystemDefault} on $machine',
+        if (usage?['status'] case final String status) status,
+      ],
+      (account: final account?) => [
+        '${accountTitle(account)} on $machine',
+        ?usageLine(account, accounts.usageOf(account), DateTime.now()),
+      ],
+      // Not known: no name, and no figure of another.
+      _ => [machine],
+    }.join(' · ');
     final catalog = _catalog;
     final notice = _loading
         ? 'Loading models…'

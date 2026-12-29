@@ -89,14 +89,15 @@ export function removeDevicesRecord(dataDir: string, pipe: string): void {
 export const PROOF_MAX_AGE_MS = 60_000
 
 /**
- * The daemon pipe's liveness (lib/windows/daemonPipe.ts), copied because that file is the core's and keeps its own,
- * with this account's own processes alone alive. The table is loaded only when asked, because it brings the pty host's
- * launcher. The inbox follower reads its caller in this table too, but counts a pid it may not signal as running
- * (deviceClaude/inbox.ts `CALLER_LIVENESS`).
+ * The daemon pipe's liveness as its clients prove it (lib/windows/installedHost.ts `INSTALLED_LIVENESS`), with this
+ * account's own processes alone alive: every user of this one is a command or a process an engine starts, so the table
+ * is the installed host's. It is loaded only when asked, because it brings the pty host's launcher. The inbox follower
+ * reads its caller in this table too, but counts a pid it may not signal as running (deviceClaude/inbox.ts
+ * `CALLER_LIVENESS`).
  */
 export const WINDOWS_LIVENESS = {
   alive: ownProcessRuns,
-  rows: async () => (await import('../lib/windows/processTable.js')).windowsProcessRows(null),
+  rows: async () => (await import('../lib/windows/installedHost.js')).installedProcessRows(),
 } satisfies HostLiveness
 
 /** What a record proof reads at each call: the record's pipe and pid, when its file was written, and the pipe's token. */

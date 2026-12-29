@@ -1,0 +1,6 @@
+{
+  "number": "01632 960422",
+  "hours": { "days": "Mon-Fri", "from": "07:30", "to": "17:00" },
+  "open": { "to": "208" },
+  "closed": { "to": "on-call" }
+}

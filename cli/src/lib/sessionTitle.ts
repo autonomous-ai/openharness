@@ -98,7 +98,7 @@ function readNames(text: string, names: Map<string, string>): void {
 
 /**
  * Codex's own name for a thread, from `session_index.jsonl` under the agent's CODEX_HOME: one line per named thread,
- * later lines win, and Codex appends. Asked of every Codex session at each terminal sweep, so it reads only what was
+ * later lines win, and Codex appends. Asked of every Codex session at each discovery pass, so it reads only what was
  * appended since it last looked, and at most the index's last MiB: read whole, it grows with every thread ever named.
  * A missing or unreadable file is simply no name.
  */

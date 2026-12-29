@@ -23,6 +23,7 @@
  *   the key is found (`onSessionFound`). Not counted while the store cannot be read (`onFatal`), which says so itself.
  */
 import type { LiveEvent } from '../../lib/normalize.js'
+import { failedEnds } from '../kit/events.js'
 import { OpenclawNormalizer } from './normalizer.js'
 import { OpenclawReader, type OpenclawEvent } from './reader.js'
 
@@ -37,8 +38,8 @@ const FAILED: Record<Exclude<Closed, 'aborted'>, string> = {
 }
 /** Reads of the key whose status says no run is going, before a turn opened in the first of them is closed. */
 const STALE_READS = 2
-/** Bind passes (5 s apart, core/agents/bind.ts) that read the pane idle with no row between, before a turn left open
- * after a Gateway drop is closed. */
+/** Bind passes that read the pane idle with no row between, before a turn left open after a Gateway drop is closed. They
+ * come 5 s apart once the Gateway is back, in a pane nobody views too (core/agents/bind.ts `gatewayTurned`). */
 const READY_PASSES = 2
 /** How often a quiet pane is read all the same: a Gateway that stops while nothing runs changes the screen alone. */
 const QUIET_PANE_MS = 30_000
@@ -185,8 +186,10 @@ export class OpenclawLive {
 
   private close(reason: Closed): void {
     const out = this.normalizer.closeTurn(reason)
-    this.emit(out)
-    if (out.length && reason !== 'aborted') this.deps.onFailed?.(FAILED[reason])
+    // A failed run's card goes first and its end says it failed, as every other engine's does (#6170).
+    if (!out.length || reason === 'aborted') { this.emit(out); return }
+    this.deps.onFailed?.(FAILED[reason])
+    this.emit(failedEnds(out))
   }
 
   private emit(out: LiveEvent[]): void {

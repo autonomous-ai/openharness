@@ -15,6 +15,7 @@ import { randomUUID } from 'node:crypto'
 import { WebSocket } from 'ws'
 import { wrapPayload, type Identity } from '../../src/lib/e2ee/core.js'
 import { RelaySessionCrypto } from '../../src/lib/e2ee/relayClient.js'
+import type { TerminalBinaryClear } from '../../src/lib/terminalBinary.js'
 import type { FakeBackend } from './fakeBackend.js'
 
 export type PhoneFrame = { type: string; payload?: Record<string, any>; agentId?: string; replay?: boolean; [key: string]: unknown }
@@ -149,6 +150,16 @@ export class RelayPhone {
     const sealed = (always ? this.sealAlways({ type, payload }) : this.crypto!.wrapOutgoing({ type, payload })) as PhoneFrame
     this.sealed.push(sealed)
     this.ws!.send(JSON.stringify(sealed))
+    return true
+  }
+
+  /** A terminal frame up the relay, sealed as the phone seals one (a key, a paste, an upload's chunk); the terminal's
+   *  frames down are still dropped. False when there is no session to send it on. */
+  sendBinary(frame: TerminalBinaryClear): boolean {
+    if (!this.ready) return false
+    const sealed = this.crypto!.encryptTerminal(frame)
+    if (!sealed) throw new Error(`a terminal frame that cannot be sealed: ${JSON.stringify({ ...frame, bytes: frame.bytes.length })}`)
+    this.ws!.send(sealed, { binary: true })
     return true
   }
 

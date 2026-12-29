@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { applySharedTrust, isSharedKey, sharedPeers, SHARED_TRUST_MAX, type SharedTrustDeps } from './sharedTrust.js'
+import { MachineKeys, type FormerKey } from '../lib/e2ee/machineKeys.js'
 import type { PairedClient } from '../lib/e2ee/store.js'
 import type { LinkedPeer } from '../lib/e2ee/manager.js'
 
@@ -9,6 +10,7 @@ type Pin = { machineId: string; pub: string; label: string; linkedAt: number; sh
 
 function stores(pins: Pin[] = [], paired: PairedClient[] = []) {
   const held = new Map(pins.map((p) => [p.machineId, p]))
+  const former = new Map<string, FormerKey>()
   const trusted = new Map(paired.map((p) => [p.identityPub, p]))
   const deps: SharedTrustDeps = {
     peers: {
@@ -17,6 +19,7 @@ function stores(pins: Pin[] = [], paired: PairedClient[] = []) {
         held.set(machineId, { machineId, pub, label, linkedAt: at, ...(shared ? { shared: true as const } : {}) })
       }),
       unlink: vi.fn((machineId: string) => held.delete(machineId)),
+      keys: () => new MachineKeys(new Map([...held.values()].map((p) => [p.machineId, p.pub])), former),
       list: () => [...held.values()].map((p) => ({ ...p, fingerprint: 'fp' })),
     },
     paired: () => [...trusted.values()],
@@ -28,7 +31,7 @@ function stores(pins: Pin[] = [], paired: PairedClient[] = []) {
     dropSessions: vi.fn(),
     selfPub: () => key(99),
   }
-  return { deps, held, trusted }
+  return { deps, held, former, trusted }
 }
 
 describe('sharedPeers', () => {
@@ -113,10 +116,39 @@ describe('applySharedTrust', () => {
     expect(deps.untrust).not.toHaveBeenCalled()
   })
 
+  it.each(['list', 'keys', 'unlink', 'pin'] as const)('a guest no longer shared with goes though the pins’ `%s` fails, which is said', (broken) => {
+    const { deps, trusted } = stores([{ machineId: id('k'), pub: key(12), label: 'gone', linkedAt: 1, shared: true }],
+      [21, 22].map((n) => ({ identityPub: key(n), label: 'guest', pairedAt: 1, role: 'web' as const, shared: true as const })))
+    deps.peers[broken] = () => { throw new Error('unreadable') }
+    expect(() => applySharedTrust(deps, { pins: [{ machineId: id('b'), pub: key(3), label: 'Kim' }], keys: [] })).toThrow('unreadable')
+    expect([...trusted.keys()]).toEqual([])
+    if (broken === 'unlink') expect(deps.dropSessions).toHaveBeenCalledWith(id('k'))
+  })
+
+  it('one key or pin that fails holds up none of the others', () => {
+    const { deps, held, trusted } = stores(['j', 'k'].map((c) => ({ machineId: id(c), pub: key(12), label: 'gone', linkedAt: 1, shared: true as const })),
+      [21, 22].map((n) => ({ identityPub: key(n), label: 'guest', pairedAt: 1, role: 'web' as const, shared: true as const })))
+    const { untrust, peers: { unlink } } = deps
+    deps.untrust = (pub) => { if (pub === key(21)) throw new Error('disk full'); untrust(pub) }
+    deps.peers.unlink = (machineId) => { if (machineId === id('j')) throw new Error('disk full'); return unlink(machineId) }
+    expect(() => applySharedTrust(deps, { pins: [{ machineId: id('b'), pub: key(3), label: 'Kim' }], keys: [{ machineId: id('b'), pub: key(4), label: 'Kim' }] })).toThrow('disk full')
+    expect([...trusted.keys()]).toEqual([key(21), key(4)])
+    expect([...held.keys()]).toEqual([id('j'), id('b')])
+  })
+
   it('knows a key trusted only through sharing', () => {
     const paired: PairedClient[] = [{ identityPub: key(1), label: '', pairedAt: 1, role: 'web', shared: true }, { identityPub: key(2), label: '', pairedAt: 1, role: 'web' }]
     expect(isSharedKey(paired, key(1))).toBe(true)
     expect(isSharedKey(paired, key(2))).toBe(false)
     expect(isSharedKey(paired, key(3))).toBe(false)
+  })
+})
+
+describe('one of the account’s own machines whose key went', () => {
+  it('is not taken back as one shared with it', () => {
+    const { deps, held, former } = stores()
+    former.set(id('a'), { pub: key(1), letGo: true })
+    applySharedTrust(deps, { pins: [{ machineId: id('a'), pub: key(2), label: 'Mac' }, { machineId: id('b'), pub: key(3), label: 'Kim' }] })
+    expect([...held.keys()]).toEqual([id('b')])
   })
 })

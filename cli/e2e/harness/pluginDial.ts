@@ -8,8 +8,8 @@
  * `workspace.changed`. Its end stops the loop. No exit and no signal handler: the process ending by itself, with code 0,
  * says `stop()` left no stream, send, watcher or timer.
  */
-import { startDial } from '../../../plugins/harness-device-orca/src/dial.ts'
-import { nodeInputs } from '../../../plugins/harness-device-orca/src/inputs.ts'
+import { startDial } from '../../../plugins/harness-device-orca/src/dial.js'
+import { nodeInputs } from '../../../plugins/harness-device-orca/src/inputs.js'
 
 const dial = startDial(nodeInputs(), {
   changed: (state) => process.stdout.write(`${JSON.stringify(state)}\n`),

@@ -6,19 +6,23 @@
 import { execFile } from 'node:child_process'
 import type { Dirent } from 'node:fs'
 import { readdir, readFile, readlink, realpath, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path'
 
 import { openTranscript } from '../../../engines/kit/transcriptOpen.js'
 import { isHarnessSession, paneOwnerFormat } from '../../harnessSessionLabel.js'
 import { lstartMs } from '../../lstart.js'
+import { patientExec } from '../../patientExec.js'
 import { startMarkerMs } from '../../processProof.js'
 import { processRows } from '../../processTable.js'
+import { asksTmux, heardTmuxServer } from '../../tmux.js'
+import { TMUX_SERVER_FORMAT, tmuxServerIn } from '../../paneServers.js'
 import { tmuxFeatures } from '../../tmuxVersion.js'
+import { type AgentCommandOwnershipSnapshot, agentCommandOwnershipSnapshot, agentCommandOwnershipSnapshotAsync } from '../../engineBin.js'
 import { WINDOWS_FILES_MAX_PIDS, windowsOpenFiles, type WindowsFilesRead, type WindowsOpenFiles } from '../../windows/openFiles.js'
 import { windowsStartTime } from '../../windows/treeKill.js'
 import { type ProcessView, type RunningProcess, type ScanContext, UNSETTLED } from './types.js'
 import { externalReadFailed } from '../evidence.js'
+import { accountHome } from '../../accountHome.js'
 
 /** A folder's entries, or none when it is missing or unreadable. */
 export async function entries(dir: string): Promise<Dirent[]> {
@@ -233,10 +237,11 @@ export function parseTtys(stdout: string): Map<number, string | null> {
 
 /** The machine's processes, as the daemon's own process scan reads them (it repairs rewritten rows);
  *  none when `ps` could not be read. `startMarker` is the Windows `w:<FILETIME>` start, kept so a parent walk
- *  ends at a reused pid. */
+ *  ends at a reused pid. `nativeArgv` is the PTY host's own `CommandLineToArgvW` split of a Windows command line,
+ *  which a reader of that line takes instead of splitting `args` again. */
 export async function listProcesses(
   read: typeof processRows = processRows,
-): Promise<Array<RunningProcess & { startMarker?: string }>> {
+): Promise<Array<RunningProcess & { startMarker?: string; nativeArgv?: readonly string[] }>> {
   const rows = await read()
   if (!rows) externalReadFailed(new Error('process table unavailable'), 'process table')
   return (rows ?? []).map((row) => {
@@ -246,8 +251,11 @@ export async function listProcesses(
     const generation = row.startTicks !== undefined ? `linux:${row.startTicks}` : started !== undefined ? `ps:${started}` : undefined
     return { pid: row.pid, ppid: row.parentPid, executable: row.executable, args: row.args,
       ...(row.commandPath !== undefined ? { commandPath: row.commandPath } : {}),
+      ...(row.tty !== undefined ? { tty: row.tty } : {}),
+      ...(row.other ? { other: true as const } : {}),
       ...(started !== undefined ? { started } : {}),
       ...(windowsStartTime(row.startMarker) !== null ? { startMarker: row.startMarker } : {}),
+      ...(row.nativeArgv ? { nativeArgv: row.nativeArgv } : {}),
       ...(generation !== undefined ? { generation } : {}) }
   })
 }
@@ -302,7 +310,7 @@ export async function folderKey(path: string): Promise<string> {
  * `<store>/worktrees/<name>` names the store two levels up. Null outside a repository. The walk stops at the
  * folder holding the homes, so a stray `.git` there cannot make every project one.
  */
-export async function gitCommonDir(folder: string, stop: string = dirname(homedir())): Promise<string | null> {
+export async function gitCommonDir(folder: string, stop: string = dirname(accountHome())): Promise<string | null> {
   const ceiling = await folderKey(stop)
   let dir = await folderKey(folder)
   for (let depth = 0; depth < 128 && dir !== ceiling; depth++) {
@@ -353,7 +361,7 @@ function filesOnce(files: WindowsFilesRead): WindowsFilesRead {
 }
 
 /** A Windows image as `lsof -c` names a command: `C:\…\Codex.EXE` is `codex`. */
-const imageName = (executable: string): string => win32.basename(executable).replace(/\.exe$/i, '').toLowerCase()
+export const imageName = (executable: string): string => win32.basename(executable).replace(/\.exe$/i, '').toLowerCase()
 
 /**
  * The machine's processes, looked at once per view: the list is read on first use and kept. Open files are read
@@ -409,6 +417,33 @@ export function processView(
   }
 }
 
+const ownerships = new WeakMap<ProcessView, Promise<AgentCommandOwnershipSnapshot>>()
+
+/**
+ * Which files each engine's commands are, for one look: every engine's reader of [view] shares one read, where each walked
+ * PATH again (five to nine times a look). In line and from the PATH already known, so it never waits for the person's login
+ * shell: the core gives the check before a conversation opens less time than that shell has to answer. A look may bring a
+ * read of its own (`ProcessView.ownership`).
+ */
+export function ownershipOf(view: ProcessView): Promise<AgentCommandOwnershipSnapshot> {
+  const known = ownerships.get(view)
+  if (known) return known
+  const inLine = async () => agentCommandOwnershipSnapshot()
+  const read = view.ownership ? view.ownership().catch(inLine) : inLine()
+  ownerships.set(view, read)
+  return read
+}
+
+/**
+ * The same read for the devices' own looks. On Windows they run in the core's process, where a walk of PATH in line held
+ * its loop for about 0.1 s (2026-12-19, #5683): there it is off the loop. Elsewhere that read may wait for the person's
+ * login shell, and the walk in line takes a few ms of the devices' own process.
+ */
+export function engineFiles(platform: NodeJS.Platform): () => Promise<AgentCommandOwnershipSnapshot> {
+  const inLine = async () => agentCommandOwnershipSnapshot()
+  return platform === 'win32' ? () => agentCommandOwnershipSnapshotAsync().catch(inLine) : inLine
+}
+
 /** Each of [pids]' terminal, or null for a process with none (an app, a server). Windows has no tty column, and
  *  a `ps` on its PATH (Git's) reads another table: none is known there, as when ps fails, without spawning. */
 export async function processTtys(
@@ -423,8 +458,9 @@ export async function processTtys(
 type Ask = (command: string, args: readonly string[], timeout: number) => Promise<{ stdout: string; failed: boolean; stderr: string }>
 
 const ask: Ask = (command, args, timeout) => new Promise((resolve) => {
-  execFile(command, [...args], { timeout }, (error, stdout, stderr) => {
-    resolve({ stdout: String(stdout), failed: !!error, stderr: String(stderr) })
+  // Node's own time limit reads a tmux that did not answer as one with no pane (patientExec.ts).
+  asksTmux(patientExec(execFile))(command, [...args], { timeout }, (error, stdout, stderr) => {
+    resolve({ stdout, failed: !!error, stderr })
   })
 })
 
@@ -440,12 +476,13 @@ export async function harnessTtys(
   // Before tmux 3.0 the tag is not a pane option (`paneOwnerFormat`).
   paneOptions?: boolean,
 ): Promise<Set<string> | null> {
-  const format = `#{pane_tty}\t#{session_name}\t${paneOwnerFormat(paneOptions ?? (await tmuxFeatures()).paneOptions)}`
+  const format = `#{pane_tty}\t#{session_name}\t${paneOwnerFormat(paneOptions ?? (await tmuxFeatures()).paneOptions)}\t${TMUX_SERVER_FORMAT}`
   const { stdout, failed, stderr } = await exec('tmux', ['list-panes', '-a', '-F', format], 3_000)
   if (failed && !/no server running|error connecting to .*\(No such file or directory\)/i.test(stderr)) return null
   const ttys = new Set<string>()
   for (const line of stdout.split('\n')) {
-    const [tty, session, tag] = line.split('\t')
+    const [tty, session, tag, server] = line.split('\t')
+    heardTmuxServer(tmuxServerIn(server ?? ''))
     if (tty && (tag || (session && isHarnessSession(session)))) ttys.add(tty)
   }
   return ttys

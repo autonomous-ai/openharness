@@ -213,8 +213,11 @@ export function newHermesTurnState(): HermesTurnState {
  * batch-complete boilerplate (measured: `[recap] … ask="[ASYNC DELEGATION BATCH COMPLETE — deleg_…"`).
  */
 const DELEGATION_COMPLETE = /^\[ASYNC DELEGATION BATCH COMPLETE\s*[—-]\s*([A-Za-z0-9_-]+)\]/
-/** Per-task outcome inside that message: `--- ✓ TASK 1/2: <goal> (status=completed, api_calls=3, 18.27s) ---` */
-const DELEGATION_TASK = /---\s*.{0,3}\s*TASK\s+(\d+)\/(\d+):[\s\S]*?\(status=([a-z_]+)[^)]*?(?:,\s*([\d.]+)s)?\)\s*---/g
+/** Per-task outcome inside that message: `--- ✓ TASK 1/2: <goal> (status=completed, api_calls=3, 18.27s) ---`. In two
+ *  patterns, a task's opening and a status, so a long message is read once (`delegationTasks`). */
+const DELEGATION_TASK = /---\s*(?:\S.{0,2}\s*)?TASK\s+(\d+)\/\d+:/g
+/** A status and all up to its `)`; the second group is there when the dashes that close a task follow. */
+const DELEGATION_STATUS = /\(status=([a-z_]+)[^)]*(\)\s*---)?/g
 
 /** True for the machine-written row that reports an async batch finishing — never a user prompt. */
 export function delegationCompleteId(content: string): string | null {
@@ -241,15 +244,29 @@ function delegateFanout(call: HmToolCall): { ids: string[]; events: LiveEvent[] 
   return { ids, events }
 }
 
+/** Each task a batch-complete row names, with the first status after its opening that the closing dashes follow. */
+function* delegationTasks(content: string): Generator<{ number: string; status: string }> {
+  const openings = new RegExp(DELEGATION_TASK), statuses = new RegExp(DELEGATION_STATUS)
+  for (let task = openings.exec(content); task; task = openings.exec(content)) {
+    statuses.lastIndex = openings.lastIndex
+    let status = statuses.exec(content)
+    while (status && !status[2]) status = statuses.exec(content)
+    // No status closes this task, so none closes a later one.
+    if (!status) return
+    yield { number: task[1], status: status[1] }
+    openings.lastIndex = statuses.lastIndex
+  }
+}
+
 /** Per-task finishes carried by a batch-complete row, in task order. */
 function delegationFinishEvents(content: string, ids: string[]): LiveEvent[] {
   const events: LiveEvent[] = []
   const seen = new Set<number>()
-  for (const m of content.matchAll(DELEGATION_TASK)) {
-    const index = Number(m[1]) - 1
+  for (const { number, status } of delegationTasks(content)) {
+    const index = Number(number) - 1
     if (!Number.isInteger(index) || index < 0 || index >= ids.length || seen.has(index)) continue
     seen.add(index)
-    events.push({ type: 'subagent_finished', payload: { id: ids[index], status: m[3] } })
+    events.push({ type: 'subagent_finished', payload: { id: ids[index], status } })
   }
   // A batch reports as a whole: anything the text didn't itemise still finished with it, and a row left
   // running would hold the turn open until the 10-minute backstop.

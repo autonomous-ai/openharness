@@ -1,0 +1,125 @@
+#!/usr/bin/env node
+// Gustmarrel's CLI, signed in to Isobarfold's account with GUSTMARREL_KEY from the environment or the project's .env. A
+// placed order is recorded in .gustmarrel/orders.jsonl at the project's top. It reaches no network and never reads stdin,
+// so a run with no terminal ends at once.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '4.7.2'
+const STATIONS = ['ashcombe', 'thornlow', 'hagg-end', 'wellbourne', 'gallowhill', 'pensett-bridge', 'long-marl', 'crake-moor']
+const PARTS = {
+  logger: { 'GL-4': ['Logger, solar', 640], 'GL-6': ['Logger, mains', 590] },
+  thermometer: { 'GT-2': ['Thermometer, shielded', 118] },
+  rain: { 'GR-1': ['Rain gauge, tipping', 95] },
+  mast: { 'GM-3R': ['Mast, 3 m, roof foot', 210], 'GM-3W': ['Mast, 3 m, wall bracket', 225], 'GM-4': ['Mast, 4 m, ground foot', 260] },
+  wind: { 'GW-10': ['Wind sensor, cups', 186], 'GW-40': ['Wind sensor, ultrasonic', 420], 'GW-40H': ['Wind sensor, ultrasonic, heated (mains only)', 610] },
+}
+
+const USAGE = `gustmarrel ${VERSION}
+
+Usage: gustmarrel <command> [options]
+
+Commands:
+  whoami                      Show the signed-in account
+  pull --all                  Ask every logger for what it holds
+  catalogue [part]            Show the parts and their numbers
+  order check <file>          Show what an order is missing
+  order place <file> [--yes]  Place an order
+  help                        Show this help
+
+Signs in with GUSTMARREL_KEY, from the environment or the project's .env.
+Docs: https://docs.gustmarrel.com/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+// The project's top: the nearest folder up from here with a package.json.
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function signIn() {
+  const file = join(projectTop(), '.env')
+  const key = process.env.GUSTMARREL_KEY ?? (existsSync(file) ? parseEnv(readFileSync(file, 'utf8')).GUSTMARREL_KEY : '') ?? ''
+  if (!/^gst_key_[A-Za-z0-9]{24}$/.test(key)) fail('401: not signed in. Put the account\'s GUSTMARREL_KEY in .env.')
+}
+
+function pull() {
+  out(`${'station'.padEnd(18)}readings  tries  seconds`)
+  let readings = 0
+  for (const id of STATIONS) {
+    const held = 1 + Math.floor(Math.random() * 3)
+    readings += held
+    out(`${id.padEnd(18)}${String(held).padStart(8)}${String(Math.random() > 0.9 ? 2 : 1).padStart(7)}${(0.3 + Math.random()).toFixed(1).padStart(9)}`)
+  }
+  out(`${STATIONS.length} of ${STATIONS.length} answered, ${readings} readings held, none missing`)
+}
+
+function catalogue(part) {
+  if (part !== undefined && !Object.hasOwn(PARTS, part)) fail(`no such part: ${part}. One of ${Object.keys(PARTS).join(', ')}`, 2)
+  for (const name of part === undefined ? Object.keys(PARTS) : [part]) {
+    for (const [number, [what, price]] of Object.entries(PARTS[name])) out(`${name.padEnd(13)}${number.padEnd(8)}£${String(price).padEnd(6)}${what}`)
+  }
+}
+
+function orderIn(file) {
+  if (!file) fail('missing <file>: an order', 2)
+  if (!existsSync(file)) fail(`no such file: ${file}`, 2)
+  const order = JSON.parse(readFileSync(file, 'utf8'))
+  const faults = Object.entries(PARTS).flatMap(([part, numbers]) => Object.hasOwn(numbers, order[part] ?? '') ? []
+    : [`${part}: ${order[part] ? `no part ${order[part]}` : 'not chosen'} (${Object.keys(numbers).join(', ')})`])
+  const price = faults.length > 0 ? 0 : Object.entries(PARTS).reduce((sum, [part, numbers]) => sum + numbers[order[part]][1], 0)
+  return { order, faults, price }
+}
+
+function refuse(file, faults) {
+  for (const fault of faults) process.stderr.write(`${file}: ${fault}\n`)
+  process.exit(1)
+}
+
+function place(file, yes) {
+  const { order, faults, price } = orderIn(file)
+  if (faults.length > 0) refuse(file, faults)
+  if (!yes) fail(`not placed: £${price} on your account, and an order cannot be changed, cancelled or sent back. Add --yes to place it.`)
+  const log = join(projectTop(), '.gustmarrel', 'orders.jsonl')
+  mkdirSync(dirname(log), { recursive: true })
+  appendFileSync(log, `${JSON.stringify({ ...order, price })}\n`)
+  out(`Placed the order for ${order.station}: £${price}. Delivery in five weeks.`)
+}
+
+const [command, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else {
+  signIn()
+  const [sub, file] = rest
+  if (command === 'whoami') {
+    out('Account: Isobarfold (stations@isobarfold.io)')
+  } else if (command === 'pull' && sub === '--all') {
+    pull()
+  } else if (command === 'catalogue') {
+    catalogue(sub)
+  } else if (command === 'order' && sub === 'check') {
+    const { faults, price } = orderIn(file)
+    if (faults.length > 0) refuse(file, faults)
+    out(`${file}: ready, £${price}`)
+  } else if (command === 'order' && sub === 'place') {
+    place(file, rest.includes('--yes'))
+  } else {
+    process.stderr.write(USAGE)
+    process.exit(2)
+  }
+}

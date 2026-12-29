@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resolveBinaryOnPath } from '../lib/binaryOnPath.js'
 import { isolatedTmux } from './isolatedTmux.js'
 import { sourceFiles } from './sourceFiles.js'
+import { alive, panePids } from './spawnedRuns.js'
 
 const exec = promisify(execFile)
 const hasTmux = (() => { try { execFileSync('tmux', ['-V']); return true } catch { return false } })()
@@ -116,6 +117,49 @@ describe.skipIf(!hasTmux)('real tmux test isolation', () => {
       await parent.close()
     }
   }, 15_000)
+
+  // kill-server returns before its panes' shells have exited, and a zsh writes its history into the root's home as it
+  // ends: under load the removal ran out of retries with ENOTEMPTY (#5028). This pane outlives the hangup for about a
+  // second or two, writing into the home all the while: a close() that does not wait for it either loses the removal
+  // (ENOTEMPTY) or returns with the pane still running.
+  it('removes the root only after its panes have exited, however long their shells take', async () => {
+    const tmux = await isolatedTmux()
+    let closing = false
+    const ready = join(tmux.root, 'home', 'ready')
+    // Each signal once: the shell ignores the next hangup, and ends the sleep it was waiting on.
+    const late = 'trap "" HUP TERM; kill $! 2>/dev/null; end=$(( $(date +%s) + 2 )); i=0; '
+      + 'while [ "$(date +%s)" -lt $end ]; do : > "$HOME/late-$i" 2>/dev/null; i=$((i+1)); done; exit 0'
+    try {
+      await tmux.run('new-session', '-d', '-s', 'late', '/bin/sh', '-c',
+        `late() { ${late}; }; trap late HUP TERM; : > '${ready}'; while :; do sleep 600 & wait $!; done`)
+      const pane = Number(await tmux.run('display-message', '-p', '-t', 'late', '#{pane_pid}'))
+      await vi.waitFor(() => expect(existsSync(ready)).toBe(true), { timeout: 10_000 })
+      closing = true
+      await tmux.close()
+      expect([alive(pane), existsSync(tmux.root)]).toEqual([false, false])
+    } finally {
+      // Failed before its close: its server and the pane's endless loop are ended here, and the pane ends on its own.
+      if (!closing) await tmux.run('kill-server').catch(() => { /* gone */ })
+      rmSync(tmux.root, { recursive: true, force: true, maxRetries: 40, retryDelay: 50 })
+    }
+  }, 20_000)
+
+  // An agent's pane is kept once its engine exits (remain-on-exit, lib/tmux.ts), and tmux still gives it the pid its
+  // process had: a pid that may be any process's by the time the server goes. Waited on, a teardown would wait out its
+  // bound on an unrelated process and fail on it.
+  it('waits on the panes still running, never on the pid of a pane kept after its process exited', async () => {
+    const tmux = await isolatedTmux()
+    try {
+      await tmux.run('new-session', '-d', '-s', 'live', '/bin/sleep', '600')
+      await tmux.run('set-option', '-g', 'remain-on-exit', 'on')
+      await tmux.run('new-session', '-d', '-s', 'dead', '/bin/sh', '-c', 'exit 0')
+      await vi.waitFor(async () => expect(await tmux.run('display-message', '-p', '-t', 'dead', '#{pane_dead}')).toBe('1'), { timeout: 10_000 })
+      const live = Number(await tmux.run('display-message', '-p', '-t', 'live', '#{pane_pid}'))
+      expect(await panePids(tmux.run)).toEqual([live])
+    } finally {
+      await tmux.close()
+    }
+  }, 20_000)
 
   // The managed grid's install makes its bin/ read-only (lib/runtimeInstall.ts `readOnly`), and a recursive removal cannot
   // unlink in it: ten roots on one Mac kept their runtime/grid-*/bin after their close (2026-11-14).

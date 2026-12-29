@@ -2,6 +2,7 @@ import 'package:harness/shared/theme/app_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../measurement/product_measurement.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/widgets/app_dialog.dart';
 import '../state/app_state.dart';
@@ -11,7 +12,7 @@ import '../state/pane_preset.dart';
 import '../theme/app_theme.dart';
 import 'desktop_chrome.dart';
 
-/// ⇧⌘L — pick the shape of the grid.
+/// ⇧⌘L — pick the shape of the grid, or List (#5144), the last card.
 ///
 /// Shapes are DRAWN, not listed. "Two over one" and "one over two" are the same
 /// four words in a different order, and nobody reads a layout name twice; the
@@ -80,10 +81,26 @@ class _Strip {
   static const gap = 10.0;
   static const sidePadding = 14.0;
 
+  /// How many cards a line is meant to hold. Seven (six shapes and List) take
+  /// a line of four over three: three lines would not fit the smallest window.
+  static int columns(int choices) =>
+      choices > 6 ? 4 : (choices > 4 ? 3 : choices.clamp(1, 4));
+
   /// The dialog's own width, which changes with how many shapes there are.
   static double width(int choices) {
-    final columns = choices > 4 ? 3 : choices.clamp(1, 4);
+    final columns = _Strip.columns(choices);
     return sidePadding * 2 + shape * columns + gap * (columns - 1);
+  }
+
+  /// A card's width: the text scale's, narrowed (never below [shape]) when the
+  /// window cannot carry [columns] of them, so large text keeps the lines the
+  /// strip is meant to have instead of pushing the last card out of sight.
+  /// Whole pixels, so the Wrap and [perRow] agree on what fits.
+  static double cardWidth(int choices, double width, double textScale) {
+    final scaled = (shape * textScale).clamp(shape, 216.0);
+    final columns = _Strip.columns(choices);
+    final room = width - sidePadding * 2 - gap * (columns - 1);
+    return (room / columns).floorToDouble().clamp(shape, scaled);
   }
 
   /// How many shapes sit on one line. The same arithmetic Wrap does.
@@ -113,7 +130,7 @@ class _LayoutPaletteState extends State<_LayoutPalette> {
   /// global binding, while the arrow keys did nothing at all, because those are
   /// read HERE and nothing here was listening.
   final FocusNode _keys = FocusNode(debugLabel: 'layout-palette');
-  final _shapeKeys = List.generate(6, (_) => GlobalKey());
+  final _shapeKeys = List.generate(7, (_) => GlobalKey());
   int _perRow = 1;
   bool _revealPending = false;
 
@@ -141,7 +158,7 @@ class _LayoutPaletteState extends State<_LayoutPalette> {
   bool _advance() {
     if (!mounted || ModalRoute.isCurrentOf(context) == false) return false;
     final count = widget.notifier.panes.length;
-    final choices = PanePreset.forCount(count);
+    final choices = PanePreset.paletteFor(count);
     if (choices.isEmpty) return true;
     // presetFor is keyed on the PANE COUNT, not on how many shapes that count
     // offers — the two are different numbers and only one of them is a key.
@@ -191,7 +208,7 @@ class _LayoutPaletteState extends State<_LayoutPalette> {
   PanePreset? _currentChoice(int count) {
     final notifier = widget.notifier;
     final preset = notifier.presetFor(count);
-    if (preset == null || PanePreset.forCount(count).contains(preset)) {
+    if (preset == null || PanePreset.paletteFor(count).contains(preset)) {
       return preset;
     }
     final actual = notifier.activeSwarm.arranged?.tiles;
@@ -209,16 +226,26 @@ class _LayoutPaletteState extends State<_LayoutPalette> {
     );
   }
 
+  /// A click, Enter or a digit: counted once, applied, and the palette closes.
+  /// The arrows and the Layout key only move the cursor, so they count nothing.
+  void _apply(int count, PanePreset preset) {
+    final notifier = widget.notifier;
+    notifier.productMeasurement.layoutChosen(
+      preset == PanePreset.list ? LayoutChoice.list : LayoutChoice.grid,
+    );
+    notifier.setPreset(count, preset);
+    Navigator.of(context).pop();
+  }
+
   @override
   Widget build(BuildContext context) {
     final notifier = widget.notifier;
     grid.AppTheme.watch(context);
     final count = notifier.panes.length;
-    final choices = PanePreset.forCount(count);
+    final choices = PanePreset.paletteFor(count);
     final current = _currentChoice(count);
     final cursor = _cursorIn(choices, current);
     final textScale = grid.appTextScaleOf(context);
-    final shapeWidth = (_Strip.shape * textScale).clamp(_Strip.shape, 216.0);
     final paletteWidth =
         _Strip.width(choices.length) * textScale.clamp(1.0, 2.0);
 
@@ -253,11 +280,6 @@ class _LayoutPaletteState extends State<_LayoutPalette> {
             }
             if (choices.isEmpty) return KeyEventResult.ignored;
 
-            void apply(PanePreset preset) {
-              notifier.setPreset(count, preset);
-              Navigator.of(context).pop();
-            }
-
             final at = _cursorIn(choices, current);
             final direction = _direction(event.logicalKey);
             if (direction != null) {
@@ -273,14 +295,14 @@ class _LayoutPaletteState extends State<_LayoutPalette> {
               return KeyEventResult.handled;
             }
             if (_isCommit(event.logicalKey)) {
-              apply(choices[at]);
+              _apply(count, choices[at]);
               return KeyEventResult.handled;
             }
             final index = _digit(event.logicalKey);
             if (index == null || index > choices.length) {
               return KeyEventResult.ignored;
             }
-            apply(choices[index - 1]);
+            _apply(count, choices[index - 1]);
             return KeyEventResult.handled;
           },
           child: ConstrainedBox(
@@ -291,6 +313,11 @@ class _LayoutPaletteState extends State<_LayoutPalette> {
               builder: (context, constraints) {
                 // Read the same available width the Wrap uses, including text
                 // scaling and a window narrower than the preferred palette.
+                final shapeWidth = _Strip.cardWidth(
+                  choices.length,
+                  constraints.maxWidth,
+                  textScale,
+                );
                 _perRow = _Strip.perRow(
                   choices.length,
                   constraints.maxWidth,
@@ -338,16 +365,13 @@ class _LayoutPaletteState extends State<_LayoutPalette> {
                                 SizedBox(
                                   key: _shapeKeys[i],
                                   width: shapeWidth,
-                                  child: _ShapeButton(
+                                  child: LayoutChoiceCard(
                                     preset: choices[i],
                                     count: count,
                                     index: i + 1,
                                     selected: choices[i] == current,
                                     cursor: i == cursor,
-                                    onTap: () {
-                                      notifier.setPreset(count, choices[i]);
-                                      Navigator.of(context).pop();
-                                    },
+                                    onTap: () => _apply(count, choices[i]),
                                   ),
                                 ),
                             ],
@@ -410,14 +434,18 @@ class _LayoutPaletteState extends State<_LayoutPalette> {
       LogicalKeyboardKey.digit4,
       LogicalKeyboardKey.digit5,
       LogicalKeyboardKey.digit6,
+      LogicalKeyboardKey.digit7,
     ];
     final index = digits.indexOf(key);
     return index < 0 ? null : index + 1;
   }
 }
 
-class _ShapeButton extends StatelessWidget {
-  const _ShapeButton({
+/// One card of the Layout palette: its diagram, label and digit. Public so the
+/// design gallery draws the cards the palette does.
+class LayoutChoiceCard extends StatelessWidget {
+  const LayoutChoiceCard({
+    super.key,
     required this.preset,
     required this.count,
     required this.index,
@@ -506,12 +534,14 @@ class _ShapeButton extends StatelessWidget {
   }
 }
 
-/// The diagram: [PanePreset.tiles], drawn.
+/// The diagram: [PanePreset.tilesFor], drawn.
 ///
 /// It paints the shape's own description rather than a picture of it, and
 /// `pane_preset_test` measures the real grid against the same list — so an
 /// illustration that lies about the layout fails a test instead of misleading
-/// someone into picking the wrong shape.
+/// someone into picking the wrong shape. List has no grid of its own (it reads
+/// as the default grid wherever geometry is asked), so it is drawn as what it
+/// shows: a narrow column of rows beside the one pane it draws.
 class _ShapePainter extends CustomPainter {
   const _ShapePainter(this.preset, this.count);
 
@@ -521,7 +551,10 @@ class _ShapePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final fill = Paint()..color = AppColors.accent.withValues(alpha: 0.55);
-    for (final unit in preset.tilesFor(count)) {
+    final tiles = preset == PanePreset.list
+        ? _listTiles(count)
+        : preset.tilesFor(count);
+    for (final unit in tiles) {
       // Dense layouts must still draw every pane. A fixed 3px inset erased
       // short rows entirely once the diagram contained more than 21 rows.
       final gapX = (unit.width * size.width * .12).clamp(0.0, 1.5);
@@ -537,6 +570,18 @@ class _ShapePainter extends CustomPainter {
         fill,
       );
     }
+  }
+
+  /// Up to five short rows from the top of a column a third wide, so the
+  /// column reads as a list rather than as one more stack of tiles.
+  static List<Rect> _listTiles(int count) {
+    const column = .3;
+    const row = .14;
+    return [
+      for (var i = 0; i < count.clamp(2, 5); i++)
+        Rect.fromLTWH(0, i * row, column, row),
+      const Rect.fromLTRB(column, 0, 1, 1),
+    ];
   }
 
   @override

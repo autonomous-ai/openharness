@@ -73,14 +73,13 @@ class ElicitationPress {
     }
     // `←` and `→` both swap the caret between the two buttons.
     send(TerminalKey.arrowRight);
-    final fingerprint = view.fingerprint;
     // Counted in polls rather than read off the wall clock, so a test's fake
     // time runs it out too.
     var waited = Duration.zero;
     _timer = Timer.periodic(poll, (_) {
       waited += poll;
       final now = read();
-      if (!_still(now, fingerprint) || waited > timeout) {
+      if (!_still(now, view) || waited > timeout) {
         cancel();
         return;
       }
@@ -89,7 +88,7 @@ class ElicitationPress {
       _timer = Timer(settle, () {
         _timer = null;
         final last = read();
-        if (_still(last, fingerprint) && last!.focused == target) {
+        if (_still(last, view) && last!.focused == target) {
           send(TerminalKey.enter);
         }
       });
@@ -98,10 +97,10 @@ class ElicitationPress {
   }
 
   /// The same elicitation is still open.
-  static bool _still(QuestionPaneView? view, String fingerprint) =>
-      view != null &&
-      view.kind == QuestionPaneKind.elicitation &&
-      view.fingerprint == fingerprint;
+  static bool _still(QuestionPaneView? now, QuestionPaneView view) =>
+      now != null &&
+      now.kind == QuestionPaneKind.elicitation &&
+      now.isSameAs(view);
 
   /// Drops a press under way, sending nothing more.
   void cancel() {

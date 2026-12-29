@@ -20,8 +20,7 @@
  * and every agent bound in it lost its binding at each restart (measured, the same test).
  */
 import { readFileSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:path'
 import { env } from '../config/env.js'
 import type { FolderSetting } from '../engines/facets/hooks.js'
 import type { LaunchHome } from '../engines/facets/launch.js'
@@ -31,6 +30,10 @@ import { loginShellEnvironment } from './loginShellEnv.js'
 import { MAX_CATALOG_HOMES, readHomeCatalog, type HomeCatalog } from '../engines/kit/homeCatalog.js'
 import { createHomeAdopter, homeIsNetworkOrDevice, networkHomeSentence, readAdoptedHomes } from '../engines/kit/homeAdoption.js'
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
+import { NativeEvidenceBudget } from '../engines/kit/nativeEvidence.js'
+import { nativeFileKey, NativePaths } from '../engines/kit/nativePaths.js'
+import { accountHome } from './accountHome.js'
+import { staysInside } from './pathContainment.js'
 
 /** The homes each engine's person moved (its session store's `sessions.moved.variable`), by engine, as saved. */
 const movedByEngine = Object.fromEntries(Object.keys(sessionStoreContracts).map((engine) => [engine, [] as string[]])) as Record<SessionStoreEngine, string[]>
@@ -128,7 +131,7 @@ function adopt(environment: NodeJS.ProcessEnv, own: Partial<Record<SessionStoreE
     const dir = value?.trim()
     if (dir && homeIsNetworkOrDevice(dir)) {
       // Refused for this engine alone, and said once: the others still adopt, and a retry does not repeat it.
-      const sentence = networkHomeSentence(variable, homedir())
+      const sentence = networkHomeSentence(variable, accountHome())
       if (!refusedHomes.has(sentence)) { refusedHomes.add(sentence); console.warn(`[hooks] ${sentence}`) }
       return null
     }
@@ -306,13 +309,18 @@ function movedHome(value: string | undefined): string | null {
  * written to `~/.codex` alone, so an agent on its own profile, or a person who moved CODEX_HOME, got
  * Codex's trust prompt in a folder Harness had just made.
  */
-export function launchCodexHome(codexHome: string | null | undefined, environment: NodeJS.ProcessEnv = launchEnvironment()): string {
+export function launchCodexHome(codexHome: string | null | undefined, environment?: NodeJS.ProcessEnv): string {
   return launchHome('CODEX_HOME', codexHome, environment)
 }
 
-/** The same, for the home any daemon setting names (an engine's launch contract declares which: engines/launches.ts). */
-export function launchHome(setting: FolderSetting, profile: string | null | undefined, environment: NodeJS.ProcessEnv = launchEnvironment()): string {
-  return profile || movedHome(environment[setting]) || env[setting]
+/**
+ * The same, for the home any daemon setting names (an engine's launch contract declares which: engines/launches.ts).
+ * With a profile it reads no environment, and without [environment] only [setting], as `launchEnvironment` has it: every
+ * Codex row's thread name asks at each discovery pass, and a copy of both environments for each was most of the title
+ * sync's cost at 128 idle harnesses (#5674).
+ */
+export function launchHome(setting: FolderSetting, profile: string | null | undefined, environment?: NodeJS.ProcessEnv): string {
+  return profile || movedHome(environment ? environment[setting] : loginShellEnvironment()[setting] ?? process.env[setting]) || env[setting]
 }
 
 /** Found by QA on a quiet machine: activity, close and Monitor looked at another server when the process's
@@ -345,6 +353,60 @@ export function sessionFolderOf(engine: SessionStoreEngine, session: { profile?:
   return own.folder ? join(home, own.folder) : home
 }
 
+/** [path] as written below [folder], compared as text: on Windows in any case and with either separator. Null when it is
+ *  not below it. */
+function placeBelow(folder: string, path: string, paths: typeof posix): string | null {
+  const place = paths.relative(folder, path)
+  return place && staysInside(place) && !paths.isAbsolute(place) ? place : null
+}
+
+/** Whether a sessions folder holds [path] through a link: an engine may write its home's real path, and a list name that
+ *  home through a link. The home is compared, not the sessions folder in it, which two homes can share. Nothing is looked
+ *  up until asked. A missing folder holds nothing; a lookup that cannot finish throws, as it says nothing of either. */
+function placedThroughLink(path: string, paths: typeof posix, platform: NodeJS.Platform): (folder: string) => boolean {
+  const files = new NativePaths(new NativeEvidenceBudget(), platform)
+  const key = (folder: string): string | null => {
+    const found = files.resolveSync(folder, true)
+    return found && nativeFileKey(found.info)
+  }
+  return folder => {
+    const home = key(paths.dirname(folder))
+    for (let at = paths.dirname(path); home !== null && paths.dirname(at) !== at; at = paths.dirname(at)) {
+      if (paths.relative(paths.basename(folder), paths.basename(at)) === '' && key(paths.dirname(at)) === home) return true
+    }
+    return false
+  }
+}
+
+/** Which of [homes] holds [path], as [homes] spells it: a named home before the default. `undefined`: none. The default's
+ *  are the daemon's own home and each adopted one, and a named home may be one of those, by another name too: only a path
+ *  in the daemon's own, or in a named home as it is spelled, is told from its text alone. */
+export function homeHolding(engine: AgentEngine, path: string, homes: readonly (string | null)[],
+  platform: NodeJS.Platform = process.platform): string | null | undefined {
+  const store = sessionStoreOf(engine)
+  if (!store) return undefined
+  const paths = platform === 'win32' ? win32 : posix
+  const named = homes.filter(home => home !== null), folderOf = (home: string) => paths.join(home, store.sessions.moved.folder)
+  const written = (folder: string) => placeBelow(folder, path, paths) !== null
+  const spelled = named.find(home => written(folderOf(home)))
+  if (spelled !== undefined) return spelled
+  const roots = homes.includes(null) ? sessionRoots(engine) : []
+  if (roots.length && written(roots[0]!)) return null
+  const linked = placedThroughLink(path, paths, platform)
+  return named.find(home => linked(folderOf(home))) ?? (roots.some(written) || roots.some(linked) ? null : undefined)
+}
+
+/** [path]'s place under [from]'s sessions folder, under [to]'s; null when it is not under it. Both are homes of one
+ *  engine, and each engine's sessions folder has a name of its own. */
+export function transcriptIn(path: string, from: string, to: string, platform: NodeJS.Platform = process.platform): string | null {
+  const paths = platform === 'win32' ? win32 : posix
+  for (const { sessions } of Object.values(sessionStoreContracts)) {
+    const place = placeBelow(paths.join(from, sessions.moved.folder), path, paths)
+    if (place !== null) return paths.join(to, sessions.moved.folder, place)
+  }
+  return null
+}
+
 /** Found by QA on a quiet machine: Claude's picker and effort read another login's settings.
  * A known transcript keeps its home after the shell changes. Settings default to .claude, unlike
  * the folder-trust .claude.json below, which defaults to the user's home itself. */
@@ -359,7 +421,7 @@ export function sessionClaudeHome(session: { transcriptPath?: string | null }): 
 /**
  * The folder Claude Code keeps `.claude.json` in for an agent launched now: the CLAUDE_CONFIG_DIR the
  * person's shell sets, else the home folder. Claude Code's own rule (2.1.290:
- * `join(process.env.CLAUDE_CONFIG_DIR || homedir(), '.claude.json')`); its folder trust was read and
+ * `join(process.env.CLAUDE_CONFIG_DIR || accountHome(), '.claude.json')`); its folder trust was read and
  * written in `~/.claude.json` alone, which a moved Claude Code never reads.
  */
 export function launchClaudeConfigDir(environment: NodeJS.ProcessEnv = launchEnvironment()): string {
@@ -375,7 +437,7 @@ export function launchHomeOf(home: LaunchHome, profile: string | null | undefine
 
 /** The person's home folder for a launch made now: the HOME its shell sets, else this process's. */
 export function launchPersonalHome(environment: NodeJS.ProcessEnv = launchEnvironment()): string {
-  return movedHome(environment.HOME) || homedir()
+  return movedHome(environment.HOME) || accountHome()
 }
 
 /** The environment that runs an agent on its own profile `home`, for an engine whose sessions follow one (its

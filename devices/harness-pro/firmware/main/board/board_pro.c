@@ -1,6 +1,6 @@
 /*
- * The Pro's board table. The Pro is a different SoC from any earlier device, so an image built for it cannot
- * be running on anything else: there is nothing to probe and the table is a constant.
+ * The Pro's board table, for board V3 only (pins_pro.h): there is nothing to probe and the table is a constant.
+ * On an earlier Pro board this image still boots and paints, but its microphones and side button do not work.
  */
 #include "board.h"
 #include "board_pins.h"
@@ -16,9 +16,6 @@ static const board_t s_pro = {
     /* The GT911 reports panel-aligned on this board — confirmed on the glass: a touch on the top-left
      * corner mark moves the cursor to the top-left corner. */
     .touch_mirror = false,
-    /* An IP5306, not an AXP2101. It answers battery percentage and charge state the same way as far as
-     * the UI is concerned, which is what this flag gates. */
-    .has_pmic = true,
 };
 
 void board_detect(void)
@@ -39,5 +36,5 @@ const board_t *board(void) { return &s_pro; }
 
 const char *board_describe(void)
 {
-    return "board=harness-pro touch=gt911 pmic=ip5306 lcd=st7703/720x720";
+    return "board=harness-pro rev=v3 touch=gt911 pmic=axp2101 lcd=st7703/720x720";
 }

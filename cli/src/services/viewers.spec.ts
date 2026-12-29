@@ -327,6 +327,19 @@ describe('the DSH viewers service', () => {
     expect(surfaces.closeAll).toHaveBeenCalled()
   })
 
+  it('in the core\'s process, ends no process as it stops: only their own process ends by SIGKILL (services/process.ts)', async () => {
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => true)
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never)
+    try {
+      await setup().port.stop()
+      expect(kill).not.toHaveBeenCalled()
+      expect(exit).not.toHaveBeenCalled()
+    } finally {
+      kill.mockRestore()
+      exit.mockRestore()
+    }
+  })
+
   describe('a viewer served to a client over its connection', () => {
     it('streams from the agent\'s viewer, and answers the one connection that asked through the core', () => {
       const { core, port, forwarder } = setup()

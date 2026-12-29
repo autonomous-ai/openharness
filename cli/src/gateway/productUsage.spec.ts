@@ -382,56 +382,30 @@ it('counts the Store or a model list as used only when a person opened it, once 
   expect(totals()).not.toHaveProperty('store_list_installation_days')
 })
 
-it('counts a day the person typed to Hachi once, again the next day, across a restart', async () => {
-  await usage.sync()
-  usage.counter('hachi_turns_person'); usage.counter('hachi_turns_person')
-  await usage.stop(); usage = createProductUsage({ file, now: () => now, request }); await usage.sync()
-  usage.counter('hachi_turns_person'); usage.counter('hachi_turns_wake')
-  await usage.sync()
-  expect(totals()).toMatchObject({ hachi_turns_person: 3, hachi_turns_wake: 1, hachi_person_turn_days: 1 })
-  now += 86400000; await usage.stop(); usage = createProductUsage({ file, now: () => now, request }); await usage.sync()
-  usage.counter('hachi_turns_wake'); await usage.sync()
-  expect(totals().hachi_person_turn_days).toBe(1)
-  usage.counter('hachi_turns_person'); usage.counter('hachi_turns_person'); await usage.sync()
-  expect(totals()).toMatchObject({ hachi_turns_person: 5, hachi_person_turn_days: 2 })
-})
-
-it('loads a state file from before Hachi, and a day of Hachi\'s that is no day, as none', async () => {
+// Hachi left the product with its counters (#5466): what an older CLI kept or said for it counts nothing of its own.
+it('loads a saved state an older CLI wrote with hachiPersonDay, its counts kept, and writes that day no more', async () => {
   await usage.sync(); usage.counter('create_requests'); await usage.stop()
-  const saved = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
-  expect(saved.hachiPersonDay).toBeNull()
-  delete saved.hachiPersonDay
-  writeFileSync(file, JSON.stringify(saved))
+  const today = new Date(now).toISOString().slice(0, 10)
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), hachiPersonDay: today }))
   usage = createProductUsage({ file, now: () => now, request }); await usage.sync()
-  usage.counter('hachi_turns_person'); await usage.stop()
-  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), hachiPersonDay: 'PRIVATE_CANARY' }))
-  usage = createProductUsage({ file, now: () => now, request }); await usage.sync()
-  usage.counter('hachi_turns_person'); await usage.sync()
-  expect(totals()).toMatchObject({ create_requests: 1, hachi_turns_person: 2, hachi_person_turn_days: 2 })
-  expect(readFileSync(file, 'utf8')).not.toContain('PRIVATE_CANARY')
+  usage.counter('create_requests'); await usage.sync()
+  expect(totals()).toMatchObject({ create_requests: 2 })
+  await usage.stop()
+  expect(JSON.parse(readFileSync(file, 'utf8'))).not.toHaveProperty('hachiPersonDay')
 })
 
-it('counts Hachi\'s launches again by engine, beside every agent\'s, and never another agent\'s or a person\'s', async () => {
+it('counts a launch an older create said Hachi started as any agent\'s, with no twin of its own', async () => {
   await usage.sync()
-  const start = (id: string, engine: 'claude' | 'codex' | 'opencode' | 'other', hachi: boolean) =>
-    usage.launch({ id, phase: 'start', engine, agentStarted: true, ...(hachi ? { hachiStarted: true as const } : {}) })
-  start('fixture-hachi-claude-created', 'claude', true); usage.launch({ id: 'fixture-hachi-claude-created', phase: 'created' })
-  start('fixture-hachi-codex-failed', 'codex', true)
-  usage.launch({ id: 'fixture-hachi-codex-failed', phase: 'failed', failure: 'other', code: 'internal' })
-  start('fixture-hachi-opencode-refused', 'opencode', true)
-  for (let poll = 0; poll < 2; poll++) usage.launch({ id: 'fixture-hachi-opencode-refused', phase: 'refused', code: 'session_in_harness' })
-  start('fixture-hachi-codex-cancelled', 'codex', true); usage.launch({ id: 'fixture-hachi-codex-cancelled', phase: 'cancelled' })
-  start('fixture-agent-claude-created', 'claude', false); usage.launch({ id: 'fixture-agent-claude-created', phase: 'created' })
-  // Hachi's word without an agent's is no Hachi launch: a person's create cannot say Hachi started it.
-  usage.launch({ id: 'fixture-person-claude-created', phase: 'start', engine: 'claude', hachiStarted: true })
-  usage.launch({ id: 'fixture-person-claude-created', phase: 'created' })
+  const older = (signal: Record<string, unknown>) => usage.launch(signal as never)
+  older({ id: 'fixture-older-claude-created', phase: 'start', engine: 'claude', agentStarted: true, hachiStarted: true })
+  usage.launch({ id: 'fixture-older-claude-created', phase: 'created' })
+  older({ id: 'fixture-older-codex-failed', phase: 'start', engine: 'codex', agentStarted: true, hachiStarted: true })
+  usage.launch({ id: 'fixture-older-codex-failed', phase: 'failed', failure: 'other', code: 'internal' })
   await flush()
   const t = totals()
-  expect(t).toMatchObject({ launch_started: 6, launch_agent_started: 5, launch_created: 3, launch_agent_created: 2,
-    launch_hachi_started_claude: 1, launch_hachi_started_codex: 2, launch_hachi_started_other: 1,
-    launch_hachi_created_claude: 1, launch_hachi_failed_codex: 1, launch_hachi_refused_other: 1 })
-  const hachi = Object.entries(t).filter(([name]) => name.startsWith('launch_hachi_'))
-  expect(hachi.reduce((n, [, v]) => n + v, 0)).toBe(7)
+  expect(t).toMatchObject({ launch_started: 2, launch_agent_started: 2, launch_created: 1, launch_agent_created: 1,
+    launch_failed: 1, launch_agent_failed: 1 })
+  expect(Object.keys(t).filter(name => name.includes('hachi'))).toEqual([])
 })
 
 it('tracks a durable launch through polls without persisting its receipt or counting polls as attempts', async () => {
@@ -686,6 +660,26 @@ it('counts an installation\'s first launch by its engine and, for Claude Code or
     expect(check).not.toHaveBeenCalled()
   }
   expect(JSON.stringify(sent)).not.toContain('PRIVATE_CANARY')
+})
+
+it('counts a status run of the first launch\'s look that Harness ended, by name alone, and none once sharing is off (#5995)', async () => {
+  // A `codex login status` still running a minute after its answer is ended (lib/engineAccount.ts): its end comes after
+  // the answer, and is counted alone.
+  await usage.stop()
+  let ended: (() => void) | undefined
+  const check = vi.fn(async (_engine: 'claude' | 'codex', statusEndedByHarness: () => void) => { ended = statusEndedByHarness; return null })
+  usage = createProductUsage({ file, now: () => now, request, engineSignedIn: check })
+  await usage.sync(); usage.launch({ id: ID, phase: 'start', engine: 'codex' })
+  await vi.waitFor(() => expect(check).toHaveBeenCalledOnce())
+  expect(check.mock.calls[0]![0]).toBe('codex')
+  ended!()
+  await flush()
+  expect(totals()).toMatchObject({ first_launch_codex_unknown: 1, account_status_codex_ended_by_harness: 1 })
+  sent = []
+  enabled = false; await usage.sync()
+  ended!()
+  enabled = true; await flush()
+  expect(totals().account_status_codex_ended_by_harness).toBeUndefined()
 })
 
 it('drops a first launch\'s account answer that comes after the choice changed', async () => {
@@ -976,17 +970,34 @@ describe('when reports go', () => {
 
 it('counts the daemon\'s Node once a collector day: its major, and why it stays below 24', async () => {
   await usage.stop()
-  let node: NonNullable<ProductUsageDeps['node']> extends () => infer T ? T : never = { version: 'v22.23.2', managed: true, migration: 'rolled-back' }
+  let node: NonNullable<ProductUsageDeps['node']> extends () => infer T ? T : never = { version: 'v22.23.2', managed: true, migration: 'rolled-back', pin: null }
   usage = createProductUsage({ file, now: () => now, request, context: CLI, node: () => node })
   await flush()
   now += 86_400_000
-  node = { version: 'v24.22.2', managed: true, migration: null }
+  node = { version: 'v24.22.2', managed: true, migration: null, pin: null }
   await flush()
   now += 86_400_000
-  node = { version: 'v20.1.0', managed: false, migration: 'unmanaged' }
+  node = { version: 'v20.1.0', managed: false, migration: 'unmanaged', pin: null }
   await flush()
   const counted = Object.fromEntries(Object.entries(totals()).filter(([metric]) => metric.startsWith('health_cli_node_')))
   expect(counted).toEqual({ health_cli_node_22: 1, health_cli_node_held_rolled_back: 1, health_cli_node_24: 1, health_cli_node_other: 1, health_cli_node_held_unmanaged: 1 })
+})
+
+it('counts the daemon\'s Node on the pin the updater last saw, or behind it, once a collector day; neither with no pin seen', async () => {
+  await usage.stop()
+  let node: NonNullable<ProductUsageDeps['node']> extends () => infer T ? T : never = { version: 'v24.22.2', managed: true, migration: 'rolled-back', pin: 'behind' }
+  usage = createProductUsage({ file, now: () => now, request, context: CLI, node: () => node })
+  await flush()
+  now += 86_400_000
+  node = { version: 'v24.22.3', managed: true, migration: null, pin: 'on' }
+  await flush()
+  now += 86_400_000
+  node = { version: 'v24.22.3', managed: true, migration: null, pin: null }
+  await flush()
+  const counted = Object.fromEntries(Object.entries(totals()).filter(([metric]) => metric.startsWith('health_cli_node_')))
+  expect(counted).toEqual({ health_cli_node_24: 3, health_cli_node_held_rolled_back: 1, health_cli_node_behind_pin: 1, health_cli_node_on_pin: 1 })
+  // Counts only: no version leaves the machine.
+  expect(JSON.stringify(sent)).not.toContain('24.22')
 })
 
 it('sends the Node counters alone, so a backend from before them refuses only those', async () => {
@@ -1002,7 +1013,7 @@ it('sends the Node counters alone, so a backend from before them refuses only th
     accepted.push(counters)
     return { status: 200, body: { data: { accepted: true } } }
   })
-  usage = createProductUsage({ file, now: () => now, request, context: CLI, node: () => ({ version: 'v22.23.2', managed: true, migration: 'rolled-back' }) })
+  usage = createProductUsage({ file, now: () => now, request, context: CLI, node: () => ({ version: 'v22.23.2', managed: true, migration: 'rolled-back', pin: null }) })
   await usage.sync(); usage.counter('search_requests')
   await flush()
   for (const report of sent as { counters: Record<string, number> }[]) {
@@ -1122,7 +1133,8 @@ describe('the dial\'s day', () => {
     expect((sent as { counters: Record<string, number> }[]).map(r => Object.keys(r.counters).some(isDial))).toEqual([false, true])
     expect(totals().search_requests).toBe(1)
     // A wait stays on this computer until its day closes.
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_used_installation_days`]: 1,
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_used_installation_days`]: 1,
       [`${TODAY} dial_open_ok`]: 2 })
   })
 
@@ -1132,7 +1144,7 @@ describe('the dial\'s day', () => {
     vi.useFakeTimers({ now }); onTestFinished(() => { vi.useRealTimers() })
     // A synchronous save, as in 'when reports go': the real one's I/O does not settle between fake ticks.
     usage = createProductUsage({ file, now: () => Date.now(), request, random: () => 0.5, dialFile, context: CLI,
-      sample: () => ({ rss: 1, cpuPercent: 1 }), node: () => ({ version: 'v24.22.2', managed: true, migration: null }),
+      sample: () => ({ rss: 1, cpuPercent: 1 }), node: () => ({ version: 'v24.22.2', managed: true, migration: null, pin: null }),
       write: async (target, data) => { writeFileSync(target, data) } })
     await usage.sync(false)
     devices({ [TODAY]: { ...used, dial_open_ok: 2 } }); usage.counter('ui_tui_sign_in_started')
@@ -1140,7 +1152,8 @@ describe('the dial\'s day', () => {
     // A report at most every 5 minutes, as before: ticks every 60 s from 35 s.
     expect(sent).toHaveLength(6)
     eachReportOneKind()
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_used_installation_days`]: 1,
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_used_installation_days`]: 1,
       [`${TODAY} dial_open_ok`]: 2 })
     expect(totals()).toMatchObject({ health_cli_node_24: 1, ui_tui_sign_in_started: 1 })
   })
@@ -1152,7 +1165,8 @@ describe('the dial\'s day', () => {
     await usage.stop(); start(); await flush()
     // The devices restart: their file made again, a new series counting from nothing.
     devices({ [TODAY]: { ...used, dial_open_ok: 1 } }, 2); await flush()
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_used_installation_days`]: 1,
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_used_installation_days`]: 1,
       [`${TODAY} dial_open_ok`]: 3 })
   })
 
@@ -1164,10 +1178,12 @@ describe('the dial\'s day', () => {
     devices({ [TODAY]: { ...used, dial_open_ok: 4 } })
     await usage.stop(); start(); await usage.sync()
     enabled = true; revision = 2; await flush()
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 1 })
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 1 })
     // What the devices count after it is sent.
     devices({ [TODAY]: { ...used, dial_open_ok: 6 } }); await flush()
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 3 })
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 3 })
   })
 
   it('an account change and a CHOICE_CHANGED take the file as sent', async () => {
@@ -1177,16 +1193,19 @@ describe('the dial\'s day', () => {
     await usage.stop(true)
     devices({ [TODAY]: { ...used, dial_open_ok: 4 } })
     start(); await flush()
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 1 })
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 1 })
     // A report refused because the choice changed elsewhere: the queue goes, and the file is taken as sent again.
     devices({ [TODAY]: { ...used, dial_open_ok: 6 } })
     request.mockImplementationOnce(async () => ({ status: 200, body: { data: { enabled: true, revision: 0 } } }))
       .mockImplementationOnce(async () => ({ status: 200, body: { data: { accepted: false, reason: 'CHOICE_CHANGED' } } }))
     await usage.sync()
     devices({ [TODAY]: { ...used, dial_open_ok: 7 } }); await flush()
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 1 })
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 1 })
     devices({ [TODAY]: { ...used, dial_open_ok: 9 } }); await flush()
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 3 })
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 3 })
   })
 
   // A machine id is an account's (backend deviceAuth.ts), and so is the queue file named by it: another account signing
@@ -1197,9 +1216,11 @@ describe('the dial\'s day', () => {
     await usage.stop(true)
     devices({ [TODAY]: { ...used, dial_open_ok: 3 } })
     start(join(dir, 'another-account.json')); await flush()
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 2 })
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 2 })
     devices({ [TODAY]: { ...used, dial_open_ok: 5 } }); await flush()
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 4 })
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 4 })
   })
 
   // `harness logout` stops the daemon without discarding, and the backend gives an account its machine id on this
@@ -1248,7 +1269,8 @@ describe('the dial\'s day', () => {
     await usage.stop(true)
     start(); await flush()
     devices({ [TODAY]: { ...used, dial_first_use_installations: 1 } }); await flush()
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_used_installation_days`]: 1,
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_used_installation_days`]: 1,
       [`${TODAY} dial_first_use_installations`]: 1 })
   })
 
@@ -1261,7 +1283,8 @@ describe('the dial\'s day', () => {
     await vi.waitFor(() => expect(JSON.parse(readFileSync(file, 'utf8')).dial?.baseline).toBe(false), { timeout: 5_000 })
     devices({ [TODAY]: { ...used, dial_first_use_installations: 1 } })
     start(); await flush()
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_used_installation_days`]: 1,
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_used_installation_days`]: 1,
       [`${TODAY} dial_first_use_installations`]: 1 })
   })
 
@@ -1392,5 +1415,54 @@ describe('the dial\'s day', () => {
     expect(disk.stats.filter(path => path === dialFile)).toHaveLength(3)
     expect(disk.reads.filter(path => path === dialFile)).toEqual([])
     expect(existsSync(dialFile)).toBe(false)
+  })
+})
+
+describe('counts by account, driven by the collector', () => {
+  const T0 = Date.parse('2026-12-28T09:45:00Z')
+  const account = { choice: vi.fn(), tick: vi.fn(async () => {}) }
+  beforeEach(async () => { await usage.stop(); vi.useFakeTimers({ now: T0 }); account.choice.mockClear(); account.tick.mockClear() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('hears each choice as the backend gave it, and ticks also while sharing is off', async () => {
+    let data: Record<string, unknown> = { enabled: true, revision: 2, accountUsage: true }
+    request.mockImplementation(async (method: string) => method === 'GET' ? { status: 200, body: { data } } : { status: 200, body: { data: { accepted: true } } })
+    usage = createProductUsage({ file, now: () => Date.now(), request, random: () => 0, account, write: async (target, value) => { writeFileSync(target, value) } })
+    await usage.sync(false)
+    expect(account.choice).toHaveBeenLastCalledWith(data)
+    data = { enabled: false, revision: 3 }
+    await usage.choiceChanged()
+    expect(account.choice).toHaveBeenLastCalledWith(data)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(account.tick).toHaveBeenCalledTimes(1)
+    await usage.stop(); await vi.advanceTimersByTimeAsync(600_000)
+    expect(account.tick).toHaveBeenCalledTimes(1)
+  })
+
+  it('a choice read again and refused is read at the next tick, not an hour later', async () => {
+    let status = 200
+    request.mockImplementation(async (method: string) => method === 'GET' ? { status, body: { data: { enabled: true, revision: 2 } } } : { status: 200, body: { data: { accepted: true } } })
+    usage = createProductUsage({ file, now: () => Date.now(), request, random: () => 0, account, write: async (target, value) => { writeFileSync(target, value) } })
+    await usage.sync(false)
+    status = 503; await usage.choiceChanged(); status = 200
+    const reads = () => request.mock.calls.filter(([method]) => method === 'GET').length
+    const before = reads()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(reads()).toBe(before + 1)
+  })
+
+  it('says nothing of a choice that could not be read', async () => {
+    request.mockImplementation(async () => ({ status: 503, body: {} }))
+    usage = createProductUsage({ file, now: () => Date.now(), request, random: () => 0, account })
+    await usage.sync(false)
+    expect(account.choice).not.toHaveBeenCalled()
+  })
+
+  it('counts a failed send in the totals, only while sharing is on', async () => {
+    usage = createProductUsage({ file, now: () => Date.now(), request, random: () => 0, account, write: async (target, value) => { writeFileSync(target, value) } })
+    usage.accountSendFailed()
+    await usage.sync(false); usage.accountSendFailed()
+    await flush()
+    expect(totals().dial_account_send_failed).toBe(1)
   })
 })

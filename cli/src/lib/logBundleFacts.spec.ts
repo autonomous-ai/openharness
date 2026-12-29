@@ -131,9 +131,23 @@ describe('versionLines', () => {
 
     const lines = await versionLines(deps({ run, exists: (path) => path === harness || path === orca }))
 
-    expect(lines).toEqual(['node: v24.22.2', 'os: macOS 26.0.1', 'Harness: 1.2.3', 'Orca: 1.4.262'])
+    expect(lines).toEqual(['node: v24.22.2', 'os: macOS 26.0.1', 'Tim: 1.2.3', 'Orca: 1.4.262'])
     expect(calls.filter((call) => call.file === '/usr/bin/plutil')).toEqual([harness, orca].map((path) => (
       { file: '/usr/bin/plutil', args: ['-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', path], timeoutMs: 2_000 })))
+  })
+
+  it('the desktop app is found as Tim.app first, and as the Harness.app it was before the move', async () => {
+    const tim = plist(join(HOME, 'Applications'), 'Tim')
+    const harness = plist('/Applications', 'Harness')
+    const versions: Record<string, string> = { [tim]: '1.5.0\n', [harness]: '1.4.0\n' }
+    const { run, calls } = recording((call) => (
+      call.file === '/usr/bin/sw_vers' ? ok('26.0.1\n') : ok(versions[call.args[call.args.length - 1]])))
+
+    const lines = await versionLines(deps({ run, exists: (path) => path in versions }))
+
+    expect(lines).toEqual(['node: v24.22.2', 'os: macOS 26.0.1', 'Tim: 1.5.0'])
+    expect(calls.filter((call) => call.file === '/usr/bin/plutil').map((call) => call.args[call.args.length - 1]))
+      .toEqual([tim])
   })
 
   it('an app whose version cannot be read is not listed', async () => {

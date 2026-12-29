@@ -1,10 +1,16 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/widgets.dart';
 
+import '../core/crash_log.dart';
 import 'app_log.dart';
 import 'debug_surface.dart';
+import 'log_export.dart';
 import 'log_file.dart';
 import 'log_stream.dart';
 import 'log_stream_sinks.dart';
+import 'old_logs.dart';
 import 'typing_trace.dart';
 
 /// Base name of the per-day file under `~/.harness/logs`.
@@ -36,6 +42,22 @@ void installFileLogs() {
     onDetach: () => daily.flush(durable: true),
   );
   final file = FileAppLog(daily);
+  // Once, after the first frame, so a start never waits on it: the files
+  // written before every line was masked can hold a sign-in's code (#5910).
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    final errors = CrashLog.file;
+    unawaited(
+      maskOldLogs(
+        logs: directory,
+        bases: const [kAppLogBase],
+        errors: errors,
+        marker: File('${errors.parent.path}/old-logs-masked'),
+      ),
+    );
+    // What a killed app left of a log export, and Android's copy of a shared
+    // one: right after the share, the app that took it may still be reading it.
+    unawaited(const PhoneLogExport().clear(pluginCopy: Platform.isAndroid));
+  });
   // The typing trace — nothing unless the build asked for it (`typing_trace.dart`).
   installTypingTrace();
   if (!kDebugSurfaceEnabled) {

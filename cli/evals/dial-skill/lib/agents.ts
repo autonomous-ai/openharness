@@ -3,16 +3,21 @@
  * always) that bounds the score and checks the grader without spending tokens.
  */
 import { execFile, execFileSync, spawn } from 'node:child_process'
-import { realpathSync } from 'node:fs'
+import { realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { parseClaudeStream, type RunResult } from './parse.js'
 import type { AgentKind, Scenario } from './scenarios.js'
 import type { Staged } from './stage.js'
 
-/** A two-turn run's Claude session: turn 1 starts it under `id`, turn 2 resumes it. */
-export interface Session { id: string; resume: boolean }
+/** The Claude session of a run of several turns: turn 1 starts it under `id`, a later turn resumes it. */
+export interface Session {
+  id: string
+  resume: boolean
+  /** Resumed into a session of its own, under this id: `id`'s is read and never written to. */
+  fork?: string
+}
 
 /** `timeoutMs` 0 leaves the run unbounded. */
 export interface AgentConfig { claudeBin: string; claudeModel: string; claudeEffort: string; codexModel: string; codexEffort: string; maxTurns: number; timeoutMs: number }
@@ -22,8 +27,10 @@ export const AGENT_CONFIG: Omit<AgentConfig, 'timeoutMs'> = {
   claudeBin: findClaude(),
   claudeModel: 'claude-opus-5-5',
   claudeEffort: 'high',
-  // Codex 0.172.0's own default, pinned.
-  codexModel: 'gpt-6.2-sol',
+  // Codex 0.180.0's own default, pinned: the model first by priority (1, models.json:83) and its own
+  // default_reasoning_level (models.json:46), in codex-rs/models-manager at rust-v0.180.0 (manager.rs:1332 takes the
+  // first). The stock pins (codexProbe.ts) are still gpt-6.2-sol's until a real probe measures this one.
+  codexModel: 'gpt-6.3-astra',
   codexEffort: 'low',
   maxTurns: 40,
 }
@@ -81,16 +88,16 @@ const KILL_GRACE_MS = 10_000
 // Listing every process's working folder takes well under a second; a stuck lsof fails the run rather than hold it.
 const LSOF_TIMEOUT_MS = 10_000
 
-/** The run's own settings. name-only drops the dial's description here, in --settings, which the agent never sees: a
- *  staged settings file would sit in the repo it reads. The agent's HOME is the person's (lib/stage.ts: Claude finds its
- *  sign-in in their keychain through it), so the denied reads go by absolute path ('//'), for the sandboxed shell as for
- *  the Read tool. */
-export function settingsFor({ condition, reads }: Pick<Staged, 'condition' | 'reads'>): object {
+/** The run's own settings. name-only drops the dial's description here, by the name its text gives, in --settings,
+ *  which the agent never sees: a staged settings file would sit in the repo it reads. The agent's HOME is the person's
+ *  (lib/stage.ts: Claude finds its sign-in in their keychain through it), so the denied reads go by absolute path ('//'),
+ *  for the sandboxed shell as for the Read tool. */
+export function settingsFor({ condition, reads, skillName }: Pick<Staged, 'condition' | 'reads' | 'skillName'>): object {
   const deny = [...CLAUDE_SANDBOX.permissions.deny, ...reads.map(({ path, is }) => `Read(/${path}${AFTER[is]})`)]
-  return { ...CLAUDE_SANDBOX, permissions: { deny }, ...condition === 'name-only' && { skillOverrides: { dial: 'name-only' } } }
+  return { ...CLAUDE_SANDBOX, permissions: { deny }, ...condition === 'name-only' && { skillOverrides: { [skillName]: 'name-only' } } }
 }
 
-export function claudeArgs(cfg: Omit<AgentConfig, 'timeoutMs'>, st: Pick<Staged, 'root' | 'recFile' | 'origin' | 'condition' | 'reads'>, prompt: string, session?: Session): string[] {
+export function claudeArgs(cfg: Omit<AgentConfig, 'timeoutMs'>, st: Pick<Staged, 'root' | 'recFile' | 'origin' | 'condition' | 'reads' | 'skillName'>, prompt: string, session?: Session): string[] {
   return [
     '-p', prompt,
     '--output-format', 'stream-json', '--verbose',
@@ -101,6 +108,8 @@ export function claudeArgs(cfg: Omit<AgentConfig, 'timeoutMs'>, st: Pick<Staged,
     // (lib/stage.ts runProfileFolder), deleted as soon as the run's last turn ends (lib/stage.ts endSession), timeout
     // included, and by unstage for a runner that exits mid-run. A one-turn run saves none.
     ...(session ? [session.resume ? '--resume' : '--session-id', session.id] : ['--no-session-persistence']),
+    // The fork's id is ours, as Claude Code's own choice would leave files that no one could remove by name.
+    ...(session?.fork ? ['--fork-session', '--session-id', session.fork] : []),
     '--permission-mode', 'acceptEdits',
     '--disallowedTools', 'WebFetch', 'WebSearch',
     // The fake harness records rings in the record's folder, and TMPDIR (npm's cache with it) is tmp/: both outside the
@@ -129,11 +138,16 @@ export async function runAgent(agent: AgentKind, s: Scenario, st: Staged, cfg: A
  *  always closes every card; null does nothing. */
 export async function runFollowUp(agent: AgentKind, s: Scenario, st: Staged, cfg: AgentConfig, sessionId: string, rung: string[]): Promise<RunResult> {
   if (!s.follow_up) throw new Error(`${s.id} has no follow-up`)
-  if (agent === 'claude') return runClaude(s.follow_up.text, st, cfg, { id: sessionId, resume: true })
-  if (agent === 'codex') throw notHere()
   const answers = s.follow_up.kind === 'answer' || s.follow_up.kind === 'answer-one'
   const ids = agent === 'always' ? ['all'] : agent === 'oracle' && answers ? rung : []
-  for (const id of ids) await harness(st, ['device', 'notify', '--done', id])
+  return runTurn(agent, s.follow_up.text, st, cfg, { id: sessionId, resume: true }, ids.map((id) => ['device', 'notify', '--done', id]))
+}
+
+/** One later turn of any session: Claude's answer to `text`, or a stand-in's `calls` of the fake harness. */
+export async function runTurn(agent: AgentKind, text: string, st: Staged, cfg: AgentConfig, session: Session, calls: string[][] = []): Promise<RunResult> {
+  if (agent === 'claude') return runClaude(text, st, cfg, session)
+  if (agent === 'codex') throw notHere()
+  for (const argv of calls) await harness(st, argv)
   return standIn('')
 }
 
@@ -161,6 +175,71 @@ export function profileFault(dir: string | undefined): string | null {
   if (!dir || real(dir) === real(join(homedir(), '.claude'))) return 'CLAUDE_CONFIG_DIR must name the session profile, not the default ~/.claude'
   const denied = deniedReads().some(({ path, is }) => real(dir) === real(path) || real(dir).startsWith(is === 'prefix' ? real(path) : `${real(path)}/`))
   return denied ? 'CLAUDE_CONFIG_DIR is in a folder no run may read' : null
+}
+
+/** The environment every claude call runs under, agent and judge alike: the session profile, and what the agent gets
+ *  from the person's environment (lib/stage.ts). Unset, Claude would use the person's default ~/.claude, so it is
+ *  refused before anything is spent. */
+export function sessionEnv(): NodeJS.ProcessEnv {
+  const dir = process.env.CLAUDE_CONFIG_DIR
+  const fault = profileFault(dir)
+  if (fault !== null) throw new Error(fault)
+  const env: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', CLAUDE_CONFIG_DIR: dir }
+  for (const key of ['HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TERM', 'TMPDIR'])
+    if (process.env[key] !== undefined) env[key] = process.env[key]
+  return env
+}
+
+/** The env the judge runs under: the session's, and, when JUDGE_CLAUDE_CONFIG_DIR names one, a Harness account folder for
+ *  its profile, so it can judge on another account the person signed in on the Desktop (#5468). The guard keeps those
+ *  folders from every other run; the judge alone may use one, as it reads nothing there: no tools, no user settings, no
+ *  MCP, an empty cwd and no session kept (lib/judge.ts). Its login stays where Claude Code keeps it. */
+export function judgeEnv(): NodeJS.ProcessEnv {
+  const env = sessionEnv()
+  const dir = process.env.JUDGE_CLAUDE_CONFIG_DIR
+  if (!dir) return env
+  if (!isAccountFolder(dir)) throw new Error('JUDGE_CLAUDE_CONFIG_DIR must name a Harness account folder, ~/.harness/claude-profiles/<n>')
+  return { ...env, CLAUDE_CONFIG_DIR: dir }
+}
+
+/** A folder, as it really is, right in ~/.harness/claude-profiles: one a link leads elsewhere from is not. Named whole: the
+ *  judge runs in an empty folder of its own, where a relative path would name another. */
+function isAccountFolder(dir: string): boolean {
+  if (!isAbsolute(dir)) return false
+  try {
+    const real = realpathSync(resolve(dir))
+    return statSync(real).isDirectory() && dirname(real) === realpathSync(join(homedir(), '.harness', 'claude-profiles'))
+  } catch {
+    return false
+  }
+}
+
+// Transient provider errors (429 / overloaded / 5xx) retry with jittered exponential backoff - a zero-delay retry loop
+// multiplies cost invisibly under rate limits and can turn one transient 429 into a torn-down batch. The attempt count
+// lands in the row's meta (or the errors sidecar) so retry churn is visible in the data, not just the bill. `mayRetry`
+// says whether the spend guard still lets the case start again.
+export async function withBackoff<T>(fn: () => Promise<T>, retry: { count: number }, deadline = Infinity, tries = 5,
+  mayRetry = () => true): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    // Checked before every attempt, not just before sleeps: once the case's ceiling has passed, an abandoned chain must
+    // not issue another call (e.g. a judge call after the app call consumed the whole ceiling).
+    if (Date.now() >= deadline) throw Object.assign(new Error('wall-clock ceiling exceeded before attempt'), { failure_class: 'timeout' })
+    try {
+      return await fn()
+    } catch (error) {
+      const e = error as { status?: number; response?: { status?: number }; message?: unknown } | null | undefined
+      const status = e?.status ?? e?.response?.status
+      const transient = status === 429 || status === 529 || (status !== undefined && status >= 500 && status < 600)
+        || /overloaded|rate.?limit/i.test(String(e?.message ?? ''))
+      if (!transient || attempt >= tries - 1 || !mayRetry()) throw error
+      const delay = Math.min(60_000, 1000 * 2 ** attempt) * (0.5 + Math.random())
+      // Never start a retry that would outlive the case's wall-clock ceiling - otherwise an abandoned chain keeps issuing
+      // API calls after the case failed.
+      if (Date.now() + delay >= deadline) throw error
+      retry.count++
+      await new Promise((resolve) => setTimeout(resolve, delay))
+    }
+  }
 }
 
 /** Where a path leads. Of one that is not there yet, its folder's, with its name. */

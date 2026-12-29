@@ -9,9 +9,11 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/npm-bounded.sh"
 
-# npm as a runner's registry answers it: each call takes the next of $OUTCOMES (ok, fail, hang or stuck; the last one
-# repeats) and records its folder, arguments, $SEEN and whether a node_modules was there. A hang is one that never ends:
-# only the script's timeout stops it; a stuck one ignores the TERM too, and only the KILL after it ends it. Each call leaves a node_modules behind, as a cut-off install does.
+# npm as a runner's registry answers it: each call takes the next of $OUTCOMES (ok, fail, slow-fail, hang or stuck; the
+# last one repeats) and records its folder, arguments, $SEEN and whether a node_modules was there. A hang is one the
+# TERM of the script's timeout ends; a stuck one ignores the TERM too, and only the KILL after it ends it: each exits at
+# once with a code FAKE_TIMEOUT turns into what timeout reports for it. Each call leaves a node_modules behind, as a
+# cut-off install does.
 FAKE_NPM = """#!/bin/sh
 modules=none; [ -e node_modules ] && modules=left
 echo "$PWD npm $* seen=$SEEN modules=$modules" >> "$STATE/calls"
@@ -22,9 +24,24 @@ outcome=$(echo "$OUTCOMES" | tr ' ' '\\n' | sed -n "${n}p")
 case "$outcome" in
   ok) exit 0 ;;
   fail) exit 1 ;;
-  hang) exec sleep 60 ;;
-  stuck) trap '' TERM; exec sleep 60 ;;
+  slow-fail) sleep 2; exit 1 ;;
+  hang) exit 201 ;;
+  stuck) exit 202 ;;
 esac
+"""
+# timeout without a clock: a real one cut a quick failure off on a loaded runner (load 49) and named it a timeout, and
+# each stuck case waited 11 seconds. In POSIX sh for macOS and Linux, it records its arguments (`-k KILL SECONDS
+# COMMAND...`), runs the command and reports a hang as GNU timeout does after the TERM (124), a stuck one after the
+# KILL (137).
+FAKE_TIMEOUT = """#!/bin/sh
+echo "$*" >> "$STATE/timeouts"
+shift 3
+"$@"; code=$?
+case $code in
+  201) code=124 ;;
+  202) code=137 ;;
+esac
+exit $code
 """
 CI = ["ci", "--no-audit", "--no-fund"]
 
@@ -38,14 +55,16 @@ class NpmBoundedTests(unittest.TestCase):
             (folder / "node_modules").mkdir(parents=True)
             # The caller's own node_modules, which no argument may lead the script to remove.
             (state / "node_modules" / "kept").mkdir(parents=True)
-            (bin_dir / "npm").write_text(FAKE_NPM)
-            (bin_dir / "npm").chmod(0o755)
+            for name, text in (("npm", FAKE_NPM), ("timeout", FAKE_TIMEOUT)):
+                (bin_dir / name).write_text(text)
+                (bin_dir / name).chmod(0o755)
             env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "STATE": str(state),
                    "OUTCOMES": " ".join(outcomes), "SEEN": "1"}
             done = subprocess.run(["bash", str(SCRIPT), str(folder) if where is None else where, seconds, *npm_args],
                                   cwd=state, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                   timeout=60)
-            calls = state / "calls"
+            calls, timeouts = state / "calls", state / "timeouts"
+            self.timeouts = timeouts.read_text().splitlines() if timeouts.exists() else []
             self.folder = folder
             self.caller_modules_kept = (state / "node_modules" / "kept").is_dir()
             return done, calls.read_text().splitlines() if calls.exists() else []
@@ -54,6 +73,7 @@ class NpmBoundedTests(unittest.TestCase):
         done, calls = self.install("ok")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(calls, [f"{self.folder} npm ci --no-audit --no-fund seen=1 modules=none"])
+        self.assertEqual(self.timeouts, ["-k 10 1 npm ci --no-audit --no-fund"])
         self.assertNotIn("::", done.stdout)
 
     def test_npm_gets_the_arguments_given_and_the_environment(self):
@@ -89,6 +109,14 @@ class NpmBoundedTests(unittest.TestCase):
         self.assertIn("::warning title=npm ci::npm ci in backend: attempt 1 of 3 failed (exit 1); trying again",
                       done.stdout)
         self.assertIn("::warning title=npm ci::npm ci in backend: attempt 2 of 3 timed out after 1s; trying again",
+                      done.stdout)
+
+    def test_a_failure_is_named_by_its_exit_code_however_long_npm_took(self):
+        # On a loaded runner (load 49) a quick failure took over the second and was named a timeout.
+        done, calls = self.install("slow-fail", "ok")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("::warning title=npm ci::npm ci in backend: attempt 1 of 3 failed (exit 1); trying again",
                       done.stdout)
 
     def test_an_install_that_keeps_failing_stops_after_three_attempts_naming_npm(self):

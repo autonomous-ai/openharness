@@ -2,10 +2,14 @@
 // long it may be. Both are the CLI's to decide, so both are read back from its source here — the
 // desktop's `test/first_task_test.dart`, for the phone's copy. Hermes takes a first task there and
 // was missing here, so New dropped its task without a word.
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/first_task.dart';
+import 'package:harness_mobile/core/project_folder.dart';
+import 'package:harness_mobile/terminal/terminal_binary.dart';
+import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'package:harness_mobile/widgets/engine_identity.dart';
 
 void main() {
@@ -83,6 +87,43 @@ void main() {
     }
   });
 
+  // Desktop's setup makes the folder, and the phone knows it by its name alone.
+  test("the setup's task and its folder's name are the desktop's", () {
+    final arrival = File('../desktop/lib/state/first_arrival.dart')
+        .readAsStringSync();
+    expect(arrival, contains('starterTask = "$setupTask";'));
+    expect(arrival, contains('task: starterTask,'));
+
+    // The rule that turns a task into a folder's name, the same on both sides but for its comments.
+    final desktop = File('../desktop/lib/core/project_folder.dart')
+        .readAsStringSync();
+    final phone = File('lib/core/project_folder.dart').readAsStringSync();
+    for (final rule in [
+      RegExp(r'const _taskNameWords = \d+;'),
+      RegExp(r'String\? taskProjectTitle\(.*?\n\}', dotAll: true),
+      RegExp(r'String\? taskProjectSlug\(.*?\n\}', dotAll: true),
+    ]) {
+      final theirs = rule.firstMatch(desktop)?.group(0);
+      expect(theirs, isNotNull, reason: '${rule.pattern} moved');
+      expect(rule.firstMatch(phone)?.group(0), theirs);
+    }
+    // The folder has that name before any other, a taken one is numbered from 2, and it is made
+    // under `harnesses`.
+    expect(
+      desktop,
+      matches(RegExp(r"name \?\?\s+taskProjectSlug\(task \?\? ''\) \?\?")),
+    );
+    expect(desktop, contains(r"'$base-${suffix + 1}'"));
+    expect(desktop, contains(r"'$base-2'"));
+    expect(desktop, contains("p.join(home!, 'harnesses')"));
+
+    final folder = '/home/me/harnesses/${taskProjectSlug(setupTask)}';
+    expect(folder, endsWith('/make-a-small-web-page-that'));
+    expect(isSetupFolder(folder), isTrue);
+    expect(isSetupFolder('$folder-2'), isTrue);
+    expect(isSetupFolder('$folder-1'), isFalse);
+  });
+
   test('the longest first task is the CLI\'s', () {
     final limit = RegExp(r'export const MAX_FIRST_PROMPT_CHARS = (\d+)')
         .firstMatch(source);
@@ -101,4 +142,49 @@ void main() {
       'A first message can be 2000 characters; this is 2001.',
     );
   });
+
+  // The keys that empty the prompt for a first task are the app's own, not a person's draft: a computer that reads the
+  // marks lets the task go in with them (#6217). An older one gets them as typing, as before.
+  for (final marks in [true, false]) {
+    test(
+      "the first task's clear keys are the app's${marks ? '' : ': an older computer'}",
+      () async {
+        final keys = <TerminalBinaryFrame>[];
+        final messages = <Map<String, dynamic>>[];
+        final session =
+            TerminalSession(
+                machineId: 'm',
+                agentId: 'a',
+                agentName: 'a',
+                engineId: 'claude',
+                send: (type, payload) async {
+                  if (type == 'message') messages.add(payload);
+                  return true;
+                },
+                sendBinary: (frame) async {
+                  keys.add(frame);
+                  return true;
+                },
+                marksPutsAvailable: () => marks,
+              )
+              ..status = TerminalSessionStatus.controlling
+              ..streamId = 'stream';
+        addTearDown(session.dispose);
+        session.terminal.write('❯ Explain this project to me');
+
+        expect(await session.sendFirstTask('make a page'), isTrue);
+
+        expect(
+          {for (final frame in keys) frame.kind},
+          {marks ? TerminalBinaryKind.appInput : TerminalBinaryKind.input},
+        );
+        expect(
+          utf8.decode([for (final frame in keys) ...frame.bytes]),
+          matches(RegExp('^\x0b+\x15+\$')),
+        );
+        expect(messages.single['content'], 'make a page');
+        expect(messages.single['marksPuts'], marks ? isTrue : isNull);
+      },
+    );
+  }
 }

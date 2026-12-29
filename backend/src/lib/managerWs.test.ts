@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   clearAgentPresence: vi.fn(async () => undefined),
   publishUp: vi.fn(async () => 1),
   publishAppUp: vi.fn(async () => 1),
+  deliverUpLocal: vi.fn(),
   recomputeAndSendClients: vi.fn(async () => undefined),
   agentsByManager: new Map<string, Set<string>>(),
   controlSockets: new Map<string, unknown>(),
@@ -49,7 +50,7 @@ vi.mock('./registry.js', () => ({
 vi.mock('./appTunnel.js', () => ({ deliverAppUpLocal: vi.fn(() => false) }))
 vi.mock('./hub.js', () => ({
   CLIENTS_DIRTY: '__clients_dirty',
-  deliverUpLocal: vi.fn(),
+  deliverUpLocal: state.deliverUpLocal,
   recomputeAndSendClients: state.recomputeAndSendClients,
 }))
 vi.mock('./agentTracker.js', () => ({ recordCreatedAgent: vi.fn(), recordDeletedAgent: vi.fn() }))
@@ -61,6 +62,7 @@ vi.mock('../utils/logger.js', () => ({
 }))
 
 import { attachManager } from './managerWs.js'
+import { droppedFrames } from './wsFrame.test-support.js'
 
 class FakeManagerSocket extends EventEmitter {
   readyState = 1
@@ -124,6 +126,38 @@ describe('manager node readiness', () => {
     ws.emit('message', Buffer.from(JSON.stringify(big)))
     expect(state.publishAppUp).not.toHaveBeenCalledWith('stream-big', big)
     expect(state.publishAppUp).toHaveBeenCalledWith('stream-big', { t: 'app_abort', streamId: 'stream-big', reason: 'frame_too_large' })
+
+    ws.emit('close')
+  })
+
+  it('drops a frame that parses to something other than a plain object, like one that does not parse, and handles the next', async () => {
+    const ws = new FakeManagerSocket()
+    attachManager(ws as never, 'manager-3', 'app')
+    const before = await droppedFrames('manager')
+
+    for (const text of ['null', '1', '"x"', '[]']) ws.emit('message', Buffer.from(text))
+    const next = { t: 'app_res_body', streamId: 'stream-next', chunk: 'AAAA' }
+    ws.emit('message', Buffer.from(JSON.stringify(next)))
+    expect(state.publishAppUp.mock.calls).toEqual([['stream-next', next]])
+    expect(ws.terminate).not.toHaveBeenCalled()
+    expect(await droppedFrames('manager')).toBe(before + 4)
+
+    ws.emit('close')
+  })
+
+  // Fan-out reads the inner frame's type (hub.ts deliverUpLocal).
+  it('drops an up frame that carries no inner frame, as the machine socket does, and relays the next', () => {
+    const ws = new FakeManagerSocket()
+    attachManager(ws as never, 'manager-4', 'control')
+
+    ws.emit('message', Buffer.from(JSON.stringify({ t: 'up', machineId: 'machine-4' })))
+    ws.emit('message', Buffer.from(JSON.stringify({ t: 'up', machineId: 'machine-4', frame: null })))
+    const next = { type: 'node_status', payload: { online: true } }
+    ws.emit('message', Buffer.from(JSON.stringify({ t: 'up', machineId: 'machine-4', frame: next })))
+    for (const fanOut of [state.deliverUpLocal, state.publishUp]) {
+      expect(fanOut).toHaveBeenCalledTimes(1)
+      expect(fanOut).toHaveBeenCalledWith('machine-4', expect.objectContaining({ frame: next }))
+    }
 
     ws.emit('close')
   })

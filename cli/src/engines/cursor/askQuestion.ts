@@ -41,6 +41,7 @@
 
 import type { PaneView, QuestionRow } from '../../lib/askQuestion.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
+import { stripAnsi } from '../kit/pane.js'
 
 /** The row's own key hint, always the LAST parenthesis on the line. `[^()]` keeps `Shell(curl)` out. */
 const ROW_RE = /^\s*(?:[→▶>›]\s*)?(\S.*?)\s*\(([^()]{1,14})\)\s*$/
@@ -51,10 +52,6 @@ const PROMPT_RE = /^\s*(run|apply|allow|execute|edit|delete|write)\b.*\?\s*$/i
 /** Measured on this dialog: `Run (once)` approves, `Skip & tell the agent …` declines. */
 const APPROVE_RE = /^(run|allow|add|yes|approve|accept|proceed|continue)\b/i
 const REJECT_RE = /^(skip|no|reject|deny|decline|cancel|stop)\b/i
-
-function stripAnsi(value: string): string {
-  return value.replace(/\[[0-9;:]*[A-Za-z]/g, '')
-}
 
 /**
  * The tmux key name for one of cursor's hints, or null when the row cannot be answered by keystroke.

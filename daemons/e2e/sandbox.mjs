@@ -32,6 +32,7 @@ import { existsSync, lstatSync, mkdirSync, openSync, readFileSync, rmSync, symli
 import net from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { http, until } from './client.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = resolve(HERE, '..', '..')
@@ -45,7 +46,6 @@ const has = (name) => args.includes(name)
 
 function readState() { try { return JSON.parse(readFileSync(STATE, 'utf8')) } catch { return null } }
 function writeState(state) { writeFileSync(STATE, JSON.stringify(state, null, 2) + '\n') }
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 function freePort(preferred) {
   return new Promise((resolvePort) => {
@@ -59,14 +59,6 @@ function run(cmd, argv, opts = {}) {
 }
 function alive(pid) { if (!pid) return false; try { process.kill(pid, 0); return true } catch { return false } }
 function which(bin) { const r = spawnSync('/bin/sh', ['-c', `command -v ${bin}`], { encoding: 'utf8' }); return r.status === 0 ? r.stdout.trim() : null }
-async function until(label, check, ms = 30_000, every = 250) {
-  const deadline = Date.now() + ms
-  while (Date.now() < deadline) {
-    try { if (await check()) return } catch { /* not yet */ }
-    await sleep(every)
-  }
-  throw new Error(`timed out: ${label}`)
-}
 
 // ── docker: MongoDB (replica set) and Redis, uniquely named ──────────────────────────────────────────
 async function startContainers(state) {
@@ -165,7 +157,7 @@ async function startBackend(state, daemons, backendDir) {
   state.backend = { dir: backendDir, daemons, startedAt: Date.now() }
   writeState(state)
   // Ready, not only alive: /api/health answers before its Redis is connected (cli/e2e/harness/realBackend.ts).
-  await until('backend readiness', async () => (await fetch(`http://127.0.0.1:${state.ports.backend}/api/ready`, { signal: AbortSignal.timeout(5_000) })).ok, 60_000)
+  await until('backend readiness', async () => (await fetch(`http://127.0.0.1:${state.ports.backend}/api/ready`, { signal: AbortSignal.timeout(5_000) })).ok, 60_000, 250)
 }
 
 function stopPid(state, name) {
@@ -259,10 +251,11 @@ async function startHarnessd(state, cliDir, opts = {}) {
   state.harnessd = { dir: cliDir, kill: !!opts.kill, spawnAt, startedAt: Date.now() }
   writeState(state)
   // Ready means discovery ran: before that a window's agent_create is answered UNSUPPORTED_ON_REMOTE.
+  // Over its socket: on TCP the daemon answers a caller without its credential with a cut-down status (#4996).
   await until('harnessd ready', async () => {
-    const res = await fetch(`http://127.0.0.1:${state.ports.daemon}/api/status`)
-    return res.ok && (await res.json()).discoveryReady === true
-  }, 90_000)
+    const r = await http(state, 'GET', '/api/status')
+    return r.status === 200 && r.body?.discoveryReady === true
+  }, 90_000, 250)
   const pidFile = join(E2E, 'home', '.harness', 'cli', 'data', 'harnessd.pid')
   state.harnessd.pid = pidOf(pidFile)
   writeState(state)
@@ -288,7 +281,7 @@ async function stopHarnessd(state) {
   for (const pid of holder.split('\n').filter(Boolean).map(Number)) {
     try { process.kill(pid, 'SIGTERM') } catch { /* gone */ }
   }
-  await until('harnessd gone', () => !spawnSync('/usr/sbin/lsof', ['-nP', `-iTCP:${state.ports.daemon}`, '-sTCP:LISTEN', '-t'], { encoding: 'utf8' }).stdout.trim(), 15_000).catch(() => {})
+  await until('harnessd gone', () => !spawnSync('/usr/sbin/lsof', ['-nP', `-iTCP:${state.ports.daemon}`, '-sTCP:LISTEN', '-t'], { encoding: 'utf8' }).stdout.trim(), 15_000, 250).catch(() => {})
   if (state.harnessd) state.harnessd.stoppedAt = Date.now()
   writeState(state)
 }

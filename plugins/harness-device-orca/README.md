@@ -7,7 +7,7 @@ Shows the Harness dial's state inside Orca: whether a dial is attached, and whic
 A panel, "Harness Device", in Orca's right sidebar shows one state at a time:
 
 - "Dial attached." while a dial is attached and shows no agent.
-- The agent's name while it shows one, with the app it runs in on a second line ("Orca", "Claude", "Harness", …).
+- The agent's name while it shows one, with the app it runs in on a second line ("Orca", "Claude", "Tim", …).
 - "Dial unplugged." while no dial is attached.
 - "Harness isn't running." while the Harness daemon is not running.
 - "Harness isn't installed." and a **Get Harness** button, which opens `https://harness.autonomous.ai/desktop`, when

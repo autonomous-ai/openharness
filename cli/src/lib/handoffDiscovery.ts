@@ -12,7 +12,7 @@ import type { RegisteredSession } from './registry.js'
 import { startMarkerMs } from './processProof.js'
 import type { RepairedSession } from './sessionRepair.js'
 import type { TurnSource } from './sessionSearch/sessionTurns.js'
-import { SQLITE_BACKED_ENGINES } from './sqliteRead.js'
+import { STORE_ENGINES } from '../engines/otherEngines.js'
 
 export interface DiscoveryDeps {
   /** Engines whose process keeps no record of its session: the born, unique session of a process (sessionRepair
@@ -31,7 +31,7 @@ export interface DiscoveryDeps {
 }
 
 /** Engines whose conversation is a database row: `findLiveSession` matches those on activity time, not birth. */
-const DATABASE_ENGINES: ReadonlySet<string> = new Set(SQLITE_BACKED_ENGINES)
+const DATABASE_ENGINES: ReadonlySet<string> = new Set(STORE_ENGINES)
 
 /**
  * `HandoffDeps.discoverSession`: the session a live, unbound, non-fork agent of a file engine runs, found by its

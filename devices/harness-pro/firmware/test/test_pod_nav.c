@@ -35,6 +35,7 @@ static void fresh(void) {
     task("a3", 20);
     pod_model_recap(&M, "a3", "It works. Tests pass. Shipped.", false);
     pod_model_question(&M, "a4", "Proceed?");
+    pod_model_link(&M, true);   // Home lists its pages only while linked
     pod_nav_init(&N);
 }
 
@@ -522,6 +523,50 @@ static void nav_test_recap_flips_to_agent_when_work_starts(void) {
     CHECK(top()->view == POD_V_RECAP);
 }
 
+// The long Recap bubble's hit is the glue's to scroll: the nav changes nothing for it, not even the recap's place.
+static void nav_test_recap_text_is_a_hit(void) {
+    static pod_nav_t n0;
+    static pod_model_t m0;
+    fresh();
+    to_agent(0, 2);                                         // a3: done, recap
+    N.stack[2].scroll = 120;
+    memcpy(&n0, &N, sizeof N);
+    memcpy(&m0, &M, sizeof M);
+    CHECK(act(POD_A_RECAP_TEXT, 368, 100).fx == POD_FX_NONE);
+    CHECK(!memcmp(&n0, &N, sizeof N) && !memcmp(&m0, &M, sizeof M));
+}
+
+// The Recap's scroll is px. The Agent -> Recap flip after the agent worked shows a new answer: row 1. Coming back to the
+// same Recap frame without opening it again (Talk over, Back from the Inbox) keeps the place the person left.
+static void nav_test_recap_flip_back_starts_at_row_1(void) {
+    fresh();
+    to_agent(0, 2);                                         // a3: done, recap
+    pod_nav_sync(&N, &M);
+    N.stack[2].scroll = 200;
+    pod_model_turn(&M, "a3", "started", NULL, 0, 2000);
+    pod_nav_sync(&N, &M);
+    CHECK(top()->view == POD_V_AGENT);
+    pod_model_turn(&M, "a3", "done", NULL, 0, 3000);
+    pod_nav_sync(&N, &M);
+    CHECK(top()->view == POD_V_RECAP && top()->scroll == 0);
+
+    fresh();
+    to_agent(0, 2);
+    pod_nav_sync(&N, &M);
+    N.stack[2].scroll = 200;
+    act(POD_A_TALK, 0, 1000);
+    CHECK(top()->view == POD_V_TALK);
+    pod_nav_talk_over(&N);
+    CHECK(top()->view == POD_V_RECAP && top()->scroll == 200);
+    act(POD_A_INBOX, 0, 1001);
+    CHECK(N.depth == 4 && top()->view == POD_V_INBOX);
+    act(POD_A_BACK, 1, 1002);
+    CHECK(N.depth == 3 && top()->view == POD_V_RECAP && top()->scroll == 200);
+    N.stack[2].scroll = 0;
+    act(POD_A_SCROLL, 46, 1003);
+    CHECK(top()->scroll == 46);                             // px, added as given
+}
+
 // M12: the Recent list uses the effective state: a real turn stays working however quiet; a send whose turn never came
 // stops counting as working after POD_SENT_WAIT_MS.
 static void nav_test_stale_leaves_working(void) {
@@ -1000,6 +1045,19 @@ static void nav_test_home_pages(void) {
     pod_model_turn(&M, "a4", "done", NULL, 0, 51);
     CHECK(!strcmp(pages(), "{}") && pod_tabs_pages_of(&N, &M) == 0);
 }
+// Unlinked, Home has no page, so it shows the first screen (the wordmark and the hint), as the round dial's Home does
+// while not connected, and no touch finds a card. The model keeps its tabs and Home its page: linked again, the same
+// card is back at once.
+static void nav_test_home_pages_unlinked(void) {
+    fresh();   // {-2,-1,0,1}
+    N.stack[0].scroll = 1;
+    pod_model_link(&M, false);   // the drop also closes a4's question: a4 works again
+    pod_nav_sync(&N, &M);
+    CHECK(!strcmp(pages(), "{}") && pod_tabs_pages_of(&N, &M) == 0 && M.tab_count == 2 && top()->scroll == 1);
+    pod_model_link(&M, true);
+    pod_nav_sync(&N, &M);
+    CHECK(!strcmp(pages(), "{-1,0,1}") && top()->scroll == 1);
+}
 static void nav_test_home_clamp(void) {
     fresh();   // {-2,-1,0,1}
     N.stack[0].scroll = -1;   // Working vanishes while shown: tab 0, the page to its right
@@ -1042,13 +1100,15 @@ static void nav_test_working_card_room(void) {
     CHECK(pod_nav_follow_tab(&N, &M) && N.depth == 3 && !strcmp(top()->agent, "a4") && N.stack[0].scroll == 1);
 }
 
-// ---- Home's list knows the apps: with a window and another app the Tabs | Apps pill picks the list, with no window it is the app cards ----
+// ---- Home's list knows the apps: with a window and another app Home's level picks the list, with no window it is the app cards ----
 static const pod_app_t k_apps[3] = {{"harness", "Harness", 4, 1, 1}, {"codex", "ChatGPT", 2, 0, 1}, {"vscode", "VS Code", 3, 1, 0}};
-// fresh() with the daemon's app list (count / waiting / working), Harness's ring shown.
+// fresh() with the daemon's app list (count / waiting / working), Harness's ring shown, synced as the glue syncs after
+// every feed.
 static void fresh_apps(void) {
     fresh();
     pod_model_apps_switch(&M, true);
     pod_model_apps(&M, k_apps, 3, "harness");
+    pod_nav_sync(&N, &M);
 }
 // The window closes: the swarms list no tab and agents.end names none.
 static void no_window(void) {
@@ -1104,7 +1164,7 @@ static void nav_test_home_switch(void) {
 }
 static void nav_test_home_app_cards(void) {
     fresh_apps();
-    CHECK(!strcmp(cards(), "{1,2}") && pod_home_app_cards(&M, NULL, 0) == 2);   // the pill shows: Harness is the Tabs list
+    CHECK(!strcmp(cards(), "{1,2}") && pod_home_app_cards(&M, NULL, 0) == 2);   // the pill condition holds: the Harness card stands for Harness
     no_window();
     CHECK(!strcmp(cards(), "{0,1,2}"));
     pod_app_t r[3];
@@ -1114,44 +1174,50 @@ static void nav_test_home_app_cards(void) {
     CHECK(!strcmp(cards(), "{0,1}"));
 }
 static void nav_test_home_pages_with_apps(void) {
-    fresh_apps();   // a1 works, a4 asks
-    CHECK(!strcmp(pages(), "{-2,-1,0,1}") && !pod_home_apps(&N, &M));
-    act(POD_A_HOME_APPS, 0, 0);
-    CHECK(!strcmp(pages(), "{-2,-1,32,33}") && pod_home_apps(&N, &M) && pod_tabs_pages_of(&N, &M) == 4);
+    fresh_apps();   // a1 works, a4 asks: level 1
+    CHECK(!strcmp(pages(), "{-2,-1,31,32,33}") && pod_home_apps(&N, &M) && pod_tabs_pages_of(&N, &M) == 5);
     CHECK(has_page(33) && !has_page(34) && !has_page(0));
+    act(POD_A_HOME_TABS, 0, 0);
+    CHECK(!strcmp(pages(), "{-2,-1,0,1}") && !pod_home_apps(&N, &M));
     no_window();
     pod_nav_sync(&N, &M);
-    CHECK(!strcmp(pages(), "{-2,-1,32,33,34}") && !N.home_apps && pod_home_apps(&N, &M));
+    CHECK(!strcmp(pages(), "{-2,-1,32,33,34}") && N.home_tabs && pod_home_apps(&N, &M));   // the level kept
     pod_model_apps(&M, NULL, 0, "");
     CHECK(!strcmp(pages(), "{-2,-1}") && !pod_home_apps(&N, &M));
 }
-static void nav_test_home_tabs_apps_cells(void) {
-    fresh_apps();
+// ---- Home's two levels (#4813): level 1 the Harness card then the other apps, level 2 Harness's tabs with the pill ----
+static void nav_test_home_levels(void) {
+    fresh_apps();   // a fresh nav, synced: level 1 on the Harness card
     M.selected = 1;
-    pod_out_t o = act(POD_A_HOME_APPS, 0, 0);
-    CHECK(o.fx == POD_FX_NONE && N.home_apps && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
-    o = act(POD_A_HOME_APPS, 0, 0);   // the filled cell does nothing
-    CHECK(o.fx == POD_FX_NONE && N.home_apps && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
-    o = act(POD_A_HOME_TABS, 0, 0);   // the desktop's selected tab
-    CHECK(o.fx == POD_FX_NONE && !N.home_apps && top()->scroll == 1 && !N.home_app[0]);
+    CHECK(!N.home_tabs && pod_home_apps(&N, &M) && top()->scroll == POD_HOME_HARNESS && !strcmp(pages(), "{-2,-1,31,32,33}"));
+    pod_out_t o = act(POD_A_HOME_APPS, 0, 0);   // level 1 has no Apps cell
+    CHECK(o.fx == POD_FX_NONE && !N.home_tabs && top()->scroll == POD_HOME_HARNESS);
+    o = act(POD_A_HOME_TABS, 0, 0);   // the Harness card: level 2, on the window's selected tab
+    CHECK(o.fx == POD_FX_NONE && N.home_tabs && top()->scroll == 1 && !N.home_app[0] && !strcmp(pages(), "{-2,-1,0,1}"));
+    act(POD_A_HOME_TABS, 0, 0);   // the filled Tabs cell does nothing
+    CHECK(N.home_tabs && top()->scroll == 1);
+    o = act(POD_A_HOME_APPS, 0, 0);   // Apps: level 1, on the Harness card
+    CHECK(o.fx == POD_FX_NONE && !N.home_tabs && top()->scroll == POD_HOME_HARNESS && !N.home_app[0]);
+    M.selected = M.tab_count;   // no tab selected: the first
     act(POD_A_HOME_TABS, 0, 0);
-    CHECK(!N.home_apps && top()->scroll == 1 && !N.home_app[0]);
-    M.selected = M.tab_count;   // no tab selected: the first tab
+    CHECK(N.home_tabs && top()->scroll == 0);
     act(POD_A_HOME_APPS, 0, 0);
+    pod_model_apps_switch(&M, false);   // no pill condition: a stale Harness card's tap does nothing
     act(POD_A_HOME_TABS, 0, 0);
-    CHECK(!N.home_apps && top()->scroll == 0);
-    pod_model_apps_switch(&M, false);   // no pill: no cell to tap
-    act(POD_A_HOME_APPS, 0, 0);
-    CHECK(!N.home_apps && top()->scroll == 0);
+    CHECK(!N.home_tabs);
     pod_model_apps_switch(&M, true);
-    to_agent(0, 0);
-    act(POD_A_HOME_APPS, 0, 0);   // only Home has the pill
-    CHECK(!N.home_apps && N.depth == 3 && N.stack[0].scroll == 0 && !N.home_app[0]);
+    to_agent(0, 0);   // only Home has them
+    act(POD_A_HOME_TABS, 0, 0);
+    CHECK(!N.home_tabs && N.depth == 3);
+    fresh_apps();
+    act(POD_A_SCROLL, 1, 0);   // a swipe on level 1 keeps level 1
+    CHECK(!N.home_tabs && top()->scroll == POD_HOME_APP0 && !strcmp(N.home_app, "codex"));
+    act(POD_A_SCROLL, -1, 0);   // the Harness card is no app card
+    CHECK(top()->scroll == POD_HOME_HARNESS && !N.home_app[0]);
 }
 static void nav_test_home_app_kept_by_id(void) {
     fresh_apps();
-    act(POD_A_HOME_APPS, 0, 0);
-    act(POD_A_SCROLL, 1, 0);
+    act(POD_A_SCROLL, 2, 0);
     CHECK(top()->scroll == 33 && !strcmp(N.home_app, "vscode"));
     apps_of("vscode", "harness", "codex");   // reordered: the person stays on VS Code
     pod_nav_sync(&N, &M);
@@ -1160,39 +1226,108 @@ static void nav_test_home_app_kept_by_id(void) {
     pod_nav_sync(&N, &M);
     CHECK(top()->scroll == 32 && !strcmp(N.home_app, "vscode"));
     fresh_apps();
-    act(POD_A_HOME_APPS, 0, 0);
-    act(POD_A_SCROLL, 1, 0);
+    act(POD_A_SCROLL, 2, 0);
     apps_of("harness", "codex", "cursor");   // VS Code goes, Cursor takes its place
     pod_nav_sync(&N, &M);
     CHECK(top()->scroll == 33 && !strcmp(N.home_app, "cursor"));
     act(POD_A_SCROLL, POD_HOME_WORKING - top()->scroll, 0);   // to the Working card, as the glue's swipe does: it is not an app
     CHECK(top()->scroll == -1 && !N.home_app[0]);
 }
-static void nav_test_home_pill_goes(void) {
+static void nav_test_home_level_kept(void) {
     fresh_apps();
-    act(POD_A_HOME_APPS, 0, 0);
-    apps_of("harness", NULL, NULL);   // the last other app goes: Tabs, on the selected tab (s1: the clamp alone would reach the last)
+    act(POD_A_HOME_TABS, 0, 0);   // level 2, tab 0 (s1)
+    apps_of("harness", NULL, NULL);   // the other apps go: tabs, no pill, the level kept
     pod_nav_sync(&N, &M);
-    CHECK(!N.home_apps && top()->scroll == 0 && !pod_home_apps(&N, &M));
+    CHECK(N.home_tabs && !pod_home_apps(&N, &M) && top()->scroll == 0);
+    pod_model_apps(&M, k_apps, 3, "harness");   // they come back: still the tabs
+    pod_nav_sync(&N, &M);
+    CHECK(pod_home_switch(&M) && N.home_tabs && !pod_home_apps(&N, &M) && top()->scroll == 0);
+    pod_model_apps_switch(&M, false);   // apps.switch off and on: the same
+    pod_nav_sync(&N, &M);
+    pod_model_apps_switch(&M, true);
+    pod_nav_sync(&N, &M);
+    CHECK(N.home_tabs && top()->scroll == 0);
+    fresh_apps();   // level 1 when the pill goes: the tabs (no pill); when it comes back, level 1 on the Harness card
+    apps_of("harness", NULL, NULL);
+    pod_nav_sync(&N, &M);
+    CHECK(!N.home_tabs && !pod_home_apps(&N, &M) && top()->scroll == 0);
     pod_model_apps(&M, k_apps, 3, "harness");
     pod_nav_sync(&N, &M);
-    CHECK(pod_home_switch(&M) && !pod_home_apps(&N, &M) && top()->scroll == 0);
-}
-static void nav_test_home_window_returns(void) {   // the PM's open question 3: Tabs, on the selected tab
+    CHECK(!N.home_tabs && pod_home_apps(&N, &M) && top()->scroll == POD_HOME_HARNESS);
+    // only Harness has agents and the person swipes across the tabs: the tabs stay when another app comes
+    fresh();
+    pod_model_apps_switch(&M, true);
+    apps_of("harness", NULL, NULL);
+    pod_nav_sync(&N, &M);
+    act(POD_A_SCROLL, 1, 0);
+    CHECK(N.home_tabs && top()->scroll == 1);
+    pod_model_apps(&M, k_apps, 3, "harness");
+    pod_nav_sync(&N, &M);
+    CHECK(N.home_tabs && !pod_home_apps(&N, &M) && top()->scroll == 1);
+    // only Harness, Home from a tab's room: the same
+    fresh();
+    pod_model_apps_switch(&M, true);
+    apps_of("harness", NULL, NULL);
+    pod_nav_sync(&N, &M);
+    act(POD_A_ENTER_TAB, 1, 0);
+    act(POD_A_BACK, 0, 0);
+    CHECK(N.depth == 1 && N.home_tabs && top()->scroll == 1);
+    pod_model_apps(&M, k_apps, 3, "harness");
+    pod_nav_sync(&N, &M);
+    CHECK(N.home_tabs && !pod_home_apps(&N, &M) && top()->scroll == 1);
+    // with no window a swipe lists no tabs: the level is not set
     fresh_apps();
     no_window();
     pod_nav_sync(&N, &M);
     act(POD_A_SCROLL, 1, 0);
-    CHECK(top()->scroll == 33 && !strcmp(N.home_app, "codex"));
-    window_back("s1");   // the first tab: the clamp alone would reach the last
+    CHECK(!N.home_tabs);
+}
+static void nav_test_home_level_sync(void) {
+    fresh_apps();   // page 0 (a tab index) became the Harness card
+    act(POD_A_SCROLL, POD_HOME_WORKING - top()->scroll, 0);   // level 1, on the Working card: no tab index, it stays
     pod_nav_sync(&N, &M);
-    CHECK(!pod_home_apps(&N, &M) && top()->scroll == 0 && !N.home_app[0]);
+    CHECK(!N.home_tabs && top()->scroll == POD_HOME_WORKING);
+    act(POD_A_FOLLOW, (int)(pod_model_find(&M, "a1") - M.agents), 0);   // a pet's room from the Working card
+    act(POD_A_BACK, 0, 0);   // Home stays on the Working card, on the level it was on
+    CHECK(N.depth == 1 && !N.home_tabs && top()->scroll == POD_HOME_WORKING);
+    act(POD_A_SCROLL, POD_HOME_HARNESS - top()->scroll, 0);   // a swipe right: the Harness card
+    CHECK(top()->scroll == POD_HOME_HARNESS);
+    act(POD_A_HOME_TABS, 0, 0);
+    N.stack[0].scroll = POD_HOME_APP0 + 1;   // level 2 under an app page (the list turned under it)
+    pod_nav_sync(&N, &M);
+    CHECK(N.home_tabs && top()->scroll == 0);   // the selected tab (s1)
+    N.stack[0].scroll = POD_HOME_HARNESS;
+    pod_nav_sync(&N, &M);
+    CHECK(top()->scroll == 0);
+}
+static void nav_test_home_window_returns(void) {   // Q1, answer A: the remembered level; Harness's pick means its tabs
+    fresh_apps();
+    no_window();
+    pod_nav_sync(&N, &M);
+    act(POD_A_SCROLL, 1, 0);   // no window: ChatGPT's row (33)
+    CHECK(top()->scroll == 33 && !strcmp(N.home_app, "codex"));
+    window_back("s1");
+    pod_nav_sync(&N, &M);   // level 1, the same app's card
+    CHECK(!N.home_tabs && pod_home_apps(&N, &M) && top()->scroll == POD_HOME_APP0 && !strcmp(N.home_app, "codex"));
+    no_window();
+    pod_nav_sync(&N, &M);
+    act(POD_A_SCROLL, POD_HOME_APP0 - top()->scroll, 0);   // Harness's row
+    CHECK(!strcmp(N.home_app, "harness"));
+    window_back("s1");
+    pod_nav_sync(&N, &M);   // its row becomes the Harness card
+    CHECK(!N.home_tabs && top()->scroll == POD_HOME_HARNESS && !N.home_app[0]);
+    no_window();
+    pod_nav_sync(&N, &M);
+    act(POD_A_SCROLL, POD_HOME_APP0 - top()->scroll, 0);
+    CHECK(act(POD_A_PICK_APP, 0, 0).fx == POD_FX_APP_PICK && N.home_tabs);   // Harness picked: its tabs when the window opens
+    window_back("s2");
+    pod_nav_sync(&N, &M);
+    CHECK(!pod_home_apps(&N, &M) && top()->scroll == 1);
 }
 static void nav_test_follow_tab_leaves_apps(void) {
     fresh_apps();
-    act(POD_A_HOME_APPS, 0, 0);
     M.selected = 1;
-    CHECK(!pod_nav_follow_tab(&N, &M) && top()->scroll == 32);
+    CHECK(!pod_nav_follow_tab(&N, &M) && top()->scroll == POD_HOME_HARNESS);
 }
 static void nav_test_app_agents(void) {
     fresh_apps();
@@ -1206,6 +1341,61 @@ static void nav_test_app_agents(void) {
     CHECK(pod_app_agents(&M, "vscode", l, POD_AGENTS_MAX) == 0);   // not the ring shown: a stale host is not the app's
     pod_model_apps(&M, k_apps, 3, "harness");
     CHECK(pod_app_agents(&M, "codex", l, POD_AGENTS_MAX) == 0);
+}
+// The daemon's agents.* list for ChatGPT's ring, ids space-separated in its order (pod_ui_roster's calls).
+static void codex_ring(const char *ids) {
+    char buf[64], *save = NULL;
+    snprintf(buf, sizeof buf, "%s", ids);
+    pod_model_agents_begin(&M);
+    for (char *id = strtok_r(buf, " ", &save); id; id = strtok_r(NULL, " ", &save)) {
+        pod_model_agent(&M, id, id, "codex", "mac");
+        pod_model_agent_app(&M, id, "codex", POD_CAPS_ALL);
+    }
+    pod_model_agents_end(&M);
+    pod_model_apps(&M, k_apps, 3, "codex");
+}
+// The room's ids, space-separated.
+static const char *codex_room(void) {
+    static char s[128];
+    const pod_agent_t *l[POD_AGENTS_MAX];
+    const int n = pod_app_agents(&M, "codex", l, POD_AGENTS_MAX);
+    s[0] = 0;
+    for (int i = 0; i < n; i++) snprintf(s + strlen(s), sizeof s - strlen(s), "%s%s", i ? " " : "", l[i]->id);
+    return s;
+}
+// A room lists its agents in the order of the ring the daemon last sent, not the order the Pro first learned them.
+static void nav_test_app_agents_ring_order(void) {
+    fresh_apps();
+    codex_ring("x1 x2");
+    CHECK(!strcmp(codex_room(), "x1 x2"));
+    codex_ring("x2 x3 x1");   // a split's new agent follows its sibling
+    CHECK(!strcmp(codex_room(), "x2 x3 x1"));
+    const uint32_t rev = M.revision;
+    codex_ring("x1 x2 x3");   // the same agents, reordered: the room redraws
+    CHECK(!strcmp(codex_room(), "x1 x2 x3") && M.revision != rev);
+}
+// An agent the latest ring leaves out is not in the room, even while the player library still holds it.
+static void nav_test_app_agents_left_ring(void) {
+    fresh_apps();
+    codex_ring("x1 x2");
+    pod_model_library_begin(&M);
+    pod_model_library_row(&M, "x2", "x2", "codex", "mac", "idle", 5, 100);
+    pod_model_library_end(&M);
+    const uint32_t rev = M.revision;
+    codex_ring("x1");
+    CHECK(pod_model_find(&M, "x2"));
+    CHECK(!strcmp(codex_room(), "x1") && M.revision != rev);
+}
+// An asking agent keeps the place the ring gave it: the Pro never moves it first itself (the daemon places it).
+static void nav_test_app_agents_asking_keeps_place(void) {
+    fresh_apps();
+    pod_model_library_begin(&M);   // the library learned x3 first
+    pod_model_library_row(&M, "x3", "x3", "codex", "mac", "question", 5, 100);
+    pod_model_library_end(&M);
+    codex_ring("x1 x2 x3");
+    pod_model_question(&M, "x3", "Proceed?");
+    CHECK(pod_model_eff(&M, pod_model_find(&M, "x3")) == POD_ASKING);
+    CHECK(!strcmp(codex_room(), "x1 x2 x3"));
 }
 static void nav_test_home_sixteen_apps(void) {
     fresh_apps();
@@ -1221,10 +1411,21 @@ static void nav_test_home_sixteen_apps(void) {
     act(POD_A_SCROLL, 1, 0);
     CHECK(top()->scroll == 47);
 }
+static void nav_test_home_sixteen_apps_window(void) {
+    fresh_apps();
+    pod_app_t r[POD_APPS_MAX];
+    memset(r, 0, sizeof r);
+    for (int i = 0; i < POD_APPS_MAX; i++) { snprintf(r[i].id, sizeof r[i].id, "app%d", i); r[i].count = 1; }
+    pod_model_apps(&M, r, POD_APPS_MAX, "");
+    pod_nav_sync(&N, &M);
+    CHECK(pod_tabs_pages_of(&N, &M) == 19 && !strcmp(pages(), "{-2,-1,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47}"));
+    act(POD_A_SCROLL, 47 - top()->scroll, 0);
+    CHECK(top()->scroll == 47 && !strcmp(N.home_app, "app15"));
+}
 // A tap on an app card asks the Mac for that app's ring (app.pick) and stays on Home: the room opens when the ring lands.
 static void nav_test_pick_app(void) {
     fresh_apps();
-    act(POD_A_HOME_APPS, 0, 0);
+    act(POD_A_SCROLL, 1, 0);
     pod_out_t o = act(POD_A_PICK_APP, 1, 0);
     CHECK(o.fx == POD_FX_APP_PICK && !strcmp(o.agent, "codex") && N.depth == 1 && top()->scroll == 32);
     CHECK(act(POD_A_PICK_APP, 7, 0).fx == POD_FX_NONE && act(POD_A_PICK_APP, -1, 0).fx == POD_FX_NONE);   // no such row
@@ -1274,24 +1475,49 @@ static void nav_test_stale_host_outside_ring(void) {
     pod_model_apps(&M, k_apps, 3, "vscode");   // the daemon sends VS Code's ring: a5's codex host is stale
     CHECK(pod_nav_follow(&N, &M, "a5", 0) && top()->tab == POD_TAB_RECENT);
 }
+// An agent of an app not shown opens on Recent: a swipe steps only through its own app's agents there, never into
+// another app's (an Orca agent's swipe once landed on a Harness desktop agent).
+static void nav_test_recent_swipe_stays_in_app(void) {
+    fresh_apps();   // Harness's ring shown; a1..a4 are its agents, in the tabs
+    pod_model_agent(&M, "o1", "Orca one", "claude", "mac");
+    pod_model_agent(&M, "o2", "Orca two", "claude", "mac");
+    pod_model_agent_app(&M, "o1", "orca", POD_CAPS_ALL);
+    pod_model_agent_app(&M, "o2", "orca", POD_CAPS_ALL);
+    for (int i = 1; i <= 4; i++) {
+        char id[4]; snprintf(id, sizeof id, "a%d", i);
+        pod_model_agent_app(&M, id, "harness", POD_CAPS_ALL);
+    }
+    task("o1", 30);
+    task("o2", 40);
+    pod_nav_sync(&N, &M);
+    CHECK(pod_nav_follow(&N, &M, "o1", 0) && top()->tab == POD_TAB_RECENT);
+    const pod_agent_t *l[POD_AGENTS_MAX];
+    const int n = pod_nav_list(&N, &M, l, POD_AGENTS_MAX);
+    CHECK(n == 2);
+    for (int i = 0; i < n; i++) CHECK(!strcmp(l[i]->host, "orca"));
+    CHECK(!strcmp(act(POD_A_NEXT, 0, 0).agent, "o2") && top()->tab == POD_TAB_RECENT);
+    CHECK(!strcmp(act(POD_A_NEXT, 0, 0).agent, "o1"));
+    CHECK(!strcmp(act(POD_A_PREV, 0, 0).agent, "o2"));
+    CHECK(!strcmp(act(POD_A_PREV, 0, 0).agent, "o1"));
+}
 static void nav_test_app_room_up_to_its_card(void) {
     ring();
     pod_nav_follow(&N, &M, "a5", 0);
     act(POD_A_TABS, 0, 0);
-    CHECK(N.depth == 1 && N.home_apps && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
+    CHECK(N.depth == 1 && !N.home_tabs && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
     ring();
     no_window();
     pod_nav_sync(&N, &M);
     pod_nav_follow(&N, &M, "a5", 0);
     act(POD_A_TABS, 0, 0);   // no pill: Harness is card 0
-    CHECK(N.depth == 1 && !N.home_apps && top()->scroll == 33 && !strcmp(N.home_app, "codex"));
+    CHECK(N.depth == 1 && !N.home_tabs && top()->scroll == 33 && !strcmp(N.home_app, "codex"));
 }
 static void nav_test_app_ring_goes(void) {
     ring();
     pod_nav_follow(&N, &M, "a5", 0);   // from Home on tab 0
     pod_model_apps(&M, k_apps, 3, "harness");   // the daemon turns back to Harness's tabs
     pod_nav_sync(&N, &M);
-    CHECK(N.depth == 1 && N.home_apps && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
+    CHECK(N.depth == 1 && !N.home_tabs && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
     ring();
     pod_nav_follow(&N, &M, "a5", 0);
     pod_model_agents_begin(&M);   // the app's agents leave
@@ -1301,61 +1527,58 @@ static void nav_test_app_ring_goes(void) {
     pod_model_agent(&M, "a4", "Delta", "claude", "box");
     pod_model_agents_end(&M);
     pod_nav_sync(&N, &M);
-    CHECK(!pod_model_find(&M, "a5") && N.depth == 1 && N.home_apps && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
+    CHECK(!pod_model_find(&M, "a5") && N.depth == 1 && !N.home_tabs && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
     ring();
     pod_nav_follow(&N, &M, "a5", 0);
-    apps_of("harness", "vscode", NULL);   // ChatGPT is no longer listed: Home's page by today's clamp
+    apps_of("harness", "vscode", NULL);   // ChatGPT is no longer listed: level 1 on the page pod_nav_follow left Home on
     pod_nav_sync(&N, &M);
-    CHECK(N.depth == 1 && !N.home_apps && top()->scroll == 0);
+    CHECK(N.depth == 1 && !N.home_tabs && top()->scroll == POD_HOME_HARNESS);
 }
-// Up from a tab's room shows Tabs on that tab, whatever Home listed: the mirror of an app's room landing on Apps.
+// Up from a tab's room shows level 2 on that tab, whatever Home listed: the mirror of an app's room landing on level 1.
 static void nav_test_tab_room_up_from_apps(void) {
     fresh_apps();
-    act(POD_A_HOME_APPS, 0, 0);
-    act(POD_A_SCROLL, 1, 0);   // Apps, on VS Code
+    act(POD_A_SCROLL, 2, 0);   // level 1, on VS Code
     pod_nav_follow(&N, &M, "a1", 0);   // the Mac focuses a1 in Build
     act(POD_A_TABS, 0, 0);
-    CHECK(N.depth == 1 && !N.home_apps && top()->scroll == 0 && !N.home_app[0]);
+    CHECK(N.depth == 1 && N.home_tabs && top()->scroll == 0 && !N.home_app[0]);
     pod_nav_sync(&N, &M);
     CHECK(!pod_home_apps(&N, &M) && top()->scroll == 0);
-    act(POD_A_HOME_APPS, 0, 0);
+    act(POD_A_HOME_APPS, 0, 0);   // level 1, on the Harness card
     pod_nav_follow(&N, &M, "a4", 0);   // Docs
     act(POD_A_BACK, 0, 0);
     pod_nav_sync(&N, &M);
     CHECK(N.depth == 1 && !pod_home_apps(&N, &M) && top()->scroll == 1 && !N.home_app[0]);
 }
 // The window's selected tab moves the room while Home lists apps: Home stays on its card (follow_tab moves Home only
-// while it lists tabs), and up from the room shows Tabs on that tab.
+// while it lists tabs), and up from the room shows level 2 on that tab.
 static void nav_test_follow_tab_room_from_apps(void) {
     fresh_apps();
-    act(POD_A_HOME_APPS, 0, 0);
-    act(POD_A_SCROLL, 1, 0);   // Apps, on VS Code
+    act(POD_A_SCROLL, 2, 0);   // level 1, on VS Code
     pod_nav_follow(&N, &M, "a1", 0);
     M.selected = 1;   // a1 is not in Docs: the room moves to a4
     CHECK(pod_nav_follow_tab(&N, &M) && !strcmp(top()->agent, "a4"));
     pod_nav_sync(&N, &M);
-    CHECK(N.home_apps && N.stack[0].scroll == 33 && !strcmp(N.home_app, "vscode"));
+    CHECK(!N.home_tabs && N.stack[0].scroll == 33 && !strcmp(N.home_app, "vscode"));
     act(POD_A_TABS, 0, 0);
-    CHECK(N.depth == 1 && !N.home_apps && top()->scroll == 1 && !N.home_app[0]);
+    CHECK(N.depth == 1 && N.home_tabs && top()->scroll == 1 && !N.home_app[0]);
     fresh_apps();
     static const char *x[] = {"a1", "a2", "a3"}, *y[] = {"a4", "a1"};   // a1 in both tabs
     const char *const *ids[2] = {x, y};
     uint8_t cnt[2] = {3, 2};
     cable_swarm_t it[2] = {{"s1", "Build", 3, 3}, {"s2", "Docs", 2, 2}};
     pod_model_swarms(&M, it, ids, cnt, 2, "s1", NULL, 0);
-    act(POD_A_HOME_APPS, 0, 0);
-    act(POD_A_SCROLL, 1, 0);
+    act(POD_A_SCROLL, 2, 0);
     pod_nav_follow(&N, &M, "a1", 0);
     M.selected = 1;   // the same agent, now in Docs
     CHECK(pod_nav_follow_tab(&N, &M) && !strcmp(top()->agent, "a1") && top()->tab == 1);
     pod_nav_sync(&N, &M);
-    CHECK(N.home_apps && N.stack[0].scroll == 33 && !strcmp(N.home_app, "vscode"));
+    CHECK(!N.home_tabs && N.stack[0].scroll == 33 && !strcmp(N.home_app, "vscode"));
     act(POD_A_BACK, 0, 0);
-    CHECK(N.depth == 1 && !N.home_apps && top()->scroll == 1 && !N.home_app[0]);
-    // The room opened from the Inbox over Home on Apps: back through the Inbox lands where the person left Home.
+    CHECK(N.depth == 1 && N.home_tabs && top()->scroll == 1 && !N.home_app[0]);
+    // The room opened from the Inbox over Home on level 1: back through the Inbox lands where the person left Home.
     pod_model_swarms(&M, it, ids, cnt, 2, "s1", NULL, 0);
-    act(POD_A_HOME_APPS, 0, 0);
-    act(POD_A_SCROLL, 1, 0);
+    act(POD_A_HOME_APPS, 0, 0);   // level 1, on the Harness card
+    act(POD_A_SCROLL, 2, 0);
     pod_model_unread_append(&M, "a1", "Alpha", "", "more", 100);
     act(POD_A_INBOX, 0, 0);
     act(POD_A_OPEN_NOTIF, 0, 0);
@@ -1367,7 +1590,7 @@ static void nav_test_follow_tab_room_from_apps(void) {
     CHECK(N.depth == 2 && top()->view == POD_V_INBOX);
     act(POD_A_BACK, 0, 0);
     pod_nav_sync(&N, &M);
-    CHECK(N.depth == 1 && N.home_apps && top()->scroll == 33 && !strcmp(N.home_app, "vscode"));
+    CHECK(N.depth == 1 && !N.home_tabs && top()->scroll == 33 && !strcmp(N.home_app, "vscode"));
 }
 // The ring goes while the Inbox is open over an app's room: Home lands on the app's card, as with no Inbox.
 static void nav_test_app_ring_goes_under_inbox(void) {
@@ -1377,7 +1600,91 @@ static void nav_test_app_ring_goes_under_inbox(void) {
     CHECK(N.depth == 4);
     pod_model_apps(&M, k_apps, 3, "harness");
     pod_nav_sync(&N, &M);
-    CHECK(N.depth == 1 && N.home_apps && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
+    CHECK(N.depth == 1 && !N.home_tabs && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
+}
+// ---- the open agent leaves an app's room (Orca swaps a chat's id when Claude Code starts in it): the room slides to the
+// agent at the same place, clamped to its last, as the round dial does; only an empty room goes Home ----
+// ChatGPT's ring `ids`, its room open on `id` (opened on the first agent, then stepped).
+static void codex_room_on(const char *ids, const char *id) {
+    fresh_apps();
+    codex_ring(ids);
+    pod_nav_sync(&N, &M);
+    CHECK(pod_nav_open_app(&N, &M, "codex"));
+    while (strcmp(top()->agent, id)) act(POD_A_NEXT, 0, 0);
+}
+static void nav_test_app_room_slides_to_same_place(void) {
+    codex_room_on("x1 x2 x3", "x2");
+    act(POD_A_SCROLL, 5, 0);
+    codex_ring("x1 x3");
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE);   // no agent.open: a rest on an Orca chat would activate its worktree
+    CHECK(N.depth == 3 && N.stack[1].view == POD_V_TAB && N.stack[1].tab == POD_TAB_APP);
+    CHECK(!strcmp(top()->agent, "x3") && top()->view == POD_V_AGENT && top()->tab == POD_TAB_APP && top()->scroll == 0);
+}
+static void nav_test_app_room_slides_clamped(void) {
+    fresh_apps();
+    codex_ring("x1 x2 x3");
+    pod_nav_sync(&N, &M);
+    CHECK(pod_nav_follow(&N, &M, "x3", 0) && top()->tab == POD_TAB_APP);   // the last, opened by the host's focus
+    codex_ring("x1 x2");
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE);
+    CHECK(N.depth == 3 && !strcmp(top()->agent, "x2") && top()->view == POD_V_AGENT);
+}
+static void nav_test_app_room_id_swap(void) {
+    codex_room_on("x1", "x1");
+    codex_ring("y1");
+    pod_model_recap(&M, "y1", "Ready.", false);   // the new id opens as any agent does: on its recap
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE);
+    CHECK(N.depth == 3 && !strcmp(top()->agent, "y1") && top()->view == POD_V_RECAP);
+}
+static void nav_test_app_room_empty_goes_home(void) {
+    codex_room_on("x1", "x1");
+    codex_ring("");
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE);
+    CHECK(N.depth == 1 && !N.home_tabs && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
+}
+static void nav_test_app_room_talk_slides(void) {
+    codex_room_on("x1 x2 x3", "x2");
+    CHECK(act(POD_A_TALK, 0, 1).fx == POD_FX_VOICE_BEGIN);
+    codex_ring("x1 x3");
+    pod_out_t o = pod_nav_sync(&N, &M);
+    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "x2") && !N.sending);
+    CHECK(N.depth == 3 && !strcmp(top()->agent, "x3") && top()->view == POD_V_AGENT);
+}
+// The Inbox over the room: the frames above the room go with its agent, and the room is on the agent at its place. A room
+// opened from a Notices row keeps its place too.
+static void nav_test_app_room_slides_under_inbox(void) {
+    codex_room_on("x1 x2 x3", "x2");
+    act(POD_A_INBOX, 0, 0);
+    CHECK(N.depth == 4 && top()->view == POD_V_INBOX);
+    codex_ring("x1 x3");
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE);
+    CHECK(N.depth == 3 && !strcmp(top()->agent, "x3") && top()->view == POD_V_AGENT && top()->tab == POD_TAB_APP);
+    codex_ring("x1 x2 x3");
+    pod_nav_sync(&N, &M);
+    pod_model_unread_append(&M, "x3", "x3", "", "done", 100);
+    act(POD_A_INBOX, 0, 0);
+    act(POD_A_OPEN_NOTIF, 0, 0);   // the stack is full: x3's room sits over the Inbox, over Home
+    CHECK(N.depth == 3 && N.stack[1].view == POD_V_INBOX && !strcmp(top()->agent, "x3") && top()->tab == POD_TAB_APP);
+    codex_ring("x1 x2");
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE);
+    CHECK(N.depth == 3 && N.stack[1].view == POD_V_INBOX && !strcmp(top()->agent, "x2") && top()->tab == POD_TAB_APP);
+}
+// A swarm tab's room keeps today's rule: its agent gone, the room closes, even with others left in the tab.
+static void nav_test_tab_room_agent_gone_closes(void) {
+    fresh();
+    to_agent(0, 1);                               // a2 in Build
+    pod_model_agents_begin(&M);
+    pod_model_agent(&M, "a1", "Alpha", "claude", "mac");
+    pod_model_agent(&M, "a3", "Gamma", "gemini", "box");
+    pod_model_agent(&M, "a4", "Delta", "claude", "box");
+    pod_model_agents_end(&M);
+    static const char *x[] = {"a1", "a3"}, *y[] = {"a4"};
+    const char *const *ids[2] = {x, y};
+    uint8_t cnt[2] = {2, 1};
+    cable_swarm_t it[2] = {{"s1", "Build", 2, 2}, {"s2", "Docs", 1, 1}};
+    pod_model_swarms(&M, it, ids, cnt, 2, "s1", NULL, 0);
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE);
+    CHECK(N.depth == 1 && top()->view == POD_V_TABS && top()->scroll == 0);
 }
 static void nav_test_app_room_survives_window_change(void) {
     ring();
@@ -1389,7 +1696,7 @@ static void nav_test_app_room_survives_window_change(void) {
     pod_nav_sync(&N, &M);
     CHECK(N.depth == 3 && !strcmp(top()->agent, "a5"));
     act(POD_A_TABS, 0, 0);
-    CHECK(N.depth == 1 && N.home_apps && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
+    CHECK(N.depth == 1 && !N.home_tabs && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
 }
 static void nav_test_one_list_choice(void) {
     ring();
@@ -1415,13 +1722,239 @@ static void nav_test_one_list_choice(void) {
     act(POD_A_OPEN_NOTIF, unread_ix("a1"), 0);
     CHECK(!strcmp(top()->agent, "a1") && top()->tab == 1 && !strcmp(top()->tab_id, "s2"));
 }
+// ---- an agent belongs to the tab whose swarms frame names it by id, placed in the roster or not (#4860) ----
+// Build a1 a2 a3 (selected), Docs a4 a5; a5 reaches the roster from the library after the frame, so Docs names it but
+// has not placed it (no rebuild yet). Every tab's ids and no tiles: also the frame a trimmed swarms frame sends.
+static void back_tab_unplaced(void) {
+    fresh();
+    static const char *x[] = {"a1", "a2", "a3"}, *y[] = {"a4", "a5"};
+    const char *const *ids[2] = {x, y};
+    uint8_t cnt[2] = {3, 2};
+    cable_swarm_t it[2] = {{"s1", "Build", 3, 3}, {"s2", "Docs", 2, 2}};
+    pod_model_swarms(&M, it, ids, cnt, 2, "s1", NULL, 0);
+    pod_model_library_row(&M, "a5", "Echo", "claude", "mac", "finished", 5, 30);
+    pod_nav_sync(&N, &M);
+}
+static bool in_build(const char *id) { return !strcmp(id, "a1") || !strcmp(id, "a2") || !strcmp(id, "a3"); }
+static void open_notice(const char *id) {
+    pod_model_unread_add(&M, id, "", "Done.", 0, 30);
+    act(POD_A_INBOX, 0, 0);
+    act(POD_A_OPEN_NOTIF, unread_ix(id), 0);
+}
+static void nav_test_back_tab_named_not_placed(void) {
+    back_tab_unplaced();
+    CHECK(pod_model_find(&M, "a5") && M.tabs[1].agent[1] < 0);
+    open_notice("a5");
+    CHECK(!strcmp(top()->agent, "a5") && top()->tab == 1 && !strcmp(top()->tab_id, "s2"));
+    const uint8_t depth = N.depth;
+    pod_nav_sync(&N, &M);
+    CHECK(N.depth == depth && !strcmp(top()->agent, "a5"));
+    for (int i = 0; i < 6; i++) {
+        act(POD_A_NEXT, 0, 0);
+        CHECK(top()->tab == 1 && !in_build(top()->agent));
+    }
+    for (int i = 0; i < 6; i++) {
+        act(POD_A_PREV, 0, 0);
+        CHECK(top()->tab == 1 && !in_build(top()->agent));
+    }
+    back_tab_unplaced();
+    pod_model_turn(&M, "a5", "started", NULL, 0, 40);
+    N.stack[0].scroll = POD_HOME_WORKING;
+    CHECK(act(POD_A_FOLLOW, agent_ix("a5"), 0).fx == POD_FX_AGENT_OPEN);   // a pet on the Working card
+    CHECK(!strcmp(top()->agent, "a5") && !strcmp(top()->tab_id, "s2"));
+    back_tab_unplaced();
+    CHECK(pod_nav_follow(&N, &M, "a5", 0) && !strcmp(top()->agent, "a5") && !strcmp(top()->tab_id, "s2"));   // a focus
+}
+// The room holds its unplaced agent until a frame places it (shown once) or moves it to another tab (the room closes).
+static void nav_test_held_agent_placed_or_moved(void) {
+    back_tab_unplaced();
+    open_notice("a5");
+    static const char *x[] = {"a1", "a2", "a3"}, *y[] = {"a4", "a5"};
+    const char *const *ids[2] = {x, y};
+    uint8_t cnt[2] = {3, 2};
+    cable_swarm_t it[2] = {{"s1", "Build", 3, 3}, {"s2", "Docs", 2, 2}};
+    pod_model_swarms(&M, it, ids, cnt, 2, "s1", NULL, 0);   // a5 on the roster now: placed
+    CHECK(M.tabs[1].agent[1] >= 0);
+    pod_nav_sync(&N, &M);
+    CHECK(!strcmp(top()->agent, "a5") && top()->tab == 1);
+    const pod_agent_t *l[POD_AGENTS_MAX];
+    CHECK(pod_nav_list(&N, &M, l, POD_AGENTS_MAX) == 2 && !strcmp(l[0]->id, "a4") && !strcmp(l[1]->id, "a5"));
+    static const char *x2[] = {"a1", "a2", "a3", "a5"}, *y2[] = {"a4"};
+    const char *const *ids2[2] = {x2, y2};
+    uint8_t cnt2[2] = {4, 1};
+    cable_swarm_t it2[2] = {{"s1", "Build", 4, 4}, {"s2", "Docs", 1, 1}};
+    pod_model_swarms(&M, it2, ids2, cnt2, 2, "s1", NULL, 0);   // a5 moved to Build: Docs' room closes onto the Notices below it
+    pod_nav_sync(&N, &M);
+    CHECK(N.depth == 2 && top()->view == POD_V_INBOX);
+}
+// The selected tab's member with no tile is named by id: its room is that tab, and the selected tab that names an
+// agent by id keeps the room on it when the window moves there.
+static void nav_test_selected_tab_member_with_no_tile(void) {
+    fresh();
+    static const char *x[] = {"a1", "a2", "a3"}, *y[] = {"a4"};
+    const char *const *ids[2] = {x, y};
+    uint8_t cnt[2] = {3, 1};
+    cable_swarm_t it[2] = {{"s1", "Build", 3, 3}, {"s2", "Docs", 1, 1}};
+    cable_tile_t two[2] = {{0, 0, 500, 1000, "a1"}, {500, 0, 1000, 1000, "a2"}};   // a3 has no tile
+    pod_model_swarms(&M, it, ids, cnt, 2, "s1", two, 2);
+    pod_nav_sync(&N, &M);
+    open_notice("a3");
+    CHECK(!strcmp(top()->agent, "a3") && top()->tab == 0 && !strcmp(top()->tab_id, "s1"));
+    for (int i = 0; i < 4; i++) {
+        act(POD_A_NEXT, 0, 0);
+        CHECK(top()->tab == 0 && strcmp(top()->agent, "a4"));
+    }
+    static const char *x2[] = {"a1", "a2", "a3", "a4"};   // a4 named by Build by id only (no tile), placed in Docs
+    const char *const *ids2[2] = {x2, y};
+    uint8_t cnt2[2] = {4, 1};
+    cable_tile_t three[3] = {{0, 0, 300, 1000, "a1"}, {300, 0, 600, 1000, "a2"}, {600, 0, 1000, 1000, "a3"}};
+    pod_model_swarms(&M, it, ids2, cnt2, 2, "s1", three, 3);
+    pod_nav_init(&N);
+    CHECK(pod_nav_follow(&N, &M, "a4", 0) && top()->tab == 0 && !strcmp(top()->tab_id, "s1"));
+    cable_tile_t docs[1] = {{0, 0, 1000, 1000, "a4"}};
+    pod_model_swarms(&M, it, ids, cnt, 2, "s2", docs, 1);   // the window on Docs, as the glue: follow the tab, then sync
+    CHECK(pod_nav_follow_tab(&N, &M) && !strcmp(top()->agent, "a4") && !strcmp(top()->tab_id, "s2"));
+    pod_nav_sync(&N, &M);
+    CHECK(!strcmp(top()->agent, "a4") && !strcmp(top()->tab_id, "s2"));
+    pod_model_swarms(&M, it, ids2, cnt2, 2, "s1", three, 3);   // back on Build, which names a4
+    CHECK(pod_nav_follow_tab(&N, &M) && !strcmp(top()->agent, "a4") && !strcmp(top()->tab_id, "s1"));
+    pod_nav_sync(&N, &M);
+    CHECK(N.depth == 3 && !strcmp(top()->agent, "a4") && !strcmp(top()->tab_id, "s1"));
+}
+// A back tab's agent opened while an app's ring is shown: its tab's room (tabs come first), not the ring or Recent.
+static void nav_test_back_tab_agent_over_app_ring(void) {
+    ring();
+    static const char *x[] = {"a1", "a2", "a3"}, *y[] = {"a4", "a7"};
+    const char *const *ids[2] = {x, y};
+    uint8_t cnt[2] = {3, 2};
+    cable_swarm_t it[2] = {{"s1", "Build", 3, 3}, {"s2", "Docs", 2, 2}};
+    pod_model_swarms(&M, it, ids, cnt, 2, "s1", NULL, 0);
+    pod_model_library_row(&M, "a7", "Foxtrot", "claude", "mac", "finished", 5, 30);
+    pod_nav_sync(&N, &M);
+    open_notice("a7");
+    CHECK(!strcmp(top()->agent, "a7") && top()->tab == 1 && !strcmp(top()->tab_id, "s2"));
+}
+// ---- the daemon left some tab's ids out (a swarms frame past the ids' bound): the front tab's room (decision 8) ----
+// Build a1 a2 a3 selected (its ids, or its tiles and no ids, as `tiles` says), Docs `agents` 2 with no ids, a5 from the
+// library: no tab names a5, and Docs may be where it lives.
+static void ids_left_out(const cable_tile_t *tiles, int tile_count) {
+    fresh();
+    static const char *x[] = {"a1", "a2", "a3"};
+    const char *const *ids[2] = {tiles ? NULL : x, NULL};
+    uint8_t cnt[2] = {tiles ? 0 : 3, 0};
+    cable_swarm_t it[2] = {{"s1", "Build", 3, 3}, {"s2", "Docs", 2, 2}};
+    pod_model_swarms(&M, it, ids, cnt, 2, "s1", tiles, tile_count);
+    pod_model_library_row(&M, "a5", "Echo", "claude", "mac", "finished", 5, 30);
+    pod_nav_sync(&N, &M);
+}
+static void opens_in_build(void) {
+    open_notice("a5");
+    CHECK(!strcmp(top()->agent, "a5") && top()->tab == 0 && !strcmp(top()->tab_id, "s1"));
+    const uint8_t depth = N.depth;
+    pod_nav_sync(&N, &M);
+    CHECK(N.depth == depth && !strcmp(top()->agent, "a5") && !strcmp(top()->tab_id, "s1"));
+    for (int i = 0; i < 5; i++) {
+        act(POD_A_NEXT, 0, 0);
+        CHECK(top()->tab == 0 && !strcmp(top()->tab_id, "s1") && strcmp(top()->agent, "a4"));
+    }
+}
+static void nav_test_front_tab_when_ids_left_out(void) {
+    ids_left_out(NULL, 0);
+    CHECK(M.tab_count == 2 && M.tabs[0].members_known && !M.tabs[1].members_known);
+    opens_in_build();
+    // Today's rules kept. Every tab's ids known: a9, no tab's, opens on Recent.
+    fresh();
+    pod_model_library_row(&M, "a9", "India", "claude", "mac", "finished", 5, 30);
+    pod_nav_sync(&N, &M);
+    open_notice("a9");
+    CHECK(!strcmp(top()->agent, "a9") && top()->tab == POD_TAB_RECENT);
+    // An agent of another app: Recent, as today.
+    ids_left_out(NULL, 0);
+    pod_model_agent_app(&M, "a5", "orca", POD_CAPS_ALL);
+    open_notice("a5");
+    CHECK(!strcmp(top()->agent, "a5") && top()->tab == POD_TAB_RECENT);
+    // The window's tab hidden (selected == tab_count): Recent.
+    fresh();
+    static const char *x[] = {"a1", "a2", "a3"};
+    const char *const *ids[3] = {x, NULL, NULL};
+    uint8_t cnt[3] = {3, 0, 0};
+    cable_swarm_t it[3] = {{"s1", "Build", 3, 3}, {"s2", "Docs", 2, 2}, {"s3", "Shell", 0, 1}};
+    pod_model_swarms(&M, it, ids, cnt, 3, "s3", NULL, 0);
+    pod_model_library_row(&M, "a5", "Echo", "claude", "mac", "finished", 5, 30);
+    pod_nav_sync(&N, &M);
+    CHECK(M.tab_count == 2 && M.selected == M.tab_count);
+    open_notice("a5");
+    CHECK(!strcmp(top()->agent, "a5") && top()->tab == POD_TAB_RECENT);
+    // Task 6's last frame that fits (`member ids dropped`): no tab has ids, the selected tab keeps its tiles.
+    static const cable_tile_t three[3] = {{0, 0, 300, 1000, "a1"}, {300, 0, 600, 1000, "a2"}, {600, 0, 1000, 1000, "a3"}};
+    ids_left_out(three, 3);
+    CHECK(M.tabs[0].has_rects && !M.tabs[1].members_known);
+    opens_in_build();
+}
+// The window moves to Docs while the room holds a5, which the trimmed frame still leaves out of every tab: the front
+// tab is its room (decision 4), so it stays open in Docs' room, as Recent kept it before; swipes go through Docs. With
+// the person busy (Talk: the glue does not follow the tab), the room it opened in keeps it and the talk goes on.
+static void window_on_docs(void) {
+    static const char *y[] = {"a4"};
+    const char *const *ids[2] = {NULL, y};
+    uint8_t cnt[2] = {0, 1};
+    cable_swarm_t it[2] = {{"s1", "Build", 3, 3}, {"s2", "Docs", 2, 2}};
+    pod_model_swarms(&M, it, ids, cnt, 2, "s2", NULL, 0);   // Docs' ids alone: Build is left out now
+}
+static void nav_test_unplaced_agent_when_the_window_moves(void) {
+    ids_left_out(NULL, 0);
+    open_notice("a5");
+    CHECK(!strcmp(top()->agent, "a5") && !strcmp(top()->tab_id, "s1"));
+    window_on_docs();
+    CHECK(M.selected == 1 && !M.tabs[0].members_known);
+    CHECK(pod_nav_follow_tab(&N, &M) && !strcmp(top()->agent, "a5") && !strcmp(top()->tab_id, "s2"));
+    pod_nav_sync(&N, &M);
+    CHECK(N.depth == 3 && !strcmp(top()->agent, "a5") && !strcmp(top()->tab_id, "s2"));
+    act(POD_A_NEXT, 0, 0);
+    CHECK(!strcmp(top()->agent, "a4") && !strcmp(top()->tab_id, "s2"));
+    // Busy: no follow, the sync alone.
+    ids_left_out(NULL, 0);
+    open_notice("a5");
+    CHECK(act(POD_A_TALK, 0, 100).fx == POD_FX_VOICE_BEGIN && top()->view == POD_V_TALK);
+    const uint8_t depth = N.depth;
+    window_on_docs();
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE);
+    CHECK(N.depth == depth && top()->view == POD_V_TALK && !strcmp(top()->agent, "a5") && !strcmp(top()->tab_id, "s1"));
+}
+// The window moves to a tab the Pro hides (no agent: selected == tab_count) while the room holds a5, still left out of
+// every tab: follow_tab leaves the screen alone, so the room it opened in keeps it, and a talk goes on.
+static void window_on_shell(void) {
+    static const char *x[] = {"a1", "a2", "a3"};
+    const char *const *ids[3] = {x, NULL, NULL};
+    uint8_t cnt[3] = {3, 0, 0};
+    cable_swarm_t it[3] = {{"s1", "Build", 3, 3}, {"s2", "Docs", 2, 2}, {"s3", "Shell", 0, 1}};
+    pod_model_swarms(&M, it, ids, cnt, 3, "s3", NULL, 0);
+}
+static void nav_test_unplaced_agent_when_the_window_moves_to_a_hidden_tab(void) {
+    ids_left_out(NULL, 0);
+    open_notice("a5");
+    CHECK(!strcmp(top()->agent, "a5") && !strcmp(top()->tab_id, "s1"));
+    const uint8_t depth = N.depth;
+    window_on_shell();
+    CHECK(M.tab_count == 2 && M.selected == M.tab_count && !M.tabs[1].members_known);
+    CHECK(!pod_nav_follow_tab(&N, &M));
+    pod_nav_sync(&N, &M);
+    CHECK(N.depth == depth && !strcmp(top()->agent, "a5") && !strcmp(top()->tab_id, "s1"));
+    // Busy: the sync alone.
+    ids_left_out(NULL, 0);
+    open_notice("a5");
+    CHECK(act(POD_A_TALK, 0, 100).fx == POD_FX_VOICE_BEGIN && top()->view == POD_V_TALK);
+    const uint8_t talking = N.depth;
+    window_on_shell();
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE);
+    CHECK(N.depth == talking && top()->view == POD_V_TALK && !strcmp(top()->agent, "a5") && !strcmp(top()->tab_id, "s1"));
+}
 // A pick of the app already shown opens its first agent's room at once; the pick still goes to the Mac.
 static void nav_test_pick_shown_app_opens(void) {
     ring();
-    act(POD_A_HOME_APPS, 0, 0);
     pod_out_t o = act(POD_A_PICK_APP, 1, 0);
     CHECK(o.fx == POD_FX_APP_PICK && !strcmp(o.agent, "codex") && N.depth == 3 && !strcmp(top()->agent, "a5"));
-    CHECK(N.stack[1].tab == POD_TAB_APP && N.stack[0].scroll == 32 && N.home_apps);
+    CHECK(N.stack[1].tab == POD_TAB_APP && N.stack[0].scroll == 32 && !N.home_tabs);
     CHECK(!pod_nav_open_app(&N, &M, "vscode") && N.depth == 3 && !strcmp(top()->agent, "a5"));   // not the app shown
     act(POD_A_TABS, 0, 0);
     pod_model_apps(&M, k_apps, 3, "vscode");   // shown, but none of its agents on the roster
@@ -1456,7 +1989,8 @@ static void card_up(void) {
 }
 
 static void nav_test_need_actions_are_hits(void) {
-    static const pod_action_t hits[] = {POD_A_NEED, POD_A_NEED_ASIDE, POD_A_NEED_REPLY, POD_A_NEED_CLARIFY, POD_A_NEED_OPEN};
+    static const pod_action_t hits[] = {POD_A_NEED, POD_A_NEED_ASIDE, POD_A_NEED_IGNORE, POD_A_NEED_REPLY,
+                                        POD_A_NEED_CLARIFY, POD_A_NEED_OPEN, POD_A_NEED_OPEN_ROOM, POD_A_NEED_BAND};
     static pod_model_t m0;
     static pod_nav_t n0;
     for (size_t i = 0; i < sizeof hits / sizeof hits[0]; i++) {
@@ -1485,7 +2019,6 @@ static void nav_test_out_row_empty(void) {
     o = act(POD_A_BACK, 0, 4);
     CHECK(o.fx == POD_FX_VOICE_ABORT && o.row[0] == 0);
     ring();
-    act(POD_A_HOME_APPS, 0, 0);
     o = act(POD_A_PICK_APP, 1, 0);
     CHECK(o.fx == POD_FX_APP_PICK && o.row[0] == 0);
 }
@@ -1522,28 +2055,49 @@ int main(void) {
     nav_test_card_survives_follow();
     nav_test_home_notices_scroll();
     nav_test_home_pages();
+    nav_test_home_pages_unlinked();
     nav_test_home_clamp();
     nav_test_home_switch();
     nav_test_home_app_cards();
     nav_test_home_pages_with_apps();
-    nav_test_home_tabs_apps_cells();
+    nav_test_home_levels();
     nav_test_home_app_kept_by_id();
-    nav_test_home_pill_goes();
+    nav_test_home_level_kept();
+    nav_test_home_level_sync();
     nav_test_home_window_returns();
     nav_test_follow_tab_leaves_apps();
     nav_test_app_agents();
+    nav_test_app_agents_ring_order();
+    nav_test_app_agents_left_ring();
+    nav_test_app_agents_asking_keeps_place();
     nav_test_home_sixteen_apps();
+    nav_test_home_sixteen_apps_window();
     nav_test_pick_app();
     nav_test_follow_into_app_ring();
     nav_test_app_ring_wraps();
     nav_test_stale_host_outside_ring();
+    nav_test_recent_swipe_stays_in_app();
     nav_test_app_room_up_to_its_card();
     nav_test_app_ring_goes();
     nav_test_app_room_survives_window_change();
     nav_test_tab_room_up_from_apps();
     nav_test_follow_tab_room_from_apps();
     nav_test_app_ring_goes_under_inbox();
+    nav_test_app_room_slides_to_same_place();
+    nav_test_app_room_slides_clamped();
+    nav_test_app_room_id_swap();
+    nav_test_app_room_empty_goes_home();
+    nav_test_app_room_talk_slides();
+    nav_test_app_room_slides_under_inbox();
+    nav_test_tab_room_agent_gone_closes();
     nav_test_one_list_choice();
+    nav_test_back_tab_named_not_placed();
+    nav_test_held_agent_placed_or_moved();
+    nav_test_selected_tab_member_with_no_tile();
+    nav_test_back_tab_agent_over_app_ring();
+    nav_test_front_tab_when_ids_left_out();
+    nav_test_unplaced_agent_when_the_window_moves();
+    nav_test_unplaced_agent_when_the_window_moves_to_a_hidden_tab();
     nav_test_pick_shown_app_opens();
     nav_test_working_card_room();
     nav_test_home_lands_on_room_tab();
@@ -1570,6 +2124,8 @@ int main(void) {
     nav_test_talk_over_restores();
     nav_test_send_stays_on_agent();
     nav_test_recap_flips_to_agent_when_work_starts();
+    nav_test_recap_text_is_a_hit();
+    nav_test_recap_flip_back_starts_at_row_1();
     nav_test_stale_leaves_working();
     nav_test_follow();
     nav_test_follow_scrolls_row_into_sight();

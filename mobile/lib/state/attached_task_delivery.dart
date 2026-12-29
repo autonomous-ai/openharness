@@ -58,6 +58,18 @@ bool canAttachFiles(AppNotifier app, String machineId) {
       machine.terminalPasteRawAvailable;
 }
 
+/// The engine [agentId]'s task is meant for, taken before the wait for its terminal: it can end in that wait, and its pane
+/// is a terminal then. Empty where its row doesn't say, or is a terminal's already: a task is never for one.
+String _meantFor(AppNotifier app, String machineId, String agentId) {
+  final engine = app
+      .stateOf(machineId)
+      ?.agents
+      .where((agent) => agent.id == agentId)
+      .firstOrNull
+      ?.engine;
+  return engine == null || engine == 'terminal' ? '' : engine;
+}
+
 /// Hands a new harness its files, then its first message.
 ///
 /// A first message given at creation reaches the engine as a launch argument, before any file
@@ -73,21 +85,34 @@ Future<String?> deliverAttachedTask(
   required String task,
 }) async {
   appLog.info('attach', 'waiting on $agentId for ${files.length} file(s)');
+  final engine = _meantFor(app, machineId, agentId);
   final session = await _readySession(app, machineId, agentId);
   if (session == null) {
     appLog.warn('attach', '$agentId never took input');
-    return 'The harness did not open in time. Attach the files in its pane.';
+    // The harness opened, but a guest drives it and the files never take from one: say so, not
+    // a failure to open that would send the person looking for a fault.
+    final heldByGuest = app
+        .panesFor(machineId)
+        .any(
+          (pane) =>
+              pane.agentId == agentId && pane.session?.heldByGuest == true,
+        );
+    return heldByGuest
+        ? 'A guest controls the harness. Attach the files in its pane.'
+        : 'The harness did not open in time. Attach the files in its pane.';
   }
   for (final file in files) {
-    if (!await session.pasteFile(file.name, file.bytes) ||
-        !await session.pasteText(' ')) {
+    // Both the app's own puts, not a person's draft: the task goes in with them (#6217).
+    if (await session.pasteFile(file.name, file.bytes, app: true) !=
+            UploadEnd.pasted ||
+        !await session.appPaste(' ')) {
       appLog.warn('attach', '${file.name} did not reach $agentId');
       return 'Could not attach ${file.name}. Attach it in the pane.';
     }
   }
   appLog.info('attach', '${files.length} file(s) in $agentId; sending task');
   if (task.trim().isEmpty) return null;
-  return await session.sendComposerText(task)
+  return await session.sendComposerText(task, engine: engine)
       ? null
       : 'The files are attached, but the task was not sent.';
 }
@@ -136,16 +161,23 @@ Future<TerminalSession?> _readySession(
       return session;
     }
     // A pane can open as a watcher, and another window on the account (a desktop) may hold the
-    // terminal. Pressing Start with files is this person asking to type here: take it, once.
+    // terminal or take it from the phone. Pressing Start with files is this person asking to type
+    // here: take it, once, as the person arriving on the page would, not as Take control does. A
+    // holder it can name is taken at once; one nobody named may be a guest, so it is asked first
+    // (#5358). Without moving focus: the person may be on another agent by now.
+    //
+    // Never from a guest of a write-shared harness: only Take control on the page takes from one
+    // (#5035). The files wait for the guest to let go; at the timeout the person is told a guest
+    // holds it.
     if (!claimed &&
-        session.streamId != null &&
+        !session.heldByGuest &&
         (session.watching ||
             session.status == TerminalSessionStatus.takenOver)) {
       claimed = true;
       appLog.info('attach', 'taking control of $agentId to hand it its files');
-      // A takeover can notify synchronously. Check again after reopen returns so that
+      // A takeover can notify synchronously. Check again after the take returns so that
       // notification cannot be cancelled by this call's null.
-      unawaited(session.reopen(force: true).then((_) => check()));
+      unawaited(app.takeControlOf(machineId, agentId).then((_) => check()));
     }
     return null;
   }

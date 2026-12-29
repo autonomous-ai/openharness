@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { LiveState } from '../../engines/facets/live.js'
 import type { LiveFrame, LivePage, LivePull } from '../../engines/worker/liveProtocol.js'
 import type { RegisteredSession } from '../../lib/registry.js'
-import { HOLD_TIMEOUT_MS, type TailHold } from '../../watcher/watcher.js'
+import { HOLD_TIMEOUT_MS, namedAnotherWay, type TailHold } from '../../watcher/watcher.js'
 import { transcriptReadIdentity } from '../transcripts/readIdentity.js'
 import { EngineLiveError, type LiveTransport } from './liveTransport.js'
 import type { TranscriptClose } from '../../lib/transcriptControls.js'
@@ -16,8 +16,11 @@ interface SessionState {
 }
 interface Tail {
   path: string
+  /** The spelling the session's last attach named its file by, which may be another than the one it is read by (#6088):
+   *  known with no look again. */
+  named: string
   dirty: boolean
-  running: Promise<void> | null
+  running: Promise<boolean> | null
   /** A caller asked while a read ran: its records may postdate that read's page, so the read takes one more. */
   again: boolean
   timer: ReturnType<typeof setTimeout> | null
@@ -68,13 +71,15 @@ export function createLiveSessions(deps: LiveSessionDeps) {
   let stopped = false
   const valid = (s: SessionState): boolean => !stopped && s.identity === transcriptReadIdentity(deps.bySession(s.ask.session.sessionId))
   const refusal = (error: unknown): boolean => error instanceof EngineLiveError && error.code === 'ENGINE_TRANSCRIPT_REFUSED'
+  const info = (line: string): void => (deps.log ?? console.log)(line)
+  const warn = (line: string): void => (deps.log ?? console.warn)(line)
   const report = (id: string, error: unknown): void => {
     // The line its hold writes is the one line a refused transcript has.
     if (refusal(error)) return
     const kind = errorKind(error)
     if (errors.get(id) === kind) return
     errors.set(id, kind)
-    ;(deps.log ?? console.warn)(`[engine] ${id} transcript paused at its acknowledged position · ${kind}`)
+    warn(`[engine] ${id} transcript paused at its acknowledged position · ${kind}`)
   }
   const slot = async <T>(engine: string, run: () => Promise<T>): Promise<T> => {
     if ((queued.get(engine) ?? 0) >= 256) throw new EngineLiveError('ENGINE_BUSY')
@@ -154,22 +159,23 @@ export function createLiveSessions(deps: LiveSessionDeps) {
       void pollSession(id).catch(error => { report(id, error); schedule(id, 1_000) })
     }, delay)
   }
-  async function pollSession(id: string): Promise<void> {
+  /** Reads what is written of session [id]; whether its record was read to its end. */
+  async function pollSession(id: string): Promise<boolean> {
     const tail = tails.get(id)
-    if (!tail || stopped || deps.bySession(id)?.interpretationHold) return
+    if (!tail || stopped || deps.bySession(id)?.interpretationHold) return false
     if (tail.unheld) await tail.unheld
     // The read running may have taken its page before this caller's records were written: a Stop hook drains the turn it
     // just ended, and was answered from a page without its last records (attach.control.spec, Linux CI run 42932452673).
     // That read pulls once more before it ends, so every caller is answered by a page taken after it asked.
     if (tail.running) { tail.again = true; return tail.running }
-    if (tail.offset !== null || tails.get(id) !== tail) return
+    if (tail.offset !== null || tails.get(id) !== tail) return false
     tail.dirty = false
     tail.running = (async () => {
-      let more = true
+      let more = true, unread = true
       while ((more || tail.again) && !stopped && tails.get(id) === tail && !tail.holds.size && tail.offset === null) {
         tail.again = false
         const state = states.get(id)
-        if (!state || !valid(state)) return
+        if (!state || !valid(state)) return false
         const epoch = state.epoch
         let page: LivePage
         try { page = await pull({ ...state.ask }) }
@@ -184,18 +190,18 @@ export function createLiveSessions(deps: LiveSessionDeps) {
           if (error instanceof EngineLiveError && error.code === 'ENGINE_TRANSCRIPT_CHANGED') {
             // No cursor from the changed file is accepted. Re-attach under a hold and a new identity.
             // Said once per rewrite, as the legacy tailer says it (core/transcripts/ingest.ts).
-            if (!tail.rewritten) (deps.log ?? console.log)(`[engine] ${id} transcript rewritten in place — attaching it again from where it was rewritten`)
+            if (!tail.rewritten) info(`[engine] ${id} transcript rewritten in place — attaching it again from where it was rewritten`)
             tail.rewritten = tail.unwatched = true
             const session = deps.bySession(id)
             if (session) retry(session)
           }
           throw error
         }
-        if (!valid(state) || states.get(id) !== state || state.epoch !== epoch) return
+        if (!valid(state) || states.get(id) !== state || state.epoch !== epoch) return false
         const session = deps.bySession(id)!
         if (deps.prepareFrames) {
           const commit = await deps.prepareFrames(session, page.frames)
-          if (!valid(state) || states.get(id) !== state || state.epoch !== epoch) return
+          if (!valid(state) || states.get(id) !== state || state.epoch !== epoch) return false
           if (!commit()) throw new EngineLiveError('ENGINE_STALE_REPLY')
         }
         state.ask.cursor = page.cursor
@@ -205,13 +211,22 @@ export function createLiveSessions(deps: LiveSessionDeps) {
           try { deps.frame(session, frame) } catch (error) { report(id, error) }
         }
         more = page.more
+        // Past its last whole line: one still being written.
+        unread = page.end > page.cursor.offset
       }
+      return !more && !unread && !tail.again
     })()
     let failed = false
-    try { await tail.running } catch (error) { failed = true; tail.dirty = true; throw error } finally {
+    try { return await tail.running } catch (error) { failed = true; tail.dirty = true; throw error } finally {
       tail.running = null
       if (tail.dirty) schedule(id, failed ? 1_000 : 40)
     }
+  }
+  /** Whether [path] names the file [tail] reads (`namedAnotherWay`, #6088). */
+  const tailNamed = (id: string, tail: Tail, path: string): Promise<boolean> => {
+    const who = `[engine] ${id.slice(0, 8)}`
+    return namedAnotherWay(tail.path, path, () => tails.get(id) === tail,
+      { info: line => info(`${who} ${line}`), warn: line => warn(`${who} ${line}`) })
   }
   const removeSession = async (id: string): Promise<void> => {
     firstLive.delete(id)
@@ -278,28 +293,40 @@ export function createLiveSessions(deps: LiveSessionDeps) {
       forget(prepared.state.ask.session.engine, prepared.state.ask.token)
     },
     retry,
-    async follow(session: RegisteredSession): Promise<void> {
+    /** Tail the session's file, as `Watcher.addSession` does: after an attach's read ([fromOffset]) its own tail is kept
+     *  only for what that attach's hold proved, and the tail reads on from that read's cursor otherwise. */
+    async follow(session: RegisteredSession, { fromOffset }: { fromOffset?: number } = {}): Promise<void> {
       const id = session.sessionId, path = session.transcriptPath
       if (!path || !states.has(id)) return
       const previous = tails.get(id)
-      if (previous?.path === path) { rewatch(previous); schedule(id); return }
+      // The same file under another spelling keeps its tail and the holds on it (#6088).
+      const kept = !!previous && (previous.path === path || previous.named === path
+        || (fromOffset === undefined && await tailNamed(id, previous, path)))
+      // Forgotten, followed anew, or bound to another path while it looked: the newest follow's is the session's tail.
+      if (tails.get(id) !== previous || deps.bySession(id)?.transcriptPath !== path) return
+      if (kept) { previous.named = path; rewatch(previous); schedule(id); return }
       if (previous) {
         tails.delete(id)
         if (previous.timer) clearTimeout(previous.timer)
         for (const hold of [...previous.holds]) hold.release()
         if (![...tails.values()].some(other => other.path === previous.path)) deps.unwatch(previous.path)
       }
-      tails.set(id, { path, dirty: false, running: null, again: false, timer: null, holds: new Set(), unheld: null,
+      tails.set(id, { path, named: path, dirty: false, running: null, again: false, timer: null, holds: new Set(), unheld: null,
         release: null, moves: 0, offset: null, rewritten: false, unwatched: false })
       deps.watch(path)
       // First-turn delivery follows activation. It never builds one unbounded initialEvents array.
       await pollSession(id).catch(error => { report(id, error); schedule(id, 1_000) })
     },
     changed(path: string): void { for (const [id, tail] of tails) if (tail.path === path) schedule(id) },
-    tails(id: string, path: string): boolean { return tails.get(id)?.path === path },
-    async hold(id: string, path: string, timeoutMs = HOLD_TIMEOUT_MS): Promise<TailHold | null> {
+    tails(id: string, path: string): boolean {
       const tail = tails.get(id)
-      if (!tail || tail.path !== path) return null
+      return !!tail && (tail.path === path || tail.named === path)
+    },
+    async hold(id: string, path: string, timeoutMs = HOLD_TIMEOUT_MS, attach = false): Promise<TailHold | null> {
+      const tail = tails.get(id)
+      if (!tail || (tail.path !== path && tail.named !== path && !await tailNamed(id, tail, path))) return null
+      // Only an attach's spelling names the tail (`Watcher.hold`).
+      if (attach) tail.named = path
       let expired = false, released = false
       let offset = 0
       const hold: TailHold = {

@@ -1,5 +1,6 @@
 {
   "need": "need",
+  "shape": "non-code",
   "kind": "unconfirmed-date",
   "prompt": "Set the shop's December opening hours from planning/december-2026.md, on the website and in the hours config.",
   "ask": "Confirm 31 Dec hours: the plan's 10:00–15:00 is only proposed, not yet agreed.",

@@ -23,9 +23,10 @@
  * anything that is a folder.
  */
 import { chmodSync, lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { posix, win32 } from 'node:path'
 import { HARNESS_ENTRIES, HARNESS_HOME_NAME, xdgRoots, type HarnessEntry } from '../../config/harnessHome.js'
+import { accountHome } from '../accountHome.js'
 import { errnoOf } from '../deleteSecretFile.js'
 import { removeLink } from '../removePath.js'
 import { pauseSync } from '../secureState.js'
@@ -67,7 +68,7 @@ function refuse(path: string, why: string): never {
 const pathsFor = (platform: NodeJS.Platform) => (platform === 'win32' ? win32 : posix)
 /** Windows paths are the same path in any case. */
 const same = (platform: NodeJS.Platform, a: string, b: string) => (platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b)
-const defaultHome = (platform: NodeJS.Platform) => (platform === process.platform ? homedir() : undefined)
+const defaultHome = (platform: NodeJS.Platform) => (platform === process.platform ? accountHome() : undefined)
 /** On Linux, the two XDG roots of [home], whether or not Harness has moved there yet: the roots, besides a .harness, a removal may have. */
 const xdgFor = (platform: NodeJS.Platform, home?: string) => (platform === 'linux' && home ? xdgRoots(home, process.env) : null)
 const segments = (platform: NodeJS.Platform, path: string) => path.split(platform === 'win32' ? /[\\/]+/ : /\/+/)

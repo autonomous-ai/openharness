@@ -6,9 +6,8 @@ import '../core/models.dart';
 ///
 /// The pane picker, the macOS Models menu and the Model Manager used to keep an answer each, asked
 /// for on their own schedules — three reads for one list, and three chances to disagree. They now
-/// read this, and it is fed from two places: every `grid_models_list` answer ([AppNotifier.refreshGridModels])
-/// and the daemon's `grid_models_changed` push, which carries the same document and needs no
-/// request at all.
+/// read this, and it is fed by every `grid_models_list` answer ([AppNotifier.refreshGridModels],
+/// [AppNotifier.wakeGridModels]). The daemon pushes no list: a window learns of a change by asking.
 ///
 /// Its own notifier rather than [AppNotifier]'s, so a surface listening for a new list is not
 /// rebuilt on every terminal frame, and a list changing does not rebuild the workspace.
@@ -23,7 +22,7 @@ class GridPictures extends ChangeNotifier {
   GridModels? operator [](String machineId) => _byMachine[machineId];
 
   /// How many answers [machineId]'s picture has taken so far. A read captures it when it starts, so
-  /// that an answer which was already on its way when a push landed cannot overwrite the push.
+  /// that an answer which was already on its way when a wake's answer landed cannot overwrite it.
   int epochOf(String machineId) =>
       // JavaScript bitwise operations truncate to 32 bits. Keep account
       // generations distinct from machine revisions in the browser too.

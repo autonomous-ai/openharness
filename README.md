@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="desktop/assets/app_icon.png" width="88" alt="">
+  <img src="docs/branding/app-logo/harness-app-icon-256.png" width="88" alt="">
 </p>
 
-<h1 align="center">Harness like a boss.</h1>
+<h1 align="center">Tmux IMproved</h1>
 
 <p align="center">
   <b>The ultimate harness for coding agents and beyond.</b><br>
@@ -41,8 +41,9 @@ No SSH keys. No Tailscale. No port forwarding.
 
 Code, keys and keystrokes are sealed on your machine. The relay forwards bytes it can't read.
 
-Voice is not end-to-end encrypted: our server receives the audio and Deepgram transcribes it. A task with
-no agent named can also go, with your agents' names and recent prompts, to a routing model.
+Voice is not end-to-end encrypted: our server receives the audio and Deepgram transcribes it, or ElevenLabs
+(through OpenRouter) when Deepgram fails or hears no words. A task with no agent named can also go, with your
+agents' names and recent prompts, to a routing model.
 
 <p align="center"><img src=".github/assets/readme/e2ee.gif" width="960" alt="On the left, an agent rotates a secret and redeploys. On the right, the same harness as the relay sees it: numbered frames of ciphertext."></p>
 
@@ -76,7 +77,7 @@ for workloads, slow tails, connection failures and raw data.
 In the workspace, a **harness** is one running session of an agent such as Codex
 or Claude Code, with its own conversation and working context. A **tab** groups
 harnesses. Use **New Harness** to start one and **New Tab** to group work.
-Harnesses in the same tab can message each other with `harness send`: **Agent Messages**,
+Every harness of your account, in any tab and on any computer, can message the others with `harness send`: **Agent Messages**,
 an experiment of your account, off by default and turned on in Settings ▸ Experimental.
 
 The Store offers **harnesses** with instructions, tools, and optional viewers for
@@ -156,7 +157,7 @@ Where Harness Device already set up Claude Code, `openharness` is there: run onl
 <details>
 <summary><b>Build from source</b></summary>
 
-Needs Node.js 20+, tmux, Xcode and Flutter 3.47+ / Dart 3.13+:
+Needs Node.js 22.15 to 26 (`cli/package.json`'s `engines.node`), tmux, Xcode and Flutter 3.47+ / Dart 3.13+:
 
 ```bash
 git clone https://github.com/autonomous-ai/openharness.git

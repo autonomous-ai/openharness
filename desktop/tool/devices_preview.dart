@@ -199,8 +199,14 @@ class DevicesReviewApp extends AppNotifier {
   }
 
   @override
-  Future<void> showDevicesTerminal(String machineId, String agentId) async {
-    final tab = swarms.where((tab) => tab.isDevices).firstOrNull;
+  Future<void> showDevicesTerminal(
+    String machineId,
+    String agentId, {
+    String? swarmId,
+  }) async {
+    final tab = swarms
+        .where((tab) => tab.isDevices && (swarmId == null || tab.id == swarmId))
+        .firstOrNull;
     if (tab == null || tab.panes.any((pane) => pane.agentId == agentId)) return;
     tab.panes.firstWhere((pane) => pane.isDevices)
       ..machineId = machineId

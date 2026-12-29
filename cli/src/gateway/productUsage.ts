@@ -12,7 +12,7 @@ import { atomicWriteFile, atomicWriteFileAsync, jsonObject, readState } from '..
 import { loginShellEnvironment } from '../lib/loginShellEnv.js'
 import { launchEngine, type ProductUsageLaunchSignal } from '../lib/productUsageSignals.js'
 import { LAUNCH_ERROR_CODES, PRODUCT_USAGE_ACTIONS, PRODUCT_USAGE_AUTOMATIC_ACTIONS, PRODUCT_USAGE_DAYS,
-  PRODUCT_USAGE_HACHI_LAUNCH_ENGINES, PRODUCT_USAGE_MAX_COUNT, PRODUCT_USAGE_METRICS, PRODUCT_USAGE_USER_OPENED_ACTIONS,
+  PRODUCT_USAGE_MAX_COUNT, PRODUCT_USAGE_METRICS, PRODUCT_USAGE_USER_OPENED_ACTIONS,
   type LaunchErrorCode, type ProductUsageChoice, type ProductUsageMetric, type ProductUsageReport } from '../lib/productUsageContract.js'
 import { DIAL_USAGE_METRICS, type DialUsageMetric } from '../lib/dialUsageContract.js'
 
@@ -27,15 +27,15 @@ const listed = (code: unknown): LaunchErrorCode => typeof code === 'string' && l
 // the fleet reported together: the backend's write conflicts and USAGE_BUSY refusals (41 and 48 on 2026-10-16,
 // production counters). The first report waits a random 10 to 60 seconds and each later tick 45 to 75, so the
 // fleet spreads out again; the mean interval stays a minute.
-const FIRST_REPORT_MS: readonly [number, number] = [10_000, 60_000]
-const TICK_MS: readonly [number, number] = [45_000, 75_000]
+export const FIRST_REPORT_MS: readonly [number, number] = [10_000, 60_000]
+export const TICK_MS: readonly [number, number] = [45_000, 75_000]
 // Spec 2026-11-02-poll-cost Part 4.1: every tick read the choice and reported (prod 2026-11-02: 330 settings GETs and 284
 // report POSTs a minute). The ticks stay, for the counts kept on this computer (the resource samples need them 45 s apart),
 // but the choice is read at start, when it is made on this computer (`choiceChanged`), after a failed read or request, and then hourly: a report
 // carries its revision, so one sent after an opt-out elsewhere is refused (CHOICE_CHANGED) and the choice read at the next
 // tick. Reports go at most every 5 minutes, from the queue kept on disk.
 const SETTINGS_EVERY_MS = 3_600_000
-const REPORT_EVERY_MS = 300_000
+export const REPORT_EVERY_MS = 300_000
 // A refusal that says the backend is busy or down (429, 5xx, a timeout) waits longer each time it repeats: full
 // jitter under a doubling ceiling, at most half an hour, and never sooner than its Retry-After.
 const BACKOFF_BASE_MS = 60_000
@@ -69,12 +69,6 @@ const USAGE_METRICS: readonly UsageMetric[] = [...PRODUCT_USAGE_METRICS, ...DIAL
 const DIAL_CLOSE_MS = 60_000
 const key = (now: number) => new Date(now).toISOString().slice(0, 10)
 const week = (now: number) => { const d = new Date(now); return key(now - ((d.getUTCDay() + 6) % 7) * DAY) }
-type HachiLaunchEngine = typeof PRODUCT_USAGE_HACHI_LAUNCH_ENGINES[number]
-/** Hachi's launch twins name fewer engines than the launch counters do: any other is `other`. */
-const hachiEngine = (engine: unknown): HachiLaunchEngine => {
-  const name = launchEngine(engine)
-  return (PRODUCT_USAGE_HACHI_LAUNCH_ENGINES as readonly string[]).includes(name) ? name as HachiLaunchEngine : 'other'
-}
 type Counters = Partial<Record<UsageMetric, number>>
 type Report = Omit<ProductUsageReport, 'counters'> & { counters: Counters }
 interface State {
@@ -83,8 +77,6 @@ interface State {
   healthDay: string | null
   revision: number
   activeDay: string | null
-  /** The last day the person typed a turn to Hachi (`hachi_person_turn_days`, counted once a day). */
-  hachiPersonDay: string | null
   workDay: string | null
   workWeek: string | null
   workMonth: string | null
@@ -108,7 +100,7 @@ interface State {
   pending: Report | null
 }
 /** [baseline]: the devices' file is taken as sent at the next read: sharing off then on, a sign-out, another account. */
-const fresh = (revision: number, baseline = false): State => ({ dayContexts: {}, health: cleanHealthState(null, Date.now()), healthDay: null, revision, activeDay: null, hachiPersonDay: null, workDay: null, workWeek: null,
+const fresh = (revision: number, baseline = false): State => ({ dayContexts: {}, health: cleanHealthState(null, Date.now()), healthDay: null, revision, activeDay: null, workDay: null, workWeek: null,
   workMonth: null, measurementDay: null, featureDays: {}, featuresUsed: [],
   workedBefore: false, respondedBefore: false, launchedBefore: false, firstLaunchAt: null,
   launchWorked: false, launchResponded: false, workDays: [], desktopDays: [], dial: freshDialRecord(baseline),
@@ -125,19 +117,22 @@ export interface ProductUsageDeps {
   uuid?(): string
   /** In [0, 1): when reports go. A seam for tests. */
   random?(): number
-  /** Whether Claude Code or Codex has a credential here: true, false, or null when this computer cannot say. */
-  engineSignedIn?(engine: 'claude' | 'codex'): Promise<boolean | null>
+  /** Whether Claude Code or Codex has a credential here: true, false, or null when this computer cannot say.
+   *  [statusEndedByHarness] is told of its status run that Harness ended past its bound (lib/engineAccount.ts). */
+  engineSignedIn?(engine: 'claude' | 'codex', statusEndedByHarness: () => void): Promise<boolean | null>
   /** Test seam for a slow or unavailable disk; never called from an event observer. */
   write?(file: string, value: string): Promise<void>
   /** The devices' dial-usage.json, read at each tick once sharing is on; without it, nothing of the dial is read. */
   dialFile?: string
+  /** The counts by account (gateway/accountUsage.ts): told each choice as it is read, and of each tick, sharing on or off. */
+  account?: { choice(value: ProductUsageChoice): void; tick(): Promise<void> }
 }
 
 /** Presence only (lib/engineAccount.ts: a credential file stat'ed or parsed for a token, a Keychain item looked up
  *  without its secret), in this process's own environment: the gateway starts no login shell for it, so a key only
  *  a shell profile exports reads as signed out to a daemon launchd or systemd started. No folder is scanned. */
-const engineSignedIn = async (engine: 'claude' | 'codex'): Promise<boolean | null> =>
-  (await engineAccount(engine, { env: { ...loginShellEnvironment(), ...process.env }, lastUsed: false })).signedIn
+const engineSignedIn = async (engine: 'claude' | 'codex', statusEndedByHarness: () => void): Promise<boolean | null> =>
+  (await engineAccount(engine, { env: { ...loginShellEnvironment(), ...process.env }, lastUsed: false, statusEndedByHarness })).signedIn
 
 /** Another queue file in [file]'s folder, where start.ts keeps one per machine id, written since [file] (a missing one
  *  is the oldest). One set aside as unreadable counts, [file]'s own too: it read as missing, though it was there. */
@@ -182,8 +177,7 @@ export function createProductUsage(deps: ProductUsageDeps) {
   let choiceKnown = false, tuiHeld: ProductUsageMetric[] = [], tuiRefusedDay: string | null = null
   const tuiRefused = (): boolean => tuiRefusedDay === key(now())
   const running = new Map<string, { started: number; response: boolean; error: boolean; waited: boolean }>()
-  /** `hachi`: the engine of a launch Hachi started, for its `launch_hachi_*` twins; null for any other. */
-  const launches = new Map<string, { started: number; done: boolean; waits: Set<string>; agent: boolean; hachi: HachiLaunchEngine | null }>()
+  const launches = new Map<string, { started: number; done: boolean; waits: Set<string>; agent: boolean }>()
   /** The agents of created launches still starting, by agent id (RAM only), with when each was created. */
   const starting = new Map<string, number>()
   const forget = (): void => { running.clear(); launches.clear(); starting.clear() }
@@ -197,7 +191,7 @@ export function createProductUsage(deps: ProductUsageDeps) {
       state = fresh(saved.revision)
       state.health = cleanHealthState(saved.health, now())
       state.healthDay = typeof saved.healthDay === 'string' && validDay(saved.healthDay) ? saved.healthDay : null
-      for (const field of ['activeDay', 'hachiPersonDay', 'workDay', 'workWeek', 'measurementDay', 'dialUnreadableDay'] as const) {
+      for (const field of ['activeDay', 'workDay', 'workWeek', 'measurementDay', 'dialUnreadableDay'] as const) {
         if (typeof saved[field] === 'string' && validDay(saved[field]!)) state[field] = saved[field]
       }
       if (typeof saved.workMonth === 'string' && /^\d{4}-\d{2}$/.test(saved.workMonth)) state.workMonth = saved.workMonth
@@ -252,7 +246,7 @@ export function createProductUsage(deps: ProductUsageDeps) {
   function snapshot(): string {
     state.health = health.snapshot()
     clearTimeout(persistTimer); persistTimer = undefined
-    for (const field of ['activeDay', 'hachiPersonDay', 'workDay', 'workWeek', 'measurementDay', 'dialUnreadableDay'] as const) if (state[field] && !validDay(state[field]!)) state[field] = null
+    for (const field of ['activeDay', 'workDay', 'workWeek', 'measurementDay', 'dialUnreadableDay'] as const) if (state[field] && !validDay(state[field]!)) state[field] = null
     for (const day of Object.keys(state.days)) if (!validDay(day)) delete state.days[day]
     for (const day of Object.keys(state.dayContexts)) if (!state.days[day]) delete state.dayContexts[day]
     for (const action of REACHES) if (!validDay(state.featureDays[action] ?? '')) delete state.featureDays[action]
@@ -317,10 +311,11 @@ export function createProductUsage(deps: ProductUsageDeps) {
   function dirty(): void {
     if (!persistTimer) { persistTimer = setTimeout(() => { void persist() }, 1000); persistTimer.unref() }
   }
-  /** Enums only: the major's bucket, and the reason's name. No version, path or machine. */
+  /** Enums only: the major's bucket, on the pin or behind it, and the reason's name. No version, path or machine. */
   function countNode(node: NodeStatus): void {
     const major = node.version.replace(/^v/, '').split('.')[0]
     add(`health_cli_node_${major === '22' || major === '24' ? major : 'other'}`)
+    if (node.pin) add(`health_cli_node_${node.pin}_pin`)
     if (node.migration) add(`health_cli_node_held_${node.migration.replaceAll('-', '_') as typeof NODE_HELD_REASONS[number]}`)
   }
   /** Adds [value] to [metric] on [day]: 1 for an event here, what the devices' file holds over what was sent for the dial. */
@@ -414,8 +409,12 @@ export function createProductUsage(deps: ProductUsageDeps) {
         if (stopped) return
         const body = response.body.data as ProductUsageChoice | undefined
         if (response.status !== 200 || typeof body?.enabled !== 'boolean'
-            || !Number.isSafeInteger(body.revision) || body.revision < 0) { enabled = false; forget(); health.clearObservations(); return }
+            || !Number.isSafeInteger(body.revision) || body.revision < 0) {
+          // Read again at the next tick, also when it was not due: a choice just made, or one a send found changed.
+          enabled = false; settingsAt = 0; forget(); health.clearObservations(); return
+        }
         await choice(body)
+        deps.account?.choice(body)
         settingsAt = now() + SETTINGS_EVERY_MS
         if (!choiceKnown) {
           // Counted only now that sharing is known to be on; discarded when it is off.
@@ -516,7 +515,9 @@ export function createProductUsage(deps: ProductUsageDeps) {
   let timer: ReturnType<typeof setTimeout> | undefined
   const schedule = (ms: number): void => {
     if (stopped) return
-    timer = setTimeout(() => { void tick().finally(() => schedule(between(TICK_MS))) }, ms)
+    timer = setTimeout(() => {
+      void tick().then(() => { if (!stopped) void deps.account?.tick() }).finally(() => schedule(between(TICK_MS)))
+    }, ms)
     timer.unref?.()
   }
   schedule(between(FIRST_REPORT_MS))
@@ -538,12 +539,15 @@ export function createProductUsage(deps: ProductUsageDeps) {
       if (!enabled || stopped || state !== owner) return
       add(`first_launch_${name}_${signedIn === true ? 'signed_in' : signedIn === false ? 'signed_out' : 'unknown'}`, day)
     }
-    void Promise.resolve().then(() => (deps.engineSignedIn ?? engineSignedIn)(name)).then(counted, () => counted(null))
+    // A status run Harness ended (#5995) ends a minute after the answer at the earliest: counted on the day it ends.
+    const statusEnded = (): void => { if (enabled && !stopped) add('account_status_codex_ended_by_harness') }
+    void Promise.resolve().then(() => (deps.engineSignedIn ?? engineSignedIn)(name, statusEnded)).then(counted, () => counted(null))
   }
 
   return {
     sync,
     choiceChanged,
+    accountSendFailed(): void { if (enabled && !stopped) add('dial_account_send_failed') },
     counter(metric: ProductUsageMetric): void {
       if (stopped || !metricSet.has(metric)) return
       if (isTuiMetric(metric)) {
@@ -552,11 +556,6 @@ export function createProductUsage(deps: ProductUsageDeps) {
       }
       if (!enabled) return
       add(metric)
-      // The days a person typed to Hachi are what says whether those who turn it on keep using it
-      // (docs/design/2026-11-12-hachi.md, Measures); derived here, where the day is kept, as the feature days are.
-      if (metric === 'hachi_turns_person' && state.hachiPersonDay !== key(now())) {
-        state.hachiPersonDay = key(now()); add('hachi_person_turn_days')
-      }
       const action = requestActions.get(metric)
       if (action && state.featureDays[action] !== key(now())) {
         add(`${action}_installation_days`)
@@ -584,11 +583,8 @@ export function createProductUsage(deps: ProductUsageDeps) {
           launches.delete(oldest)
         }
         const agent = signal.agentStarted === true
-        // Hachi's launches are counted again, by engine, so its share of all launches reads off its twins.
-        const hachi = agent && signal.hachiStarted === true ? hachiEngine(signal.engine) : null
-        launches.set(signal.id, { started: now(), done: false, waits: new Set(), agent, hachi }); add('launch_started')
+        launches.set(signal.id, { started: now(), done: false, waits: new Set(), agent }); add('launch_started')
         if (agent) add('launch_agent_started')
-        if (hachi) add(`launch_hachi_started_${hachi}`)
         return
       }
       const launch = launches.get(signal.id)
@@ -604,7 +600,6 @@ export function createProductUsage(deps: ProductUsageDeps) {
       // Agents' launches, counted again: since Oct 21 there are many more of them, and they moved a rate
       // people read as a person's. A person's own are the total less these.
       if (launch.agent && ['created', 'failed', 'refused'].includes(signal.phase)) add(`launch_agent_${signal.phase}` as ProductUsageMetric)
-      if (launch.hachi && ['created', 'failed', 'refused'].includes(signal.phase)) add(`launch_hachi_${signal.phase}_${launch.hachi}` as ProductUsageMetric)
       if (signal.phase === 'refused') add(`launch_refused_code_${listed(signal.code)}`)
       if (signal.phase === 'failed') {
         const kind = ['setup', 'auth', 'unavailable', 'invalid'].includes(signal.failure ?? '') ? signal.failure! : 'other'

@@ -1,10 +1,12 @@
 # Harness Desktop and Web
 
 Harness Desktop is the native Flutter client for browsing Harness machines and
-interacting with their terminal-backed agents. **macOS is the primary supported and tested
+interacting with their terminal-backed agents. People see it as **Tim**: window, menus,
+About and updates name the app Tim, while its files and ids (`Harness.app`, `Harness.exe`)
+keep the Harness name ([Naming System](../docs/naming-system.md)). **macOS is the primary supported and tested
 experience.** Linux builds exist, with feature parity still in progress.
 Windows 10 and 11 (x64 and arm64) run the full local app, as "this computer" with the CLI
-installed by `install.ps1 -Desktop`; the trusted pipe, native notifications, tray, `harness://`
+installed by `install.ps1 -Desktop`; the trusted pipe, native notifications, `harness://`
 links and self-install are still being added (see
 [the design](../docs/superpowers/specs/2026-10-18-windows-desktop-design.md)).
 Native embedded harness viewers require macOS;
@@ -346,7 +348,7 @@ This requires the companion CLI support for `agent_create.codexHome`. Older CLIs
 show update guidance and keep default launches available; Desktop refuses an
 explicit profile when support is missing rather than silently using another login.
 
-## Local and production terminal E2E
+## Local terminal E2E
 
 The terminal E2E scripts exercise this desktop client together with source
 checkouts of the Harness backend and CLI. The CLI is this repo's own `cli/`;
@@ -368,11 +370,7 @@ this repo's root, i.e. `desktop/..`).
 ```bash
 bash scripts/start-terminal-local-manual.sh
 bash scripts/test-terminal-local-e2e.sh
-PROD_TERMINAL_E2E=1 ... bash scripts/test-terminal-prod-e2e.sh
 ```
-
-The production script deliberately requires release, deployment, machine, and
-commit evidence before it sends terminal traffic to production.
 
 ## Autonomous device pairing
 
@@ -414,7 +412,7 @@ public GCS release bucket. Release commands stay in this repository:
 
 ```bash
 make upload-desktop           # macOS
-make upload-node-runtime ARGS="24.22.2"
+make upload-node-runtime ARGS="24.22.3"   # needs gpgv (GnuPG)
 ```
 
 See [RELEASE.md](RELEASE.md) for signing, notarization, versioning, managed

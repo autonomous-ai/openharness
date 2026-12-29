@@ -1,9 +1,11 @@
 // Stress replay of the 2026-10-11 03:28 freeze: tabs being created/switched fast in the desktop app. Feeds the real
 // pro_app_* callbacks (what pro_cable calls after parsing) with swarms of 1..24 tabs, tiles 0/2, a 1-agent roster,
-// focus to agents in / not in the tabs, library pages, touches, Needs you frames, whole texts, Clarify answers and taps
-// on what was drawn (the card's buttons while it is up); after every feed it runs the render task's body
-// (tick, take_scene, next_wake_ms) and rasters the whole scene. A SIGALRM per step catches a hang and prints what
-// was on screen. Build: test/stress_pro_app.sh.
+// focus to agents in / not in the tabs, library pages, touches, swipes, the side button, Needs you frames, whole texts,
+// Clarify answers, taps on what was drawn (the card's buttons while it is up, the pet's two asks while they are open), holds
+// on the pet that open them (#5643) and their answers, clock frames and the voice's results, over a
+// recorder that keeps a voice open across feeds; after every feed it runs the render task's body (tick, take_scene,
+// next_wake_ms) and rasters the whole scene. A SIGALRM per step catches a hang and prints what was on screen.
+// Build: test/stress_pro_app.sh.
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +15,7 @@
 #include "app/pro_app.h"
 #include "app/pro_touch.h"
 #include "app/pro_voice.h"
+#include "board/power.h"
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
 #include "pro_app_api.h"
@@ -21,6 +24,7 @@
 #include "pro_frame.h"
 #include "sys/config_store.h"
 #include "sys/ram_telemetry.h"
+#include "sys/cpu_load.h"
 
 #include "esp_heap_caps.h"
 #include "esp_task_wdt.h"
@@ -55,13 +59,17 @@ bool config_load_muted(void) { return true; }
 void audio_beep(void) {}
 bool pro_cable_send_notif_read(const char *a, const char *t) { (void)a; (void)t; return true; }
 bool pro_settings_muted(void) { return true; }
-void ram_telemetry_periodic(const char *tag) { (void)tag; }
+void ram_telemetry_periodic(const char *tag, const field_measures_t *m) { (void)tag; (void)m; }
+void cpu_load_sample(cpu_snapshot_t *out) { memset(out, 0, sizeof *out); }
+void power_read_supply(void) {}
 bool fw_was_updated(char *version, size_t cap) { (void)version; (void)cap; return false; }
+bool fw_update_unconfirmed(void) { return false; }
 void pro_frame_init(void) {}
 uint32_t pro_frame_present(const ht_scene_t *p, const ht_scene_t *n, uint32_t *px) { (void)p; (void)n; if (px) *px = 1; return 0; }
 void pro_display_set_brightness(uint8_t l) { (void)l; }
 void pro_display_power(bool on) { (void)on; }
 pro_touch_sample_t pro_touch_poll(int *x, int *y) { (void)x; (void)y; return PRO_TOUCH_NONE; }
+bool pro_touch_wait(uint32_t timeout_ms) { (void)timeout_ms; return false; }
 bool pro_cable_send_open(const char *id, const char *row, bool swipe) { CHECK(LOCK_DEPTH == 0); (void)id; (void)row; (void)swipe; return true; }
 static int g_picks;
 bool pro_cable_send_app_pick(const char *app) { CHECK(LOCK_DEPTH == 0); (void)app; g_picks++; return true; }
@@ -81,19 +89,57 @@ bool pro_cable_clarify(const char *id, const char *request) {
     g_clarifies++;
     return rnd() % 8 != 0;   // now and then the send does not go
 }
+bool pro_cable_needs_ignore_supported(void) { return rnd() % 4 != 0; }   // now and then a welcome without needsIgnore
+static int g_ignores;   // the ✕'s needs.ignore sends, printed so the run shows that path ran
+bool pro_cable_needs_ignore(const char *id) { CHECK(LOCK_DEPTH == 0 && id && id[0]); g_ignores++; return rnd() % 8 != 0; }
+bool pro_cable_needs_pick(const char *id, const char *key) { CHECK(LOCK_DEPTH == 0 && id && id[0] && key); return rnd() % 8 != 0; }
+static char ask_agent[ID_MAX], ask_kind[8];   // the last ask sent, which a later step answers
+static int g_asks;
+bool pro_cable_ask(const char *agent, const char *ask) {
+    CHECK(LOCK_DEPTH == 0 && agent && agent[0] && ask);
+    snprintf(ask_agent, sizeof ask_agent, "%s", agent);
+    snprintf(ask_kind, sizeof ask_kind, "%s", ask);
+    g_asks++;
+    return rnd() % 8 != 0;   // now and then the send does not go
+}
 uint32_t esp_random(void) { static uint32_t n; return n++; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
+void cable_link_sender(cable_sender_t who) { (void)who; }
+void cable_link_sender_max_take(uint32_t max_us[CABLE_SENDERS]) { memset(max_us, 0, CABLE_SENDERS * sizeof max_us[0]); }
+uint32_t cable_link_send_max_take(void) { return 0; }
 uint32_t pro_cable_seq_gaps(void) { return 0; }
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown = 0; }
-void pro_voice_begin(const char *agent, const char *reply) { (void)agent; (void)reply; }
-void pro_voice_end(bool send) { (void)send; }
-bool pro_voice_open(void) { return false; }
+// The recorder as a state (pro_voice.h), so a voice stays open across feeds: a start (refused now and then, or while one is in
+// flight) whose recorder starts by the next tick, a stop that sends or discards, the result that closes it, and the 600 s cap
+// now and then.
+static struct { bool open, pending, waiting; } V;
+void pro_voice_begin(const char *agent, const char *reply, const char *upload) {
+    (void)upload;
+    CHECK(LOCK_DEPTH == 0);
+    (void)agent; (void)reply;
+    if (V.open || rnd() % 8 == 0) return;
+    V.open = V.pending = true;
+    V.waiting = false;
+}
+void pro_voice_end(bool send) {
+    CHECK(LOCK_DEPTH == 0);
+    if (!V.open) return;
+    if (send && !V.pending) { V.waiting = true; return; }
+    V.open = V.pending = V.waiting = false;
+}
+bool pro_voice_open(void) { return V.open; }
 unsigned pro_rec_level(void) { return 0; }
-bool pro_voice_start_pending(void) { return false; }
-bool pro_voice_waiting(void) { return false; }
-void pro_voice_close(void) {}
-void pro_voice_link_lost(void) {}
-void pro_voice_tick(uint32_t t) { (void)t; }
+bool pro_voice_start_pending(void) { return V.pending; }
+bool pro_voice_waiting(void) { return V.waiting; }
+void pro_voice_close(void) { CHECK(LOCK_DEPTH == 0); V.open = V.pending = V.waiting = false; }
+void pro_voice_link_lost(void) { CHECK(LOCK_DEPTH == 0); V.open = V.pending = V.waiting = false; }
+void pro_voice_tick(uint32_t t) {
+    (void)t;
+    CHECK(LOCK_DEPTH == 0);
+    if (!V.open) return;
+    V.pending = false;
+    if (!V.waiting && rnd() % 64 == 0) V.waiting = true;   // the cap: stopped and sent
+}
 
 static ht_scene_t scene;
 static uint16_t px[720 * 720];
@@ -101,6 +147,7 @@ static volatile const char *g_phase = "init";
 static volatile int g_step;
 static volatile uint32_t g_wake_min = 0xffffffff, g_zero_wakes;
 static long g_views[16], g_maxtabs, g_card_frames;
+static long g_results;
 
 static void on_alarm(int sig)
 {
@@ -174,8 +221,8 @@ static void send_agents(int a)
     pro_app_agents(&r, 1, false, true);
 }
 
-// The welcome's apps.switch and the daemon's app list: Home has the Tabs | Apps pill, so random taps choose Apps and pick
-// cards while the other feeds run.
+// The welcome's apps.switch and the daemon's app list: Home lists the Harness card and the app cards, so random taps open
+// the tabs, choose Apps and pick cards while the other feeds run.
 static void send_apps(void)
 {
     static const cable_app_t apps[3] = {{"harness", "Harness", 3, 0, 1}, {"codex", "ChatGPT", 2, 0, 1}, {"vscode", "VS Code", 1, 0, 0}};
@@ -222,7 +269,7 @@ static void send_needs(void)
         r->take = rnd() % 2;
         r->ring = rnd() % 4 == 0;
     }
-    pro_app_needs(need_rows, n, n + (int)(rnd() % 3));
+    pro_app_needs(need_rows, n);
 }
 
 // A whole text, for the page on the glass or any row id; up to the daemon's 959 B.
@@ -249,6 +296,27 @@ static void answer_clarify(void)
     if (rnd() % 2) clarify_req[0] = 0;
 }
 
+// The pet held still for its hold (#5643), sampled as the touch task reads a held finger, then lifted: the two open.
+static void hold_pet(void)
+{
+    for (int i = 0; i < U.frame.hit_count; i++) {
+        const pod_hit_t *h = &U.frame.hits[i];
+        if (h->action != POD_A_PET) continue;
+        const int x = h->x + h->w / 2, y = h->y + h->h / 2;
+        for (uint32_t held = 0; held <= POD_ASK_HOLD_MS; held += 20) { pro_app_touch(true, x, y); now += 20; }
+        pro_app_touch(false, x, y);
+        return;
+    }
+}
+
+// The daemon's answer to the last ask, ok or not, sometimes again or for another agent.
+static void answer_ask(void)
+{
+    if (!ask_agent[0]) return;
+    pro_app_ask_done(rnd() % 8 ? ask_agent : agent_id[rnd() % 400], ask_kind, rnd() % 2);
+    if (rnd() % 2) ask_agent[0] = 0;
+}
+
 // A tap on the middle of something the last frame drew: Reply, Clarify, ✕ and the letter while the card is up.
 static void tap_drawn(void)
 {
@@ -256,6 +324,28 @@ static void tap_drawn(void)
     const pod_hit_t *h = &U.frame.hits[rnd() % (unsigned)U.frame.hit_count];
     const int x = h->x + h->w / 2, y = h->y + h->h / 2;
     pro_app_touch(true, x, y); now += 40; pro_app_touch(false, x, y);
+}
+
+// A swipe in a few moves: up from the bottom zone (Home from a room), down from the top edge (Notices), or sideways (pages and
+// panes).
+static void swipe(void)
+{
+    static const int path[4][4] = {{360, 680, 360, 480}, {360, 20, 360, 200}, {560, 360, 200, 365}, {160, 360, 520, 355}};
+    const int *p = path[rnd() % 4];
+    for (int i = 0; i <= 4; i++) {
+        pro_app_touch(true, p[0] + (p[2] - p[0]) * i / 4, p[1] + (p[3] - p[1]) * i / 4);
+        now += 16;
+    }
+    pro_app_touch(false, p[2], p[3]);
+}
+
+// The daemon's answer to the open voice: reached (once sent) or an error, the latter also while it records (a refused clip).
+static void answer_voice(void)
+{
+    if (!V.open) return;
+    const bool ok = V.waiting && rnd() % 3;
+    pro_app_voice_result(ok ? PRO_VOICE_OK : PRO_VOICE_ERROR, ok ? agent_id[roster_agent] : rnd() % 2 ? "Didn't catch that" : "Quota", NULL);
+    g_results++;
 }
 
 int main(int argc, char **argv)
@@ -268,12 +358,13 @@ int main(int argc, char **argv)
     pro_app_link(true, "Diego's Mac");
     send_apps();
     pro_app_needs_on(true, true);
+    pro_app_asks_on(true);
     render_pass();
     for (long it = 0; it < iters; it++) {
         g_step = (int)it;
         alarm(2);
         int base = (int)(it / 7);
-        switch (rnd() % 14) {
+        switch (rnd() % 20) {
         case 0: case 1: case 2: {   // the 03:28 burst: new tab, agents, focus, swarms 0 tiles then 2 tiles
             if (ntabs < SWARMS_MAX && rnd() % 3 == 0) ntabs++;
             if (rnd() % 40 == 0) ntabs = 1 + (int)(rnd() % SWARMS_MAX);
@@ -299,12 +390,18 @@ int main(int argc, char **argv)
             pro_app_turn(agent_id[roster_agent], k[rnd() % 5], "Reading files", -1);
             break;
         }
-        case 8: if (rnd() % 50 == 0) { pro_app_link(false, NULL); pro_app_link(true, "Diego's Mac"); send_apps(); pro_app_needs_on(true, true); } break;
+        case 8: if (rnd() % 50 == 0) { pro_app_link(false, NULL); pro_app_link(true, "Diego's Mac"); send_apps(); pro_app_needs_on(true, true); pro_app_asks_on(rnd() % 8 != 0); } break;
         case 9: send_needs(); break;
         case 10: send_needs_text(); break;
         case 11: answer_clarify(); break;
         case 12: tap_drawn(); break;
-        default: break;
+        case 13: pro_app_wall(1796812920u + rnd() % 86400, (int)(rnd() % 1561) - 720); break;
+        case 14: answer_voice(); break;
+        case 15: swipe(); break;
+        case 16: pro_app_button_press(); break;
+        case 17: hold_pet(); break;
+        case 18: answer_ask(); break;
+        case 19: if (rnd() % 8 == 0) pro_app_sleep(PRO_SLEEP_BUTTON); else pro_app_wake(PRO_WAKE_TOUCH); break;
         }
         CHECK(LOCK_DEPTH == 0);
         render_pass();
@@ -315,6 +412,7 @@ int main(int argc, char **argv)
     printf("stress_pro_app: %ld steps, no hang; min wake %u ms, zero wakes %u, picks %d\n", iters, (unsigned)g_wake_min, (unsigned)g_zero_wakes, g_picks);
     printf("frames per view:");
     for (int v = 0; v < 16; v++) if (g_views[v]) printf(" v%d=%ld", v, g_views[v]);
-    printf("; most tabs %ld; card frames %ld, Clarify presses %d\n", g_maxtabs, g_card_frames, g_clarifies);
+    printf("; most tabs %ld; card frames %ld, Clarify presses %d, needs.ignore sends %d, voice results %ld, asks %d\n", g_maxtabs,
+           g_card_frames, g_clarifies, g_ignores, g_results, g_asks);
     return 0;
 }

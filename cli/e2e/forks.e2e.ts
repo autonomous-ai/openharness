@@ -7,11 +7,14 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, type Frame } from './harness/client.js'
-import { IsolatedDaemon, until } from './harness/daemon.js'
+import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
 
 type Engine = 'claude' | 'codex'
 const engines: Engine[] = ['claude', 'codex']
 
+/** A grid as the models service resolves one (gridLaunchWire.ts GridLaunchOverride): the fake engine never calls it. */
+const GRID = { networkId: 'net-fixture', networkName: 'fixture-grid', baseUrl: 'https://fixture.invalid/g/net-fixture/relay',
+  apiKey: 'fixture-key', model: 'deepseek-4.1-flash', contextWindow: 131072 }
 const rows = async (client: LocalClient) =>
   (await client.request<{ agents: Array<Record<string, any>> }>('agents_list', { includeStopped: true }, 30_000)).agents
 const row = async (client: LocalClient, agentId: string) => (await rows(client)).find((agent) => agent.id === agentId)
@@ -112,38 +115,40 @@ describe('forks at their edges', () => {
   })
 
   // A Codex agent moved back off a grid relaunches on the model it had before (the row's
-  // `subscriptionModel`, `-m`) and on its own provider (`-c model_provider=…`), as a restart and a resume
-  // build it (launch.ts `relaunchOverrides`). A fork was launched without either, and came back on Codex's
-  // default model.
+  // `subscriptionModel`, `-m`) and on its own provider (`-c model_provider=…`) (retarget.ts), and its fork is built
+  // the same way (launch.ts `relaunchOverrides`). A fork was launched without either, and came back on Codex's
+  // default model. Home, the agent runs that model, so its restart, which passes what the conversation runs (#6038),
+  // keeps it.
   it('codex: a fork of an agent moved back to its own login runs on that agent\'s model, as its restart does', async () => {
     const d = await fresh()
-    let client = await LocalClient.connect(d)
+    const client = await LocalClient.connect(d)
+    // The catalog Codex's `/model` lists, so the agent can be put on a model that isn't Codex's default (gpt-6): a launch
+    // that names no model is then told apart.
+    writeFileSync(join(d.engineConfig.codexHome, 'models_cache.json'), readFileSync(join(CLI_ROOT, 'src/lib/__fixtures__/codex-home-0.160/models_cache.json')))
     const source = await create(d, client, 'codex', 'fork-own-login')
-    await turn(client, source.id, 'before the move back')
     // The model the agent runs, as the frame names it (`runtime-v1:<session>:codex:<model>@<effort>`).
     const model = async (agentId: string) => /:codex:([^@]+)@/.exec(String((await row(client, agentId))?.selectedModel))?.[1]
-    expect(await model(source.id)).toBe('gpt-6')
-    client.close()
-    await d.stop()
-    // What a move back off a grid leaves on the row (retarget.ts `confirmLaunch`): the model to come
-    // back to. No grid is reachable from a test, so the row is given what that move would have written.
-    const file = join(d.dataDir, 'registry.json')
-    const saved = JSON.parse(readFileSync(file, 'utf8')) as Array<Record<string, unknown>>
-    const entry = saved.find((one) => one.agentId === source.id)
-    expect(entry, JSON.stringify(saved)).toBeTruthy()
-    entry!.subscriptionModel = 'gpt-6-mini'
-    writeFileSync(file, JSON.stringify(saved))
-    await d.start()
-    client = await LocalClient.connect(d)
+    await turn(client, source.id, 'before the switch')
+    const switched = await client.request('agent_update', { agentId: source.id, selectedModel: `runtime-v1:${source.id}:codex:gpt-6-luna@high` }, 45_000)
+    expect(switched.error, JSON.stringify(switched)).toBeUndefined()
+    await turn(client, source.id, 'before the move')
+    expect(await model(source.id)).toBe('gpt-6-luna')
+    // Onto a grid (the fake engine never calls it) and back: the move home relaunches on the remembered model.
+    expect(await client.request('agent_retarget', { agentId: source.id, grid: GRID }, 60_000)).toMatchObject({ retargeted: true })
     await bound(client, source.id)
+    await turn(client, source.id, 'on the grid')
+    expect(await client.request('agent_retarget', { agentId: source.id, clearGrid: true }, 60_000)).toMatchObject({ retargeted: true })
+    await bound(client, source.id)
+    await turn(client, source.id, 'home again')
+    expect(await model(source.id)).toBe('gpt-6-luna')
     const child = await fork(client, source.id, 'the fork')
     await turn(client, child.id, 'in the fork')
-    expect(await model(child.id)).toBe('gpt-6-mini')
+    expect(await model(child.id)).toBe('gpt-6-luna')
     // The same model a restart of the source comes back on.
     expect((await client.request('agent_restart', { agentId: source.id }, 90_000)).error).toBeUndefined()
     await bound(client, source.id)
     await turn(client, source.id, 'after the restart')
-    expect(await model(source.id)).toBe('gpt-6-mini')
+    expect(await model(source.id)).toBe('gpt-6-luna')
     client.close()
   })
 

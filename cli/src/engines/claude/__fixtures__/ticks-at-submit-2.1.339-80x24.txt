@@ -1,0 +1,24 @@
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;246mv2.1.339
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;246mOpus 5.5 · API Usage Billing
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;246m/tmp/htmux-LxVlbt/projects/real
+
+
+[48;5;237m❯ [38;5;231mDO:AskUserQuestion {"questions":[{"question":"Which fruits go [39m                
+  [38;5;231min?","header":"Fruits","options":[{"label":"Apple","description":"Apple it [39m   
+  [38;5;231mis"},{"label":"Pear","description":"Pear it [39m                                  
+  [38;5;231mis"},{"label":"Plum","description":"Plum it is"}],"multiSelect":true}]} WAIT4[39m 
+
+[49m────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m[38;5;246m · [39mFruits
+
+  Which fruits go in?
+    [38;5;246m1.[39m [38;5;114m[✔][39m Apple                                                              
+           [38;5;246mApple it is
+[39m    [38;5;246m2.[39m [ ] Pear
+           [38;5;246mPear it is[39m                                                       
+    [38;5;246m3.[39m [ ] Plum                                                               
+           [38;5;246mPlum it is[39m                                                           
+    [38;5;246m4. [39m[ ] [38;5;246mType something else[39m                      
+  [38;5;153m❯[39m    [1m[38;5;153mSubmit[0m                                                                   
+
+  [38;5;246m↑/↓ to navigate · Enter to confirm · Esc to cancel

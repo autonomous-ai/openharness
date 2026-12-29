@@ -6,6 +6,10 @@
  */
 import type { clearDeleted as clearDeletedFn, markDeleted as markDeletedFn } from '../../lib/deletedSessions.js'
 import { PurgeAgentService, type PurgeDeps } from '../../lib/purgeAgentService.js'
+import { existsSync } from 'node:fs'
+import { dirname, isAbsolute } from 'node:path'
+import type { SessionStoreEngine } from '../../engines/sessionStoreContracts.js'
+import { within } from '../../lib/pathContainment.js'
 import type { registry, RegisteredSession } from '../../lib/registry.js'
 import { createResumeAgentService, type ResumeAgentServiceDeps } from '../../lib/resumeAgentService.js'
 import { moveHeldLine } from '../../lib/hostMove/moveAgent.js'
@@ -17,6 +21,7 @@ import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
 
 import { WORKSPACES_OFF, type WorkspacesPort } from '../api.js'
 import type { ResumeAgent } from './launches.js'
+import { carried } from './restartHome.js'
 import { GUEST_HARNESS_REFUSAL } from '../guestPolicy.js'
 
 export interface LifecycleDeps {
@@ -32,10 +37,12 @@ export interface LifecycleDeps {
   /** The backend that holds a pane (`terminals.backendFor`): stop closes, and resume asks about, each pane on its own. */
   backendFor: (runtime: Parameters<StopAgentServiceDeps['backendFor']>[0]) =>
     (ReturnType<StopAgentServiceDeps['backendFor']> & ReturnType<ResumeAgentServiceDeps['backendFor']>) | undefined
+  serverOf: StopAgentServiceDeps['serverOf']
   agentReconciler: StopAgentServiceDeps['agentReconciler']
   forgetSession: StopAgentServiceDeps['forgetSession']
   stopNative: StopAgentServiceDeps['stopNative']
-  /** Whether a fresh read of the agent's pane shows its engine waiting at the folder-trust question (main.ts reads the screen). */
+  /** Whether a fresh read of the agent's pane shows a screen its engine draws before any conversation (main.ts reads the
+   *  screen, #5640). */
   atFolderTrust?: (session: RegisteredSession) => Promise<boolean>
   /** The same, for an idle pane with an empty composer (a restored agent that never started a conversation). */
   atEmptyComposer?: (session: RegisteredSession) => Promise<boolean>
@@ -70,9 +77,9 @@ export interface LifecycleDeps {
    *  (core/agentLife.ts `stopped`): the harnesses it started close with it (services/agentCleanup.ts). Its browser hears
    *  that it ended from the forget the stop ends with, as for every other way an agent ends. */
   stopped?: (agentId: string) => void
-  /** An agent was purged, with [sessionIds], every conversation it had: gone for good, and the services that follow
-   *  agents hear it (core/agentLife.ts `purged`): its search entries go, and so do its agent browser's profile. A stop
-   *  keeps the profile, so the login survives a resume. */
+  /** An agent was purged, with [sessionIds], every conversation it had that no other harness has: gone for good, and
+   *  the services that follow agents hear it (core/agentLife.ts `purged`): its search entries go, and so do its agent
+   *  browser's profile. A stop keeps the profile, so the login survives a resume. */
   purged?: (agentId: string, sessionIds: string[]) => void
   /** An agent a move a dead daemon left may still run beside (main.ts `moveHeld`): no engine of it starts this start. */
   moveHeld?: (agentId: string) => boolean
@@ -83,7 +90,7 @@ export interface LifecycleDeps {
 export const TOLD_NOT_ERASED = 'Harness could not erase what this harness was told, so nothing was deleted.'
 
 export function createAgentLifecycle({
-  registry, stoppedAgents, restartJobs, createBackend, noBackendCode, backendFor, agentReconciler, forgetSession, markDeleted, clearDeleted, stopNative, settlePane, cancelExternal,
+  registry, stoppedAgents, restartJobs, createBackend, noBackendCode, backendFor, serverOf, agentReconciler, forgetSession, markDeleted, clearDeleted, stopNative, settlePane, cancelExternal,
   sessionCheckpoints, mirror, forgetTold, scrubCreated, workspaces, send, pinnedControls, retainExitedSession, announceSession,
   relaunchOverrides, prepareSessionResume, stopBackgroundJob, refreshGridWebSearch, attach, attachSession, relaunchMarks, stopped, purged, atFolderTrust, atEmptyComposer, moveHeld,
 }: LifecycleDeps) {
@@ -94,7 +101,7 @@ export function createAgentLifecycle({
    */
   const stopJobs = new Map<string, Promise<void>>()
   const stop = createStopAgentService({
-    registry, stoppedAgents, restartJobs, stopJobs, backendFor, agentReconciler,
+    registry, stoppedAgents, restartJobs, stopJobs, backendFor, serverOf, agentReconciler,
     forgetSession, markDeleted, clearDeleted, stopNative, settlePane, cancelExternal,
   })
   /**
@@ -116,13 +123,13 @@ export function createAgentLifecycle({
     // The person reads what was not erased; the cleanup's log has why (services/agentCleanup.ts).
     eraseFirst: async (s) => { if (!await forgetTold(s.agentId)) throw new Error(TOLD_NOT_ERASED) },
     eraseRecords: async (s) => { await scrubCreated(s.agentId) },
-    deleted: async s => {
-      // Every conversation the harness had: a run that moved on (`/new`) leaves nothing under its earlier keys.
-      const keys = [s.sessionId, ...(s.earlierSessionIds ?? [])].filter(Boolean)
-      for (const key of keys) mirror.deleteHistory(key)
-      await registry.deleteSavedNames([s.agentId, ...keys])
+    deleted: async (s, conversations) => {
+      // Every conversation the harness had that no other harness here has: a run that moved on (`/new`) leaves nothing
+      // under its earlier keys, and a harness on the same conversation keeps its recaps, names and search entries (#4901).
+      for (const key of conversations) mirror.deleteHistory(key)
+      await registry.deleteSavedNames([s.agentId, ...conversations])
       send({ type: 'agent_deleted', payload: { agentId: s.agentId, retained: false } })
-      purged?.(s.agentId, keys)
+      purged?.(s.agentId, conversations)
     },
   })
 
@@ -230,4 +237,63 @@ export function createPurgeRequest({ purgeAgentService, invalidateStorage }: {
         reply(result)
       }, () => reply({ error: 'DELETE_FAILED' }))
   }
+}
+
+/** The longest path `agent_saved_home` takes: a longer one is no folder of this computer's. */
+const PATH_MAX = 4096
+const isPath = (value: unknown): value is string => typeof value === 'string' && value.length <= PATH_MAX && isAbsolute(value) && !value.includes('\0')
+
+/**
+ * Answers `agent_saved_home`: a stopped agent's record goes to System default, as the account it was on is taken off
+ * (services/accounts.ts `remove`, #5895). Its engine's home becomes none, so a resume or a restart comes back on System
+ * default, in its conversation there: at the same place under System default's home as under the account's, where a switch
+ * puts it (accounts/switcher.ts `carry`). That place is the core's to say, never the asker's: a path asked with is refused.
+ * The conversation has to be there already, but for one never written, which goes where it would be. Only a record on
+ * `home` now moves: by its own home, or, where it names none, by where its conversation is. One that runs, or is being
+ * resumed, is refused. Asked again, it is done once: a record there already is answered done, and nothing is written.
+ * Its refusals are codes the usage contract names already (lib/productUsageContract.ts `LAUNCH_ERROR_CODES`).
+ */
+export function createSavedHomeRequest({ live, stopped, standard }: {
+  live: (agentId: string) => RegisteredSession | undefined
+  stopped: Pick<StoppedAgentStore, 'get' | 'patch' | 'resumeReservedAt'>
+  /** [engine]'s System default home (restartHome.ts `defaultHome`); null while it can't be read. */
+  standard: (engine: SessionStoreEngine) => Promise<string | null>
+}) {
+  const runs = (agentId: string) => live(agentId) !== undefined || stopped.resumeReservedAt(agentId) !== null
+  return async (payload: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    const { agentId, home } = payload
+    if (typeof agentId !== 'string' || !isPath(home) || 'transcriptPath' in payload) return { error: 'INVALID_REQUEST' }
+    if (runs(agentId)) return { error: 'AGENT_BUSY' }
+    try {
+      const saved = stopped.get(agentId)
+      if (saved?.engine !== 'claude' && saved?.engine !== 'codex') return { error: 'AGENT_NOT_FOUND' }
+      const { engine } = saved, field = engine === 'codex' ? 'codexHome' : 'claudeHome', own = saved[field] ?? null
+      const path = saved.transcriptPath ?? null, to = await standard(engine)
+      if (to === null) return notOnDefault(engine, 'no home')
+      if (own === null && (path === null || within(to, path))) return { ok: true }
+      if (own !== home && !(own === null && path !== null && within(home, path))) return { error: 'INVALID_HOME' }
+      const place = path === null ? null : await placeOnDefault(engine, path, home, to)
+      if (place === undefined) return notOnDefault(engine, 'no conversation')
+      // It may have been resumed meanwhile.
+      if (runs(agentId)) return { error: 'AGENT_BUSY' }
+      stopped.patch(agentId, { [field]: null, transcriptPath: place })
+      console.log(`[agents] stopped ${engine} · to System default`)
+      return { ok: true }
+    // The store could not be read or written now: another ask may be.
+    } catch { return { error: 'UNAVAILABLE' } }
+  }
+}
+
+function notOnDefault(engine: SessionStoreEngine, why: string): Record<string, unknown> {
+  console.log(`[agents] stopped ${engine} · not to System default · ${why}`)
+  return { error: 'CONVERSATION_NOT_COPIED' }
+}
+
+/** [path], a conversation of the home [from], at its place under System default's home [to]; undefined where it has none, or
+ *  is not there while [path] is. One never written is in neither, and goes where it would be. */
+async function placeOnDefault(engine: SessionStoreEngine, path: string, from: string, to: string): Promise<string | undefined> {
+  if (await folderNotAnswering(to) || await folderNotAnswering(dirname(path))) return undefined
+  const place = carried(engine, path, from, to)
+  if (place === null || !within(to, place)) return undefined
+  return existsSync(path) && !existsSync(place) ? undefined : place
 }

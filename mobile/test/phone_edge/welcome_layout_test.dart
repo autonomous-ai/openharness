@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/agent_home.dart';
@@ -91,7 +92,7 @@ void main() {
       // The keyboard's own `go`: with it up on a small phone, the button can be below the fold.
       await tester.testTextInput.receiveAction(TextInputAction.go);
       await frames(tester);
-      await tester.enterText(find.byType(TextField), '1234');
+      await tester.enterText(find.byType(TextField), '123456');
       await frames(tester);
       expect(find.textContaining('expired'), findsOneWidget);
       lowerKeyboard(tester);
@@ -161,6 +162,23 @@ void main() {
         scale,
         brightness,
       );
+      // Its hint reads whole, at the largest text on the narrowest phone too.
+      final field = find.byKey(const Key('remote-password-connect-field'));
+      if (field.evaluate().isEmpty) {
+        await tester.scrollUntilVisible(
+          field,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+      }
+      final hint = tester.renderObject<RenderParagraph>(
+        find.text('Phone password'),
+      );
+      expect(hint.didExceedMaxLines, isFalse);
+      expect(
+        hint.size.width,
+        greaterThanOrEqualTo(hint.getMaxIntrinsicWidth(double.infinity) - 0.5),
+      );
       await tapInView(tester, find.text('Unlock'));
       await frames(tester, count: 1);
       expect(find.text('✗ Enter the password first.'), findsOneWidget);
@@ -218,8 +236,6 @@ void main() {
             color: Tty.of(context).ground,
             child: FocusHints(
               micBottom: 34 + 4 + 30,
-              // As the terminal has them: the notification prompt after, and its line with them.
-              onDone: () {},
               store: FocusHintsSeen(
                 storage: MemoryKeyValueStore()
                   ..values['phone_focus_hints_v1'] = 'again',

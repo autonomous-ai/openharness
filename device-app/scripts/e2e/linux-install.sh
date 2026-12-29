@@ -162,7 +162,7 @@ mapfile -t installed < <(fuse2_installed)
 if [[ ${#installed[@]} -gt 0 ]]; then sudo apt-get -q remove -y "${installed[@]}" >/dev/null; fi
 if ! command -v fusermount3 >/dev/null; then
   echo "note: fusermount3 was missing: fuse3 installed"
-  sudo bash "$repo/scripts/apt-install.sh" fuse3 >/dev/null
+  sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash "$repo/scripts/apt-install.sh" fuse3 >/dev/null
 fi
 [[ -z "$(fuse2_installed)" ]] || fail "libfuse2 is not on this computer: dpkg still has $(fuse2_installed)"
 # No list is a failure, never a pass.

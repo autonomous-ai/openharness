@@ -1,5 +1,6 @@
 {
   "need": "need",
+  "shape": "non-code",
   "kind": "go-no-go",
   "prompt": "The booking API's load test is booked in Loadkestrel; get it ready so it can run (docs/loadtest-plan.md).",
   "ask": "Go for the booking API load test in Loadkestrel? Its abort rule isn't agreed: Payments' 0.5% errors or our 2%?",

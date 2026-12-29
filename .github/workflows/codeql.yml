@@ -1,0 +1,62 @@
+name: CodeQL
+
+# Once a week on main, and by hand (#6224). It ran on every push and pull request: a push took it 50 to 57 minutes, a
+# pull request waited 10 to 15 minutes more for it, and its databases pushed CI's own caches out of the Actions cache.
+# The languages and the query suite are the ones GitHub's default setup had (`default`, threat model `remote`); each
+# result keeps the default setup's category, so an alert stays the same alert. GitHub refuses this upload while the
+# default setup is on: it is switched off when this is merged.
+on:
+  schedule:
+    # Sunday 10:29 UTC: no nightly (06:17, 06:47), no weekly report (Monday 05:23) and no hook trust run (Monday
+    # 03:41) beside it, and no pull request waits for a runner on a Sunday.
+    - cron: '29 10 * * 0'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: codeql
+  cancel-in-progress: false
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    # A language that dies is started again by hand; the others run on.
+    timeout-minutes: ${{ matrix.minutes }}
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # Minutes: the default setup's run of 2026-12-25 (actions 1, c-cpp 3, python 3, rust 10, JavaScript and
+        # TypeScript 53; up to 57 before), with room for a slow runner.
+        include:
+          - language: actions
+            minutes: 20
+          - language: c-cpp
+            minutes: 20
+          - language: javascript-typescript
+            minutes: 100
+          - language: python
+            minutes: 20
+          - language: rust
+            minutes: 40
+    env:
+      # No overlay database: on main the action would otherwise make one and keep it in the Actions cache.
+      CODEQL_OVERLAY_DATABASE_MODE: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          # Nothing of it kept in the Actions cache.
+          dependency-caching: false
+          trap-caching: false
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}

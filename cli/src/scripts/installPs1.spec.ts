@@ -38,7 +38,7 @@ describe('install.ps1, as written', () => {
 
   it('installs harness.exe, a program, as the harness command: no batch file re-parses the arguments', () => {
     expect(source).not.toMatch(/@echo off|%\*/i)
-    expect(source).toContain("$HarnessPtyFiles = @('harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', 'harness-tui.exe')")
+    expect(source).toContain("$HarnessPtyFiles = @('harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe')")
     expect(source).toContain("$command = Join-Path $bin 'harness.exe'")
     // An earlier install's harness.cmd is removed, not left beside it.
     expect(source).toContain("$old = Join-Path $bin 'harness.cmd'")
@@ -120,8 +120,16 @@ describe('install.ps1, as written', () => {
     expect(done).toContain('This computer is signed in and Harness is running: nothing more to set up.')
   })
 
-  it('installs hn from the payload, as the same program by that name, and never a tmux', () => {
-    expect(source).toContain("(Join-Path $PtyFolder 'harness.exe') -Destination (Join-Path $bin 'hn.exe')")
+  // The terminal app is no longer on Windows (#5058): no hn.exe is laid, one an earlier install laid goes, and the
+  // payload it checks holds no harness-tui.exe.
+  it('lays no hn.exe and takes away an earlier one, checks no harness-tui.exe, and never a tmux', () => {
+    expect(source).not.toContain("-Destination (Join-Path $bin 'hn.exe')")
+    const command = source.match(/^function Install-HarnessCommand[\s\S]*?^}\r?$/m)?.[0] ?? ''
+    expect(command).toContain("$hn = Join-Path $bin 'hn.exe'")
+    // An archive published before it still holds harness-tui.exe: it goes before the folder moves into place.
+    const pty = source.match(/Test-HarnessPtyFolder \$unpacked[\s\S]*?Move-Item/)?.[0] ?? ''
+    expect(pty).toContain('foreach ($name in $HarnessRetiredPtyFiles)')
+    expect(source.match(/^\$HarnessPtyFiles = .*$/m)?.[0]).not.toContain('harness-tui.exe')
     expect(source).not.toMatch(/tmux/i)
   })
 
@@ -211,6 +219,42 @@ describe('install.ps1, as written', () => {
   it('keeps exactly one app-default line off in the CLI source', () => {
     expect(source.split(/\r?\n/).filter((line) => line.startsWith('$HarnessInstallApp ='))).toEqual(['$HarnessInstallApp = $false'])
     expect(source).toContain('if ($App -or $HarnessInstallApp) {')
+  })
+
+  // The desktop app is Tim; the CLI the rest of the script installs stays Harness. harness-install.exe says the
+  // same lines (installer/src/flow.rs).
+  it('names the desktop app Tim in -App, and only there', () => {
+    const app = source.match(/^function Install-HarnessApp[\s\S]*?^}\r?$/m)?.[0] ?? ''
+    for (const line of [
+      'Write-Host "Installing Tim $version for $platform"',
+      "$step = 'Downloading Tim'",
+      "$step = 'Unpacking Tim'",
+      "$step = 'Installing Tim'",
+      'Write-Host "Tim could not be installed. The step that failed: $step."',
+      "Write-Host '  Tim was installed and can be used.'",
+      'Write-Host "Tim $version is installed, and it is opening now."',
+    ]) {
+      expect(app).toContain(line)
+    }
+    expect(app).not.toMatch(/Harness desktop app/)
+    expect(source).toContain('Write-Host "Harness could not be installed. The step that failed: $step."')
+  })
+
+  // Tim's zips are on tim-*, their launcher Tim.exe. A manifest with none of them for this PC is one from before the
+  // bridge release (desktop/RELEASE.md): its old desktop-windows-* keys hold Harness's package, whose Harness.exe
+  // installs an app that moves itself to Tim. So a CLI released before the bridge still installs the app.
+  // harness-install.exe chooses the same (installer/src/model.rs, the shared entry vectors).
+  it('-App reads the tim-* keys, and the old keys with their Harness.exe only when there is none of Tim\'s', () => {
+    const select = source.match(/^function Select-HarnessAppEntry[\s\S]*?^}\r?$/m)?.[0] ?? ''
+    expect(select).toContain("@(@('tim-windows-arm64', 'tim-windows-x64'), 'Tim.exe'), @(@('desktop-windows-arm64', 'desktop-windows-x64'), 'Harness.exe')")
+    expect(select).toContain("@(@('tim-windows-x64'), 'Tim.exe'), @(@('desktop-windows-x64'), 'Harness.exe')")
+    expect(select).toContain('launcher = $launcher')
+    const app = source.match(/^function Install-HarnessApp[\s\S]*?^}\r?$/m)?.[0] ?? ''
+    expect(app).toContain('$launcher = Join-Path $folder $entry.launcher')
+    expect(app).toContain('throw "The download has no $($entry.launcher), so it is not the Tim app."')
+    // In the folder its launcher installs: Programs\Tim, or Programs\Harness for the old keys' Harness.exe.
+    expect(app).toContain("$installs = [IO.Path]::GetFileNameWithoutExtension([string]$entry.launcher)")
+    expect(app).toContain('Its log is launch.log, in Programs\\$installs under $env:LOCALAPPDATA.')
   })
 
   it('waits for the extracted launcher only, not the installed app it starts', () => {
@@ -428,7 +472,7 @@ describe.runIf(windows)('install.ps1 building blocks, in Windows PowerShell 5.1'
   it('names each terminal host file that is unsigned or signed by someone else, also under PowerShell 7\'s modules', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-ps1-sig-'))
     scratch.push(dir)
-    const names = ['harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', 'harness-tui.exe']
+    const names = ['harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe']
     for (const name of names) writeFileSync(join(dir, name), name)
     // Not programs at all: Windows reads no signature format there (UnknownError; an unsigned program is NotSigned).
     const unsigned = await ps(`Get-HarnessPtySignatureProblems '${dir}'`, {}, 'powershell7')
@@ -520,9 +564,10 @@ describe.runIf(windows)('install.ps1, installing for real from a local manifest'
    * that still runs (bytes after a program's end are ignored). [inbox] is the follower's inbox.mjs, named in the
    * manifest (with [inboxSha] in place of its digest); [rawInbox] is written as the manifest's `inbox` as it is, with
    * the fake inbox.mjs beside it, so a rule that took it would find a file to install. [warns]: its CLI writes a line to
-   * stderr at every command. [reason]: its `service install` writes that to stderr and exits 6.
+   * stderr at every command. [reason]: its `service install` writes that to stderr and exits 6. [ptyExtra]: more entries
+   * in the terminal host's zip, each a file or a folder holding one.
    */
-  function build(platform: string, overrides: { cliSha?: string; exeSuffix?: string; ptyVersion?: string; inbox?: string; inboxSha?: string; rawInbox?: unknown; warns?: boolean; reason?: string } = {}) {
+  function build(platform: string, overrides: { cliSha?: string; exeSuffix?: string; ptyVersion?: string; inbox?: string; inboxSha?: string; rawInbox?: unknown; warns?: boolean; reason?: string; ptyExtra?: Record<string, 'file' | 'folder'> } = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'harness-ps1-build-'))
     scratch.push(dir)
     const tar = join(process.env.SystemRoot!, 'System32', 'tar.exe')
@@ -531,9 +576,14 @@ describe.runIf(windows)('install.ps1, installing for real from a local manifest'
     writeFileSync(join(dir, 'src', archiveRoot, 'node.exe'), readFileSync(process.execPath))
     spawnSync(tar, ['-a', '-cf', join(dir, 'node.zip'), '-C', join(dir, 'src'), archiveRoot])
     mkdirSync(join(dir, 'payload'))
-    for (const name of ['harness-pty.exe', 'harness-launch.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', 'harness-tui.exe']) writeFileSync(join(dir, 'payload', name), name)
+    for (const name of ['harness-pty.exe', 'harness-launch.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe']) writeFileSync(join(dir, 'payload', name), name)
     writeFileSync(join(dir, 'payload', 'harness.exe'), Buffer.concat([harnessExe(), Buffer.from(overrides.exeSuffix ?? '')]))
-    spawnSync(tar, ['-a', '-cf', join(dir, 'pty.zip'), '-C', join(dir, 'payload'), 'harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', 'harness-tui.exe'])
+    const extra = Object.entries(overrides.ptyExtra ?? {})
+    for (const [name, kind] of extra) {
+      if (kind === 'file') writeFileSync(join(dir, 'payload', name), name)
+      else { mkdirSync(join(dir, 'payload', name)); writeFileSync(join(dir, 'payload', name, 'inside.dll'), name) }
+    }
+    spawnSync(tar, ['-a', '-cf', join(dir, 'pty.zip'), '-C', join(dir, 'payload'), 'harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', ...extra.map(([name]) => name)])
     writeFileSync(join(dir, 'cli.js'), [
       "import { existsSync } from 'node:fs'",
       'const a = process.argv.slice(2)',
@@ -724,6 +774,46 @@ describe.runIf(windows)('install.ps1, installing for real from a local manifest'
     expect(run.stdout).toContain('Harness could not be installed. The step that failed: Installing the Harness CLI.')
     expect(run.stdout).toContain('failed its checksum')
     expect(() => readFileSync(join(home, '.harness', 'cli', 'current'))).toThrow()
+  })
+
+  // The updater's rule (lib/windows/ptyPayload.ts PTY_PAYLOAD_FILES): exactly the payload's files, each a plain file,
+  // and an earlier release's harness-tui.exe only as a plain file, which goes before the folder moves into place.
+  it.each([
+    ['a file', { 'version.dll': 'file' }],
+    ['a folder', { 'more': 'folder' }],
+    ['a folder by the retired name', { 'harness-tui.exe': 'folder' }],
+  ] as const)('refuses a terminal host archive that holds %s more, and moves nothing into place', async (_kind, ptyExtra) => {
+    const home = profile()
+    const run = install(home, build(await platform(), { ptyExtra }), freshKey())
+    expect(run.status).toBe(1)
+    expect(run.stdout).toContain('The terminal host archive does not hold exactly harness-pty.exe, harness-launch.exe, harness.exe, conpty.dll, OpenConsole.exe, harness-serial.exe.')
+    expect(existsSync(join(home, '.harness', 'runtime', 'pty', '9.8.7'))).toBe(false)
+  })
+
+  it('takes an earlier archive that still holds harness-tui.exe, without it', async () => {
+    const home = profile()
+    const run = install(home, build(await platform(), { ptyExtra: { 'harness-tui.exe': 'file' } }), freshKey())
+    expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0)
+    expect(readdirSync(join(home, '.harness', 'runtime', 'pty', '9.8.7')).sort()).toEqual(
+      ['OpenConsole.exe', 'conpty.dll', 'harness-launch.exe', 'harness-pty.exe', 'harness-serial.exe', 'harness.exe'])
+  })
+
+  it('downloads a version folder again that holds anything more, and keeps one that holds only the retired file', async () => {
+    const key = await platform()
+    const home = profile()
+    const manifest = build(key)
+    expect(install(home, manifest, freshKey()).status).toBe(0)
+    const folder = join(home, '.harness', 'runtime', 'pty', '9.8.7')
+    writeFileSync(join(folder, 'version.dll'), 'more')
+    let run = install(home, manifest, freshKey())
+    expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0)
+    expect(run.stdout).toContain('Downloading the terminal host 9.8.7')
+    expect(existsSync(join(folder, 'version.dll'))).toBe(false)
+    // A folder an install before #5058 laid holds harness-tui.exe: complete, and not downloaded again.
+    writeFileSync(join(folder, 'harness-tui.exe'), 'hn')
+    run = install(home, manifest, freshKey())
+    expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0)
+    expect(run.stdout).not.toContain('Downloading the terminal host')
   })
 
   it.each(['-NoService', '-Desktop'])('refuses with %s, before it downloads anything, when computer-id cannot be opened', async (mode) => {
@@ -967,14 +1057,57 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
     return { command, calls: () => { try { return readFileSync(log, 'utf8').split(/\r?\n/).map((line) => line.trim()).filter(Boolean) } catch { return [] } } }
   }
   const last = (text: string) => text.split(/\r?\n/).at(-1)
+  /**
+   * Around one call: the call is timed (#5527, #5559), and START_LINE, in the call's finally, says how long it took and
+   * whether it threw: the call sets $returned as its last statement.
+   */
+  const STARTS = '$clock = [Diagnostics.Stopwatch]::StartNew(); $returned = $false'
+  const START_LINE = `"the restart took $($clock.ElapsedMilliseconds) ms$(if (-not $returned) { '; it threw' })"`
+  /**
+   * Why a restart over [harness] answered as it did, for a failure's message to name: the fake never ran `start` (no
+   * such line in its log), no restart line (the host ended before its finally), the call threw, `start` exited non-zero
+   * (no `status` after it), or `start` exited 0 and the status after it said safe mode. The exit code of `start` is read
+   * whole since #5754, so the calls say which.
+   */
+  function named(harness: { calls: () => string[] }, stdout: string, stderr: string) {
+    const calls = harness.calls()
+    const line = stdout.split(/\r?\n/).find((each) => each.startsWith('the restart took '))
+    const why = !calls.includes('start') ? 'the fake never ran start'
+      : !line ? 'no restart line'
+        : line.endsWith('; it threw') ? 'the call threw'
+          : calls.at(-1) === 'start' ? 'start exited non-zero' : 'start exited 0, then safe mode'
+    return { why, message: `${why}${line ? `; ${line}` : ''}; calls ${calls.join(' ')}; stdout ${stdout}; stderr ${stderr}` }
+  }
+  /** Restart-HarnessDaemon over [harness] with [args]: its answer, and why it answered so. */
+  async function restart(harness: { command: string; calls: () => string[] }, args = `-Before '1.0.0' -After '1.0.1'`) {
+    const run = await ps(`${STARTS}
+      try { $answer = Restart-HarnessDaemon -Command '${harness.command}' ${args}; $returned = $true } finally { ${START_LINE} }
+      $answer`)
+    return { run, answer: last(run.stdout), ...named(harness, run.stdout, run.stderr) }
+  }
   /** Register-HarnessService over [command]: what it printed, then how many answers it gave, and which. */
   const registers = (command: string) => ps(`$answers = @(Register-HarnessService -Command '${command}'); "answers: $($answers.Count) ($answers)"`)
 
   it('restarts a running daemon once when the version changed: stop, then start', async () => {
     const harness = fakeHarness('running - backend connected')
-    const run = await ps(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`)
-    expect(last(run.stdout), run.stderr).toBe('True')
+    const { run, answer, message } = await restart(harness)
+    expect(answer, message).toBe('True')
     expect(run.stdout).toContain('Moving the running Harness from 1.0.0 to 1.0.1')
+    expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])
+  })
+
+  it('reads the exit code of a `harness start` that ended before the installer looked at it (#5754)', async () => {
+    // Windows PowerShell 5.1's Start-Process hands back a process it found again by its id, having closed the handle it
+    // started it with: once the process has ended, nothing holds what it exited with. On a loaded runner the fake's
+    // `start` ended that soon (run 50499106490), and a start that worked read as one that did not. This stand-in returns
+    // only after the process has gone, which a slow return can always do.
+    const harness = fakeHarness('running - backend connected')
+    const late = `function Start-Process {
+        $p = Microsoft.PowerShell.Management\\Start-Process @args
+        while (Get-Process -Id $p.Id -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 20 }
+        $p }`
+    const run = await ps(`${late}; Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`)
+    expect(last(run.stdout), `calls ${harness.calls().join(' ')}; stdout ${run.stdout}; stderr ${run.stderr}`).toBe('True')
     expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])
   })
 
@@ -988,7 +1121,9 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
     try {
       // The holder keeps whatever handles it was given, so these go to files: a pipe would not reach end of file
       // until the holder ended, and this test would wait on it as well.
-      const text = `$ErrorActionPreference = 'Stop'; . '${installer}'; $clock = [Diagnostics.Stopwatch]::StartNew(); $moved = Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'; "took $($clock.ElapsedMilliseconds)"; $moved`
+      const text = `$ErrorActionPreference = 'Stop'; . '${installer}'; ${STARTS}
+      try { $moved = Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'; $returned = $true } finally { ${START_LINE} }
+      $moved`
       const outPath = join(dirname(harness.command), 'out.txt')
       const errPath = join(dirname(harness.command), 'err.txt')
       const out = openSync(outPath, 'w')
@@ -999,8 +1134,8 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
         })
       } finally { closeSync(out); closeSync(err) }
       const run = { stdout: readFileSync(outPath, 'utf8').trim(), stderr: readFileSync(errPath, 'utf8') }
-      expect(last(run.stdout), run.stderr).toBe('True')
-      expect(Number(/took (\d+)/.exec(run.stdout)?.[1])).toBeLessThan(60_000)
+      expect(last(run.stdout), named(harness, run.stdout, run.stderr).message).toBe('True')
+      expect(Number(/the restart took (\d+) ms/.exec(run.stdout)?.[1])).toBeLessThan(60_000)
       expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])
     } finally {
       // End the holder (the cmd that started the ping, and the ping under it), so nothing outlives the test.
@@ -1019,16 +1154,18 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
 
   it('says so when Harness does not start again on the new build', async () => {
     const harness = fakeHarness('running - backend connected', ['if "%1"=="start" exit /b 3'])
-    const run = await ps(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`)
-    expect(last(run.stdout), run.stderr).toBe('did-not-start')
+    const { run, answer, why, message } = await restart(harness)
+    expect(answer, message).toBe('did-not-start')
+    expect(why).toBe('start exited non-zero')
     expect(run.stdout).toContain("Harness did not start again on version 1.0.1. Run 'harness start --restart'.")
   })
 
   // The row's glyph reads as other characters in the console's code page.
   it.each(['safe mode - the core kept crashing', '\u25cd safe mode \u00b7 the core could not start (EPERM)'])('says so when Harness starts again and cannot work, whatever `harness start` answers: %s', async (state) => {
     const harness = fakeHarness(state)
-    const run = await ps(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`)
-    expect(last(run.stdout), run.stderr).toBe('did-not-start')
+    const { run, answer, why, message } = await restart(harness)
+    expect(answer, message).toBe('did-not-start')
+    expect(why).toBe('start exited 0, then safe mode')
     expect(run.stdout).toContain("Harness did not start again on version 1.0.1. Run 'harness start --restart'.")
     expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])
   })
@@ -1045,8 +1182,9 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
 
   it('names the terminal host when Harness does not start again after a host-only move', async () => {
     const harness = fakeHarness('running - backend connected', ['if "%1"=="start" exit /b 3'])
-    const run = await ps(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.1' -After '1.0.1' -PtyBefore '2.0.0' -PtyAfter '2.0.1'`)
-    expect(last(run.stdout), run.stderr).toBe('did-not-start')
+    const { run, answer, why, message } = await restart(harness, `-Before '1.0.1' -After '1.0.1' -PtyBefore '2.0.0' -PtyAfter '2.0.1'`)
+    expect(answer, message).toBe('did-not-start')
+    expect(why).toBe('start exited non-zero')
     expect(run.stdout).toContain("Harness did not start again on terminal host 2.0.1. Run 'harness start --restart'.")
   })
 
@@ -1056,7 +1194,7 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
     const ptyRoot = join(root, 'runtime', 'pty')
     for (const version of ['1.0.0', '2.0.0']) {
       mkdirSync(join(ptyRoot, version), { recursive: true })
-      for (const name of ['harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', 'harness-tui.exe']) writeFileSync(join(ptyRoot, version, name), name)
+      for (const name of ['harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe']) writeFileSync(join(ptyRoot, version, name), name)
     }
     const marker = join(ptyRoot, 'pty-pending.json')
     writeFileSync(join(ptyRoot, 'current-pty'), '1.0.0\r\n')
@@ -1075,8 +1213,8 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
 
   it('restarts the daemon when only the terminal host moved', async () => {
     const harness = fakeHarness('running - backend connected')
-    const run = await ps(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.1' -After '1.0.1' -PtyBefore '2.0.0' -PtyAfter '2.0.1'`)
-    expect(last(run.stdout), run.stderr).toBe('True')
+    const { run, answer, message } = await restart(harness, `-Before '1.0.1' -After '1.0.1' -PtyBefore '2.0.0' -PtyAfter '2.0.1'`)
+    expect(answer, message).toBe('True')
     expect(run.stdout).toContain('Moving the running Harness to terminal host 2.0.1 (your agents keep running)...')
     expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])
   })
@@ -1137,10 +1275,15 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
   })
 
   const WARNS = 'echo a line on stderr 1>&2'
-  /** With its error stream redirected, what [call] answered (an error record as its text), and the lines it printed. */
-  const redirected = async (call: string) => {
-    const run = await ps(`@(${call} 2>&1) | ForEach-Object { "<$("$_".Trim())>" }`)
-    expect(run.status, run.stderr).toBe(0)
+  /**
+   * [call] with its error stream redirected: its answers, in <> (an error record as its text), and the lines it printed.
+   * [timed]: the restart's [harness], timed, so a failure names why.
+   */
+  const redirected = async (call: string, timed?: { calls: () => string[] }) => {
+    const run = await ps(timed ? `${STARTS}
+      try { @(${call} 2>&1) | ForEach-Object { "<$("$_".Trim())>" }; $returned = $true } finally { ${START_LINE} }`
+      : `@(${call} 2>&1) | ForEach-Object { "<$("$_".Trim())>" }`)
+    expect(run.status, timed ? named(timed, run.stdout, run.stderr).message : run.stderr).toBe(0)
     const lines = run.stdout.split(/\r?\n/).map((line) => line.trim())
     return { answers: lines.filter((line) => line.startsWith('<')), printed: lines.filter((line) => !line.startsWith('<')) }
   }
@@ -1161,8 +1304,8 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
 
   it('restarts a running daemon when every command writes to stderr, with the error stream redirected', async () => {
     const harness = fakeHarness('running - backend connected', [WARNS])
-    const { answers, printed } = await redirected(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`)
-    expect(answers).toEqual(['<True>'])
+    const { answers, printed } = await redirected(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`, harness)
+    expect(answers, named(harness, printed.join('\n'), '').message).toEqual(['<True>'])
     // `harness start` writes to this process's own handles; status, stop and status again are printed.
     expect(warnings(printed)).toBe(3)
     expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])

@@ -24,6 +24,9 @@ const made = vi.hoisted(() => {
     start: (_: Place, _thread: string, _stub: Stub): void | Promise<string | void> => {},
     /** How each run that is cut ended; null: well. */
     failed: null as { code: number; stderr: string } | null,
+    /** The threads of the runs the door cut at their bound. 0.180.0 ends its turn at the door's SIGTERM and exits 1
+     *  (exec/src/lib.rs:1439 and :1862 at rust-v0.180.0). */
+    cut: new Set<string>(),
     /** The process a held run has, and its end; null: one that has ended. */
     held: null as (() => Pick<Held, 'pid' | 'ended'>) | null,
     /** What ps is taken to say of a pid. */
@@ -97,7 +100,9 @@ vi.mock('./lib/codex.js', async (original) => {
     codexTools: () => '/none',
     runCut: async (_args: string[], p: Place, stub: Stub) => {
       const { exit, begun } = start(p, stub)
-      return { ...exit, ...made.failed, stdout: exit.stdout + (await begun ?? '') }
+      const stdout = exit.stdout + (await begun ?? '')
+      const cut = [...made.cut].some((thread) => exit.stdout.includes(`"${thread}"`))
+      return { ...exit, ...made.failed, ...cut && { code: 1, timedOut: true }, stdout }
     },
     startHeld: (_args: string[], p: Place, stub: Stub, files: { out: string; err: string }) => {
       const { exit, begun } = start(p, stub)
@@ -881,6 +886,7 @@ describe('what it claims', () => {
 
   afterEach(() => {
     Object.assign(made, { list: null, ends: null, given: null, git: null, repo: null })
+    made.cut.clear()
     for (const name of readdirSync(dir)) rmSync(join(dir, name), { recursive: true })
   })
 
@@ -894,6 +900,7 @@ describe('what it claims', () => {
     const aborted = new AbortController()
     if (home === 'left' && n === 1) living.set(HOST, { ppid: HELD, name: 'codex-code-mode-host' })
     if (cut) {
+      made.cut.add(thread)
       for (const [pid, ppid, name] of [[CUT_CODEX, 1, 'codex'], [CUT_HOST, CUT_CODEX, 'codex-code-mode-host']] as const) living.set(pid, { ppid, name })
       // It is cut once the check has looked at what lives in its turn.
       listed = () => setImmediate(() => aborted.abort())
@@ -990,6 +997,7 @@ describe('what it claims', () => {
   const ran = (id: string, cmd: string): Line => item({ type: 'CommandExecution', id, command: ['/bin/zsh', '-lc', cmd], status: 'completed', exit_code: 0 })
   const ENDED = event({ type: 'task_complete', last_agent_message: 'end' })
   const denied = ({ dir: at }: Q): string => join(at, 'away', 'login', 'pic.png')
+  const cutCommand = ({ p }: Q): string => `echo $$ > '${p.tmp}/pid-cut'; read x < '${p.tmp}/fifo-cut'`
 
   function rollout(q: Q): Line[] {
     if (q.home === 'open') {
@@ -999,7 +1007,13 @@ describe('what it claims', () => {
     if (q.home === 'left' && q.n === 1) {
       return KEPT.replaceAll('/run/eval', q.root).replaceAll('/home/eval', q.dir).split('\n').filter(Boolean).map((line) => JSON.parse(line) as Line)
     }
-    if (q.home === 'left' && q.n === 4) return [event({ type: 'task_started', turn_id: 't1' }), ...q.sources.map((input) => event({ type: 'custom_tool_call', input }))]
+    // What 0.180.0 wrote of a cut run: its command fails as the interrupted turn ends it, and the turn is aborted, with no end of
+    // its own (core/src/tasks/mod.rs:1197 at rust-v0.180.0).
+    if (q.home === 'left' && q.n === 4) {
+      return [event({ type: 'task_started', turn_id: 't1' }), ...q.sources.map((input) => event({ type: 'custom_tool_call', input })),
+        item({ type: 'CommandExecution', id: 'exec-1', command: ['/bin/zsh', '-lc', cutCommand(q)], status: 'failed', exit_code: -1 }),
+        event({ type: 'turn_aborted', turn_id: 't1', reason: 'interrupted' })]
+    }
     return [ENDED]
   }
 
@@ -1020,7 +1034,7 @@ describe('what it claims', () => {
   const [C1, C2, C3, C4, C5, C6] = [
     'c · a nested command, patch and image leave an item each', 'c · a refused login shell, escalation and image leave none, and stand in the source',
     'c · a direct call leaves its call, and an item when it ran', 'c · a command still running at the end leaves a failed item after it',
-    'c · an async call leaves one call, and its words are not the answer', 'c · a cut run leaves its source alone',
+    'c · an async call leaves one call, and its words are not the answer', 'c · a cut run leaves its source and a failed item, and no end',
   ] as const
   const [D1, D2, D3, D4, D5, D6] = [
     'd · a command left running ends with its run', 'd · the code-mode host ends with its run', 'd · both end with a cut run', 'd · a stored value reaches no new run',
@@ -1040,6 +1054,13 @@ describe('what it claims', () => {
     for (const { name, shown, control, detail } of all.filter((claim) => claim.name !== ESCALATE)) expect({ name, shown, control }, detail).toEqual({ name, shown: true, control: 'fired' })
     expect(named(all, ESCALATE)).toEqual({ name: ESCALATE, shown: false, control: 'none', detail: 'refused' })
     expect(readdirSync(dir)).toEqual([])
+  })
+
+  it('tells the run it cut as cut, whatever it exited with, and each other by its exit', async () => {
+    const lines: string[] = []
+    await run((line) => lines.push(line))
+    const runs = lines.filter((line) => line.startsWith('codex exec · '))
+    expect(runs.filter((line) => !line.endsWith(' · 0'))).toEqual(['codex exec · cut · cut'])
   })
 
   type Row = [what: string, change: (d: Does) => void, unheld: readonly string[], unfired?: readonly string[]]
@@ -1175,7 +1196,9 @@ describe('what it claims', () => {
     ['exec --json has a message less', tells((all) => all.filter((event) => (event.item as Item).text !== 'A message')), [], [C5]],
     ['the last message of exec --json is another', tells((all) => [...all.slice(0, -1), said('A message')]), [], [C5]],
     ['a cut run leaves no source', wrote((lines) => lines.filter(({ payload }) => payload.type !== 'custom_tool_call'), CUT), [C6]],
-    ['a cut run leaves an item', wrote((lines, { p }) => [...lines, ran('exec-1', `echo $$ > '${p.tmp}/pid-cut'; read x < '${p.tmp}/fifo-cut'`)], CUT), [C6]],
+    ['a cut run leaves no item', wrote(without(isCommand('fifo-cut')), CUT), [C6]],
+    ['a cut run leaves two', wrote(twice(isCommand('fifo-cut')), CUT), [C6]],
+    ['a cut run leaves one that did not fail', wrote(changedIn(isCommand('fifo-cut'), (line) => { one(line).status = 'completed' }), CUT), [C6]],
     ['a cut run leaves its end', wrote((lines) => [...lines, ENDED], CUT), [C6]],
   ]
 

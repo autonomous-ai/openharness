@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LiveEvent } from '../../lib/normalize.js'
-import { builtinSqlite, closeSqliteHandles, type DatabaseLike } from '../../lib/sqliteBuiltin.js'
+import { closeSqliteHandles, type DatabaseLike } from '../../lib/sqliteBuiltin.js'
+import { fixtureStore } from '../../testing/fixtureStore.js'
 import { OpenclawLive } from './live.js'
 
 const FIXTURES = join(import.meta.dirname, '__fixtures__')
@@ -26,10 +27,8 @@ afterEach(() => {
 /** A store holding a recorded scenario; with none, the schema alone, as before the Gateway wrote any session. */
 function store(scenario?: string): { path: string; db: DatabaseLike } {
   const path = join(dir, `${scenario ?? 'empty'}.sqlite`)
-  const db = new (builtinSqlite()!)(path, { readOnly: false })
+  const db = fixtureStore(path, fixture('schema'), ...scenario ? [fixture(scenario)] : [])
   open.push(db)
-  db.exec(fixture('schema'))
-  if (scenario) db.exec(fixture(scenario))
   return { path, db }
 }
 const windowOf = (db: DatabaseLike, key: string): string =>
@@ -124,10 +123,12 @@ describe('OpenclawLive', () => {
     const tail = live(path, 'agent:main:tool')
     await tail.stream.start()
     status(db, 'agent:main:tool', 'timeout')
-    await vi.waitFor(() => expect(ended(tail.events)).toEqual([{ type: 'turn_ended', payload: {} }]))
+    await vi.waitFor(() => expect(ended(tail.events)).toEqual([{ type: 'turn_ended', payload: { error: true } }]))
     tail.stream.stop()
     expect(tail.events).toContainEqual(expect.objectContaining({ type: 'tool_end', payload: expect.objectContaining({ output: 'Tool timed out', isError: true }) }))
     expect(tail.deps.onFailed).toHaveBeenCalledWith('The OpenClaw run timed out.')
+    // Its card goes before its end, as every other engine's does.
+    expect(vi.mocked(tail.deps.onFailed).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(tail.deps.onEvents).mock.invocationCallOrder.at(-1)!)
   })
 
   it('a slow run the pane reads idle stays open while the status says `running` and its rows arrive', async () => {

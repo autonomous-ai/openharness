@@ -17,6 +17,15 @@ const SENT = '{"sent":true}'
 // No launcher, no daemon, or a poll the daemon refused (its devices failing, too many polls): asked again at once it
 // would fail the same way, so ask again only this often. With no dial watching the daemon holds the poll instead.
 const RETRY_MS = 60_000
+// Every session's poll fails at once when the daemon or the devices restart, and a dial that starts watching answers
+// every held poll at once: polled again together, they overflow the daemon's accept queue (128 on macOS; a burst of
+// 1024 had 712 refused). So a retry comes up to RETRY_SPREAD_MS after RETRY_MS, and the poll after a held empty answer
+// up to REPOLL_SPREAD_MS after it, at random: 300 sessions then come back a few to a millisecond. Small beside the
+// waits they lengthen: a session hears the dial at most 15 s later after a restart, 1 s after it starts watching. The
+// Windows follower's is the same, and with its table read before the poll it stays within the 5 s the devices keep
+// words for the next poll (cli/src/cable/hosts/inbox.ts READY_MS).
+const RETRY_SPREAD_MS = 15_000
+const REPOLL_SPREAD_MS = 1_000
 // A 404, or a launcher that exits non-zero, is a Harness older than the inbox: it does not change before an update. On
 // Windows `inbox`'s `{"off":true}` waits as long, and so does a sixth follower in a row that ended under RAN_MS.
 const OLD_HARNESS_MS = 10 * 60_000
@@ -202,7 +211,7 @@ async function socketOf($) {
  * @param {Linked} linked
  */
 async function poll($, state, linked) {
-  const wait = await pollOnce($, linked).catch(() => RETRY_MS)
+  const wait = await pollOnce($, linked).catch(() => retry())
   if (wait === null) {
     state.linked = null
     $.clock.after(0, () => void link($, state))
@@ -231,14 +240,14 @@ async function pollOnce($, { socketPath, settingsPath }) {
   // Checked once the poll is back, before its text: a session started before `harness device claude disable` keeps
   // this module loaded, and nothing said at the dial may reach it after.
   if (!(await isOn($, settingsPath))) return null
-  if (!answer) return RETRY_MS
+  if (!answer) return retry()
   if (answer.status === 404) return OLD_HARNESS_MS
-  if (answer.status !== 200) return RETRY_MS
+  if (answer.status !== 200) return retry()
   let text
   try {
     text = JSON.parse(answer.text).text
   } catch {
-    return RETRY_MS
+    return retry()
   }
   if (typeof text === 'string' && text !== '') {
     // Not awaited: it resolves only once the session is idle and the turn starts, and the next poll opens now. A
@@ -246,7 +255,20 @@ async function pollOnce($, { socketPath, settingsPath }) {
     $.prompt.submit({ text, asUser: true }).catch(() => {})
     return 0
   }
-  return (await $.clock.now()) - sentAt >= HELD_MS ? 0 : RETRY_MS
+  return (await $.clock.now()) - sentAt >= HELD_MS ? spread(REPOLL_SPREAD_MS) : retry()
+}
+
+/** The wait before a poll after one that failed: RETRY_MS, and up to RETRY_SPREAD_MS more at random. */
+function retry() {
+  return RETRY_MS + spread(RETRY_SPREAD_MS)
+}
+
+/**
+ * A whole number of ms from 0 to under [ms], at random.
+ * @param {number} ms
+ */
+function spread(ms) {
+  return Math.floor(Math.random() * ms)
 }
 
 /**
@@ -274,7 +296,7 @@ async function isOn($, settingsPath) {
 /**
  * Windows: one follower, then the next from a timer, so a reload (which cancels the module's timers and ends the loop)
  * starts no other beside the new copy's. Leaving the loop kills nothing there: Claude Code closes the follower's stdout,
- * and it ends at its next write, within a minute, while the new copy's poll ends its hold in the core (the VM notes,
+ * and it ends at its next write, within 75 s, while the new copy's poll ends its hold in the core (the VM notes,
  * Task 15). Bounded: a `harness` that ends at once starts six times in about 10.5 minutes.
  * @param {Engine} $
  * @param {State} state

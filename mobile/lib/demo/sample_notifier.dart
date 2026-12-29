@@ -1,12 +1,13 @@
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:harness_mobile/api/api_client.dart';
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/core/local_key_value_store.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/core/snapshot_store.dart';
-import 'package:harness_mobile/notify/system_notices.dart';
+import 'package:harness_mobile/phone/voice_stream.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/stats/harness_stats.dart';
 import 'package:harness_mobile/viewer/viewer_key_store.dart';
@@ -67,7 +68,7 @@ class SampleApiClient extends ApiClient {
   final List<Machine> Function() machinesOnFile;
 
   /// What a voice take said — see `sample_voice.dart`.
-  final Future<String> Function() transcribe;
+  final Future<({String transcript, bool fallback})> Function() transcribe;
 
   @override
   Future<Map<String, dynamic>?> me() async => null;
@@ -81,6 +82,10 @@ class SampleApiClient extends ApiClient {
 
   @override
   Future<List<Machine>> machines() async => machinesOnFile();
+
+  /// No other account shares a harness with the sample's.
+  @override
+  Future<List<Machine>> harnessShares() async => const [];
 
   @override
   Future<String?> renameMachine({
@@ -101,8 +106,12 @@ class SampleApiClient extends ApiClient {
       null;
 
   @override
-  Future<String> transcribeVoice(Uint8List wav, {required String lang}) =>
-      transcribe();
+  Future<({String transcript, bool fallback})> transcribeVoice(
+    Uint8List wav, {
+    required String lang,
+    bool fallback = false,
+    CancelToken? cancel,
+  }) => transcribe();
 }
 
 /// The app's state for sample mode: the ordinary [AppNotifier], fed by machines that answer
@@ -110,27 +119,26 @@ class SampleApiClient extends ApiClient {
 ///
 /// ⚠️ **No `paneLayoutStore`, on purpose.** It is what gives a notifier its files — the last
 /// agent opened, the project history, search history, the machine cache — and its absence makes
-/// every one of them a store that remembers for this run only. It is also what would put the
-/// sample's notices in the phone's notification centre; [SilentSystemNotices] keeps them in the
-/// app, as unread marks.
+/// every one of them a store that remembers for this run only.
 class SampleNotifier extends AppNotifier {
   SampleNotifier._({
     required AuthSession session,
     required ViewerServices viewer,
     required WsConn Function(String machineId) connections,
+    required this._voiceStream,
   }) : super(
          config: sampleConfig,
          authSession: session,
          configStore: null,
          viewer: viewer,
-         systemNotices: SilentSystemNotices(),
          connectionForTest: connections,
        );
 
   factory SampleNotifier({
     required WsConn Function(String machineId) connections,
     required List<Machine> Function() machinesOnFile,
-    required Future<String> Function() transcribe,
+    required Future<({String transcript, bool fallback})> Function() transcribe,
+    required VoiceStreamDial Function() voiceStream,
   }) {
     final storage = SampleMemoryStore();
     final session = AuthSession(storage: storage);
@@ -142,6 +150,7 @@ class SampleNotifier extends AppNotifier {
         keys: ViewerKeyStore(storage: storage),
       ),
       connections: connections,
+      voiceStream: voiceStream,
     );
     notifier.api = SampleApiClient(
       session: session,
@@ -151,6 +160,12 @@ class SampleNotifier extends AppNotifier {
     return notifier;
   }
 
+  final VoiceStreamDial Function() _voiceStream;
+
+  /// The sample's takes stream its scripted words: there is no backend to hear them.
+  @override
+  VoiceStreamDial get voiceStream => _voiceStream();
+
   /// The sample's own counters — see [AppNotifier.stats].
   final HarnessStats _stats = HarnessStats(store: _MemorySnapshot());
 
@@ -159,6 +174,10 @@ class SampleNotifier extends AppNotifier {
 
   /// Tells every screen the sample's state moved.
   void changed() => notifyListeners();
+
+  /// What a sample computer tells, heard as a real computer's frames are.
+  Future<void> told(String machineId, Map<String, dynamic> event) =>
+      machineEvent(machineId, event);
 
   // Everything below would start real work — a sign-in, a sign-out, a fetch of the account's
   // machines, a link with a password — and the sample has none of it to do.

@@ -13,7 +13,6 @@ import { Store } from '../lib/connectors/store.js'
 import * as gateway from '../lib/connectors/gateway.js'
 import { FakeGateway } from '../testing/connectorServers.js'
 import { serveBridgeSocket } from '../lib/connectors/bridge.js'
-import { LSOF_MS } from '../lib/peerAccount.js'
 import { keepAlive } from '../lib/connectors/renew.js'
 
 // The real socket, but for a failure with no Error to say why, which nothing here can provoke.
@@ -22,6 +21,11 @@ vi.mock('../lib/connectors/bridge.js', async (original) => {
   return { ...real, serveBridgeSocket: vi.fn(real.serveBridgeSocket) }
 })
 
+// Who is calling answers at once, asked where the bridge asks it by default: the real lookup is lsof, which on a busy Mac passes
+// its limit, and the answer is then a 503 to try again (#6138). lib/peerAccount.spec.ts tests the lookup.
+vi.mock('../lib/peerAccount.js', async (original) => ({ ...await original<typeof import('../lib/peerAccount.js')>(), peerIsThisAccount: async () => true }))
+// Whose a taken port is (portHolderIsThisAccount) stays real: a test below asks it, and takes a lookup that gave no answer.
+
 // The real renewal, but for a round that fails outright, which nothing here can provoke.
 vi.mock('../lib/connectors/renew.js', async (original) => {
   const real = await original<typeof import('../lib/connectors/renew.js')>()
@@ -29,11 +33,10 @@ vi.mock('../lib/connectors/renew.js', async (original) => {
 })
 
 const OWNER = { local: true, owner: true }
-/**
- * How long the bridge may take to answer: a known key is answered only once it has asked who is calling, which on a Mac is
- * lsof, about a second at load 28 and allowed LSOF_MS. A second cut that lookup off on a loaded Mac (cli-core gate, load 30).
- */
-const ANSWER_MS = LSOF_MS + 1_000
+/** Another program's words: long, with markup and a stack line. They reach no answer or log (#5366). */
+const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
+/** How long the bridge may take to answer: far more than it needs, for a loaded Mac. */
+const ANSWER_MS = 4_000
 
 describe('the connectors service', () => {
   let home: string
@@ -96,10 +99,47 @@ describe('the connectors service', () => {
       startConnectors(fakeCore(), emptyPorts(), { env, vault, keepAliveAfter: 5 })
       await vi.advanceTimersByTimeAsync(120_000)
       expect(vi.mocked(keepAlive)).toHaveBeenCalledWith(vault, 5)
-      await vi.waitFor(() => expect(warn.mock.calls.map(([line]) => String(line))).toContain('[connections] could not keep linear signed in: This account needs to be connected again in Connections.'))
+      await vi.waitFor(() => expect(warn.mock.calls.map(([line]) => String(line))).toContain(`[connections] could not keep linear signed in: text(${'This account needs to be connected again in Connections.'.length})`))
       vi.mocked(keepAlive).mockRejectedValueOnce(new Error('disk gone'))
       await vi.advanceTimersByTimeAsync(3_600_000)
       await vi.waitFor(() => expect(warn.mock.calls.map(([line]) => String(line))).toContain('[connections] keeping connections signed in failed: Error'))
+    } finally { warn.mockRestore(); vi.useRealTimers() }
+  })
+
+  // A custom connection's code is made from the name the person gave it, and a renewal's error can quote a path: the line
+  // says `custom` and the error's code or length (#5401).
+  it('logs a custom connection it could not keep signed in as custom, with no name or path', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const vault = new Store(join(home, 'connections'), env)
+      vault.save('someones-notes', { access_token: 'a', refresh_token: 'r', source: 'custom', label: 'Someone notes',
+        mcp_entry: { url: 'https://notes.example/mcp', headers: {} } })
+      const why = '/Users/someone/x could not be read'
+      vi.mocked(keepAlive).mockResolvedValueOnce({ 'someones-notes': why })
+      startConnectors(fakeCore(), emptyPorts(), { env, vault, keepAliveAfter: 5 })
+      await vi.advanceTimersByTimeAsync(120_000)
+      const lines = () => warn.mock.calls.map(([line]) => String(line)).filter(line => line.startsWith('[connections] could not keep'))
+      await vi.waitFor(() => expect(lines()).toEqual([`[connections] could not keep custom signed in: text(${why.length})`]))
+    } finally { warn.mockRestore(); vi.useRealTimers() }
+  })
+
+  // A renewal saves a custom server as `dcr` with its label kept, and a connection removed during the round has no token
+  // left to tell: neither is named (#5401).
+  it('logs a renewed custom connection, and one removed meanwhile, with no name', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const vault = new Store(join(home, 'connections'), env)
+      vault.save('someones-notes', { access_token: 'a', refresh_token: 'r', source: 'dcr', label: 'Someone notes',
+        mcp_entry: { url: 'https://notes.example/mcp', headers: {} } })
+      // keepAlive's {code: message}: a revoked grant's line is grant_gone's words (#5378).
+      const why = 'This account needs to be connected again in Connections.'
+      vi.mocked(keepAlive).mockResolvedValueOnce({ 'someones-notes': why, 'someones-diary': why })
+      startConnectors(fakeCore(), emptyPorts(), { env, vault, keepAliveAfter: 5 })
+      await vi.advanceTimersByTimeAsync(120_000)
+      const lines = () => warn.mock.calls.map(([line]) => String(line)).filter(line => line.startsWith('[connections] could not keep'))
+      await vi.waitFor(() => expect(lines()).toEqual(Array(2).fill(`[connections] could not keep custom signed in: text(${why.length})`)))
     } finally { warn.mockRestore(); vi.useRealTimers() }
   })
 
@@ -236,9 +276,27 @@ describe('the connectors service', () => {
       fake.fail = { status: 400, code: 'BAD', message: 'The service said no.' }
       let failed = await ask(again.flow)
       while (failed.state === 'pending') { await new Promise(resolve => setTimeout(resolve, 100)); failed = await ask(again.flow) }
-      expect(failed).toEqual({ connector: 'github', state: 'failed', reason: 'The service said no.' })
+      expect(failed).toEqual({ connector: 'github', state: 'failed', reason: 'Harness answered 400. Try again shortly.' })
     } finally { Object.assign(gateway.backend, original); fake.close() }
   }, 15_000)
+
+  it('a refusal is answered in a fixed line and logged by its kind (#5366)', async () => {
+    const fake = await new FakeGateway().start()
+    const original = { ...gateway.backend }
+    Object.assign(gateway.backend, { signedIn: () => true, base: async () => fake.base, headers: async () => ({ authorization: 'Bearer harness-session' }) })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const vault = new Store(join(home, 'store'), env)
+      const offered = async () => ({ github: { code: 'github', auth_type: 'app', mcp_url: 'https://api.githubcopilot.com/mcp/' } })
+      const requests = startConnectors(fakeCore(), emptyPorts(), { vault, env, port: 0, offered })
+      fake.fail = { status: 502, code: OUTSIDE, message: OUTSIDE }
+      const answer = await requests.connectors!({ action: 'connect', connector: 'github' }, OWNER)
+      expect(answer).toEqual({ error: 'CONNECTORS_FAILED', detail: 'Harness answered 502. Try again shortly.' })
+      const said = warn.mock.calls.map(call => call.map(String).join(' '))
+      expect(said).toContain('[connections] refused: GatewayError BACKEND_ERROR')
+      expect(JSON.stringify(answer) + said.join('\n')).not.toContain('OUTSIDE-WORDS-5366')
+    } finally { warn.mockRestore(); Object.assign(gateway.backend, original); fake.close() }
+  })
 
   it('a failure that is not a connection\'s own says only that connections are unavailable', async () => {
     const vault = new Store(join(home, 'store'), env)
@@ -258,12 +316,20 @@ describe('the connectors service', () => {
     expect(Object.keys(JSON.parse(readFileSync(join(profile, '.claude.json'), 'utf8')).mcpServers)).toEqual(['linear'])
     // The default home is no profile: nothing is written there.
     expect(await ports.connectors!.syncProfileHome('claude', home)).toEqual([])
-    // A home that cannot be made: the agent launches with what it has, the log says why, and the port never fails.
+    // A home that is not there, also by a path through a file, is not made (#5896): a Remove may have just deleted it. The
+    // agent launches with what it has, the log says so naming no path, and the port never fails.
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     writeFileSync(join(home, 'a-file'), '')
     try {
       expect(await ports.connectors!.syncProfileHome('claude', join(home, 'a-file', 'profile'))).toEqual([])
-      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[connections\] could not update a claude profile home · ENOTDIR$/))
+      expect(warn).toHaveBeenLastCalledWith('[connections] claude profile home not there · nothing written')
+      // One that is there but could not be written, as the vault's record of what it wrote can't be read: the same, and
+      // the log says why.
+      const record = join(vault.root, 'projections.json')
+      rmSync(record, { force: true })
+      mkdirSync(record)
+      expect(await ports.connectors!.syncProfileHome('claude', profile)).toEqual([])
+      expect(warn).toHaveBeenLastCalledWith('[connections] could not update a claude profile home · ConnectorError')
     } finally { warn.mockRestore() }
   })
 

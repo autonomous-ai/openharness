@@ -1,0 +1,22 @@
+[
+  { "no": "B-114", "name": "Bobbin case", "stock": 4, "price": 4.5 },
+  { "no": "B-120", "name": "Bobbin, metal", "stock": 60, "price": 0.6, "weight_g": 6 },
+  { "no": "B-125", "name": "Bobbin winder tyre", "stock": 22, "price": 1.2, "weight_g": 3 },
+  { "no": "C-905", "name": "Machine oil, 100 ml", "stock": 18, "price": 3.8, "weight_g": 118 },
+  { "no": "F-410", "name": "Feed dogs", "stock": 5, "price": 11, "weight_g": 24 },
+  { "no": "F-415", "name": "Screw, feed dogs", "stock": 30, "price": 0.8, "weight_g": 2 },
+  { "no": "H-280", "name": "Rotary hook", "stock": 2, "price": 26, "weight_g": 61 },
+  { "no": "H-284", "name": "Hook gib", "stock": 0, "price": 7.25, "weight_g": 8 },
+  { "no": "M-820", "name": "Carbon brushes, pair", "stock": 14, "price": 2.9, "weight_g": 4 },
+  { "no": "M-825", "name": "Motor pulley", "stock": 3, "price": 8.5, "weight_g": 47 },
+  { "no": "N-305", "name": "Needles, size 90, ten", "stock": 41, "price": 3, "weight_g": 9 },
+  { "no": "N-310", "name": "Screw, needle clamp", "stock": 12, "price": 1.5, "weight_g": 3 },
+  { "no": "N-316", "name": "Needle plate", "stock": 6, "price": 9.75, "weight_g": 52 },
+  { "no": "P-160", "name": "Presser foot", "stock": 9, "price": 6, "weight_g": 21 },
+  { "no": "S-610", "name": "Spool pin, tall", "stock": 7, "price": 1.8, "weight_g": 11 },
+  { "no": "S-612", "name": "Spool pin, short", "stock": 16, "price": 1.4, "weight_g": 7 },
+  { "no": "T-515", "name": "Tension spring", "stock": 25, "price": 1.1, "weight_g": 1 },
+  { "no": "T-520", "name": "Tension disc, pair", "stock": 8, "price": 3.4, "weight_g": 10 },
+  { "no": "V-705", "name": "Belt, short", "stock": 10, "price": 5.2, "weight_g": 35 },
+  { "no": "V-710", "name": "Belt, long", "stock": 1, "price": 6.4, "weight_g": 44 }
+]

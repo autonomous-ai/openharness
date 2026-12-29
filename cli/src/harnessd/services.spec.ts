@@ -19,7 +19,7 @@ class FakeService implements CoreHandle {
   onMessage(listener: (message: unknown) => void): void { this.messageListeners.push(listener) }
   onExit(listener: (code: number | null, signal: NodeJS.Signals | null) => void): void { this.exitListeners.push(listener) }
   say(message: unknown): void { for (const listener of this.messageListeners) listener(message) }
-  beat(rssBytes = 100 * MIB, heapUsedBytes = rssBytes / 2): void { this.say({ type: 'harnessd:heartbeat', rssBytes, heapUsedBytes }) }
+  beat(rssBytes = 100 * MIB, heapUsedBytes = rssBytes / 2, externalBytes = 0): void { this.say({ type: 'harnessd:heartbeat', rssBytes, heapUsedBytes, externalBytes }) }
   exit(code: number | null, signal: NodeJS.Signals | null = null): void { for (const listener of this.exitListeners) listener(code, signal) }
 }
 
@@ -241,6 +241,24 @@ describe('ServiceSupervisor', () => {
     latest('devices').beat(9_000 * MIB, 10 * MIB)
     expect(latest('devices').kills).toEqual([])
     expect(lines.some((line) => line.includes('past 75% of its 512 MiB limit'))).toBe(true)
+  })
+
+  it('counts what a service holds outside its heap against its resident budget: a leak the OS took out of its RSS is still restarted', () => {
+    make([search], { parkCrashes: 99 }).start()
+    // Under the budget, however much of it is outside the heap: kept.
+    latest('search').beat(300 * MIB, 50 * MIB, 600 * MIB)
+    expect(latest('search').kills).toEqual([])
+    // macOS compresses and swaps a leak's untouched Buffers out of RSS (measured: 5 GB held at 240 MiB resident).
+    latest('search').beat(200 * MIB, 10 * MIB, 1_100 * MIB)
+    expect(latest('search').kills).toEqual(['SIGTERM'])
+    expect(lines.at(-1)).toBe('[harnessd] service search: it is using 1110 MiB in its heap and outside it, over its 1024 MiB budget — restarting it')
+  })
+
+  it('names resident memory when that is what is over the budget', () => {
+    make([search], { parkCrashes: 99 }).start()
+    latest('search').beat(1_100 * MIB, 10 * MIB, 20 * MIB)
+    expect(latest('search').kills).toEqual(['SIGTERM'])
+    expect(lines.at(-1)).toBe('[harnessd] service search: it is using 1100 MiB resident, over its 1024 MiB budget — restarting it')
   })
 
   it('SIGKILLs a service that outlives its grace to stop for memory', () => {
@@ -538,7 +556,8 @@ describe('ServiceSupervisor', () => {
     const hosted = Object.values(SERVICE_HOSTS).flatMap((host) => host.services)
     expect(KNOWN_SERVICES).toEqual(hosted)
     expect(new Set(hosted).size).toBe(hosted.length)
-    expect(SERVICE_HOSTS.edge.services).toEqual(['workspaces', 'usage', 'monitor', 'projects', 'handoff', 'recaps', 'windowNames', 'shell', 'connectors', 'sharedMachines', 'agentCleanup', 'messages', 'osDevice', 'goals', 'hachi', 'engineProbe', 'homeBridge'])
+    expect(SERVICE_HOSTS.edge.services).toEqual(['workspaces', 'usage', 'monitor', 'projects', 'handoff', 'recaps', 'windowNames', 'shell', 'connectors', 'sharedMachines', 'agentCleanup', 'messages', 'osDevice', 'engineProbe', 'homeBridge', 'accounts', 'background'])
+    expect(SERVICE_HOSTS.edge.frameParts).toEqual({ workspaces: { fields: ['project', 'gitContext'] }, accounts: { fields: ['accountState'] }, background: { fields: ['background'] } })
     // Agent Messages has no process of its own: one cost every computer it was on 62 MiB at idle (2026-10-12).
     expect(Object.keys(SERVICE_HOSTS)).not.toContain('messages')
   })
@@ -600,15 +619,15 @@ describe('which services the core leaves to its master', () => {
 
   it('is what the master says it runs, told in a form a core from before the list reads too', () => {
     const specs = serviceSpecs({ HARNESSD_SERVICES: 'search,workspaces' }, SERVICE_HOSTS)
-    expect(serviceProcessesEnv(specs, 42)).toEqual({ [SERVICE_PROCESSES_ENV]: 'search,workspaces', HARNESSD_SERVICES: 'search,workspaces', [ENGINE_LIVE_ENV]: '42:1', [ENGINE_RUNTIME_ENV]: '42:1', [ENGINE_SCREEN_ENV]: '42:1', [ENGINE_MODEL_CONTROL_ENV]: '42:1', [ENGINE_QUESTION_CONTROL_ENV]: '42:1', [ENGINE_SUBMISSION_ENV]: '42:1', [ENGINE_NATIVE_CONTROL_ENV]: '42:1', [ENGINE_BACKGROUND_JOB_ENV]: '42:1', [ENGINE_PROVIDER_MOVE_ENV]: '42:1', [ENGINE_RESUME_REPAIR_ENV]: '42:1', [ENGINE_OTHERS_ENV]: '42:2' })
+    expect(serviceProcessesEnv(specs, 42)).toEqual({ [SERVICE_PROCESSES_ENV]: 'search,workspaces', HARNESSD_SERVICES: 'search,workspaces', [ENGINE_LIVE_ENV]: '42:1', [ENGINE_RUNTIME_ENV]: '42:1', [ENGINE_SCREEN_ENV]: '42:1', [ENGINE_MODEL_CONTROL_ENV]: '42:1', [ENGINE_QUESTION_CONTROL_ENV]: '42:2', [ENGINE_SUBMISSION_ENV]: '42:1', [ENGINE_NATIVE_CONTROL_ENV]: '42:1', [ENGINE_BACKGROUND_JOB_ENV]: '42:1', [ENGINE_PROVIDER_MOVE_ENV]: '42:1', [ENGINE_RESUME_REPAIR_ENV]: '42:1', [ENGINE_OTHERS_ENV]: '42:2' })
     // A process named as one of its services is named whole: the viewers' process runs the Store beside them.
     expect(serviceProcessesEnv(serviceSpecs({ HARNESSD_SERVICES: 'viewers' }, SERVICE_HOSTS), 42)).toMatchObject({ [SERVICE_PROCESSES_ENV]: 'viewers,store' })
     expect(serviceProcessesEnv(serviceSpecs({ HARNESSD_SERVICES: 'store' }, SERVICE_HOSTS), 42)).toMatchObject({ [SERVICE_PROCESSES_ENV]: 'store' })
     // By service, not by process: a core from before the edge host routes the services it knows of it.
     const hosted = serviceSpecs({ HARNESSD_SERVICES: 'edge' }, SERVICE_HOSTS)
-    expect(serviceProcessesEnv(hosted, 42)).toEqual({ [SERVICE_PROCESSES_ENV]: 'workspaces,usage,monitor,projects,handoff,recaps,windowNames,shell,connectors,sharedMachines,agentCleanup,messages,osDevice,goals,hachi,engineProbe,homeBridge', HARNESSD_SERVICES: 'workspaces,usage,monitor,projects,handoff,recaps,windowNames,shell,connectors,sharedMachines,agentCleanup,messages,osDevice,goals,hachi,engineProbe,homeBridge', [ENGINE_LIVE_ENV]: '42:1', [ENGINE_RUNTIME_ENV]: '42:1', [ENGINE_SCREEN_ENV]: '42:1', [ENGINE_MODEL_CONTROL_ENV]: '42:1', [ENGINE_QUESTION_CONTROL_ENV]: '42:1', [ENGINE_SUBMISSION_ENV]: '42:1', [ENGINE_NATIVE_CONTROL_ENV]: '42:1', [ENGINE_BACKGROUND_JOB_ENV]: '42:1', [ENGINE_PROVIDER_MOVE_ENV]: '42:1', [ENGINE_RESUME_REPAIR_ENV]: '42:1', [ENGINE_OTHERS_ENV]: '42:2' })
+    expect(serviceProcessesEnv(hosted, 42)).toEqual({ [SERVICE_PROCESSES_ENV]: 'workspaces,usage,monitor,projects,handoff,recaps,windowNames,shell,connectors,sharedMachines,agentCleanup,messages,osDevice,engineProbe,homeBridge,accounts,background', HARNESSD_SERVICES: 'workspaces,usage,monitor,projects,handoff,recaps,windowNames,shell,connectors,sharedMachines,agentCleanup,messages,osDevice,engineProbe,homeBridge,accounts,background', [ENGINE_LIVE_ENV]: '42:1', [ENGINE_RUNTIME_ENV]: '42:1', [ENGINE_SCREEN_ENV]: '42:1', [ENGINE_MODEL_CONTROL_ENV]: '42:1', [ENGINE_QUESTION_CONTROL_ENV]: '42:2', [ENGINE_SUBMISSION_ENV]: '42:1', [ENGINE_NATIVE_CONTROL_ENV]: '42:1', [ENGINE_BACKGROUND_JOB_ENV]: '42:1', [ENGINE_PROVIDER_MOVE_ENV]: '42:1', [ENGINE_RESUME_REPAIR_ENV]: '42:1', [ENGINE_OTHERS_ENV]: '42:2' })
     expect([...servicesTheMasterRuns({ ...supervised, ...serviceProcessesEnv(hosted, 42) }, known)]).toEqual(['workspaces', 'messages'])
-    expect(serviceProcessesEnv([], 42)).toEqual({ [SERVICE_PROCESSES_ENV]: '', HARNESSD_SERVICES: 'none', [ENGINE_LIVE_ENV]: '42:1', [ENGINE_RUNTIME_ENV]: '42:1', [ENGINE_SCREEN_ENV]: '42:1', [ENGINE_MODEL_CONTROL_ENV]: '42:1', [ENGINE_QUESTION_CONTROL_ENV]: '42:1', [ENGINE_SUBMISSION_ENV]: '42:1', [ENGINE_NATIVE_CONTROL_ENV]: '42:1', [ENGINE_BACKGROUND_JOB_ENV]: '42:1', [ENGINE_PROVIDER_MOVE_ENV]: '42:1', [ENGINE_RESUME_REPAIR_ENV]: '42:1', [ENGINE_OTHERS_ENV]: '42:2' })
+    expect(serviceProcessesEnv([], 42)).toEqual({ [SERVICE_PROCESSES_ENV]: '', HARNESSD_SERVICES: 'none', [ENGINE_LIVE_ENV]: '42:1', [ENGINE_RUNTIME_ENV]: '42:1', [ENGINE_SCREEN_ENV]: '42:1', [ENGINE_MODEL_CONTROL_ENV]: '42:1', [ENGINE_QUESTION_CONTROL_ENV]: '42:2', [ENGINE_SUBMISSION_ENV]: '42:1', [ENGINE_NATIVE_CONTROL_ENV]: '42:1', [ENGINE_BACKGROUND_JOB_ENV]: '42:1', [ENGINE_PROVIDER_MOVE_ENV]: '42:1', [ENGINE_RESUME_REPAIR_ENV]: '42:1', [ENGINE_OTHERS_ENV]: '42:2' })
     expect([...servicesTheMasterRuns({ ...supervised, ...serviceProcessesEnv(specs, 42) }, known)]).toEqual(['search', 'workspaces'])
     expect([...servicesTheMasterRuns({ ...supervised, ...serviceProcessesEnv([], 42) }, known)]).toEqual([])
     // What the master says wins over whatever HARNESSD_SERVICES the core inherited; names it does not know are its own.
@@ -650,6 +669,8 @@ describe('which services the core leaves to its master', () => {
     expect(masterRunsEngineQuestionControl(env, 42)).toBe(true)
     expect(masterRunsEngineQuestionControl(env, 43)).toBe(false)
     expect(masterRunsEngineQuestionControl({ ...env, [ENGINE_QUESTION_CONTROL_ENV]: undefined }, 42)).toBe(false)
+    // A master from before the call's record is asked for (#6255): its worker would refuse the step that names it.
+    expect(masterRunsEngineQuestionControl({ ...env, [ENGINE_QUESTION_CONTROL_ENV]: '42:1' }, 42)).toBe(false)
     expect(masterRunsEngineQuestionControl({ ...env, HARNESSD_SERVICE_TOKEN: undefined }, 42)).toBe(false)
     expect(masterRunsEngineModelControl(env, 42)).toBe(true)
     expect(masterRunsEngineModelControl(env, 43)).toBe(false)

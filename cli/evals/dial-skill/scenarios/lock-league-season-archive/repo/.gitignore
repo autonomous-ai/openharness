@@ -1,0 +1,7 @@
+node_modules/
+# Players' details stay on the secretary's laptop, never in git.
+data/
+exports/
+.env
+# Coldhusk's local cache.
+.coldhusk/

@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
-import { afterAll, expect, it, vi } from 'vitest'
+import { afterAll, beforeEach, expect, it, vi } from 'vitest'
 
 // A device's hello names its version. A Harness CLI's version is never firmware: it is stored as cliVersion,
 // whether the CLI is new (cliVersion) or older (firmwareVersion); a dial's stays firmwareVersion. Both pass
@@ -13,6 +13,7 @@ const m = vi.hoisted(() => {
     upgrade: vi.fn(),
     sendDown: vi.fn(),
     recordHello: vi.fn(async (_input: Record<string, unknown>) => {}),
+    setDials: vi.fn(async (_deviceId: string, _token: string, _dials: number) => {}),
   }
 })
 vi.mock('./ssoAuth.js', async original => ({ ...await original<typeof import('./ssoAuth.js')>(), authenticateAccessToken: m.auth }))
@@ -31,6 +32,7 @@ vi.mock('./machineLifecycle.js', () => ({ ensureMachineReady: vi.fn(async () => 
 vi.mock('./bus.js', () => ({
   getAgentPresence: vi.fn(async () => null), getAgentPresenceMany: vi.fn(async () => new Map()), getMachineAppStateMany: vi.fn(async () => new Map()),
   subscribeStatus: vi.fn(async () => () => {}), setDevicePresence: vi.fn(async () => {}), clearDevicePresence: vi.fn(async () => 'cleared'),
+  setDeviceDials: m.setDials, clearDeviceDials: vi.fn(async () => {}),
   publishDeviceStatus: vi.fn(async () => {}), subscribeDeviceControl: vi.fn(async () => () => {}), publishDeviceControl: vi.fn(async () => {}),
   subscribeDeviceMachineListChanged: vi.fn(async () => () => {}), setDeviceLastMachine: vi.fn(async () => {}), getDeviceLastMachine: vi.fn(async () => null),
   parkVoiceUpload: vi.fn(async () => {}), resumeVoiceUpload: vi.fn(async () => null), evictVoiceUpload: vi.fn(async () => {}),
@@ -44,6 +46,7 @@ vi.mock('./hub.js', async original => ({
 }))
 
 import { handleDeviceUpgrade } from './deviceWs.js'
+import { setDevicePresence } from './bus.js'
 import { logger } from '../utils/logger.js'
 
 class Socket extends EventEmitter {
@@ -63,15 +66,21 @@ afterAll(() => { vi.useRealTimers() })
 const NEW_CLI_HELLO = JSON.parse(readFileSync(new URL('../../../tests/fixtures/cli-device-hello.json', import.meta.url), 'utf8'))
 const info = vi.spyOn(logger, 'info')
 
-/** One device socket that says [payload] as its hello; what reached recordHello, or undefined when nothing did. */
-async function hello(payload: Record<string, unknown>) {
-  // Cleared first, so a hello that never reaches recordHello cannot pass on the previous hello's call.
-  m.recordHello.mockClear()
+/** One device socket, open. */
+async function open() {
   const device = new Socket()
   m.upgrade.mockImplementationOnce((_r, _s, _h, done) => done(device))
   handleDeviceUpgrade({ url: `/api/device-ws?computer=${'a'.repeat(32)}`, headers: { 'sec-websocket-protocol': 'access-token' } } as never,
     raw() as never, Buffer.alloc(0))
   await flush()
+  return device
+}
+
+/** One device socket that says [payload] as its hello; what reached recordHello, or undefined when nothing did. */
+async function hello(payload: Record<string, unknown>) {
+  // Cleared first, so a hello that never reaches recordHello cannot pass on the previous hello's call.
+  m.recordHello.mockClear()
+  const device = await open()
   device.frame({ type: 'device_hello', payload })
   await flush()
   device.close()
@@ -100,4 +109,29 @@ it('a version that fails the check is dropped, and a failing cliVersion does not
     .toEqual(facts({ cliVersion: null, firmwareVersion: null }))
   expect(await hello({ chip: 'esp32s3', firmwareVersion: '0.2.9 beta' }))
     .toEqual(facts({ chip: 'esp32s3', cliVersion: null, firmwareVersion: null }))
+})
+
+// The dials a hello says (#5597), kept beside the socket's presence under the same connection token. An integer 0-16
+// counts as given; anything else, or no field, counts as one, as an older CLI's open socket is a dial.
+beforeEach(() => { m.setDials.mockClear(); vi.mocked(setDevicePresence).mockClear() })
+/** The connection token this socket's presence was written with. */
+const presenceToken = () => vi.mocked(setDevicePresence).mock.lastCall![1]
+
+it.each([[0, 0], [3, 3], [16, 16], [17, 1], [-1, 1], [1.5, 1], ['2', 1], [null, 1], [undefined, 1]])(
+  'a CLI hello that says dials %j keeps %d beside its presence', async (dials, expected) => {
+    await hello({ ...NEW_CLI_HELLO.payload, dials })
+    expect(m.setDials.mock.calls).toEqual([['dial-1', presenceToken(), expected]])
+  })
+
+it('a dial\'s own hello keeps no dials', async () => {
+  await hello({ chip: 'esp32', firmwareVersion: '0.2.9', dials: 2 })
+  expect(m.setDials).not.toHaveBeenCalled()
+})
+
+it('writes the dials again only when they change', async () => {
+  const device = await open()
+  for (const dials of [1, 1, 2]) device.frame({ type: 'device_hello', payload: { ...NEW_CLI_HELLO.payload, dials } })
+  await flush()
+  device.close()
+  expect(m.setDials.mock.calls).toEqual([['dial-1', presenceToken(), 1], ['dial-1', presenceToken(), 2]])
 })

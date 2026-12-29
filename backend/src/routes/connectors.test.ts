@@ -49,7 +49,9 @@ const mocks = vi.hoisted(() => {
       appRows.set(where.code, row); return row
     }),
   }
-  return { store, pub, rows, appRows, prisma: { connectorCredential, connectorApp }, auth: vi.fn() }
+  const tables = { connectorCredential, connectorApp }
+  const prisma = { ...tables, $transaction: async (save: (tx: typeof tables) => unknown) => save(tables) }
+  return { store, pub, rows, appRows, prisma, auth: vi.fn() }
 })
 vi.mock('../lib/bus.js', () => ({ pub: mocks.pub }))
 vi.mock('../lib/prisma.js', () => ({ prisma: mocks.prisma }))

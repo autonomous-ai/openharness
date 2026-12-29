@@ -30,6 +30,11 @@ export const STREAMS_WAIT_MS = 25_000
 export const STREAM_OPEN_WAIT_MS = 30_000
 /** An op works in memory, or reads once what is new. */
 export const STREAM_OP_WAIT_MS = 5_000
+/** How long a permission's card waits for the engine's record of its command, as for any screen read. */
+export const STREAM_WAITING_MS = 1_000
+/** The commands that wait at once in one session, at most, and the longest of them. */
+const WAITING_MAX = 64
+const WAITING_BYTES = 256 * 1024
 /** The frames one answer carries at most: the rest go with the next. One frame past it goes alone, in parts. */
 export const STREAM_ANSWER_BYTES = 3 * 1024 * 1024
 /** What a stream keeps unacknowledged before it gives up on the core taking it: the core opens it again. */
@@ -42,7 +47,7 @@ export const STREAMS_MAX = 512
 export const STREAM_FRAMES_MAX = 65_536
 export const STREAM_EVENTS_MAX = 65_536
 
-export type StreamOp = 'close' | 'abort' | 'cancel' | 'open' | 'drain' | 'tail' | 'task' | 'pane' | 'release' | 'forget'
+export type StreamOp = 'close' | 'abort' | 'cancel' | 'open' | 'drain' | 'tail' | 'task' | 'pane' | 'release' | 'forget' | 'waiting'
 
 /** A stream's turn as the worker last left it: the identity changes with every turn's start and end. */
 export interface StreamTurn { identity: string; turnOpen: boolean }
@@ -94,6 +99,10 @@ export interface StreamOpened {
 
 const text = (value: unknown, max = 1024 * 1024): value is string => typeof value === 'string' && value.length <= max
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+
+export function waitingList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= WAITING_MAX && value.every(command => typeof command === 'string' && Buffer.byteLength(command) <= WAITING_BYTES)
+}
 
 export function streamTurn(value: unknown): value is StreamTurn {
   return record(value) && text(value.identity, 512) && typeof value.turnOpen === 'boolean'

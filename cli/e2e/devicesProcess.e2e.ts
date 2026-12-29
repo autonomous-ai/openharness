@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, type Frame } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 import { Desk, devicesPids } from './harness/desk.js'
+import { TmuxGate } from './harness/tmuxGate.js'
 import type { DialMessage, FakeDial } from './harness/fakeDial.js'
 
 
@@ -155,6 +156,46 @@ describe('the devices in their own process', () => {
       // No repeat app_focus was needed; the running window kept its original selection.
       expect(d.coresStarted()).toBe(1)
     } finally { window.close() }
+  })
+
+  // #6029: a window's socket is answered 1-3 s before the core is wired. The devices had connected by then, with nothing
+  // to be told yet, and what the window said next reached no port: after a restart the dial had no tabs, no focus and an
+  // empty drawer until the window happened to say them again.
+  it('a window that comes back while a restarted core is still starting: the dial has its tabs, focus and unread', async () => {
+    const { d, desk } = await fresh()
+    const setup = await LocalClient.connect(d)
+    const first = await create(d, setup, 'devices-boot-first')
+    const focused = await create(d, setup, 'devices-boot-focused')
+    setup.close()
+    const dial = await desk.plug('E2E-A', 'e2:e0:00:00:00:0a', { swarms: 'members-v1' })
+    await heard(dial, 'agents.end')
+    await d.stop()
+    // The start is held at a pane it makes again, its socket open and its wiring not done, until the window has spoken.
+    const gate = TmuxGate.install(d)
+    await d.tmux.run('kill-server')
+    gate.arm('before', 'createPane')
+    const from = d.log().length
+    const boot = () => d.log().slice(from)
+    const since = dial.messages.length
+    await d.start({ ready: 'port' })
+    await gate.held()
+    const window = await LocalClient.connect(d)
+    try {
+      await until('the devices to connect to the new core', () => boot().includes('[services] devices connected') || null, 30_000, 5)
+      window.send('app_focus', { agentId: focused })
+      window.send('app_unread', { items: [{ agentId: first, machineId: d.computerId, question: true, text: 'Ship it?' }] })
+      // Last: its panes are logged as the core hears them, and frames are heard in order.
+      onTab(window, [first, focused])
+      await until('the core to hear the window', () => boot().includes('[cable] window tiles: ') || null, 15_000, 5)
+      expect(boot(), 'the start was held').not.toContain('[cli] ready')
+      gate.release()
+      await dial.next((m) => m.t === 'swarms' && m.selected === 't1', 30_000, 'the window\'s tabs', since)
+      await heard(dial, 'focus', since, focused, 15_000)
+      await dial.next((m) => m.t === 'notif.replace' && JSON.stringify(m.items).includes(first), 15_000, 'the unread row', since)
+    } finally {
+      gate.release()
+      window.close()
+    }
   })
 
   it('killed outright: agents and windows go on, ⌘K says so at once, and the dial comes back to its question and its working tile', async () => {

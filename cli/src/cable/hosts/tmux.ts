@@ -7,7 +7,8 @@
  * pane's process is checked to be the agent's or one of its parents, and never on a session Harness made: nothing is
  * typed, made or closed (Q1). Beside them, a lookup reads which client shows a pane's session, to place the agent on the
  * page of the app that holds it (createTmuxOuter), or, for an agent the open scan found with no hook, by the agent's own
- * tty (createTmuxNested). tmux is the daemon's, with no `-L` or `-S`: the master's PATH may hold none, so the devices find
+ * tty (createTmuxNested), and the visible screen of an agent's pane, found by its tty, that may show a startup dialog no
+ * hook told of (#5624). tmux is the daemon's, with no `-L` or `-S`: the master's PATH may hold none, so the devices find
  * it as the core does (tmuxFinder), the same binary and so the same server. Each value came from a hook, the scan or
  * tmux, so it is checked against its form, and tmux runs with no shell.
  */
@@ -20,6 +21,7 @@ import { RUN_TIMEOUT_MS, type OrcaDeps } from './orca.js'
 import { FRESH_WITHIN_MS, type Fresh, type MadeAnswer, type Nested, type NestedPlace, type OuterLookup } from './outer.js'
 import type { Nest } from './types.js'
 import { parentChain, readPtyOwner, scannedApps, type ProcessName } from './scannedApp.js'
+import { cutScreen, type DialogFound, type DialogMiss } from './screenRead.js'
 import { clientTtyForm } from './tabs.js'
 
 const TMUX_PANE_ID = /^%[0-9]{1,9}$/
@@ -79,6 +81,10 @@ export interface TmuxAdapter extends HostAdapter {
   /** Each client's terminal and the active pane of the session it shows, tty → `%N`; undefined when no tmux was found
    *  or the run failed. */
   clientPanes(): Promise<ReadonlyMap<string, string> | undefined>
+  /** The pane on each found process's tty, by its pid, from one listing of the server's panes (#5624): `harness` for a
+   *  pane Harness made, `no pane` when none of the person's server is on that tty, `not read` for every one when no tmux
+   *  was found or the listing failed. Never rejects. */
+  dialogPanes(found: readonly DialogFound[]): Promise<ReadonlyMap<number, Pane | DialogMiss>>
 }
 
 /** One run of tmux where it was found; nothing when no tmux was. A run that rejects is one that failed, so the lookup's
@@ -89,6 +95,20 @@ async function runTmux(
   const found = await deps.tmux()
   if (found.state === 'absent') return undefined
   return deps.run(found.state === 'adopted' ? found.path : 'tmux', args, timeoutMs).catch(() => ({ code: null, stdout: '' }))
+}
+
+/** The server's panes, the first PANES_A_LISTING lines; the step that could not be read, when one could not. */
+type PaneListing = readonly string[] | 'tmux' | 'pane'
+
+/** One listing of the server's panes: the scan's lookup and the dialog look find a pane by its tty the same way. */
+async function listPanes(deps: Pick<TmuxDeps, 'run' | 'tmux' | 'log'>): Promise<PaneListing> {
+  const listed = await runTmux(deps, ['list-panes', '-a', '-F', TMUX_PANES])
+  if (!listed) return 'tmux'
+  if (listed.code !== 0) return 'pane'
+  const lines = listed.stdout.split('\n')
+  if (lines.at(-1) === '') lines.pop()
+  if (lines.length > PANES_A_LISTING) deps.log('[device] tmux client · over')
+  return lines.slice(0, PANES_A_LISTING)
 }
 
 /** A pane's process, its session, and whether it is the person's by the rule the hook and the client filter hold (no
@@ -229,6 +249,38 @@ export function createTmuxAdapter(deps: TmuxDeps): TmuxAdapter {
         if (bar >= 0 && form?.test(tty) && TMUX_PANE_ID.test(pane)) panes.set(tty, pane)
       }
       return panes
+    },
+    async dialogPanes(found) {
+      const answers = new Map<number, Pane | DialogMiss>()
+      if (!found.length) return answers
+      // What is left to throw is tmux's finder: said as no tmux, as the scan's lookup says it.
+      const listing = await listPanes(deps).catch((): PaneListing => 'tmux')
+      // Each tty's first pane in form, and whether it is the person's, as the scan's lookup takes the first.
+      const byTty = new Map<string, { id: string; persons: boolean }>()
+      if (typeof listing !== 'string') {
+        for (const line of listing) {
+          const pane = TMUX_PANE_LINE.exec(line)
+          const facts = pane && factsOf(pane[3])
+          if (pane && facts && !byTty.has(pane[2])) byTty.set(pane[2], { id: pane[1], persons: facts.persons })
+        }
+      }
+      for (const { pid, tty } of found) {
+        const pane = PID.test(String(pid)) ? byTty.get(`/dev/${tty}`) : undefined
+        answers.set(pid, typeof listing === 'string' ? 'not read'
+          : !pane ? 'no pane'
+            : !pane.persons ? 'harness'
+              : { adapter: 'tmux', id: `${pane.id}:${pid}` })
+      }
+      return answers
+    },
+    // The visible screen alone (no `-S`), with its colours, which the engines' screen readers read, and wrapped rows
+    // joined, as the engine drew them. Its text never leaves the caller (#5624).
+    async readScreen(pane, bounds) {
+      const parts = tmuxPaneParts(pane)
+      if (!parts) return null
+      // What is left to throw is tmux's finder: no screen.
+      const said = await runTmux(deps, ['capture-pane', '-p', '-e', '-J', '-t', parts.id], bounds.timeoutMs).catch(() => undefined)
+      return said?.code === 0 ? cutScreen(said.stdout, bounds) : null
     },
   }
 }
@@ -371,9 +423,6 @@ export function createTmuxOuter(deps: TmuxOuterDeps): OuterLookup {
   }
 }
 
-/** The server's panes, the first PANES_A_LISTING lines; the step that could not be read, when one could not. */
-type PaneListing = readonly string[] | 'tmux' | 'pane'
-
 /**
  * Where the person sees an agent the open scan found in a pane of their own tmux, with no hook to name the pane (Diego's
  * report of 2026-11-22: an idle agent stayed on Other's page after the devices started again, until its next hook). The
@@ -394,22 +443,12 @@ export function createTmuxNested(
   // By tty and agent: an answer holds for the agent whose chain held the pane.
   const asked = heldAnswers<NestedPlace>(deps.now)
 
-  async function listPanes(): Promise<PaneListing> {
-    const listed = await runTmux(deps, ['list-panes', '-a', '-F', TMUX_PANES])
-    if (!listed) return 'tmux'
-    if (listed.code !== 0) return 'pane'
-    const lines = listed.stdout.split('\n')
-    if (lines.at(-1) === '') lines.pop()
-    if (lines.length > PANES_A_LISTING) deps.log('[device] tmux client · over')
-    return lines.slice(0, PANES_A_LISTING)
-  }
-
   /** `{}` when no pane of the person's on [tty] holds the agent or one of its parents, or no client of its session is
    *  in a listed app; the step that could not be read, when one could not. */
   async function placeOf(found: Pick<Nested, 'pid' | 'tty' | 'rows'>, tty: string, opts?: Fresh): Promise<NestedPlace | NotRead> {
     // What is left to throw is tmux's finder or run, said as no tmux, as the hooked lookup says it: a held answer never
     // rejects, or it would be held past its 5 s for every later look.
-    const panes = await listings('', () => listPanes().catch((): PaneListing => 'tmux'), opts)
+    const panes = await listings('', () => listPanes(deps).catch((): PaneListing => 'tmux'), opts)
     if (typeof panes === 'string') return panes
     for (const line of panes) {
       const pane = TMUX_PANE_LINE.exec(line)

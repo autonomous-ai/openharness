@@ -85,10 +85,23 @@ export interface LivePage {
   lastStarted: LiveEvent | null
 }
 
+/** At most this many open commands, and bytes of them, are said (`LiveTurn.commands`). One longer than a pane shows is never
+ *  read whole there. */
+export const OPEN_COMMANDS_MAX = 8
+export const OPEN_COMMANDS_BYTES = 8192
+function openCommands(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= OPEN_COMMANDS_MAX && value.every((command) => typeof command === 'string')
+    && value.reduce((bytes: number, command: string) => bytes + Buffer.byteLength(command), 0) <= OPEN_COMMANDS_BYTES
+}
+
 export function liveTurn(value: unknown): value is LiveTurn {
   return record(value) && typeof value.identity === 'string' && value.identity.length <= 512
     && typeof value.turnOpen === 'boolean' && typeof value.continued === 'boolean'
     && (value.openedAt === undefined || Number.isSafeInteger(value.openedAt))
+    && (value.asking === undefined || (typeof value.asking === 'string' && value.asking.length <= 200))
+    && (value.call === undefined || (typeof value.call === 'string' && value.call.length <= 200))
+    && (value.question === undefined || value.question === true)
+    && (value.commands === undefined || value.commands === null || openCommands(value.commands))
 }
 export function liveStamp(value: unknown): value is LiveStamp | null {
   return value === null || (record(value) && fileId(value.device) && fileId(value.inode)
@@ -111,7 +124,7 @@ export function liveEvent(value: unknown): value is LiveEvent {
   if (!record(value) || !record(value.payload)) return false
   const p = value.payload
   if (value.type === 'turn_started') return typeof p.userMessage === 'string'
-  if (value.type === 'turn_ended') return p.aborted === undefined || p.aborted === true
+  if (value.type === 'turn_ended') return (p.aborted === undefined || p.aborted === true) && (p.error === undefined || p.error === true)
   return subagentFinished(value)
 }
 

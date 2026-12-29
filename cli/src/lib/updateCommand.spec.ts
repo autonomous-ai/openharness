@@ -29,7 +29,6 @@ beforeEach(() => {
   writeFileSync(join(ptyRoot, 'current-pty'), '0.10.0\r\n')
   mkdirSync(bin)
   for (const name of ['harness.exe', 'harness-launch.exe']) writeFileSync(join(bin, name), `old ${name}`)
-  writeFileSync(join(bin, 'hn.exe'), 'old harness.exe')
   mkdirSync(cliDir)
   writeFileSync(join(cliDir, 'cli.js'), 'console.log("1.0.0")\n')
 })
@@ -99,7 +98,6 @@ describe('harness update', () => {
     expect(await m.run({ cli: null, pty: ptyEntry })).toEqual({ cli: 'none', pty: 'installed' })
     expect(pointer()).toBe('0.11.0')
     expect(readFileSync(join(bin, 'harness.exe'), 'utf8')).toBe('new harness.exe')
-    expect(readFileSync(join(bin, 'hn.exe'), 'utf8')).toBe('new harness.exe')
     // On the master's probation, as an update the updater staged: the restarted daemon's master judges it.
     expect(JSON.parse(readFileSync(join(ptyRoot, 'pty-pending.json'), 'utf8'))).toEqual({ version: '0.11.0', previous: '0.10.0' })
     expect(m.lines).toEqual(['▸ Updating the terminal host 0.10.0 → 0.11.0…', '  ✓ installed terminal host 0.11.0'])
@@ -177,7 +175,6 @@ describe('harness update', () => {
     expect(await m.run({ cli: cliEntry, pty: ptyEntry })).toEqual({ cli: 'failed', pty: 'none' })
     expect(pointer()).toBe('0.10.0')
     expect(readFileSync(join(bin, 'harness.exe'), 'utf8')).toBe('old harness.exe')
-    expect(readFileSync(join(bin, 'hn.exe'), 'utf8')).toBe('old harness.exe')
     expect(existsSync(join(ptyRoot, 'pty-pending.json'))).toBe(false)
     // Nothing was wrong with the host: it is not remembered as rolled back, and pairs with the next build.
     expect(rejectedPtyVersions(root)).toEqual([])

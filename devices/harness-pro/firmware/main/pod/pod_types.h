@@ -1,6 +1,7 @@
 #pragma once
 // Types Pod shares with the dial's generated pets (pets.h). They match the round dial's terminal.h field for
-// field; the Pro's terminal.h has neither. ht_cell_at is implemented in pod_draw.c.
+// field, except that ht_cell_frame_t adds the two patch fields the dial lacks (scripts/prune_pets.py pads the
+// imported frames with NULL, NULL); the Pro's terminal.h has neither. ht_cell_at is implemented in pod_draw.c.
 #include <stdbool.h>
 #include <stdint.h>
 #include "terminal.h"
@@ -13,6 +14,11 @@ typedef struct {
     const uint16_t *palette;   // panel byte order
     const uint8_t *cells;
     const uint16_t *row_at;
+    // An edge patch (#4912), NULL when there is none (patch_at is then NULL too). Same format as packed cells: each
+    // row is (skip, count) byte pairs, each followed by count non-zero palette indices; patch_at[r] is where row r
+    // starts. A patch index replaces the cell's index, and it is non-zero only where the cell is non-zero.
+    const uint8_t *patch;
+    const uint16_t *patch_at;
 } ht_cell_frame_t;
 
 typedef struct { uint16_t w, h; const uint16_t *px; const uint8_t *a; } ht_icon_t;

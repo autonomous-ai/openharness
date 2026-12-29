@@ -44,6 +44,7 @@ const styleOf = async (d: IsolatedDaemon, pane: string) => ({
   pane: await d.tmux.run('select-pane', '-g', '-t', pane),
 })
 type Style = Awaited<ReturnType<typeof styleOf>>
+type Beside = { pane: string; style: Style } | null
 
 describe('the person reaching into the agents\' tmux', () => {
   let daemon: IsolatedDaemon | undefined
@@ -51,16 +52,16 @@ describe('the person reaching into the agents\' tmux', () => {
 
   // A move returns the person's own pane it put the agent's beside, if any, and how it was painted.
   it.each([
-    ['renames its session', async (d: IsolatedDaemon, pane: string, engine: Engine) => {
+    ['renames its session', async (d: IsolatedDaemon, pane: string, engine: Engine): Promise<Beside> => {
       const session = await d.tmux.run('display-message', '-p', '-t', pane, '#{session_name}')
       await d.tmux.run('rename-session', '-t', session, `my-${engine}-work`)
-      return null as { pane: string; style: Style } | null
+      return null
     }],
-    ['renames its window', async (d: IsolatedDaemon, pane: string, _engine: Engine) => {
+    ['renames its window', async (d: IsolatedDaemon, pane: string, _engine: Engine): Promise<Beside> => {
       await d.tmux.run('rename-window', '-t', pane, 'review')
       return null
     }],
-    ['moves its pane into a window of their own', async (d: IsolatedDaemon, pane: string, engine: Engine) => {
+    ['moves its pane into a window of their own', async (d: IsolatedDaemon, pane: string, engine: Engine): Promise<Beside> => {
       const theirs = await d.tmux.run('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', `mine-${engine}`, '-x', '120', '-y', '40')
       // The person's own colours for the window they made.
       await d.tmux.run('set-option', '-w', '-t', theirs, 'window-style', 'bg=#102030')
@@ -68,7 +69,7 @@ describe('the person reaching into the agents\' tmux', () => {
       await d.tmux.run('join-pane', '-d', '-s', pane, '-t', `mine-${engine}:`)
       return { pane: theirs, style }
     }],
-    ['breaks its pane out into a window of its own', async (d: IsolatedDaemon, pane: string, _engine: Engine) => {
+    ['breaks its pane out into a window of its own', async (d: IsolatedDaemon, pane: string, _engine: Engine): Promise<Beside> => {
       await d.tmux.run('break-pane', '-d', '-s', pane).catch(async (error: unknown) => {
         // tmux before 3.1 will not break out a window's only pane ("can't break with only one pane"):
         // there the person has opened a shell beside the agent first, and it stays behind.

@@ -67,7 +67,7 @@ def main():
     with tempfile.NamedTemporaryFile(mode="w", dir=folder, prefix="tui-native-", suffix=".json") as plan:
         json.dump({"reason": "Complete native TUI CI coverage with isolated fixtures", "checks": checks}, plan)
         plan.flush()
-        return subprocess.call([sys.executable, str(ROOT / "scripts/validate-change.py"),
+        return subprocess.call([sys.executable, "-I", str(ROOT / "scripts/validate-change.py"),
                                 plan.name, "--jobs", "2"], cwd=ROOT)
 
 

@@ -1,6 +1,9 @@
 //! The real `harness` binary, installed as install.ps1 installs it: `<root>\bin\harness.exe`, beside the pointers
 //! it reads. It runs the CLI they name with its arguments untouched, in the caller's working folder and
-//! environment, and exits with the CLI's exit code. A broken install says so in one sentence and exits 3.
+//! environment but for Node's own settings and, on Windows, the computer's own Windows folder, and exits with the
+//! CLI's exit code. A broken install says so in one sentence and exits 3.
+#[cfg(windows)]
+use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -10,6 +13,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use harness_pty::command::BROKEN;
+
+mod common;
 
 const HARNESS: &str = env!("CARGO_BIN_EXE_harness");
 
@@ -118,6 +123,85 @@ fn passes_every_argument_through_untouched_from_the_callers_folder_and_environme
     assert_eq!(fs::read_dir(work.path()).unwrap().count(), 0);
 }
 
+/// Node starts on the release's own settings, whatever the caller's environment says of them
+/// (`NODE_START_VARIABLES`): a preload NODE_OPTIONS names does not run, and of the variables Node reads at its start
+/// only the three trust ones reach the CLI. Everything else of the caller's environment does.
+#[test]
+fn node_starts_without_the_callers_node_settings() {
+    let node = require_node!();
+    let dir = tempfile::tempdir().unwrap();
+    let exe = install(dir.path(), &node);
+    fs::write(dir.path().join("cli").join("1.2.3").join("cli.js"), "console.log(JSON.stringify(Object.keys(process.env)))\n").unwrap();
+    let (preload, ran, ca) = (dir.path().join("preload.cjs"), dir.path().join("preloaded"), dir.path().join("ca.pem"));
+    fs::write(&preload, format!("require('node:fs').writeFileSync({}, '')\n", serde_json::json!(ran.to_str().unwrap()))).unwrap();
+    fs::write(&ca, "").unwrap();
+    let mut command = Command::new(&exe);
+    for name in harness_pty::command::NODE_START_VARIABLES {
+        command.env(name, "");
+    }
+    command.env("NODE_OPTIONS", format!("--require={}", preload.display()));
+    command.env("NODE_EXTRA_CA_CERTS", &ca).env("SSL_CERT_FILE", &ca).env("SSL_CERT_DIR", dir.path());
+    command.env("HARNESS_COMMAND_TEST", "seen");
+    let out = output_of(&mut command);
+    assert!(out.status.success(), "{out:?}");
+    let names: Vec<String> = serde_json::from_slice(&out.stdout).unwrap();
+    let mut given: Vec<&str> = names
+        .iter()
+        .map(String::as_str)
+        .filter(|name| harness_pty::command::NODE_START_VARIABLES.iter().chain(&["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR", "HARNESS_COMMAND_TEST"]).any(|set| set.eq_ignore_ascii_case(name)))
+        .collect();
+    given.sort_unstable();
+    assert_eq!(given, ["HARNESS_COMMAND_TEST", "NODE_EXTRA_CA_CERTS", "SSL_CERT_DIR", "SSL_CERT_FILE"]);
+    assert!(!ran.exists(), "the preload NODE_OPTIONS named ran");
+}
+
+/// harness.exe gives node the computer's own Windows folder: `SystemRoot`, `windir` and its drive as `SystemDrive`,
+/// each once, whatever the caller's environment says of them.
+#[cfg(windows)]
+#[test]
+fn node_gets_the_computers_own_windows_folder() {
+    let node = require_node!();
+    let dir = tempfile::tempdir().unwrap();
+    let exe = install(dir.path(), &node);
+    let report = "const names = ['SystemRoot', 'SystemDrive', 'windir']\n\
+const given = Object.keys(process.env).filter((key) => names.some((name) => name.toLowerCase() === key.toLowerCase()))\n\
+console.log(JSON.stringify({ values: names.map((name) => process.env[name] ?? null), given: given.length }))\n";
+    fs::write(dir.path().join("cli").join("1.2.3").join("cli.js"), report).unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let out = output_of(
+        Command::new(&exe).env("SystemRoot", other.path()).env("SYSTEMDRIVE", other.path()).env("windir", other.path()),
+    );
+    assert!(out.status.success(), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let folder = common::windows_folder();
+    assert_eq!(report["values"], serde_json::json!([folder, &folder[..2], folder]));
+    assert_eq!(report["given"], 3);
+}
+
+/// harness.exe gives node one `SystemRoot`, `windir` and `SystemDrive`, the computer's own, and no `NODE_OPTIONS`,
+/// whatever copies of those names, in any case, its caller's environment holds.
+#[cfg(windows)]
+#[test]
+fn node_gets_each_name_once_whatever_copies_the_caller_gives() {
+    let node = require_node!();
+    let dir = tempfile::tempdir().unwrap();
+    let exe = install(dir.path(), &node);
+    fs::write(dir.path().join("cli").join("1.2.3").join("cli.js"), common::COPIES_CLI_JS).unwrap();
+    let (report, preload, ran) = (dir.path().join("report.json"), dir.path().join("preload.cjs"), dir.path().join("preloaded"));
+    fs::write(&preload, format!("require('node:fs').writeFileSync({}, '')\n", serde_json::json!(ran.to_str().unwrap()))).unwrap();
+    let require = OsString::from(format!("--require={}", preload.display()));
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (one, two) = (one.path().as_os_str(), two.path().as_os_str());
+    let environment = common::environment_with(
+        &[("HARNESS_TEST_REPORT", report.as_os_str()), ("SYSTEMROOT", one), ("WINDIR", one), ("systemdrive", one), ("NODE_OPTIONS", &require)],
+        &[("SystemRoot", two), ("windir", two), ("SystemDrive", two), ("node_options", &require)],
+    );
+    assert_eq!(common::run_with_environment(&exe, &[], &environment), 0);
+    let report: serde_json::Value = serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
+    assert_eq!(report, common::each_name_once());
+    assert!(!ran.exists(), "the preload NODE_OPTIONS named ran");
+}
+
 #[test]
 fn exits_with_the_clis_exit_code() {
     let node = require_node!();
@@ -167,9 +251,10 @@ fn the_callers_pipes_end_with_the_cli_and_not_with_what_it_leaves_running() {
     assert!(stdin_ended, "whoever writes to stdin waits for what the CLI left running");
 }
 
-/// The same program by the name `hn` is the terminal app: install.ps1 copies it to `bin\hn.exe`.
+/// The terminal app is no longer on Windows (#5058): a copy of this program named `hn`, which an earlier install laid as
+/// `bin\hn.exe`, is `harness` by that name too, and its arguments reach the CLI as they are.
 #[test]
-fn named_hn_it_runs_harness_tui() {
+fn named_hn_it_is_harness() {
     let node = require_node!();
     let dir = tempfile::tempdir().unwrap();
     let exe = install(dir.path(), &node);
@@ -178,7 +263,7 @@ fn named_hn_it_runs_harness_tui() {
     let out = output_of(Command::new(&hn).args(["list-sessions", "-F", "#S"]));
     assert!(out.status.success(), "{out:?}");
     let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(report["args"], serde_json::json!(["tui", "list-sessions", "-F", "#S"]));
+    assert_eq!(report["args"], serde_json::json!(["list-sessions", "-F", "#S"]));
 }
 
 #[test]

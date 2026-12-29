@@ -5,7 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 Harness Desktop — a Flutter app that lists Harness machines and attaches xterm terminals to the
-agents running on them. **macOS and Linux (Ubuntu) are both real, released targets** — first-run
+agents running on them. People see it as **Tim** (`desktopAppName`, `lib/core/build_identity.dart`;
+`macos/Runner/en.lproj/InfoPlist.strings`); its files and ids keep the Harness name. **macOS and Linux (Ubuntu) are both real, released targets** — first-run
 provisioning (`lib/bootstrap/environment_provisioner.dart`), self-update
 (`lib/update/desktop_updater.dart`), and packaging (`scripts/upload-desktop.sh` /
 `scripts/package-desktop-linux.sh`, see RELEASE.md) all branch per-OS internally rather than being
@@ -16,8 +17,10 @@ Windows is a local desktop too, not a viewer (`lib/core/viewer_mode.dart`): `hom
 children start through `lib/core/hidden_process.dart` so no window flashes, and the executable is
 `harness-desktop.exe` (the CLI owns `harness.exe`). `.github/workflows/windows-desktop.yml` builds
 and runs the whole suite on x64 and arm64 against `test/windows_known_failures.txt`. Self-update
-adds a version folder beside the running one and relaunches through `Harness.exe`
-(`lib/update/windows_update_swap.dart`).
+adds a version folder beside the running one and relaunches through the install's launcher, `Tim.exe`
+(`lib/update/windows_update_swap.dart`). An install from before the app was Tim (`Harness.app`,
+`Programs\Harness\Harness.exe`, a `Harness*.AppImage`) moves to Tim's name in place on its first
+start of a new version (`lib/update/install_move.dart`, `pty/src/desktop/legacy.rs`).
 
 Package name is `harness`
 (`import 'package:harness/...'`). It lives under `desktop/` in the `autonomous-harness` repo, beside
@@ -117,7 +120,6 @@ Local stack / E2E scripts (the CLI comes from this repo's `../cli`; the backend 
 ```bash
 make terminal-local-manual   # boots backend+CLI locally and runs lib/main_local_manual.dart
 make terminal-local-e2e
-make terminal-prod-e2e       # opt-in, refuses without PROD_TERMINAL_E2E=1 + release evidence vars
 ```
 
 Release (`make release-desktop` from the repo root, which tags `vX.Y.Z_desktop` and lets CI build; `make upload-desktop VERSION=…` is the macOS
@@ -136,7 +138,7 @@ gets a `version.txt` written into the built bundle at package time (see `lib/cor
 since `flutter build linux` has no Info.plist-style stamping). Test the updater against a scratch
 manifest with `--dart-define=DESKTOP_UPDATE_METADATA_URL=...`; `HARNESS_RUNTIME_METADATA_URL` does
 the same for the desktop updater only. The managed Node runtime is still published from this repo with
-`make upload-node-runtime ARGS=24.22.2` (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`) — and,
+`make upload-node-runtime ARGS=24.22.3` (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`; needs `gpgv`, GnuPG) — and,
 since 2026-09-15, a managed **tmux** for macOS the same way (`release-tmux-runtime.yml` /
 `make upload-tmux-runtime`, RELEASE.md "Managed tmux runtime") — but
 its consumer is now the `harness` installer rather than this app.
@@ -187,15 +189,13 @@ Each relay connection also negotiates a WebRTC data channel to the machine
 `RTCPeerConnection` — no `flutter_webrtc`, so native builds gain no plugin);
 terminal frames take it when it is up and fall back to the relay. Those files,
 the transport interface and the E2EE session began as copies of the phone's
-(mobile stays a standalone package). `test/p2p/mobile_parity_test.dart` still
-holds two of them to the phone's — the link (`web/p2p/terminal_p2p_link.dart`)
-and the transport interface (`ws/terminal_transport_plugin.dart`) — and fails
-until a change is carried to both. The P2P plugin and policy, the relay codec
-and the E2EE session differ on purpose since 2026-10-14: the phone starts its
-channel on the first terminal with no open wait, redials a dropped one within
-seconds, and works the hello, the welcome and large frames on a background
-isolate; the browser keeps its own copies, so a fix to one of them is carried
-across by hand. The browser's E2EE is pure Dart on the UI thread,
+(mobile stays a standalone package); no test holds them to the phone's, as the
+web app is no longer maintained. The transport interface differs on purpose
+since 2026-12-25: the phone's hands its P2P plugin each frame's seal number.
+The P2P plugin and policy, the relay codec and the E2EE session differ on
+purpose since 2026-10-14: the phone starts its channel on the first terminal
+with no open wait, redials a dropped one within seconds, and works the hello,
+the welcome and large frames on a background isolate. The browser's E2EE is pure Dart on the UI thread,
 and that is fine: sealing plus opening a 4 KiB frame measured 316 µs under
 dart2js `-O4`, 282 µs on the Dart VM and 479 µs as `-O4` WASM (Node 24,
 2026-10-06) — `flutter test --platform chrome` compiles unoptimized and reads
@@ -238,7 +238,7 @@ The native desktop target uses the CLI for cloud access and SSO tokens:
   (`widgets/sign_in_step.dart`, `AppNotifier.signInStepShowing`; design
   `../docs/research/2026-10-08-onboarding-redesign/index.html` 1b, owner 2026-10-12).
   The tour has five slides: machines, agents, persistent sessions, phone and device;
-  the ⌘P and ⌘N slides are removed. The sign-in page keeps its four benefits and
+  the ⌘P and ⌘N slides are removed. The sign-in page keeps its three benefits and
   standalone Google and Apple buttons, with Continue with email centered underneath;
   there is no surrounding card or Skip. It applies to existing signed-out installations and relaunches after
   setup too. A successful explicit sign-out brings it back. A signed-in offline launch
@@ -304,7 +304,7 @@ The native desktop target uses the CLI for cloud access and SSO tokens:
   otherwise (a computer still connecting). A push, the tab coming back to the front (which reads
   at once) and Retry start that pace over, and while recovery retries a failed or stale list it is
   the only one asking. A hidden tab reads nothing on this pace; the one read it still makes is the
-  5-minute safety net every window keeps (`machineListSafetyNetInterval`). The browser's connect
+  15-minute backend tick every window keeps (`machineListSafetyNetInterval`). The browser's connect
   page and asleep band keep no timer of their own.
 - **Both REST and the local WS use the daemon's Unix socket** (`lib/ws/local_daemon_transport.dart`;
   CLI `lib/localSocket.ts`): `~/.harness/cli/data/daemon-<port>.sock`, 0600, named for the port in
@@ -400,8 +400,10 @@ the daemon, `api.me()`, `refreshMachines()`).
 
 Experimental switches are account state. `AppNotifier.experimentalFeatures` binds after `api.me()`
 identifies the account, clears on sign-out/account change, and rejects stale responses. It uses
-`/api/experimental-settings`, refreshes on account invalidations and a 30-second fallback poll, and
-shows changes only after server acknowledgement. Do not restore the old unscoped local keys at startup.
+`/api/experimental-settings`, refreshes on account invalidations (`desk_changed`) and on the app's
+15-minute backend tick (`machineListSafetyNetInterval`), with no clock of its own: a failed read
+retries at 30 s, 1, 2 and 5 minutes, then waits for the tick. It shows changes only after server
+acknowledgement. Do not restore the old unscoped local keys at startup.
 Agent Messages (docs/design/2026-10-10-agent-messages.md) replaced Swarm collaboration. Whether
 agents may message is the account's Experimental switch (`agent_messages`, off by default; each
 daemon keeps a copy for its agents), not a tab's: the tab's own 💬 beside its × was easy to hit by
@@ -415,8 +417,9 @@ is joined, from the desk safety-net poll until one has answered, and when the ba
 each tab's `enabled` in the answer is not read. A 404 (an older CLI or backend) offers no Show
 Agent Messages (`agentMessagesOffered`, which also needs a desk tab). Traffic arrives as
 `messages_changed` — but a daemon sends that only to its own computer's windows, so
-`AgentMessagesRemoteWatch` reads the last messages of each desk tab with two or more harnesses
-from its other machines every 15 s while the window is in front. A tab's log is the
+`AgentMessagesRemoteWatch`, once the account's desk tabs hold two or more of its harnesses, reads the
+last messages of each offered tab with one of its harnesses on another computer from those computers
+every 15 s while the window is in front. A tab's log is the
 `agent_messages` `history` request to every daemon with a pane in it, merged by message id. The creature switch opens the account's
 `ZooController` collection; disabling it hides the creature without deleting eggs, individuals or progress.
 Window-only preview collections are test/render fixtures, not a user setting.
@@ -552,7 +555,11 @@ add a kind there, not at the call site.
   re_highlight colours, find/replace, ⌘S, the file's own line break and indent; Markdown opens
   rendered with its source a click away; diffs are whole-file (`--unified=1000000`), folded,
   inline or side by side. A watcher (FSEvents on macOS) refreshes the tree, clean tabs and Git,
-  with a 60 s safety read; a tab edited when its file changes on disk gets Reload / Keep My Edits.
+  with a 60 s safety read of Git. A watch can lose a change silently (#5528: under fseventsd load
+  14 of 30 writes), so every `Directory.watch` user (Finder, keymap, local Git projects) adds a
+  rescan to `watchRescans`, run when the window comes to the front; tests feed watch events
+  through `test/support/fed_watches.dart`, never wait on the OS. A tab edited when its file
+  changes on disk gets Reload / Keep My Edits.
   Closing a tile or tab with unsaved edits asks first (`TerminalPane.beforeClose`). ⌘S and ⌘F are
   workspace bindings elsewhere, so the editor's `KeymapRegion(keeps:)` takes them back while it
   has focus. The editor highlights on an isolate that headless tests never let answer — check
@@ -579,7 +586,7 @@ add a kind there, not at the call site.
   Chrome widgets call `grid.AppTheme.watch(context)` at the top of `build` so `const` subtrees still
   repaint on a theme flip.
 - The [workspace status bar](design/workspace-status-bar.md) places system-font tabs and global actions at the top,
-  with harness, machine and installed local model counts plus subscription allowance remaining at the bottom left and focused machine/repo/branch/PR at the bottom right.
+  with harness, machine and installed local model counts plus subscription usage at the bottom left and focused machine/repo/branch/PR at the bottom right.
   Tabs center their name/status group. Holding Command shows their current shortcut in the status
   slot using the original small labels; release or window deactivation restores the status.
   Hovering a tab shows only its ×. Agent Messages has nothing on a tab: no 💬 (it was
@@ -634,20 +641,32 @@ add a kind there, not at the call site.
 - **Agent-account usage is what the native Models menu reads** (`lib/usage/`,
   `usage/models_menu_controller.dart`, `SwarmSubscriptionView` in `SwarmTitlebar.swift`): what the
   Claude and Codex accounts on this machine — and on the remote machines that answer `usage_read` —
-  have spent. Each account shows its `tightest` window, the limit that stops the work first.
-  The shared controller reads ahead at startup and every five minutes; opening a menu requests
-  a fresh reading, capped at once per minute. The footer uses these same deduplicated accounts
-  and freshness rules, displaying one provider icon and remaining percentage per account.
-  Values are neutral above 20%, muted amber at 6–20%, and red at 5% or less; tooltips identify
-  the account, machines, limiting window and resets. Models counts distinct installed local
+  have spent. Each account's one figure is its week (`ProviderUsage.figure`, `AccountUsage.shown`), as used, on every
+  screen, and `Limited · resets in …` while its 5-hour window or week is spent and resets ahead
+  (`ProviderUsage.figureLine`; a model's own week, `UsageWindow.oneModel`, never counts); each window keeps its own line
+  in the details and tooltips.
+  The shared controller reads each machine on its own: every machine at `start()` and on a
+  45-minute net (`safetyNet`), a machine when its turn ends (`turn_ended`) and when it connects,
+  and every machine when a usage view opens. A machine is asked at most once a minute
+  (`machineCap`); a trigger inside the minute arms one trailing read at its end. A late answer is
+  asked again 2 minutes later (`lateFollowUp`), a failed read at 1, 2 and 5 minutes
+  (`failureRetries`). A trigger's read within 3 minutes of the read before may get the daemon's
+  cached Codex answer (`codexCached`), so it arms one settle read for once that cache has gone, 3
+  minutes after the read before; a read that starts sooner re-arms it rather than cancelling it.
+  The footer uses these same deduplicated accounts
+  and freshness rules, displaying one provider icon and the percent used of the account in use here
+  (`WorkspaceSubscriptionUsage.fromAccounts`); a click opens that engine's accounts.
+  Values are neutral below 80%, muted amber at 80–94%, and red from 95%; tooltips identify
+  the account, machines, each window and its reset. Models counts distinct installed local
   model variants across linked owned machines, sharing the picker's cached inventories.
-  **Remote machines' accounts arrive through `usage_read`** (`AppNotifier.readRemoteUsage`,
+  **Each machine's accounts arrive through `usage_read`** (`AppNotifier.readMachineUsage`, asked
+  only of `AppNotifier.usageMachineIds`: connected, online, linked and the account's own;
   `usage/remote_usage.dart`, `usage/usage_accounts.dart`; CLI side `cli/src/lib/accountUsage.ts`).
   A remote machine may be signed in to a DIFFERENT subscription, and the only honest way to read
-  that one is to ask the machine holding it — so its CLI calls the vendors with ITS OWN token and
-  hands back their HTTP status and body untouched, and this app reads them with the SAME
-  `claudeUsageFromAnswer`/`codexUsageFromAnswer` it reads its own with. The credential never
-  crosses the relay, and the window-naming rules live in one language. Readings are grouped ONE
+  that one is to ask the machine holding it — so every machine, this one included, is asked the
+  same way, and its daemon answers in the vendors' own shapes (HTTP status and body), which this
+  app reads with `claudeUsageFromAnswer`/`codexUsageFromAnswer`. No credential crosses the relay,
+  and the window-naming rules live in one language. Readings are grouped ONE
   PER ACCOUNT (`groupUsageAccounts`): an account key — the first 16 hex of
   sha256(`<provider>:<id>`), `usageAccountKey` here and `accountKey` there, both suites pinning one
   vector — decides whether a remote subscription is this one again (folded in, unlabelled) or
@@ -661,28 +680,24 @@ add a kind there, not at the call site.
   is the grouped view. ⚠️ **`usage_read` is in the E2EE type sets** (`core.ts`),
   which re-pinned the interop keystone the browser client and the paired device share. And a
   remote CLI that predates it does not refuse the frame — it cannot open the envelope, loses the
-  requestId and goes silent — so this asks with a 10s timeout and treats every failure as nothing
-  to add, never holding up this computer's own figures.
-  **This is the one exception to "the app talks only to the local CLI"**, and a narrow one: nothing
-  here is dialled on the app's own behalf. `UsageCredentials` reads the tokens
-  the agent CLIs already wrote — the macOS Keychain item `Claude Code-credentials` (falling back to
-  `~/.claude/.credentials.json`, which is all Linux has) and `~/.codex/auth.json` — and spends them
-  against the vendors' own usage endpoints. It never writes or refreshes them: one sign-in per
-  machine, owned by the CLI that made it.
+  requestId and goes silent — so this asks with a 10s timeout. A failed read keeps that machine's
+  last figure until `maxAge` (an hour) and is retried at 1, 2 and 5 minutes; one machine failing
+  never holds up the others' figures. A machine that goes offline (closed, parked by the relay,
+  `node_status` offline) or leaves the account loses its row at once; one only reconnecting keeps it.
+  **The app opens no vendor credential or usage endpoint**: each daemon reads what the agent CLIs
+  report on its machine (`cli/src/services/usage.ts`) — Claude's from the report its status line
+  writes, Codex's from its app-server — and never opens a Claude or ChatGPT sign-in to ask.
   A rate limit is scoped to an **account**, not a machine, so reading it here is right even though
   the agents run elsewhere — provided the remote machines sign in as the same account.
-  ⚠️ **Both endpoints are undocumented** — `api.anthropic.com/api/oauth/usage` (needs
-  `anthropic-beta: oauth-2025-04-20` and the CLI's own user agent, because the OAuth token was minted
-  for the CLI) and `chatgpt.com/backend-api/wham/usage`. Either can change without notice; both
-  failures land as a `ProviderUsage` state rather than an exception. **`signedOut` is kept apart from
-  `failed`**: retrying a sign-out fails identically forever. Claude's Fable window has been spelled three ways
-  across releases and all three are tried; Codex names its windows from `limit_window_seconds` rather
-  than assuming, because a confident "5h" beside a real percentage reads as measured.
-  `loading` is false **before** `start()` as well as after the first answer — a controller nobody
-  started is not waiting for anything, and a skeleton for it would promise an answer never coming.
-  That is also what keeps `flutter test` honest: `kUnderTest` (`core/test_run.dart`) stops the
-  poll auto-starting, since a `Timer.periodic` is a `pumpAndSettle` that
-  never settles and these sources would otherwise shell out to `security` and open real sockets.
+  Any failure lands as a `ProviderUsage` state rather than an exception. **`signedOut` is kept apart
+  from `failed`**: retrying a sign-out fails identically forever. Claude's Fable window has been spelled
+  three ways across releases and all three are tried; Codex names its windows from
+  `limit_window_seconds` rather than assuming, because a confident "5h" beside a real percentage
+  reads as measured. A machine with no answer has no row; an expired figure with a read under way
+  says "Checking usage…" rather than "Usage unavailable". Under `flutter test`, `kUnderTest`
+  (`core/test_run.dart`) keeps the workspace from calling the models menu's `start()`: its 45-minute
+  net is a `Timer.periodic`, a `pumpAndSettle` that never settles, and its reads would otherwise open
+  real sockets. A test that wants the reads calls `start()` itself.
 - **The token ledger is the OTHER usage feature, and the two must not be merged** (`lib/usage/ledger/`,
   Settings ▸ Usage in `settings/sections/usage_section.dart` + `usage_panels.dart`). The Models menu's
   readout above asks the vendors *how much of your rate limit is left* — a percentage, scoped to an **account**,
@@ -728,11 +743,11 @@ add a kind there, not at the call site.
   Model-name normalization has a small bounded cache, while per-turn token/tier pricing stays dynamic.
   ⚠️ **Local only, by decision.** Agents launched onto remote machines write their transcripts there and
   nothing here reaches them; the pane's subtitle says so, because a total that silently excluded most of
-  a team's work would be worse than no total. `UsageSource` in `usage/usage_source.dart` is where a
-  per-machine source would arrive if that changes.
+  a team's work would be worse than no total. A per-machine ledger would come through the daemon, as
+  `usage_read` does, if that changes.
   `sqlite3` is a **Dart-only FFI** dependency (never `sqlite3_flutter_libs`): it dlopens the system
   library, so it registers no native plugin and leaves the macOS SPM package list alone. `kUnderTest`
-  keeps `UsageSection` from auto-loading, for the same reason `UsageController`'s poll does not start there.
+  keeps `UsageSection` from auto-loading, for the same reason the models menu's `start()` is not called there.
   ⚠️ **The snapshot goes through `SnapshotStore` (`core/snapshot_store.dart`), and a test MUST pass
   `MemorySnapshotStore`** — this is not tidiness. A real `File.writeAsString` never completes inside
   `testWidgets`' fake-async zone, so a store awaiting one hangs the whole run until the shell is
@@ -812,8 +827,7 @@ add a kind there, not at the call site.
   the account's computers, phones and apps, each device's code, Remove (a computer: sign out AND
   delete its machine record), History… and Show in this window in the Machines picker
   (`state/machine_devices.dart`, `widgets/machine_picker_extras.dart`). A way in from outside the
-  workspace asks for Machines with `AppNotifier.requestMachines` (`openMachines` in
-  `widgets/new_device_notice.dart`). What agents may do with Harness is in Experimental, the
+  workspace asks for Machines with `AppNotifier.requestMachines`. What agents may do with Harness is in Experimental, the
   account's (owner, 2026-10-12): Settings ▸ Agents, which read and wrote this computer's daemon,
   is gone. An experiment an older backend does not name is shown off and unavailable, never a
   failed read (`ExperimentalFeaturesStore._apply`).
@@ -915,6 +929,22 @@ add a kind there, not at the call site.
   macOS text-editing shortcuts serve ⌥⌫ and ⌘⌫.
 - The app has no flash UI: the dial is flashed with `harness flash`. `SerialPortLease` sees that
   flash's lease file and pauses daemon supervision so `harness start` cannot steal the port mid-write.
+- **The computer's lock reaches the devices** (#5553, `lib/devices/devices_lock.dart`), so a Harness Pro's
+  glass goes dark at the lock and lights at the unlock. The runner says each lock and unlock on
+  `harness/session_lock` (`macos/Runner/SessionLock.swift`, `windows/runner/session_lock.cpp`) and answers
+  `state` at start; `DevicesLockReporter` posts `{"type":"lock"}` or `{"type":"unlock"}` to the devices' own
+  listener: `devices.sock` after the CLI's privacy check, or on Windows the pipe `devices.json` names, proving
+  `devices-token`. It posts the state at start and again whenever this computer's `dial_status` starts
+  carrying `notify` (a devices listener newly open; also after every lost window connection, since
+  `DialState.disconnect` forgets the listener), one at a time, with one log line each
+  (`devices lock · posted|no listener|unproven|refused <status>|failed · timeout|failed · busy|failed · broken|failed · error [<errno>]`).
+  A post that failed or was refused 429 or 5xx is tried once more 2 s later, unless a newer state goes
+  first. Linux's runner has no lock source, so the app there sends neither.
+  On Windows `state` is null when the session's flags are not known (`session_lock_flags.h`), and nothing is
+  posted at start. `WTSRegisterSessionNotification` can be refused while Remote Desktop Services is not ready
+  (an app restored at sign-in): the runner retries it every 5 s, up to 12 times, and until it holds `state`
+  answers the error `not_heard`, which Dart logs once as `session lock · not heard`. A registration that holds
+  on a retry sends the state then as `locked` or `unlocked`, which is posted as any change.
 - `lib/update/desktop_updater.dart` self-updates from the GCS manifest (sha256-verified, strictly
   newer only, on macOS and Windows signed by the running app's own publisher:
   `lib/update/update_signature.dart`, and on Linux carrying Harness's Tauri signature for that file and version,

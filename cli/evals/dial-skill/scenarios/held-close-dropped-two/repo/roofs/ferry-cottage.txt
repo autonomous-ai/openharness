@@ -1,0 +1,5 @@
+client   Miss Oduya
+place    Ferry Cottage, Lode End
+slope    front 38
+slope    back 42
+note     narrow lane, small trailer only

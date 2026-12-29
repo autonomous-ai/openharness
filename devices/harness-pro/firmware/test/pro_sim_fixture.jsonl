@@ -1,0 +1,7 @@
+{"t":"welcome","proto":3,"app":"Harness","machine":{"id":"sim-mac-1","name":"Sim Mac"},"selected":"sim-mac-1","voiceLang":"en","features":["voice.draft","agents.refresh","resync","apps.switch","question.tier","needs","needsText","settings"],"seq":0}
+{"t":"swarms","selected":"desk-1","items":[{"id":"desk-1","name":"Main","agents":0,"agentIds":[],"panes":0}],"tiles":[],"seq":1}
+{"t":"apps","shown":"claude","apps":[{"id":"codex","name":"Codex","count":1,"waiting":0,"working":0},{"id":"claude","name":"Claude","count":2,"waiting":0,"working":0}],"seq":2}
+{"t":"agents.begin","seq":3}
+{"t":"agent","id":"5f1c0de0-0000-4000-8000-000000000001","name":"Login fix","engine":"claude","model":"","effort":"","machineId":"sim-mac-1","machine":"Sim Mac","host":"claude","caps":"svfa","seq":4}
+{"t":"agent","id":"5f1c0de0-0000-4000-8000-000000000002","name":"Docs pass","engine":"claude","model":"","effort":"","machineId":"sim-mac-1","machine":"Sim Mac","host":"claude","caps":"svfa","seq":5}
+{"t":"agents.end","total":2,"tab":"","view":"machine","seq":6}

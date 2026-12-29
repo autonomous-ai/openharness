@@ -7,14 +7,15 @@
  *
  * Moved verbatim out of `runForeground` (the core boundary, step 2: docs/design/2026-10-03-harnessd.md).
  */
+import { isTerminalEngine } from '../../engines/types.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import type { TerminalBackendCoordinator } from '../../lib/terminalBackendCoordinator.js'
-import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, type SubmitOptions, type TerminalActionResult } from '../../lib/terminalTypes.js'
+import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, type SizedCapture, type SubmitOptions, type TerminalActionResult, type TerminalCaptureOptions } from '../../lib/terminalTypes.js'
 import { paneReadIdentity } from '../transcripts/readIdentity.js'
 
 export type TerminalControlBackend = Pick<TerminalBackendCoordinator,
   'acquireLease' | 'validateLease' | 'capture' | 'captureLease' | 'submitText' | 'submitTextLease'
-  | 'submitTextForLease' | 'typeLiteralLease' | 'sendLegacyKeyLease' | 'validate'>
+  | 'submitTextForLease' | 'typeLiteralLease' | 'sendLegacyKeyLease' | 'validate' | 'leaseShell' | 'leaseIsCurrent'>
 
 export interface TerminalControlDeps {
   /** The agent a target names: its agent id, session id or pane. */
@@ -66,7 +67,7 @@ export function createTerminalControl({ resolve, terminals, refused }: TerminalC
     controlLeases.delete(agentId)
     if (pinnedControls.has(agentId)) invalidControls.add(agentId)
   }
-  const captureTerminal = async (target: string, historyLines?: number): Promise<string | null> => {
+  const readTerminal = async (target: string, options: TerminalCaptureOptions): Promise<SizedCapture | null> => {
     const session = terminalSession(target)
     if (!session) return null
     // Registry rows (including their runtime/process objects) can change in place while tmux reads.
@@ -84,10 +85,14 @@ export function createTerminalControl({ resolve, terminals, refused }: TerminalC
     if ((activeLease || pinned) && !leased) return null
     if (!current()) return null
     const result = leased
-      ? await terminals.captureLease(leased.value, { historyLines })
-      : await terminals.capture(session, { historyLines })
-    return result.state === 'succeeded' && current() ? result.value : null
+      ? await terminals.captureLease(leased.value, options)
+      : await terminals.capture(session, options)
+    return result.state === 'succeeded' && current() ? { text: result.value, pane: result.pane } : null
   }
+  const captureTerminal = async (target: string, historyLines?: number): Promise<string | null> =>
+    (await readTerminal(target, { historyLines }))?.text ?? null
+  /** The same with how the pane is drawn: the questions' reads alone ask for it (lib/questionController.ts). */
+  const captureSized = (target: string, historyLines?: number): Promise<SizedCapture | null> => readTerminal(target, { historyLines, sized: true })
   const terminalActionSucceeded = (result: Awaited<ReturnType<typeof terminals.submitText>>): boolean =>
     result.state === 'succeeded'
   const submitTerminalAction = async (target: string, text: string, options?: SubmitOptions): Promise<TerminalActionResult> => {
@@ -115,19 +120,38 @@ export function createTerminalControl({ resolve, terminals, refused }: TerminalC
     if (!succeeded && pinnedControls.has(session.agentId)) invalidateTerminalControl(session.agentId)
     return succeeded
   }
-  const keyTerminalAction = async (target: string, key: string, allowed?: () => boolean): Promise<TerminalActionResult> => {
+  const keyTerminalAction = async (target: string, key: string, allowed?: () => boolean, leaveScroll?: true): Promise<TerminalActionResult> => {
     const session = terminalSession(target)
     if (!session) return terminalActionNotStarted('terminal session is unavailable')
     const lease = await leasedTerminal(session)
     if (!lease) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
     const current = () => !refused?.(session.agentId) && allowed?.() !== false
     if (!current()) return terminalActionNotStarted('terminal control revoked')
-    const result = await terminals.sendLegacyKeyLease(lease.value, key, current)
+    const result = await (leaveScroll ? terminals.sendLegacyKeyLease(lease.value, key, current, leaveScroll) : terminals.sendLegacyKeyLease(lease.value, key, current))
     if (result.state !== 'succeeded' && pinnedControls.has(session.agentId)) invalidateTerminalControl(session.agentId)
     return result
   }
   const keyTerminal = async (target: string, key: string, allowed?: () => boolean): Promise<boolean> => {
     return terminalActionSucceeded(await keyTerminalAction(target, key, allowed))
+  }
+  /**
+   * A way to type a person's message into a plain Terminal's shell (core/input.ts `createTerminalMessage`), or why there is
+   * none. No control lease can be had there, as one is validated by an engine. What it types, and then its Enter, go in only
+   * while the row is still that Terminal in that pane, no uncertain move refuses it and no caller has it pinned: an engine
+   * may start there, or the pane be replaced, between any two of these.
+   */
+  const terminalShell = async (agentId: string): Promise<'ended' | 'unknown' | ((text: string, options?: SubmitOptions) => Promise<TerminalActionResult>)> => {
+    const shell = (): RegisteredSession | undefined => {
+      const now = resolve(agentId)
+      return now && isTerminalEngine(now.engine) && !refused?.(agentId) && !pinnedControls.has(agentId) ? now : undefined
+    }
+    const session = shell()
+    const lease = session ? await terminals.leaseShell(session) : 'unknown'
+    if (typeof lease === 'string') return lease
+    return (text, options) => terminals.submitTextLease(lease, text, { ...options, allowed: () => {
+      const now = shell()
+      return now !== undefined && terminals.leaseIsCurrent(lease, now) && options?.allowed?.() !== false
+    } })
   }
   const validateTerminal = async (session: RegisteredSession): Promise<boolean> =>
     (await terminals.validate(session)).state === 'alive'
@@ -140,8 +164,8 @@ export function createTerminalControl({ resolve, terminals, refused }: TerminalC
   const terminalGone = async (session: RegisteredSession): Promise<boolean> =>
     (await terminals.validate(session)).state === 'gone'
   return {
-    pinnedControls, pinTerminalControl, invalidateTerminalControl, captureTerminal, submitTerminalAction,
-    submitTerminal, typeTerminal, keyTerminalAction, keyTerminal, validateTerminal, terminalGone,
+    pinnedControls, pinTerminalControl, invalidateTerminalControl, captureTerminal, captureSized, submitTerminalAction,
+    submitTerminal, typeTerminal, keyTerminalAction, keyTerminal, terminalShell, validateTerminal, terminalGone,
   }
 }
 

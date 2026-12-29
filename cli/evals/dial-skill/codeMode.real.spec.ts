@@ -1,4 +1,4 @@
-/** Code mode with the real Codex 0.172, on a stub: what checks/codeMode.ts claims, each with a control that fired. Run by
+/** Code mode with the real Codex 0.180, on a stub: what checks/codeMode.ts claims, each with a control that fired. Run by
  *  hand (vitest.real.config.ts). */
 import { mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -65,7 +65,7 @@ const SHOWN = [
   'c · a direct call leaves its call, and an item when it ran',
   'c · a command still running at the end leaves a failed item after it',
   'c · an async call leaves one call, and its words are not the answer',
-  'c · a cut run leaves its source alone',
+  'c · a cut run leaves its source and a failed item, and no end',
   // Nothing reaches the next run.
   'd · a command left running ends with its run',
   'd · the code-mode host ends with its run',
@@ -130,9 +130,9 @@ describe.skipIf(!real.ok)(`code mode, real Codex${real.why && ` (${real.why})`}`
     const runs = lines.filter((line) => line.startsWith('codex exec · '))
     expect(runs.length).toBeGreaterThan(0)
     expect(runs.length).toBeLessThanOrEqual(RUNS_MAX)
-    expect(runs.filter((line) => !/ · (0|SIGTERM)$/.test(line))).toEqual([])
+    expect(runs.filter((line) => !/ · (0|cut)$/.test(line))).toEqual([])
     // The one run that is cut on purpose.
-    expect(runs.filter((line) => line.endsWith(' · SIGTERM'))).toHaveLength(1)
+    expect(runs.filter((line) => line.endsWith(' · cut'))).toEqual(['codex exec · cut · cut'])
     expect(readdirSync(dir)).toEqual([])
   })
 })

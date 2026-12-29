@@ -95,9 +95,7 @@ describe.skipIf(process.platform === 'win32')('the dial follows the ChatGPT thre
     const folder = (id: string) => `/work/e2e-${id.slice(0, 8)}`
     const fixture = codexAppFixture(home)
     fixture.threads(threads.map((id, i) => ({ id, cwd: folder(id), recencyAtMs: now - (i + 1) * 1_000 })))
-    fixture.name(named, 'Fixture Named')
-    fixture.name(twiceA, 'Twice')
-    fixture.name(twiceB, 'Twice')
+    fixture.names([[named, 'Fixture Named'], [twiceA, 'Twice'], [twiceB, 'Twice']])
     const agent = (thread: string) => observedAgentId('codex', thread)
 
     const file = join(d.root, 'dials.json')

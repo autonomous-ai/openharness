@@ -1,0 +1,30 @@
+
+? Which database should I use?
+
+  • Postgres
+  • SQLite
+  • MySQL
+
+? Ship it today?
+
+  • Yes
+  • No
+
+
+↪ [2mRe: Which database should I use?
+
+[0m  SQLite
+
+
+[2m◦[0m [2mWorking[0m [2m(1m 01s • [0;1mesc[0;2m to interrupt)
+
+• [0mQueued follow-up inputs
+
+  Ship it today?
+
+  [1;7m› 1. Yes                                                                                        
+[0m    2. No
+    3. Other
+
+  [1menter[0m submit   [1mctrl+][0m skip   [1mshift+→[0m main prompt
+

@@ -71,8 +71,9 @@ const envSchema = z.object({
 
   // Prometheus /metrics on an internal listener of its own (lib/metrics.ts), never the public PORT. Always
   // on; each pm2 worker binds METRICS_PORT_BASE + NODE_APP_INSTANCE. Loopback by default: a pod whose
-  // scraper reads the pod IP sets METRICS_HOST=0.0.0.0 and does NOT list the port on its Service.
-  METRICS_PORT_BASE: z.coerce.number().int().min(1).max(65535).default(9464),
+  // scraper reads the pod IP sets METRICS_HOST=0.0.0.0 and does NOT list the port on its Service. 0: a port the system
+  // picks (lib/metrics.ts metricsAddress), for backends side by side.
+  METRICS_PORT_BASE: z.coerce.number().int().min(0).max(65535).default(9464),
   METRICS_HOST: z.string().default('127.0.0.1'),
 
   // Remote-terminal WebRTC is STUN-only: successful ICE bypasses the backend data relay; failed ICE
@@ -114,8 +115,10 @@ const envSchema = z.object({
   // at the consumer (lib/turnCredentials.ts), not here — same as GEMINI_API_KEY/DEEPGRAM_API_KEY.
   TERMINAL_P2P_TURN_KEY_ID: z.string().optional(),
   TERMINAL_P2P_TURN_API_TOKEN: z.string().optional(),
-  // Cloudflare caps credential ttl at 172800 (48h); we refresh well before expiry anyway.
-  TERMINAL_P2P_TURN_TTL_SECONDS: z.coerce.number().int().min(600).max(172800).default(7200),
+  // Cloudflare caps credential ttl at 172800 (48h), and that is the default: a computer keeps the credential of its connect
+  // and its terminals through TURN drop at its end (#6191). At 48h the least life handed out is about 12h; at 2h it was 30
+  // minutes. To be shorter again once the clients renew theirs.
+  TERMINAL_P2P_TURN_TTL_SECONDS: z.coerce.number().int().min(600).max(172800).default(172800),
   TERMINAL_P2P_TURN_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(5000),
 
   // No manager env: each manager publishes its apiKey + capacity into the `managers` collection;
@@ -223,6 +226,10 @@ const envSchema = z.object({
   // Empty: no marks are written. Set it only after the apps describing the marks have shipped.
   PRODUCT_USAGE_SUBJECT_KEY: z.string().refine(v => v === '' || v.length >= 32, 'must be at least 32 characters').default(''),
 
+  // Keeps a dial's use by account (lib/accountUsage.ts, #6375). Off: nothing is written, not even an account's start day, and
+  // computers stop sending. On unless set: any value but 'true' turns it off.
+  ACCOUNT_USAGE_ON: z.string().default('true').transform((v) => v === 'true'),
+
   // Comma-separated emails granted role=admin on first creation.
   ADMIN_EMAILS: z.string().default(''),
   // A Slack incoming webhook told when reports hide a Hub publication or comment (lib/communityReports.ts).
@@ -260,6 +267,7 @@ const envSchema = z.object({
   // Harness's own OpenRouter key, spent on ⌘B's Jev decisions for people with no key of their own
   // (routes/jevRoute.ts). Optional here, but the route fails CLOSED without it. Give it its own key with
   // a credit limit on OpenRouter: that limit is the budget, the route's per-account caps only spread it.
+  // It also pays the voice route's STT fallback (lib/fallbackStt.ts, #5574), which is off without it.
   JEV_OPENROUTER_API_KEY: z.string().optional(),
   // Decisions a day across every account, on top of each account's own cap: at an average ⌘B (~$0.00017),
   // the default is about $34 a day. A decision at the route's size bounds costs several times that, so the

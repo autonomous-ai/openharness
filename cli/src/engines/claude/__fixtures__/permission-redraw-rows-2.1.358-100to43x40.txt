@@ -1,0 +1,40 @@
+───────────────────────────────────────────
+ Bash command
+ Look at it
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ touch out/notes/garden/first.txt
+ │  touch out/notes/garden/spring/today.txt
+ │ touch out/notes/garden/last.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for touch ou
+      out/notes/garden/spring/today.txt out
+      out/notes/garden/last.txt commands in
+      /work/tester/projects/garden/plans/fo
+   3. Yes, and switch to auto mode · auto m
+   4. No
+
+ tab to amend · esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

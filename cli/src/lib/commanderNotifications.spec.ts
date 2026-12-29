@@ -51,7 +51,8 @@ describe('one completed-result decision for desktop and device', () => {
     mirror.ingest(turn, 's')
     await vi.runAllTimersAsync()
     expect(summarize).not.toHaveBeenCalled()
-    expect(device).toEqual([])
+    // Only the turn's start, which stays on this computer for its devices' rows (#5681).
+    expect(device.map(f => f.payload)).toEqual([{ kind: 'turn_started', unstreamed: true }])
     expect(desktop[0].payload.notification.kind).toBe('done')
     expect(mirror.recent('s')[0].text).toContain('The fix is complete.')
   })

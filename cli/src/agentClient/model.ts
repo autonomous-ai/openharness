@@ -3,13 +3,17 @@
  * a harness's row in `harness ps`, which harness a name means, and its last turn from a page of its transcript.
  */
 import { PTY_HOST_PANE } from '../lib/ptyHost/instance.js'
+import type { Background } from '../lib/backgroundCommands.js'
 import type { AgentLaunch } from '../lib/registry.js'
 import type { EngineLiveness } from '../lib/paneEngineProcess.js'
-import { HACHI_ID } from '../dsh/builtinIds.js'
 import { MISSING_HELPER, REPLACED_PROGRAM, TRANSCRIPT_REPLACED } from '../engines/kit/identityScan.js'
 import { isOpenclawLocalStopped, OPENCLAW_STATES } from '../engines/openclaw/contract.js'
+import { cutText, shownOneLine } from '../lib/cleanText.js'
 import { engineName } from '../messages/model.js'
+import type { AgentAccount } from './agentAccounts.js'
 import type { Ledger, LedgerMember } from './ledger.js'
+
+export type { Background }
 
 /** The part of the daemon's `AgentFrame` (lib/agentFrame.ts) the verbs read. */
 export interface Frame {
@@ -20,6 +24,12 @@ export interface Frame {
   engine?: string
   status?: string
   activity?: { state?: string } | null
+  /** The commands it still runs with its turn over, from the background service. Another computer may have sent it, so
+   *  `backgroundOf` reads it. */
+  background?: unknown
+  /** `failed` when its last turn ended in an error, until its next (lib/agentFrame.ts). Another computer may have sent
+   *  it, so `lastTurnIn` reads it. */
+  lastTurn?: unknown
   /** The daemon's sentence for a state it names (lib/agentFrame.ts): a hold, or a reader rebuilding. */
   namedState?: string
   /** Its launch; `failed`, live or stopped, is one that started nothing, with its code and words. */
@@ -38,8 +48,6 @@ export interface Frame {
   parentAgentId?: string | null
   /** `agent` when another agent started it, here or from another machine or outside Harness. */
   startedBy?: string | null
-  /** The harness package it runs, by id (`autonomous/hachi`); null for a plain agent. */
-  dsh?: string | null
   /** `cloud`: a harness in its maker's cloud (lib/cloudAgents.ts), with no pane and no session. Its state and words are
    *  the cloud service's: `cloud.state` and `cloud_transcript`. */
   location?: string
@@ -61,9 +69,6 @@ export interface Caller extends LedgerMember {
   outside?: boolean
   /** Another agent started this harness, as the core's row says (`startedBy`, `parentAgentId`): one level down. */
   startedByAgent?: boolean
-  /** The Hachi harness (docs/design/2026-11-12-hachi.md): while the account has Hachi on, it starts and tells harnesses
-   *  without `agents-start-agents` and `agents-tell-agents`, by the person's turning Hachi on. */
-  hachi?: true
 }
 
 /** `installing`: a harness asked for that has not started (commands.ts `Asked`). `starting`: that, or one that has not
@@ -71,12 +76,17 @@ export interface Caller extends LedgerMember {
  *  `held`: one Harness cannot follow until the person acts (`namedStateOf`). */
 export type State = 'working' | 'idle' | 'needs-input' | 'held' | 'stopped' | 'offline' | 'unknown' | 'installing' | 'starting' | 'failed'
 
-export interface Row {
+/** With the account it runs on, its limit and its switch, as far as its machine says (agentAccounts.ts). */
+export interface Row extends AgentAccount {
   name: string
   id: string
   agent: string
   machine: string
   state: State
+  /** The commands it still runs, only with its turn over (`backgroundIn`): beside `working` too, that is what it means. */
+  background?: Background
+  /** Its last turn failed and nothing it does since says more (`lastTurnIn`): the state shown is failed. */
+  lastTurn?: 'failed'
   folder: string | null
   branch: string | null
   /** 'person', 'you' (the caller), or the name of the harness that started it. */
@@ -93,6 +103,8 @@ export interface Row {
   cloud?: CloudMeta
   /** Why its launch started nothing (`failureOf`). Absent when it did not fail. */
   failure?: Failure
+  /** The line of the dialog its screen shows, waiting on the person (#5479). Absent when it shows none, or was not read. */
+  needsYou?: string
 }
 
 export interface Failure { error: string; detail: string | null }
@@ -141,6 +153,31 @@ export function stateOf(frame: Frame): State {
   return state === 'working' ? 'working' : state === 'idle' ? 'idle' : 'unknown'
 }
 
+/** The frame's count, or null when it has none or it is no whole number from 1 up. */
+export function backgroundOf(frame: Pick<Frame, 'background'>): Background | null {
+  const { count, waits } = (frame.background ?? {}) as { count?: unknown; waits?: unknown }
+  return Number.isInteger(count) && (count as number) > 0 ? { count: count as number, ...(waits === true ? { waits } : {}) } : null
+}
+
+/** Its turn is over: idle, or working with a count that `waits`. A turn's start and the count's end cross on their way
+ *  here, so `working` with a bare count is an agent at work. */
+const turnOver = (state: State, background: Background | null | undefined): boolean =>
+  state === 'idle' || (state === 'working' && !!background?.waits)
+
+/** The one place that says the word: with its turn over, failed when that turn ended in an error, else background while
+ *  commands it started still run. */
+export function stateShown(state: State, background: Background | null | undefined, lastTurn?: 'failed'): State | 'background' {
+  return !turnOver(state, background) ? state : lastTurn ?? (background ? 'background' : state)
+}
+
+/** What a JSON answer says beside [state]: the count, only with the turn over. */
+export const backgroundIn = (state: State, background: Background | null): { background?: Background } =>
+  background && turnOver(state, background) ? { background } : {}
+
+/** And that the turn failed, only where the state shown is failed for it. */
+export const lastTurnIn = (state: State, background: Background | null, { lastTurn }: Pick<Frame, 'lastTurn'>): { lastTurn?: 'failed' } =>
+  lastTurn === 'failed' && turnOver(state, background) ? { lastTurn } : {}
+
 /** The sentences only the person can clear. Any other is a state Harness recovers from by itself: a sentence from a
  *  newer daemon is one too, so a client never tells the person to fix what it does not know. */
 const HELD: ReadonlySet<string> = new Set<string>([...Object.values(OPENCLAW_STATES), MISSING_HELPER, REPLACED_PROGRAM, TRANSCRIPT_REPLACED])
@@ -187,8 +224,7 @@ export function callerOf(frames: Frame[], pane: string | undefined, machineId: s
     || !!pty && f.terminal?.runtimes?.some(r => r.backend === 'ptyhost' && r.instance === pty[1] && r.paneId === pty[2]))
   const frame = on.find((f) => f.status === 'active') ?? on.filter(isAgent).sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))[0]
   if (!frame || !isAgent(frame)) return null
-  return { machineId, agentId: frame.id, name: frame.name || frame.id.slice(0, 8), engine: frame.engine ?? '', ...(frame.startedBy === 'agent' || frame.parentAgentId ? { startedByAgent: true } : {}),
-    ...(frame.dsh === HACHI_ID ? { hachi: true as const } : {}) }
+  return { machineId, agentId: frame.id, name: frame.name || frame.id.slice(0, 8), engine: frame.engine ?? '', ...(frame.startedBy === 'agent' || frame.parentAgentId ? { startedByAgent: true } : {}) }
 }
 
 /**
@@ -247,6 +283,8 @@ export function rowsOf(frames: Frame[], ctx: RowContext): Row[] {
       agent: engineName(frame.engine ?? ''),
       machine: ctx.machine,
       state,
+      ...backgroundIn(state, backgroundOf(frame)),
+      ...lastTurnIn(state, backgroundOf(frame), frame),
       folder: frame.project?.worktree && frame.project.root ? frame.project.root : frame.project?.cwd ?? null,
       branch: frame.project?.branch ?? null,
       startedBy: yours ? 'you' : parent ? parent.by.name || parent.by.agentId.slice(0, 8) : 'person',
@@ -341,4 +379,10 @@ export function cloudTurn(messages: ReadonlyArray<{ from?: unknown; text?: unkno
   return { ask: text(messages[start].text) || null, answer, tools: 0, answered: !!answer }
 }
 
-export const clip = (value: string, max: number): string => (value.length > max ? `${value.slice(0, max - 1)}…` : value)
+/** A harness's name as text output shows it, on one line (`shownOneLine`); its id's start where nothing is left of it,
+ *  as for one with no name. Only for what is read: a name is matched and addressed as it was sent. */
+export const shownName = (name: string | null | undefined, id: string): string => shownOneLine(name ?? '') || id.slice(0, 8)
+
+/** [value] at most [max] long, its end an ellipsis when cut. The cut never splits a surrogate pair (`cutText`): half of
+ *  one is no text. */
+export const clip = (value: string, max: number): string => (value.length > max ? `${cutText(value, max - 1)}…` : value)

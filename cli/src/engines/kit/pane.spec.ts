@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
+import { CLAUDE_REWIND_LIST } from '../../lib/__fixtures__/rewindPickers.js'
+import { shortPane } from '../../testing/shortPane.js'
 import { composerState } from '../claude/composer.js'
-import { inspectPane } from './pane.js'
+import { inspectPane, paneModal } from './pane.js'
 import { teamHold } from './screen.js'
 
 const rule = '─'.repeat(60)
@@ -88,12 +91,31 @@ describe("Claude Code's composer on Windows", () => {
     expect(composerState(screen.replace('paste again to expand', 'paste again t…'))).toBe('ready')
   })
 
+  // #4820: with no `❯` row found, the dialog readers read the whole screen, and a reply above the box that asked "Do you
+  // want to proceed?" held every message to that agent as a permission prompt.
+  it('reads no dialog in the conversation above the `>` box', () => {
+    on('win32')
+    const asked = ['⏺ The migration is ready. Do you want to proceed?', '', claudeScreen('>')].join('\n')
+    expect(paneModal('claude', asked)).toBeNull()
+    expect(paneModal('claude', ['⏺ The migration is ready.', '', claudeScreen('>', 'Do you want to proceed?')].join('\n'))).toBeNull()
+  })
+
   it('reads Mac and Linux screens as before', () => {
     on('darwin')
     expect(read(claudeScreen('>'))).toMatchObject({ pane: { idle: false }, hold: 'team_waiting_idle' })
     expect(read(claudeScreen('❯'))).toEqual({ pane: { idle: true, plan: false, dialog: false, draft: false }, hold: null })
     on('win32')
     expect(read(claudeScreen('❯'))).toEqual({ pane: { idle: true, plan: false, dialog: false, draft: false }, hold: null })
+  })
+})
+
+describe("Claude Code's box with an IDE's label before a dim suggestion (#6246)", () => {
+  const label = '❯\u00a0\u001b[38;5;74m[⧉ In notes.md]\u001b[39m \u001b[7mP\u001b[0;2mress up to edit\u001b[0m'
+  const screen = (...box: string[]) => ['● Hi', '', rule, ...box, rule, footer, ''].join('\n')
+
+  it('holds no message beside it, and one with words on the row under it, which the first row does not tell', () => {
+    expect(read(screen(label))).toMatchObject({ pane: { draft: false }, hold: null })
+    expect(read(screen(label, '  half a thought'))).toMatchObject({ pane: { draft: false }, hold: 'team_waiting_draft' })
   })
 })
 
@@ -118,5 +140,25 @@ describe("Devin's composer, 3000.11", () => {
     // Only "switch between available models", the footer's hint, is let go: the heading still reads as a dialog.
     const listed = devinScreen(placeholder).replace(/SWE-2 High .*$/m, '  Available models')
     expect(devin(listed)).toMatchObject({ pane: { dialog: true }, hold: 'team_waiting_user' })
+  })
+})
+
+describe('Claude Code in a pane 8 rows tall', () => {
+  // A dialog taller than its pane loses its top in Claude Code's fullscreen renderer, which keeps no history (#4872).
+  const plan = readFileSync(new URL('../../lib/__fixtures__/permission-claude-plan.txt', import.meta.url), 'utf8')
+
+  it("reads the plan prompt whose rule is cut from its question, the dialog's own first row", () => {
+    expect(paneModal('claude', plan)).toBe('permission')
+    expect(paneModal('claude', shortPane(plan))).toBe('permission')
+  })
+
+  it("never reads the Rewind list's indented `❯ (current)` as an empty prompt", () => {
+    expect(inspectPane('claude', shortPane(CLAUDE_REWIND_LIST)).idle).toBe(false)
+  })
+
+  it('still reads an empty box with its dim placeholder as idle', () => {
+    const empty = ['✻ Crunched for 4m 6s', '', rule, '❯ \u001b[2mTry "fix lint errors"\u001b[22m', rule, footer, ''].join('\n')
+    expect(inspectPane('claude', empty).idle).toBe(true)
+    expect(inspectPane('claude', shortPane(empty)).idle).toBe(true)
   })
 })

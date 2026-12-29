@@ -1,4 +1,4 @@
-// Appended to the production AppKit source by check_swarm_titlebar.sh --window-zoom.
+// Appended to the production AppKit source by check_native_window.sh --window-zoom.
 // No Flutter engine, saved app state or visible windows are needed.
 private struct WindowZoomCheckFailure: Error {
   let message: String
@@ -85,7 +85,7 @@ private extension SwarmTabStrip {
   func checkWindowGestures(_ window: WindowZoomCheckWindow) throws {
     let restoredFrame = window.frame
     for sequence in 0..<2 {
-      let point = convert(NSPoint(x: createButton.frame.minX - 12, y: bounds.midY), to: nil)
+      let point = convert(NSPoint(x: searchButton.frame.minX - 12, y: bounds.midY), to: nil)
       for count in 1...2 {
         let time = Double(sequence + 1) + Double(count) * NSEvent.doubleClickInterval / 4
         mouseDown(with: windowZoomMouseEvent(.leftMouseDown, count: count, point: point,
@@ -131,7 +131,7 @@ do {
     styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
   window.isReleasedWhenClosed = false
   defer { window.close() }
-  let titlebar = SwarmTitlebar(window: window, messenger: WindowZoomCheckMessenger(), installStatusItem: false)
+  let titlebar = SwarmTitlebar(window: window, messenger: WindowZoomCheckMessenger())
   try titlebar.checkWindowGestures(window)
   print("AppKit window zoom: \(windowZoomCheckCount) checks passed; no windows displayed.")
 } catch {

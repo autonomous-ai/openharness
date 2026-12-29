@@ -19,10 +19,14 @@ easier to read.
 
 - The round's rules: one card a page, newest first, a new card takes the screen, Reply and Clarify, straight to the
   agent's face once the words reached it, set aside with ✕, a swipe up from the bottom edge or the side button.
+  **Replaced (Diego, 2026-12-11, #5179, pick B):** ✕ means "I know": the row goes from every dial and nothing reaches
+  the agent (docs/plans/2026-12-11-pro-needs-ignore-design.md). The swipe up and the side button still set aside.
 - **✕ top right** on the card page.
 - **k/N just above the Reply / Clarify buttons**, centred.
 - **No bell and no count on any agent screen or on Home**: the agent screens stay as they are today. An agent with a
-  card shows today's asking face, its question in the speech bubble.
+  card shows today's asking face, its question in the speech bubble. **Replaced (Diego, 2026-12-08):** a card never
+  shows on its agent's face, which keeps the agent's last recap, as on the round dial; the card is in Notices and on its
+  page. Only a wait or a pane question asks.
 - **Every gesture stays as the Pro has it today**: a swipe up from the bottom edge goes Home from an agent's screen or
   its recap (and goes back from Notices); a pull down from the top opens Notices. The cards come back from Notices:
   each card is one `asks` row, and a tap on it opens that card's page.
@@ -50,7 +54,7 @@ easier to read.
 
 | # | Point | Decision |
 |---|---|---|
-| Q1 | Who asks, with `needs` on | an agent that holds a row that does not proceed, or a stored question from a pane question's `question` frame (as today). A library status of `question` alone is not asking (it has no words) |
+| Q1 | Who asks, with `needs` on | an agent that holds a row that does not proceed, or a stored question from a pane question's `question` frame (as today). A library status of `question` alone is not asking (it has no words). Since 2026-12-08 (Diego): a wait or pane row, never a card, so a card alone no longer refuses the agent's voice |
 | Q2 | The mark in the name row | the Pro's 44 px engine logo (no new size baked) |
 | Q3 | `Answer in <where>` and `Tap to open` | `ph_sb_32` (the Pro has no 30 px face) |
 | Q4 | A tap on a pane question's page | when the Pro holds the agent: the screen is set aside and the agent's screen shows, as a Notices row tap does today (`agent.open` without `id`, a move as today); when it does not: `agent.open {agentId, id}` and the page stays, as a card's tap |
@@ -60,7 +64,7 @@ easier to read.
 
 | # | Screen | Rule |
 |---|---|---|
-| 0 | An agent with a card, on its own screen | today's asking face: the ASK pet, its newest row's line in the speech bubble (3 rows, `ph_sb_34`), unchanged |
+| 0 | An agent with a card, on its own screen | today's asking face: the ASK pet, its newest row's line in the speech bubble (3 rows, `ph_sb_34`), unchanged. Since 2026-12-08 (Diego): its own face and last recap, as on the round dial; only a wait or a pane question shows the asking face |
 | 1 | A card arrives | its page takes the screen over whatever was there (but the guards below), newest first; ✕ top right; `k/N` above the buttons when there are two or more |
 | 2 | A long card | the letter scrolls under a vertical drag; fades at the top once scrolled and at the bottom while there is more; the name, ✕, `k/N` and the buttons do not move |
 | 3 | A swipe sideways | the next or the previous card; a Codex card has Reply alone, centred |
@@ -72,7 +76,8 @@ easier to read.
 | 9 | Clarify reached | that agent's screen |
 | 10 | Clarify not sent | the daemon's line above the letter (`Not sent. Try again.` or its own words), the letter one row lower |
 | 11 | No answer in 80 s | `No answer. Check your computer.` in the same place |
-| 12 | Set aside (✕, swipe up from the bottom edge, side button) | back to what is under it, as today |
+| 12 | Set aside (swipe up from the bottom edge, side button) | back to what is under it, as today |
+| 12a | ✕ | with a daemon that names `needsIgnore`: the row goes from every dial, `k/N` one less; the next row that does not proceed, after it first, then before it, opens by itself, even one that waited in Notices alone; with none, back to what is under it, never the agent's screen; with an older daemon, as row 12 (#5179, Diego's pick B) |
 | 13 | Pull down from the top | today's Notices; each card, wait and pane question is one `asks` row, newest first |
 | 14 | A tap on an `asks` row | that row's page |
 | 15 | The link is lost | the letter greys, both buttons dim; nothing takes the screen |
@@ -189,7 +194,8 @@ Touch on the screen:
 - A horizontal swipe, by today's rule (`pod_glue.c:245-247`), turns the page; at either end nothing moves.
 - A swipe up from the bottom edge (a start at or below `POD_BOTTOM_Y`, a travel of `POD_EDGE_SWIPE`) sets aside. A
   contact that began on a button and moves past the tap slop presses nothing.
-- ✕ sets aside. The side button sets aside.
+- ✕ sends `needs.ignore` when the daemon names `needsIgnore`, and the row goes as row 12a says; with an older daemon
+  it sets aside. The side button sets aside.
 - A tap on the letter or the name sends `agent.open {agentId, id}`; the page stays. On a pane question's page, Q4.
 - Reply starts the Reply's recording; Clarify sends `clarify`.
 - For 0.7 s after a page came by itself, no touch and no side button press takes effect.
@@ -306,20 +312,22 @@ Each behaviour test-first at its layer:
     the round's rules, `needs.text`, `clarify.result`, and the frames sent (`clarify`, `needs.text`, `agent.open` with
     `id`, `voice.begin.replyId`);
   - `test_pod_model.c`: who asks (rows, a proceeding card, a turn event, a `question.close`, no `needs`);
-  - `test_pod_nav.c` / `test_ph_glue.c`: take and its guards, the dead time, ✕, the bottom-edge swipe and the side
-    button set aside, sideways turns, a vertical drag scrolls and is no tap, a tap on the letter sends `agent.open`, a
-    pull down does nothing, a host `focus` while the screen is up changes only what is under it, a row tap in Notices
+  - `test_pod_nav.c` / `test_ph_glue.c`: take and its guards, the dead time, ✕ (`POD_A_NEED_IGNORE`: `needs.ignore`
+    and the next row, or set aside with an older daemon), the bottom-edge swipe and the side button set aside,
+    sideways turns, a vertical drag scrolls and is no tap, a tap on the letter sends `agent.open`, a pull down does
+    nothing, a host `focus` while the screen is up changes only what is under it, a row tap in Notices
     opens its page, Reply and Clarify outcomes go where the flow says, the next wake;
   - `test_ph_views.c`: the screen's parts (✕, `k/N`, buttons, `Answer in`, `Tap to open`, a proceeding card, the line,
     offline, the fades), Notices with rows, the asking face from a row;
   - `test_pro_hello.py`, `test_pro_voice_gate.py` (the Reply's gate), `test_pro_recorder.py` (`replyId`),
     `test_fonts.py` (A3).
-- Screens: `pod_render.c` gains the screen (short, long at the top and the end, one button, none, the line, offline) and
-  Notices with rows; `golden.sh` records their hashes (macOS arm64, as CI's `pro-golden`).
+- Screens: `pod_render.c` gains the screen (short, long at the top and the end, one button, none, the line, offline),
+  the next row after a ✕ (`need:ignored`) and what is under the last (`need:ignored:last`), and Notices with rows;
+  `golden.sh` records their hashes (macOS arm64, as CI's `pro-golden`).
 - Numbers: the screen's draw time per frame while scrolling, from the host render, beside today's Notices; the app's
   size against `ota_0` (CI `pro-firmware-build`), before and after.
 - On a Pro: held for Diego (Q5), on a dev build the PM builds from the final SHA (this child builds and flashes
-  nothing): a long card read to its end, pages turned both ways, Reply, Clarify, ✕, the bottom-edge swipe, the side
-  button, a row tap in Notices.
+  nothing): a long card read to its end, pages turned both ways, Reply, Clarify, ✕ (the row goes from every dial), the
+  bottom-edge swipe, the side button, a row tap in Notices.
 - Platforms: the CLI on macOS, Linux and Windows (CI); the Pro's host tests on Linux (CI) and macOS; the Pro firmware
   build (CI `pro-firmware-build`).

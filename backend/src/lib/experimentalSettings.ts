@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { Prisma } from '@prisma/client'
+import { saveChoice } from './saveChoice.js'
 import { prisma } from './prisma.js'
 
 /** The account's experiments. `agent_messages_hide_summary` is stored inverted, like none of the others: every
@@ -9,10 +9,9 @@ import { prisma } from './prisma.js'
  *  another: an agent may give more work to a harness it started (`harness tell`), behind a switch of its own because a
  *  harness another started gets no exception from Agent Messages (owner, 2026-10-11). `programs_reply` is the last: a
  *  program acting for the person, such as a lamp, may give more work to an idle harness of theirs in a pane (`harness
- *  reply`, #1628), a switch apart from `agents_tell_agents`, which is about agents. `hachi` turns on Hachi, the person's
- *  own harness that starts and follows their other harnesses (docs/design/2026-11-12-hachi.md); turning it on is their
- *  yes for the start and tell gates to let Hachi through, so only the switch turns it on. */
-export const experimentalFeatures = ['focus_bar_creature', 'share_button', 'devices_tab', 'agents_start_agents', 'agent_pull_request_line', 'agent_messages', 'agent_messages_hide_summary', 'agents_tell_agents', 'programs_reply', 'hachi'] as const
+ *  reply`, #1628), a switch apart from `agents_tell_agents`, which is about agents. `switch_accounts`: at a usage limit, the
+ *  person's agents move to their next Claude Code or Codex account by themselves (#5661). */
+export const experimentalFeatures = ['focus_bar_creature', 'share_button', 'devices_tab', 'agents_start_agents', 'agent_pull_request_line', 'agent_messages', 'agent_messages_hide_summary', 'agents_tell_agents', 'programs_reply', 'switch_accounts'] as const
 export type ExperimentalFeature = typeof experimentalFeatures[number]
 export const experimentalSettingsId = (userId: string): string =>
   createHash('sha256').update(JSON.stringify(['experimental-settings', userId])).digest('hex').slice(0, 24)
@@ -21,9 +20,10 @@ export const experimentalSettingsId = (userId: string): string =>
 const FIELDS = {
   focus_bar_creature: 'focusBarCreature', share_button: 'shareButton', devices_tab: 'devicesTab',
   agents_start_agents: 'agentsStartAgents', agent_pull_request_line: 'agentPullRequestLine', agent_messages: 'agentMessages',
-  agent_messages_hide_summary: 'agentMessagesHideSummary', agents_tell_agents: 'agentsTellAgents', programs_reply: 'programsReply', hachi: 'hachi',
+  agent_messages_hide_summary: 'agentMessagesHideSummary', agents_tell_agents: 'agentsTellAgents', programs_reply: 'programsReply',
+  switch_accounts: 'switchAccounts',
 } as const satisfies Record<ExperimentalFeature, string>
-type Row = { [K in (typeof FIELDS)[ExperimentalFeature]]?: boolean } & { revision: number }
+type Row = { [K in (typeof FIELDS)[ExperimentalFeature]]?: boolean | null } & { revision: number }
 
 const snapshot = (row: Row | null) => ({
   revision: row?.revision ?? 0,
@@ -41,16 +41,9 @@ export async function readExperimentalSettings(userId: string) {
 export async function setExperimentalSetting(userId: string, feature: ExperimentalFeature, enabled: boolean) {
   const id = experimentalSettingsId(userId)
   const field = FIELDS[feature]
-  const data = { [field]: enabled, revision: { increment: 1 } }
   const off = Object.fromEntries(Object.values(FIELDS).map((column) => [column, false])) as Record<(typeof FIELDS)[ExperimentalFeature], false>
-  let row
-  try {
-    row = await prisma.experimentalSettings.upsert({ where: { id },
-      create: { id, userId, ...off, [field]: enabled, revision: 1 },
-      update: data })
-  } catch (error) {
-    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error
-    row = await prisma.experimentalSettings.update({ where: { id }, data })
-  }
+  const row = await saveChoice((tx) => tx.experimentalSettings.upsert({ where: { id },
+    create: { id, userId, ...off, [field]: enabled, revision: 1 },
+    update: { [field]: enabled, revision: { increment: 1 } } }))
   return snapshot(row)
 }

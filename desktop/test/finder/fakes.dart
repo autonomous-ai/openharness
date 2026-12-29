@@ -133,11 +133,17 @@ class FakeFinderGit implements FinderGit {
     );
   }
 
+  /// How many times `git check-ignore` would have started.
+  int ignoredAsks = 0;
+
   @override
   Future<Set<String>> ignored(
     GitChanges repository,
     List<FinderEntry> entries,
-  ) async => entries.map((e) => e.path).where(ignoredPaths.contains).toSet();
+  ) async {
+    ignoredAsks++;
+    return entries.map((e) => e.path).where(ignoredPaths.contains).toSet();
+  }
 
   @override
   Future<List<DiffLine>> diff(GitChanges repository, GitChange change) async =>

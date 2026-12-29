@@ -1,0 +1,43 @@
+berth,location,class,dries,holder,account,vessel,loa_m,shore_power,concession,status,since,notes
+P-01,Main pontoon,pontoon,no,Robert Pascoe,QW-0101,Sea Holly,9.80,yes,,let,2010-04-01,
+P-02,Main pontoon,pontoon,no,Jenna Trewin,QW-0108,Kittiwake,10.40,yes,,let,2011-04-01,
+P-03,Main pontoon,pontoon,no,Gwen Tallack,QW-0401,Curlew II,8.20,no,,let,2026-09-12,Moonshine sold with the berth; transferred 12 Sep 2026
+P-04,Main pontoon,pontoon,no,Sian Rowe,QW-0122,Blue Tern,11.60,yes,,let,2013-04-01,
+P-05,Main pontoon,pontoon,no,Peter Nance,QW-0129,Halcyon,9.10,yes,,let,2014-04-01,
+P-06,Main pontoon,pontoon,no,Ruth Carveth,QW-0136,Gwennol,12.40,yes,,let,2015-04-01,
+P-07,Main pontoon,pontoon,no,Owen Jago,QW-0143,Spindrift,12.10,yes,,let,2016-04-01,re-measured: bowsprit fitted 2026
+P-08,Main pontoon,pontoon,no,Lowenna Bray,QW-0150,Tamarisk,7.90,no,,let,2017-04-01,
+P-09,Main pontoon,pontoon,no,Derek Polglase,QW-0157,Moonraker,10.00,no,,let,2018-04-01,
+P-10,Main pontoon,pontoon,no,Hannah Treloar,QW-0164,Puffin,11.98,yes,,let,2019-04-01,
+P-11,Main pontoon,pontoon,no,Colin Mitchell,QW-0171,Lowen,8.75,yes,,let,2020-04-01,
+P-12,Main pontoon,pontoon,no,Daniel Moyle,QW-0404,Ebb Tide,9.70,no,,let,2026-11-15,let from the waiting list
+C-01,Creek pontoon,pontoon,no,Alan Chegwidden,QW-0185,Saltire,7.20,yes,,let,2022-04-01,
+C-02,Creek pontoon,pontoon,no,Kerys Penrose,QW-0192,Gannet,10.40,no,,let,2023-04-01,"re-measured at haul-out, Oct 2026"
+C-03,Creek pontoon,pontoon,no,Ian Rodda,QW-0199,Merlin,8.90,yes,,let,2024-04-01,
+C-04,Creek pontoon,pontoon,no,Morwenna Tonkin,QW-0206,Seren,9.50,no,,let,2010-04-01,junior concession ended: holder 18 in June 2026
+C-05,Creek pontoon,pontoon,no,Gareth Lobb,QW-0213,Avocet,6.80,no,,let,2011-04-01,
+C-06,Creek pontoon,pontoon,no,Fiona Retallick,QW-0220,Hirundo,8.10,no,,let,2012-04-01,
+C-07,Creek pontoon,pontoon,no,Stuart Bolitho,QW-0227,Fulmar,7.75,yes,,let,2013-04-01,
+C-08,Creek pontoon,pontoon,no,Tamsin Hocking,QW-0234,Shearwater,9.90,no,,let,2014-04-01,shore power meter removed Oct 2026
+C-09,Creek pontoon,pontoon,no,Neil Pengelly,QW-0241,Dunlin,10.60,no,,let,2015-04-01,
+C-10,Creek pontoon,pontoon,no,Carol Kitto,QW-0248,Marigold,8.60,no,,let,2016-04-01,
+C-11,Creek pontoon,pontoon,no,Simon Opie,QW-0255,Petrel,8.25,no,,let,2017-04-01,
+C-12,Creek pontoon,pontoon,no,Elaine Curnow,QW-0262,Teal,7.30,yes,,let,2018-04-01,
+C-13,Creek pontoon,pontoon,no,Jory Spargo,QW-0269,Calypso,8.25,no,,let,2019-04-01,
+C-14,Creek pontoon,pontoon,no,,,,,no,,vacant,2026-10-01,given up at end of season
+H-01,Hythe wall,wall,yes,Andrew Keast,QW-0283,Godrevy,7.60,no,,let,2021-04-01,dries about 2 h either side of low water
+H-02,Hythe wall,wall,yes,Lucy Rosevear,QW-0290,Samphire,8.40,no,,let,2022-04-01,dries about 2 h either side of low water
+H-03,Hythe wall,wall,review,Martin Jewell,QW-0297,Osprey,9.20,no,,let,2023-04-01,dredged Aug 2026; afloat at all states since. Table to the Harbour Committee
+H-04,Hythe wall,wall,review,Patricia Kemp,QW-0304,Sanderling,8.00,no,,let,2024-04-01,dredged Aug 2026; afloat at all states since. Table to the Harbour Committee
+H-05,Hythe wall,wall,no,Tom Uren,QW-0311,Curlew,7.10,no,,let,2010-04-01,
+H-06,Hythe wall,wall,no,Yvonne Bassett,QW-0318,Pintail,6.90,no,,let,2011-04-01,
+S-01,Outer trot,swinging,no,Graham Sleeman,QW-0325,Tregarthen,10.20,no,,let,2012-04-01,
+S-02,Outer trot,swinging,no,Joan Trenoweth,QW-0332,Bosun Bird,11.30,no,,let,2013-04-01,
+S-03,Outer trot,swinging,no,Philip Clemo,QW-0339,Wagtail,8.80,no,,let,2014-04-01,
+S-04,Outer trot,swinging,no,Nicola Hambly,QW-0346,Nancy Blackett,9.60,no,,let,2015-04-01,
+S-05,Outer trot,swinging,no,Rhys Tregenza,QW-0403,Little Auk,7.40,no,,let,2026-10-20,transferred 20 Oct 2026
+S-06,Outer trot,swinging,no,Victor Eddy,QW-0360,Guillemot,6.60,no,,let,2017-04-01,
+S-07,Outer trot,swinging,no,Rosemary Hichens,QW-0367,Rosebud,12.80,no,,let,2018-04-01,
+S-08,Outer trot,swinging,no,Paul Tregear,QW-0374,Silver Spray,10.90,no,,let,2019-04-01,
+S-09,Outer trot,swinging,no,,,,,no,,vacant,2026-11-03,mooring lifted for inspection; holder moved away
+S-10,Outer trot,swinging,no,Diane Pellow,QW-0388,Kestrel,8.30,no,,let,2021-04-01,

@@ -20,7 +20,7 @@ class WindowsGitSetup {
     Future<int> Function(String executable, List<String> arguments)? run,
     bool? isWindows,
     void Function(String line)? log,
-  }) : _environment = environment ?? Platform.environment,
+  }) : _environment = environment ?? RuntimePlatform.environment,
        // Unfollowed: winget.exe in WindowsApps is an App Execution Alias, a
        // link the file system cannot follow, which Windows runs.
        _isFile =
@@ -71,9 +71,8 @@ class WindowsGitSetup {
       ).resolve();
       return true;
     } on ProcessException {
-      return gitForWindowsRoots(_environment).any(
-        (root) => _isFile(p.windows.join(root, 'bin', 'bash.exe')),
-      );
+      return gitForWindowsRoots(_environment)
+          .any((root) => _isFile(p.windows.join(root, 'bin', 'bash.exe')));
     }
   }
 

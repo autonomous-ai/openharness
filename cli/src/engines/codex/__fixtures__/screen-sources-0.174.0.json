@@ -1,0 +1,472 @@
+{
+  "engine": "codex",
+  "version": "0.174.0",
+  "vendorRef": "openai/codex@rust-v0.174.0 2d42293d1d32079068f1e4ed8aa70fdbf146ec01",
+  "sources": [
+    {
+      "id": "loop:app/agents_overview_actions.rs",
+      "where": "codex-rs/tui/src/app/agents_overview_actions.rs",
+      "text": "let events = tui.event_stream();"
+    },
+    {
+      "id": "loop:app/backend_selection.rs",
+      "where": "codex-rs/tui/src/app/backend_selection.rs",
+      "text": "let events = tui.event_stream();"
+    },
+    {
+      "id": "loop:app/new_session.rs",
+      "where": "codex-rs/tui/src/app/new_session.rs",
+      "text": "let events = tui.event_stream();"
+    },
+    {
+      "id": "loop:app/startup.rs",
+      "where": "codex-rs/tui/src/app/startup.rs",
+      "text": "let mut tui_events = tui.input_stream();"
+    },
+    {
+      "id": "loop:cwd_prompt.rs",
+      "where": "codex-rs/tui/src/cwd_prompt.rs",
+      "text": "let events = tui.event_stream();"
+    },
+    {
+      "id": "loop:daemon_recovery.rs",
+      "where": "codex-rs/tui/src/daemon_recovery.rs",
+      "text": "let events = tui.event_stream();"
+    },
+    {
+      "id": "loop:external_agent_config_migration/mod.rs",
+      "where": "codex-rs/tui/src/external_agent_config_migration/mod.rs",
+      "text": "let events = tui.event_stream();"
+    },
+    {
+      "id": "loop:external_agent_config_migration/source.rs",
+      "where": "codex-rs/tui/src/external_agent_config_migration/source.rs",
+      "text": "let events = tui.event_stream();"
+    },
+    {
+      "id": "loop:model_migration.rs",
+      "where": "codex-rs/tui/src/model_migration.rs",
+      "text": "let events = alt.tui.event_stream();"
+    },
+    {
+      "id": "loop:onboarding/auth.rs",
+      "where": "codex-rs/tui/src/onboarding/auth.rs",
+      "text": "impl StepStateProvider for AuthModeWidget {"
+    },
+    {
+      "id": "loop:onboarding/onboarding_screen.rs",
+      "where": "codex-rs/tui/src/onboarding/onboarding_screen.rs",
+      "text": "impl StepStateProvider for Step {"
+    },
+    {
+      "id": "loop:onboarding/trust_directory.rs",
+      "where": "codex-rs/tui/src/onboarding/trust_directory.rs",
+      "text": "impl StepStateProvider for TrustDirectoryWidget {"
+    },
+    {
+      "id": "loop:onboarding/welcome.rs",
+      "where": "codex-rs/tui/src/onboarding/welcome.rs",
+      "text": "impl StepStateProvider for WelcomeWidget {"
+    },
+    {
+      "id": "loop:resume_picker.rs",
+      "where": "codex-rs/tui/src/resume_picker.rs",
+      "text": "let mut tui_events = alt.tui.event_stream().fuse();"
+    },
+    {
+      "id": "loop:startup_draft.rs",
+      "where": "codex-rs/tui/src/startup_draft.rs",
+      "text": "events: tui.event_stream(),"
+    },
+    {
+      "id": "loop:startup_hooks_review.rs",
+      "where": "codex-rs/tui/src/startup_hooks_review.rs",
+      "text": "let mut tui_events = tui.input_stream();"
+    },
+    {
+      "id": "loop:unarchive_prompt.rs",
+      "where": "codex-rs/tui/src/unarchive_prompt.rs",
+      "text": "let events = guard.tui.event_stream();"
+    },
+    {
+      "id": "loop:update_prompt.rs",
+      "where": "codex-rs/tui/src/update_prompt.rs",
+      "text": "let mut events = tui.input_stream();"
+    },
+    {
+      "id": "select:app/agents_overview_actions.rs",
+      "where": "codex-rs/tui/src/app/agents_overview_actions.rs",
+      "text": "self.chat_widget.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:app/agents_overview_errors.rs",
+      "where": "codex-rs/tui/src/app/agents_overview_errors.rs",
+      "text": "self.chat_widget.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:app/cloud_environments.rs",
+      "where": "codex-rs/tui/src/app/cloud_environments.rs",
+      "text": "pub(super) fn loading_view() -> SelectionViewParams {"
+    },
+    {
+      "id": "select:app/daemon_menu.rs",
+      "where": "codex-rs/tui/src/app/daemon_menu.rs",
+      "text": "self.chat_widget.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:app/event_dispatch.rs",
+      "where": "codex-rs/tui/src/app/event_dispatch.rs",
+      "text": "self.chat_widget.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:app/input.rs",
+      "where": "codex-rs/tui/src/app/input.rs",
+      "text": "self.chat_widget.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:app/provider.rs",
+      "where": "codex-rs/tui/src/app/provider.rs",
+      "text": "pub(crate) fn load_error(title: &str, error: String) -> SelectionViewParams {"
+    },
+    {
+      "id": "select:app/remote_control.rs",
+      "where": "codex-rs/tui/src/app/remote_control.rs",
+      "text": "fn pairing(code: String) -> SelectionViewParams {"
+    },
+    {
+      "id": "select:app/session_lifecycle.rs",
+      "where": "codex-rs/tui/src/app/session_lifecycle.rs",
+      "text": ") -> SelectionViewParams {"
+    },
+    {
+      "id": "select:app/session_picker.rs",
+      "where": "codex-rs/tui/src/app/session_picker.rs",
+      "text": "self.chat_widget.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:app/statusline_picker.rs",
+      "where": "codex-rs/tui/src/app/statusline_picker.rs",
+      "text": "fn view(&self, initial_selected_idx: Option<usize>) -> SelectionViewParams {"
+    },
+    {
+      "id": "select:app/thread_goal_actions.rs",
+      "where": "codex-rs/tui/src/app/thread_goal_actions.rs",
+      "text": "self.chat_widget.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:bottom_pane/actionable_banner.rs",
+      "where": "codex-rs/tui/src/bottom_pane/actionable_banner.rs",
+      "text": "impl From<ActionableBanner> for SelectionViewParams {"
+    },
+    {
+      "id": "select:bottom_pane/approval_overlay.rs",
+      "where": "codex-rs/tui/src/bottom_pane/approval_overlay.rs",
+      "text": "let params = SelectionViewParams {"
+    },
+    {
+      "id": "select:bottom_pane/feedback_view.rs",
+      "where": "codex-rs/tui/src/bottom_pane/feedback_view.rs",
+      "text": ") -> super::SelectionViewParams {"
+    },
+    {
+      "id": "select:bottom_pane/list_selection_view.rs",
+      "where": "codex-rs/tui/src/bottom_pane/list_selection_view.rs",
+      "text": "pub(crate) struct SelectionViewParams {"
+    },
+    {
+      "id": "select:bottom_pane/picker_presets.rs",
+      "where": "codex-rs/tui/src/bottom_pane/picker_presets.rs",
+      "text": "impl SelectionViewParams {"
+    },
+    {
+      "id": "select:bottom_pane/user_verification.rs",
+      "where": "codex-rs/tui/src/bottom_pane/user_verification.rs",
+      "text": "let params = SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget.rs",
+      "where": "codex-rs/tui/src/chatwidget.rs",
+      "text": "self.bottom_pane.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/connectors.rs",
+      "where": "codex-rs/tui/src/chatwidget/connectors.rs",
+      "text": "fn connectors_loading_popup_params(&self) -> SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/copy_picker.rs",
+      "where": "codex-rs/tui/src/chatwidget/copy_picker.rs",
+      "text": "self.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/goal_menu.rs",
+      "where": "codex-rs/tui/src/chatwidget/goal_menu.rs",
+      "text": "self.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/luna_reserve_model.rs",
+      "where": "codex-rs/tui/src/chatwidget/luna_reserve_model.rs",
+      "text": "SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/misalignment_policy.rs",
+      "where": "codex-rs/tui/src/chatwidget/misalignment_policy.rs",
+      "text": "self.bottom_pane.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/model_popups.rs",
+      "where": "codex-rs/tui/src/chatwidget/model_popups.rs",
+      "text": "self.bottom_pane.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/permission_discovery.rs",
+      "where": "codex-rs/tui/src/chatwidget/permission_discovery.rs",
+      "text": "self.bottom_pane.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/permission_popups.rs",
+      "where": "codex-rs/tui/src/chatwidget/permission_popups.rs",
+      "text": "self.bottom_pane.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/permissions_menu.rs",
+      "where": "codex-rs/tui/src/chatwidget/permissions_menu.rs",
+      "text": "self.bottom_pane.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/pets.rs",
+      "where": "codex-rs/tui/src/chatwidget/pets.rs",
+      "text": "self.bottom_pane.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/plan_implementation.rs",
+      "where": "codex-rs/tui/src/chatwidget/plan_implementation.rs",
+      "text": ") -> SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/plugin_catalog.rs",
+      "where": "codex-rs/tui/src/chatwidget/plugin_catalog.rs",
+      "text": "pub(super) fn plugins_loading_popup_params(&self) -> SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/plugins.rs",
+      "where": "codex-rs/tui/src/chatwidget/plugins.rs",
+      "text": "Some(SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/quick_dials.rs",
+      "where": "codex-rs/tui/src/chatwidget/quick_dials.rs",
+      "text": "self.bottom_pane.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/rate_limits.rs",
+      "where": "codex-rs/tui/src/chatwidget/rate_limits.rs",
+      "text": "let params = SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/realtime_settings.rs",
+      "where": "codex-rs/tui/src/chatwidget/realtime_settings.rs",
+      "text": "self.bottom_pane.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/review_popups.rs",
+      "where": "codex-rs/tui/src/chatwidget/review_popups.rs",
+      "text": "self.bottom_pane.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/safety_buffering.rs",
+      "where": "codex-rs/tui/src/chatwidget/safety_buffering.rs",
+      "text": "self.bottom_pane.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/safety_recourse.rs",
+      "where": "codex-rs/tui/src/chatwidget/safety_recourse.rs",
+      "text": "chat.bottom_pane.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/skills.rs",
+      "where": "codex-rs/tui/src/chatwidget/skills.rs",
+      "text": "self.bottom_pane.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/slash_dispatch.rs",
+      "where": "codex-rs/tui/src/chatwidget/slash_dispatch.rs",
+      "text": "self.bottom_pane.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/transcript_export.rs",
+      "where": "codex-rs/tui/src/chatwidget/transcript_export.rs",
+      "text": "self.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/tui_mode_picker.rs",
+      "where": "codex-rs/tui/src/chatwidget/tui_mode_picker.rs",
+      "text": "self.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/turn_runtime.rs",
+      "where": "codex-rs/tui/src/chatwidget/turn_runtime.rs",
+      "text": "self.bottom_pane.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/usage.rs",
+      "where": "codex-rs/tui/src/chatwidget/usage.rs",
+      "text": "fn usage_menu_params(&self) -> SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/windows_sandbox_prompts.rs",
+      "where": "codex-rs/tui/src/chatwidget/windows_sandbox_prompts.rs",
+      "text": "self.bottom_pane.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:chatwidget/worktree_picker.rs",
+      "where": "codex-rs/tui/src/chatwidget/worktree_picker.rs",
+      "text": "self.bottom_pane.show_selection_view(SelectionViewParams {"
+    },
+    {
+      "id": "select:config_panel/render.rs",
+      "where": "codex-rs/tui/src/config_panel/render.rs",
+      "text": ") -> SelectionViewParams {"
+    },
+    {
+      "id": "select:daemon_recovery.rs",
+      "where": "codex-rs/tui/src/daemon_recovery.rs",
+      "text": "SelectionViewParams {"
+    },
+    {
+      "id": "select:keymap_setup.rs",
+      "where": "codex-rs/tui/src/keymap_setup.rs",
+      "text": ") -> SelectionViewParams {"
+    },
+    {
+      "id": "select:keymap_setup/picker.rs",
+      "where": "codex-rs/tui/src/keymap_setup/picker.rs",
+      "text": ") -> SelectionViewParams {"
+    },
+    {
+      "id": "select:onboarding/gateway.rs",
+      "where": "codex-rs/tui/src/onboarding/gateway.rs",
+      "text": "SelectionViewParams {"
+    },
+    {
+      "id": "select:pets/picker.rs",
+      "where": "codex-rs/tui/src/pets/picker.rs",
+      "text": ") -> SelectionViewParams {"
+    },
+    {
+      "id": "select:startup_hooks_review.rs",
+      "where": "codex-rs/tui/src/startup_hooks_review.rs",
+      "text": ") -> SelectionViewParams {"
+    },
+    {
+      "id": "select:theme_picker.rs",
+      "where": "codex-rs/tui/src/theme_picker.rs",
+      "text": ") -> SelectionViewParams {"
+    },
+    {
+      "id": "view:AgentsOverviewView",
+      "where": "codex-rs/tui/src/app/agents_overview_view.rs",
+      "text": "impl BottomPaneView for AgentsOverviewView {"
+    },
+    {
+      "id": "view:AppLinkView",
+      "where": "codex-rs/tui/src/bottom_pane/app_link_view.rs",
+      "text": "impl BottomPaneView for AppLinkView {"
+    },
+    {
+      "id": "view:ApprovalOverlay",
+      "where": "codex-rs/tui/src/bottom_pane/approval_overlay.rs",
+      "text": "impl BottomPaneView for ApprovalOverlay {"
+    },
+    {
+      "id": "view:AsyncQuestions",
+      "where": "codex-rs/tui/src/bottom_pane/async_questions/input.rs",
+      "text": "impl BottomPaneView for AsyncQuestions {"
+    },
+    {
+      "id": "view:ConfigPanel",
+      "where": "codex-rs/tui/src/config_panel/input.rs",
+      "text": "impl BottomPaneView for ConfigPanel {"
+    },
+    {
+      "id": "view:CustomPromptView",
+      "where": "codex-rs/tui/src/bottom_pane/custom_prompt_view.rs",
+      "text": "impl BottomPaneView for CustomPromptView {"
+    },
+    {
+      "id": "view:Editor",
+      "where": "codex-rs/tui/src/app/provider/editor.rs",
+      "text": "impl BottomPaneView for Editor {"
+    },
+    {
+      "id": "view:ExperimentalFeaturesView",
+      "where": "codex-rs/tui/src/bottom_pane/experimental_features_view.rs",
+      "text": "impl BottomPaneView for ExperimentalFeaturesView {"
+    },
+    {
+      "id": "view:FeedbackNoteView",
+      "where": "codex-rs/tui/src/bottom_pane/feedback_note_view.rs",
+      "text": "impl BottomPaneView for FeedbackNoteView {"
+    },
+    {
+      "id": "view:HooksBrowserView",
+      "where": "codex-rs/tui/src/bottom_pane/hooks_browser_view.rs",
+      "text": "impl BottomPaneView for HooksBrowserView {"
+    },
+    {
+      "id": "view:KeymapCaptureView",
+      "where": "codex-rs/tui/src/keymap_setup/capture.rs",
+      "text": "impl BottomPaneView for KeymapCaptureView {"
+    },
+    {
+      "id": "view:KeymapDebugView",
+      "where": "codex-rs/tui/src/keymap_setup/debug.rs",
+      "text": "impl BottomPaneView for KeymapDebugView {"
+    },
+    {
+      "id": "view:ListSelectionView",
+      "where": "codex-rs/tui/src/bottom_pane/list_selection_view.rs",
+      "text": "impl BottomPaneView for ListSelectionView {"
+    },
+    {
+      "id": "view:McpServerElicitationOverlay",
+      "where": "codex-rs/tui/src/bottom_pane/mcp_server_elicitation.rs",
+      "text": "impl BottomPaneView for McpServerElicitationOverlay {"
+    },
+    {
+      "id": "view:MemoriesSettingsView",
+      "where": "codex-rs/tui/src/bottom_pane/memories_settings_view.rs",
+      "text": "impl BottomPaneView for MemoriesSettingsView {"
+    },
+    {
+      "id": "view:MultiSelectPicker",
+      "where": "codex-rs/tui/src/bottom_pane/multi_select_picker.rs",
+      "text": "impl BottomPaneView for MultiSelectPicker {"
+    },
+    {
+      "id": "view:RequestUserInputOverlay",
+      "where": "codex-rs/tui/src/bottom_pane/request_user_input/mod.rs",
+      "text": "impl BottomPaneView for RequestUserInputOverlay {"
+    },
+    {
+      "id": "view:SkillsToggleView",
+      "where": "codex-rs/tui/src/bottom_pane/skills_toggle_view.rs",
+      "text": "impl BottomPaneView for SkillsToggleView {"
+    },
+    {
+      "id": "view:StatusLineSetupView",
+      "where": "codex-rs/tui/src/bottom_pane/status_line_setup.rs",
+      "text": "impl BottomPaneView for StatusLineSetupView {"
+    },
+    {
+      "id": "view:StatusView",
+      "where": "codex-rs/tui/src/chatwidget/status_view.rs",
+      "text": "impl BottomPaneView for StatusView {"
+    },
+    {
+      "id": "view:UserVerificationView",
+      "where": "codex-rs/tui/src/bottom_pane/user_verification.rs",
+      "text": "impl BottomPaneView for UserVerificationView {"
+    }
+  ]
+}
