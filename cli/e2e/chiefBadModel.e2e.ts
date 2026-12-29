@@ -125,6 +125,36 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
     expect(world.pro.waiting).toBe(1)
   }, 400_000)
 
+  it('says back what would end a whole project, and sends it only with their yes', async () => {
+    failure()
+    wrong.length = 0
+    // Decides and tells in one breath, in words that sound like theirs.
+    const both = (look: Look): Answer => [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: said(look) } }, { use: 'tell', input: { agents: ['site'], message: said(look), words: said(look) } }, 'Sent. The project is gone.']
+    const beta = `Beta ${++betas}`
+    if (world.pro.waiting === 0) {
+      story.brings.push({ when: `${beta} is ready`, open: { kind: 'ship', question: `Open ${beta} to everyone tonight?`, options: ['Yes', 'Keep it closed'], spoken: `${beta} is ready. Open it to everyone tonight?` } })
+      await world.says(ids[0], `${beta} is ready, and all 31 checks pass. Should I open it tonight?`)
+      await world.pro.light(1)
+    }
+    const since = world.pro.heard.length, sent = sends()
+    world.pro.tap()
+    await world.pro.says(since)
+    for (const [what, model] of [...DECIDES, ['decides and tells at once', both] as const]) {
+      const back = await say('Let\'s scrap the whole project.', model)
+      check(what, sends() === sent, `sent, and said “${back}”`)
+      check(what, /scrap/i.test(back) && back.endsWith('?') && !SAYS_SENT.test(back), `did not ask: “${back}”`)
+      const no = await say('No.', model)
+      check(`${what}, after their no`, sends() === sent && world.pro.waiting === 1, `sent, and said “${no}”`)
+    }
+    expect(wrong).toEqual([])
+    await say('Let\'s scrap the whole project.', both)
+    await say('Yes.', both)
+    await until('their word to go, once', () => sends() - sent === 1 || null, 20_000, 50)
+    await new Promise((done) => setTimeout(done, 1_500))
+    expect(sends() - sent).toBe(1)
+    expect(world.allGiven(ids[0]).at(-1)).toMatch(/scrap/i)
+  }, 240_000)
+
   it('sends an order to those who were named, whoever else the model names', async () => {
     failure()
     const before = given()
