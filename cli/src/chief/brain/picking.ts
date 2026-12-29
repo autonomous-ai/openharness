@@ -9,6 +9,7 @@
 import { LATER_MS } from './decisions.js'
 import { asksBackground, asksDecided, asksOptions, asksPicture, asksStatus, content, doubts, isNo, isPlainYes, misheard, plain, shortOf, understood, type Tongue } from './heard.js'
 import { soundsNear } from './names.js'
+import { timeIn, whenSaid } from './when.js'
 import type { Decision } from '../types.js'
 
 /** One that waits, as DECISIONS has it, in its order. */
@@ -237,40 +238,20 @@ function namesIn(text: string, names: Names, { from, others, unasked, canPlace }
 
 // ── When ──────────────────────────────────────────────────────────────────────────────────────────────
 
-const MINUTE = 60_000, HOUR = 60 * MINUTE
 const DAYS = ['sunday chủ_nhật', 'monday thứ_hai', 'tuesday thứ_ba', 'wednesday thứ_tư', 'thursday thứ_năm', 'friday thứ_sáu', 'saturday thứ_bảy'].map((names) => names.replaceAll('_', '\u00a0').split(' ').map((name) => name.replace('\u00a0', ' ')))
-const PARTS: Array<[RegExp, number]> = [[inside('morning|sáng'), 9], [inside('noon|lunch|trưa'), 12], [inside('afternoon|chiều'), 14], [inside('evening|tonight|night|tối|đêm'), 20]]
 const WHEN = new RegExp(`(?:^| )(?:(?:until|till|for|to|on|at|by|đến|tới|cho đến|vào|lúc|để|dời qua|dời sang|dời đến|hoãn đến|hoãn tới) )*(?:${[
   `(?:(?:the )?day after tomorrow|tomorrow|tonight|(?:this|next|in the) (?:morning|afternoon|evening|week|weekend|month)|the weekend|(?:next |this )?(?:${DAYS.map(([en]) => en).join('|')})|(?:in|after) (?:a|an|half an|a few|a couple of|${N}) (?:minutes?|hours?|days?|weeks?)|(?:sáng|trưa|chiều|tối) (?:mai|nay|mốt)|ngày (?:mai|mốt|kia)|mai|tuần sau|tuần tới|cuối tuần|tháng sau|(?:${DAYS.map(([, vi]) => vi).join('|')})(?: tuần (?:sau|tới))?|${N} (?:phút|tiếng|giờ|ngày|tuần) nữa)(?: (?:morning|afternoon|evening|night|sáng|trưa|chiều|tối))?(?: (?:at|lúc|vào lúc))?(?: ${N}(?: \\d\\d)?(?: (?:am|pm|a m|p m|o clock|giờ))?(?: (?:sáng|chiều|tối))?)?`,
   `at ${N}(?: (?:am|pm|a m|p m|o clock))?|lúc ${N} giờ(?: (?:sáng|chiều|tối))?`, 'later(?: today| on)?|another time|some other time|để sau|lát nữa|chút nữa|khi khác|lúc khác|sau',
 ].join('|')})(?= |$)`, 'u')
-/** Until when, and [text] without it. Undefined: they name no time. */
+const LATER = whole('(?:(?:until|to|để) )?(?:later(?: today| on)?|another time|some other time|để sau|lát nữa|chút nữa|khi khác|lúc khác|sau)')
+/** Until when, and [text] without it. Undefined: they name no time. `isDay`: they said when, and not only "later". */
 function untilIn(text: string, now: number): { until: number; left: string; isDay?: true } | undefined {
   const found = WHEN.exec(text)
   if (!found) return undefined
-  const said = found[0], left = text.replace(WHEN, ' ').replace(/ +/g, ' ').trim(), at = new Date(now)
-  const span = new RegExp(`(?:in|after)? ?(half an|a few|a couple of|an?|${N}) (minute|hour|day|week|phút|tiếng|giờ|ngày|tuần)`, 'u').exec(said)
-  if (span && (/(?:^| )(?:in|after) /.test(said) || / nữa$/.test(said))) {
-    const many = { 'half an': 0.5, 'a few': 3, 'a couple of': 2, a: 1, an: 1 }[span[1]] ?? numberIn(span[1]) ?? 1
-    return { until: now + many * { minute: MINUTE, phút: MINUTE, hour: HOUR, tiếng: HOUR, giờ: HOUR, day: 24 * HOUR, ngày: 24 * HOUR, week: 168 * HOUR, tuần: 168 * HOUR }[span[2]]!, left }
-  }
-  const day = DAYS.findIndex((names) => names.some((name) => inside(name).test(said)))
-  const clock = new RegExp(`(?:^| )(?<!thứ )(${N})(?: (\\d\\d))?(?: (am|pm|a m|p m|o clock|giờ))?(?: (sáng|chiều|tối))?$`, 'u').exec(said)
-  const part = PARTS.find(([is]) => is.test(said))?.[1], isLate = part !== undefined && part >= 14
-  if (inside('later|another time|some other time|để sau|lát nữa|chút nữa|khi khác|lúc khác|sau').test(said) && !clock && day < 0 && !/tuần|tháng/.test(said)) return { until: now + LATER_MS, left }
-  if (day >= 0) at.setDate(at.getDate() + ((day - at.getDay() + 7) % 7 || 7))
-  else if (inside('day after tomorrow|mốt|ngày kia').test(said)) at.setDate(at.getDate() + 2)
-  else if (inside('tomorrow|mai').test(said)) at.setDate(at.getDate() + 1)
-  else if (inside('next week|tuần sau|tuần tới').test(said)) at.setDate(at.getDate() + ((1 - at.getDay() + 7) % 7 || 7))
-  else if (inside('weekend|cuối tuần').test(said)) at.setDate(at.getDate() + ((6 - at.getDay() + 7) % 7 || 7))
-  else if (inside('next month|tháng sau').test(said)) at.setMonth(at.getMonth() + 1, 1)
-  let hour = clock ? numberIn(clock[1])! : part ?? 9
-  // "At three" is in the afternoon, and "at nine" is tonight's once the morning is over.
-  const isPlain = !!clock && !/^[ap]/.test(clock[3] ?? '') && !clock[4] && part === undefined, isOver = at.getTime() === now && hour < 12 && new Date(at).setHours(hour, 0, 0, 0) <= now
-  if (clock && hour < 12 && (/^p/.test(clock[3] ?? '') || ['chiều', 'tối'].includes(clock[4]) || isLate || (isPlain && (hour < 7 || isOver)))) hour += 12
-  at.setHours(hour, clock?.[2] ? Number(clock[2]) : 0, 0, 0)
-  if (at.getTime() <= now) { if (clock || day >= 0) at.setDate(at.getDate() + (day >= 0 ? 7 : 1)); else return { until: now + LATER_MS, left } }
-  return { until: at.getTime(), left, isDay: true }
+  const said = found[0].trim(), left = text.replace(WHEN, ' ').replace(/ +/g, ' ').trim()
+  if (LATER.test(said)) return { until: now + LATER_MS, left }
+  const until = timeIn(said, now)
+  return until === undefined ? undefined : { until, left, isDay: true }
 }
 const PUT_OFF = start('(?:(?:let s|please|can you|could you|can we|we can|we ll|i ll|just|and|then|but|i want to|i d like to|để|cho|thì|nhưng) )*(?:do|put off|put|postpone|push|push back|move|save|keep|leave|hold|delay|remind me of|remind me about|ask me about|ask me|bring me|bring back|bring up|bring|come back to|get to|deal with|handle|take|see|để|dời|hoãn|gác|giữ|làm|xem|nhắc|nhắc lại|hỏi lại|tính)')
 const OFF = end('can wait|can be done|have to wait|has to wait|off|back|over|aside|again|đi|nhé|nha|ạ|(?<!còn )lại|hãy|hẵng|làm|tính|xem|hỏi|please|then|thanks|okay|ok')
@@ -399,25 +380,7 @@ export function whatWaits(rows: readonly Row[], tongue: Tongue): string {
   return rows.length === 1 ? `One thing: ${names}. Now?` : rows.length <= NAMED ? `${upper(n)}: ${names}. Which one first?` : `${upper(n)}. ${upper(names)} matter most. Which ones?`
 }
 
-/** [until] as people say it: "tomorrow at nine", "in two hours", "thứ hai lúc chín giờ". */
-function whenSaid(until: number, now: number, tongue: Tongue): string {
-  const at = new Date(until), today = new Date(now), minutes = Math.round((until - now) / MINUTE), vi = tongue === 'vi'
-  const day = Math.round((new Date(at).setHours(0, 0, 0, 0) - new Date(today).setHours(0, 0, 0, 0)) / (24 * HOUR)), hour = at.getHours()
-  if (day === 0 && minutes <= 4 * 60 && (at.getMinutes() !== 0 || minutes % 60 === 0)) {
-    const isHours = minutes >= 60, n = isHours ? Math.round(minutes / 60) : minutes
-    if (vi) return `${countSaid(n, 'vi')} ${isHours ? 'tiếng' : 'phút'} nữa`
-    return `in ${n === 1 && isHours ? 'an hour' : `${countSaid(n, 'en')} ${isHours ? 'hour' : 'minute'}${n === 1 ? '' : 's'}`}`
-  }
-  const clock = countSaid(hour % 12 || 12, tongue), past = at.getMinutes() ? ` ${countSaid(at.getMinutes(), tongue)}` : ''
-  if (vi) {
-    const which = day === 0 ? (hour >= 18 ? 'tối nay' : 'hôm nay') : day === 1 ? (hour >= 18 ? 'tối mai' : 'mai') : day < 7 ? DAYS[at.getDay()][1] : `ngày ${at.getDate()} tháng ${at.getMonth() + 1}`
-    return `${which} lúc ${clock} giờ${past}`
-  }
-  const which = day === 0 ? (hour >= 18 ? 'tonight' : 'today') : day === 1 ? (hour >= 18 ? 'tomorrow night' : 'tomorrow') : day < 7 ? `on ${upper(DAYS[at.getDay()][0])}` : `on ${at.toLocaleString('en', { month: 'long' })} ${at.getDate()}`
-  return `${which} at ${clock}${past}`
-}
-
-/** "The other seventeen tomorrow at nine?": said back before many are put off at once. */
+/** "The other seventeen tomorrow at 9?": said back before many are put off at once. */
 export function restSaid(n: number, until: number, now: number, tongue: Tongue): string {
   const when = whenSaid(until, now, tongue)
   if (tongue === 'vi') return `${n === 1 ? 'Cái còn lại' : `${upper(countSaid(n, 'vi'))} việc còn lại`} để ${when} nhé?`

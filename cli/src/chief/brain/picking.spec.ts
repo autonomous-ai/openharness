@@ -138,9 +138,9 @@ describe('what is before them', () => {
 describe('until when', () => {
   const until = (said: string): number | undefined => { const picked = pick(said, EN, OFFERED, NOW); return picked && 'until' in picked ? picked.until : undefined }
   it.each([
-    ['the rest tomorrow', at(1, 9)], ['the rest tomorrow at three', at(1, 15)], ['the rest tomorrow at 8 am', at(1, 8)], ['the rest tomorrow evening', at(1, 20)], ['all the others tonight', at(0, 20)], ['the rest tonight at nine', at(0, 21)], ['the rest this afternoon', at(0, 14)], ['the rest at five', at(0, 17)], ['the rest in two hours', at(0, 14)], ['the rest in half an hour', at(0, 12, 30)],
+    ['the rest tomorrow', at(1, 9)], ['the rest tomorrow at three', at(1, 15)], ['the rest tomorrow at 8 am', at(1, 8)], ['the rest tomorrow evening', at(1, 20)], ['all the others tonight', at(0, 20)], ['the rest tonight at nine', at(0, 21)], ['the rest this afternoon', at(0, 15)], ['the rest at five', at(0, 17)], ['the rest in two hours', at(0, 14)], ['the rest in half an hour', at(0, 12, 30)],
     ['the rest later', at(0, 14)], ['the rest on Friday', at(3, 9)], ['the rest next week', at(6, 9)], ['the rest the day after tomorrow', at(2, 9)],
-    ['mấy cái còn lại để mai', at(1, 9)], ['mấy cái còn lại chiều mai', at(1, 14)], ['mấy cái còn lại tối nay', at(0, 20)], ['mấy cái còn lại mai lúc 10 giờ', at(1, 10)], ['mấy cái còn lại hai tiếng nữa', at(0, 14)], ['mấy cái còn lại để sau', at(0, 14)], ['mấy cái còn lại thứ sáu', at(3, 9)], ['mấy cái còn lại tuần sau', at(6, 9)],
+    ['mấy cái còn lại để mai', at(1, 9)], ['mấy cái còn lại chiều mai', at(1, 15)], ['mấy cái còn lại tối nay', at(0, 20)], ['mấy cái còn lại mai lúc 10 giờ', at(1, 10)], ['mấy cái còn lại hai tiếng nữa', at(0, 14)], ['mấy cái còn lại để sau', at(0, 14)], ['mấy cái còn lại thứ sáu', at(3, 9)], ['mấy cái còn lại tuần sau', at(6, 9)],
   ])('"%s"', (said, time) => { expect(until(said) && new Date(until(said)!).toString()).toBe(new Date(time).toString()) })
 })
 
@@ -153,9 +153,9 @@ describe('what is said', () => {
       'Có hai mươi việc. Gấp nhất là Giá camera, Tay đèn và Máy Mac 2. Cái nào trước?', 'Có hai việc: Giá camera và Tay đèn. Cái nào trước?', 'Có một việc: Giá camera. Nói luôn nhé?', 'Không có gì.'])
   })
   it('is what will be put off, said back with how many and until when', () => {
-    expect([restSaid(17, at(1, 9), NOW, 'en'), restSaid(1, at(0, 20), NOW, 'en'), restSaid(3, NOW + 7_200_000, NOW, 'en'), restSaid(4, at(3, 9), NOW, 'en')]).toEqual(['The other seventeen tomorrow at nine?', 'The other one tonight at eight?', 'The other three in two hours?', 'The other four on Friday at nine?'])
-    expect([restSaid(17, at(1, 9), NOW, 'vi'), restSaid(1, at(0, 20), NOW, 'vi'), restSaid(3, NOW + 7_200_000, NOW, 'vi')]).toEqual(['Mười bảy việc còn lại để mai lúc chín giờ nhé?', 'Cái còn lại để tối nay lúc tám giờ nhé?', 'Ba việc còn lại để hai tiếng nữa nhé?'])
-    expect([laterSaid(['d1'], at(1, 9), EN, NOW, 'en'), laterSaid(EN.map(({ id }) => id), at(1, 9), EN, NOW, 'en'), laterSaid(['d0', 'd1'], at(1, 9), VI, NOW, 'vi')]).toEqual(['The lamp arm tomorrow at nine?', 'All seven tomorrow at nine?', 'Giá camera và Tay đèn để mai lúc chín giờ nhé?'])
+    expect([restSaid(17, at(1, 9), NOW, 'en'), restSaid(1, at(0, 20), NOW, 'en'), restSaid(3, NOW + 7_200_000, NOW, 'en'), restSaid(4, at(3, 9), NOW, 'en')]).toEqual(['The other seventeen tomorrow at 9?', 'The other one tonight at 8?', 'The other three today at 2?', 'The other four on Friday at 9?'])
+    expect([restSaid(17, at(1, 9), NOW, 'vi'), restSaid(1, at(0, 20), NOW, 'vi'), restSaid(3, NOW + 7_200_000, NOW, 'vi')]).toEqual(['Mười bảy việc còn lại để 9 giờ sáng mai nhé?', 'Cái còn lại để 8 giờ tối nay nhé?', 'Ba việc còn lại để 2 giờ chiều nay nhé?'])
+    expect([laterSaid(['d1'], at(1, 9), EN, NOW, 'en'), laterSaid(EN.map(({ id }) => id), at(1, 9), EN, NOW, 'en'), laterSaid(['d0', 'd1'], at(1, 9), VI, NOW, 'vi')]).toEqual(['The lamp arm tomorrow at 9?', 'All seven tomorrow at 9?', 'Giá camera và Tay đèn để 9 giờ sáng mai nhé?'])
   })
   it('is which of two', () => {
     expect([whichSaid(['Lamp arm', 'Lamp voice'], 'en'), whichSaid(['Tay đèn', 'Giọng đèn'], 'vi')]).toEqual(['The lamp arm, or the lamp voice?', 'Tay đèn, hay Giọng đèn?'])
