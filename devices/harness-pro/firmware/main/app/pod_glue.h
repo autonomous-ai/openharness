@@ -25,6 +25,7 @@ typedef struct { const char *id, *name, *engine, *machine, *host; uint8_t caps_o
 typedef enum { POD_LIGHT_RESTS, POD_LIGHT_LISTENS, POD_LIGHT_THINKS, POD_LIGHT_SPEAKS } pod_light_t;
 
 enum { POD_SAW_MS = 400, POD_SPOKE_MS = 700 };   // from the eye to the finger on the glass; and from Chief's last word, as the light listens 0.3 s later
+enum { POD_TWICE_MS = 700 };   // two taps in quick succession are one
 enum { POD_TILE_SENT_MS = 1800, POD_TILE_SEEN_MS = 1000 };   // a note's tile says Sent; and is seen to, before a talk begins
 
 typedef struct {
@@ -76,6 +77,7 @@ typedef struct {
     int scroll_px;               // where the rows, the grid or the names above it stood as the finger came down
     pod_hit_t hit;
     uint32_t down_ms, last_touch_ms, seen_ms;   // seen_ms: when the computer was last told that they are here
+    uint32_t tap_ms;             // when the last tap on a screen of Chief's was lifted, 0 never, or a swipe since
     pod_light_t down_light;      // Chief's light as this contact began: a tap means what the person saw
     pod_screen_t back;           // where the glass goes once the talk is over that brought the light; POD_LIGHT: it stays
     uint32_t came_ms;            // when a screen last came by itself

@@ -447,8 +447,8 @@ static bool until(bool (*met)(void), const char *what)
             pro_app_test_pod()->nav.screen, atomic_load(&g_mic));
     return false;
 }
-// No sleep between the two: on a busy machine it could last long enough to be a hold.
-static void tap(void) { (void)pro_app_touch(true, 360, 330); (void)pro_app_touch(false, 360, 330); }
+// Long enough after the one before to be one of its own; no sleep between the two: on a busy machine it could last long enough to be a hold.
+static void tap(void) { nap(POD_TWICE_MS * 1100 / SPEED); (void)pro_app_touch(true, 360, 330); (void)pro_app_touch(false, 360, 330); }
 #define C (pro_app_test_pod()->model.chief)
 static bool rests(void) { return C.ready && pro_app_test_pod()->nav.screen == POD_LIGHT && pro_app_test_pod()->back == POD_LIGHT && !C.talk && !C.recording && !C.thinking && !C.speaking && !pro_voice_open() && !atomic_load(&g_mic) && !audio_beep_active(); }
 static bool listens(void) { return C.recording && atomic_load(&g_mic); }

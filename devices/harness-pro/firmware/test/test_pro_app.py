@@ -392,6 +392,7 @@ static void to_chief(void) {
     render();
     expect(tap_at(360, 360), POD_FX_VOICE_BEGIN, "@chief");
     CHECK(V.open && pod_ui_talking(&U) && !strcmp(pod_ui_screen_name(&U), "listen"));
+    now += POD_TWICE_MS;   // the next tap is one of its own
 }
 // The feeds below come in the order the app and the daemon produce them (followApp: the agents list, then `focus`; the app may
 // switch its selected tab in the same moment, so a swarms push and roster feeds follow).

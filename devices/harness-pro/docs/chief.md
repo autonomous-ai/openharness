@@ -91,7 +91,9 @@ The owner's words, 2026-12-29.
   what they said until then is sent and answered, so that no word is lost, and it listens again only where that answer asks
   them something. Asked nothing, or with no answer, the talk is over. So it is within a second after a pause had shut it: they
   meant the same. Later, while it thinks, a tap ends the talk. A finger that comes down within 0.7 s after Chief's last word was on its way to stop it or to speak,
-  and one within 0.4 s after a talk ended meant that: neither does anything. None is ever needed.
+  and one within 0.4 s after a talk ended meant that: neither does anything. None is ever needed. Nor is a tap within 0.7 s of the one
+  before it a tap of its own, on the light or on a row (from firmware 0.1.6426): many tap twice by habit, and the second ended what the
+  first had begun. A hold counts at any time.
 - Noise, and words that are not for Chief, get no answer, send nothing and begin no 20 s anew. A hum or half a sentence, which
   gets none either, begins them anew once after each clip. A pause ends a recording only
   with a voice in it (the Pro listens for its hum, as a desk's noise is as loud): for noise the microphone stays open. A full

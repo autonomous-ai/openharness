@@ -781,6 +781,7 @@ void pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
     if (!was) return;
     if (note) { note_up(u, x, y, tap, now_ms); *changed = true; return; }
     if (swiped(u, x, y, now_ms)) {
+        u->tap_ms = 0;
         *changed = true;
         const bool right = x < u->start_x;   // the finger goes left: what lies right of this screen comes
         if (looks(u)) u->nav.agent[0] = 0;
@@ -793,13 +794,20 @@ void pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
         *changed = true;
         return;
     }
-    if (u->nav.screen == POD_LIGHT && !c->ready) {   // the light is off: whatever the touch meant, it gets the small "no"
+    const bool dim = u->nav.screen == POD_LIGHT && !c->ready, taps = still(u, x, y) && (dim ? now_ms - u->down_ms < LIGHT_HOLD_MS : tap);
+    // Many tap twice by habit. On Chief's screens the second is no tap of its own: it would end what the first began.
+    if (taps && u->nav.screen != POD_LIVE) {
+        const bool twice = u->tap_ms && u->down_ms - u->tap_ms < POD_TWICE_MS;
+        u->tap_ms = now_ms ? now_ms : 1;
+        if (twice) return;
+    }
+    if (dim) {   // the light is off: whatever the touch meant, it gets the small "no"
         no(u, "", now_ms);
-        if (!c->gone_at && still(u, x, y) && now_ms - u->down_ms < LIGHT_HOLD_MS) c->early_at = c->refused_at;
+        if (!c->gone_at && taps) c->early_at = c->refused_at;
         *changed = true;
         return;
     }
-    if (tap && still(u, x, y)) tapped(u, now_ms, changed);
+    if (taps) tapped(u, now_ms, changed);
 }
 
 void pod_ui_touch_cancel(pod_ui_t *u)   // a recording a tap started does not depend on this contact: the next tap sends it

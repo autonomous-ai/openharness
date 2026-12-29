@@ -544,6 +544,11 @@ class Day:
         x, y = h["x"] + h["w"] // 2, h["y"] + h["h"] // 2
         self.touch([1, x, y, 0], [0, x, y, ms])
 
+    def again(self, h):
+        if not self.held:
+            self.count("tapped twice")
+            self.tap(h)
+
     def swipe(self, x0, x1, y=330):
         self.swiped = self.t
         self.touch([1, x0, y, 0], [1, (x0 + x1) // 2, y, 80], [0, x1, y, 160])
@@ -569,7 +574,10 @@ class Day:
                     self.swipe(610, 110)
             elif s["page"] in LIGHT:
                 if what < .5 and (hits or s["page"] == "off"):   # dim: he may come for it yet
-                    self.tap(R.choice(hits or [{"x": 0, "y": 96, "w": 720, "h": 480}]))
+                    h = R.choice(hits or [{"x": 0, "y": 96, "w": 720, "h": 480}])
+                    self.tap(h)
+                    if R.random() < .2:   # as many do by habit
+                        self.at(R.randint(80, 690), self.again, h)
                 elif what < .55:
                     self.touch([1, 360, 350, 0], [1, 364, 352, 600], [1, 362, 351, 1220], [0, 362, 351, R.choice((1230, 1300, 2500))])
                     self.count("holds")

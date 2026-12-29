@@ -759,7 +759,7 @@ static void chief_update_gate(void) {
     tap(POD_A_CHIEF, 0);
     CHECK(!pro_voice_open() && !REC.starts && !pod_ui_talking(&U) && !U.model.chief.talk);   // the light shows no words
     pro_app_end_update_gate();
-    now += 500;   // a tap right after the end of a talk would still mean that one
+    now += POD_TWICE_MS;   // a tap right after the one before, or after the end of a talk, would still mean that one
     tap(POD_A_CHIEF, 0);
     CHECK(recording_for("@chief") && !pro_app_begin_update_gate());
     mic_opens();
@@ -788,6 +788,7 @@ static void chief_interrupted_start(void) {
             if (lock) pro_app_host_wake();
             else { pro_app_relink(); pro_app_chief_ready(); }   // the next session: its welcome, then Chief
             render();
+            now += POD_TWICE_MS;
             tap(POD_A_CHIEF, 0);
             CHECK(recording_for("@chief") && pro_voice_start_pending() && U.model.chief.recording);
         }
@@ -837,6 +838,7 @@ static void chief_after_note(void) {
         mic_opens();
         late_replies();
         CHECK(recording_for("@chief") && wire_is("begin"));
+        now += POD_TWICE_MS;
         U.model.chief.first_sound = U.model.chief.last_sound = now;   // they say something
         U.model.chief.heard_at = now;
         tap(POD_A_CHIEF, 0); sender_done();

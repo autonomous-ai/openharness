@@ -444,19 +444,19 @@ ends("the talk")
 boot("taps")
 press(1000)
 sound(1200, 1700, 4000)
-press(1750)
-check(count("voice.end") == 1 and light() == "thinks", "while they speak: it ends what they say, and no word is lost")
 press(1850)
+check(count("voice.end") == 1 and light() == "thinks", "while they speak: it ends what they say, and no word is lost")
+press(1950)
 check(talk() and light() == "thinks", "tapped twice it means the same")
-heard(1960)
-check(say(2000, 10, answer=True, ms=2000), "the answer")
-sim.cmd({"at": 2500})
-press(2600)
-sim.cmd({"at": 2750})
+heard(2060)
+check(say(2100, 10, answer=True, ms=2000), "the answer")
+sim.cmd({"at": 2700})
+press(2800)
+sim.cmd({"at": 2950})
 check(ops()[-1] == "stop" and light() != "speaks", "while Chief speaks: he stops")
-sim.cmd({"at": 2900})
+sim.cmd({"at": 3100})
 check(mic() and talk() and count("voice.begin") == 2 and played() == [(10, False)], "and listens")
-check(pcm(2950, 10, 64000, 640) == -1, "the rest of that clip is refused")
+check(pcm(3150, 10, 64000, 640) == -1, "the rest of that clip is refused")
 sim.cmd({"at": 4000})
 press(4100)
 check(not mic() and not talk() and overs() == ["tap"] and light() == "rests", "while it listens and nobody speaks: the talk is over")
@@ -886,7 +886,7 @@ for tapped in ("as they speak", "just after a pause"):
 # ends that, while the computer looks for a word, and as the microphone is about to open again.
 boot("a tap stops it")
 t = 1000
-for after in (*range(300, 2100, 200), *range(2100, 2800, 20), *range(2800, 4400, 200)):
+for after in (*range(800, 2100, 200), *range(2100, 2800, 20), *range(2800, 4400, 200)):
     press(t)
     sim.rx(t + 90, [dict(t="ping")])
     done, last, answered, due, at = len(overs()), ops().count("last"), count("voice.end"), None, t + 100
@@ -1380,11 +1380,11 @@ check(sent("chief.control")[-1] == dict(t="chief.control", op="next", decision="
 slide(7250, False)
 row(7500, 0)
 check(ops()[-2:] == ["next", "next"] and light() == "thinks", "or has it said again")
-press(8000)
-sim.cmd({"at": 8150})
+press(8300)
+sim.cmd({"at": 8450})
 check(overs() == ["tap", "tap"] and light() == "rests" and page() == "decisions" and not sim.screen()["lit"], "a tap on the light while it thinks ends the talk: back at the list, and the row is out")
-sim.rx(8200, [listing([], 0), dict(t="chief.light", waiting=0)])
-sim.cmd({"at": 8700})
+sim.rx(8500, [listing([], 0), dict(t="chief.light", waiting=0)])
+sim.cmd({"at": 9000})
 check(not rows() and texts(sim.screen()) == ["Well done", "No outstanding decisions", "Decisions"], "nothing waits, and it says so")
 capture("08-none")
 ends("decisions")
@@ -1476,6 +1476,78 @@ for state in ("speaking", "listening", "thinking", "resting"):
     check(played() == ([] if state == "resting" else [(130, state != "speaking")]) and count("voice.abort") == (state == "listening"), "and what was going on ended with it")
     ends("over elsewhere")
 
+# Many tap twice by habit, and two taps in quick succession began a talk and ended it without a word (2026-12-30). On Chief's screens the
+# second is no tap of its own: whatever the light does, two taps lead to what one leads to, on the glass and on the cable.
+def nobody(t): sim.rx(t, [FIXTURE[0], dict(t="chief.gone")])
+def comes(t): sim.rx(t, [FIXTURE[0], *READY])
+def words(t): sound(t, t + 900, 4000)
+def pause(t): sound(t, t + 1200, 0)
+def quietly(): hold_light(900); return 3000
+def dim():
+    global sim
+    sim = Sim("twice")
+    sim.cmd({"at": 0, "host": True})
+    sim.cmd({"at": 0})
+    return 1000
+def tapped_once(*after):   # a talk they began, and what followed; when the next tap comes
+    press(1000)
+    t = 1200
+    for what in after: what(t); t += 1200
+    return t
+LIGHTS = {   # each: how it comes to it, and what happens so long after the first tap
+    "at rest": (lambda: 1000, {}),
+    "quiet": (quietly, {}),
+    "listens": (tapped_once, {}),
+    "listens to their words": (lambda: tapped_once(words) - 290, {}),
+    "thinks, just after a pause": (lambda: tapped_once(words, pause) - 100, {}),
+    "thinks": (lambda: tapped_once(words, pause) + 1300, {}),
+    "speaks": (lambda: say(1000, 70, ms=6000) and 2000, {}),
+    "says goodbye": (lambda: say(1000, 71, ends=True, ms=6000) and 2000, {}),
+    "waits for the rest of what he says": (lambda: sim.rx(1000, [dict(t="chief.say", id=72, answer=False, ends=False)]) and add(1000, 72, 0, 600, last=False) and 3000, {}),
+    "is dim, and he does not come": (dim, {}),
+    "is dim, and he comes between the two": (dim, {130: comes}),
+    "is dim, and he comes after them": (dim, {1500: comes}),
+    "is dim, and it is said that he is not there": (dim, {-300: nobody}),
+    "is grey, as he has gone": (lambda: sim.rx(900, [dict(t="chief.gone")]) and 1700, {}),
+    "a row of DECISIONS": (lambda: slide(1000, False) or 1800, {}),
+}
+def came_of(name, *gaps):   # everything that came of a tap, and of others so long after the one before was lifted
+    how, meanwhile = LIGHTS[name]
+    boot("twice", *FIXTURE[1:], listing(rows_of(3)))
+    t = how()
+    first = min([0, *meanwhile])
+    before = len(sim.sent) if first == 0 else 0
+    todo, at = [(t + ms, lambda x, what=what: what(x)) for ms, what in meanwhile.items()], t
+    for gap in (None, *gaps):
+        at += 0 if gap is None else 90 + gap
+        todo.append((at, lambda x: press(x, 300, 260)))
+    for x, do in sorted(todo, key=lambda one: one[0]): do(x)
+    sim.cmd({"at": t + 3200})
+    now = sim.screen()
+    told = [tuple(m.get(k) for k in ("t", "op", "by", "decision", "ok")) for m in sim.sent[before:] if m["t"] in ("chief.control", "chief.played", "voice.begin", "voice.end", "voice.abort")]
+    ends("two taps")
+    if now["page"] != "off":   # that they are here, which any touch tells once in a while. Where he is gone each tap tells it: a wish to know why
+        told = [one for one in told if one[1] != "seen"]
+    return now["page"], now["light"], now["mic"], now["talk"], now["lit"], told
+for name in LIGHTS:
+    one = came_of(name)
+    for gaps in ((80,), (200,), (390,), (410,), (550,), (690,), (150, 150)):
+        more = came_of(name, *gaps)
+        check(more == one, f"tapped again after {gaps} ms, {name}: {more}, and not as of one tap: {one}")
+# Later it is one, and so is a hold at any time, and a tap after a swipe.
+check(came_of("at rest", 750)[1:4] == ("rests", False, False), "0.75 s after the first it ends the talk")
+boot("a tap and a hold")
+press(1000)
+hold_light(1290)
+check(holds() == [("quiet", "hold")] and not talk(), f"a hold counts as ever: {ops()}")
+ends("a tap and a hold")
+boot("a tap and a swipe", listing(rows_of(3)))
+press(1000)
+slide(1150, False)
+row(1400, 1)
+check(ops()[-1] == "next" and light() == "thinks", f"a tap, a swipe, and a tap on a row in half a second: {ops()}")
+ends("a tap and a swipe")
+
 # They look at DECISIONS while he says goodbye, and tap a row just as he ends. That one goes on: no word of the last talk's end comes after it.
 boot("a row at his goodbye", listing(rows_of(3)))
 for k, late in enumerate(range(-60, 260, 20)):
@@ -1506,33 +1578,33 @@ for change in ("another computer", "a replug", "a restart"):
         else:
             press(1000)
         if state == "thinking":
-            sound(1110, 1300, 4000)
-            press(1300)
-        sim.rx(1500, FIXTURE[:1])   # a keepalive on the same link keeps it all
-        sim.cmd({"at": 1600})
+            sound(1110, 1790, 4000)
+            press(1800)
+        sim.rx(2000, FIXTURE[:1])   # a keepalive on the same link keeps it all
+        sim.cmd({"at": 2100})
         check(light() == {"recording": "listens", "thinking": "thinks", "speaking": "speaks"}[state], case + "a keepalive changes nothing")
         voices = [m["t"] for m in sim.sent if m["t"].startswith("voice.")]
         if change == "another computer":
-            sim.rx(1800, [dict(FIXTURE[0], machine=dict(id="another", name="Other"))])
+            sim.rx(2300, [dict(FIXTURE[0], machine=dict(id="another", name="Other"))])
         elif change == "a replug":
-            sim.cmd({"at": 1800, "host": False})
-            sim.cmd({"at": 2400, "host": True})
-            sim.rx(2500, FIXTURE[:1])
+            sim.cmd({"at": 2300, "host": False})
+            sim.cmd({"at": 2900, "host": True})
+            sim.rx(3000, FIXTURE[:1])
         else:   # a frame with no number on a numbered link: Harness started again, and asks who is there
             greeted = count("hello")
-            sim.cmd({"at": 1800, "rx": base64.b64encode(frame(dict(t="hello"))).decode()})
+            sim.cmd({"at": 2300, "rx": base64.b64encode(frame(dict(t="hello"))).decode()})
             check(count("hello") == greeted + 1, case + "it greets at once")
-            sim.rx(2500, FIXTURE[:1])
-        sim.rx(2600, READY)
-        sim.cmd({"at": 3200})
+            sim.rx(3000, FIXTURE[:1])
+        sim.rx(3100, READY)
+        sim.cmd({"at": 3700})
         check(light() == "rests" and not mic() and colour() == "blue" and not talk() and not sim.screen()["rows"], case + "the new session starts from nothing")
         check(not played() and [m["t"] for m in sim.sent if m["t"].startswith("voice.")] == voices, case + "and hears nothing of the old one")
-        check(say(3300, 90), case + "a clip of the new one, under the same number")
-        sim.cmd({"at": 3700})
+        check(say(3800, 90), case + "a clip of the new one, under the same number")
+        sim.cmd({"at": 4200})
         check(played() == [(90, True)], case + "is heard")
-        press(3800)
+        press(4300)
         check(mic() and sent("voice.begin")[-1]["agentId"] == "@chief", case + "and it listens: that tap was on its way to stop him")
-        press(4400)
+        press(5100)
         check(not mic() and overs()[-1:] == ["tap"], case + "a later one ends the talk")
         ends(case)
 
@@ -1577,10 +1649,10 @@ sim.rx(9900, [dict(t="wake")])
 sim.cmd({"at": 10000, "button": "press"})
 check(page() == "chief", "the side button is the light")
 press(10200)
-sound(10400, 10800, 4000)
-press(10900)
-sim.rx(11000, [dict(t="sleep")])
-sim.cmd({"at": 11100})
+sound(10400, 10950, 4000)
+press(11000)
+sim.rx(11100, [dict(t="sleep")])
+sim.cmd({"at": 11200})
 check(count("voice.end") == 1 and count("voice.abort") == 1, "but not words the person finished")
 heard(11300)
 check(not say(11400, 102, answer=True), "whose answer waits for the unlock")
@@ -1591,25 +1663,25 @@ sim.cmd({"at": 16800, "touch": [[0, 360, 290, 16800]]})
 check(not mic() and light() == "rests", "the touch that wakes the Mac does nothing else")
 # A talk that ends while their words are still being made out holds the next one back for not a moment.
 press(17000)
-sound(17110, 17300, 4000)
-press(17320)
-sim.cmd({"at": 17400, "button": "press"})
+sound(17110, 17780, 4000)
+press(17800)
+sim.cmd({"at": 17900, "button": "press"})
 check(not talk() and count("voice.end") == 2, "over before the words are in")
-press(17850)
-sim.cmd({"at": 18000})
+press(18600)
+sim.cmd({"at": 18750})
 check(mic() and talk(), "and the next begins at once")
-press(18400)
-sim.cmd({"at": 18600})
+press(19400)
+sim.cmd({"at": 19600})
 # The side button switches the glass off. The computer cannot know, so a talk is over by it.
-press(19500)
-sim.cmd({"at": 19900, "button": "press"})
+press(20400)
+sim.cmd({"at": 20800, "button": "press"})
 check(overs() == ["tap"] * 3 and not mic(), "on the light it ends the talk")
-check(say(20200, 103, ms=1500), "Chief begins another")
-slide(20400, True)
-sim.cmd({"at": 20700, "button": "press"})
+check(say(21100, 103, ms=1500), "Chief begins another")
+slide(21300, True)
+sim.cmd({"at": 21600, "button": "press"})
 check(page() == "chief" and light() == "speaks", "from Live it goes to the light, and he speaks on")
-sim.cmd({"at": 21500, "button": "hold"})
-sim.cmd({"at": 21700})
+sim.cmd({"at": 22400, "button": "hold"})
+sim.cmd({"at": 22600})
 check(sim.screen()["dark"] and not talk() and overs() == ["tap"] * 4 and played()[-1] == (103, False), f"held, it is dark, and the talk is over: {overs()}")
 last = [m["t"] + m.get("by", "") for m in sim.sent if m["t"] == "chief.played" or m.get("op") == "over"]
 check(last[-2:] == ["chief.played", "chief.controltap"], "after what came of the clip")
@@ -1665,8 +1737,8 @@ sim.cmd({"at": 1800})
 off("a computer without Chief")
 check(pcm(1810, 1, 0, 640, last=True) == -1, "a clip before chief.ready is not taken")
 for i, touch in enumerate((lambda t: press(t), lambda t: hold_light(t - 1410), lambda t: stroke_up(t - 110))):
-    touch(2700 + 1500 * i)
-    shakes(2790 + 1500 * i + 30, ("a tap", "a hold", "a stroke up")[i])
+    touch(2700 + 2200 * i)
+    shakes(2790 + 2200 * i + 30, ("a tap", "a hold", "a stroke up")[i])
 check(not ops() and not count("voice.begin") and not count("voice.abort"), "and nothing leaves the Pro")
 # Live works in full.
 one, two = RING[0]["id"], RING[1]["id"]
@@ -1708,24 +1780,25 @@ sim.cmd({"at": 16850})
 check(page() == "chief" and colour() == "blue" and sim.hit("chief"), "chief.ready lights it")
 for i, state in enumerate(("resting", "listening", "thinking", "speaking")):
     t = 17000 + 3000 * i
-    sim.rx(t - 100, [dict(t="chief.light", waiting=2 if state == "resting" else 0)])
-    if state in ("listening", "thinking"):
+    sim.rx(t - 620, [dict(t="chief.light", waiting=2 if state == "resting" else 0)])
+    if state == "listening":
         press(t)
     if state == "thinking":
-        sound(t + 100, t + 200, 4000)
-        press(t + 210)
+        press(t - 600)
+        sound(t - 490, t + 190, 4000)
+        press(t + 200)
     if state == "speaking":
         check(say(t, 200, ms=1000), "a clip")
     ends_with = count("voice.abort")
-    sim.rx(t + 200, [dict(t="chief.gone")])
-    sim.cmd({"at": t + 760})
+    sim.rx(t + 300, [dict(t="chief.gone")])
+    sim.cmd({"at": t + 860})
     off("Chief ended while " + state)
     check(not mic() and count("voice.abort") == ends_with + (state in ("listening", "thinking")), "and the words to it are discarded")
-    press(t + 800)
-    shakes(t + 920, "then a tap")
-    check(not say(t + 1500, 210 + i), "and no clip is taken")
-    sim.rx(t + 1700, READY)
-    sim.cmd({"at": t + 2300})
+    press(t + 1000)
+    shakes(t + 1120, "then a tap")
+    check(not say(t + 1650, 210 + i), "and no clip is taken")
+    sim.rx(t + 1800, READY)
+    sim.cmd({"at": t + 2350})
     check(page() == "chief" and colour() == "blue" and light() == "rests" and not talk(), "back: lit, and at rest")
 check(played() == [(200, False)], "the clip did not reach its end")
 slide(29000, True)
@@ -1770,15 +1843,15 @@ moved = inks()
 check(page() == "decisions" and not talk() and moved[1] != 24 and moved[0] == moved[2] == 24, f"a tap on one: it shakes its head, and no other: {moved}")
 sim.cmd({"at": 2900})
 check(inks()[1] == 24, "and stands again")
-row(3000, 2)
+row(3100, 2)
 check(ops().count("seen") == asked + 2 and "next" not in ops(), f"the computer hears of each such tap: {ops()}")
-check(not say(3200, 220, ms=400), "it can begin no talk")
-check(say(3400, 221, ends=True, ms=600), "but say why he is gone")
-sim.cmd({"at": 3700})
+check(not say(3300, 220, ms=400), "it can begin no talk")
+check(say(3500, 221, ends=True, ms=600), "but say why he is gone")
+sim.cmd({"at": 3800})
 check(page() == "chief" and light() == "speaks" and colour() == "blue", "on the light")
-sim.cmd({"at": 4600})
+sim.cmd({"at": 4700})
 check(page() == "decisions" and played()[-1] == (221, True) and overs() == ["end"] and not mic() and rows() == before, "and that is all")
-check(not say(4700, 223, ends=True), "once for a tap")
+check(not say(4800, 223, ends=True), "once for a tap")
 check(not say(13500, 222, ends=True), "later than ten seconds after a tap nobody asked")
 slide(14000, True)
 sim.cmd({"at": 14300})
@@ -1834,7 +1907,7 @@ plugged("a tap", lambda: press(1000), lambda: shakes(1120, "a tap before he is t
 talks("a tap")
 press(3700)
 check(mic() and not overs(), "a second one that was on its way for a dim light shuts nothing")
-press(4300)
+press(4600)
 check(not mic() and not talk() and overs() == ["tap"], "and one that saw it listen does")
 ends("a tap before he is there")
 plugged("two taps", lambda: press(1000), lambda: press(1700))
