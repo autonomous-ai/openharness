@@ -4,7 +4,7 @@
  *   npx tsx src/chief/brain/reportScore.ts [--runs 1]
  *
  * One call for each ending. It prints what is said and counts those that say what they must, or say nothing where nothing may be
- * said. What the model writes and code does not let through is said in code's own words, and counted apart.
+ * said. Where code does not let through what the model writes, the agent's own words are said, and counted apart.
  */
 import { parseArgs } from 'node:util'
 import { tongueOf } from './heard.js'
@@ -40,7 +40,7 @@ async function main(): Promise<void> {
     }))
     for (const { isRight, isOwn, line } of found) { all++; right += Number(isRight); own += Number(isOwn); console.log(`${isRight ? 'right' : 'WRONG'}  ${line}`) }
   }
-  console.log(`${right} of ${all} right, ${own} of them in code's own words`)
+  console.log(`${right} of ${all} right, ${own} of them in the agent's own words`)
 }
 
 if (process.argv[1] && /[\\/]reportScore\.ts$/.test(process.argv[1])) await command(main)
