@@ -100,7 +100,8 @@ export interface Devices {
   light(waiting: number): Promise<void>
   /** False: no Pro, asleep, quiet or already speaking. */
   say(clip: ChiefClip): Promise<boolean>
-  end(): Promise<void>
+  /** Nothing to say. [missed]: nothing could be made of what was heard, so the microphone may open again. */
+  end(missed?: boolean): Promise<void>
   /** What really happened to words sent to an agent. `held`: it takes them when its turn ends. */
   send(to: { agentId: string; text: string }): Promise<{ ok: boolean; held?: boolean; reason?: string }>
 }
