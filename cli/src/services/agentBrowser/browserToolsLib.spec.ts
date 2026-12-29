@@ -545,6 +545,26 @@ describe('typeWithin', () => {
 
   // A busy tool server read the text late: the daemon gave up on it and sent the keys behind it (an Enter), and its
   // cancel was in the input before the look ended. Nothing is inserted, so nothing lands after that Enter.
+  // Given up, it stops at its next step, so its cancel is answered at once: it looks at no page once cancelled.
+  it('a text cancelled during its look stops before its next look, inserts nothing, and is unknown', async () => {
+    let cancelled = false
+    const looking = chrome(['a', 'b'])
+    const targets = looking.targets
+    looking.targets = async () => { cancelled = true; return targets() }
+    await expect(typeWithin({ ...looking, cancelled: () => cancelled }, 'chào', IN_PAGE, 1_000)).resolves.toBe('unknown')
+    expect(looking.tabs.flatMap(tab => tab.sent)).toEqual([])
+
+    let paged = false
+    const tabbed = chrome(['a'])
+    const send = tabbed.tabs[0]!.session.send
+    tabbed.tabs[0]!.session.send = async (method, params) => {
+      if (method === 'Target.getTargetInfo') paged = true
+      return send(method, params)
+    }
+    await expect(typeWithin({ ...tabbed, cancelled: () => paged }, 'chào', IN_PAGE, 1_000)).resolves.toBe('unknown')
+    expect(tabbed.tabs[0]!.sent).toEqual(['Target.getTargetInfo'])
+  })
+
   it('a text cancelled before its insert inserts nothing, and is unknown', async () => {
     let cancelled = false
     const late = chrome(['a'])
@@ -601,7 +621,7 @@ describe('typeWithin', () => {
   })
 
   // Sent, the insert may have happened before its answer: the keys must not type it again.
-  it('an insert that fails, or does not answer by the deadline, is unknown, and the answer waits on no detach', async () => {
+  it('an insert that fails, or does not answer 400 ms past the deadline, is unknown, and the answer waits on no detach', async () => {
     const failed = chrome(['a'])
     const send = failed.tabs[0]!.session.send
     failed.tabs[0]!.session.send = async (method, params) => {
@@ -616,8 +636,41 @@ describe('typeWithin', () => {
     hung.tabs[0]!.session.send = (method, params) => method === 'Input.insertText' ? new Promise(() => {}) : hungSend(method, params)
     hung.tabs[0]!.session.detach = () => new Promise(() => {})
     const typed = type(hung, IN_PAGE, 'chào', 150)
-    await vi.advanceTimersByTimeAsync(150)
+    await vi.advanceTimersByTimeAsync(150 + 400)
     await expect(typed).resolves.toBe('unknown')
+  })
+
+  // The daemon lets the keys typed meanwhile go once the text's cancel is answered, which waits on the text (texts): an
+  // insert already out is waited on, so its answer, not the deadline, says it is in.
+  it('an insert sent by the deadline is waited on until Chrome answers it, 400 ms past the deadline at most', async () => {
+    vi.useFakeTimers()
+    const late = chrome(['a'])
+    const send = late.tabs[0]!.session.send
+    let answer!: () => void
+    late.tabs[0]!.session.send = (method, params) => method === 'Input.insertText'
+      ? new Promise((done) => { answer = () => done(send(method, params)) })
+      : send(method, params)
+    const answered = type(late, IN_PAGE, 'chào', 500)
+    let outcome: string | undefined
+    void answered.then((value) => { outcome = value })
+    await vi.advanceTimersByTimeAsync(500 + 299)
+    // Sent: Chrome holds its answer.
+    expect(answer).toBeDefined()
+    expect(outcome).toBeUndefined()
+    answer()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(outcome).toBe('typed')
+
+    const silent = chrome(['a'])
+    const silentSend = silent.tabs[0]!.session.send
+    silent.tabs[0]!.session.send = (method, params) => method === 'Input.insertText' ? new Promise(() => {}) : silentSend(method, params)
+    const unanswered = type(silent, IN_PAGE, 'chào', 500)
+    let gone: string | undefined
+    void unanswered.then((value) => { gone = value })
+    await vi.advanceTimersByTimeAsync(899)
+    expect(gone).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(gone).toBe('unknown')
   })
 
   it('logs nothing of the text', async () => {

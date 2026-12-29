@@ -664,7 +664,7 @@ describe('ToolServers', () => {
 
     // A tool server that answers neither the text nor its cancel may still insert it: it is ended, as one that hangs on
     // a command is, before the keys behind the text go.
-    it('a cancel not answered in 1 s ends the tool server, and the text is unknown; the next text starts another', async () => {
+    it('a cancel not answered in 1.5 s ends the tool server, and the text is unknown; the next text starts another', async () => {
       expect(TEXT_MS).toBe(1_500)
       const h = harness()
       const child = await answered(h)
@@ -675,7 +675,7 @@ describe('ToolServers', () => {
       expect(child.lines.map(line => line.method)).toEqual(['tools/call', 'text'])
       await vi.advanceTimersByTimeAsync(1)
       expect(child.lines.map(line => line.method)).toEqual(['tools/call', 'text', 'cancel'])
-      await vi.advanceTimersByTimeAsync(999)
+      await vi.advanceTimersByTimeAsync(1_499)
       expect(silent.value).toBeUndefined()
       expect(child.kill).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(1)
@@ -693,17 +693,19 @@ describe('ToolServers', () => {
       expect(h.spawn).toHaveBeenCalledTimes(2)
     })
 
-    // Its looks take at most 200 ms each (browser-tools-lib.mjs): its refusal reaches the shaper well inside its wait,
-    // so the keys go then, not after the shaper gave up and sent none.
-    // The tool server answers a cancel once its text settled, which its own TEXT_MS bounds: ended sooner, it would be
-    // ended for a text still in its look.
-    it('waits 1 s for a cancel\'s answer, past the 500 ms the tool server gives a text', () => {
+    // The tool server answers a cancel once its text settled, which its own TEXT_MS bounds, and INSERT_MS past it for
+    // an insert already out: ended sooner, it would be ended for a text it is still at.
+    it('waits 1.5 s for a cancel\'s answer, past the 900 ms the tool server gives a text and its insert', () => {
       const tools = readFileSync(new URL('../../../assets/browser/browser-tools.mjs', import.meta.url), 'utf8')
-      const own = Number(/^const TEXT_MS = ([\d_]+)$/m.exec(tools)?.[1])
-      expect(CANCEL_MS).toBe(1_000)
+      const lib = readFileSync(new URL('../../../assets/browser/browser-tools-lib.mjs', import.meta.url), 'utf8')
+      const own = Number(/^const TEXT_MS = ([\d_]+)$/m.exec(tools)?.[1]) + Number(/^const INSERT_MS = ([\d_]+)$/m.exec(lib)?.[1])
+      expect(own).toBe(900)
+      expect(CANCEL_MS).toBe(1_500)
       expect(CANCEL_MS).toBeGreaterThan(own)
     })
 
+    // Its looks take at most 200 ms each (browser-tools-lib.mjs): its refusal reaches the shaper well inside its wait,
+    // so the keys go then, not after the shaper gave up and sent none.
     it('the tool server bounds a text at 500 ms of its own, a third of the daemon\'s wait', () => {
       const tools = readFileSync(new URL('../../../assets/browser/browser-tools.mjs', import.meta.url), 'utf8')
       expect(/^const TEXT_MS = ([\d_]+)$/m.exec(tools)?.[1]).toBe('500')
@@ -738,7 +740,7 @@ describe('ToolServers', () => {
       await reply(child, child.lines[0]!.id, { result: 'refused' })
       await typed
       const silent = servers.typeText('a1', 'bí mật', AT)
-      await vi.advanceTimersByTimeAsync(TEXT_MS + 1_000)
+      await vi.advanceTimersByTimeAsync(TEXT_MS + 1_500)
       await silent
       start.fails = true
       await servers.typeText('a2', 'bí mật', AT)
@@ -820,7 +822,7 @@ describe('ToolServers', () => {
 
       it('a cancel answered late: nothing is inserted, and every key typed meanwhile reaches Xvnc after, in order', async () => {
         const { child, xvnc } = await typing()
-        await vi.advanceTimersByTimeAsync(999)
+        await vi.advanceTimersByTimeAsync(1_499)
         expect(xvnc).toEqual([])
         await reply(child, child.lines[1]!.id, { result: true })
         expect(xvnc.flat()).toEqual(meanwhile.flat())
@@ -830,9 +832,9 @@ describe('ToolServers', () => {
         expect(xvnc.flat()).toEqual(meanwhile.flat())
       })
 
-      it('a cancel never answered: the tool server is ended at 1 s, then every key typed meanwhile reaches Xvnc, in order', async () => {
+      it('a cancel never answered: the tool server is ended at 1.5 s, then every key typed meanwhile reaches Xvnc, in order', async () => {
         const { child, xvnc } = await typing()
-        await vi.advanceTimersByTimeAsync(999)
+        await vi.advanceTimersByTimeAsync(1_499)
         expect(xvnc).toEqual([])
         await vi.advanceTimersByTimeAsync(1)
         expect(child.kill).toHaveBeenCalled()
