@@ -5,13 +5,14 @@
  * nothing else.
  */
 import { join } from 'node:path'
+import { errorKind } from '../../lib/log.js'
 import { atomicWriteJson, jsonObject, readState } from '../../lib/secureState.js'
 import type { ChiefAgent, ChiefChange, ChiefMessage, Decision, Log, Reader } from '../types.js'
 import { handles, isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
 import type { Notes } from './notes.js'
 import { freshPage, projects, stamp } from './page.js'
-import type { Session } from './session.js'
+import { SessionFailed, type Session } from './session.js'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -45,6 +46,9 @@ const READ_FILE = 'read.json'
 const LYING = 'NOT NEW. These stopped over half an hour ago and nobody has answered since. Nearly all are simply done and need nothing. '
   + 'One matters only if its work is not finished and nothing will start it again: it waits for something that should have come by now, '
   + 'said it would go on and did not, or stopped for a go-ahead.'
+
+/** The last thing it reads: with no thoughts of its own first, it judges by what it writes before it acts. */
+const NOW = 'Now one line for each agent above: what it needs, and who can give it. Then your tools.'
 
 /** At most this many: English is 4 letters to a token, code and other languages fewer. */
 export const tokens = (text: string): number => Math.ceil(Buffer.byteLength(text) / 3)
@@ -287,6 +291,7 @@ export function openThink({ folder, reader, decisions, notes, session, log, now 
       again.push(agent)
       parts.push(text)
     }
+    parts.push(NOW)
     return { batch: parts.join('\n\n'), taken, again }
   }
 
@@ -341,13 +346,13 @@ export function openThink({ folder, reader, decisions, notes, session, log, now 
     const wait = failures ? Math.min(LOOK_MS * 2 ** failures, LONGEST_WAIT_MS) : LOOK_MS
     timer = setTimeout(() => {
       timer = undefined
-      look().catch((error: unknown) => { if (!stop.signal.aborted) log(`[chief] think: no answer (${error instanceof Error ? error.message : 'failed'}), asked again`) }).finally(schedule)
+      look().catch((error: unknown) => { if (!stop.signal.aborted) log(`[chief] think: no answer (${error instanceof SessionFailed ? error.kind : errorKind(error)}), asked again`) }).finally(schedule)
     }, Math.max(0, lastLook + wait - now()))
   }
 
   const unfollow = reader.follow(take)
   const lyingTimer = timed ? setInterval(schedule, LYING_EVERY_MS) : undefined
-  if (timed) void catchUp().catch(() => log('[chief] think: what was written before could not be read')).finally(schedule)
+  if (timed) void catchUp().catch((error: unknown) => log(`[chief] think: what was written before could not be read (${errorKind(error)})`)).finally(schedule)
 
   return {
     fresh: () => { isFresh = true },

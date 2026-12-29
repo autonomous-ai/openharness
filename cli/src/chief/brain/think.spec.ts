@@ -6,7 +6,7 @@ import type { ChiefAgent, ChiefChange, ChiefMessage, Decision } from '../types.j
 import type { Decisions } from './decisions.js'
 import { clock, type Kept } from './kept.js'
 import type { Notes } from './notes.js'
-import type { Session } from './session.js'
+import { SessionFailed, type Session } from './session.js'
 import { BATCH_TOKENS, CIRCLE, LOOK_MS, openThink, tokens, type ThinkOptions } from './think.js'
 
 const START = new Date(2026, 11, 29, 14, 0).getTime()
@@ -210,12 +210,12 @@ describe('by itself', () => {
 
   it('waits longer after each failure', async () => {
     vi.useFakeTimers({ now: START })
-    const { go, asked, logged } = open(kept({ a: [[0, 'agent', 'Done.']] }), { timed: true, now: () => Date.now(), answer: () => { throw new Error('the session gave no reply: timeout') } })
+    const { go, asked, logged } = open(kept({ a: [[0, 'agent', 'Done.']] }), { timed: true, now: () => Date.now(), answer: () => { throw new SessionFailed('timeout') } })
     go(Date.now())
     await vi.advanceTimersByTimeAsync(10 * MINUTE)
     // At 0, 1, 3, 7 minutes, then every 5.
     expect(asked).toHaveLength(4)
-    expect(logged[0]).toBe('[chief] think: no answer (the session gave no reply: timeout), asked again')
+    expect(logged[0]).toBe('[chief] think: no answer (timeout), asked again')
   })
 
   it('goes on after a restart where it stopped reading', async () => {

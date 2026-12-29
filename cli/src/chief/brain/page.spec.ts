@@ -19,8 +19,15 @@ describe('the page', () => {
     expect(projects(both)).toEqual(['Harness Pro', 'Mirror'])
   })
 
+  it('takes its lines as a list, a text, or a list written as a text', () => {
+    const lines = ['The login works (29 Dec 14:30)', '- Next: the profile (29 Dec 14:30)']
+    for (const said of [lines, lines.join('\n'), JSON.stringify(lines)]) {
+      expect(written('', 'Mirror', said, now)).toBe('## Mirror\n- The login works (29 Dec 14:30)\n- Next: the profile (29 Dec 14:30)\n')
+    }
+  })
+
   it('takes a project off when nothing is written for it', () => {
-    expect(written(written('', 'Mirror', page(now, 'Done'), now), 'Mirror', '', now)).toBe('')
+    for (const nothing of ['', [], '[]']) expect(written(written('', 'Mirror', page(now, 'Done'), now), 'Mirror', nothing, now)).toBe('')
   })
 
   it('refuses a line with no time, or one that has not come yet', () => {

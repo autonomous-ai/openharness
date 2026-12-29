@@ -55,14 +55,21 @@ export function freshPage(page: string, now: number): string {
   return text()
 }
 
+/** The lines a model means: a list of them, a text of several, or a list written as a text. */
+function linesOf(said: string | string[]): string[] {
+  let list = said
+  if (typeof list === 'string' && /^\s*\[\s*["\]]/.test(list)) try { list = JSON.parse(list) as string[] } catch { /* a line that starts so */ }
+  return [list].flat().flatMap((l) => String(l).split('\n')).map((l) => l.trim().replace(/^[-*•]\s*/, '')).filter((l) => l && !l.startsWith('#'))
+}
+
 /**
  * The page with one project's lines replaced; no lines takes the project off. Refused when a line has no time, or one
  * that has not come yet: Talk would tell old news as new.
  */
-export function writeSection(page: string, project: string, text: string, now: number): { ok: true; page: string } | { ok: false; why: string } {
+export function writeSection(page: string, project: string, said: string | string[], now: number): { ok: true; page: string } | { ok: false; why: string } {
   const name = project.replace(/[#\n]/g, ' ').trim().slice(0, 60)
   if (!name) return { ok: false, why: 'Name the project.' }
-  const lines = text.split('\n').map((l) => l.trim().replace(/^[-*]\s*/, '')).filter((l) => l && !l.startsWith('#'))
+  const lines = linesOf(said)
   if (lines.length > SECTION_LINES) return { ok: false, why: `At most ${SECTION_LINES} lines a project: keep what matters now.` }
   for (const line of lines) {
     if (line.length > LINE_CHARS) return { ok: false, why: `Too long, at most ${LINE_CHARS} letters: "${line.slice(0, 60)}…"` }

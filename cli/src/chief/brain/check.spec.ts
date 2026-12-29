@@ -199,6 +199,8 @@ describe('likeness', () => {
     const at = new Date(2026, 11, 29, 14, 5).toISOString()
     expect(factHolds('All 1200 checks passed at 14:05', { text: 'Ran 1,200 checks: all passed', at })).toBe(true)
     expect(factHolds('All 1300 checks passed', { text: 'Ran 1,200 checks: all passed', at })).toBe(false)
+    expect(factHolds('The sale opens Friday at 9', { text: 'The sale opens Friday at 09:00', at })).toBe(true)
+    expect(factHolds('The sale opens Friday at 8', { text: 'The sale opens Friday at 09:00', at })).toBe(false)
     expect(factHolds('The customers love it', { text: 'Ran the checks', at })).toBe(false)
   })
 })

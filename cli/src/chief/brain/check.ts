@@ -99,6 +99,9 @@ function words(text: string): Set<string> {
 
 const numbers = (text: string): string[] => (text.match(/\d+(?:[.,:]\d+)*/g) ?? []).map((n) => n.replace(/,(?=\d{3}(?!\d))/g, ''))
 
+/** The numbers of a text as people say them too: 09:00 is 9, 04 is 4. */
+const sayable = (text: string): Set<string> => new Set(numbers(text).flatMap((n) => [n, n.replace(/^0(?=\d)/, ''), n.replace(/^0?(\d+):00$/, '$1')]))
+
 /** How much of the shorter text the two share, 0 to 1. Two that name different numbers share nothing: "build 41", "build 42". */
 export function alike(a: string, b: string): number {
   const m = new Set(numbers(a)), n = new Set(numbers(b))
@@ -112,7 +115,7 @@ export function alike(a: string, b: string): number {
 /** A message says this fact when it has each number in it and most of its words. */
 export function factHolds(fact: string, message: Pick<ChiefMessage, 'text' | 'at'>): boolean {
   const source = `${message.text} ${stamp(message.at)}`
-  const known = new Set(numbers(source))
+  const known = sayable(source)
   if (!numbers(fact).every((n) => known.has(n))) return false
   const has = words(source)
   const said = [...words(fact)]
@@ -177,7 +180,7 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   const spoken = line(input.spoken, 1000)
   const bad = unspeakable(spoken)
   if (bad) return no(bad)
-  const known = new Set(numbers([...near.map((m) => `${m.text} ${stamp(m.at)}`), agent.question?.text ?? '', ...(agent.question?.options ?? []), ...names].join('\n')))
+  const known = sayable([...near.map((m) => `${m.text} ${stamp(m.at)}`), agent.question?.text ?? '', ...(agent.question?.options ?? []), ...names].join('\n'))
   const invented = numbers(spoken).find((n) => !known.has(n))
   if (invented) return no(`spoken says ${invented}, which is in none of ${names.join(' and ')}'s messages.`)
 
