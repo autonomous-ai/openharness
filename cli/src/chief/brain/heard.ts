@@ -416,6 +416,16 @@ export function clauses(words: string): string[] {
   const all = parted(words), own = all.filter((one) => !isAsked(one))
   return own.length ? own : all
 }
+/** What comes after a yes or a no: "tell Porch to wait" of "yes, tell Porch to wait". */
+export const afterYes = (words: string): string => words.replace(/^\s*(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|no|nope|nah|có|không|ừ|vâng|dạ|được|rồi)(?:\s*[,.!…–-]+\s*|\s+))+(?=\S)/iu, '')
+/** Somebody is to be told something, and not the one that asks ("it", "them"): that is no answer to it. */
+const TELLS_ONE = /^(?:(?:can|could|would|will) you |go |let s |i want you to |i need you to |please |just )*(?:tell|ask|remind|message|notify|bảo|nhắn|nói với|nói cho|kêu|nhờ|báo|yêu cầu|dặn) (?!(?:it|him|her|them|this|that|these|those|me|us|you|nó|họ|tụi nó|bọn nó|tôi|anh|em|chị|mình)(?= |$))(?<who>\S+(?: \S+)?)/u
+/** Behind a yes or a no comes something that is no answer to who asks: an order for another than [who], or that they do not know. "Yes, tell
+ *  everyone to stop" and "yes, the beta, I am not sure yet" had gone to it as they were. */
+export function turnsAway(words: string, who: string): boolean {
+  const rest = afterYes(words), told = TELLS_ONE.exec(plain(rest))?.groups?.who, last = parted(rest).at(-1) ?? ''
+  return (told !== undefined && !shares(told, who)) || doubts(last)
+}
 /** They ask Chief something beside what they say. */
 export const asksBeside = (words: string): boolean => { const all = parted(words); return all.length > 1 && all.some(isAsked) }
 /**
@@ -491,8 +501,9 @@ export const takesBack = (words: string, rule: string, all: number): boolean => 
 const LIMITS = /^(?:(?:only|just|except|without|unless|until|once|instead|not (?!sure|now|really|yet$)|if|when|with|wait (?:until|till|for)|hold (?:it|off|them|that)|keep|use|make|put|change|move|drop|add|remove|leave|delay|start with|limit|chỉ|đừng|trừ|nếu|khi nào|đợi|chờ|giữ|dùng|đổi|thêm|bỏ|tạm) )/u
 /** "Open it, but not in Europe", "mở cho mọi người, trừ châu Âu". */
 const LIMITED = has('only|but|except|without|unless|until|just|first|instead|after|before|chỉ|trừ|nhưng|ngoại trừ|cho đến khi|đến khi|sau khi|trước khi|thay vì')
-/** A yes or a no at its head. "Go back to the other tab" has none. */
-const LED_BY = /^(?:yes|yeah|yep|yup|sure|ok|okay|no|nope|nah|có|không|ừ|vâng|dạ|được) /u
+/** A yes or a no at its head. "Go back to the other tab" has none. An "okay" is one where a word joins the rest to it, as in "okay but quick": "okay,
+ *  change it to yellow" may only lead up to something else. */
+const LED_BY = /^(?:(?:yes|yeah|yep|yup|sure|no|nope|nah|có|không|ừ|vâng|dạ|được)|(?:ok|okay)(?= (?:but|if|unless|as long as|provided|once|after|until|till|nhưng|nếu|miễn|sau khi) )) /u
 const AROUND_TIME = /(?<=^| )(?:yes|yeah|ok|okay|no|well|but|and|then|just|do|it|this|that|next|the|on|at|in|by|to|from|of|until|till|after|before|not|only|around|about|wait|please|maybe|better|first|đi|nhé|nha|thôi|để|đến|tới|vào|lúc|sau|trước|khoảng|tầm|buổi|chờ|đợi|hãy|làm|nó|đã)(?= |$)/gu
 const N_HOUR = '(?:\\d{1,2}(?: \\d{2})?(?: ?[ap] ?m)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười(?: một| hai)?)', MEAL = '(?:lunch|dinner|breakfast|work|hours|closing|opening)(?: ?time)?|(?:giờ )?(?:ăn |nghỉ )(?:sáng|trưa|tối)'
 const CLOCK = new RegExp(`(?<=^| )(?:(?:half|quarter) (?:past|to) ${N_HOUR}|${N_HOUR}(?: (?:o clock|[ap] ?m|sharp|thirty|fifteen|forty five|giờ|rưỡi|sáng|trưa|chiều|tối))*|noon|midnight|first thing|early|late|(?:the )?(?:end|beginning|start|middle) of|${MEAL}|đầu|cuối|giữa|giờ|sáng|trưa|chiều|tối)(?= |$)`, 'gu')

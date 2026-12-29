@@ -2,7 +2,7 @@
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Talked } from '../brief.js'
 import { alike } from '../check.js'
-import { answersIt, asksBackground, asksDecided, asksPicture, asksStatus, asksView, asksWhatFor, content, doubts, echoes, isAnswer, isForChief, isOrder, isQuestion, leavesIt, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, viewOf, wantsMore, within, wrongTongue } from '../heard.js'
+import { answersIt, asksBackground, asksDecided, asksPicture, asksStatus, asksView, asksWhatFor, content, doubts, echoes, isAnswer, isForChief, isOrder, isQuestion, leavesIt, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsMore, within, wrongTongue } from '../heard.js'
 import { asSaid } from '../lead.js'
 import { mentioned, named } from '../names.js'
 import { nearTo } from '../near.js'
@@ -212,7 +212,7 @@ export function openByModel(talk: Talking): ByModel {
       }
     } else if (!did() && (reply.claimed || acting || maybe) && !turn.spoken && !(turn.words && !acting && !maybe)) {
       // Nothing goes to an agent because the model did nothing with it: they are asked whether it is for that one.
-      if (asked && !turn.question && !isOrder(heard) && !turn.isRefused && !questionsIn(reply.text) && (readsAsAnswer(heard, '') === 'plain' || saysWhen(heard)) && answersIt(heard, asked) === true && !loudness(heard, asked) && !talk.isTwice(turn, asked.agent, heard)) {
+      if (asked && !turn.question && !isOrder(heard) && !turnsAway(heard, talk.nameOf(asked.agent)) && mentioned(talk.reader.agents(), heard).every((one) => one.agent.id === asked.agent) && !turn.isRefused && !questionsIn(reply.text) && (readsAsAnswer(heard, '') === 'plain' || saysWhen(heard)) && answersIt(heard, asked) === true && !loudness(heard, asked) && !talk.isTwice(turn, asked.agent, heard)) {
         code.push('the model did nothing with what reads as their answer: they are asked, and nothing is sent')
         return await talk.askWhether(turn, asked)
       }

@@ -274,3 +274,34 @@ describe('a question that nobody has put to them', () => {
     expect(devices.sends.length + (/\?$/.test(last()) ? 1 : 0)).toBeGreaterThan(0)
   })
 })
+
+/** "Okay, …", "yes, …" and "no, …" are how most answers begin. The review's 1,882 sentences with each of the three before them: what comes after it
+ *  had gone to the agent that asked, whatever it was. */
+describe('what comes after a yes, a no or an okay is no answer for that alone', () => {
+  const asks = async (): Promise<Decision> => {
+    const d = decisions.add({ kind: 'other', agent: van.id, message: reader.write(van, 'agent', 'Open the shop tonight?').n, question: 'Open the shop tonight?', options: ['Yes, open it', 'No, keep it closed'], facts: [], spoken: 'Open the shop tonight?', pick: 0, why: 'It is ready.', topic: 'Shop', yes: 0, no: 1 })
+    talk.line({ touch: 'next', decision: d.id })
+    await devices.until(() => devices.clips.some((clip) => clip.text.includes('Open the shop')))
+    devices.sends.length = 0
+    return d
+  }
+  it.each(['Yes, tell Porch to stop until tomorrow', 'Yes, tell everyone to stop until tomorrow', 'No, ask Tom to wait until Monday first', 'Yes, the shop, I am not sure yet', 'No, the shop, no idea', 'Okay, change it to yellow', 'Okay, with a white frame', 'Okay, keep an eye on the lamps until Monday', 'Okay, use the thick paper but only for the menu'])('"%s"', async (words) => {
+    await asks()
+    mind = async () => '<say></say>'
+    await say(words)
+    expect(devices.sends).toEqual([])
+  })
+  it('and an order for another agent is not offered to the one that asked', async () => {
+    await asks()
+    mind = async () => '<say></say>'
+    await say('Yes, have Shelf wait until tomorrow')
+    expect(last()).not.toMatch(/Shall I tell Van/)
+    expect(devices.sends.filter((one) => one.agentId === van.id)).toEqual([])
+  })
+  it.each(['Okay but quick', 'Okay, if it is short', 'Okay, after the game', 'Yes, but only until ten', 'No, keep it closed until Friday', 'Okay, after lunch', 'Okay, keep it closed until Friday', 'Yes, tell them to wait until tomorrow', 'No, wait until the sign is up'])('but "%s" is', async (words) => {
+    const d = await asks()
+    await say(words)
+    expect(devices.sends.map((one) => [one.agentId, one.text.split('\n')[0]])).toEqual([[van.id, words]])
+    expect(decisions.get(d.id)!.how).toBe('said')
+  })
+})
