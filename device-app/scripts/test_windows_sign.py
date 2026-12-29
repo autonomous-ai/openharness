@@ -43,7 +43,8 @@ def script_settings():
 def action_settings():
     """The artifact-signing step's literal inputs, under Invoke-ArtifactSigning's parameter names."""
     lines = ACTION.read_text().splitlines()
-    uses = [line.strip() for line in lines].index("uses: azure/artifact-signing-action@v2")
+    uses = next(index for index, line in enumerate(lines)
+                if line.strip().startswith("uses: azure/artifact-signing-action@"))
     start = next(index for index in range(uses + 1, len(lines)) if lines[index].strip() == "with:")
     indent = len(lines[start]) - len(lines[start].lstrip())
     settings = {}

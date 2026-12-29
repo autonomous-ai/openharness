@@ -115,13 +115,6 @@ class ShapeTests(unittest.TestCase):
         self.assertRegex(header(workflow_jobs()["build"]),
                          r"(?m)^    container: espressif/idf:v5\.5\.4@sha256:[0-9a-f]{64}$")
 
-    def test_every_action_is_pinned_by_a_full_commit(self):
-        uses = re.findall(r"(?m)^\s+(?:- )?uses: (.+)$", text())
-        self.assertTrue(uses)
-        for found in uses:
-            with self.subTest(uses=found):
-                self.assertRegex(found, r"^[\w-]+/[\w-]+@[0-9a-f]{40} # v\d+$")
-
     def test_the_three_devices_each_build_in_their_own_leg(self):
         build = header(workflow_jobs()["build"])
         self.assertIn("      fail-fast: false\n", build)

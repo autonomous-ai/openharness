@@ -11,7 +11,7 @@ plain TypeScript in `ui/`.
 ## Toolchain
 
 - Rust stable, 1.95 or newer (`rust-version` in `src-tauri/Cargo.toml`): `rustup update stable`. The repo pins no
-  toolchain; CI uses `dtolnay/rust-toolchain@stable`.
+  toolchain; CI uses `dtolnay/rust-toolchain` with `stable`.
 - The Tauri CLI 2.12.4, to build and run the app: `cargo install tauri-cli --version 2.12.4 --locked`. The release
   pins that version (`scripts/release-setup.sh`); PR CI's end-to-end builds restore it from a cache keyed on that file.
 - It runs on macOS 13 or later (`SMAppService`), Windows 10 or 11 (x64 and arm64, an NSIS installer per user) and Linux
