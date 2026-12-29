@@ -73,7 +73,6 @@ static void filter_label(ht_scene_t *s, const char *name, int x, int width, bool
 static void filters(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, const int *rows, int n, int cols)
 {
     ht_scene_t *s = f->scene;
-    const int end = m->chief.talk ? POD_W - 108 : POD_W;   // in a talk Chief's small light has its place there
     const int layout_width = 84, all_width = n ? 108 : 0;
     ht_pro_rect(s,0,0,POD_W,POD_LIVE_TOP,0,s->background);
     int widths[POD_TABS_MAX+POD_APPS_MAX], total=layout_width+all_width;
@@ -84,7 +83,7 @@ static void filters(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t 
         widths[i] = w+44;
         total += widths[i];
     }
-    f->filters_max = total > end ? total-end+10 : 0;
+    f->filters_max = total > POD_W ? total-POD_W+10 : 0;
     const int offset = nav->filters_x > f->filters_max ? f->filters_max : nav->filters_x;
     int x = layout_width + all_width - offset;
     if (n && x > layout_width) {
@@ -92,7 +91,7 @@ static void filters(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t 
         const int left = x-all_width > layout_width ? x-all_width : layout_width;
         pod_hit_add(f,left,0,x-left,POD_LIVE_TOP,POD_A_OPEN_TAB,0);
     }
-    for (int i=0; i<n && x<end; x+=widths[i++]) {
+    for (int i=0; i<n && x<POD_W; x+=widths[i++]) {
         const int right = x + widths[i];
         if (right <= layout_width) continue;
         const bool app = rows[i] >= POD_TEAM_APP;
@@ -101,13 +100,12 @@ static void filters(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t 
         // A name runs on to the edge of the glass, which cuts it: that there are more needs no dots.
         filter_label(s,app ? m->apps[k].name : m->tabs[k].name,x,widths[i],app == nav->team_app && !strcmp(id,nav->team_id));
         const int left = x < layout_width ? layout_width : x;
-        const int hidden = right > end ? right-end : x < layout_width ? x-layout_width : 0;   // a tap on it brings it into sight
-        pod_hit_add_id(f,left,0,(right>end ? end:right)-left,POD_LIVE_TOP,
+        const int hidden = right > POD_W ? right-POD_W : x < layout_width ? x-layout_width : 0;   // a tap on it brings it into sight
+        pod_hit_add_id(f,left,0,(right>POD_W ? POD_W:right)-left,POD_LIVE_TOP,
                        app ? POD_A_PICK_APP : POD_A_OPEN_TAB,hidden,id);
     }
     // Only the names travel. Cover partial labels and reserve the full hit area for the grid's size.
     ht_pro_rect(s,0,0,layout_width,POD_LIVE_TOP,0,s->background);
-    ht_pro_rect(s,end,0,POD_W-end,POD_LIVE_TOP,0,s->background);
     const int step = 36 / cols;
     for (int i = 0; i < cols*cols; i++)
         ht_pro_rect_aa(s,29+i%cols*step,26+i/cols*step,step-3,step-3,3,C(0xA3B0C2));
@@ -204,5 +202,4 @@ void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uin
         pod_hit_add_id(f, x, y, w, h, POD_A_FOLLOW, (int)(a - m->agents), a->id);
     }
     filters(f,nav,m,groups,group_count,cols);
-    ph_chief_dot(f,m,now_ms);
 }

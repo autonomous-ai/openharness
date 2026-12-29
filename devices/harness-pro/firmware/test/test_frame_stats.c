@@ -26,7 +26,7 @@ static void names(void)
     c->recording = true;
     NAME("listen");
     U.nav.screen = POD_DECISIONS;
-    NAME("decisions");   // Chief listens on his small light there
+    NAME("decisions");
     U.nav.screen = POD_LIVE;
     NAME("live");
     c->ready = c->recording = false;

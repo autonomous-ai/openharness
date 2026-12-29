@@ -1705,13 +1705,15 @@ void pro_app_tick(void)
             pod_ui_note_over(&s_pod, false, now);
         }
     }
-    // The microphone opens for what they say to what Chief just said, on whichever screen they are. A clip that is there
-    // already comes first.
+    // The microphone opens for what they say to what Chief just said, on his light alone: who went elsewhere has heard him out. A
+    // clip that is there already comes first.
     if (chief->listen_at && (int32_t)(now - chief->listen_at) >= 0) {
         const int at = atomic_load(&s_clip_at);
         if (!chief_awake() || now - chief->listen_at > CHIEF_LATE_MS) pod_ui_talk_over(&s_pod, "silence");
-        else if (!voice_open && !begin_pending() && !s_result_arriving && !audio_speaking() && at != CLIP_COMING && at != CLIP_READY && at != CLIP_ENDED)
-            pod_ui_listen(&s_pod, now);
+        else if (!voice_open && !begin_pending() && !s_result_arriving && !audio_speaking() && at != CLIP_COMING && at != CLIP_READY && at != CLIP_ENDED) {
+            if (s_pod.nav.screen == POD_LIGHT) pod_ui_listen(&s_pod, now);
+            else pod_ui_talk_over(&s_pod, "tap");
+        }
     }
     if (pod_ui_return(&s_pod, !pro_app_asleep(), now)) change();
     settle();

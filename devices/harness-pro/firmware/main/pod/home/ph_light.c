@@ -1,5 +1,4 @@
-// Chief's light: large in the middle of its own screen, small at the top of the two beside it. The render task owns both
-// the scene request and the frames.
+// Chief's light, and that of a note on its agent's tile. The render task owns both the scene request and the frame.
 // Each spoke of the light moves independently. Polar coordinates and the base
 // filaments stay cached, so the moving edge needs no per-pixel trigonometry.
 #include <math.h>
@@ -8,19 +7,18 @@
 #include "pod/pod_mem.h"
 #include "pro_canvas.h"
 
-enum { LARGE=400, SMALL=216, TILE=156, DOT=PH_DOT, NIGHT=0x03060B };
+enum { LARGE=400, SMALL=216, TILE=156, NIGHT=0x03060B };
 enum { THREADS = PH_OFF + 1, THEMES, STATES = PH_LIGHT_SPEAK + 1 };   // THREADS: the green of three layers, with less haze between them
 // A texture row runs from 0.5 to 1.5 radii. Each word of the polar map stores an angle in its high byte, of 256 in this half of
 // the picture, and the distance in its low byte. Outside its row's two spans, left and right of the hole, the picture is dark.
-static EXT_RAM_BSS_ATTR uint16_t full[LARGE*LARGE], inset[SMALL*SMALL], tile[TILE*TILE], dot[DOT*DOT];
+static EXT_RAM_BSS_ATTR uint16_t full[LARGE*LARGE], inset[SMALL*SMALL], tile[TILE*TILE];
 typedef struct { int16_t from, hole, on, to; } span_t;
-static EXT_RAM_BSS_ATTR span_t full_spans[LARGE], inset_spans[SMALL], tile_spans[TILE], dot_spans[DOT];
+static EXT_RAM_BSS_ATTR span_t full_spans[LARGE], inset_spans[SMALL], tile_spans[TILE];
 // The whole light of this frame along its spokes: every layer, glint and glow. A pixel only looks it up. The odd spokes are the
 // mean of their neighbours, so a thread that swings has no steps.
 static EXT_RAM_BSS_ATTR uint16_t spun[512*256];
-static EXT_RAM_BSS_ATTR uint16_t frame[LARGE*LARGE], dot_frame[DOT*DOT];
-// `soft`: the same, each texel the mean of the nine around it on its spoke. A pixel of the small light is as wide as those.
-static EXT_RAM_BSS_ATTR uint16_t strands[THEMES][256*256], soft[THEMES][256*256];
+static EXT_RAM_BSS_ATTR uint16_t frame[LARGE*LARGE];
+static EXT_RAM_BSS_ATTR uint16_t strands[THEMES][256*256];
 static const float TAU = 6.283185307f;
 enum { TO_REST_MS = 450, UNSEEN_MS = 500 };
 typedef struct {
@@ -41,12 +39,11 @@ typedef struct {
     bool still;
     uint32_t held, lag;
 } ring_t;
-static ring_t rings[2];   // the one in the middle or on a tile, and the small one
+static ring_t the_ring;   // a scene has at most one, rasterized once outside the model lock
 
-// A scene has at most one of each, rasterized once outside the model lock.
 static void light(ht_scene_t *s, int x, int y, int side, int theme, uint32_t now, ph_motion_t motion, int energy, int open)
 {
-    ring_t *ring=&rings[side==DOT];
+    ring_t *ring=&the_ring;
     ring->pending=true;
     ring->side=side;
     if (theme!=ring->theme) {
@@ -68,18 +65,13 @@ static void light(ht_scene_t *s, int x, int y, int side, int theme, uint32_t now
     ring->open=open;
     const unsigned revision = (now&0x7ffff) | ((unsigned)motion<<19) | ((unsigned)theme<<21) | ((unsigned)energy<<24);
     ring->revision=revision;
-    const ht_pro_bitmap_t image = { side==DOT ? dot_frame : frame, NULL, side, side, revision, NULL };
+    const ht_pro_bitmap_t image = { frame, NULL, side, side, revision, NULL };
     ht_pro_image(s,x-side/2,y-side/2,&image);
 }
 
 void ph_light(ht_scene_t *s, uint32_t now, ph_colour_t rest, ph_motion_t motion, int energy, int open)
 {
     light(s,360,356,LARGE,rest,now,motion,energy,open);
-}
-
-void ph_small_light(ht_scene_t *s, int x, int y, uint32_t now, ph_colour_t rest, ph_motion_t motion, int energy, int open)
-{
-    light(s,x,y,DOT,rest,now,motion,energy,open);
 }
 
 void ph_note_light(ht_scene_t *s, int x, int y, int cols, uint32_t now, int energy)
@@ -138,7 +130,6 @@ static float glow(float d) { return 1.f/(1.f+d*d); }
 static void bake(int theme)
 {
     static bool ready[THEMES];
-    static float spoke[256][3];   // the render task alone bakes
     if (ready[theme]) return;
     for (int i=0; i<256; i++) {
         const float a = i*(TAU/256.f), dx=cosf(a), dy=sinf(a);
@@ -157,25 +148,13 @@ static void bake(int theme)
             const float white=106*edge+13*silk;
             const float shift=.5f+.31f*x-.27f*y+.28f*v*y;
             const float fade=j<28 ? j/28.f : j>183 ? (j>=216 ? 0.f : (216-j)/33.f) : 1.f;
-            float *rgb=spoke[j];
             float r=8+91*shift, g=248-195*shift, b=264;
             if (theme==PH_DIM) { r*=.4f; g*=.4f; b*=.46f; }
             if (theme==PH_GREEN || theme==THREADS) { r=24+70*shift; g=304; b=126+108*shift; }
             if (theme==PH_SILVER) { r=88+24*shift; g=r+5; b=r+12; }
             if (theme==PH_OFF) { r=38; g=42; b=48; }
             const float shine=theme==PH_OFF ? .16f*white : theme==PH_DIM ? .3f*white : theme==PH_SILVER ? .6f*white : white;
-            rgb[0]=3+fade*(light*r+shine); rgb[1]=6+fade*(light*g+shine); rgb[2]=11+fade*(light*b+shine);
-            strands[theme][i*256+j] = ht_rgb((channel(rgb[0])<<16) | (channel(rgb[1])<<8) | channel(rgb[2]));
-        }
-        for (int j=0; j<256; j++) {
-            float sum[3]={0};
-            int n=0;
-            for (int k=j-4; k<=j+4; k++) {
-                if (k<0 || k>255) continue;
-                for (int c=0; c<3; c++) sum[c]+=channel(spoke[k][c]);
-                n++;
-            }
-            soft[theme][i*256+j] = ht_rgb((channel(sum[0]/n)<<16) | (channel(sum[1]/n)<<8) | channel(sum[2]/n));
+            strands[theme][i*256+j] = ht_rgb((channel(3+fade*(light*r+shine))<<16) | (channel(6+fade*(light*g+shine))<<8) | channel(11+fade*(light*b+shine)));
         }
     }
     ready[theme]=true;
@@ -210,7 +189,7 @@ static void moves(ring_t *ring)
 // Where the ring of theirs stands: wide for as long as they have time, and it breathes. On a tile it has no room to open.
 static float stands(const ring_t *ring)
 {
-    const float wide=ring->side==LARGE || ring->side==DOT ? 25 : 2, breath=4.5f*sinf(phase(ring,4200));
+    const float wide=ring->side==LARGE ? 25 : 2, breath=4.5f*sinf(phase(ring,4200));
     return -24+(wide+24)*ring->wide+breath*(.6f+.4f*ring->wide);
 }
 
@@ -246,7 +225,7 @@ static void shape(const ring_t *ring, const float *much)
             }
             case PH_LIGHT_SPEAK:
                 // The whole ring goes out and in with the voice that is heard.
-                to=ring->side==DOT ? 3*ripple+energy*(38+8*sinf(3*a+lap)) : 3*ripple-4+energy*(27+13*sinf(4*a+lap)+7*fold);
+                to=3*ripple-4+energy*(27+13*sinf(4*a+lap)+7*fold);
                 at=138+to+4*cosf(5*a-lap);
                 glint=70+175*energy;
                 break;
@@ -294,7 +273,6 @@ static void lay(uint16_t *to, const uint16_t *row, int shift, int last)
 // The light of this frame, spoke by spoke.
 static void spin(const ring_t *ring, const float *much, int last)
 {
-    const int side=ring->side;
     // Its colours: green is theirs, blue is Chief's, dim while he thinks. One, or two on the way from one to the other.
     const int theme[STATES]={[PH_LIGHT_IDLE]=ring->theme,[PH_LIGHT_LISTEN]=THREADS,[PH_LIGHT_THINK]=PH_DIM,[PH_LIGHT_SPEAK]=PH_BLUE};
     const uint16_t *texture[STATES+1];
@@ -306,12 +284,12 @@ static void spin(const ring_t *ring, const float *much, int last)
         const int colour=i<0 ? ring->from : theme[i];
         bake(colour);
         under+=share;
-        texture[textures]=(side==DOT ? soft : strands)[colour];
+        texture[textures]=strands[colour];
         over[textures++]=(unsigned)(255*share/under);
     }
     const uint16_t ground=ht_rgb(NIGHT), glint=ht_rgb(ring->theme==PH_GREEN ? 0xC2FFE4 : 0xD4FAFF);
     uint8_t soft_by[64];   // how soft the glint is
-    const float width=side==DOT ? 150 : much[PH_LIGHT_THINK]>.5f ? 90 : 12, rest=width/(width+63*63);
+    const float width=much[PH_LIGHT_THINK]>.5f ? 90 : 12, rest=width/(width+63*63);
     for (int i=0; i<64; i++) soft_by[i]=(uint8_t)(255*(width/(width+i*i)-rest)/(1-rest));
     // Theirs: the two other layers, read on another part of the ring and turning slowly, and the light that runs inwards from the
     // rim with their voice.
@@ -352,7 +330,7 @@ static void spin(const ring_t *ring, const float *much, int last)
             for (int r=from; r<to; r++) base[r]=ht_pro_over(t[r],base[r],over[k]);
         }
         if (theirs>0) {
-            const uint16_t *woven=(side==DOT ? soft : strands)[THREADS];
+            const uint16_t *woven=strands[THREADS];
             lay(second,woven+((i+96+turned)&255)*256,p->inner,last);
             lay(third,woven+((i-70-2*turned)&255)*256,p->third,last);
             for (int r=1; r<=last; r++) {
@@ -377,10 +355,10 @@ static void paint(ring_t *ring)
     // A colour takes a while to bake. All are, one with each frame of the light at rest, before a talk needs them.
     static int ahead;
     if (ring->motion==PH_LIGHT_IDLE && ring->painted && ahead<THEMES) bake(ahead++);
-    uint16_t *map=side==LARGE ? full : side==SMALL ? inset : side==TILE ? tile : dot, *out=side==DOT ? dot_frame : frame;
-    span_t *spans=side==LARGE ? full_spans : side==SMALL ? inset_spans : side==TILE ? tile_spans : dot_spans;
+    uint16_t *map=side==LARGE ? full : side==SMALL ? inset : tile;
+    span_t *spans=side==LARGE ? full_spans : side==SMALL ? inset_spans : tile_spans;
     map_ring(map,spans,side);
-    if (side!=ring->painted_side) for (int i=0; i<side*side; i++) out[i]=ht_rgb(NIGHT);   // what is outside the spans stays so
+    if (side!=ring->painted_side) for (int i=0; i<side*side; i++) frame[i]=ht_rgb(NIGHT);   // what is outside the spans stays so
     moves(ring);
     ring->painted=ring->revision;
     ring->painted_side=side;
@@ -397,7 +375,7 @@ static void paint(ring_t *ring)
     }
     for (int y=0; y<side; y++) {
         const uint16_t *half=y<side/2 ? spun+256*256 : spun, *at=map+y*side;
-        uint16_t *to=out+y*side;
+        uint16_t *to=frame+y*side;
         const span_t span=spans[y];
         for (int x=span.from; x<span.hole; x++) to[x]=half[at[x]];
         for (int x=span.on; x<span.to; x++) to[x]=half[at[x]];
@@ -407,6 +385,5 @@ static void paint(ring_t *ring)
 // Called outside the model lock.
 void ph_light_paint(void)
 {
-    paint(&rings[0]);
-    paint(&rings[1]);
+    paint(&the_ring);
 }

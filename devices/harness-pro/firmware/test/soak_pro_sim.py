@@ -132,9 +132,9 @@ class Day:
         if s["talk"] and not self.talked and s["light"] == "speaks" and self.t - self.swiped > 1500:
             self.rule(s["page"] in LIGHT, f"Chief begins, and the glass shows {s['page']}")
         self.talked = s["talk"]
-        self.rule(s["talk"] or s["page"] in LIGHT or not [h for h in s["hits"] if h["action"] == "chief"], "a small light, and nobody talks")
+        self.rule(s["page"] in LIGHT or not [h for h in s["hits"] if h["action"] == "chief"], "something of Chief's on another screen")
         if s["mic"] and not s["note"]:
-            self.rule(s["light"] == "listens" and s["page"] in ("listen", "decisions", "live", "agent"), "Chief's microphone is open and his light does not show it")
+            self.rule(s["light"] == "listens" and s["page"] == "listen", f"Chief's microphone is open, and the glass shows {s['page']}")
         self.rule(not s["mic"] or not s["note"] or s["page"] in ("live", "agent"), "a note is open where nobody sees its tile")
         self.rule(s["talk"] or s["light"] == "rests" and not s["lit"], f"no talk is on, and the light {s['light']}, lit {s['lit']}")
         ids = [r["id"] for r in s["rows"]]
@@ -507,13 +507,9 @@ class Day:
                 self.cmd(at=self.t + 800, button="hold")
             elif s["page"] == "decisions":
                 rows = [h for h in hits if h["action"] == "decision"]
-                if what < .3 and rows:
+                if what < .45 and rows:
                     self.tap(R.choice(rows))
                     self.count("rows")
-                elif what < .45:
-                    light = next((h for h in hits if h["action"] == "chief"), None)
-                    if light:   # there on these two while a talk is on
-                        self.tap(light, R.choice((80, 80, 80, 700)))
                 elif what < .75:
                     y = R.choice((200, 600))
                     self.touch([1, 300, y, 0], [1, 302, 400, 90], [1, 303, 800 - y, 170], [0, 303, 800 - y, 200])

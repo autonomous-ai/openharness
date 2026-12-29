@@ -399,6 +399,14 @@ void pod_ui_shut_for_good(pod_ui_t *u, const char *by, uint32_t now_ms)
     else if (!c->speaking) pod_ui_talk_over(u, by);
 }
 
+// They close the microphone, or are gone before it opens. What was said until then is answered; with nothing said the talk is over.
+static void closes(pod_ui_t *u, uint32_t now)
+{
+    const struct pod_chief *c = &u->model.chief;
+    if (hears_chief(c) && !c->heard_at && !c->noise) pod_ui_talk_over(u, "tap");
+    else pod_ui_shut_for_good(u, "tap", now);
+}
+
 static void begin_talk(pod_ui_t *u, uint32_t now)
 {
     struct pod_chief *c = &u->model.chief;
@@ -414,7 +422,7 @@ static void begin_talk(pod_ui_t *u, uint32_t now)
 // said is answered.
 enum { LIGHT_SAID_MS = 1000, LIGHT_HOLD_MS = 550 };
 
-// A tap on Chief's light, the big one or a small one. It means what they saw as the finger came down.
+// A tap on Chief's light. It means what they saw as the finger came down.
 static void light_tap(pod_ui_t *u, uint32_t now)
 {
     struct pod_chief *c = &u->model.chief;
@@ -430,8 +438,7 @@ static void light_tap(pod_ui_t *u, uint32_t now)
         pod_ui_turn_over(u, true, now);
         break;
     case POD_LIGHT_LISTENS:
-        if (hears_chief(c) && !c->heard_at && !c->noise) pod_ui_talk_over(u, "tap");
-        else pod_ui_shut_for_good(u, "tap", now);
+        closes(u, now);
         break;
     case POD_LIGHT_THINKS:
         if (c->thinking && c->said_at && u->down_ms - c->said_at < LIGHT_SAID_MS) pod_ui_shut_for_good(u, "tap", now);
@@ -489,6 +496,7 @@ static void show(pod_ui_t *u, pod_screen_t screen)   // the person goes there: n
 {
     u->back = POD_LIGHT;
     if (u->nav.screen == screen) return;
+    if (u->nav.screen == POD_LIGHT && (hears_chief(&u->model.chief) || u->model.chief.listen_at)) closes(u, clock_of(u));
     u->nav.screen = screen;
     u->nav.agent[0] = 0;   // a closer look that the light covered: only the way back by itself leads to it
     u->dirty = u->moved = true;
@@ -642,8 +650,7 @@ static void tapped(pod_ui_t *u, uint32_t now, bool *changed)
     *changed = true;
     switch (h->action) {
     case POD_A_CHIEF:
-        if (u->nav.screen != POD_LIGHT) show(u, POD_LIGHT);   // the small one is the way back to it
-        else if (c->ready) light_tap(u, now);
+        if (c->ready) light_tap(u, now);
         else no(u, "", now);
         break;
     case POD_A_DECISION: {
@@ -736,7 +743,7 @@ void pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
     if (strcmp(u->nav.agent, u->down_agent)) contact_drop(u);   // the closer look closed under the finger: the rest is for nobody
     const bool note = c->recording && c->direct[0];
     // A hold on the light counts as soon as it settles; the lift after it is nothing more.
-    if (u->down && !u->cancelled && u->hit_valid && u->hit.action == POD_A_CHIEF && u->nav.screen == POD_LIGHT && c->ready && !note &&
+    if (u->down && !u->cancelled && u->hit_valid && u->hit.action == POD_A_CHIEF && c->ready && !note &&
         now_ms - u->down_ms >= LIGHT_HOLD_MS && still(u, x, y)) {
         u->down = down;
         u->cancelled = *changed = true;

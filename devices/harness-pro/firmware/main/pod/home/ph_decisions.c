@@ -73,5 +73,4 @@ void ph_decisions(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
     }
     ht_pro_rect(s, 0, 0, POD_W, TOP, 0, s->background);
     ph_text(s, LEFT + PAD, 42, WIDTH - 2 * PAD, &ph_sb_34, PH_ROOM_INK, "Decisions");
-    ph_chief_dot(f, m, now);
 }

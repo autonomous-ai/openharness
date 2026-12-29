@@ -138,7 +138,7 @@ typedef struct {
     bool linked;
     // Stable for this connection, including across the Mac's sleep and return.
     char familiar[POD_FAMILIAR_MAX][ID_MAX];
-    // Chief (docs/chief.md), as his light shows it on all three screens.
+    // Chief (docs/chief.md), as his light shows it.
     struct pod_chief {
         bool ready;                      // Chief is there: the light is lit, else grey and still (Live needs none of it)
         bool quiet;                      // held: Chief never speaks first

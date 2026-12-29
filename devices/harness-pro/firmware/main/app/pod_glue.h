@@ -194,7 +194,7 @@ void pod_ui_talk_over(pod_ui_t *, const char *by);
 void pod_ui_turn_over(pod_ui_t *, bool renews, uint32_t now_ms);
 // Chief's open microphone closes, and nothing it heard is sent. A note to an agent stays open.
 void pod_ui_shut(pod_ui_t *);
-// The microphone opens for Chief, on whichever screen they are.
+// The microphone opens for Chief.
 void pod_ui_listen(pod_ui_t *, uint32_t now_ms);
 // What they said goes to Chief, and the light waits for his words.
 void pod_ui_said(pod_ui_t *, uint32_t now_ms);

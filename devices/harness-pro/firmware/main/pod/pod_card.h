@@ -13,7 +13,7 @@
 // What a touch on the glass does: a hit's action, on the Pro (pod_glue.c) and on the Max's card.
 typedef enum {
     POD_A_NONE,
-    POD_A_CHIEF,        // Chief's light, the big one or the small one at the top
+    POD_A_CHIEF,        // Chief's light
     POD_A_DECISION,     // the hit's id: a decision's row
     POD_A_FOLLOW,       // the hit's id: an agent's tile, or its closer look
     POD_A_OPEN_TAB,     // the names over Live: the hit's id the tab, "" for everyone

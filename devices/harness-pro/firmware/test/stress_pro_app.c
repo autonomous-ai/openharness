@@ -288,7 +288,7 @@ static void *finger(void *seed)
         case 5: contact(630, 45, 120, 45, 160); break;              // the names above the grid
         case 6: contact(x, y, x, y, 80); break;
         case 7: contact(360, 330, 360, 330, 80); break;
-        case 8: contact(664, 42, 664, 42, 80); break;               // the small light
+        case 8: contact(664, 42, 664, 42, 80); break;               // a name over Live
         case 9: if (rnd() % 4 == 0) pro_app_button_press(); else if (rnd() % 8 == 0) pro_app_button_hold(); else pro_app_touch_cancel(); break;
         }
         CHECK(t_depth == 0);

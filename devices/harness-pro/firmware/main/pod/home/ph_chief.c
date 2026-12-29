@@ -1,12 +1,12 @@
 // Chief's own screen, and all talk with him: a light, no words. Green is theirs to speak, blue is Chief. At rest it is a dim
-// blue, silver while he is to begin nothing; grey and still, nobody is there. Who leaves in the middle of a talk has the same
-// light, small, at the top of the two screens beside it, until it is over.
+// blue, silver while he is to begin nothing; grey and still, nobody is there. His microphone is open here and nowhere else, so the
+// two screens beside it have no sign of him.
 #include <string.h>
 #include "pod/home/ph.h"
 #include "pod/pod_view_shared.h"
 #include "pro_canvas.h"
 
-enum { NIGHT = 0x03060B, INK = 0xF2F7FF, STEEL = 0x9EADBD, DOT_X = 664 };
+enum { NIGHT = 0x03060B, INK = 0xF2F7FF, STEEL = 0x9EADBD };
 
 static void centered(ht_scene_t *s, int x, int cy, const ht_pro_font_t *font, unsigned color, const char *label)
 {
@@ -73,7 +73,6 @@ void ph_chief_agent(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t 
         }
     }
     pod_hit_add_id(f,0,0,720,720,POD_A_FOLLOW,(int)(a-m->agents),a->id);
-    ph_chief_dot(f,m,now);
 }
 
 void ph_chief_sleep(ht_scene_t *s)
@@ -120,14 +119,4 @@ void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
     }
     const ph_motion_t mode = motion(c);
     ph_light(s, now, rest(c), mode, energy(f, mode), open(c, now));
-}
-
-void ph_chief_dot(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
-{
-    const struct pod_chief *c = &m->chief;
-    if (!c->talk) return;
-    const ph_motion_t mode = motion(c);
-    const bool sent = c->sent_at && now - c->sent_at < CHIEF_SENT_MS;
-    ph_small_light(f->scene, DOT_X, 42, now, sent ? PH_GREEN : rest(c), sent ? PH_LIGHT_IDLE : mode, energy(f, mode), open(c, now));
-    pod_hit_add(f, DOT_X - 48, 0, POD_W - DOT_X + 48, POD_LIVE_TOP, POD_A_CHIEF, 0);
 }

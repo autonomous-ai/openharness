@@ -50,8 +50,8 @@ static void fresh(void)
     pod_model_link(&M, true);
 }
 
-// Chief's light in every state it has, at every moment of its movement: no word on it, and the whole middle for a finger. On
-// the two screens beside it the same light is small, at the top, and has no word either.
+// Chief's light in every state it has, at every moment of its movement: no word on it, and the whole middle for a finger. The two
+// screens beside it have nothing of his.
 static void the_light_has_no_words(void)
 {
     static const pod_screen_t screens[] = {POD_LIGHT, POD_DECISIONS, POD_LIVE};
@@ -69,7 +69,7 @@ static void the_light_has_no_words(void)
                 CHECK(texts() == (N.screen == POD_DECISIONS));   // its title: no list has come, so nobody says that nothing waits
                 int lights = 0;
                 for (int i = 0; i < F.hit_count; i++) lights += F.hits[i].action == POD_A_CHIEF;
-                CHECK(lights == (N.screen == POD_LIGHT ? C->ready || C->speaking : C->talk));   // the small one is there for a talk alone
+                CHECK(lights == (N.screen == POD_LIGHT && (C->ready || C->speaking)));
                 if (N.screen == POD_LIGHT) CHECK(F.hit_count == lights);
             }
         }
@@ -336,29 +336,23 @@ static void the_update_screen_fits(void)
     }
 }
 
-// The names over the agents run on to the edge of the glass, which cuts the last of them: no dots, and a touch on what is in sight. In
-// a talk they end before Chief's small light.
+// The names over the agents run on to the edge of the glass, which cuts the last of them: no dots, and a touch on what is in sight.
 static void live_names_run_to_the_edge(void)
 {
-    for (int talk = 0; talk <= 1; talk++) {
-        fresh();
-        N.screen = POD_LIVE;
-        people(23);
-        C->ready = true;
-        C->talk = talk;
-        render(NOW);
-        const int end = talk ? POD_W - 108 : POD_W;
-        int words = 0, touch = 0;
-        for (int i = 0; i < S.count; i++) {
-            const ht_run_t *r = &S.runs[i];
-            if (r->pro_kind != K_TEXT || r->y >= POD_LIVE_TOP) continue;
-            CHECK(!strstr(r->text, "...") && !strstr(r->text, "\xe2\x80\xa6"));
-            if (r->x + r->w > words) words = r->x + r->w;
-        }
-        for (int i = 0; i < F.hit_count; i++)
-            if (F.hits[i].y < POD_LIVE_TOP && F.hits[i].action != POD_A_CHIEF && F.hits[i].x + F.hits[i].w > touch) touch = F.hits[i].x + F.hits[i].w;
-        CHECK(words > end && touch == end && F.filters_max > 0);
+    fresh();
+    N.screen = POD_LIVE;
+    people(23);
+    render(NOW);
+    int words = 0, touch = 0;
+    for (int i = 0; i < S.count; i++) {
+        const ht_run_t *r = &S.runs[i];
+        if (r->pro_kind != K_TEXT || r->y >= POD_LIVE_TOP) continue;
+        CHECK(!strstr(r->text, "...") && !strstr(r->text, "\xe2\x80\xa6"));
+        if (r->x + r->w > words) words = r->x + r->w;
     }
+    for (int i = 0; i < F.hit_count; i++)
+        if (F.hits[i].y < POD_LIVE_TOP && F.hits[i].x + F.hits[i].w > touch) touch = F.hits[i].x + F.hits[i].w;
+    CHECK(words > POD_W && touch == POD_W && F.filters_max > 0);
 }
 
 int main(void)

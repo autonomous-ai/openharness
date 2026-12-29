@@ -5,10 +5,8 @@
 void ph_chief_sleep(ht_scene_t *s);
 typedef enum { PH_LIGHT_IDLE, PH_LIGHT_LISTEN, PH_LIGHT_THINK, PH_LIGHT_SPEAK } ph_motion_t;
 typedef enum { PH_BLUE, PH_DIM, PH_SILVER, PH_GREEN, PH_OFF } ph_colour_t;   // DIM: the blue at rest and while he thinks
-enum { PH_DOT = 84 };   // the small light's picture; its ring is 61 px wide
 // rest: its colour at rest. energy, 0..100: how loud who speaks is. open, 0..100: how much of their time to speak is left.
 void ph_light(ht_scene_t *, uint32_t now, ph_colour_t rest, ph_motion_t, int energy, int open);
-void ph_small_light(ht_scene_t *, int x, int y, uint32_t now, ph_colour_t rest, ph_motion_t, int energy, int open);
 void ph_note_light(ht_scene_t *, int x, int y, int columns, uint32_t now, int energy);
 void ph_sent_light(ht_scene_t *, uint32_t now, uint32_t age);
 void ph_off_light(ht_scene_t *, uint32_t now, uint32_t age);
@@ -31,7 +29,6 @@ bool ph_has_recap(const pod_agent_t *);
 void ph_text(ht_scene_t *, int x, int cy, int w, const ht_pro_font_t *, unsigned rgb, const char *);
 unsigned ph_mix(unsigned a, unsigned b, unsigned pct);
 void ph_decisions(pod_out_frame_t *, const pod_model_t *, uint32_t now_ms);
-void ph_chief_dot(pod_out_frame_t *, const pod_model_t *, uint32_t now_ms);   // Chief's light at the top of the two others
 void ph_live(pod_out_frame_t *, const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
 pod_scene_t ph_card_scene(const pod_model_t *, const pod_agent_t *);
 void ph_engine_logo(ht_scene_t *, int x, int y, int size, const char *engine, unsigned fill);

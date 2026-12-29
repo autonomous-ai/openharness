@@ -6,8 +6,8 @@
 //   off[:no]                                  the light with nobody there, and the small "no" a touch on it gets
 //   waiting                                   the computer is locked and its screen is asked to wake
 //   decisions[:off][:none|:1|:3|:6|:49][:long|:viet][:calm][:lit][:green][:down|:drag|:end]   the list, 20 rows if not said, one row slid to by
-//                                             a finger; and what Chief's small light does in a talk: :listen|:think|:speak|:sent
-//   live[:2|:1][:note|:sending|:sent][:needs][:hundred][:team][:empty]   every agent, in 3, 2 or 1 columns, with the same light
+//                                             a finger
+//   live[:2|:1][:note|:sending|:sent][:needs][:hundred][:team][:empty]   every agent, in 3, 2 or 1 columns
 //   look:<id>[:note|:sending|:sent|:needs|:offline|:long]   one agent (fw ota be cli web desk docs vault site cur notes2 kilo)
 //   ota:<pct>|ota:restart                     the update
 //   time:<screen>                             prints how long that screen takes to draw instead
@@ -197,7 +197,6 @@ static bool build(const char *screen, uint32_t *now, bool relative)
         N.screen = POD_DECISIONS;
         decisions(screen);
         does(screen);
-        if (has(screen, ":sent")) { *now += relative; c->sent_at = relative ? 1 : *now; }
         return true;
     }
     if (has(screen, ":needs")) needs();
