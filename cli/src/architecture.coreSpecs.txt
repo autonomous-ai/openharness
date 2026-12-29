@@ -77,6 +77,7 @@ cable/hosts/zellij.spec.ts
 cable/paneDelivery.spec.ts
 chief/listen/roster.spec.ts
 chief/model.spec.ts
+chief/shared/book.spec.ts
 cliCommand.spec.ts
 cliSecretDelete.spec.ts
 cloud/bridge.socket.spec.ts
