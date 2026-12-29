@@ -73,6 +73,23 @@ describe('whether the person is there', () => {
     expect(told.at(-1)).toEqual({ there: true, since: at(110), lastWord: at(110), wentAt: at(70) })
   })
 
+  it('ends in a sleep with no lock, which moves the clock and no timer', () => {
+    const sleep = (minutes: number): void => { vi.setSystemTime(Date.now() + minutes * MINUTE) }
+    person.seen()
+    sleep(12)
+    expect(person.now()).toEqual({ there: false, since: at(0), lastWord: at(0) })
+    person.seen()
+    expect(told.at(-1)).toEqual({ there: true, since: at(12), lastWord: at(12), wentAt: at(0) })
+    // Their first touch after it is a coming back, though nobody had asked in between.
+    sleep(60)
+    person.seen()
+    expect(told.at(-1)).toEqual({ there: true, since: at(72), lastWord: at(72), wentAt: at(12) })
+    // And with none, it is told within a minute of the wake.
+    sleep(60)
+    pass(1)
+    expect(told.at(-1)).toEqual({ there: false, since: at(72), lastWord: at(72) })
+  })
+
   it('takes the first word of the lock for what is, not for an unlock', () => {
     person.locked(false)
     expect(told).toEqual([])
@@ -114,10 +131,13 @@ describe('whether the person is there', () => {
   })
 
   it('tells nothing after it is closed', () => {
+    person.seen()
     person.close()
     person.seen()
+    person.now()
+    expect(vi.getTimerCount()).toBe(0)
     pass(60)
-    expect(told).toEqual([])
+    expect(told).toHaveLength(1)
   })
 })
 

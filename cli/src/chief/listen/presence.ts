@@ -7,6 +7,8 @@ import type { ChiefMessage, Decision, NewSince, Presence, Reader } from '../type
 
 /** So long after the last thing they did they are there, and so long away makes their return a coming back. */
 export const THERE_MS = 10 * 60_000
+/** A timer stands still while the computer sleeps, so while they are there the clock is looked at as often as this. */
+const LOOK_MS = 60_000
 /** What they did longer ago is read late, of a computer that was away or at the start: they are there, and did not come just
  *  now. */
 const JUST_NOW_MS = 60_000
@@ -31,19 +33,19 @@ export function openPresence(changed: (presence: Presence) => void, before?: See
   /** Null until the devices have said. */
   let isLocked: boolean | null = null
   let timer: NodeJS.Timeout | undefined
-  let isTold = false
+  let isTold = false, isClosed = false
   const openedAt = clock()
   /** Whether it is known what they did in the ten minutes before now. */
   const knowsBefore = (): boolean => !!before || clock() - openedAt >= THERE_MS
 
-  const now = (): Presence => ({ there, since: iso(since), lastWord: iso(seenAt), ...(wentAt ? { wentAt: iso(wentAt) } : {}) })
+  const known = (): Presence => ({ there, since: iso(since), lastWord: iso(seenAt), ...(wentAt ? { wentAt: iso(wentAt) } : {}) })
   /** [lastAt]: when they had done something before what they do now, at this computer or another. */
   const look = (lastAt = seenAt): void => {
     clearTimeout(timer)
     // The clock may have been set back.
     seenAt = Math.min(seenAt, clock())
     const left = seenAt + THERE_MS - clock(), isThere = !isLocked && seenAt > 0 && left > 0
-    if (isThere) timer = setTimeout(() => look(), left)
+    if (isThere && !isClosed) timer = setTimeout(() => look(), Math.min(left, LOOK_MS))
     if (isThere === there) {
       if (!there && !isLocked) since = Math.max(since, seenAt)
       return
@@ -53,20 +55,23 @@ export function openPresence(changed: (presence: Presence) => void, before?: See
     const gone = Math.max(since, lastAt)
     wentAt = there && gone && seenAt - gone >= THERE_MS && clock() - seenAt < JUST_NOW_MS && knowsBefore() ? gone : undefined
     since = isLocked ? clock() : seenAt
-    if (isTold) changed(now())
+    if (isTold) changed(known())
   }
   look()
   isTold = true
 
   return {
-    now,
+    // By the clock, whatever the timer did.
+    now: () => { look(); return known() },
     seen(at = clock()) {
+      look()
       const lastAt = seenAt
       if (!isTold || Math.min(at, clock()) <= lastAt) return
       seenAt = at
       look(lastAt)
     },
     locked(locked) {
+      look()
       const lastAt = seenAt
       if (!isTold || locked === isLocked) return
       // Unlocked is something they did; that it is not locked, as the devices are first heard, is none.
@@ -75,7 +80,7 @@ export function openPresence(changed: (presence: Presence) => void, before?: See
       look(lastAt)
     },
     known: () => ({ there, since, seenAt, ...(wentAt ? { wentAt } : {}) }),
-    close() { clearTimeout(timer); isTold = false },
+    close() { clearTimeout(timer); isTold = false; isClosed = true },
   }
 }
 
