@@ -27,6 +27,9 @@ const listed = (names: string[], most = 3): { text: string; more: number } => {
   return { more, text: more ? `${shown.join(', ')} and ${more} more` : shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0] ?? 'your agents' }
 }
 
+/** "Later" is a goodbye, and a talk taken over at another Pro is lost to this one. */
+const ENDS = { silence: 'silence', goodbye: 'goodbye', later: 'goodbye', touch: 'tap', lost: 'lost', elsewhere: 'lost' } as const satisfies Record<NonNullable<Brief['ended']>, ChiefEvent['talkEnds']>
+
 export interface Known {
   brief(step: string): Brief | undefined
   decision(id: string): Decision | undefined
@@ -47,11 +50,13 @@ export class Events {
   /** Each writing of a project on the page, with the one before it: what changed is what it noted. */
   private readonly pages = new Map<string, string>()
   private readonly before = new Map<string, string>()
+  /** The events of each talk, by time. */
+  private readonly talks = new Map<string, string[]>()
 
   constructor(private readonly known: Known) {}
 
   clear(): void {
-    for (const map of [this.eventOf, this.stepsOf, this.wrote, this.opened, this.pages, this.before]) map.clear()
+    for (const map of [this.eventOf, this.stepsOf, this.wrote, this.opened, this.pages, this.before, this.talks]) map.clear()
     this.order = []
   }
 
@@ -64,7 +69,8 @@ export class Events {
   /** The event a step is in, new to it or added to. Undefined for one that is part of none. */
   add(step: Brief): string | undefined {
     const had = this.eventOf.get(step.id)
-    if (had !== undefined) return had
+    // The words of a microphone that opened say only at their end which talk they are in.
+    if (had !== undefined) { this.inTalk(step, had); return had }
     const id = this.place(step)
     if (id === undefined) return undefined
     this.eventOf.set(step.id, id)
@@ -74,6 +80,7 @@ export class Events {
       this.order.splice(at, 0, id)
     }
     this.stepsOf.get(id)!.push(step.id)
+    this.inTalk(step, id)
     if (step.kind === 'page') {
       const last = this.pages.get(step.title.toLowerCase())
       if (last !== undefined) this.before.set(step.id, last)
@@ -82,6 +89,23 @@ export class Events {
     if (step.kind === 'message' && step.agent) this.wrote.set(step.agent, id)
     if (step.kind === 'decision' && step.decision && ['opened', 'back'].includes(actOf(step.title))) this.opened.set(step.decision, id)
     return id
+  }
+
+  private inTalk(step: Brief, event: string): void {
+    const talk = step.kind === 'conversation' ? step.id : step.talk
+    if (!talk) return
+    const its = this.talks.get(talk) ?? []
+    if (its.includes(event)) return
+    const at = (id: string): string => this.known.brief(id)?.at ?? ''
+    this.talks.set(talk, [...its, event].sort((a, b) => at(a).localeCompare(at(b))))
+  }
+
+  /** The events that read differently for [step]: its own, and of a talk its first and its last. */
+  changedBy(step: string): string[] {
+    const own = this.eventOf.get(step), brief = this.known.brief(step), talk = brief?.kind === 'conversation' ? step : brief?.talk
+    const its = (talk && this.talks.get(talk)) || []
+    // One that came last takes the end from the one before it.
+    return [...new Set([own, its[0], ...its.slice(-2)])].filter((id) => id !== undefined)
   }
 
   private place(step: Brief): string | undefined {
@@ -129,6 +153,7 @@ export class Events {
     if (root.kind === 'message') event.in = { who: 'agent', ...about, text: root.gist || say(after(root.title)) }
     else if (root.kind === 'heard') event.in = { who: 'you', text: root.words ?? (root.title.startsWith('They paused') ? after(root.title) : '') }
     else if (act === 'typed') event.in = { who: 'you', ...about, text: short((root.decision && this.known.decision(root.decision)?.words) || unquoted(after(root.title))) }
+    else if (/^(?:A|No) Pro is there$/.test(root.title)) event.in = { who: 'pro', text: root.title.startsWith('A') ? 'Your Pro is connected.' : 'Your Pro is away.' }
     else if (root.kind === 'touch') event.in = { who: 'pro', text: say(/^(?:Tapped|Touched|Set|Took|Swiped|Pressed)\b/.test(root.title) ? `You ${root.title[0]!.toLowerCase()}${root.title.slice(1)}` : root.title) }
     else if (root.kind === 'conversation') event.in = { who: 'chief', text: say(root.first ?? root.title) }
     else if (root.kind === 'think') {
@@ -192,13 +217,21 @@ export class Events {
     event.now = live.some((step) => step.kind === 'said') ? 'speaking' : live.some((step) => step.kind === 'sent') ? 'sending' : live.some((step) => step.kind !== 'heard') ? 'thinking'
       : live.length || (root.kind === 'message' && steps.length === 1 && /looked at (?:on its own )?now|is looked at on its own/.test(root.code ?? '') && this.known.now() - Date.parse(root.at) < READING_MS) ? 'reading' : undefined
     if (!event.now) delete event.now
-    if (!event.did.length && !event.now) {
+    if (!event.did.length && !event.now && !/^(?:A|No) Pro is there$/.test(root.title)) {
       const looked = steps.findLast((step) => step.kind === 'look' || step.kind === 'think') ?? root
       const why = /wrote to it last/.test(root.code ?? '') ? 'Nothing: someone had answered it already.' : /is closed/.test(root.code ?? '') ? 'Nothing: it is closed.' : /reads its answer/.test(root.code ?? '') ? 'Nothing: the agent that started it reads this.' : root.kind === 'heard' ? 'Nothing: it was not for Chief.' : 'Nothing you need to decide.'
       event.did.push({ what: 'nothing', text: why, step: looked.id, at: looked.at })
     }
     const talk = root.kind === 'conversation' ? root.id : steps.find((step) => step.talk)?.talk
-    if (talk) event.talk = talk
+    if (talk) {
+      event.talk = talk
+      const its = this.talks.get(talk) ?? [], conversation = this.known.brief(talk)
+      if (its[0] === id && conversation?.began) {
+        event.talkBegan = conversation.began === 'chief' ? 'chief' : 'you'
+        if (conversation.first) event.talkWhy = say(conversation.first)
+      }
+      if (its.at(-1) === id && conversation?.ended) event.talkEnds = ENDS[conversation.ended]
+    }
     // Asked first, answered now: the row names what it answers.
     if (event.in.who === 'you' && root.decision) {
       const opener = this.opened.get(root.decision), text = question(root.decision)

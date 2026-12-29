@@ -98,6 +98,18 @@ describe('Chief', () => {
     const [event] = joined([message('m', 'a1', 'Open it?'), { id: 'd', kind: 'decision', title: 'Opened d1-k3f: x', agent: 'a1', decision: 'd1-k3f', from: ['m'] }, { id: 'h', kind: 'held', title: '', decision: 'd1-k3f', code: ['they were talking'] }])
     expect(event!.did[1]).toMatchObject({ what: 'waits', text: 'It did not speak up: You were talking.' })
   })
+  it('says on the first event of a talk who began it and why, and on its last how it ended', () => {
+    const talk: Array<Partial<Step> & { id: string }> = [{ id: 'c', kind: 'conversation', title: 'They began to talk', began: 'person', code: ['they tapped the light'] }, { id: 't', kind: 'touch', title: 'Tapped the light', talk: 'c' },
+      { id: 'h', kind: 'heard', title: 'Listening' }, { id: 'h', title: '', in: 'what is new', ms: 1, talk: 'c' }, { id: 's', kind: 'said', title: '', in: 'Two are done.', from: ['h'], talk: 'c', ms: 1 }, { id: 'h2', kind: 'heard', title: '', in: 'thanks, bye', ms: 1, talk: 'c' }]
+    expect(joined(talk).map(({ talk: id, talkBegan, talkWhy, talkEnds }) => [id, talkBegan, talkWhy, talkEnds])).toEqual([['c', 'you', 'You tapped the light.', undefined], ['c', undefined, undefined, undefined], ['c', undefined, undefined, undefined]])
+    expect(joined([...talk, { id: 'c', ended: 'goodbye', ms: 9 }]).map((event) => event.talkEnds)).toEqual([undefined, undefined, 'goodbye'])
+    for (const [ended, ends] of [['touch', 'tap'], ['later', 'goodbye'], ['elsewhere', 'lost'], ['silence', 'silence']] as const) {
+      expect(joined([{ id: 'c', kind: 'conversation', title: '', began: 'chief', code: ['the camera prices'], ended }])).toMatchObject([{ talkBegan: 'chief', talkWhy: 'The camera prices.', talkEnds: ends }])
+    }
+  })
+  it('says that the Pro is there or away, and did nothing for it', () => {
+    expect(joined([{ id: 'a', kind: 'touch', title: 'A Pro is there' }, { id: 'b', kind: 'touch', title: 'No Pro is there' }])).toMatchObject([{ in: { who: 'pro', text: 'Your Pro is connected.' }, did: [], quiet: true }, { in: { text: 'Your Pro is away.' }, did: [], quiet: true }])
+  })
   it('closes one by what the agent wrote since, in the event of those words', () => {
     const events = joined([message('m', 'a1', 'Open it?'), { id: 'd', kind: 'decision', title: 'Opened d1-k3f: x', agent: 'a1', decision: 'd1-k3f', from: ['m'] }, message('m2', 'a1', 'I kept it closed.'), { id: 'z', kind: 'decision', title: 'No longer waits: Open the beta tonight?', agent: 'a1', decision: 'd1-k3f', from: ['d'] }])
     expect(events[1]).toMatchObject({ in: { text: 'I kept it closed.' }, did: [{ what: 'closed' }], quiet: true })

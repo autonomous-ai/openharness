@@ -64,8 +64,11 @@ export interface ChiefEvent {
   }>
   /** Under way this moment. */
   now?: 'reading' | 'thinking' | 'speaking' | 'sending'
-  /** The talk it is part of. */
+  /** The talk it is part of. On its first event who began it, and why; on its last, once it is over, how it ended. */
   talk?: string
+  talkBegan?: 'you' | 'chief'
+  talkWhy?: string
+  talkEnds?: 'silence' | 'goodbye' | 'tap' | 'lost'
   /** Of their answer: the event that brought the decision, and its question. */
   answers?: { id: string; text: string }
   /** Nothing of it reached the person. */

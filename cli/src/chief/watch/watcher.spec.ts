@@ -199,6 +199,14 @@ describe('events', () => {
   })
 })
 
+it('tells the last event of a talk again as the talk ends', async () => {
+  write({ id: 'c', at: now(), kind: 'conversation', title: '', began: 'person', code: ['they tapped'] }, { id: 'h', at: now(), kind: 'heard', title: '', in: 'bye', ms: 1, talk: 'c' })
+  const one = await watcher(), told: News[] = []
+  one.follow((news) => told.push(news))
+  write({ id: 'c', ended: 'goodbye', ms: 900 })
+  await vi.waitFor(() => expect(told.flatMap((news) => news.events ?? []).at(-1)).toMatchObject({ id: 'h', talkBegan: 'you', talkEnds: 'goodbye' }), { timeout: 5_000 })
+})
+
 it('tells the words of a thought while it is written, once its step is read, and none after it landed', async () => {
   tellRunning(folder, { since: new Date(Date.now() - 60_000).toISOString(), doing: 'ready' })
   const one = await watcher(), told: News[] = [], stop = one.follow((news) => told.push(news))

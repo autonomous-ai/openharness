@@ -333,7 +333,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     // Of what is new, and of what was under way and is no more.
     const was = live
     live = liveNow()
-    const changed = new Set([...fresh, ...[...was].filter((id) => !live.has(id)), ...[...live].filter((id) => !was.has(id))].flatMap((id) => events.of(id) ?? []))
+    const changed = new Set([...fresh, ...[...was].filter((id) => !live.has(id)), ...[...live].filter((id) => !was.has(id))].flatMap((id) => events.changedBy(id)))
     const shown = [...changed].flatMap((id) => events.get(id) ?? [])
     const steps = [...fresh].flatMap((id) => { const e = entries.get(id); return e?.brief.at ? [e.brief] : [] }).slice(-PAGE_STEPS)
     fresh.clear()
