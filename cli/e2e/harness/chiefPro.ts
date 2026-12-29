@@ -49,8 +49,9 @@ const LISTS = new Set(['machines.begin', 'machine', 'machines.end', 'machine.upd
 const ON_ITS_WAY_MS = 2_000
 /** A tap while Chief is away is a wish to know: for so long after it one sentence may come. */
 const WISH_MS = 10_000
-/** A tap from before the first Chief after a plug-in waits for so long, and the talk begins with him (from firmware 0.1.6423). */
-const EARLY_MS = 3_000
+/** A tap from before the first Chief after a plug-in waits for so long, and the talk begins with him (from firmware 0.1.6424). Where he says
+ *  why he is not there, that was the answer. */
+const EARLY_MS = 10_000
 /** The most rows of DECISIONS a frame has, the most there are, and what a row holds, in bytes. */
 const ROWS = { page: 12, most: 49, id: 24, words: 48 }
 
@@ -322,6 +323,7 @@ export class ChiefPro {
     if (!this.isTalker || this.isThere) return false
     if (!this.dial.messages.some((m) => m.t === 'chief.ready')) {
       this.early = Date.now()
+      this.wish = this.early + EARLY_MS
       return true
     }
     this.dial.send({ t: 'chief.control', op: 'seen', id: 0 })
@@ -351,6 +353,7 @@ export class ChiefPro {
     this.thinking = this.lit = this.shutBy = null
     this.drop()
     if (!talk) return
+    this.hasSpoken = false
     if (this.cameFrom && this.screen === 'light') this.screen = this.cameFrom
     this.cameFrom = null
     talk.over = by
@@ -465,6 +468,7 @@ export class ChiefPro {
     if (this.isTalker && !this.mic) return
     this.recording = false
     this.thinking = 'voice'
+    this.hasSpoken = true
     this.asked = last
     if (this.isTalker) {
       this.shut('voice.end')
@@ -587,7 +591,7 @@ export class ChiefPro {
     if (this.over.has(id as number)) return refuse('that clip is over')
     if (this.isTalker && !this.isThere) {
       if (answer || message.ends !== true || Date.now() > this.wish) return refuse('Chief is away')
-      this.wish = 0
+      this.wish = this.early = 0
     }
     // One of which nothing was said yet gives way to the next; one that is being said does not (firmware/main/app/pro_app.c).
     if (this.clip?.began) return refuse('already speaking')
@@ -746,8 +750,13 @@ export class ChiefPro {
     }, clip.lasts - now + DRY_MS)
   }
 
+  /** They said something in this talk, and have heard nothing since. */
+  private hasSpoken = false
   private play(clip: Clip): void {
-    this.heard.push({ id: clip.id, text: wordsIn(Buffer.concat(clip.parts)), answer: clip.answer, listen: clip.listen, bytes: clip.total, began: clip.began, still: Math.round(clip.still) })
+    // To words that were made out late the answer comes into an open microphone, and nothing on the cable says that it is one.
+    const answer = clip.answer || this.hasSpoken
+    this.hasSpoken = false
+    this.heard.push({ id: clip.id, text: wordsIn(Buffer.concat(clip.parts)), answer, listen: clip.listen, bytes: clip.total, began: clip.began, still: Math.round(clip.still) })
     this.dial.send({ t: 'chief.played', id: clip.id, ok: true })
     if (!this.isTalker || !this.talk) return
     if (clip.listen) this.goesOn(TALK_MS)

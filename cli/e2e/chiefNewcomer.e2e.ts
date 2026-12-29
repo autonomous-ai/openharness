@@ -43,7 +43,9 @@ describe.skipIf(!REAL_CLAUDE)('Somebody new to Chief', () => {
     note(`a tap at once: ${it.pro.talk ? 'a talk' : 'no talk'}`)
     await plug
     await until('the talk to begin', () => it.pro.talk || null, 5_000, 20).catch(() => {})
-    note(`the light is Chief's after ${((Date.now() - plugged) / 1_000).toFixed(1)} s, and ${it.pro.talk ? 'the talk began by that tap' : 'nothing came of that tap'}`)
+    const ms = Date.now() - plugged
+    note(`the light is Chief's after ${(ms / 1_000).toFixed(1)} s, and ${it.pro.talk ? 'the talk began by that tap' : 'nothing came of that tap'}`)
+    if (ms < 9_000) expect(it.pro.talk, 'nothing came of their first tap').not.toBeNull()
     expect(await says('Hello?')).not.toBe('')
     expect(it.allGiven(site)).toEqual([])
   })
@@ -81,6 +83,7 @@ describe.skipIf(!REAL_CLAUDE)('Somebody new to Chief', () => {
     await it.says(site, POSTER.words)
     await it.pro.light(1)
     await sleep(25_000)
+    // The Pro keeps that in its memory alone: it is over once it is unplugged, and not when Harness starts again.
     note(`held too long, then something waits: ${it.pro.heard.length ? it.pro.heard.map(({ text }) => text).join(' | ') : 'Chief says nothing in 25 s, and nothing says that it is quiet'}`)
     expect(await says('Hello?')).not.toBe('')
   })
