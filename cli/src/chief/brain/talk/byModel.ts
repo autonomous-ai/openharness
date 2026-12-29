@@ -2,7 +2,7 @@
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Talked } from '../brief.js'
 import { alike } from '../check.js'
-import { answersIt, asksBackground, asksDecided, asksPicture, asksStatus, asksStuck, asksView, asksWhatFor, asksWhy, content, doubts, echoes, isAnswer, isForChief, isOrder, isQuestion, leavesIt, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsMore, within, wrongTongue } from '../heard.js'
+import { answersIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhatFor, asksWhy, content, doubts, echoes, isAnswer, isForChief, isOrder, isQuestion, leavesIt, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsMore, within, wrongTongue } from '../heard.js'
 import { asSaid } from '../lead.js'
 import { mentioned, named } from '../names.js'
 import { nearTo } from '../near.js'
@@ -380,6 +380,9 @@ export function openByModel(talk: Talking): ByModel {
       if (!whole) reply.text = await lastWord(turn, isChat)
     }
     if (!acting && !isChat && saysUnseen(whole)) reply.text = turn.words ? talk.unseen(heard, '').text.trim() : talk.unseen(heard, reply.text).text
+    // They wanted more of what is before them, and are still to answer it: the question comes again, so that their yes is to that.
+    const again = asked && asksMore(heard) && reply.text && !reply.text.endsWith('?') ? questionOf(asked.spoken) : ''
+    if (again && tongueOf(again, talk.tongue) === talk.tongue) return await talk.finish(turn, `${reply.text} ${again}`, { heardBySession: true, asks: asked!.id })
     await talk.finish(turn, reply.text || (turn.clip || turn.sent.length ? '' : turn.did ? SAID.okay[talk.tongue] : SAID.sorry[talk.tongue]), { heardBySession: true, put: !reply.text && !turn.words ? undefined : turn.unclear !== undefined && reply.text.endsWith('?') ? { option: turn.unclear, how: 'back' } : put, view: told.view, ...(background && { asks: asked!.id }) })
   }
 

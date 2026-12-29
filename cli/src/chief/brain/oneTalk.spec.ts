@@ -743,6 +743,38 @@ describe('what waits', () => {
     expect(devices.sends[0].text).toMatch(/^I'll add the key tonight\n/)
   })
 
+  it('"tell me more" is about what is before them: what it is, by code, and then what is known and was not said', async () => {
+    const beta = waits('Beta', { spoken: 'The beta is ready. Open it tonight?', about: 'It is the first version of your site that others can use.', facts: ['Prices in euros were not tested.', 'It can be closed again within a minute.'] })
+    talk.line({ touch: 'next', decision: beta.id })
+    await pass(50)
+    expect(await say('tell me more')).toBe('It is the first version of your site that others can use. Open it tonight?')
+    expect(asked).toEqual([])
+    mind = () => '<say>[calm] Prices in euros were not tested. It can be closed again within a minute.</say>'
+    expect(await say('more details please')).toBe('Prices in euros were not tested. It can be closed again within a minute. Open it tonight?')
+    expect(asked[0]).toContain(`They want to know more of ${beta.id} before they choose.`)
+    expect(await say('yes')).toMatch(WENT)
+    expect(devices.sends[0].text).toMatch(/^Yes, do it\n/)
+  })
+
+  it.each(["I don't know, what do you think", 'hmm, not sure, what would you do', 'no idea, what do you recommend?', 'không biết nữa, em nghĩ sao'])('"%s" gets its view at once', async (words) => {
+    const key = waits('Button key', { options: words.startsWith('không') ? ['Thêm khoá tối nay', 'Để sau'] : ['Add the key tonight', 'Leave it for now'], why: words.startsWith('không') ? 'Chỉ mất hai phút' : 'It takes two minutes', pick: 0 })
+    talk.line({ touch: 'next', decision: key.id })
+    await pass(50)
+    expect(await say(words)).toBe(words.startsWith('không') ? 'Nên thêm khoá tối nay. Chỉ mất hai phút.' : "I'd add the key tonight. It takes two minutes.")
+    expect(asked).toEqual([])
+  })
+
+  it('an option in its own words is that one, after a view and a why too', async () => {
+    const disk = waits('Disk space', { options: ['Yes, one shared build folder on the external disk', 'No, keep separate builds and clean up every couple of days'], pick: 0, spoken: "Disk's cleaned; it refills in two days. Share one build folder?", why: 'It stops the disk filling every two days.' })
+    talk.line({ touch: 'next', decision: disk.id })
+    await pass(50)
+    await say('what do you think')
+    mind = () => '<say>[calm] The builds filled a hundred gigabytes in under two days.</say>'
+    await say('hmm why')
+    expect(await say('no, keep separate builds')).toMatch(WENT)
+    expect(devices.sends[0].text).toMatch(/^No, keep separate builds and clean up every couple of days\n/)
+  })
+
   it('and the rest is put off until tomorrow, once they said yes to how many', async () => {
     const all = await there('Phone prices', 'Button edges', 'Shop colours', 'Launch mails')
     talk.line({ touch: 'talk' })

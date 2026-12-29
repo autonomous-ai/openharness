@@ -10,7 +10,7 @@ import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { everything, project } from '../going.js'
-import { answersIt, asksAgain, asksBackground, asksBeside, asksDecided, asksElse, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksViewOf, asksWhatFor, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, chosenOf, content, doubts, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, understood, wantsAsked, wantsQuiet, wrongTongue } from '../heard.js'
+import { answersIt, asksAgain, asksBackground, asksBeside, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksViewOf, asksWhatFor, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, chosenOf, content, doubts, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, understood, wantsAsked, wantsQuiet, wrongTongue } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
 import { agrees_, agreesTo, leaving, letsGo, saysDone } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
@@ -354,9 +354,10 @@ export function openByCode(talk: Talking): ByCode {
       return did('they were asked to say something once more, and will: nothing is said, and they are listened to', () => talk.devices.end(true))
     }
     if (asked && asksWhichOne(heard)) return did('they ask which one that is: whose it is, and the question', () => talk.finish(turn, thatOneSaid(talk.nameOf(asked.agent), asked.spoken, talk.tongue), { asks: asked.id }))
-    // What it is about was written down as it opened (about.ts). Asked for it once more, they did not get that: the model says it in other words.
-    if (asked?.about && asksWhatFor(heard) && !wrongTongue(asked.about, talk.tongue) && !talk.past.some(({ said }) => plain(said).includes(plain(asked.about!)))) {
-      return did('they do not know what it is about: that was written down as it opened', () => talk.finish(turn, `[calm] ${asked.about} ${questionOf(asked.spoken)}`, { asks: asked.id }))
+    // What it is about was written down as it opened (about.ts). Asked for it once more, they did not get that: the model says it in other words,
+    // or what else is known where they want more.
+    if (asked?.about && (asksWhatFor(heard) || (asksMore(heard) && !asksElse(heard))) && !wrongTongue(asked.about, talk.tongue) && !talk.past.some(({ said }) => plain(said).includes(plain(asked.about!)))) {
+      return did('they ask what it is about, or for more of it: that was written down as it opened', () => talk.finish(turn, `[calm] ${asked.about} ${questionOf(asked.spoken)}`, { asks: asked.id }))
     }
     // Yes and no in one breath: they are asked about the last.
     const turned = lastOf(heard)

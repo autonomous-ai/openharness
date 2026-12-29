@@ -350,8 +350,8 @@ export const asksElse = (words: string): boolean => ELSE.test(plain(words))
 const WHY = whole('(?:(?:but|and|so|ok|okay|hmm|well|wait|chief|mà|ủa|ơ) )*(?:why(?: (?:is (?:that|this|it)|that|this|now|me|tonight|today|so|do you ask|are you asking(?: (?:me|that|this))?|should i|do i (?:have|need) to|does (?:it|that) matter|do you need me|you ask))?|how come|what for|for what|what s the reason|(?:tại |vì )?sao(?: (?:vậy|thế|lại|hỏi|cần|phải|vào|tối nay|hôm nay|bây giờ))*|để làm gì|lý do(?: là)? gì|cần gì)(?: (?:then|chief|exactly|vậy|thế|nhỉ))?')
 /** They ask why, and nothing else: of what is before them. */
 export const asksWhy = (words: string): boolean => WHY.test(plain(words))
-/** They ask for Chief's own view, and of nothing but [about], which is before them. */
-export const asksViewOf = (words: string, about: string): boolean => asksView(words) && within(words, `${about} think recommend suggest prefer advise pick choose choice opinion view advice take yourself idea better best gut`)
+/** They ask for Chief's own view, and of nothing but [about], which is before them. "I don't know" before it says why they ask. */
+export const asksViewOf = (words: string, about: string): boolean => asksView(words) && within(words, `${about} don know clue think recommend suggest prefer advise pick choose choice opinion view advice take yourself idea better best gut`)
 const RETRY = has('again|retry|resend|once more|gửi lại|thử lại|lần nữa')
 /** They want what did not arrive tried again, or do not: "don't send it again" had sent it again (2026-12-29). */
 export const isRetry = (words: string): boolean => RETRY.test(plain(words)) && !isQuestion(words) && !saysNot(words)
