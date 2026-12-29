@@ -135,12 +135,13 @@ export function createKeyTarget(win, sendKey) {
       rfb.focusOnClick = false;
       rfb._keyboard._target = area;
     },
-    // The remote is gone: nothing typed so far goes anywhere.
+    // The remote is gone: nothing typed so far goes anywhere. A composition
+    // keeps the textarea, and with it the text last says was sent, so none of
+    // it is a difference to send.
     remoteGone() {
       claimed.clear();
-      last = '';
       if (composing) dropComposition = true;
-      else area.value = '';
+      else empty();
     },
   };
 }
