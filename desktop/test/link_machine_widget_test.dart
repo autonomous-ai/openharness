@@ -220,7 +220,7 @@ void main() {
       null,
       [
         'M2',
-        'M2 was removed from your account. Remove it here, then sign in to Harness on it again.',
+        'M2 was removed from your account. Sign in to Harness on it again, or remove it here.',
         'Remove',
         'Close',
       ],
@@ -653,7 +653,7 @@ void main() {
           // Its own removal: nobody else is blamed for it, though the computer has not said more yet.
           expect(read(tester, page), [
             'M2',
-            'M2 was removed from your account. Remove it here, then sign in to Harness on it again.',
+            'M2 was removed from your account. Sign in to Harness on it again, or remove it here.',
             'Couldn’t remove M2. Try again.',
             'Remove',
             'Close',

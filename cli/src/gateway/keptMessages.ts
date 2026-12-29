@@ -9,8 +9,9 @@ import { isLocalOnlyCommandLine } from '../engines/claude/normalize.js'
 import type { ProductUsageMetric } from '../lib/productUsageContract.js'
 import type { KeptMessage, PasteDrops } from './pasteDropFiles.js'
 
-/** The systems where the owner's phone is told it may keep files: none until each is proved (Linux, then a Mac). */
-export const KEEPS_ON: readonly NodeJS.Platform[] = []
+/** The systems where the owner's phone is told it may keep files, each once proved with the real engines: Linux, but
+ *  not WSL (gateway.ts `keepsHere`); a Mac next. Windows and WSL put a picture in at the pick, as before. */
+export const KEEPS_ON: readonly NodeJS.Platform[] = ['linux']
 /** The picture kinds a kept upload may be (pasteDropFiles.ts, by its first bytes). */
 export const KEPT_KINDS: readonly string[] = ['png', 'jpeg']
 

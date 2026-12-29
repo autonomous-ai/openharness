@@ -174,25 +174,29 @@ class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
 
   Future<void> _remove(String name) async {
     final device = _device;
-    // Its machine record goes with it; not with a key other than the one trusted for it here, nor this
-    // computer's own, whose place on the list another key holds.
-    if (_app.stateOf(_machineId) case final machine?
-        when device?.otherKey != true &&
-            !machine.isLocalMachine &&
-            _machineId != _app.ownDaemonMachineId) {
+    final machine = _app.stateOf(_machineId);
+    final inMachines =
+        machine != null &&
+        !machine.isLocalMachine &&
+        _machineId != _app.ownDaemonMachineId;
+    // Of a key that is gone, the record it left.
+    if (device == null && inMachines) {
       await confirmRemoveComputer(
         context,
         _app,
         machineId: _machineId,
         displayName: name,
         devices: _devices,
-        pub: widget.pub,
+        keyGone: true,
       );
       if (mounted && _app.stateOf(_machineId) == null) Navigator.pop(context);
       return;
     }
     if (device == null) return;
-    final question = removeDeviceQuestion(device, name);
+    // A computer's key goes alone: one set up again comes back with its new key, its tabs and shares kept.
+    final question = device.isMachine
+        ? removeKeyQuestion(name, inMachines: inMachines)
+        : removeDeviceQuestion(device, name);
     final confirmed = await confirmDeviceAction(
       context,
       question.title,
@@ -246,6 +250,7 @@ class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
         : _app.whyNotOpened(
             _machineId,
             device: device ?? _devices.forMachine(_machineId),
+            onKeyPage: device != null,
           );
     final name = switch (device ?? _last) {
       final known? => _app.deviceName(known),

@@ -42,6 +42,7 @@ class MainFlutterWindow: NSWindow, InstantResizing {
   private var fontsChannel: FlutterMethodChannel?
   private var stallLogChannel: FlutterMethodChannel?
   private var notifications: HarnessNotifications?
+  private var postedKeys: Any?
 
   override func awakeFromNib() {
     // Before the engine exists, so a move never interrupts the first-run setup.
@@ -85,6 +86,9 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     takeOverEditItem("copy:", with: #selector(copyFromMenuBar(_:)))
     takeOverEditItem("paste:", with: #selector(pasteFromMenuBar(_:)))
     HarnessAppMenu.arrange()
+    if postedKeys == nil {
+      postedKeys = PostedKeys.watch(self) { [weak self] in self?.keyboardInFlutter == true }
+    }
 
     super.awakeFromNib()
   }
@@ -150,12 +154,16 @@ class MainFlutterWindow: NSWindow, InstantResizing {
   /// on main, bypassing the pane and the Flutter field's clipboard reader.
   @objc private func pasteFromMenuBar(_ sender: Any?) {
     guard NSApp.keyWindow === self, let channel = menuChannel,
-          let responder = firstResponder,
-          Bundle(for: type(of: responder)) == Bundle(for: FlutterViewController.self) else {
+          keyboardInFlutter else {
       MenuBarEdit.send(from: sender, action: "paste:")
       return
     }
     channel.invokeMethod("paste", arguments: nil)
+  }
+
+  /// Whether what has the keyboard is Flutter's, not a web page or a native field.
+  private var keyboardInFlutter: Bool {
+    firstResponder.map { Bundle(for: type(of: $0)) == Bundle(for: FlutterViewController.self) } ?? false
   }
 
   /// Puts Check for Updates… in the application menu; [HarnessAppMenu.arrange]
@@ -580,6 +588,46 @@ enum HarnessAppMenu {
       if menu.numberOfItems > 0 { menu.addItem(.separator()) }
       for item in group { menu.addItem(item) }
     }
+  }
+}
+
+/// A ⌘ key another app posts, made whole for Flutter.
+///
+/// Dictation tools, clipboard managers and text expanders paste by posting ⌘V with the Command flag alone. A typed one
+/// also says which Command key is down, and Flutter reads only that: it took the posted V for a V without Command, and
+/// nothing pasted (flutter/flutter#184571). With the left key named, it is a typed ⌘V to every pane and field.
+enum PostedKeys {
+  /// Each modifier's flag, the bits that name its two keys, and the left one's (NX_DEVICE…KEYMASK in IOKit).
+  private static let modifiers: [(flag: NSEvent.ModifierFlags, keys: UInt, left: UInt)] = [
+    (.command, 0x18, 0x8), (.shift, 0x6, 0x2), (.option, 0x60, 0x20), (.control, 0x2001, 0x1),
+  ]
+
+  /// [event], with a key named for each modifier that names none, so a posted ⇧⌘V is not taken for ⌘V. Only with
+  /// Command: posted text has none, and arrives as it is.
+  static func completed(_ event: NSEvent) -> NSEvent {
+    guard event.type == .keyDown, event.modifierFlags.contains(.command) else { return event }
+    let flags = event.modifierFlags.rawValue
+    let named = modifiers.reduce(flags) { all, modifier in
+      event.modifierFlags.contains(modifier.flag) && flags & modifier.keys == 0 ? all | modifier.left : all
+    }
+    guard named != flags else { return event }
+    return NSEvent.keyEvent(
+      with: .keyDown, location: event.locationInWindow, modifierFlags: .init(rawValue: named),
+      timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil,
+      characters: event.characters ?? "", charactersIgnoringModifiers: event.charactersIgnoringModifiers ?? "",
+      isARepeat: event.isARepeat, keyCode: event.keyCode) ?? event
+  }
+
+  /// Completes the keys that reach Flutter in [window]. A web page and a native field read a posted key right as it
+  /// is, so theirs are left alone.
+  static func watch(_ window: NSWindow, inFlutter: @escaping () -> Bool) -> Any? {
+    NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak window] event in
+      window.map { forWindow($0, event, inFlutter: inFlutter()) } ?? event
+    }
+  }
+
+  static func forWindow(_ window: NSWindow, _ event: NSEvent, inFlutter: Bool) -> NSEvent {
+    inFlutter && (event.window ?? NSApp.keyWindow) === window ? completed(event) : event
   }
 }
 

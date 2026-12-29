@@ -23,7 +23,7 @@ jobs:
     # About 180 reads one by one, at most READ_BOUND (300).
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The workflows' own files give each job's time limit.
           sparse-checkout: |
@@ -35,7 +35,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I scripts/ci-health.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ci-health
           path: ${{ runner.temp }}/ci-health.json

@@ -1269,6 +1269,17 @@ describe('a Claude Code started by hand on an account of its own (#5751)', () =>
       .toEqual([{ home: a, transcriptPath: row.transcriptPath, resumeOnly: false }])
   })
 
+  // Harness started with CLAUDE_CONFIG_DIR set, then without it (#6416): it had no turn there, so there is no file to find.
+  it('named by its row but on no list, before its first turn: comes back on System default, and its row says so', async () => {
+    const old = join(root, 'old')
+    mkdirSync(old)
+    mkdirSync(join(root, 'home', '.claude'), { recursive: true })
+    const run = setup(agent({ claudeHome: old, transcriptPath: null }))
+    expect(await run.restart('a1')).toMatchObject({ ok: true })
+    expect(vi.mocked(run.deps.registry.confirmLaunch).mock.calls.map(([, input]) => input.home))
+      .toEqual([{ home: null, transcriptPath: null, resumeOnly: false }])
+  })
+
   it('in a home nobody added: refused in words, before anything is stopped', async () => {
     const run = setup(byHand(join(root, 'stranger')))
     expect(await run.restart('a1')).toEqual({ ok: false, error: 'HOME_UNSUPPORTED',

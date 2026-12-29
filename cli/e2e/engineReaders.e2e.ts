@@ -11,6 +11,12 @@ type Agent = { id: string; sessionId: string; engine: Engine; processIdentity: u
 const rows = async (client: LocalClient) => (await client.request('agents_list', {})).agents as Agent[]
 const history = (client: LocalClient, agent: Agent) => client.request('session_get', { sessionId: agent.id, limit: 10 }, 15_000)
 
+/** The record Claude Code 2.1.357 wrote as its list set a model and a level: `Sonnet 5.6`, with `medium` effort. */
+const switched = (sessionId: string): object => {
+  const lines = readFileSync(new URL('../src/engines/claude/__fixtures__/restart-picker-2.1.357.jsonl', import.meta.url), 'utf8').split('\n')
+  return { ...JSON.parse(lines.find(line => line.includes('<local-command-stdout>Set model to `Sonnet 5.6`'))!), sessionId, timestamp: new Date().toISOString() }
+}
+
 async function create(d: IsolatedDaemon, client: LocalClient, engine: Engine): Promise<Agent> {
   const cwd = join(d.projectsDir, engine); mkdirSync(cwd, { recursive: true })
   const created = await client.request('agent_create', { engine, cwd, bypassPermission: true }, 90_000)
@@ -108,7 +114,7 @@ describe('Claude Code and Codex readers in their own processes', () => {
     const registry = JSON.parse(readFileSync(join(d.dataDir, 'registry.json'), 'utf8'))
     const bound = registry.find((row: any) => row.agentId === agent.id)
     const evidence = engine === 'claude'
-      ? { type: 'system', content: 'Set model to Sonnet\nSet effort level to high' }
+      ? switched(agent.sessionId)
       : { type: 'event_msg', payload: { type: 'thread_settings_applied', thread_settings: { model: 'gpt-6-luna', reasoning_effort: 'high' } } }
     process.kill(pid, 'SIGSTOP')
     try {
@@ -120,7 +126,7 @@ describe('Claude Code and Codex readers in their own processes', () => {
       expect((await rows(c)).find(row => row.id === agent.id)?.selectedModel).toBe(before)
       expect(d.corePid()).toBe(core)
     } finally { process.kill(pid, 'SIGCONT') }
-    const expected = `runtime-v1:${agent.id}:${engine}:${engine === 'claude' ? 'sonnet' : 'gpt-6-luna'}@high`
+    const expected = `runtime-v1:${agent.id}:${engine}:${engine === 'claude' ? 'sonnet@medium' : 'gpt-6-luna@high'}`
     await until('pending profile evidence after worker recovery', async () => (await rows(c)).find(row => row.id === agent.id)?.selectedModel === expected || null, 30_000, 100)
     const recovered = await c.request('models_list', { agentId: agent.id }, 15_000)
     expect(recovered.error, JSON.stringify(recovered)).toBeUndefined()

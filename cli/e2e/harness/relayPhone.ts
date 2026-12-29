@@ -9,7 +9,8 @@
  * - nothing is sent without a ready session: a send then says it did not go (`false`), and a request
  *   fails at once, so a message can be refused visibly but is never queued into nowhere.
  *
- * Everything it opened is kept in `frames`, in arrival order, across sessions.
+ * Everything it opened is kept in `frames`, in arrival order, across sessions; of a terminal's frames down, only the last
+ * number of each stream (`terminalSeen`).
  */
 import { randomUUID } from 'node:crypto'
 import { WebSocket } from 'ws'
@@ -39,6 +40,8 @@ export class RelayPhone {
   readonly sealed: PhoneFrame[] = []
   /** Frames the session refused to open: sealed for another session, replayed, or garbage. */
   dropped = 0
+  /** The last terminal frame's number down each stream, by stream: what an ack names. */
+  readonly terminalSeen = new Map<string, number>()
   /** How many sessions it has opened. */
   sessions = 0
   connId: string | null = null
@@ -69,7 +72,12 @@ export class RelayPhone {
       const timer = setTimeout(() => { fail(new Error('the phone could not open a session in time')) }, ms)
       const fail = (error: Error): void => { clearTimeout(timer); ws.terminate(); reject(error) }
       ws.on('message', (raw, binary) => {
-        if (binary) return
+        if (binary) {
+          // A terminal frame down: only its number is kept, for the phone's ack (`terminalSeen`).
+          const frame = crypto.ready ? crypto.decryptTerminal(Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer)) : null
+          if (frame) this.terminalSeen.set(frame.streamId, frame.seq)
+          return
+        }
         let frame: PhoneFrame
         try { frame = JSON.parse(raw.toString()) as PhoneFrame } catch { this.dropped++; return }
         if (!crypto.ready) {
@@ -153,8 +161,8 @@ export class RelayPhone {
     return true
   }
 
-  /** A terminal frame up the relay, sealed as the phone seals one (a key, a paste, an upload's chunk); the terminal's
-   *  frames down are still dropped. False when there is no session to send it on. */
+  /** A terminal frame up the relay, sealed as the phone seals one (a key, a paste, an upload's chunk); of the terminal's
+   *  frames down only their numbers are kept. False when there is no session to send it on. */
   sendBinary(frame: TerminalBinaryClear): boolean {
     if (!this.ready) return false
     const sealed = this.crypto!.encryptTerminal(frame)

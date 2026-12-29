@@ -125,22 +125,16 @@ class DevicesApp extends AppNotifier {
   final removeErrors = <String, String>{};
   final removed = <String>[];
 
-  /// The computers [deleteMachine] was asked for, and what it answers: null is done.
+  /// The computer each of [removed] was asked for as the key of.
+  final removedOf = <String>[];
+
+  /// The computers [deleteMachine] was asked for.
   final deleted = <String>[];
-  String? deleteError;
 
   @override
   Future<String?> deleteMachine(String machineId) async {
     deleted.add(machineId);
-    if (deleteError == null) {
-      rows = [
-        for (final r in rows)
-          if (r.member.machineId != machineId) r,
-      ];
-      devicesRevision++;
-      notifyListeners();
-    }
-    return deleteError;
+    return null;
   }
 
   /// When set, a removal waits on it — to see the page while the removal is in flight.
@@ -218,6 +212,7 @@ class DevicesApp extends AppNotifier {
   @override
   Future<String?> removeDevice(String pub, {String machineId = ''}) async {
     removed.add(pub);
+    removedOf.add(machineId);
     await removeGate?.future;
     final removeError = removeErrors[pub] ?? this.removeError;
     if (removeError == 'UNCONFIRMED') {

@@ -207,7 +207,7 @@ import { createAgentClosing, createCloseRequests, showsBeforeConversation } from
 import { answerConversationQuery, conversationReads } from './conversationQueries.js'
 import { createLaunchRequests } from './agents/launches.js'
 import { createAgentList } from './agents/list.js'
-import { createAgentUpdate } from './agents/update.js'
+import { changeRuntime, createAgentUpdate } from './agents/update.js'
 import { createEngineHooks, installEngineHooks, installOpencodePluginBeforeSpawn } from './engines/hooks.js'
 import { createCursorDiscovery } from './engines/cursorDiscovery.js'
 import { createStoreOf } from './transcripts/stores.js'
@@ -283,7 +283,7 @@ import { createUsageLink } from './usageLink.js'
 import type { UsageSnapshots } from './usageLink.js'
 import { usageTarget, validUsage, validUsageTarget, type AgentUsageTarget } from '../lib/agentUsageWire.js'
 import { RuntimeProfileState, type RuntimeModelOption } from '../lib/runtimeProfileState.js'
-import { createRuntimeProfiles } from './engines/runtimeProfiles.js'
+import { createRuntimeProfiles, type RuntimeProfiles } from './engines/runtimeProfiles.js'
 import { createRuntimeTransport } from './engines/runtimeTransport.js'
 import { RuntimeProfileController } from '../lib/runtimeControl.js'
 import { installTimestampedConsole, sid, errorKind, prepareLogFile, trimLogFile, LOG_CHECK_INTERVAL_MS, ts } from '../lib/log.js'
@@ -463,7 +463,7 @@ let usagePortRef: UsageSnapshots | null = null
 /** Set by runForeground once models can be asked: what an agent's frame says of its grid. */
 let gridAnnotationRef: ((grid: AgentGridTarget) => GridAnnotation | null) | null = null
 
-function projectFrame(s: RegisteredSession, selectedModel: string | null, modelNames: AgentFrameContext['modelNames'], workspace: string | null): Promise<AgentFrame> {
+function projectFrame(s: RegisteredSession, { selectedModel, ...modelNames }: ReturnType<RuntimeProfiles['shownModel']>, workspace: string | null): Promise<AgentFrame> {
   return agentFrame(s, {
     tokenUsage: usagePortRef?.get(s) ?? null,
     selectedModel,
@@ -559,6 +559,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   let searchGeneration = 0
   let restoreCancelled = (_agentId: string): boolean => false
   let launchCancelled = (_agentId: string): boolean => false
+  let stopping = false
   let restoreOnly: ((only: ReadonlySet<string>, current: () => boolean) => Promise<RestoreSummary>) | null = null
   const heldLaunches = createHeldLaunches({
     registry,
@@ -840,7 +841,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const runtimeProfiles = createRuntimeProfiles({
     local: new RuntimeProfileState(engine => isolatedRuntime(engine) ? undefined : inline?.runtimeFor(engine), id => registry.resolve(id)),
     handles: isolatedRuntime,
-    resolve: id => registry.resolve(id), transport: runtimeTransport, saveVersion: () => registry.saveVersion() })
+    resolve: id => registry.resolve(id), transport: runtimeTransport, saveProfile: () => registry.saveProfile() })
   const questionControls = createQuestionControls({
     handles: isolatedQuestionControl, inline: engine => inline?.questionControlFor(engine), resolve: id => registry.resolve(id),
     call: (service, method, payload, waitMs) => serviceLinksRef?.call(service, method, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
@@ -867,7 +868,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // Telling the app and the dial about agents (core/agents/events.ts). The socket is read when each
   // frame goes out: until it exists, frames are dropped, and start-up announces every agent again.
   const projectSession = (s: RegisteredSession): Promise<AgentFrame> =>
-    projectFrame(s, runtimeProfiles.selectedModel(s), runtimeProfiles.modelNames(s), runtimeProfiles.workspace(s))
+    projectFrame(s, runtimeProfiles.shownModel(s), runtimeProfiles.workspace(s))
   const agentEvents = createAgentEvents({
     sink: () => backendRef,
     terminalAvailable: (agentId) => registry.terminalAvailable(agentId),
@@ -1063,12 +1064,9 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     },
     // What a device or another machine asks of an agent here: the SAME handlers the backend socket
     // drives, called directly — the slash-command adaptation and the turn and question plumbing live there.
-    runtimeProfile: (session) => runtimeProfiles.selectedModel(session),
-    setRuntime: (agentId, model, effort) => {
-      const s = registry.resolve(agentId)
-      if (!s || !model) return
-      void runtimeController.setProfile(s.sessionId || agentId, `runtime-v1:${s.sessionId || agentId}:${s.engine}:${model}@${effort || 'auto'}`)
-    },
+    runtimeProfile: (session) => runtimeProfiles.shownModel(session).selectedModel,
+    setRuntime: (agentId, model, effort) => changeRuntime({
+      resolve: (id) => registry.resolve(id), update: backendRef?.agentUpdateProvider ?? null }, agentId, model, effort),
     // The window's `agent_create` for an experiment's agents (core/experimentQueries.ts).
     create: (request) => createForExperiment(backendRef?.onCreateAgent ?? null, request),
     // The window's `agent_close`, for the agent cleanup (services/agentCleanup.ts): createCoreApi lets it close only
@@ -1616,7 +1614,11 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // (core/questions.ts).
   const asking = createQuestions({
     questionControlFor: questionControls.forSession,
-    readQuestion: screens.question,
+    readQuestion: async (session, capture, cols) => {
+      const read = await screens.question(session, capture, cols)
+      void runtimeProfiles.chosen(session, read.chose)
+      return read
+    },
     resolve: (id) => registry.resolve(id),
     terminal: terminalControl,
     acquireTerminalControl,
@@ -2032,8 +2034,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const agentIdFor = (sessionId: string): string => registry.bySession(sessionId)?.agentId ?? sessionId
 
 
-  backend.runtimeProfileProvider = (session) => runtimeProfiles.selectedModel(session)
-  backend.modelNamesProvider = (session) => runtimeProfiles.modelNames(session)
+  backend.runtimeProfileProvider = (session) => runtimeProfiles.shownModel(session)
   backend.workspaceProvider = (session) => runtimeProfiles.workspace(session)
   backend.framePartsProvider = frameParts.forFrame
   // `harness remote` names the tile it was typed in by its pane; the registry knows whose it is (lib/terminalHandoff.ts).
@@ -2134,6 +2135,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     registry,
     send: frame => backend.send(frame),
     publishStoppedAgent: (saved, stoppedIn) => backend.publishStoppedAgent(saved, stoppedIn),
+    stopping: () => stopping,
     turnOpen: (sessionId) => turnStartedAt.has(sessionId),
     // The turn hooks are built further down; discovery, the one caller that asks, runs after they are. Were they not,
     // the end reads held: a stop goes untold rather than a quit ringing.
@@ -2226,6 +2228,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     sendCommander: frame => backend.sendCommander(frame),
     publishStoppedAgent: saved => backend.publishStoppedAgent(saved),
     restoreDegraded: (agentId) => restoreFailed || restoreUnsurveyed.has(agentId),
+    stopping: () => stopping,
     terminals,
   })
   // HARNESSD_TEST_SLOW_PROBE_MS holds each discovery probe for up to that long, at random, before it is
@@ -2387,6 +2390,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     tell: turnBeats.tell,
     awaitDialog: (sessionId) => questionWatcher.awaitDialog(sessionId),
     startHeartbeat,
+    turnStarted: (sessionId) => turnStartedAt.get(sessionId),
   })
   turnHooksRef = turnHooks
   // Which agent a hook belongs to, and what a SessionEnd means (core/engines/hooks.ts).
@@ -2414,7 +2418,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     // reviews, the phone's sign-in code, `harness pair`, `group`, `devices`, …).
     onServiceRoute: (path, request, localOk, socket) => serviceRoutes.answer(path, request, localOk, socket),
     resolveHookAgent: engineHooks.resolveHookAgent,
-    hookViaSharedProcess: engineHooks.hookViaSharedProcess,
+    readProcessTable: engineHooks.readProcessTable,
     hookAdmissionBlocked: id => launchCancelled(id),
     onAdmissionHeld: engineHooks.onAdmissionHeld,
     onAdmissionStop: attach.holdAdmissionStop,
@@ -2429,7 +2433,12 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     // What the engines' own hooks say about a turn (core/turns/turnHooks.ts).
     onTurnStart: turnHooks.onTurnStart,
     onToolStart: turnHooks.onToolStart,
-    onTurnStop: turnHooks.onTurnStop,
+    onTurnStop: ({ effort, ...stop }) => {
+      turnHooks.onTurnStop(stop)
+      const session = effort ? registry.resolve(stop.sessionId) : undefined
+      if (session) void runtimeProfiles.stopped(session, effort!, stop.firedAt, watcher.caughtUp(stop.sessionId))
+    },
+    turnShown: turnHooks.turnShown,
     onPersonWait: turnHooks.onWait,
     onSubagent: turnHooks.onSubagent,
     // A paneless agent's event goes on to the devices process and stays nowhere in the core; no devices, no forward.
@@ -2984,6 +2993,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const watchNewPane = createPaneWatcher({
     registry,
     revision: restoreRevision, cancelled: launchCancelled,
+    stopping: () => stopping,
     announceSession,
     triggerHint: async (runtime, engine) => { await agentReconciler.triggerHint(runtime, engine) },
     captureTerminal,
@@ -3443,6 +3453,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   /** Stopping for good — removed from the account, or connected from elsewhere: tell harnessd's master,
    *  which restarts any other exit (harnessd/protocol.ts). */
   const shutdown = async (signal: string): Promise<void> => {
+    stopping = true
     heldLaunches.close()
     installedHooks?.close()
     externalResumes?.stop()

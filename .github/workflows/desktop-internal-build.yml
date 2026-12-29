@@ -16,8 +16,8 @@ name: Desktop internal build
 # summary says how); the upload step drops the release's year-long cache headers so a deletion sticks.
 #
 # Built by the release's own code, so it IS what a release would ship, flags aside:
-# scripts/build-macos-variants.py compiles once and pins each renderer (Intel on Skia, Apple Silicon
-# on Impeller). The same release uploader signs, notarizes, staples, checks Gatekeeper and uploads
+# scripts/build-macos-variants.py compiles once, pins each renderer (Intel on Skia, Apple Silicon
+# on Impeller) and signs both. The same release uploader notarizes, staples, checks Gatekeeper and uploads
 # to separate internal paths. Both variants' downloads are verified before links are handed out.
 # test_build=true exercises this complete path, then deletes only the run's disposable objects.
 #
@@ -75,7 +75,7 @@ jobs:
       run:
         working-directory: desktop
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0   # release-desktop.sh reads every tag and checks HEAD is on the branch
           sparse-checkout: |
@@ -128,7 +128,7 @@ jobs:
       run:
         working-directory: desktop
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Match the release's complete Desktop source and packaging inputs.
           sparse-checkout: |
@@ -164,11 +164,11 @@ jobs:
       # setup to do. Federation is the only path: the GCP_SA_KEY fallback and the key behind it were
       # retired on 2026-09-17. Do not reintroduce a key.
       - name: Authenticate to GCP (workload identity federation)
-        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
-      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
+      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2.2.1
         with:
           # Avoid copying the SDK into a local cache this hosted job discards.
           skip_tool_cache: ${{ runner.environment == 'github-hosted' }}
@@ -219,7 +219,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: macos-build-timings

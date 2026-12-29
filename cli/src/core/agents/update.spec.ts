@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentFrame } from '../../lib/agentFrame.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { RuntimeProfileControlError } from '../../lib/runtimeProfileController.js'
-import { AGENT_OPENED_THROTTLE_MS, createAgentUpdate, type AgentUpdateDeps } from './update.js'
+import { AGENT_OPENED_THROTTLE_MS, changeRuntime, createAgentUpdate, type AgentUpdateDeps } from './update.js'
 
 /**
  * `agent_update`, answered by the core: a rename, a model and effort, or an app opening the agent. The
@@ -191,6 +191,33 @@ describe('authority across durable update waits', () => {
     expect(heard).toEqual([['reply', { error: 'AGENT_CHANGED' }]])
     expect(deps.clients.send).not.toHaveBeenCalled()
     expect(deps.clients.sendCommander).not.toHaveBeenCalled()
+  })
+})
+
+// #6412: a dial's change went by a way of its own, under the session's id. The choices it is held against carry the
+// agent's, so once an agent had a session none matched: 6 of 6 refused, and only the daemon's log said so.
+describe('a model change a device asks for', () => {
+  const change = (over: Partial<AgentUpdateDeps> = {}, agent: RegisteredSession | null = row()) => {
+    const { deps } = setup(over, agent)
+    return { deps, ask: (model?: string, effort?: string) => changeRuntime({ resolve: () => agent ?? undefined, update: createAgentUpdate(deps).agentUpdate }, 'a1', model, effort) }
+  }
+
+  it('goes the window\'s way, under the agent\'s id, and is kept for its relaunch as the window\'s is', async () => {
+    const { deps, ask } = change()
+    expect(await ask('sonnet', 'medium')).toEqual({ ok: true })
+    expect(deps.onRuntimeProfileUpdate).toHaveBeenLastCalledWith('a1', 'runtime-v1:a1:claude:sonnet@medium')
+    expect(deps.registry.setLaunchModel).toHaveBeenLastCalledWith('a1', { model: 'sonnet', effort: 'medium' }, expect.any(Object))
+    // The dial sends back what it was offered: a model in the wire's own escapes, and no effort for one without any.
+    expect(await ask('opus%5B1m%5D')).toEqual({ ok: true })
+    expect(deps.onRuntimeProfileUpdate).toHaveBeenLastCalledWith('a1', 'runtime-v1:a1:claude:opus%5B1m%5D@auto')
+  })
+
+  it('answers why when it did not happen: refused, no such agent, no model named, or nothing that takes one yet', async () => {
+    const busy = change({ onRuntimeProfileUpdate: async () => { throw new RuntimeProfileControlError('BUSY') } })
+    expect(await busy.ask('opus', 'high')).toEqual({ ok: false, error: 'BUSY' })
+    expect(await change({}, null).ask('opus', 'high')).toEqual({ ok: false, error: 'AGENT_NOT_FOUND' })
+    expect(await change().ask()).toEqual({ ok: false, error: 'INVALID_RUNTIME_PROFILE' })
+    expect(await changeRuntime({ resolve: () => row(), update: null }, 'a1', 'opus')).toEqual({ ok: false, error: 'UNSUPPORTED' })
   })
 })
 

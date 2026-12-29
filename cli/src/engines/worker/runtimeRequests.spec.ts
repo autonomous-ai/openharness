@@ -11,6 +11,8 @@ const context = (engine: 'claude' | 'codex' = 'claude'): RuntimeContext => ({
   session: { agentId: 'agent', sessionId: 'session', engine, model: null, cliVersion: '2.1.209', cwd: null, transcriptPath: null, codexHome: null },
   state: blankRuntimeState(),
 })
+/** A command's output, in the record Claude Code writes for it. */
+const printed = (words: string) => ({ type: 'user', message: { content: `<local-command-stdout>${words}</local-command-stdout>` } })
 const failure = (error: string, retryable = true) => ({ version: 1, error, retryable })
 const deferred = <T>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(r => { resolve = r }); return { promise, resolve } }
 const target = (ctx: RuntimeContext, model = 'opus', effort = 'high') => {
@@ -42,7 +44,7 @@ describe('runtime worker contract', () => {
     for (const engine of ['claude', 'codex'] as const) {
       const ctx = context(engine), adapter = runtimeFor(engine)!
       const raw = engine === 'claude'
-        ? { type: 'assistant', version: '2.1.209', message: { model: 'claude-opus-5', content: 'Set effort level to high' } }
+        ? { type: 'assistant', version: '2.1.209', effort: 'high', message: { model: 'claude-opus-5', content: 'Done.' } }
         : { type: 'turn_context', payload: { model: 'gpt-6-astra', effort: 'persistent', collaboration_mode: { mode: 'plan' } } }
       const operation: RuntimeOperation = { kind: 'records', records: [adapter.decode(raw)!] }
       const before = structuredClone(ctx)
@@ -66,7 +68,7 @@ describe('runtime worker contract', () => {
     expect(transcriptFields(adapter, ctx.session, JSON.stringify(raw))).toEqual(['model'])
     expect(ctx.state.model).toBeNull()
     expect(ctx.control.modelConfirmed).toBe(false)
-    const unknown = adapter.decode({ content: 'Set model to ' + 'x'.repeat(2_000_000) })!
+    const unknown = adapter.decode(printed('Set model to ' + 'x'.repeat(2_000_000)))!
     expect(JSON.stringify(unknown).length).toBeLessThan(200)
     adapter.reduce(ctx, unknown)
     expect(ctx.state.model).toBe('opus')
@@ -82,16 +84,16 @@ describe('runtime worker contract', () => {
     ctx.control = { target: target(ctx), before: null, modelConfirmed: false, effortConfirmed: false }
     expect(await t.requests[RUNTIME_CAPABILITIES]({ version: 1 }, who)).toEqual({ version: 1, runtime: 1, engine: 'claude' })
     expect(t.load).not.toHaveBeenCalled()
-    const data = t.adapter.decode({ content: 'Set model to Opus\nSet effort level to high' })!
-    const reply = await t.send({ context: ctx, operation: { kind: 'records', records: [data] } })
+    const records = ['Set model to Opus', 'Set effort level to high'].map((words) => t.adapter.decode(printed(words))!)
+    const reply = await t.send({ context: ctx, operation: { kind: 'records', records } })
     expect(reply.answer.control).toMatchObject({ modelConfirmed: true, effortConfirmed: true })
     expect(ctx.control.modelConfirmed).toBe(false)
     const legacyTarget = { ...ctx.control.target, sessionId: ctx.session.sessionId }
     legacyTarget.id = encodeRuntimeProfile(legacyTarget)
     const legacy = { ...ctx, control: { ...ctx.control, target: legacyTarget } }
-    const legacyReply = await t.send({ context: legacy, operation: { kind: 'records', records: [data] } })
+    const legacyReply = await t.send({ context: legacy, operation: { kind: 'records', records } })
     expect(legacyReply.answer.control.target).toEqual(legacyTarget)
-    expect(runtimeAnswer(legacyReply.answer, legacy, { kind: 'records', records: [data] })).toBe(true)
+    expect(runtimeAnswer(legacyReply.answer, legacy, { kind: 'records', records })).toBe(true)
     expect((await t.send({ operation: { kind: 'config' } })).answer.state.effort).toBe('high')
     // The settings fill an effort the session has not shown; one it has (a reply's, a pane's) stays (#1966 review).
     const shown = context()
@@ -151,6 +153,7 @@ describe('runtime worker contract', () => {
     const ctx = context()
     for (const bad of [undefined, [], {}, { ...ctx, session: { ...ctx.session, engine: 'codex' } },
       { ...ctx, session: { ...ctx.session, cwd: 'relative' } }, { ...ctx, state: { ...ctx.state, observedAt: Infinity } },
+      ...['high', [''], [5], Array(33).fill('high')].map(ran => ({ ...ctx, state: { ...ctx.state, ran } })),
       { ...ctx, session: { ...ctx.session, launchModel: 'xhigh' } }, { ...ctx, session: { ...ctx.session, launchModel: { model: 1, effort: null } } },
       { ...ctx, session: { ...ctx.session, launchModel: { model: 'opus', effort: 7 } } },
       { ...ctx, control: { target: target(ctx), before: null, modelConfirmed: true } },

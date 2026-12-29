@@ -49,6 +49,13 @@ describe('companion readiness before its first message', () => {
       CLAUDE_READY.replace('Opus 5.5', 'Sonnet 5.5 with low effort')))).toMatchObject({ model: 'sonnet', effort: 'low' })
     expect(parseRuntimeProfile(await readStartupProfile(value,
       CLAUDE_READY + '\n⎿ Set model to Sonnet 5.5\n❯ '))?.model).toBe('sonnet')
+    // Claude Code 2.1.357's own words, without their backticks, as its screen draws them.
+    const drawn = async (line: string) => parseRuntimeProfile(await readStartupProfile(value, `${CLAUDE_READY}\n  ⎿  ${line}\n\n❯ `))
+    expect(await drawn('Set model to Sonnet 5.6 for this session only with medium effort')).toMatchObject({ model: 'sonnet', effort: 'medium' })
+    expect(await drawn('Set model to Sonnet 5.6 and saved as your default for new sessions with high effort')).toMatchObject({ model: 'sonnet', effort: 'high' })
+    // A narrow pane breaks the line: the model still stands.
+    expect((await drawn('Set model to Sonnet 5.6 for this session only with\n     medium effort'))?.model).toBe('sonnet')
+    expect((await drawn('Set model to Sonnet\n     5.6 and saved as your default for new sessions'))?.model).toBe('sonnet')
     // The ordinary cache still refuses the shared empty engine-session ID.
     const profiles = new RuntimeProfileManager()
     profiles.ingestPane(value, CLAUDE_READY)

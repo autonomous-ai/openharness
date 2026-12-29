@@ -966,7 +966,7 @@ void main() {
       ),
       (
         _refused('history_apart'),
-        'Work keeps its history on another disk. Still on System default.',
+        'Work keeps its own history. Still on System default.',
         ['Not now'],
       ),
       (

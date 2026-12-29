@@ -14,7 +14,7 @@
  * It reads the core only through `CoreApi`.
  */
 import { env } from '../config/env.js'
-import { FAIL, later, type CoreApi, type PortFallbacks, type RouteAnswer, type SendResult, type ForkResult } from '../core/api.js'
+import { FAIL, later, type CoreApi, type PortFallbacks, type RouteAnswer, type SendResult, type ForkResult, type RuntimeChange } from '../core/api.js'
 import { DeviceFleet } from '../device/deviceFleet.js'
 import { DeviceLink, SESSION_GONE } from '../device/deviceLink.js'
 import type { MachineListCache } from '../device/machineList.js'
@@ -63,7 +63,7 @@ export interface FleetRouting {
   answerReviewed(answer: ReviewedAnswer, handing?: () => void): Promise<AnswerReceipt>
   /** False when refused, as `stopTurn`. */
   answer(agentId: string, requestId: string, answers: Record<string, string>): boolean | Promise<boolean>
-  updateAgent(agentId: string, model?: string, effort?: string): void
+  updateAgent(agentId: string, model?: string, effort?: string): Promise<RuntimeChange>
   recentSummaries(agentId: string): Promise<Array<{ recap: string; text: string; ask: string; fullText?: string }>>
   recentAsks(agentId: string): Promise<string[]>
   listModels(agentId: string): Promise<string[]>
@@ -126,7 +126,7 @@ export const FLEET_FALLBACKS: PortFallbacks<Fleet> = {
   stop: undefined,
   listMachines: later(FAIL), listAgentsFlat: later(FAIL), activityTimes: later(FAIL), agentTotal: FAIL, describe: FAIL, noteAgent: FAIL,
   machineOf: FAIL, knows: FAIL, isLocalAgent: FAIL, sendTurn: FAIL, lastRouted: FAIL, spokeTo: FAIL, stopTurn: FAIL,
-  canSpeakQuestion: FAIL, answerReviewed: later(FAIL), answer: FAIL, updateAgent: FAIL, recentSummaries: later(FAIL),
+  canSpeakQuestion: FAIL, answerReviewed: later(FAIL), answer: FAIL, updateAgent: later(FAIL), recentSummaries: later(FAIL),
   recentAsks: later(FAIL), listModels: later(FAIL), forkAgent: later(FAIL), hasLane: FAIL, online: later(FAIL),
   select: later(FAIL), release: FAIL,
 }

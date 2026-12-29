@@ -10,6 +10,7 @@ import { sameProcessIdentity } from '../lib/terminalRuntime.js'
 import { terminalActionNotStarted, terminalEnterWithheld, TERMINAL_LEASE_REFUSED, type SubmitOptions, type TerminalActionResult } from '../lib/terminalTypes.js'
 import { MoveGate } from '../lib/hostMove/gate.js'
 import { CLAUDE_REWIND_LIST } from '../lib/__fixtures__/rewindPickers.js'
+import { sessionBinding } from './engines/sessionBinding.js'
 import { createInput, createKeyRequest, messageWriter, type InputDeps } from './input.js'
 import { LeftInBox, MARK_MAX_MS, MAX_STOPS } from './leftInBox.js'
 
@@ -36,7 +37,7 @@ function agent(engine: 'claude' | 'codex' | 'agy') {
   const t = { box: '', /** What a connected IDE has open, drawn before what the box holds. */ chip: '', dialog: null as string | null, readable: true, sent: [] as string[], keys: [] as string[], captures: 0,
     working: false, queue: [] as string[], began: undefined as ((text: string) => void) | undefined, stopped: undefined as ((key: string) => void) | undefined,
     session: { agentId: 'a1', engine, sessionId: 's1', boundAt: 1, processIdentity: { pid: 1, startMarker: 'one' }, runtimes: [] } as unknown as RegisteredSession,
-    enterLease: true, deaf: false, leased: undefined as (() => void) | undefined, /** The box is read, before its one Enter as words sent again (#6394). */ sized: undefined as (() => void) | undefined,
+    /** A screen is read only for the record as it stands, as core/engines/screens.ts does. */ fenced: false, enterLease: true, deaf: false, leased: undefined as (() => void) | undefined, /** The box is read, before its one Enter as words sent again (#6394). */ sized: undefined as (() => void) | undefined,
     /** The transcript's lines not yet read, read now (Watcher.pollSession): the turn's record as the core sees it. */
     drain: async (_sessionId: string): Promise<void> => {},
     /** A message's paste gets the pane's lease. `at`: told of each step on its way there. */
@@ -55,7 +56,8 @@ function agent(engine: 'claude' | 'codex' | 'agy') {
     return t.working ? screen.replace(/^(.*Done\.\n\n)(?:✻ Brewed.*\n\n)?/, (_all, said: string) => said + atWorkOf[engine](t.queue)) : screen
   }
   const deps = {
-    readScreen: readInlineScreen, submission: inlineSubmission, resolve: () => t.session,
+    readScreen: (async (session, capture) => t.fenced && sessionBinding(session) !== sessionBinding(t.session) ? null : readInlineScreen(session, capture)) as typeof readInlineScreen,
+    submission: inlineSubmission, resolve: () => t.session,
     // As the registry keeps it (`setWordsInBox`): on the row alone, and only of the row's own process.
     mark: (_id: string, mark: WordsInBox | null): void => {
       if (!t.session || (mark && !sameProcessIdentity(mark.process, t.session.processIdentity))) return
@@ -121,6 +123,99 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
     expect(a.t).toMatchObject({ box: '', sent: ['the first ask'] })
     expect(await a.write('a1', 'the second ask')).toEqual(ok)
     expect(a.t.sent).toEqual(['the first ask', 'the second ask'])
+  })
+
+  // The core's own reader answers for the record it is given, as it stands; the row a restart publishes is a new one (#6417).
+  const restarting = (coming: Partial<RegisteredSession> = { launch: { state: 'ready' }, awaitsEngine: '4242:1766000000' }) => {
+    const a = agent(engine)
+    a.t.fenced = true
+    const published = a.t.session
+    a.t.session = { ...published, processIdentity: null, ...coming }
+    const seen = (pid: number, bound: Partial<RegisteredSession> = {}): void => {
+      a.t.session = { ...published, launch: { state: 'ready' }, processIdentity: { pid, startMarker: String(pid) } as never, ...bound }
+    }
+    return { ...a, seen }
+  }
+
+  // An agent restored after its computer or terminal server went keeps its conversation too, its launch starting.
+  it.each<[string, Partial<RegisteredSession> | undefined, Partial<RegisteredSession>]>([
+    ['a restart waits for its engine', undefined, {}],
+    ['a restart waits for its engine, which opens a new conversation', undefined, { sessionId: 's2', boundAt: 2 }],
+    ['a restored agent waits for its engine', { launch: { state: 'starting' } }, {}],
+  ])('typed as %s, it is sent once that is seen, and the next message by itself', async (_what, coming, bound) => {
+    vi.useFakeTimers()
+    try {
+      const a = restarting(coming)
+      a.whileTyping(() => a.seen(2, bound))
+      const send = async (text: string) => { const sent = a.write('a1', text); await vi.advanceTimersByTimeAsync(10_000); return sent }
+      const first = await send('the first ask')
+      a.whileTyping()
+      // Its screen is never read as the old conversation's: the Enter waits for the next look, which sends the words first.
+      if (bound.sessionId) expect(await send('the second ask')).toMatchObject({ dispatch: 'not_started', reason: LEFT_IN_BOX })
+      else expect(first).toEqual(ok)
+      await send('the second ask')
+      expect(a.t.sent).toEqual(['the first ask', 'the second ask'])
+    } finally { vi.useRealTimers() }
+  })
+
+  // A row changes in place: read under it as it now stands, the box another process drew took the Enter.
+  it('typed into one process, its Enter never goes to another that took its place meanwhile', async () => {
+    vi.useFakeTimers()
+    try {
+      const a = agent(engine)
+      a.whileTyping(() => { a.t.session.processIdentity = { pid: 2, startMarker: 'two' } as never })
+      const written = a.write('a1', 'the first ask')
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await written).toMatchObject({ reason: 'enter_withheld:screen_unreadable' })
+      expect(a.t.sent).toEqual([])
+      // Claude Code's permission over a box with exactly these words lets their Enter in, in their own process alone.
+      const over = agent(engine)
+      over.whileTyping(() => {
+        over.t.session.processIdentity = { pid: 2, startMarker: 'two' } as never
+        over.t.dialog = readFileSync(new URL('../engines/claude/__fixtures__/draft-permission-2.1.358-80x24.txt', import.meta.url), 'utf8').replace('half a made-up sentence', 'the first ask')
+      })
+      const third = over.write('a1', 'the first ask')
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await third).toMatchObject({ reason: expect.stringContaining('enter_withheld:') })
+      expect(over.t.sent).toEqual([])
+      const b = restarting()
+      // Its first engine is seen, on a screen not read yet; then another's.
+      b.t.readable = true
+      b.whileTyping(() => { b.t.readable = false; b.seen(2); setTimeout(() => { b.t.readable = true; b.t.session.processIdentity = { pid: 3, startMarker: '3' } as never }, 1_000) })
+      const second = b.write('a1', 'the first ask')
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await second).toMatchObject({ reason: 'enter_withheld:screen_unreadable' })
+      expect(b.t.sent).toEqual([])
+    } finally { vi.useRealTimers() }
+  })
+
+  it.each<[string, Partial<RegisteredSession> | undefined, Partial<RegisteredSession>]>([
+    ['no engine was on its way', { launch: { state: 'ready' } }, {}],
+    ['the agent is in another pane since', undefined, { tmuxPane: '%10' }],
+  ])('typed with no process named, it is no later one\'s when %s', async (_what, coming, bound) => {
+    const a = restarting(coming)
+    a.t.box = 'the first ask'
+    a.left.typed(a.t.session, 'the first ask')
+    a.seen(2, bound)
+    expect(await a.left.look('a1')).toEqual({ end: 'lost' })
+    expect(a.t).toMatchObject({ box: 'the first ask', sent: [], keys: [] })
+  })
+
+  it('typed as a restart waits for its engine, it stays that engine\'s: never the next one\'s, nor sent there', async () => {
+    const a = restarting()
+    a.t.box = 'the first ask'
+    a.left.typed(a.t.session, 'the first ask')
+    a.t.enterLease = false
+    a.seen(2)
+    // Marked for the next daemon at once, whatever is open over the box.
+    a.t.dialog = permission
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_IN_BOX })
+    expect(a.t.session.wordsInBox).toMatchObject({ process: { pid: 2 } })
+    a.t.dialog = null
+    a.t.enterLease = true
+    a.seen(3)
+    expect(await a.left.look('a1')).toEqual({ end: 'lost' })
+    expect(a.t).toMatchObject({ box: 'the first ask', sent: [], keys: [] })
   })
 
   it('waits for a dialog to close, pressing nothing into it', async () => {

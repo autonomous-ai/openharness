@@ -1239,11 +1239,10 @@ class _SwarmScreenState extends State<SwarmScreen> {
       _closeSearch();
     }
     _commands[id]?.call();
-    // A command that moved the keyboard (a pane, a tab) has it now: Linux hands on the keys
-    // typed right behind its key before Flutter's microtask would move the focus, and a Return
-    // among them sent the old pane's line (#6298). Windows hands on a key only once the last is
-    // typed.
-    if (defaultTargetPlatform != TargetPlatform.windows) {
+    // A command that moved the keyboard (a pane, a tab) has it now on macOS, which keeps letters
+    // on their way by the click's time. On Linux, opening the new input at once typed letters
+    // still on their way into the new pane, so the focus moves at Flutter's microtask (#6298).
+    if (defaultTargetPlatform == TargetPlatform.macOS) {
       FocusManager.instance.applyFocusChangesIfNeeded();
     }
   }

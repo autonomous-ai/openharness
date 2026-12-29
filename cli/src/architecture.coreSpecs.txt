@@ -303,6 +303,7 @@ engines/agy/messages.spec.ts
 engines/agy/pane.spec.ts
 engines/agy/subagentPermission.spec.ts
 engines/agy/submission.spec.ts
+engines/agy/turnIdentity.spec.ts
 engines/agy/waitingCommands.spec.ts
 engines/agy/wrappedRows.spec.ts
 engines/approvalKnown.spec.ts
@@ -310,6 +311,7 @@ engines/approvalRules.spec.ts
 engines/besideRecord.spec.ts
 engines/claude/backgroundCommands.spec.ts
 engines/claude/cappedDraft.spec.ts
+engines/claude/chosenLevel.spec.ts
 engines/claude/dialogCaptures.spec.ts
 engines/claude/firstRunTheme358.spec.ts
 engines/claude/hiddenAnswers.spec.ts
@@ -335,15 +337,20 @@ engines/codex/screenHolds.spec.ts
 engines/codex/subagent.spec.ts
 engines/codex/waitingQuestions.spec.ts
 engines/commandWidth.spec.ts
+engines/commandcode/turnIdentity.spec.ts
+engines/copilot/turnIdentity.spec.ts
 engines/cursor/home.spec.ts
 engines/cursor/localE2e.spec.ts
 engines/cursor/pendingTasks.spec.ts
 engines/cursor/subagent.spec.ts
+engines/cursor/turnIdentity.spec.ts
 engines/devin/reader.spec.ts
+engines/devin/turnIdentity.spec.ts
 engines/discoveries.spec.ts
 engines/discovery.golden.spec.ts
 engines/dshLaunchShapes.golden.spec.ts
 engines/exactResume.golden.spec.ts
+engines/grok/turnIdentity.spec.ts
 engines/hermes/backgroundCommands.spec.ts
 engines/hermes/contract.spec.ts
 engines/hermes/reader.spec.ts
@@ -475,6 +482,7 @@ engines/resumeRepairs.spec.ts
 engines/resumeTranscript.spec.ts
 engines/screenQuestionMask.spec.ts
 engines/sessionStore.golden.spec.ts
+engines/stopRules.turnIdentity.spec.ts
 engines/transcriptBindings.spec.ts
 engines/transcriptReads.golden.spec.ts
 engines/windowsHomes.spec.ts
@@ -770,6 +778,7 @@ lib/paneEngineProcess.spec.ts
 lib/paneOwnServer.spec.ts
 lib/paneQuestionMask.spec.ts
 lib/paneServers.spec.ts
+lib/pasteDropFiles.spec.ts
 lib/pasteOnScreen.spec.ts
 lib/pasteText.spec.ts
 lib/pathContainment.spec.ts
@@ -951,6 +960,7 @@ lib/terminalBinary.spec.ts
 lib/terminalClose.real.spec.ts
 lib/terminalEnvironment.spec.ts
 lib/terminalHandoff.spec.ts
+lib/terminalP2pMove.spec.ts
 lib/terminalP2pTurnEnd.spec.ts
 lib/terminalRuntime.spec.ts
 lib/terminalServerReplaced.spec.ts

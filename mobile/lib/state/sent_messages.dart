@@ -237,8 +237,8 @@ class _Message {
 }
 
 class _Agent {
-  _Agent(this.key, VoidCallback changed)
-    : attachments = BoxAttachments(changed);
+  _Agent(this.key, VoidCallback changed, DateTime Function() now)
+    : attachments = BoxAttachments(changed, now: now);
 
   final _Key key;
 
@@ -728,7 +728,7 @@ class SentMessages extends ChangeNotifier {
   /// asked for the new one here. It may have what was sent since, which is looked for once it rests.
   void engineGone(String machineId, String agentId, {DateTime? asked}) {
     if (_agents[(machineId: machineId, agentId: agentId)] case final agent?) {
-      agent.attachments.leave(agent.attachments.inPrompt);
+      agent.attachments.promptGone(asked: asked);
       _promptGone(agent, until: asked);
       _lookAtRest(agent, until: asked);
     }
@@ -969,7 +969,7 @@ class SentMessages extends ChangeNotifier {
     Attached what, {
     required String path,
     required String name,
-    required Future<UploadEnd> Function() paste,
+    required Future<UploadEnd> Function()? paste,
   }) => attachments(machineId, agentId)
     ..follow(session(machineId, agentId))
     ..add(what, path: path, name: name, paste: paste);
@@ -1062,7 +1062,7 @@ class SentMessages extends ChangeNotifier {
   }
 
   _Agent _agent(_Key key) =>
-      _agents.putIfAbsent(key, () => _Agent(key, notifyListeners));
+      _agents.putIfAbsent(key, () => _Agent(key, notifyListeners, _now));
 
   (_Agent, _Message)? _find(Object? id, [String? machineId]) {
     for (final agent in _agents.values) {

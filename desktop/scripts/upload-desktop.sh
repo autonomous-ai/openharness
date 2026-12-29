@@ -166,7 +166,7 @@ source "$APP_DIR/../cli/scripts/lib/gcs.sh"
 
 command -v python3 >/dev/null 2>&1 || { echo "error: python3 not found" >&2; exit 1; }
 if [ "$UPLOAD_PACKAGED" -eq 0 ]; then
-  command -v flutter >/dev/null 2>&1 || { echo "error: flutter not found" >&2; exit 1; }
+  [ "$DO_BUILD" -eq 0 ] || command -v flutter >/dev/null 2>&1 || { echo "error: flutter not found" >&2; exit 1; }
   if [ "$DO_NOTARIZE" -eq 1 ]; then
     command -v xcrun >/dev/null 2>&1 || { echo "error: xcrun not found — install Xcode command line tools" >&2; exit 1; }
   fi

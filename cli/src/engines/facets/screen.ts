@@ -194,6 +194,9 @@ export interface QueuedReading {
  *  `linked`: an approval's own rows that hold a link, so its yes is the computer's (engines/kit/questionPane.ts `heldCard`). */
 export interface FoundDialog { view: QuestionView | ReviewView; at: number; start?: number; spaced?: ReadonlySet<string>; drawn?: string | null; once?: FoundDialog; linked?: string }
 export interface ScreenReading {
+  /** The level the engine says the person just chose, in its own notice, which stands some seconds; null, one whose words
+   *  the reader doesn't know. Absent with no such notice. For an engine with no record of it (Claude Code in a turn, #6412). */
+  chose?: string | null
   activity: { label: string; indicator: string } | null
   busy: boolean
   stoppedGoal: boolean
@@ -240,8 +243,8 @@ export interface ScreenReading {
 }
 /** What the question watcher reads of a pane: a question to answer, a dialog the person answers in the terminal, or
  *  a question queued while the turn goes on (#5520). */
-export type PaneAsk = Pick<ScreenReading, 'question' | 'dialog' | 'queued'>
+export type PaneAsk = Pick<ScreenReading, 'question' | 'dialog' | 'queued' | 'chose'>
 export interface EngineScreen {
-  /** [cols]: how wide the pane is, where its terminal said it with the text: a question's reader alone is told. */
+  /** [cols]: how wide the pane is, where its terminal said it with the text: a question's reader alone is told, and the one of a chosen level. */
   inspect(capture: string, cols?: number): ScreenReading
 }

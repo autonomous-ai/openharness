@@ -39,7 +39,7 @@ describe('the environment harness start gives the daemon', () => {
   // Read through a parameter, so the read-coverage test cannot see them (decisions 3, 6, 7 and 9).
   it.each(['CURSOR_CONFIG_DIR', 'CURSOR_DATA_DIR', 'OPENCODE_DB', 'OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR', 'KILO_DB',
     'GRID_HOME', 'GRID_CONTROL_PLANE_URL', 'LLAMA_SERVER', 'HC_SOCKET', 'SSH_CONNECTION', 'ZDOTDIR', 'WSL_DISTRO_NAME',
-    'XAUTHORITY', 'npm_config_prefix', 'BROWSER'])('keeps the setting %s', (name) => {
+    'WSL_INTEROP', 'XAUTHORITY', 'npm_config_prefix', 'BROWSER'])('keeps the setting %s', (name) => {
     expect(startEnvironment({ [name]: 'x' }, 'linux')).toEqual({ [name]: 'x' })
   })
   it('keeps the sockets the raise finds sway and Hyprland by', () => {

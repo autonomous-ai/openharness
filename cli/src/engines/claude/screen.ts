@@ -1,4 +1,4 @@
-import { activity, backgroundCommands, backgroundTasks, ownTurn } from './activity.js'
+import { activity, backgroundCommands, backgroundTasks, chosenLevel, ownTurn } from './activity.js'
 import type { EngineScreen, FoundDialog, PaneTakeover, PaneView, QuestionView } from '../facets/screen.js'
 import { claudeBox, claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi, stripColours } from '../kit/pane.js'
 import { approves, askBar, cells, claudeTop, heldCard, isApprovalDialog, leastCells, locateQuestionPane, mostCells, offersApproval, parseRow, SCROLLED_RE } from '../kit/questionPane.js'
@@ -487,8 +487,8 @@ export const screen: EngineScreen = {
     const background = reading.busy ? 0 : backgroundCommands(capture)
     // At a dialog over words, or a plan behind them, the turn is what waits, and the dialog tells it: a row of one before it
     // can stand at the edge.
-    const turn = overDraft(capture) ? undefined : ownTurn(capture)
-    return { ...reading, ...(background > 0 && { background }), ...(turn && { turn }) }
+    const turn = overDraft(capture) ? undefined : ownTurn(capture), chose = chosenLevel(capture, cols)
+    return { ...reading, ...(background > 0 && { background }), ...(turn && { turn }), ...(chose !== undefined && { chose }) }
   },
 }
 

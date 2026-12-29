@@ -82,6 +82,12 @@ interface StoreReader {
   paneDue?(): boolean
 }
 
+/** A turn that started, ended or changed hands is a new turn identity: a close the core asked about an older one is stale.
+ *  What a Stop rule's `oneTurnIdentity` says of an engine is proven by it (engines/<engine>/turnIdentity.spec.ts). */
+export function turnMoved(wasOpen: boolean, open: boolean, events: readonly LiveEvent[]): boolean {
+  return open !== wasOpen || events.some(event => event.type === 'turn_started' || event.type === 'turn_ended')
+}
+
 /** A pane read idle stays quiet for this long unless the stream has something new (engines/openclaw/live.ts). */
 const QUIET_PANE_MS = 30_000
 
@@ -110,9 +116,8 @@ class Stream {
   get turnOpen(): boolean { return this.normalizer?.turnOpen ?? this.reader?.turnOpen ?? false }
   turn(): StreamTurn { return { identity: `${this.token}:${this.revision}`, turnOpen: this.turnOpen } }
 
-  /** A turn that started, ended or changed hands is a new turn identity: a close the core asked about an older one is stale. */
   moved(events: readonly LiveEvent[]): void {
-    if (this.turnOpen !== this.lastTurnOpen || events.some(event => event.type === 'turn_started' || event.type === 'turn_ended')) this.revision++
+    if (turnMoved(this.lastTurnOpen, this.turnOpen, events)) this.revision++
     this.lastTurnOpen = this.turnOpen
   }
 

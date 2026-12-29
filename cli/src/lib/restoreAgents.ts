@@ -38,7 +38,7 @@
 import { isTerminalEngine, type AgentEngine } from '../engines/types.js'
 import { launchedGrid, type GridAssignment } from './gridAssignmentWire.js'
 import type { LaunchOverrides } from './launchOverrides.js'
-import { guardHeld, heldFirstLaunch, matchesLaunchReceipt, pendingHome, RegistryOwnershipChanged, type AgentLaunch, type LaunchPublication, type ProcessIdentity, type RegisteredSession, type RegistryAuthority, type registry } from './registry.js'
+import { guardHeld, heldFirstLaunch, matchesLaunchReceipt, pendingHome, RegistryOwnershipChanged, type AgentLaunch, type LaunchPublication, type PaneLaunch, type ProcessIdentity, type RegisteredSession, type RegistryAuthority, type registry } from './registry.js'
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import { PANE_CHANGED, type TerminalDispatchControl, type TerminalRuntimeRef } from './terminalTypes.js'
 import { windowsHeldPaneArgv, type WindowsPaneLaunch } from './windows/engineStart.js'
@@ -70,6 +70,9 @@ export interface RestoreLaunch {
   /** The grid this launch puts its engine on (`launchedGrid`), written on the row with the process it starts: null
    *  on the engine's own login. Absent from a pane that only waits, which starts no engine. */
   grid?: GridAssignment | null
+  /** The home this launch puts its engine in, where it is not the row's: written with that process too. Left as it was, the
+   *  row named a folder no list has, and the agent was on no account (#6416). */
+  home?: PaneLaunch['home']
 }
 
 export interface DeferredLaunch {
@@ -610,7 +613,7 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
           const route = terminalRouteKey(runtime)
           const release = deps.holdRoute(route, (deps.budgetMs ?? DEFAULT_BUDGET_MS) + HOLD_SLACK_MS) ?? (() => deps.releaseRoute(route))
           void watchRestoredPane(deps, entry, runtime, !!entry.sessionId, deps.budgetMs ?? DEFAULT_BUDGET_MS, current, release,
-            launchedGrid(entry.gridLaunch), entry.launch.nativeToken)
+            { grid: launchedGrid(entry.gridLaunch) }, entry.launch.nativeToken)
         }
       } else if (entry.externalResume?.phase === 'admitted' && entry.launch?.state === 'starting') {
         // The dispatch journal precedes tmux. If its exact waiting shell remains, no engine ran;
@@ -625,7 +628,7 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
           const route = terminalRouteKey(runtime)
           const release = deps.holdRoute(route, (deps.budgetMs ?? DEFAULT_BUDGET_MS) + HOLD_SLACK_MS) ?? (() => deps.releaseRoute(route))
           void watchRestoredPane(deps, entry, runtime, true, deps.budgetMs ?? DEFAULT_BUDGET_MS, current, release,
-            launchedGrid(entry.gridLaunch))
+            { grid: launchedGrid(entry.gridLaunch) })
         }
       } else if (!isTerminalEngine(entry.engine)) {
         if (deps.retainStopped) {
@@ -861,7 +864,7 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
             if (journal) {
               const currentWatch = restoreOwner(deps, deps.registry.byAgent(entry.agentId)!)
               watching = true
-              watches.push(() => watchRestoredPane(deps, entry, pane, !!resumeSessionId, budgetMs, currentWatch, journal, launch.grid, launch.nativeToken))
+              watches.push(() => watchRestoredPane(deps, entry, pane, !!resumeSessionId, budgetMs, currentWatch, journal, launch, launch.nativeToken))
             } else if (entry.externalResume) {
               const row = deps.registry.byAgent(entry.agentId)!
               if (row.launch?.state === 'held') summary.retry = true
@@ -877,7 +880,7 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
                   const currentWatch = restoreOwner(deps, deps.registry.byAgent(entry.agentId)!)
                   const releaseWatch = release!
                   watching = true
-                  watches.push(() => watchRestoredPane(deps, entry, pane, true, budgetMs, currentWatch, releaseWatch, launch.grid, launch.nativeToken))
+                  watches.push(() => watchRestoredPane(deps, entry, pane, true, budgetMs, currentWatch, releaseWatch, launch, launch.nativeToken))
                 }
               }
             }
@@ -914,7 +917,7 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
           const currentWatch = restoreOwner(deps, deps.registry.byAgent(entry.agentId)!)
           const releaseWatch = release!
           watching = true
-          watches.push(() => watchRestoredPane(deps, entry, created.runtime, !!resumeSessionId, budgetMs, currentWatch, releaseWatch, launch.grid, launch.nativeToken))
+          watches.push(() => watchRestoredPane(deps, entry, created.runtime, !!resumeSessionId, budgetMs, currentWatch, releaseWatch, launch, launch.nativeToken))
         } finally { if (!watching) release?.() }
       }, undefined)
     }
@@ -923,7 +926,7 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
   return summary
 }
 
-/** [launched]: the grid of the launch in [runtime]. For one an earlier daemon dispatched, its record is the row's: that
+/** [grid] and [home]: of the launch in [runtime]. For one an earlier daemon dispatched, the grid's record is the row's: that
  *  launch wrote it before it dispatched (`refreshGridWebSearch`). [token]: that launch's, which its pane was started with. */
 async function watchRestoredPane(
   deps: RestoreAgentsDeps,
@@ -933,7 +936,7 @@ async function watchRestoredPane(
   budgetMs: number,
   current: () => boolean,
   release: () => void,
-  launched: GridAssignment | null | undefined,
+  { grid, home }: Pick<RestoreLaunch, 'grid' | 'home'>,
   token?: string,
 ): Promise<void> {
   const { agentId, engine } = entry
@@ -959,7 +962,6 @@ async function watchRestoredPane(
     current = () => lifecycle() && owner()
     return current()
   }
-  let grid = launched
   // The one relaunch this watch makes, into whatever it starts there, is over the launch it follows.
   const expects = token ? { expects: { is: 'launch' as const, token } } : {}
   const key = terminalRouteKey(runtime)
@@ -1094,7 +1096,7 @@ async function watchRestoredPane(
         fail('ENGINE_DID_NOT_START', `${engine} could not be relaunched fresh: ${spawned.reason ?? 'unknown reason'}`)
         return false
       }
-      grid = launch.grid
+      ;({ grid, home } = launch)
       return true
     }, false)
   }
@@ -1118,11 +1120,11 @@ async function watchRestoredPane(
         const publication = await publishEngine(identity, () => deps.probeProcess(runtime, engine, agentId), { gone: changed, changed }, async (process, refresh, expires) => {
           if (process !== identity) deps.log(`[restore] publication · engine renamed · ${sid(agentId)}`)
           published = process
-          try { return await deps.registry.confirmLaunch(agentId, { processIdentity: process, grid }, { current, refresh, expires }) }
+          try { return await deps.registry.confirmLaunch(agentId, { processIdentity: process, grid, ...(home ? { home } : {}) }, { current, refresh, expires }) }
           catch (error) {
             if (!(error instanceof RegistryOwnershipChanged) || !selectFirstHook(process)) throw error
             await refresh()
-            return deps.registry.confirmLaunch(agentId, { processIdentity: process, grid }, { current, refresh, expires })
+            return deps.registry.confirmLaunch(agentId, { processIdentity: process, grid, ...(home ? { home } : {}) }, { current, refresh, expires })
           }
         }, expires)
         const ready = publication.state === 'confirmed' ? publication.entry : null

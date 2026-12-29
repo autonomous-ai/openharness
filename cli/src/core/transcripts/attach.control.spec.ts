@@ -6,7 +6,6 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { OTHER_ENGINE_STATES } from '../../engines/otherEngines.js'
 import { TRANSCRIPT_REPLACED } from '../../engines/kit/identityScan.js'
 import { liveFor } from '../../engines/live.js'
-import type { RelaunchMark } from './relaunch.js'
 import { CopilotNormalizer } from '../../engines/copilot/normalizer.js'
 import { LIVE_PREPARE, LIVE_READ, LIVE_VERSION } from '../../engines/worker/liveProtocol.js'
 import { engineLiveRequests } from '../../engines/worker/liveRequests.js'
@@ -24,6 +23,7 @@ import { createCancel } from '../turns/cancel.js'
 import type { StopOver } from '../../lib/sessionInput.js'
 import { createTurnHooks, STOP_HOOK_GRACE_MS } from '../turns/turnHooks.js'
 import { createAttach } from './attach.js'
+import { createRelaunchMarks } from './relaunch.js'
 import { createIngest } from './ingest.js'
 import { createSessionNormalizers } from './normalizers.js'
 import { notAFile } from '../../testing/notAFile.js'
@@ -94,10 +94,8 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
     reattach: session => attach.attachSession(session, true), hold: (session, reason) => attach.holdInterpretation(session, reason),
     refused: session => ingest.holdTranscript(session) }, others.streams)
   const profile = { ingest: vi.fn(), commit: vi.fn(), config: vi.fn(async () => {}) }
-  // Where Harness started its engine again (core/transcripts/relaunch.ts), once `relaunched` says so.
-  let relaunch: RelaunchMark | undefined
-  const relaunchMarks = { read: () => relaunch, complete: (_id: string, mark: RelaunchMark) => { if (relaunch === mark) relaunch = undefined } }
-  const attach = createAttach({ liveFor, normalizers, relaunchMarks, others: others.streams, remoteLive: live, watcher, resolve: () => row,
+  const marks = createRelaunchMarks()
+  const attach = createAttach({ relaunchMarks: marks, liveFor, normalizers, others: others.streams, remoteLive: live, watcher, resolve: () => row,
     setInterpretationHold: (_id, revision, reason, create) => {
       if (row.identityHold || row.evidenceRevision !== revision || (!row.interpretationHold && !(create && reason))) return false
       if (!row.interpretationHold) row.evidenceRevision = (row.evidenceRevision ?? 0) + 1
@@ -108,7 +106,7 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
       ingestConfig: async () => false, ingestPane: () => false, capturePane: async () => null },
     cursorDiscovery: { add: async () => {} }, device: () => undefined, captureTerminal: async () => holds.pane ?? null,
     emit, settled, tokenUsage: { changed: () => {} }, questionWatcher: { linger: vi.fn() }, terminalLabel: () => 'private fixture',
-    storeOf: async () => holds.store ?? null, concurrency: 1, refused })
+    storeOf: async () => holds.store ?? null, concurrency: 1, refused, turnStarted: id => cancels.turnStartedAt.get(id) })
   const ingest = createIngest({ liveFor, has: () => true, bySession: () => row, normalizers,
     tokenUsage: { changed: vi.fn() }, device: () => undefined, runtimeProfiles: { ingest: () => false, evidence: () => false },
     announceTurnAborted: vi.fn(), emit, attachSession: attach.attachSession, announceSession: announce,
@@ -131,12 +129,12 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
   const hold = () => { row.identityHold = 'native evidence unavailable'; row.evidenceRevision = (row.evidenceRevision ?? 0) + 1 }
   const recover = (words = 'recovering') => { delete row.identityHold; row.evidenceRevision = (row.evidenceRevision ?? 0) + 1; row.interpretationHold = words }
   cleanups.push(async () => { attach.forget(row.sessionId); await watcher.stop(); await others.stop(); rmSync(root, { recursive: true, force: true }) })
-  return { row, file, normalizers, emit, settled, stopLog, attach, cancel, cancels, hooks, profile, watcher, live, hold, recover, others, refused, announce,
+  return { row, file, normalizers, emit, settled, stopLog, attach, cancel, cancels, hooks, profile, watcher, live, hold, recover, others, refused, announce, marks,
     /** The oldest request to its worker still waiting on its answer, under a deadline on whatever clock is faked. */
     asking: () => asking.values().next().value,
     restartWorker: () => { worker = engineLiveRequests(engine) },
     /** Harness started its engine again here: its next attach reads what came before as the old engine's. */
-    relaunched: () => { relaunch = { offset: statSync(file).size, engineStarted: true } },
+    relaunched: () => { marks.note(row.sessionId, statSync(file).size, true) },
     failReads: (error: string) => {
       const reply = async () => ({ version: LIVE_VERSION, error })
       worker = { ...worker, [LIVE_PREPARE]: reply, [LIVE_READ]: reply }
@@ -426,9 +424,7 @@ it.each(['inline', 'worker', 'copilot'] as const)('%s: a Stop and a drain while 
   await heldStopAndDrain(mode)
 })
 
-// Not copilot: an other engine's reader cannot yet replay a Cancel's boundary, so its row stays held after one
-// ('cannot yet replay ordered cancellation boundaries', attach.ts).
-it.each(['inline', 'worker'] as const)('%s: a Stop and a drain while its recovery is held close no turn and tell nothing, and after its Cancel the next turn is told once', async mode => {
+it.each(['inline', 'worker', 'copilot'] as const)('%s: a Stop and a drain while its recovery is held close no turn and tell nothing, and after its Cancel the next turn is told once', async mode => {
   const t = await heldStopAndDrain(mode)
   await t.cancel(t.row.agentId)
   await t.attach.attachSession(t.row)
@@ -954,6 +950,8 @@ const ownRecords = {
   agy: (text: string) => line({ step_index: 0, type: 'USER_INPUT', content: `<USER_REQUEST>${text}</USER_REQUEST>` }),
   commandcode: (text: string) => line({ type: 'message', id: text, message: { role: 'user', content: [{ type: 'text', text }], meta: { source: 'user' } } }),
   devin: (text: string) => line({ message_id: text, role: 'user', content: text }),
+  opencode: (text: string) => text,
+  kilo: (text: string) => text,
   grok: (text: string) => line({ params: { update: { sessionUpdate: 'user_message_chunk', content: { text } } } }),
   pi: (text: string) => line({ type: 'message', message: { role: 'user', content: text } }),
   omp: (text: string) => line({ type: 'message', message: { role: 'user', content: text } }),
@@ -964,10 +962,10 @@ type OwnEngine = keyof typeof ownRecords
 const stopEngines = ['cursor', 'copilot', 'agy', 'commandcode', 'devin'] as const, noStopEngines = ['grok', 'pi', 'omp', 'amp', 'muse'] as const
 const fileEngines = stopEngines.filter(engine => engine !== 'devin')
 
-/** A row of theirs, followed, a turn begun in it. Devin's has a store, and no transcript. */
+/** A row of theirs, followed, a turn begun in it. Devin's, OpenCode's and Kilo's have a store, and no transcript. */
 async function ownRow(engine: OwnEngine, pane?: string) {
   const root = mkdtempSync(join(tmpdir(), 'attach-store-')), store = join(root, 'sessions.db')
-  const turn = ownRecords[engine], t = setup('inline', '', { on: true, pane, ...(engine === 'devin' ? { store } : {}) })
+  const turn = ownRecords[engine], t = setup('inline', '', { on: true, pane, ...(engine === 'devin' || engine === 'opencode' || engine === 'kilo' ? { store } : {}) })
   cleanups.push(async () => { closeSqliteHandles(); rmSync(root, { recursive: true, force: true }) })
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   t.row.engine = engine
@@ -979,10 +977,25 @@ async function ownRow(engine: OwnEngine, pane?: string) {
     t.row.transcriptPath = null
     sql('CREATE TABLE message_nodes (row_id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, chat_message TEXT NOT NULL)')
   }
-  const writes = (text: string) => engine === 'devin'
+  // OpenCode's and Kilo's store: a prompt is a user message with its text part, or a picture alone when it has no text;
+  // DONE is an answer that finished.
+  let rows = 0
+  if (engine === 'opencode' || engine === 'kilo') {
+    t.row.transcriptPath = null
+    sql('CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT)')
+    sql('CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, data TEXT)')
+  }
+  const message = (text: string) => {
+    rows++
+    const done = text === 'DONE', parts = done ? [{ type: 'text', text: 'ok' }, { type: 'step-finish', reason: 'stop' }]
+      : text ? [{ type: 'text', text }] : [{ type: 'file', mime: 'image/png', filename: 'a.png' }]
+    sql(`INSERT INTO message VALUES ('msg_${rows}', '${t.row.sessionId}', ${rows}, '${JSON.stringify({ role: done ? 'assistant' : 'user' })}')`)
+    parts.forEach((part, i) => sql(`INSERT INTO part VALUES ('prt_${rows}_${i}', 'msg_${rows}', '${t.row.sessionId}', ${rows * 10 + i}, '${JSON.stringify(part)}')`))
+  }
+  const writes = (text: string) => engine === 'opencode' || engine === 'kilo' ? message(text) : engine === 'devin'
     ? sql(`INSERT INTO message_nodes (session_id, chat_message) VALUES ('${t.row.sessionId}', '${text.trim()}')`) : appendFileSync(t.file, text)
   const read = () => t.others.streams.drain(t.row.sessionId)
-  const own = { ...t, writes, read, turn,
+  const own = { ...t, writes, read, turn, startedAt: t.cancels.turnStartedAt,
     begins: async (text: string) => { writes(turn(text)); await read() },
     readsAgain: () => t.attach.attachSession(t.row, true),
     recovers: async (words?: string) => { t.recover(words); await t.attach.attachSession(t.row, true) },
@@ -1218,14 +1231,14 @@ const readerBack = async (t: OwnRow) => {
   await until(() => !t.row.identityHold && !t.attach.attaches.attaching().length, async () => { await vi.advanceTimersByTimeAsync(10) })
   vi.useRealTimers()
 }
-const notReplayed = waits('the native reader cannot yet replay ordered cancellation boundaries'), noFile = waits('the native store has no file cancellation boundary')
-/** What a row has unresolved when it recovers, and the words it is held in then: a transcript's, and Devin's. */
+/** What a row has unresolved when it recovers, and the words it is held in then: a transcript's, and Devin's. A Cancel
+ *  lets the row go: it is replayed where it came, Devin's closes the turn its reading leaves open, and agy's pane says
+ *  whether its turn is over. Nothing is kept of a Cancel of a row with no transcript while nothing holds it. */
 const unresolved = {
   'a Stop before it': { before: (t: OwnRow) => t.stops(), words: unmatched, store: unmatched },
   'a Stop under it': { under: (t: OwnRow) => t.stop(), words: unmatched, store: unmatched },
-  // Nothing is kept of a Cancel of a row with no transcript while nothing holds it.
-  'a Cancel before it': { before: (t: OwnRow) => t.cancels(), words: notReplayed, store: undefined },
-  'a Cancel under it': { under: (t: OwnRow) => t.cancels(), words: notReplayed, store: noFile },
+  'a Cancel before it': { before: (t: OwnRow) => t.cancels(), words: undefined, store: undefined },
+  'a Cancel under it': { under: (t: OwnRow) => t.cancels(), words: undefined, store: undefined },
 }
 type Unresolved = keyof typeof unresolved
 type Words = Partial<Record<Unresolved, string | null>>
@@ -1259,10 +1272,6 @@ const causes: Record<string, Cause> = {
     vi.spyOn(t.others.streams, 'open').mockRejectedValueOnce(new Error('its reader failed'))
     await t.recovers(recovering)
   }, goes: t => t.readsAgain() },
-  'a Cancel kept through a reset': { engines: fileEngines, words: { 'a Stop before it': notReplayed, 'a Stop under it': notReplayed }, comes: async t => {
-    await t.cancels()
-    await t.readsAgain()
-  }, goes: t => t.readsAgain() },
   'a Cancel whose place cannot be read': { engines: fileEngines, words: { 'a Stop before it': incomplete, 'a Stop under it': incomplete, 'a Cancel before it': incomplete },
     comes: async t => {
       t.writes('{')
@@ -1270,7 +1279,7 @@ const causes: Record<string, Cause> = {
       await settled(t)
       t.writes('}\n')
     }, goes: t => t.readsAgain() },
-  'a Stop admitted late': { store: { 'a Cancel before it': unmatched }, comes: t => expect(t.attach.holdAdmissionStop(t.row, true)).toBe(true), goes: t => t.readsAgain() },
+  'a Stop admitted late': { words: { 'a Cancel before it': unmatched }, store: { 'a Cancel before it': unmatched }, comes: t => expect(t.attach.holdAdmissionStop(t.row, true)).toBe(true), goes: t => t.readsAgain() },
 }
 it.each(Object.keys(causes).flatMap(cause => (causes[cause].engines ?? stopEngines).flatMap(engine => (Object.keys(unresolved) as Unresolved[])
   // A Cancel kept holds the row before its reader is asked.
@@ -1285,6 +1294,293 @@ it.each(Object.keys(causes).flatMap(cause => (causes[cause].engines ?? stopEngin
   await settled(t)
   const kept = engine === 'devin' ? 'store' : 'words', own = causes[cause][kept]?.[control]
   expect(t.held()).toBe(own === undefined ? unresolved[control][kept] : own ?? undefined)
+})
+
+/** As the funnel does (core/turns/funnel.ts): a turn told begun is the one a Cancel tells over, and told over it is no more. */
+const funnel = (t: OwnRow) => {
+  if (t.open()) t.startedAt.set(t.row.sessionId, Date.now())
+  t.emit.mockImplementation((id: string, events: Array<{ type: string }>) => {
+    for (const event of events) {
+      if (event.type === 'turn_started') t.startedAt.set(id, Date.now())
+      if (event.type === 'turn_ended') t.startedAt.delete(id)
+    }
+  })
+}
+/** The engine's own end of a turn, written after the Cancel: Devin's in its store. */
+const lateEnds = { ...ownEnds, devin: line({ message_id: 'late', role: 'assistant', content: 'done', metadata: { finish_reason: 'stop' } }), opencode: 'DONE', kilo: 'DONE' }
+/** What holds the row as its Cancel comes: an unmatched Stop, or its native evidence. Every other cause is in the table
+ *  above. */
+const holdsBefore: Record<string, Pick<Cause, 'comes' | 'goes'>> = {
+  'an unmatched Stop': causes['a Stop admitted late'],
+  'native evidence unavailable': causes['native evidence that cannot be read'],
+}
+const cancelEngines = ['cursor', 'commandcode', 'devin'] as const
+it.each(cancelEngines.flatMap(engine => Object.keys(holdsBefore).map(before => [engine, before] as const)))('%s: a Cancel of a row held for %s lets it go: its turn is over, and the next is told once', async (engine, before) => {
+  const t = await ownRow(engine)
+  funnel(t)
+  await holdsBefore[before].comes(t)
+  await t.cancels()
+  expect(t.open()).toBe(false)
+  await holdsBefore[before].goes(t)
+  await settled(t)
+  expect([t.held(), t.open(), userTurns(t), toldEnds(t)]).toEqual([undefined, false, ['T1'], [[{ aborted: true }, undefined]]])
+  await t.begins('next')
+  expect([t.held(), t.open(), userTurns(t)]).toEqual([undefined, true, ['T1', 'next']])
+})
+it.each(cancelEngines)('%s: a Cancel of a held row, then its turn\'s late end from the engine: its end is told once, and the turn opens no more', async engine => {
+  const t = await ownRow(engine)
+  funnel(t)
+  t.attach.holdAdmissionStop(t.row, true)
+  await t.cancels()
+  t.writes(lateEnds[engine])
+  await t.read()
+  for (let reads = 0; reads < 2; reads++) {
+    await settled(t)
+    await t.readsAgain()
+    await settled(t)
+    expect([t.held(), t.open(), userTurns(t), toldEnds(t)]).toEqual([undefined, false, ['T1'], [[{ aborted: true }, undefined]]])
+  }
+})
+it.each(cancelEngines)('%s: a Cancel of a held row, the next prompt at once, before its recovery reads: the next turn is open and told once, the cancelled one over', async engine => {
+  const t = await ownRow(engine)
+  funnel(t)
+  t.attach.holdAdmissionStop(t.row, true)
+  await t.cancels()
+  await t.begins('next')
+  for (let reads = 0; reads < 2; reads++) {
+    await settled(t)
+    await t.readsAgain()
+    await settled(t)
+    expect([t.held(), t.open(), toldEnds(t)]).toEqual([undefined, true, [[{ aborted: true }, undefined]]])
+    // A prompt written while its row is held is folded into the recovery's history unannounced, for every engine,
+    // Claude Code's too: that is not the Cancel's. What the Cancel owes is that nothing is told twice.
+    expect(userTurns(t).filter(text => text === 'T1')).toEqual(['T1'])
+    expect(userTurns(t).filter(text => text === 'next').length).toBeLessThanOrEqual(1)
+  }
+})
+/** What becomes of the reading right after a Devin Cancel: its binding moves on as it reads, or it fails. */
+const afterCancel: Record<string, (t: OwnRow) => void> = {
+  'moves on': t => {
+    const { open } = t.others.streams
+    vi.spyOn(t.others.streams, 'open').mockImplementationOnce(async (...args) => {
+      const opened = await open(...args)
+      t.row.evidenceRevision = (t.row.evidenceRevision ?? 0) + 1
+      return opened
+    })
+  },
+  fails: t => { vi.spyOn(t.others.streams, 'open').mockRejectedValueOnce(new Error('its reader failed')) },
+}
+it.each(Object.keys(afterCancel))('devin: a Cancel of a held row whose next reading %s: the reading after it closes its turn, once', async how => {
+  const t = await ownRow('devin')
+  funnel(t)
+  t.attach.holdAdmissionStop(t.row, true)
+  await settled(t)
+  await t.cancels()
+  afterCancel[how](t)
+  await t.readsAgain()
+  await settled(t)
+  for (let reads = 0; reads < 2; reads++) {
+    await t.readsAgain()
+    await settled(t)
+    expect([t.held(), t.open(), userTurns(t), toldEnds(t)]).toEqual([undefined, false, ['T1'], [[{ aborted: true }, undefined]]])
+  }
+  await t.begins('next')
+  expect([t.held(), t.open(), userTurns(t)]).toEqual([undefined, true, ['T1', 'next']])
+})
+it('devin: a Cancel of a held row while a reading waits, then a prompt told begun: that turn stays open', async () => {
+  const t = await ownRow('devin')
+  funnel(t)
+  let release = () => {}, waiting = false
+  const { open } = t.others.streams
+  vi.spyOn(t.others.streams, 'open').mockImplementationOnce(async (...args) => {
+    const opened = await open(...args)
+    waiting = true
+    await new Promise<void>(done => { release = done })
+    return opened
+  })
+  const reading = t.readsAgain()
+  await until(() => waiting)
+  t.attach.holdAdmissionStop(t.row, true)
+  await t.cancels()
+  await t.begins('next')
+  release(); await reading
+  await settled(t)
+  await t.readsAgain()
+  await settled(t)
+  expect([t.held(), t.open(), userTurns(t), toldEnds(t).length]).toEqual([undefined, true, ['T1', 'next'], 1])
+})
+// A Cancel kept from an earlier turn, then that turn's engine started again under it: the dying engine's late end is
+// told once, by the relaunch, as it is with no Cancel kept.
+it.each(['cursor', 'commandcode'] as const)('%s: a kept Cancel, then a relaunch under the next turn and its late end while a reading waits: the end is told once', async engine => {
+  const t = await ownRow(engine)
+  funnel(t)
+  await t.cancels()
+  await t.begins('T2')
+  t.marks.note(t.row.sessionId, statSync(t.file).size, true)
+  await t.attach.attachSession(t.row)
+  let release = () => {}, waiting = false
+  const { open } = t.others.streams
+  vi.spyOn(t.others.streams, 'open').mockImplementationOnce(async (...args) => {
+    const opened = await open(...args)
+    waiting = true
+    await new Promise<void>(done => { release = done })
+    return opened
+  })
+  const reading = t.readsAgain()
+  await until(() => waiting)
+  t.writes(lateEnds[engine])
+  release(); await reading
+  await settled(t)
+  await t.read()
+  expect([t.held(), t.open(), userTurns(t), toldEnds(t).length]).toEqual([undefined, false, ['T1', 'T2'], 2])
+})
+// A turn that begins and ends between two readings after a Devin Cancel is newer than the cancelled one: a later turn
+// is not the Cancel's to close, as for a file engine.
+it.each(['devin', 'cursor'] as const)('%s: a Cancel under a hold, T2 begun and ended live, T3 written in a later hold: T3 is open once the row recovers', async engine => {
+  const t = await ownRow(engine)
+  funnel(t)
+  t.attach.holdAdmissionStop(t.row, true)
+  await settled(t)
+  await t.cancels()
+  await t.readsAgain()
+  await settled(t)
+  await t.begins('T2')
+  t.writes(lateEnds[engine])
+  await t.read()
+  expect([t.held(), t.open(), userTurns(t)]).toEqual([undefined, false, ['T1', 'T2']])
+  t.hold()
+  t.writes(t.turn('T3'))
+  await t.recovers('recovering')
+  await settled(t)
+  await t.readsAgain()
+  await settled(t)
+  await t.read()
+  expect([t.held(), t.open()]).toEqual([undefined, true])
+})
+// After a Cancel, a turn told and ended is newer than the cancelled one: the next written, not yet polled when a reset
+// comes, is not the Cancel's to close.
+it('devin: a Cancel under a hold, the row let go, then T2 told and ended and T3 not yet polled when a reset comes: T3 is open', async () => {
+  const t = await ownRow('devin')
+  funnel(t)
+  t.attach.holdAdmissionStop(t.row, true)
+  await settled(t)
+  await t.cancels()
+  await t.readsAgain()
+  await settled(t)
+  await t.begins('T2'); t.writes(lateEnds.devin); await t.read(); t.writes(t.turn('T3'))
+  await t.readsAgain()
+  await settled(t)
+  expect([t.held(), t.open()]).toEqual([undefined, true])
+})
+// A known limit: a store's turn has no identity that outlives a reopen, so after a Cancel the core cannot tell the
+// cancelled turn read again from a new one not yet polled, and a reset closes the new one.
+it('devin: a Cancel under a hold, the row let go, then T2 not yet polled when a reset comes: T2 is closed and its start not told', async () => {
+  const t = await ownRow('devin')
+  funnel(t)
+  t.attach.holdAdmissionStop(t.row, true)
+  await settled(t)
+  await t.cancels()
+  await t.readsAgain()
+  await settled(t)
+  expect([t.held(), t.open()]).toEqual([undefined, false])
+  t.writes(t.turn('T2'))
+  await t.readsAgain()
+  await settled(t)
+  expect([t.held(), t.open(), userTurns(t)]).toEqual([undefined, false, ['T1']])
+})
+// agy's reader closes no turn at a byte: its pane says, at each reading, whether its turn is over.
+it.each([['idle', '> \n  ? for shortcuts', false], ['busy with the next prompt', '> \n  esc to cancel', true]] as const)('agy: a Cancel of a held row, its pane %s: the row is let go', async (_how, pane, next) => {
+  const t = await ownRow('agy', pane)
+  funnel(t)
+  t.attach.holdAdmissionStop(t.row, true)
+  await settled(t)
+  await t.cancels()
+  if (next) await t.begins('next')
+  for (let reads = 0; reads < 2; reads++) {
+    await t.readsAgain()
+    await settled(t)
+    expect([t.held(), t.open(), toldEnds(t).length]).toEqual([undefined, next, 1])
+  }
+})
+// A relaunch under a hold, its mark later than a Cancel kept from before: what the new engine wrote after its mark is
+// live, as with no Cancel kept.
+it.each((['cursor', 'commandcode'] as const).flatMap(engine => [true, false].map(cancel => [engine, cancel] as const)))('%s: a relaunch under a hold, a Cancel kept before it: %s; the new engine\'s first prompt is told', async (engine, cancel) => {
+  const t = await ownRow(engine)
+  funnel(t)
+  if (cancel) await t.cancels()
+  else { t.writes(lateEnds[engine]); await t.read() }
+  await t.begins('T2')
+  t.writes(lateEnds[engine])
+  await t.read()
+  t.hold()
+  t.marks.note(t.row.sessionId, statSync(t.file).size, true)
+  t.writes(t.turn('T3'))
+  await t.recovers('recovering')
+  await settled(t)
+  await t.read()
+  expect([t.held(), t.open(), userTurns(t)]).toEqual([undefined, true, ['T1', 'T2', 'T3']])
+})
+it.each(cancelEngines)('%s: a Cancel with nothing holding its row closes its turn, and the next is told once', async engine => {
+  const t = await ownRow(engine)
+  funnel(t)
+  await t.cancels()
+  expect([t.held(), t.open(), toldEnds(t).length]).toEqual([undefined, false, 1])
+  await t.begins('next')
+  expect([t.held(), t.open(), userTurns(t)]).toEqual([undefined, true, ['T1', 'next']])
+})
+it.each(['cursor', 'commandcode'] as const)('%s: a Cancel with nothing holding its row, then a reset: the row is let go, and its turn stays over', async engine => {
+  const t = await ownRow(engine)
+  funnel(t)
+  await t.cancels()
+  for (let reads = 0; reads < 2; reads++) {
+    await t.readsAgain()
+    await settled(t)
+    expect([t.held(), t.open(), userTurns(t), toldEnds(t).length]).toEqual([undefined, false, ['T1'], 1])
+  }
+  await t.begins('next')
+  expect([t.held(), t.open(), userTurns(t)]).toEqual([undefined, true, ['T1', 'next']])
+})
+it.each(cancelEngines)('%s: an unmatched Stop with no Cancel keeps its row held', async engine => {
+  const t = await ownRow(engine)
+  t.attach.holdAdmissionStop(t.row, true)
+  await settled(t)
+  await t.readsAgain()
+  await settled(t)
+  expect([t.held(), t.open()]).toEqual([unmatched, true])
+})
+
+const codexOpening = (text: string) => [{ type: 'session_meta', payload: { id: 'codex-1', cli_version: '0.144.4', cwd: '/tmp' } },
+  { type: 'event_msg', payload: { type: 'task_started', turn_id: text } }, { type: 'event_msg', payload: { type: 'user_message', message: text } }]
+  .map(record => JSON.stringify(record) + '\n').join('')
+/** A row of each kind, a turn begun in it: Claude Code's inline and in its worker, Codex's, and Cursor's. */
+const retryRows = {
+  'claude inline': async () => { const t = setup('inline'); await t.attach.attachSession(t.row); return t },
+  'claude worker': async () => { const t = setup('worker'); await t.attach.attachSession(t.row); return t },
+  codex: async () => {
+    const t = setup('inline', codexOpening('T1'))
+    t.row.engine = 'codex'
+    await t.attach.attachSession(t.row)
+    return t
+  },
+  cursor: () => ownRow('cursor'),
+}
+// A held row tries its reading again a second after each that failed. Its evidence changed while a try waited, and the
+// try that waited was for the old evidence: it did nothing, and the reading for the new set no try of its own while
+// the old one was there. The row stopped trying for good, and a Cancel, which waits for the next try, freed nothing.
+it.each(Object.keys(retryRows) as Array<keyof typeof retryRows>)('%s: an unmatched Stop, a recovery while its try waits, then a Cancel: the row is read again, and the Cancel resolves it', async kind => {
+  const t = await retryRows[kind]()
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(true)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  expect(t.attach.holdAdmissionStop(t.row, true)).toBe(true)
+  await settled(t)
+  t.recover('recovering')
+  await t.attach.attachSession(t.row, true)
+  expect(t.row.interpretationHold).toBe(unmatched)
+  await t.cancel(t.row.agentId)
+  for (let tries = 0; tries < 3; tries++) { await vi.advanceTimersByTimeAsync(1_000); await settled(t) }
+  vi.useRealTimers()
+  expect([t.row.interpretationHold, t.normalizers.sessionTurnOpen(t.row.sessionId)]).toEqual([undefined, false])
 })
 
 // Codex names a resumed rollout by its real path while its restart follows an account's linked `sessions`: a turn that
@@ -1474,3 +1770,76 @@ async function codexStoppedThenInterrupted(mode: 'inline' | 'worker') {
   return { ...t, held: () => t.row.identityHold ?? t.row.interpretationHold,
     restarts: async () => { if (mode === 'worker') t.restartWorker(); await t.attach.attachSession(t.row, true); await settled(t) } }
 }
+// A store with no end of the cancelled turn shows it open at every opening, and OpenCode's and Kilo's say it begun as
+// they open: that is the cancelled turn read again, not a new prompt. (Their opening under the hold, before any Cancel,
+// tells it begun once more, as it does with no Cancel at all.)
+const storeRows = ['devin', 'opencode', 'kilo'] as const
+const heldStoreRow = async (engine: typeof storeRows[number]) => {
+  const t = await ownRow(engine)
+  funnel(t)
+  t.attach.holdAdmissionStop(t.row, true)
+  await settled(t)
+  return { t, told: userTurns(t) }
+}
+const readsOnce = async (t: OwnRow) => {
+  await t.readsAgain()
+  await settled(t)
+  await t.read()
+}
+it.each(storeRows)('%s: a Cancel under a hold, then readings only: the cancelled turn stays closed and is not told again', async engine => {
+  const { t, told } = await heldStoreRow(engine)
+  await t.cancels()
+  for (let reads = 0; reads < 4; reads++) {
+    await readsOnce(t)
+    expect([t.held(), t.open(), userTurns(t)]).toEqual([undefined, false, told])
+  }
+})
+// Devin's opening says no turn begun: T3, written while its row was held, is open and was never told, as with no Cancel.
+// OpenCode's and Kilo's say an open turn begun at every opening, with no Cancel too: what is checked is which were told.
+it.each(storeRows)('%s: a Cancel under a hold, T2 begun and over live, T3 written in a later hold: T3 is open and told', async engine => {
+  const { t, told } = await heldStoreRow(engine)
+  await t.cancels()
+  await readsOnce(t)
+  await t.begins('T2')
+  t.writes(lateEnds[engine])
+  await t.read()
+  expect([t.held(), t.open(), userTurns(t)]).toEqual([undefined, false, [...told, 'T2']])
+  t.hold()
+  t.writes(t.turn('T3'))
+  await t.recovers('recovering')
+  await settled(t)
+  await readsOnce(t)
+  expect([t.held(), t.open(), new Set(userTurns(t).slice(told.length))]).toEqual([undefined, true, new Set(engine === 'devin' ? ['T2'] : ['T2', 'T3'])])
+})
+// Nothing asked for the Cancel's mark: a prompt taken since is new. Devin's opening says none begun, as on its own.
+it.each(storeRows)('%s: a Cancel with nothing holding, then T2 not yet polled when its row is read again: T2 is told', async engine => {
+  const t = await ownRow(engine)
+  funnel(t)
+  await t.cancels()
+  t.writes(t.turn('T2'))
+  await readsOnce(t)
+  expect([t.held(), userTurns(t)]).toEqual([undefined, engine === 'devin' ? ['T1'] : ['T1', 'T2']])
+})
+it.each(['opencode', 'kilo'] as const)('%s: a Cancel under a hold, the abort recorded by the engine: closed, not told again', async engine => {
+  const { t, told } = await heldStoreRow(engine)
+  await t.cancels()
+  t.writes('DONE')
+  for (let reads = 0; reads < 3; reads++) await readsOnce(t)
+  expect([t.held(), t.open(), userTurns(t)]).toEqual([undefined, false, told])
+})
+// A prompt with no text, a picture alone, is a new turn as any other: the Cancel's mark goes with it.
+it.each(storeRows)('%s: a Cancel under a hold, a prompt with no text begun and over live, T3 written in a later hold: T3 is open', async engine => {
+  const { t, told } = await heldStoreRow(engine)
+  await t.cancels()
+  await readsOnce(t)
+  await t.begins(engine === 'devin' ? 'T2' : '')
+  t.writes(lateEnds[engine])
+  await t.read()
+  expect([t.held(), t.open()]).toEqual([undefined, false])
+  t.hold()
+  t.writes(t.turn('T3'))
+  await t.recovers('recovering')
+  await settled(t)
+  await readsOnce(t)
+  expect([t.held(), t.open(), engine === 'devin' || userTurns(t).slice(told.length).includes('T3')]).toEqual([undefined, true, true])
+})

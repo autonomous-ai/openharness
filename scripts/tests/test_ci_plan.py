@@ -1821,8 +1821,8 @@ class SelectionTests(unittest.TestCase):
         self.assertNotIn("outputs.plan }}", workflow)
         for job in ("process-checks", "required"):
             with self.subTest(job=job):
-                self.assertIn("      - uses: actions/download-artifact@v4\n        with:\n          name: ci-plan\n"
-                              "          path: ${{ runner.temp }}/ci-plan\n", jobs[job])
+                self.assertRegex(jobs[job], r"      - uses: actions/download-artifact@.+\n        with:\n"
+                                 r"          name: ci-plan\n          path: \$\{\{ runner\.temp \}\}/ci-plan\n")
                 self.assertIn("          CI_PLAN_PATH: ${{ runner.temp }}/ci-plan/ci-plan.json\n", jobs[job])
         job = dict(re.findall(r"(?m)^  ([\w-]+):\n((?:(?:    .*)?\n)+)", plain(workflow)))["device-app-checks"]
         for text in ("libwebkit2gtk-4.1-dev", "libayatana-appindicator3-dev", "librsvg2-dev",

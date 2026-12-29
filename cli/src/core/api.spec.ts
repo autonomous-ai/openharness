@@ -145,7 +145,7 @@ describe('the core API services stand on', () => {
       backend: vi.fn(async () => ({ status: 200, body: {} })),
       onNotice: vi.fn(() => () => {}),
       runtimeProfile: vi.fn(() => null),
-      setRuntime: vi.fn(),
+      setRuntime: vi.fn(async () => ({ ok: true as const })),
       fork: vi.fn(async () => ({ ok: true as const, agentId: 'fork' })),
       create: vi.fn(async () => ({ ok: true as const, agentId: 'made' })),
       dsh: vi.fn(() => null),

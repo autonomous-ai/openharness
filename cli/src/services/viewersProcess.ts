@@ -75,7 +75,7 @@ export function viewersCoreApi(
       sync: (session) => tell(session.agentId),
       runtimeModels: async () => [],
       runtimeProfile: () => null,
-      setRuntime: () => {},
+      setRuntime: async () => ({ ok: false, error: 'UNSUPPORTED' }),
       fork: async () => ({ ok: false, error: 'UNSUPPORTED' }),
       follow,
       ...AGENT_ACTIONS_OFF,

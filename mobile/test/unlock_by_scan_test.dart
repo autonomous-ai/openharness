@@ -72,7 +72,11 @@ void main() {
     pairCode: 'K7QM4XPT',
   );
 
-  DeviceLogRow waiting({String? heldBy, bool otherKey = false}) => DeviceLogRow(
+  DeviceLogRow waiting({
+    String? heldBy,
+    bool otherKey = false,
+    bool heldByKnown = false,
+  }) => DeviceLogRow(
     member(
       pubOf(9),
       label: 'studio',
@@ -86,6 +90,7 @@ void main() {
     waits: true,
     otherKey: otherKey,
     heldBy: heldBy,
+    heldByKnown: heldByKnown,
   );
 
   Future<(_App, List<bool>)> pump(
@@ -166,6 +171,18 @@ void main() {
         ],
       ),
       (
+        'held back by a device confirmed since',
+        LinkAsk.setUpAgain,
+        waiting(heldByKnown: true),
+        [
+          'studio needs a new sign-in',
+          'Its old key was removed, and another holds its place. Scan studio’s code to open it.',
+          'Scan its code',
+          'Your devices',
+          'Remove',
+        ],
+      ),
+      (
         'held back, its row not read',
         LinkAsk.setUpAgain,
         null,
@@ -219,7 +236,7 @@ void main() {
         null,
         [
           'studio',
-          'studio was removed from your account. Remove it here, then sign in to Harness on it again.',
+          'studio was removed from your account. Sign in to Harness on it again, or remove it here.',
           'Remove',
         ],
       ),

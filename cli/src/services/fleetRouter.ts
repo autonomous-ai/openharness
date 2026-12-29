@@ -12,7 +12,7 @@
  * fleet (its tests, and a daemon whose fleet service is off) without loading the cloud socket and the
  * E2EE stores the service starts.
  */
-import type { ForkResult, SendResult } from '../core/api.js'
+import type { ForkResult, RuntimeChange, SendResult } from '../core/api.js'
 import type { FleetRouting, ForkOutcome, SelectResult } from './fleet.js'
 import { extendShortRecap } from '../lib/deviceRecap.js'
 import { codeOrLength, errorKind, sid } from '../lib/log.js'
@@ -60,7 +60,7 @@ export interface FleetLocal {
   /** Read this computer's agents again before a list is built from them: the devices in their own process
    *  keep a copy of them, asked of the core when the dial's tick or ⌘K needs it. */
   refresh?: () => Promise<void>
-  updateAgent?: (agentId: string, model?: string, effort?: string) => void
+  updateAgent?: (agentId: string, model?: string, effort?: string) => Promise<RuntimeChange>
   listModels?: (agentId: string) => Promise<Array<{ id: string }>>
   /** Fork a LOCAL agent — see lib/forkAgent.ts. Resolves to the new agent's id. */
   forkAgent?: (agentId: string) => Promise<ForkResult>
@@ -687,10 +687,18 @@ export class FleetRouter implements FleetRouting {
     })
   }
 
-  updateAgent(agentId: string, model?: string, effort?: string): void {
-    if (this.isLocalAgent(agentId)) { this.local.updateAgent?.(agentId, model, effort); return }
+  async updateAgent(agentId: string, model?: string, effort?: string): Promise<RuntimeChange> {
+    if (this.isLocalAgent(agentId)) return this.local.updateAgent?.(agentId, model, effort) ?? { ok: false, error: 'UNSUPPORTED' }
     const lane = this.laneTo(agentId)
-    lane?.fleet.updateAgent(lane.machineId, agentId, model, effort)
+    if (!lane) return { ok: false, error: 'AGENT_NOT_FOUND' }
+    if (!model) return { ok: false, error: 'INVALID_RUNTIME_PROFILE' }
+    try {
+      await lane.fleet.updateAgent(lane.machineId, agentId, this.describe(agentId)!.engine, model, effort)
+      return { ok: true }
+    } catch (err) {
+      // A refusal's code, or the lane's own words: whoever logs it keeps only a code or a length.
+      return { ok: false, error: (err as Error).message }
+    }
   }
 
   /** The last few turns, newest first, in the shape the dial's tile draws: a headline and a body. */

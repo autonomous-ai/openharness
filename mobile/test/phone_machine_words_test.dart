@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
@@ -113,6 +114,97 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Computers: one removed from the account says so, off or not, and its page removes it',
+    (tester) async {
+      const said =
+          'studio was removed from your account. Sign in to Harness on it again, or remove it here.';
+      void removed(MachineState s) {
+        s
+          ..needsLink = true
+          ..linkAsk = LinkAsk.removed;
+      }
+
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(320, 568);
+      addTearDown(tester.view.reset);
+      for (final (off, others) in [(true, 0), (true, 1), (false, 1)]) {
+        final app = appWith({
+          'studio': (s) {
+            removed(s);
+            s.nodeOnline = !off;
+          },
+          for (var i = 0; i < others; i++) ...{
+            'mini$i': offline,
+            'loft$i': locked,
+          },
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            key: UniqueKey(),
+            builder: (context, page) => MediaQuery.withClampedTextScaling(
+              minScaleFactor: off ? 1 : 2,
+              child: page!,
+            ),
+            home: MachinesTab(notifier: app),
+          ),
+        );
+        final line = tester.renderObject<RenderParagraph>(find.text(said));
+        expect(line.didExceedMaxLines, isFalse);
+        await tester.tap(find.text('studio'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Unlock…'));
+        await tester.pumpAndSettle();
+        expect(find.text(said), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('unlock-remove')),
+          100,
+          scrollable: find.byType(Scrollable).last,
+        );
+        expect(find.byKey(const ValueKey('unlock-scan')), findsNothing);
+      }
+    },
+  );
+
+  testWidgets('Computers: one on its way out says only that', (tester) async {
+    final app = _Removing();
+    addTearDown(app.dispose);
+    app.machines = [machine('studio')];
+    app.machineStates['studio'] = MachineState(machine('studio'))
+      ..nodeOnline = false
+      ..needsLink = true
+      ..linkAsk = LinkAsk.removed;
+    await tester.pumpWidget(MaterialApp(home: MachinesTab(notifier: app)));
+    expect(find.text('removing…'), findsOneWidget);
+    expect(anyText('was removed'), findsNothing);
+  });
+
+  testWidgets(
+    'Computers: one that is off and only held back, or not known to be removed, is offline',
+    (tester) async {
+      for (final ask in [null, ...LinkAsk.values]) {
+        if (ask == LinkAsk.removed) continue;
+        final app = appWith({
+          'studio': (s) => s
+            ..nodeOnline = false
+            ..needsLink = true
+            ..linkAsk = ask,
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            home: MachinesTab(key: UniqueKey(), notifier: app),
+          ),
+        );
+        expect(
+          find.text('turn it on, or run harness start there'),
+          findsOneWidget,
+          reason: '$ask',
+        );
+      }
+    },
+  );
+
   testWidgets('Computers: a run of offline computers is named once, over it', (
     tester,
   ) async {
@@ -220,4 +312,16 @@ void main() {
     expect(find.text('computer offline'), findsOneWidget);
     expect(anyText('asleep'), findsNothing);
   });
+}
+
+class _Removing extends AppNotifier {
+  _Removing()
+    : super(
+        config: AppConfig.dev,
+        authSession: AuthSession(),
+        configStore: null,
+      );
+
+  @override
+  bool machineRemoving(String machineId) => true;
 }

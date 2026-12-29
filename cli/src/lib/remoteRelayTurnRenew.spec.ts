@@ -22,7 +22,7 @@ function fakeP2p(overrides: Partial<Record<string, unknown>> = {}) {
   return {
     sessionId: 'live-session', isReady: true, transport: 'relay',
     send: vi.fn(() => true), sendWithBackpressureRetry: vi.fn(async () => true), stop: vi.fn(async () => {}),
-    watch: vi.fn(), asked: vi.fn(), waitUntilReady: vi.fn(async () => true),
+    watch: vi.fn(), asked: vi.fn(), moveTo: vi.fn(() => ({ again: 0, leftOut: 0 })), waitUntilReady: vi.fn(async () => true),
     ...overrides,
   }
 }

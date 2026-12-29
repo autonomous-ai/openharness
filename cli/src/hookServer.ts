@@ -4,12 +4,13 @@
  * UI is gone; only these two endpoints remain local.
  */
 
+import { RUNTIME_EFFORTS } from './engines/kit/runtime.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { admitHook, hooksFor, startsNewConversation } from './engines/hooks.js'
-import { HERMES_HOMES, HERMES_SESSION_PANE, HERMES_SOURCE } from './engines/hermes/contract.js'
+import { HERMES_HOMES, HERMES_SESSION_PANE, HERMES_SOURCE, hookViaSharedGateway } from './engines/hermes/contract.js'
 import { isSubagentId, runningList, type RunningList } from './engines/kit/runningSubagents.js'
 import { readStorePool } from './engines/kit/storePool.js'
 import { homeIsAbsolute } from './engines/kit/homeAdoption.js'
@@ -19,6 +20,7 @@ import { createPendingAdmissions, type AdmissionDecision, type AdmissionHold } f
 import { createSessionHookWait, sessionKey, type AdmissionTicket, type SessionHookWaitBounds, type WaitingRoute } from './core/engines/sessionHookWait.js'
 import { paneReadIdentity } from './core/transcripts/readIdentity.js'
 import { processIdentityKey } from './lib/terminalRuntime.js'
+import { hermesGatewayProcess, type ProcessRow } from './lib/processTable.js'
 import { isRecentlyDeleted } from './lib/deletedSessions.js'
 import { startMarkerMs } from './lib/processProof.js'
 import { registry, rowInHomeOf, type RegisterInput, type RegisteredSession } from './lib/registry.js'
@@ -112,10 +114,16 @@ export interface HookServerHandlers {
     /** Called once the resolution has to wait for the agent to record its process
      *  (core/engines/hooks.ts): the hook is answered then, before the wait. */
     onWait?: () => void
-  }) => Promise<RegisteredSession | null>
-  /** Whether the hook's caller descends from a process that serves every pane (Hermes 0.22+'s gateway), whose
-   *  pane and ancestry say nothing about the session the hook is for (core/engines/hooks.ts). */
-  hookViaSharedProcess?: (query: { engine: RegisteredSession['engine']; callerPid: number }) => Promise<boolean>
+    /** Called once, synchronously, as the resolution starts to wait for a process table it could not read. */
+    onTableWait?: () => void
+    /** When an engine's own check of this hook's caller began to wait for the table (`performance.now()`): the
+     *  resolution's waits end within the same 20 s, one bound for the hook (#6395). */
+    tableWaitBegan?: number
+  }) => Promise<RegisteredSession | null | TableRefusal>
+  /** The process table, read and waited for as a hook's resolution reads it (core/engines/hooks.ts), for an engine's
+   *  own check of a hook's caller (a process that serves every pane, whose pane and ancestry say nothing about the
+   *  session the hook is for). `onTableWait` as `resolveHookAgent`'s. */
+  readProcessTable?: (engine: RegisteredSession['engine'], onTableWait: () => void) => Promise<ProcessRow[] | TableRefusal>
   /** A turn is now running (Command Code's PreToolUse — its only live turn-open signal). Idempotent:
    *  it fires once per tool call, and every call after the first in a turn must be a no-op. */
   onTurnStart?: (body: { sessionId: string }) => void
@@ -143,9 +151,18 @@ export interface HookServerHandlers {
     transcriptPath?: string
     /** When the engine ran the hook; absent from a hook client too old to say. */
     firedAt?: number
+    /** When the hook's request reached the daemon, on its own clock (`Date.now()`), before any wait. */
+    arrivedAt?: number
+    /** The turn its session's stream showed open then (`turnShown`), before any wait. */
+    arrivedTurn?: string
     /** What runs as a Claude Code session stops. */
     running?: RunningList
+    /** The level the session is at as it stops. */
+    effort?: string
   }) => void
+  /** The identity of the turn the session's stream shows open now, if one is: a Stop is of that turn or one before it
+   *  (core/turns/turnHooks.ts, #6395). */
+  turnShown?: (sessionId: string) => string | undefined
   /** The engine waits on the person: a permission, a question. */
   onPersonWait?: (body: { sessionId: string; firedAt?: number }) => void
   /** The questions of a Claude Code session's AskUserQuestion call, as its hook masked and bounded them: the words of a
@@ -236,14 +253,16 @@ export function hookFacts(req: Pick<http.IncomingMessage, 'headers'>, platform?:
 }
 
 /**
- * What a hook says of its session's subagents: a subagent hook which one, a Stop which run. In headers, as `hookFacts`,
+ * What a hook says of its session's turn: a subagent hook which one, a Stop which run and the level it ends at. In headers, as `hookFacts`,
  * and checked here; one that is not what it should be is as if absent.
  */
-function hookSubagents(req: Pick<http.IncomingMessage, 'headers'>): { subagentId?: string; running?: RunningList } {
+function hookTurn(req: Pick<http.IncomingMessage, 'headers'>): { subagentId?: string; running?: RunningList; effort?: string } {
+  const effort = req.headers['x-harness-hook-effort']
   const subagentId = req.headers['x-harness-hook-subagent']
   let running: RunningList | undefined
   try { running = runningList(JSON.parse(String(req.headers['x-harness-hook-running']))) } catch { /* None, or no JSON. */ }
-  return { ...(isSubagentId(subagentId) ? { subagentId } : {}), ...(running ? { running } : {}) }
+  return { ...(isSubagentId(subagentId) ? { subagentId } : {}), ...(running ? { running } : {}),
+    ...(typeof effort === 'string' && RUNTIME_EFFORTS.has(effort) ? { effort } : {}) }
 }
 
 /** A hook's body, as JSON.parse gives it (and throws), with a `\\?\X:\…` transcriptPath in its plain form. Real Codex
@@ -407,10 +426,22 @@ type BoundHookBody = RegisterInput & {
   input?: unknown
 }
 
+/**
+ * Why a hook's process could not be judged: the process table stayed unread, or too many hooks already wait for it.
+ * Not "no agent of ours" (null).
+ */
+export type TableRefusal = 'unread' | 'full'
+/** Each refusal's answer: a hook's 503 error, and a registration's ignore reason. */
+const TABLE_REFUSALS: Record<TableRefusal, { error: string; reason: string }> = {
+  unread: { error: 'PROCESS_TABLE_UNREAD', reason: 'process_table_unread' },
+  full: { error: 'PROCESS_TABLE_WAIT_FULL', reason: 'process_table_wait_full' },
+}
+
 async function verifiedBoundMutation(
   body: BoundHookBody,
   handlers: HookServerHandlers,
-): Promise<RegisteredSession | null> {
+  onTableWait?: () => void,
+): Promise<RegisteredSession | null | TableRefusal> {
   if (!body.sessionId || !body.engine) return null
   const initial = registry.bySession(body.sessionId)
   if (!initial || initial.engine !== body.engine) return null
@@ -423,8 +454,10 @@ async function verifiedBoundMutation(
       tmuxPane: body.tmuxPane,
       runtimeHints,
       callerPid: Number.isSafeInteger(body.callerPid) && body.callerPid! > 0 ? body.callerPid : undefined,
+      onTableWait,
     })
     : body.tmuxPane ? registry.byPaneEngine(body.tmuxPane, body.engine) ?? null : null
+  if (typeof processAgent === 'string') return processAgent
   return processAgent?.engine === body.engine && processAgent.sessionId === body.sessionId
     && processAgent.agentId === initial.agentId && paneReadIdentity(processAgent) === identity
     && paneReadIdentity(registry.byAgent(initial.agentId)) === identity
@@ -603,11 +636,16 @@ export function startHookServer(
   let admissionArrival = 0
   const admissionHolds = new Map<string, Map<string, string>>()
   type StopAcknowledgement = { status: number; reply: unknown }
+  type Arrival = { arrivedAt: number; arrivedTurn: string | undefined }
   type LinkedStop = (body: BoundHookBody, firedAt: number | undefined) => StopAcknowledgement | Promise<StopAcknowledgement>
   type Receipt = { fingerprint: string; status: number; reply: unknown; pending: boolean; bytes: number; linkedStop?: LinkedStop }
   // Per agent: its receipts, how many of its admissions are in their registry write, and how many holds it has had.
   const admissionReceipts = new Map<string, { scope: string; records: Map<string, Receipt>; writing: number; holds: number }>()
-  const resolvingStops = new Map<string, { fingerprint: string; stop: LinkedStop }>()
+  // A registration Stop while its process is resolved: `linked` for its turn-stop, else a second delivery of the registration.
+  type ResolvingStop = (body: BoundHookBody, firedAt: number | undefined, linked: boolean) => StopAcknowledgement
+  const resolvingStops = new Map<string, { fingerprint: string; stop: ResolvingStop }>()
+  /** A kept linked turn-stop's content: a second delivery of it that differs is a conflict, never a second Stop. */
+  const stopFingerprint = (stop: BoundHookBody) => createHash('sha256').update(JSON.stringify(stop)).digest('hex')
   let receiptCount = 0, receiptBytes = 0
   const saveReceipt = (records: Map<string, Receipt>, id: string, next?: Receipt) => {
     const before = records.get(id)
@@ -631,11 +669,24 @@ export function startHookServer(
     }
     return { status: 403, body: { error: 'UNBOUND_HOOK' } }
   }
-  /** A follow-up hook bound to its session's process, and its effect: one code for a hook as it arrives and as it runs
-   *  once its session's admission settled, with the time its engine ran it. */
-  const followUp = async (route: WaitingRoute, body: BoundHookBody, firedAt: number | undefined,
-    { subagentId, running }: ReturnType<typeof hookSubagents>): Promise<{ status: number; body: unknown }> => {
-    const owner = await verifiedBoundMutation(body, handlers)
+  /** 503 to a hook whose process could not be judged (core/engines/hooks.ts said why). */
+  const tableRefused = (refusal: TableRefusal) => ({ status: 503, body: { error: TABLE_REFUSALS[refusal].error } })
+  /** Runs [body]'s hook with its session marked busy from the moment it waits for the process table until its effect
+   *  ran, so the session's later hooks queue behind it in order. Only the table wait marks it (decision B, #6395): a
+   *  table read late can take seconds on a busy computer, and a hook that waits for nothing else runs as before. */
+  const inTableWaitBusy = async <T>(body: BoundHookBody, run: (onTableWait: () => void) => Promise<T>): Promise<T> => {
+    let release: (() => void) | undefined
+    const { engine, sessionId } = body
+    try {
+      // Only `verifiedBoundMutation` calls it, and only for a body with both.
+      return await run(() => { release ??= waits.busy(sessionKey(engine!, sessionId!)) })
+    } finally { release?.() }
+  }
+  /** A follow-up hook bound to its session's process, and its effect. */
+  const boundFollowUp = async (route: WaitingRoute, body: BoundHookBody, firedAt: number | undefined, arrival: Arrival,
+    { subagentId, running, effort }: ReturnType<typeof hookTurn>, onTableWait: () => void): Promise<{ status: number; body: unknown }> => {
+    const owner = await verifiedBoundMutation(body, handlers, onTableWait)
+    if (typeof owner === 'string') return tableRefused(owner)
     if (!owner) return unbound(body.sessionId, route)
     const { sessionId } = owner
     const at = firedAt ? { firedAt } : {}
@@ -660,7 +711,8 @@ export function startHookServer(
         // Claude Code's own kinds alone reach the core; any other text a hook sends, as `unknown`.
         const reason = body.reason === undefined ? undefined : CLAUDE_STOP_FAILURE_KINDS.includes(body.reason) ? body.reason : 'unknown'
         console.log(`[hooks] ${sid(sessionId)} turn-stop${body.status ? ` · status=${body.status}` : ''}${reason ? ` · reason=${reason}` : ''}`)
-        const stop = { sessionId, status: body.status, reason, transcriptPath: body.transcriptPath, ...at, ...(running ? { running } : {}) }
+        // `verifiedBoundMutation` binds only the session the hook claims: the turn taken for that one is the bound one's.
+        const stop = { sessionId, status: body.status, reason, transcriptPath: body.transcriptPath, ...at, ...arrival, ...(running ? { running } : {}), ...(effort ? { effort } : {}) }
         if (handlers.stopHookDelayMs) setTimeout(() => {
           if (paneReadIdentity(registry.byAgent(owner.agentId)) === identity) handlers.onTurnStop?.(stop)
         }, handlers.stopHookDelayMs)
@@ -683,7 +735,19 @@ export function startHookServer(
     }
     return { status: 200, body: { ok: true } }
   }
+  /** A follow-up hook: one code for a hook as it arrives and as it runs once its session's admission settled, with the
+   *  time its engine ran it and the time it reached the daemon. */
+  const followUp = (route: WaitingRoute, body: BoundHookBody, firedAt: number | undefined, arrival: Arrival,
+    subagents: ReturnType<typeof hookTurn>) => inTableWaitBusy(body, onTableWait => boundFollowUp(route, body, firedAt, arrival, subagents, onTableWait))
+  /** When a hook reached the daemon, and the turn its claimed session showed open then: a Stop that waited is judged by
+   *  them, never by what the core shows once its wait is over (core/turns/turnHooks.ts, #6395). Taken once its body
+   *  names the session, before any wait. */
+  const arrived = (arrivedAt: number, sessionId: string | undefined): Arrival =>
+    ({ arrivedAt, arrivedTurn: sessionId ? handlers.turnShown?.(sessionId) : undefined })
   const handle: http.RequestListener = (req, res) => {
+    // Before any wait, the caller's lookup included: a Stop that waited is judged against the turn the core showed
+    // since, on this same clock, never its engine's (core/turns/turnHooks.ts, #6395).
+    const arrivedAt = Date.now()
     // A session-start's admission once its body is read: unsettled until this request's route returns, by whichever
     // return, the process-record wait included (core/engines/sessionHookWait.ts).
     let admission: AdmissionTicket | undefined
@@ -801,6 +865,8 @@ export function startHookServer(
           body = parsed
         } catch { json(400, { error: 'bad json' }); return }
         const engine = body.engine ?? 'claude'
+        // The Stop a Cursor or Command Code registration carries reached the daemon with it.
+        const arrival = arrived(arrivedAt, body.sessionId)
         const deliveryHeader = req.headers['x-harness-hook-delivery-id']
         const nativeDeliveryId = typeof deliveryHeader === 'string' && /^[a-zA-Z0-9_-]{16,96}$/.test(deliveryHeader) ? deliveryHeader : undefined
         const deliveryId = nativeDeliveryId ?? randomUUID()
@@ -843,8 +909,13 @@ export function startHookServer(
         // conversation typed in another pane). Its session's own pane replaces them, and is the only evidence.
         // After the order and fingerprint are taken: they are the delivery's as it was sent.
         let bySessionPane = false
-        if (engine === 'hermes' && body.callerPid && handlers.hookViaSharedProcess
-          && await handlers.hookViaSharedProcess({ engine, callerPid: body.callerPid })) {
+        const answerTableWait = () => answer(202, { pending: false, retry: true, detail: 'Waiting for the process table; admission is not queued yet.' })
+        const readProcessTable = engine === 'hermes' && body.callerPid ? handlers.readProcessTable : undefined
+        let tableWaitBegan: number | undefined
+        const shared = readProcessTable && await hookViaSharedGateway(body.callerPid!,
+          () => readProcessTable(engine, () => { tableWaitBegan = performance.now(); answerTableWait() }), hermesGatewayProcess)
+        if (typeof shared === 'string') { ignore(TABLE_REFUSALS[shared].reason); return }
+        if (shared) {
           const hint = body.sessionId ? await hermesSessionHint(body.sessionId) : null
           if (!hint) { ignore('hermes_gateway_session_has_no_pane'); return }
           runtimeHints = [hint]
@@ -864,7 +935,7 @@ export function startHookServer(
         ])
         const resolving = resolvingStops.get(deliveryId)
         if (resolving) {
-          const reply = resolving.fingerprint === fingerprint ? await resolving.stop(body, admissionOrder.firedAt) : conflict
+          const reply = resolving.fingerprint === fingerprint ? resolving.stop(body, admissionOrder.firedAt, false) : conflict
           answer(reply.status, reply.reply); return
         }
         // A preliminary lookup grants no binding authority. It only remembers
@@ -873,15 +944,34 @@ export function startHookServer(
         const preliminary = carriesStop && body.sessionId ? registry.bySession(body.sessionId) : undefined
         const stopScope = preliminary?.engine === engine ? scopeOf(preliminary) : undefined
         const stopWitness = stopScope ? handlers.captureAdmissionStop?.(preliminary!) : undefined
+        // All the commit judges a Stop by: its row's process, conversation, transcript and hold.
+        const judgedBy = (row: RegisteredSession) => JSON.stringify([scopeOf(row), row.sessionId, row.transcriptPath ?? null,
+          !!(row.identityHold || row.interpretationHold)])
+        const stopRow = stopScope ? judgedBy(preliminary!) : undefined
         // Waited on more than registry writes (the process record, a hold, a queue paused by one): its Stop
         // may belong to an earlier turn. A slow write, its own or an earlier hook's of its agent, only delays the reply.
-        let deferred = false
-        if (carriesStop) resolvingStops.set(deliveryId, { fingerprint, stop: (stop, firedAt) => {
+        // A wait for the process table alone says nothing of which turn the Stop is of: its row, unchanged across
+        // the wait, and the row's checks at commit decide, as for a Stop answered at once.
+        let deferred = false, tableWaited = false
+        // A turn-stop answered pending before this settled, kept only until acceptance claims it or rejection drops it.
+        let parkedStop: { stop: BoundHookBody; firedAt: number | undefined } | undefined
+        let followupFingerprint: string | undefined
+        if (carriesStop) resolvingStops.set(deliveryId, { fingerprint, stop: (stop, firedAt, linked) => {
           if (stopProvenance(stop, firedAt) !== originalStop) return conflict
+          // Its client sends the linked turn-stop once, and never again: answered retry, it would be lost with the
+          // registration Stop matched. Kept, acceptance claims it. Before any wait too: its client gives up on the
+          // registration at 500 ms, while a first read of the table that fails still runs (3 s) before the table wait.
+          if (linked && !deferred) {
+            const sent = stopFingerprint(stop)
+            if (followupFingerprint && sent !== followupFingerprint) return conflict
+            followupFingerprint = sent
+            parkedStop = { stop, firedAt }
+            return { status: 200, reply: { pending: true } }
+          }
           deferred = true
           return { status: 202, reply: { pending: false, retry: true, detail: 'Waiting for the engine process record; Stop admission is not queued yet.' } }
         } })
-        let processAgent: RegisteredSession | null
+        let processAgent: RegisteredSession | null | TableRefusal
         try { processAgent = handlers.resolveHookAgent
           ? await handlers.resolveHookAgent({
             engine,
@@ -889,6 +979,7 @@ export function startHookServer(
             runtimeHints,
             callerPid: Number.isSafeInteger(body.callerPid) && body.callerPid! > 0 ? body.callerPid : undefined,
             ...(bySessionPane ? { bySessionPane } : {}),
+            ...(tableWaitBegan === undefined ? {} : { tableWaitBegan }),
             // A relaunch records its engine's process a moment after the engine starts, and a hook in that
             // moment waits for the record, up to 20s. Its client does not: the engine waits on its hook
             // command, which gives up on a reply after 500ms (hook/notify.mjs). Told the registration is
@@ -896,9 +987,13 @@ export function startHookServer(
             // Hermes admission has a separate bounded queue after resolution. Do not
             // claim a slot before one exists: its hook client can retry this live hold.
             onWait: () => { deferred = true; answer(202, { pending: false, retry: true, detail: 'Waiting for the engine process record; admission is not queued yet.' }) },
+            onTableWait: () => { tableWaited = true; answerTableWait() },
           })
           : body.tmuxPane ? registry.byPaneEngine(body.tmuxPane, engine) ?? null : null
         } finally { if (carriesStop) resolvingStops.delete(deliveryId) }
+        // Kept before any wait by a resolution that never waited for the table: judged as before, unmatched.
+        if (parkedStop && !tableWaited) { deferred = true; parkedStop = undefined }
+        if (typeof processAgent === 'string') { ignore(TABLE_REFUSALS[processAgent].reason); return }
         if (!processAgent || processAgent.engine !== engine) { ignore('no_matching_engine_process'); return }
         // Own the process incarnation. Each inspection refreshes its routing,
         // but can never follow the original hinted pane to a replacement process.
@@ -907,7 +1002,7 @@ export function startHookServer(
         body.primaryRuntimeKey = processAgent.primaryRuntimeKey
         if (isRecentlyDeleted(body.sessionId)) { ignore('deleted'); return }
         const scope = scopeOf(processAgent)!
-        if (carriesStop && stopScope !== scope) deferred = true
+        if (carriesStop && (stopScope !== scope || tableWaited && judgedBy(processAgent) !== stopRow)) deferred = true
         if (scopeOf(registry.byAgent(processAgent.agentId)) !== scope) { ignore('stale_hook'); return }
         // Pending jobs and completed receipts survive routing observations within
         // this process incarnation. Native hints are rechecked before every commit.
@@ -927,7 +1022,9 @@ export function startHookServer(
         // Strings can occupy two bytes per code unit; include the immutable
         // process snapshot and fixed closure/record overhead in this admission budget.
         const retainedBytes = 2 * (JSON.stringify(body).length + JSON.stringify(processAgent).length) + 2_048
-        if (receiptCount >= receiptCapacity || receiptBytes + retainedBytes > bytesCapacity) {
+        // A turn-stop kept during the table wait joins its registration's receipt until settling, as one kept later does.
+        const parkedBytes = parkedStop ? 2 * JSON.stringify(parkedStop.stop).length : 0
+        if (receiptCount >= receiptCapacity || receiptBytes + retainedBytes + parkedBytes > bytesCapacity) {
           answer(429, { pending: false, error: 'HOOK_ADMISSION_BUSY', detail: 'Hook acknowledgement storage is full; this delivery was not queued.' })
           return
         }
@@ -937,11 +1034,9 @@ export function startHookServer(
         let replyTimer: ReturnType<typeof setTimeout> | undefined
         let committing = false, settled = false, stopRetained = false, stopUnmatched = false, stopInvocationClaimed = false
         const stopCurrent = processAgent.sessionId === body.sessionId && stopScope === scope ? stopWitness : undefined
-        let followupFingerprint: string | undefined, committedIdentity: string | undefined
+        let committedIdentity: string | undefined
         // When the binding this registration replaced began, kept for its announcement.
         let replacedSince: number | undefined
-        // A turn-stop answered pending before this settled, kept only until acceptance claims it or rejection drops it.
-        let parkedStop: { stop: BoundHookBody; firedAt: number | undefined } | undefined
         // The agent's hold count when this began waiting on an earlier hook's write.
         let waitedHolds: number | undefined
         const live = () => registry.byAgent(processAgent.agentId)
@@ -978,7 +1073,7 @@ export function startHookServer(
         }
         const linkedStop: LinkedStop = async (stop, firedAt) => {
           if (stopProvenance(stop, firedAt) !== originalStop) return conflict
-          const sent = createHash('sha256').update(JSON.stringify(stop)).digest('hex')
+          const sent = stopFingerprint(stop)
           if (followupFingerprint && sent !== followupFingerprint) return conflict
           followupFingerprint = sent
           // The registration itself owns this native Stop, even if its second
@@ -1000,6 +1095,7 @@ export function startHookServer(
           if (stopCurrent && !stopCurrent()) stopInvocationClaimed = true
           if (stopInvocationClaimed) return { status: 200, reply: { ok: true, duplicate: true } }
           const owner = await verifiedBoundMutation(stop, handlers)
+          if (typeof owner === 'string') { const { status, body } = tableRefused(owner); return { status, reply: body } }
           if (stopCurrent && !stopCurrent()) stopInvocationClaimed = true
           if (stopInvocationClaimed) return { status: 200, reply: { ok: true, duplicate: true } }
           if (stopRetained) return { status: 200, reply: { pending: true } }
@@ -1017,8 +1113,9 @@ export function startHookServer(
           if (!stopInvocationClaimed) {
             // Claim after the final authority fence, before optional async drains.
             stopInvocationClaimed = true
+            // It reached the daemon with its registration, the first of its two deliveries.
             handlers.onTurnStop?.({ sessionId: owner.sessionId, status: stop.status,
-              transcriptPath: stop.transcriptPath, ...(firedAt ? { firedAt } : {}) })
+              transcriptPath: stop.transcriptPath, ...(firedAt ? { firedAt } : {}), ...arrival })
             return { status: 200, reply: { ok: true } }
           }
           return { status: 200, reply: { ok: true, duplicate: true } }
@@ -1117,7 +1214,7 @@ export function startHookServer(
             orphaned: result.orphaned, hookEvent: body.hookEvent, ...(since === undefined ? {} : { newConversationSince: since }) }))
         }
         const enqueue = () => {
-          saveReceipt(history.records, deliveryId, { fingerprint, status: 200, reply: { pending: true }, pending: true, bytes: retainedBytes,
+          saveReceipt(history.records, deliveryId, { fingerprint, status: 200, reply: { pending: true }, pending: true, bytes: retainedBytes + parkedBytes,
             ...(carriesStop ? { linkedStop } : {}) })
           const job = admission && admissionJob(processAgent.agentId, deliveryId, admission)
           const queued = admissions.submit(processAgent.agentId, deliveryId, {
@@ -1195,13 +1292,13 @@ export function startHookServer(
           body = parsed
           bytes = Buffer.byteLength(text)
         } catch { json(400, { error: 'bad json' }); return }
-        const firedAt = hookFiredAt(req), subagents = hookSubagents(req)
+        const firedAt = hookFiredAt(req), subagents = hookTurn(req), arrival = arrived(arrivedAt, body.sessionId)
         // The Stop a Cursor or Command Code registration carries keeps its registration's path, ahead of any wait.
         const delivery = route === 'turn-stop' ? req.headers['x-harness-hook-delivery-id'] : undefined
         if (typeof delivery === 'string') {
-          const pending = resolvingStops.get(delivery)?.stop ?? [...admissionReceipts.values()]
-            .map(history => history.records.get(delivery)?.linkedStop).find(Boolean)
-          const acknowledgement = await pending?.(body, firedAt)
+          const resolving = resolvingStops.get(delivery)
+          const acknowledgement = resolving ? resolving.stop(body, firedAt, true) : await [...admissionReceipts.values()]
+            .map(history => history.records.get(delivery)?.linkedStop).find(Boolean)?.(body, firedAt)
           if (acknowledgement) { json(acknowledgement.status, acknowledgement.reply); return }
           if (/^[a-zA-Z0-9_-]{16,96}$/.test(delivery) && (body.engine === 'cursor' || body.engine === 'commandcode')) {
             // These native clients register this same delivery before Stop. A
@@ -1214,10 +1311,10 @@ export function startHookServer(
         // a hook once. Bound or not, behind its session's hooks still waiting or running, which it would overtake.
         const { engine, sessionId } = body
         if (engine && sessionId && waits.hold(sessionKey(engine, sessionId), { route, sessionId, bytes,
-          bound: registry.bySession(sessionId)?.engine === engine, run: async () => { await followUp(route, body, firedAt, subagents) } })) {
+          bound: registry.bySession(sessionId)?.engine === engine, run: async () => { await followUp(route, body, firedAt, arrival, subagents) } })) {
           json(200, { pending: true }); return
         }
-        const reply = await followUp(route, body, firedAt, subagents)
+        const reply = await followUp(route, body, firedAt, arrival, subagents)
         json(reply.status, reply.body)
         return
       }
@@ -1239,13 +1336,14 @@ export function startHookServer(
         if (!isJson) { console.warn('[hooks] question refused · bad json'); json(400, { error: 'bad json' }); return }
         const asked = hookQuestionBody(parsed)
         if (!asked) { console.warn('[hooks] question refused · invalid'); json(400, { error: 'invalid hook question' }); return }
-        const take = async (): Promise<{ status: number; body: unknown }> => {
-          const owner = await verifiedBoundMutation(asked.body, handlers)
+        const take = () => inTableWaitBusy(asked.body, async (onTableWait): Promise<{ status: number; body: unknown }> => {
+          const owner = await verifiedBoundMutation(asked.body, handlers, onTableWait)
+          if (typeof owner === 'string') return tableRefused(owner)
           if (!owner) return unbound(asked.body.sessionId, 'question')
           if (asked.callId) handlers.onQueuedQuestion?.({ sessionId: owner.sessionId, callId: asked.callId, questions: asked.questions })
           else handlers.onHookQuestion?.({ sessionId: owner.sessionId, questions: asked.questions })
           return { status: 200, body: { ok: true } }
-        }
+        })
         // A Claude Code post comes once the daemon has the call's wait, which drops the last call's words when it runs:
         // taken first, these went with them. That wait may still be in its handler (answered after the hook's 500 ms, a
         // busy daemon still asking who sent it, hook/notify.mjs), found by the hook's delivery id, which both posts

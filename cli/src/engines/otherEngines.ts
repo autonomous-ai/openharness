@@ -45,6 +45,11 @@ export const PANE_AT_ATTACH: Partial<Record<OtherEngine, number>> = { cursor: 10
  * closes the turn itself, so a Stop never leaves one open.
  */
 export interface OtherStopRule {
+  /** One identity for a turn: the engine's stream keeps one turn identity for the whole of a turn, so a read that shows
+   *  another turn open in place of the one a Stop arrived with is a later turn, which that Stop leaves open
+   *  (core/turns/turnHooks.ts, #6395). Each engine proves its answer against its own normalizer in
+   *  engines/<engine>/turnIdentity.spec.ts. */
+  oneTurnIdentity: boolean
   /** Read what the transcript has that the stream has not delivered yet, first and again after the grace. */
   drain?: true
   /** Wait the grace while the turn is still open, and look again: its last records land late. */
@@ -84,18 +89,19 @@ export const STOP_RULES: Partial<Record<OtherEngine, OtherStopRule>> = {
   // can fail a turn BEFORE it writes anything to the transcript: observed as a Stop hook with status=error 2.4s after
   // beforeSubmitPrompt, with no transcript file discovered and no rows to read. Its close then shows nothing, so nothing
   // reached the device and the tile sat on the previous recap forever: that is when the error is said.
-  cursor: { drain: true, always: true, errorIfSilent: 'Cursor ended the turn with an error before producing any output' },
+  cursor: { oneTurnIdentity: true, drain: true, always: true, errorIfSilent: 'Cursor ended the turn with an error before producing any output' },
   // Command Code has no UserPromptSubmit and commits records per turn, so Stop is its authoritative close: drain the
-  // transcript first (the natural close usually wins), then force-close what's left.
-  commandcode: { drain: true, grace: true, plainEnd: true },
+  // transcript first (the natural close usually wins), then force-close what's left. Its turn is opened before its
+  // transcript has it (PreToolUse, a paste), and the prompt line written at the end opens it again: another identity.
+  commandcode: { oneTurnIdentity: false, drain: true, grace: true, plainEnd: true },
   // Devin: the same, except the un-read history is in SQLite, which its reader polls itself. Its rows only land once the
   // model round-trip commits, so the grace matters.
-  devin: { grace: true, plainEnd: true },
+  devin: { oneTurnIdentity: true, grace: true, plainEnd: true },
   // Copilot's agentStop hook is the turn boundary: its own `assistant.turn_end` records mark model round-trips, several
   // per exchange.
-  copilot: { drain: true, grace: true, error: 'Copilot ended the turn early' },
+  copilot: { oneTurnIdentity: true, drain: true, grace: true, error: 'Copilot ended the turn early' },
   // agy's Stop hook is the ONLY turn boundary it has. Nothing in the transcript says a turn ended: a backgrounded step is
   // written `status: RUNNING` and, the file being append-only, stays that way forever.
-  agy: { drain: true, grace: true, error: 'agy ended the turn early', backstop: AGY_WAIT_WATCH },
-  grok: { drain: true, always: true, onlyError: true, error: 'Grok ended the turn with an error' },
+  agy: { oneTurnIdentity: true, drain: true, grace: true, error: 'agy ended the turn early', backstop: AGY_WAIT_WATCH },
+  grok: { oneTurnIdentity: true, drain: true, always: true, onlyError: true, error: 'Grok ended the turn with an error' },
 }

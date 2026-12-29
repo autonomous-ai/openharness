@@ -271,7 +271,8 @@ class _Body extends StatelessWidget {
         final own =
             notifier.machineRemovalAsked(state.machine.machineId) ||
             (status == PhoneMachineStatus.needsPassword &&
-                state.linkAsk == LinkAsk.setUpAgain);
+                (state.linkAsk == LinkAsk.setUpAgain ||
+                    state.linkAsk == LinkAsk.removed));
         rows.add(_row(context, state, tty, ownLine: !gathered || own));
       }
       start = end;
@@ -329,9 +330,11 @@ class _Body extends StatelessWidget {
       ),
       PhoneMachineStatus.needsPassword => (
         tty.yellow,
-        state.linkAsk == LinkAsk.setUpAgain
-            ? needsNewSignIn(state.machine.displayName)
-            : 'tap to see why',
+        switch (state.linkAsk) {
+          LinkAsk.setUpAgain => needsNewSignIn(state.machine.displayName),
+          LinkAsk.removed => removedFromAccount(state.machine.displayName),
+          _ => 'tap to see why',
+        },
       ),
       PhoneMachineStatus.offline => (
         tty.faint,
@@ -367,7 +370,15 @@ class _Body extends StatelessWidget {
         notifier.isNewMachine(machineId) && status == PhoneMachineStatus.ready;
     return FindRow(
       title: state.machine.displayName,
-      detail: ownLine ? detail : null,
+      // While it goes, nothing to do about it.
+      detail:
+          ownLine &&
+              !(state.linkAsk == LinkAsk.removed &&
+                  notifier.machineRemoving(machineId))
+          ? detail
+          : null,
+      // One that was removed says what to do at its end: never cut, at a large text size either.
+      detailLines: state.linkAsk == LinkAsk.removed ? 12 : 1,
       minHeight: ownLine ? FindRow.height : _gatheredRowHeight,
       state: word,
       stateColor: color,

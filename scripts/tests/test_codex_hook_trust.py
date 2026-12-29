@@ -178,7 +178,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("        if: ${{ !cancelled() }}\n", result)
         self.assertRegex(result, r'scripts/codex-hook-trust-result\.py "\$RUNNER_TEMP/codex-hook-trust/result\.json"'
                                  r'.*\| tee -a "\$GITHUB_STEP_SUMMARY"')
-        uploads = [s for s in steps(trust) if "uses: actions/upload-artifact@v4" in s]
+        uploads = [s for s in steps(trust) if "uses: actions/upload-artifact@" in s]
         self.assertEqual(len(uploads), 1)
         for text in ("if: ${{ !cancelled() }}\n", "path: ${{ runner.temp }}/codex-hook-trust/\n",
                      "retention-days: 14\n"):

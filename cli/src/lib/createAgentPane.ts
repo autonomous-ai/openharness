@@ -23,7 +23,7 @@ import { terminalRouteKey } from './terminalRuntime.js'
 import { RegistryPersistenceUnavailable } from './registryPersistence.js'
 import { AtomicWriteUnconfirmed } from './secureState.js'
 import type { ExternalResumeIntent } from './externalResume.js'
-import type { WindowsPaneLaunch } from './windows/engineStart.js'
+import { paneVariables, type WindowsPaneLaunch } from './windows/engineStart.js'
 import type { StartedBy } from './agentAttribution.js'
 import type { LaunchModel } from './launchModel.js'
 import { errorKind } from './log.js'
@@ -155,8 +155,7 @@ export async function createAndRegisterPane<Ref extends TerminalRuntimeRef = Ter
       command: deps.argv(attempt),
       ...(deps.current ? { current: deps.current } : {}),
       ...(deps.onDispatch ? { onDispatch: deps.onDispatch } : {}),
-      // The caller's own variables win over the pane's PATH rule (lib/windows/engineStart.ts `windowsPaneLaunch`).
-      ...(deps.paneLaunch?.env || deps.env ? { env: { ...(deps.paneLaunch?.env ?? {}), ...(deps.env ?? {}) } } : {}),
+      ...paneVariables(deps.paneLaunch, deps.env),
     })
     if (spawned.state !== 'succeeded') {
       const code = spawned.reason === 'tmux is unavailable' ? 'TMUX_UNAVAILABLE' : 'SPAWN_FAILED'

@@ -1284,6 +1284,93 @@ void main() {
         });
       }
 
+      test('says that who took it out is known, once the person confirmed that device; it waits all the same', () async {
+        expect((await row()).heldByKnown, isFalse);
+        expect(await log.dismiss(pub: b64e(viewer.pub), confirm: true), isTrue);
+        expect((await row()).heldByKnown, isTrue);
+        expect((await row()).heldBy, isNull);
+        expect((await row()).waits, isTrue);
+        expect((await row(viewer)).heldByKnown, isFalse);
+        // Off the list, it is nobody's word any more.
+        await backend.removeBy(b64e(viewer.pub), viewer);
+        await log.refresh();
+        expect((await row()).heldByKnown, isFalse);
+      });
+
+      test('both devices of a removal told by another are confirmed, or none is known', () async {
+        await keys.pin(_mid2, again.pub);
+        await log.refresh();
+        await backend.removeBy(
+          b64e(again.pub),
+          box3,
+          label: 'told:${b64e(viewer.pub)}',
+        );
+        final third = await E2eeIdentity.fromSeed(List.filled(32, 6));
+        await backend.add(third, 'machine', _mid2, 'box2');
+        await log.refresh();
+        expect((await row(third)).heldByKnown, isFalse);
+        await log.dismiss(pub: b64e(viewer.pub), confirm: true);
+        expect((await row(third)).heldByKnown, isTrue);
+        expect((await row(third)).waits, isTrue);
+      });
+
+      test('one told of by the computer itself: known once the device that made it is', () async {
+        await keys.pin(_mid2, again.pub);
+        await log.refresh();
+        await backend.removeBy(
+          b64e(again.pub),
+          viewer,
+          label: 'told:${b64e(again.pub)}',
+        );
+        final third = await E2eeIdentity.fromSeed(List.filled(32, 6));
+        await backend.add(third, 'machine', _mid2, 'box2');
+        await log.refresh();
+        expect((await row(third)).waits, isTrue);
+        expect((await row(third)).heldByKnown, isFalse);
+        await log.dismiss(pub: b64e(viewer.pub), confirm: true);
+        expect((await row(third)).heldByKnown, isTrue);
+      });
+
+      test('one removed here since, on the list still, is not known', () async {
+        await log.dismiss(pub: b64e(viewer.pub), confirm: true);
+        expect((await row()).heldByKnown, isTrue);
+        backend.refuse = 'FORBIDDEN';
+        expect(await log.remove(b64e(viewer.pub)), 'FORBIDDEN');
+        await log.refresh();
+        expect(backend.state.active, contains(b64e(viewer.pub)));
+        expect((await row()).waits, isTrue);
+        expect((await row()).heldByKnown, isFalse);
+      });
+
+      test(
+        'nor is one there before the first read, till that list is seen',
+        () async {
+          keys = ViewerKeyStore(storage: _Memory());
+          await keys.pin(_mid2, box2.pub);
+          log = makeLog();
+          await log.register();
+          expect((await row()).waits, isTrue);
+          expect((await log.list()).baselineSeen, isFalse);
+          expect((await row()).heldByKnown, isFalse);
+          await log.seeBaseline();
+          expect((await row()).heldByKnown, isTrue);
+        },
+      );
+
+      test('a later key of it taken out by a new device: not known', () async {
+        await log.dismiss(pub: b64e(viewer.pub), confirm: true);
+        final stranger = await E2eeIdentity.fromSeed(List.filled(32, 10));
+        await backend.add(stranger, 'viewer', '', 'stranger');
+        await backend.removeBy(b64e(again.pub), stranger);
+        final third = await E2eeIdentity.fromSeed(List.filled(32, 6));
+        await backend.add(third, 'machine', _mid2, 'box2');
+        await log.refresh();
+        expect((await row(third)).waits, isTrue);
+        expect((await row(third)).heldByKnown, isFalse);
+        await log.dismiss(pub: b64e(stranger.pub), confirm: true);
+        expect((await row(third)).heldByKnown, isTrue);
+      });
+
       test('a device known here is not said to have taken it out, once it is gone itself', () async {
         await keys.pin(_mid2, again.pub);
         await log.refresh();

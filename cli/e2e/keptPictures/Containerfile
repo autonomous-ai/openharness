@@ -1,0 +1,53 @@
+# A phone's kept pictures on Linux, with real Claude Code and Codex and no network (keptPictures.e2e.ts). Built by run.sh,
+# the only step with network: everything the proof needs is in the image, and each container runs with --network none.
+FROM docker.io/library/node:24-bookworm
+
+# zsh: IsolatedDaemon refuses to start without it. tmux: the daemon's panes. procps, lsof, psmisc: the daemon reads
+# processes with them. sudo and iproute2: the two steps that need another user or root, and only those (below).
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tmux zsh procps lsof psmisc git ca-certificates sudo iproute2 \
+ && rm -rf /var/lib/apt/lists/*
+
+# The engines, pinned to the versions the proof was read on (Claude Code 2.1.358, Codex 0.180.0), each in its own
+# prefix: a newer one is a change of its own, read again. Both versions print in the build log, and the proof names them
+# in its evidence.
+RUN npm install --no-audit --no-fund --prefix /opt/claude @anthropic-ai/claude-code@2.1.358 \
+ && mkdir -p /opt/claude/bin && ln -s /opt/claude/node_modules/.bin/claude /opt/claude/bin/claude \
+ && echo "claude: $(DISABLE_AUTOUPDATER=1 /opt/claude/bin/claude --version)" \
+ && npm install --no-audit --no-fund --prefix /opt/codex @openai/codex@0.180.0 \
+ && mkdir -p /opt/codex/bin && ln -s /opt/codex/node_modules/.bin/codex /opt/codex/bin/codex \
+ && echo "codex: $(/opt/codex/bin/codex --version)"
+
+# A second OS user, who must not read a kept file (row 12), and the slow line on loopback (row 19): the proof's user
+# may run only these, nothing else. As root only the slow line's root-owned wrapper, with its two words: tc itself never.
+COPY kept-slow-line /usr/local/sbin/kept-slow-line
+RUN chown root:root /usr/local/sbin/kept-slow-line && chmod 0755 /usr/local/sbin/kept-slow-line \
+ && useradd -m other \
+ && printf '%s\n' 'node ALL=(other) NOPASSWD: /usr/bin/cat, /usr/bin/ls' \
+      'node ALL=(root) NOPASSWD: /usr/local/sbin/kept-slow-line on, /usr/local/sbin/kept-slow-line off' > /etc/sudoers.d/kept-pictures \
+ && chmod 0440 /etc/sudoers.d/kept-pictures
+
+RUN mkdir -p /deps /work /out && chown node:node /deps /work /out
+USER node
+
+# The CLI's packages for the e2e harness, installed here: a mounted checkout cannot hold Linux packages.
+COPY --chown=node:node package.json package-lock.json /deps/
+RUN cd /deps && npm ci --no-audit --no-fund
+
+ENV KEPT_BUNDLE=/bundle \
+    KEPT_ENGINES=claude=/opt/claude:codex=/opt/codex \
+    KEPT_OUT=/out \
+    KEPT_FULL=/full \
+    TMPDIR=/tmp \
+    LANG=C.UTF-8
+
+# Only the checkout's cli/ is mounted, read-only at /repo/cli, with the one file beside it the e2e harness reads (the
+# round firmware's version, e2e/harness/fakeDial.ts): copied without its packages and build, and run from /work.
+# The proof runs with no capability of its own: Podman hands --cap-add NET_ADMIN (the slow line's, row 19) to this user
+# too, and Codex's sandbox (bubblewrap) refuses to start with any ("Unexpected capabilities but not setuid"). Root, through
+# the slow line's wrapper, still has it.
+CMD ["sh", "-c", "set -e; \
+  tar -C /repo --exclude=cli/node_modules --exclude=cli/dist -cf - cli devices/harness-device/firmware/version.txt | tar -C /work -xf -; \
+  ln -s /deps/node_modules /work/cli/node_modules; \
+  cd /work/cli; \
+  exec setpriv --inh-caps=-all --ambient-caps=-all npx vitest run --config vitest.e2e.config.ts e2e/keptPictures.e2e.ts --reporter=default --reporter=json --outputFile.json=/out/result.json"]

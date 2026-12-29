@@ -7,6 +7,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/ws/relay_codec.dart';
 import 'package:harness_mobile/ws/terminal_transport_plugin.dart';
+import 'package:harness_mobile/p2p/link_probe.dart';
 import 'package:harness_mobile/p2p/terminal_p2p_link.dart';
 import 'package:harness_mobile/p2p/terminal_p2p_plugin.dart';
 import 'package:harness_mobile/p2p/terminal_p2p_policy.dart';
@@ -51,6 +52,12 @@ class FakeTerminalP2pLink implements TerminalP2pLink {
   /// Whether the machine's answer said it sends probes back.
   @override
   bool answersProbe = false;
+
+  /// It sends a probe straight back, as a machine with nothing on its way does.
+  bool echoes = false;
+
+  /// Set: a frame waits for room until it completes.
+  Completer<void>? room;
   bool stopped = false;
   String? stopReason;
   bool? stopNotifiedPeer;
@@ -122,6 +129,9 @@ class FakeTerminalP2pLink implements TerminalP2pLink {
   bool send(Object data) {
     if (!isReady) return false;
     sent.add(data);
+    if (echoes && data == terminalP2pProbe) {
+      scheduleMicrotask(() => onData(terminalP2pProbe));
+    }
     return true;
   }
 
@@ -129,7 +139,10 @@ class FakeTerminalP2pLink implements TerminalP2pLink {
   Future<bool> sendWithBackpressureRetry(
     Object data, {
     Duration drain = const Duration(seconds: 5),
-  }) async => send(data);
+  }) async {
+    await room?.future;
+    return send(data);
+  }
 
   @override
   Future<bool> waitUntilReady(Duration timeout) {

@@ -664,8 +664,8 @@ asks for that computer's password. The words live in one place, `linkWords` in
 
 | Case | Words | Buttons |
 |---|---|---|
-| Held back | `<computer> needs a new sign-in` · `Its access was removed by <device>, a device you haven’t confirmed. Check your devices, then remove <computer> and sign in on it again.` (no name: `by a device you haven’t confirmed`; another key: `Another key holds <computer>’s place on your account. …`) | **Your devices**, **Remove** |
-| Removed | `<computer> was removed from your account. Remove it here, then sign in to Harness on it again.` | **Remove** |
+| Held back | `<computer> needs a new sign-in` · `Its access was removed by <device>, a device you haven’t confirmed. Check your devices, then remove <computer> and sign in on it again.` (no name: `by a device you haven’t confirmed`; another key: `Another key holds <computer>’s place on your account. …`). On its key’s own page, where **Remove** takes that key alone: `… remove <computer> in Machines and …`; another key: `… then remove that key.` | **Your devices**, **Remove** |
+| Removed | `<computer> was removed from your account. Sign in to Harness on it again, or remove it here.` | **Remove** |
 | Answers with another key | `<computer> answers with another code. Look on <computer>: it says what to do.` · `In Tim on <computer>: Machines. Without Tim, run there: harness devices list` | **Try again** |
 | Refuses | `<computer> doesn’t let this computer in. Look on <computer>: it says what to do.` · `In Tim on <computer>: Machines, <this computer>. Without Tim, run there: harness devices list` · `Nothing there? Try again in a minute.` | **Try again** |
 | List to review, or full | the list's own sentence | **Your devices** |
@@ -682,7 +682,7 @@ asks for that computer's password. The words live in one place, `linkWords` in
   there is nothing to do: its state alone (`Not connected · Offline`), with no
   button, not even **Try again**: it is tried again by itself. A list to review,
   or full, is said of one that is off as well.
-- Removed from here while its record stays, a computer is the removed one at
+- Removed whole from here while its record stays, a computer is the removed one at
   once (`MachineState.removedHere`), whatever is said of it meanwhile, until the
   record is gone, a key of it is on the list again, or it lets this computer in.
   Nobody else is blamed for it. A removal confirmed only later counts as well,
@@ -737,12 +737,14 @@ asks for that computer's password. The words live in one place, `linkWords` in
   `Couldn’t remove <computer>. Try again.`, once: the question closes and the page
   says it (in Machines above the list), with **Remove** still there. What failed
   goes to the log, as a code or a status alone.
-- On a key's own page (Device history), a key other than the one trusted for its
-  computer here goes alone (`removeKeyQuestion`): `Remove this key?` · `Only this
-  key goes. If <computer> still uses it, <computer> is signed out.` · **Cancel**,
-  **Remove**. With another key listed by the time **Remove** is pressed there,
-  nothing goes: `<computer> has another key now. Nothing was removed.` The page of
-  a key that is gone has no **Remove** while its computer has another; Machines has.
+- On a key's own page (Device history), a computer's key always goes alone
+  (`removeKeyQuestion`): `Remove this key?` · `Only this key goes. If <computer>
+  still uses it, <computer> is signed out.`, and with the computer in Machines
+  `To remove the whole computer, use Machines.` · **Cancel**, **Remove**. The
+  computer's record, tabs and shares stay. The page of a key that is gone removes
+  the record it left, and has no **Remove** while its computer has another key;
+  Machines has. With a key of the computer listed by the time that is pressed,
+  nothing goes: `<computer> is on your account. Nothing was removed.`
 
 ## Phone
 
@@ -1883,8 +1885,8 @@ on, with the background commands that stopped named, and only one that outlived 
 didn't stop` with `Dismiss`. It goes by itself at the next switch or once the agent's next turn ends. A switch that was not made says why, such as `Send or clear your
 text first`, with `Switch to Work` and `Not now`. Where more background commands run
 than the line had said, it asks again in the first one's words, limit and all. `Work
-already has another copy of this conversation` and `Work keeps its history on another
-disk. Still on Personal.` and `Work is paused` have `Not now` alone, as a switch would be refused again.
+already has another copy of this conversation` and `Work keeps its own history. Still
+on Personal.` and `Work is paused` have `Not now` alone, as a switch would be refused again.
 `Can't tell which account it's on. Restart the agent.`, where no account lists the agent's folder (another try won't tell),
 has `Restart`, the pane's own restart, and `Not now`; either closes the line. `The agent is still working. Try when it's
 done.` is said only of an agent at work, and Remove says the same of one it names: `Fix the login is still working. Try

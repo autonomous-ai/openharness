@@ -45,7 +45,7 @@ jobs:
       # no more. An action of our own can't hold these steps, since it would need the checkout first.
       - name: Check out
         id: checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         continue-on-error: true
         with: &head
@@ -70,7 +70,7 @@ jobs:
           fi
       - name: Check out again
         if: steps.checkout.outcome == 'failure'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
         with: *head
       - name: Download herdr, Zellij and WezTerm
@@ -121,7 +121,7 @@ jobs:
           if (r.numTotalTests === 0 || r.numPassedTests !== r.numTotalTests) process.exit(1)'
       - name: Preserve the result
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cli-e2e-dial-hosts
           path: ${{ runner.temp }}/dial-hosts.json
@@ -129,7 +129,7 @@ jobs:
           retention-days: 7
       - name: Preserve the failing cases' daemon logs
         if: ${{ failure() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cli-e2e-daemon-logs-dial-hosts
           path: ${{ runner.temp }}/e2e-daemon-logs/

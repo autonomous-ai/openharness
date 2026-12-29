@@ -99,92 +99,6 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('on Linux, a Return held over a marked word acts at each press', (
-    tester,
-  ) async {
-    await mount(tester, 'linux');
-    await engine.press(
-      LogicalKeyboardKey.keyV,
-      character: 'v',
-      types: (engine) => engine.compose('v'),
-    );
-    await engine.run();
-    await engine.whileBusy(
-      () => engine.holdReturn(types: (engine) => engine.commit('v')),
-    );
-    await tester.pump();
-    expect(sent[0].join(), 'v\r\r');
-  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
-
-  testWidgets(
-    'on Linux, Returns that confirmed words and never acted keep no other pane\'s from acting',
-    (tester) async {
-      await mount(tester, 'linux');
-      await engine.press(
-        LogicalKeyboardKey.keyV,
-        character: 'v',
-        types: (engine) => engine.compose('v'),
-      );
-      await engine.run();
-      // A Japanese input method confirming phrase by phrase: each Return is its own, no action.
-      for (var phrase = 0; phrase < 9; phrase++) {
-        await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'linux');
-      }
-      await engine.press(
-        LogicalKeyboardKey.space,
-        character: ' ',
-        types: (engine) => engine.commit('v '),
-      );
-      await engine.run();
-      await moveTo(tester, 1);
-      await engine.press(
-        LogicalKeyboardKey.keyW,
-        character: 'w',
-        types: (engine) => engine.compose('w'),
-      );
-      await engine.run();
-      await engine.press(
-        LogicalKeyboardKey.enter,
-        types: (engine) => engine.commit('w'),
-      );
-      await engine.run();
-      expect([sent[0].join(), sent[1].join()], ['v ', 'w\r']);
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.linux),
-  );
-
-  testWidgets(
-    'on Linux, a Return of the old pane and one of the new acted on the new input act once there',
-    (tester) async {
-      await mount(tester, 'linux');
-      await engine.press(
-        LogicalKeyboardKey.keyV,
-        character: 'v',
-        types: (engine) => engine.compose('v'),
-      );
-      await engine.run();
-      // Pane 0's Return, left to the platform; it acts only once the keyboard is on pane 1.
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'linux');
-      await moveTo(tester, 1);
-      await engine.run();
-      await engine.press(
-        LogicalKeyboardKey.keyW,
-        character: 'w',
-        types: (engine) => engine.compose('w'),
-      );
-      await engine.run();
-      await engine.press(
-        LogicalKeyboardKey.enter,
-        types: (engine) => engine.commit('w'),
-      );
-      await tester.testTextInput.receiveAction(TextInputAction.newline);
-      await tester.pump();
-      await engine.run();
-      expect('\r'.allMatches(sent[1].join()).length, 1);
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.linux),
-  );
-
   group('on macOS', () {
     final macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
 
@@ -408,21 +322,16 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 
-  for (final (os, variant) in [
-    ('macos', TargetPlatform.macOS),
-    ('linux', TargetPlatform.linux),
-  ]) {
-    testWidgets(
-      'a Return action with no key on its way acts, as an assistive tool\'s does',
-      (tester) async {
-        await mount(tester, os);
-        await tester.testTextInput.receiveAction(TextInputAction.newline);
-        await tester.pump();
-        expect(sent[0].join(), '\r');
-      },
-      variant: TargetPlatformVariant.only(variant),
-    );
-  }
+  testWidgets(
+    'a Return action with no key on its way acts, as an assistive tool\'s does',
+    (tester) async {
+      await mount(tester, 'macos');
+      await tester.testTextInput.receiveAction(TextInputAction.newline);
+      await tester.pump();
+      expect(sent[0].join(), '\r');
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
   for (final (os, variant) in [('macos', TargetPlatform.macOS)]) {
     testWidgets(

@@ -405,6 +405,86 @@ describe('at a start', () => {
     expect(realpathSync(join(account.home, 'sessions'))).toBe(realpathSync(join(home, '.codex', 'sessions')))
   }, SLOW)
 
+  // While Harness ran with an account's folder as System default, one added then was linked through it (#6416).
+  it.each(ENGINES.flatMap((engine) => [[engine, 'a start'], [engine, 'a Remove']] as const))("%s: an account linked through another's folder is linked straight at %s, and one of the person's own is left", async (engine, at) => {
+    const names = engine === 'claude' ? ['projects', 'todos'] : [...CODEX_HISTORY_FOLDERS], [conversations] = names
+    const first = await made(engine, 'first'), second = await made(engine, 'second')
+    const theirs = join(root, 'theirs'), source = join(home, `.${engine}`)
+    mkdirSync(theirs)
+    await (engine === 'claude' ? linkClaudeProfile : linkCodexProfile)(theirs)
+    for (const name of names) {
+      rmSync(join(second.home, name))
+      for (const folder of [second.home, theirs]) symlinkSync(join(first.home, name), join(folder, name), 'junction')
+    }
+    const ends = (folder: string) => names.map((name) => readlinkSync(join(folder, name)).replace(/[\\/]$/, ''))
+    const through = names.map((name) => join(first.home, name)), straight = names.map((name) => join(source, name))
+    writeFileSync(join(source, conversations!, 'one.jsonl'), 'one')
+    // One the core says is stopped may run: it says so of each until it has looked, right after its start.
+    const running = row({ engine, agentId: 'running', active: false, [`${engine}Home`]: second.home })
+    await folders({ rows: async () => [running] }).setUpAll()
+    expect(ends(second.home)).toEqual(through)
+    if (at === 'a start') await folders().setUpAll()
+    else expect(await folders({ rows: async () => [running] }).remove(first.id, async () => [{ ...running, active: true }], STAYS)).toMatchObject({ ok: true })
+    expect([ends(second.home), ends(theirs)]).toEqual([straight, through])
+    if (at === 'a start') rmSync(first.home, { recursive: true })
+    expect(existsSync(first.home)).toBe(false)
+    expect(readFileSync(join(second.home, conversations!, 'one.jsonl'), 'utf8')).toBe('one')
+  }, SLOW)
+
+  it.each(ENGINES)("%s: a folder of the person's taken off the list, which loses Harness's links: an account linked through it keeps its history", async (engine) => {
+    const name = engine === 'claude' ? 'projects' : 'sessions', source = join(home, `.${engine}`)
+    const folder = join(root, 'theirs')
+    mkdirSync(folder)
+    const account = await made(engine), its = await theirs(engine, folder)
+    mkdirSync(join(source, name), { recursive: true })
+    rmSync(join(account.home, name))
+    symlinkSync(join(source, name), join(folder, name), 'junction')
+    symlinkSync(join(folder, name), join(account.home, name), 'junction')
+    expect(await folders().remove(its.id, NONE, STAYS)).toMatchObject({ ok: true })
+    expect(realpathSync(join(account.home, name))).toBe(realpathSync(join(source, name)))
+    expect(readlinkSync(join(account.home, name)).replace(/[\\/]$/, '')).toBe(join(source, name))
+  }, SLOW)
+
+  // An earlier release left a history in the account's own folder, and an account added then was linked to it there (#6416).
+  it.each(ENGINES.flatMap((engine) => [[engine, 'goes'], [engine, 'stays']] as const))("%s: an account whose folder holds another one's history %s, the history to System default's first, and neither with an agent left there", async (engine, way) => {
+    const name = engine === 'claude' ? 'projects' : 'sessions'
+    const first = await made(engine, 'first'), second = await made(engine, 'second')
+    for (const folder of [first.home, second.home]) rmSync(join(folder, name))
+    mkdirSync(join(first.home, name)); writeFileSync(join(first.home, name, 'one.jsonl'), 'one')
+    symlinkSync(join(first.home, name), join(second.home, name), 'junction')
+    if (way === 'goes') {
+      expect(await folders().remove(first.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
+      expect([existsSync(first.home), readFileSync(join(second.home, name, 'one.jsonl'), 'utf8')]).toEqual([false, 'one'])
+      expect(readlinkSync(join(second.home, name)).replace(/[\\/]$/, '')).toBe(join(home, `.${engine}`, name))
+      return
+    }
+    const left = { agentId: 'left', why: 'other_copy' as const, files: [join(first.home, name, 'one.jsonl')] }
+    expect(await folders().remove(first.id, NONE, async () => ({ stays: [left] }))).toEqual({ error: 'FOLDER_NOT_REMOVED' })
+    expect([signedIn(first.home), lstatSync(join(first.home, name)).isDirectory(), readFileSync(join(second.home, name, 'one.jsonl'), 'utf8'), added(engine).length])
+      .toEqual([true, true, 'one', 2])
+  }, SLOW)
+
+  // The service went between the two steps of that move: the folder is aside, and the link to it leads nowhere for now (#6416).
+  it.each(ENGINES)("%s: a Remove goes on with a history whose move was cut short, and the other one's link leads to it", async (engine) => {
+    const [name, aside] = engine === 'claude' ? ['projects', 'projects.harness-merge'] : ['sessions', 'sessions.harness-aside']
+    const first = await made(engine, 'first'), second = await made(engine, 'second')
+    for (const folder of [first.home, second.home]) rmSync(join(folder, name))
+    mkdirSync(join(first.home, aside)); writeFileSync(join(first.home, aside, 'one.jsonl'), 'one')
+    symlinkSync(join(first.home, name), join(second.home, name), 'junction')
+    expect(await folders().remove(first.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
+    expect([existsSync(first.home), readFileSync(join(second.home, name, 'one.jsonl'), 'utf8')]).toEqual([false, 'one'])
+  }, SLOW)
+
+  // Once a folder of the person's on the list, System default's own is on record still, though no account's (#6416).
+  it.each(ENGINES)("%s: a link straight to System default's folder is not taken for one through an account that folder once was", async (engine) => {
+    const source = join(home, `.${engine}`), { homes } = store
+    await made(engine)
+    store.homes = (each) => new Set([...homes(each), source])
+    logged.length = 0
+    await folders().setUpAll()
+    expect(logged.filter((line) => line.includes('history links'))).toEqual([])
+  }, SLOW)
+
   // The step begins with its look at the history: a Remove that came then went on as if no setup came, and the setup wrote
   // into the folder as it was deleted.
   it('a Remove while its history is still looked at waits for the whole setup step', async () => {
@@ -483,7 +563,7 @@ describe('at a start', () => {
 describe('at a start, what an earlier release left (#5896)', () => {
   /** The accounts service's own move of an account's stopped agents to System default (#5895), its core's part faked: a
    *  running one is not its to move, and stays. */
-  const toDefault = (account: { engine: AccountEngine; home: string }, on: AgentView[]) =>
+  const toDefault = (account: { engine: AccountEngine; home: string; made: boolean }, on: AgentView[]) =>
     moveStoppedToDefault({ carry: async () => ({ path: null }), toDefault: async () => 'done', now: Date.now, log: () => {} }, account, on)
   const running = (folder: string) => async () => [row({ agentId: 'running', claudeHome: folder, active: true })]
 

@@ -1,7 +1,7 @@
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { HISTORY_FOLDERS } from './claudeHistory.js'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, relative } from 'node:path'
+import { basename, dirname, join, relative, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { limitMenuAnswer } from '../cable/limitMenu.js'
 import { harnessRoot } from '../config/harnessHome.js'
@@ -11,6 +11,7 @@ import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { answers, silentDisk } from '../testing/silentDisk.js'
+import { homeOf } from './choices.js'
 import { CODEX_HISTORY_FOLDERS } from './codexHistory.js'
 import type { SessionFiles } from './copy.js'
 import { createCoreDoor, type Look, type Restarted } from './coreDoor.js'
@@ -220,7 +221,7 @@ async function restartAsTheCore({ row: { agentId }, sessionId, home: into, bytes
   if (doing.commands > commandsMayEnd) return { refused: 'commands' }
   if (row.sessionId !== sessionId || statSync(row.transcriptPath!).size !== bytes) return { refused: 'changed' }
   const { engine } = row, codex = engine === 'codex'
-  const was = (codex ? row.codexHome : row.claudeHome) ?? folder('default', engine as AccountEngine), to = into ?? folder('default', engine as AccountEngine)
+  const was = (codex ? row.codexHome : row.claudeHome) ?? homeOf(row)!, to = into ?? folder('default', engine as AccountEngine)
   const transcriptPath = join(to, relative(was, row.transcriptPath!))
   if (!existsSync(transcriptPath) || statSync(transcriptPath).size !== bytes) return { refused: 'changed' }
   it.row = { ...row, transcriptPath, ...(codex ? { codexHome: to } : { claudeHome: into }) }
@@ -404,7 +405,7 @@ async function open(): Promise<void> {
       const lines = namedLines.get(agentId) ?? Array.from({ length: count ?? 0 }, (_, at) => `job ${at + 1}`)
       return { count: lines.length, lines, left: async () => lines.map((_, at) => at < surviving) }
     },
-    stays: (from, to, why) => ['draft', 'unsure'].includes(why) ? null : `Still on ${nameOf(from)}: ${to ? nameOf(to) : 'gone'} ${why}`,
+    stays: (from, to, why) => ['draft', 'unsure'].includes(why) ? null : `Still on ${from ? nameOf(from) : 'none'}: ${to ? nameOf(to) : 'gone'} ${why}`,
   }
   switcher = createSwitcher(deps)
 }
@@ -957,6 +958,161 @@ describe('a tap goes to the account its button named, or nowhere', () => {
   })
 })
 
+// Harness started with CLAUDE_CONFIG_DIR or CODEX_HOME set, then without it: the folder is System default no more, and no account (#6416).
+describe('an agent in a folder that is no account now', () => {
+  const pick = (to: Account | null): Partial<Want> => ({ to, named: true, stop: null })
+  const stays = (row: AgentView): void => { expect([copies(), restarts, rowOf()]).toEqual([0, [], row]) }
+  /** Its history leads to System default's, or is [apart]. Its row names the folder, or only its conversation does. */
+  async function strayed({ names = false, apart = false } = {}): Promise<AgentView> {
+    await start('b')
+    const row = agent('agent-1', { lines: '' }), old = folder('old')
+    if (apart) {
+      const own = join(old, 'projects', '-work-app')
+      mkdirSync(own, { recursive: true })
+      copyFileSync(row.transcriptPath!, join(own, basename(row.transcriptPath!)))
+    } else {
+      mkdirSync(old)
+      symlinkSync(join(folder('default'), 'projects'), join(old, 'projects'), 'junction')
+    }
+    const its = { ...row, transcriptPath: join(old, relative(folder('default'), row.transcriptPath!)), claudeHome: names ? old : null }
+    agents.get('agent-1')!.row = its
+    return its
+  }
+
+  it.each([['only its conversation says which', false], ['its row names it', true]])('goes to an account with its conversation, once (%s)', async (_, names) => {
+    const row = await strayed({ names })
+    expect(await switcher.leaves(row)).toBe(true)
+    expect(await switcher.check(row, account('b'), 0, 'tap')).toBeNull()
+    expect(await switched(pick(account('b')))).toBe('done')
+    expect(restarted()).toEqual(['agent-1 b'])
+    expect(rowOf().transcriptPath).toBe(join(folder('b'), 'projects', '-work-app', basename(row.transcriptPath!)))
+    expect(switcher.state('agent-1')).toEqual({ show: 'moved', to: id('b') })
+    // Nothing of the old folder is read as an account's, set up or written.
+    expect(did.calls.filter((call) => call.includes('old'))).toEqual([])
+    expect(readdirSync(folder('old'))).toEqual(['projects'])
+  })
+
+  it('goes to System default too', async () => {
+    const row = await strayed()
+    expect(await switcher.check(row, account('default'), 0, 'tap')).toBeNull()
+    expect(await switched(pick(account('default')))).toBe('done')
+    expect(restarted()).toEqual(['agent-1 default'])
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'moved', to: id('default') })
+  })
+
+  it('stays, and the reason is told, where its conversation is its own', async () => {
+    const row = await strayed({ apart: true })
+    expect(await switcher.leaves(row)).toBe(false)
+    expect(await switcher.check(row, account('b'), 0, 'tap')).toEqual({ why: 'home_unknown' })
+    expect(await switched(pick(account('b')))).toBe('refused')
+    stays(row)
+  })
+
+  it('stays where the chosen account does not reach its conversation, asked again just before the stop', async () => {
+    const row = await strayed()
+    unlinkSync(join(folder('b'), 'projects'))
+    mkdirSync(join(folder('b'), 'projects'))
+    await store.look()
+    rmSync(join(data, 'claude-profiles'), { recursive: true, force: true })
+    expect(await switcher.check(row, account('b'), 0, 'tap')).toEqual({ why: 'history_apart' })
+    expect(await switched(pick(account('b')))).toBe('refused')
+    stays(row)
+  })
+
+  it('is on System default when the start on the chosen account fails, and is told it stays', async () => {
+    const row = await strayed()
+    instead.push(async (ask) => { agents.get('agent-1')!.row = { ...rowOf(), claudeHome: null, transcriptPath: join(folder('default'), relative(folder('old'), row.transcriptPath!)) }; void ask; return { ran: 'old' } as Restarted })
+    expect(await switched(pick(account('b')))).toBe('went_back')
+    // Where it runs now.
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', from: id('default'), to: id('b'), why: 'went_back' })
+  })
+
+  // The core starts it again in the folder its row names, which is no account.
+  it('names no account for one that is back in that folder', async () => {
+    await strayed({ names: true })
+    instead.push(async () => ({ ran: 'old' } as Restarted))
+    expect(await switched(pick(account('b')))).toBe('went_back')
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', to: id('b'), why: 'went_back' })
+  })
+
+  it.each(['waiting', 'copying', 'restarting', 'the core has restarted', 'saying'])(
+    'goes on where the process ended (%s): one restart, and the account it went to', async (where) => {
+      await strayed()
+      const ended = new Promise<never>(() => {}), dies = gate()
+      const die = async (): Promise<never> => { void dies.wait(); return ended }
+      dying = async (step) => { if (step === where) await die() }
+      if (where === 'the core has restarted') instead = [async (_, as) => { await as(); return die() }]
+      take(pick(account('b')))
+      await until(dies.begun)
+      dying = async () => {}
+      await open()
+      await switcher.resume([rowOf()])
+      await until(() => !store.switches(now).length)
+      expect([restarted(), basename(rowOf().claudeHome ?? 'default')]).toEqual([['agent-1 b'], 'b'])
+      expect(switcher.state('agent-1')).toMatchObject({ show: 'moved', to: id('b') })
+    })
+
+  it.each([['its folder, which its row names', true], ['System default', false]])('says it went back, by a service that starts again long after the core had it back in %s', async (_, names) => {
+    const row = await strayed({ names })
+    let isBack = false
+    instead = [async () => {
+      if (!names) agents.get('agent-1')!.row = { ...rowOf(), transcriptPath: join(folder('default'), relative(folder('old'), row.transcriptPath!)) }
+      isBack = true
+      return new Promise<never>(() => {})
+    }]
+    take(pick(account('b')))
+    await until(() => isBack)
+    now += HOUR
+    await open()
+    await switcher.resume([rowOf()])
+    await until(() => !store.switches(now).length)
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', to: id('b'), why: 'went_back', ...names ? {} : { from: id('default') } })
+  })
+
+  it('that asked for itself is told that it stays, with no name for where it is', async () => {
+    await strayed()
+    signedIn.set('b', { state: 'out' })
+    expect(await switched({ ...pick(account('b')), by: 'agent', self: true })).toBe('refused')
+    expect(said.map(({ text }) => text)).toEqual(['Still on none: b signed_out'])
+  })
+
+  it('says so when the login of the account it went to works no longer, and marks that account', async () => {
+    await strayed()
+    expect(await switched(pick(account('b')))).toBe('done')
+    now += 2
+    write(asked('go on', now - 1) + line('assistant', 'Login expired', now, { isApiErrorMessage: true, error: 'authentication_failed', apiErrorParams: { login_expired: true } }))
+    switcher.turnEnded(rowOf(), true)
+    await until(() => switcher.state('agent-1')?.show !== 'moved')
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', why: 'login_expired', to: id('b') })
+    expect([...store.needsSignIn('claude')]).toEqual([id('b')])
+  })
+
+  it('is not moved by itself, and not told of a folder that does not answer', async () => {
+    const row = await strayed()
+    expect(await switched({ by: 'auto', to: null })).toBe('refused')
+    stays(row)
+    silentDisk.path = folder('old')
+    const asked = switcher.leaves(row)
+    await until(() => silentDisk.waiting.length > 0)
+    await vi.advanceTimersByTimeAsync(2 * SECOND)
+    expect(await asked).toBeNull()
+  })
+
+  it('a Codex: the same by the folder its row names, and none of one whose row names none', async () => {
+    await codex()
+    const old = folder('old', 'codex')
+    mkdirSync(old, { recursive: true })
+    symlinkSync(join(folder('default', 'codex'), 'sessions'), join(old, 'sessions'), 'junction')
+    const row = { ...rowOf(), codexHome: old, transcriptPath: join(old, relative(folder('default', 'codex'), rowOf().transcriptPath!)) }
+    agents.get('agent-1')!.row = row
+    expect(await switcher.leaves(row)).toBe(true)
+    expect(await switcher.leaves({ ...row, codexHome: null })).toBe(false)
+    expect(await switcher.leaves({ ...row, transcriptPath: null })).toBe(false)
+    // Its row names another folder than the one its conversation is in: the core takes it from neither.
+    expect(await switcher.leaves({ ...row, codexHome: folder('b') })).toBe(false)
+  })
+})
+
 describe('the account it is on', () => {
   // No account lists its folder: trying again changes nothing. One that doesn't answer may later (#5993).
   it.each([['another folder', 'home_unknown'], ['a folder that is gone', 'home_unknown'], ['one that doesn\'t answer', 'not_ready']])('can\'t be told (%s): the agent stays, and nobody is asked', async (what, why) => {
@@ -1037,6 +1193,24 @@ describe('the account it is on', () => {
 describe('an account picked by name', () => {
   const reset = NOW + 3 * HOUR
   const pick = (name: string, over: Partial<Want> = {}): Partial<Want> => ({ to: account(name), named: true, stop: null, ...over })
+
+  // A person's own three: System default, one added, and a folder they linked, all of one sign-in (#6416).
+  it('goes from System default to an added account of the same sign-in and back, and never to a linked folder of it with its own history', async () => {
+    await start('b', 'c')
+    agent('agent-1', { lines: '' })
+    for (const name of ['b', 'c']) signedIn.set(name, signedIn.get('default')!)
+    unlinkSync(join(folder('c'), 'projects'))
+    mkdirSync(join(folder('c'), 'projects'))
+    for (const name of ['b', 'default']) {
+      expect(await switcher.check(rowOf(), account(name), 0, 'tap')).toBeNull()
+      expect(await switched(pick(name))).toBe('done')
+      expect([rowOf().claudeHome, realpathSync(rowOf().transcriptPath!)]).toEqual([name === 'default' ? null : folder(name), realpathSync(join(folder('default'), 'projects', '-work-app', `${idOf(1)}.jsonl`))])
+      expect(await switcher.check(rowOf(), account('c'), 0, 'tap')).toEqual({ why: 'history_apart' })
+      now += MINUTE
+    }
+    expect(await switched(pick('c'))).toBe('refused')
+    expect([switcher.state('agent-1'), rowOf().claudeHome, readdirSync(join(folder('c'), 'projects'))]).toMatchObject([{ show: 'refused', why: 'history_apart', to: id('c') }, null, []])
+  })
 
   // Two folders of one sign-in are two accounts: the agent leaves the one it is on, which can then be removed (#5893).
   it('takes an idle agent to another folder of the same sign-in, with its conversation', async () => {
@@ -1851,6 +2025,34 @@ describe('the copy and the restart', () => {
     expect([said, switcher.state('agent-1'), store.switches(now)]).toEqual([[], null, []])
   })
 
+  // Nobody links the history of a folder the person linked, so "Try again" was never true of it (#6416).
+  it.each([['Claude Code', 'to it'], ['Claude Code', 'from it'], ['Codex', 'to it'], ['Codex', 'from it']])('%s: a switch asked for %s, a linked folder with its own history, says so: nothing is closed or copied', async (engine, way) => {
+    const [part, its] = engine === 'Codex' ? ['sessions', 'codex'] as const : ['projects', 'claude'] as const
+    if (engine === 'Codex') await codex()
+    else { await start('b'); agent() }
+    unlinkSync(join(folder('b'), part))
+    mkdirSync(join(folder('b'), part))
+    const linked = store.list(its).find(({ home: at }) => at === folder('b'))!.id, standard = store.list(its)[0].id
+    if (way === 'from it') {
+      const row = rowOf(), transcriptPath = join(folder('b'), row.transcriptPath!.slice(row.transcriptPath!.lastIndexOf(`${sep}${part}${sep}`)))
+      mkdirSync(dirname(transcriptPath), { recursive: true })
+      writeFileSync(transcriptPath, readFileSync(row.transcriptPath!))
+      agents.get('agent-1')!.row = { ...row, transcriptPath, ...(engine === 'Codex' ? { codexHome: folder('b') } : { claudeHome: folder('b') }) }
+    }
+    const [from, to] = way === 'to it' ? [standard, linked] : [linked, standard], before = readFileSync(rowOf().transcriptPath!, 'utf8')
+    const goes = store.list(its).find(({ id: each }) => each === to)!, stop = engine === 'Codex' ? codexStop() : stopOf('agent-1')
+    expect(await switcher.check(rowOf(), goes, 0, 'agent')).toEqual({ why: 'history_apart' })
+    for (const over of [{ stop }, { stop: null, named: true }]) {
+      expect(await switched({ to: goes, ...over })).toBe('refused')
+      expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'history_apart', from, to })
+    }
+    // By itself it goes nowhere, and its row says nothing of a switch.
+    expect(await switched({ by: 'auto', stop })).toBe('no_account')
+    expect(switcher.state('agent-1')?.show).not.toBe('refused')
+    expect([copies(), restarts, readFileSync(rowOf().transcriptPath!, 'utf8')]).toEqual([0, [], before])
+    if (way === 'to it') expect(readdirSync(join(folder('b'), part))).toEqual([])
+  })
+
   // Its conversations would not have the agent's until they are System default's (#5900): nothing is copied for it any more.
   it('takes no Codex account whose conversations are its own still: nothing is copied, and none is the next', async () => {
     await codex()
@@ -1858,7 +2060,8 @@ describe('the copy and the restart', () => {
       rmSync(join(folder('b'), part))
       mkdirSync(join(folder('b'), part))
     }
-    expect(await switched({ stop: codexStop() })).toBe('no_account')
+    expect(await switched({ stop: codexStop() })).toBe('refused')
+    expect(await switched({ by: 'auto', stop: codexStop() })).toBe('no_account')
     expect([copies(), restarts, readdirSync(join(folder('b'), 'sessions'))]).toEqual([0, [], []])
   })
 

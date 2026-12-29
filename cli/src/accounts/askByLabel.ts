@@ -222,15 +222,16 @@ const REASONS: Partial<Record<SwitchWhy, (to: string) => string>> = {
   two_panes: () => 'this conversation is open in another pane',
   busy: (to) => `the switch to ${to} did not go through`,
   asks: () => 'a choice was open in this terminal',
-  history_apart: (to) => `${to} keeps its history on another disk`,
+  history_apart: (to) => `${to} keeps its own history`,
   not_ready: (to) => `the switch to ${to} couldn't be made just now`,
   paused: (to) => `${to} is paused`,
   // Said only of one back where it was, which Codex alone is (switcher.ts `refusedThere`, #5900).
   lab_refused: (to) => `Codex can't continue this conversation on ${to}`,
 }
 
-/** What an agent that ended its turn to be switched is told when it stays on [from]. Null: nothing. */
-export function stillOn(from: Account, to: Account | undefined, why: SwitchWhy): string | null {
+/** What an agent that ended its turn to be switched is told when it stays on [from], undefined where it is on none of the
+ *  accounts (#6416). Null: nothing. */
+export function stillOn(from: Account | undefined, to: Account | undefined, why: SwitchWhy): string | null {
   const reason = REASONS[why]?.(to ? labelOf(to) : 'that account')
-  return reason === undefined ? null : `Still on ${labelOf(from)}: ${reason}. Go on.`
+  return reason === undefined ? null : `${from ? `Still on ${labelOf(from)}` : 'Not switched'}: ${reason}. Go on.`
 }

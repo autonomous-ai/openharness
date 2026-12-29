@@ -220,6 +220,59 @@ describe('the folders', () => {
     expect(await other.add('claude', join(home, 'mine'))).toEqual(other.list('claude')[0])
   })
 
+  // As the folder an app of ours keeps its own agent in, which a build once put on the list (#6416).
+  it.each(['claude', 'codex'] as const)("%s: a linked folder in Harness's own data is an account only among its account folders", async (engine) => {
+    const profiles = `${engine}-profiles`
+    const [mine, made, inner] = [folder('mine'), folder(join('.harness', profiles, '2')), folder(join('.harness', 'app', engine))]
+    symlinkSync(inner, join(home, 'by-link'), 'junction')
+    for (const path of [mine, made, inner, join(home, 'by-link')]) await link(engine, path)
+    const before = readFileSync(engine === 'claude' ? CLAUDE_LINKED : CODEX_LINKED, 'utf8')
+    const store = opened()
+    await store.look()
+    expect(store.list(engine).map(({ home: at }) => at)).toEqual([null, mine, made])
+    // One listed by an earlier version goes from the list, and the folder and its link stay.
+    expect(await store.add(engine, inner).then(({ home: at }) => at, () => 'refused')).toBe('refused')
+    expect(readFileSync(engine === 'claude' ? CLAUDE_LINKED : CODEX_LINKED, 'utf8')).toBe(before)
+    expect(existsSync(inner)).toBe(true)
+  })
+
+  it("a folder of Harness's that is a link, or does not answer, says nothing of the person's own", async () => {
+    const disk = folder('disk')
+    symlinkSync(disk, join(home, '.harness'), 'junction')
+    const mine = folder(join('disk', 'claude-work'))
+    await link('claude', mine)
+    const store = opened()
+    await store.look()
+    expect(store.list('claude').map(({ home: at }) => at)).toEqual([null, mine])
+    unlinkSync(join(home, '.harness'))
+    const inner = folder(join('.harness', 'app', 'claude'))
+    await link('claude', inner)
+    silent.folder = join(home, '.harness')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const look = store.look()
+    await vi.waitFor(() => expect(silent.looks).toBe(1))
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    await look
+    expect(store.list('claude').map(({ home: at }) => at)).toEqual([null, mine, inner])
+  })
+
+  it('one that was in use before it was known as such leaves new agents on System default', async () => {
+    const inner = folder(join('.harness', 'app', 'claude')), moved = join(root, 'as-an-earlier-version')
+    // Listed while Harness's folder was a link, which says nothing of what it leads to.
+    renameSync(join(home, '.harness'), moved)
+    symlinkSync(moved, join(home, '.harness'), 'junction')
+    await link('claude', inner)
+    const store = opened()
+    await store.look()
+    const [, account] = store.list('claude')
+    expect([account.home, await store.use('claude', account.id)]).toEqual([inner, true])
+    unlinkSync(join(home, '.harness'))
+    renameSync(moved, join(home, '.harness'))
+    await store.look()
+    expect(store.list('claude').map(({ home: at }) => at)).toEqual([null])
+    expect(store.picked('claude')).toMatchObject({ account: { home: null }, there: true })
+  })
+
   it('a path that leads to another folder now is that one, and takes no name with it', async () => {
     const store = await started('a', 'b')
     await store.rename(id(store, 'a'), 'Work')

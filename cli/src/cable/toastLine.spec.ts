@@ -33,6 +33,8 @@ describe('the toast lines (#5364)', () => {
       refused: 'Not sent: {app} refused it.',
       rex_remote_control: 'Rex: turn on Remote Control',
       on_machine: 'On {name}',
+      model_busy: 'Not changed: {name} is busy.',
+      model_failed: 'Could not change it.',
       voice_lost: 'Voice not sent. Say it again.',
     })
   })

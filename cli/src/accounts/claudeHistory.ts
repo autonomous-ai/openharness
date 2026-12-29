@@ -24,7 +24,7 @@ import { anotherName, overlapping } from './samePlace.js'
 /** Claude Code's history, at the top of its folder. Not `sessions`. The links on Windows are the one kind the core's walk
  *  follows, so the list is the core's (engines/kit/claudeHistoryLink.ts). */
 export const HISTORY_FOLDERS = CLAUDE_HISTORY_FOLDERS
-const PROMPTS = 'history.jsonl'
+export const PROMPTS = 'history.jsonl'
 /** Where an account's own entries wait as they move, and where a clash stays. */
 export const MERGING = '.harness-merge'
 /** Which shared prompts file the account's is a hard link to, on Windows: one put in its place since is not followed. */
@@ -83,19 +83,6 @@ export async function shareHistory({ home, source, number }: { home: string; sou
 export async function isShared(home: string): Promise<boolean> {
   for (const name of HISTORY_FOLDERS) if (!(await answered(home, () => present(join(home, name))))?.isSymbolicLink()) return false
   return true
-}
-
-/** Whether [home]'s history stays its own however often it is tried again: a folder of it on another disk than [source]'s,
- *  System default's, or one the account has as a link elsewhere or as a file. Not one that only waits, as a folder Windows
- *  won't rename while a file in it is open. */
-export async function keptApart(home: string, source: string): Promise<boolean> {
-  const device = (await stat(source, { bigint: true })).dev
-  for (const name of HISTORY_FOLDERS) {
-    const there = await present(join(home, name))
-    if (!there) continue
-    if (there.isSymbolicLink() ? !await sameTarget(join(home, name), join(source, name)) : !there.isDirectory() || there.dev !== device) return true
-  }
-  return false
 }
 
 export type Outcome = 'linked' | 'unchanged' | string

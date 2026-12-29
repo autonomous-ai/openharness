@@ -685,9 +685,7 @@ void main() {
         // Once, under its state.
         expect(find.textContaining(line), findsOneWidget);
         expect(
-          find.text(
-            '$line Remove it here, then sign in to Harness on it again.',
-          ),
+          find.text('$line Sign in to Harness on it again, or remove it here.'),
           findsOneWidget,
         );
         expect(
@@ -813,7 +811,7 @@ void main() {
         expect(find.text('Removed'), findsOneWidget);
         expect(
           find.text(
-            'Build box was removed from your account. Remove it here, then sign in to Harness on it again.',
+            'Build box was removed from your account. Sign in to Harness on it again, or remove it here.',
           ),
           findsOneWidget,
         );

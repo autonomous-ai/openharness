@@ -110,6 +110,38 @@ void main() {
     });
   }
 
+  // #6412: changed in the terminal, on the phone or on a dial, the machine says it once and the open header follows.
+  testWidgets('the header follows a level changed elsewhere, with no click', (
+    tester,
+  ) async {
+    final app = await _pane(tester, 'claude', {
+      'selectedModel': 'runtime-v1:a0:claude:opus@medium',
+      'modelId': 'claude-opus-5-6',
+    });
+    expect(_shown(tester), 'Opus 5.6 · Medium');
+    for (final (effort, label) in [
+      ('max', 'Opus 5.6 · Max'),
+      ('ultracode', 'Opus 5.6 · Ultracode'),
+      ('auto', 'Opus 5.6'),
+    ]) {
+      await app.handleEventForTest('m', {
+        'type': 'agent_synced',
+        'payload': {
+          'agent': {
+            'id': 'a0',
+            'engine': 'claude',
+            'terminal': {'available': true},
+            'selectedModel': 'runtime-v1:a0:claude:opus@$effort',
+            'modelId': 'claude-opus-5-6',
+          },
+        },
+      });
+      await tester.pump();
+      expect(_shown(tester), label);
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('the status bar\'s detail names the model as the header does', (
     tester,
   ) async {
