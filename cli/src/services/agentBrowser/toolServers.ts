@@ -45,8 +45,8 @@ const TOOL_MS = 20_000
 export const WINDOW_MS = TOOL_MS + 5_000
 /**
  * How long a viewer's text waits for the tool server's word, as long as the stream's shaper waits. The tool server
- * refuses within its own 1 s once it reads the line (browser-tools.mjs), but nothing bounds when it reads it, nor when
- * Chrome applies an insert it sent: no word in time is unknown, never refused.
+ * refuses within its own 500 ms once it reads the line (browser-tools.mjs), but nothing bounds when it reads it, nor
+ * when Chrome applies an insert it sent: no word in time is unknown, never refused.
  */
 export const TEXT_MS = 1_500
 /** Past this much the tool server has not read, a text is refused unwritten: one that stopped reading holds no more. */

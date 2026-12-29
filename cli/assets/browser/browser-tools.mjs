@@ -17,7 +17,7 @@ const WAIT_MAX_MS = 30_000
 const CHALLENGE_MS = 3_000
 // A person's text is sent to Chrome within this or refused, so a refusal reaches the daemon while it still waits and
 // its keys go in order; it never sends keys without one (toolServers.ts).
-const TEXT_MS = 1_000
+const TEXT_MS = 500
 const STALE = 'Element not found; take a new snapshot'
 // The tools after which the page may be asking for a person.
 const CHECKED = new Set(['browser_navigate', 'browser_click', 'browser_type', 'browser_snapshot'])
