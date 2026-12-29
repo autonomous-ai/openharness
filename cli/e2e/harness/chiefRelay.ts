@@ -34,6 +34,8 @@ export class Look {
   }
   /** Claude Code's name for one of Chief's tools, when it is offered. */
   tool(name: string): string | undefined { return this.request.tools?.map((tool) => tool.name).find((offered) => offered === name || offered.endsWith(`__${name}`)) }
+  /** Every word it was given in this conversation. */
+  get text(): string { return this.request.messages.filter(({ role }) => role === 'user').map(({ content }) => textOf(content)).join('\n') }
   /** The words of the newest message that is not a tool's answer. */
   get asked(): string {
     for (const message of [...this.request.messages].reverse()) {
@@ -60,9 +62,13 @@ const textOf = (content: unknown): string => typeof content === 'string' ? conte
 export class ChiefRelay {
   /** Every request, whole: its path, headers and body, as text. */
   readonly sent: string[] = []
+  /** The keys they came with. */
+  readonly keys = new Set<string>()
   readonly looks: Look[] = []
   readonly spoken: string[] = []
   mind: Mind = () => undefined
+  /** Every request is refused, as with a key that is good no more. */
+  isKeyRefused = false
   /** The voice: how long it takes, and whether it works. */
   voice: { delayMs: number; status: number } = { delayMs: 0, status: 200 }
   private readonly open = new Set<ServerResponse>()
@@ -92,8 +98,10 @@ export class ChiefRelay {
     const chunks: Buffer[] = []
     for await (const chunk of req) chunks.push(chunk as Buffer)
     const body = Buffer.concat(chunks).toString('utf8')
-    this.sent.push(`${req.method} ${req.url}\n${body}`)
+    this.sent.push(`${req.method} ${req.url}\n${JSON.stringify(req.headers)}\n${body}`)
+    for (const key of [req.headers['x-api-key'], req.headers['xi-api-key'], req.headers.authorization?.replace(/^Bearer /, '')]) if (key) this.keys.add(String(key))
     const path = req.url!.split('?')[0]
+    if (this.isKeyRefused) { res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } })); return }
     if (path.includes('/text-to-speech/')) return this.speak(body, res)
     if (path.endsWith('/count_tokens')) { res.end('{"input_tokens":100}'); return }
     if (!path.endsWith('/messages')) { res.writeHead(404).end('{}'); return }

@@ -29,9 +29,10 @@ export interface Heard {
   text: string
   answer: boolean
   listen: boolean
-  bytes: number
-  /** When its last byte landed. */
-  at: number
+  /** How long it takes to say. */
+  seconds: number
+  /** When its first sound landed (ms since the epoch): a speaker could start there. */
+  began: number
 }
 
 export class ChiefPro {
@@ -50,7 +51,7 @@ export class ChiefPro {
   missed = 0
   private quiet = false
   private recording = false
-  private clip: { id: number; total: number; parts: Buffer[]; held: number; answer: boolean; listen: boolean; landed: boolean } | null = null
+  private clip: { id: number; total: number; parts: Buffer[]; held: number; answer: boolean; listen: boolean; landed: boolean; began: number } | null = null
   private uploads = 0
 
   /** The versions it was updated to, in order, and why it refused others. */
@@ -84,10 +85,10 @@ export class ChiefPro {
   }
 
   get path(): string { return this.dial.path }
-  /** How many decisions the light says wait, or null before it was told. */
+  /** How many decisions the light says wait, or null while it is dim: before Chief was there, and once it is gone. */
   get waiting(): number | null {
-    const last = this.dial.messages.findLast((m) => m.t === 'chief.light')
-    return last ? last.waiting as number : null
+    const last = this.dial.messages.findLast((m) => m.t === 'chief.light' || m.t === 'chief.gone')
+    return last?.t === 'chief.light' ? last.waiting as number : null
   }
   /** How many times the light turned green. */
   get greens(): number { return this.dial.messages.filter((m) => m.t === 'chief.sent').length }
@@ -169,6 +170,11 @@ export class ChiefPro {
     if (message.t === 'voice.transcript' && message.agentId === '@chief' && message.text) this.broken.push('voice.transcript carries what was said')
     // The computer keeps nothing of it, so a quiet Pro says so to each session.
     if (message.t === 'chief.ready' && this.quiet) this.dial.send({ t: 'chief.control', op: 'quiet', id: 0 })
+    // What it was asked or was saying is over with it.
+    if (message.t === 'chief.gone') {
+      this.thinking = null
+      this.clip = null
+    }
     if (message.t === 'chief.end') {
       this.ends++
       if (message.missed === true) this.missed++
@@ -186,7 +192,7 @@ export class ChiefPro {
     if (answer && !this.thinking) return refuse('an answer to nothing')
     if (this.quiet && !answer && this.thinking !== 'touch') return refuse('quiet')
     this.thinking = null
-    this.clip = { id: id as number, total: 0, parts: [], held: 0, answer: answer === true, listen: listen === true, landed: false }
+    this.clip = { id: id as number, total: 0, parts: [], held: 0, answer: answer === true, listen: listen === true, landed: false, began: 0 }
   }
 
   private bytes(type: number, payload: Uint8Array): void {
@@ -236,6 +242,7 @@ export class ChiefPro {
       return ack(-1)
     }
     clip.total = total
+    clip.began ||= Date.now()
     if (offset === clip.held) {
       clip.parts.push(frame.subarray(12))
       clip.held += frame.length - 12
@@ -249,7 +256,7 @@ export class ChiefPro {
   }
 
   private play(clip: NonNullable<ChiefPro['clip']>): void {
-    this.heard.push({ id: clip.id, text: wordsIn(Buffer.concat(clip.parts)), answer: clip.answer, listen: clip.listen, bytes: clip.total, at: Date.now() })
+    this.heard.push({ id: clip.id, text: wordsIn(Buffer.concat(clip.parts)), answer: clip.answer, listen: clip.listen, seconds: clip.total / 32_000, began: clip.began })
     this.dial.send({ t: 'chief.played', id: clip.id, ok: true })
   }
 }

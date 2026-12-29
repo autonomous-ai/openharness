@@ -24,6 +24,18 @@ export function quoted(batch: string): Quoted[] {
 export interface Brings { when: string; open: Partial<Omit<OpenInput, 'agent' | 'message'>> & Pick<OpenInput, 'question' | 'options' | 'spoken'> }
 export type Hears = { when: RegExp; answer: Answer | ((look: Look) => Answer) }
 
+/** The decision they were just asked, as Talk is told it; else the first that waits. */
+export function asked(look: Look): string {
+  const id = /^They were just asked (d\d+):/m.exec(look.asked)?.[1] ?? [...look.text.matchAll(/^(d\d+) · /gm)].at(-1)?.[1]
+  if (!id) throw new Error('Talk was told of no decision')
+  return id
+}
+/** What the person said, as Talk is told it. */
+export const said = (look: Look): string => /They said: "([^]*)"$/.exec(look.asked)?.[1] ?? ''
+/** What an agent said last, as Talk is told it: its newest line. */
+export const lastWords = (look: Look, agent: string): string =>
+  [...look.text.matchAll(new RegExp(`^${agent} · .* · said: "(.*)"$`, 'gm'))].at(-1)?.[1] ?? 'Nobody has said.'
+
 export class StoryMind {
   /** Decisions already opened, by `when`: the model brings one thing once. */
   private readonly brought = new Set<string>()
@@ -54,8 +66,9 @@ export class StoryMind {
   }
 
   private talk(look: Look): Answer {
-    const asked = look.asked
-    const heard = this.hears.find(({ when }) => when.test(asked))
+    // Its tool has answered: what became of it is said by code, and nothing else was asked.
+    if (look.results.length) return ['-']
+    const heard = this.hears.find(({ when }) => when.test(said(look)))
     if (!heard) return ['I did not get that.']
     return typeof heard.answer === 'function' ? heard.answer(look) : heard.answer
   }

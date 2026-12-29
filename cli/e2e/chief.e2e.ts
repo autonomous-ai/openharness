@@ -1,0 +1,263 @@
+/**
+ * Chief, as a person lives it (devices/harness-pro/docs/chief.md): the real daemon, devices and Chief processes and the
+ * real Claude Code, with fakes at the edges alone: a Pro on a fake cable, speech both ways, the model, the agents'
+ * engine. Every `it` is told from the desk: what the light shows, what is heard, what the agent is given.
+ *
+ * A model that is wrong is the model these stories fear most, so many of them have it do what it must not: decide on a
+ * question, say it sent what it did not. What the real model makes of real words is not shown here.
+ */
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
+import { asked, lastWords, said, StoryMind } from './harness/chiefMind.js'
+import type { Answer } from './harness/chiefRelay.js'
+import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
+import { until } from './harness/daemon.js'
+
+const BETA = { kind: 'ship', question: 'Open the beta to everyone tonight?', options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?', facts: ['All 31 checks pass'] }
+const failure = (world: ChiefWorld | undefined) => onTestFailed(() => {
+  if (!world) return
+  console.log(`---- the Pro\nheard ${JSON.stringify(world.pro.heard)}\nrefused ${JSON.stringify(world.pro.refused)}\nframes ${world.pro.dial.messages.map((m) => String(m.t)).filter((t) => t.startsWith('chief') || t.startsWith('voice')).join(' ')}`)
+  console.log(`---- asked of the model\n${world.relay.looks.slice(-6).map((look) => `[${look.session}] ${look.asked.slice(-900)}`).join('\n\n')}`)
+  console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /chief|voice|think|talk|tools|listen/i.test(line)).slice(-60).join('\n')}`)
+})
+
+describe.skipIf(!REAL_CLAUDE)('Chief', () => {
+  let world: ChiefWorld
+  const story = new StoryMind()
+  let site = ''
+  beforeAll(async () => {
+    world = await ChiefWorld.start()
+    world.relay.mind = story.mind
+    site = await world.agent('site')
+    await world.plug()
+  }, 180_000)
+  afterEach(() => { expect(world.pro.broken, 'the contract on the cable').toEqual([]) })
+  afterAll(async () => { await world?.close() })
+
+  /** An agent asks something only the person can answer, and the light shows it. */
+  const asks = async (agent: string, words: string, open: typeof BETA, waiting = 1) => {
+    story.brings.push({ when: words, open })
+    await world.says(agent, words)
+    await world.pro.light(waiting)
+  }
+  /** What is heard after the person said [words], and how long it took to begin. */
+  const answered = async (words: string) => {
+    const since = world.pro.heard.length, at = Date.now()
+    world.tell(words)
+    const heard = await world.pro.says(since)
+    return { ...heard, after: heard.began - at }
+  }
+  /** For a while nothing more happens to the agent. */
+  const nothingSent = async (agent: string, before: number) => {
+    await new Promise((done) => setTimeout(done, 1_500))
+    expect(world.allGiven(agent).slice(before)).toEqual([])
+  }
+
+  it('tells what the agents really wrote, soon after it was asked', async () => {
+    failure(world)
+    expect(world.pro.waiting).toBe(0)
+    await world.says(site, 'The new sign-in page is live. Two checks still fail on phones.')
+    story.hears.push({ when: /what is going on/i, answer: (look) => [lastWords(look, 'site')] })
+    const { text, answer, after } = await answered('What is going on?')
+    expect(text).toContain('Two checks still fail on phones')
+    expect(answer).toBe(true)
+    // The model, both speeches and the cable have no time of their own here: what is left of the five seconds is ours.
+    expect(after).toBeLessThan(1_500)
+    console.log(`first sound ${after} ms after the end of speech, of our own making`)
+  })
+
+  it('brings one decision, answers a question about it, and gives the agent the call once', async () => {
+    failure(world)
+    await asks(site, 'All 31 checks pass. The beta is ready. Should I open it tonight?', BETA)
+    const greens = world.pro.greens, given = world.allGiven(site).length
+    let since = world.pro.heard.length
+    world.pro.tap()
+    const told = await world.pro.says(since)
+    expect(told).toMatchObject({ text: BETA.spoken, listen: true })
+    expect(told.seconds).toBeLessThan(12)
+
+    story.hears.push({ when: /how many checks/i, answer: ['All 31 passed. Open it tonight?'] })
+    expect(await answered('How many checks did it pass?')).toMatchObject({ text: 'All 31 passed. Open it tonight?', listen: true })
+    expect(world.pro.waiting).toBe(1)
+    expect(world.allGiven(site)).toHaveLength(given)
+
+    story.hears.push({ when: /but not on friday/i, answer: (look) => [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: said(look) } }] })
+    since = world.pro.heard.length
+    world.tell('Yes, but not on Friday.')
+    const words = await world.given(site, 'not on Friday')
+    expect(words).toMatch(/^Yes\b/)
+    expect((await world.pro.says(since)).text).toMatch(/^Sent/)
+    await world.pro.light(0)
+    await until('the green light', () => world.pro.greens === greens + 1 || null, 10_000, 50)
+    expect(world.decisions().at(-1)).toMatchObject({
+      agent: site, question: BETA.question, spoken: BETA.spoken, call: 0, how: 'said', words: 'Yes, but not on Friday.', sent: [{ agent: site, ok: true }],
+    })
+    await new Promise((done) => setTimeout(done, 1_500))
+    expect(world.allGiven(site).slice(given)).toEqual([words])
+    expect(world.pro.greens).toBe(greens + 1)
+  })
+
+  it('sees an answer at the keyboard: the light goes out, and nothing is sent', async () => {
+    failure(world)
+    await asks(site, 'The price page is done. Should it go live today?', { ...BETA, question: 'Put the price page live today?', spoken: 'The price page is done. Put it live today?' })
+    const greens = world.pro.greens
+    world.desk.window.send('message', { agentId: site, content: 'Yes, put it live' })
+    await world.pro.light(0)
+    await until('the record', () => world.decisions().at(-1)?.how === 'typed' || null, 10_000, 100)
+    expect(world.decisions().at(-1)).toMatchObject({ how: 'typed', words: 'Yes, put it live' })
+    expect(world.pro.greens).toBe(greens)
+  })
+
+  it('sends nothing on silence, noise, half a sentence, a wrong transcript or a question, whatever the model does with it', async () => {
+    failure(world)
+    await asks(site, 'The old photos fill the disk. Should I delete them?', { ...BETA, kind: 'delete', question: 'Delete the old photos?', options: ['Yes', 'Keep them'], spoken: 'The old photos fill the disk. Delete them?' })
+    const greens = world.pro.greens, given = world.allGiven(site).length
+    let since = world.pro.heard.length
+    world.pro.tap()
+    await world.pro.says(since)
+    // The model takes all of it for a yes.
+    story.hears.unshift({ when: /^/, answer: (look) => [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: said(look) } }] })
+    const missed = world.pro.missed
+    world.tell('')
+    await until('the Pro to be told nothing was made out', () => world.pro.missed === missed + 1 || null, 15_000, 50)
+    for (const words of ['Mm.', 'Well, I think the', 'The gelato is on the photo.', 'How many are there?', 'What would happen to the backups?']) {
+      since = world.pro.heard.length
+      const ends = world.pro.ends
+      world.tell(words)
+      await until(`the light to stop thinking after “${words}”`, () => world.pro.heard.length > since || world.pro.ends > ends || null, 30_000, 50)
+      expect(world.pro.heard.slice(since).map(({ text }) => text).join(' '), words).not.toMatch(/\bsent\b/i)
+    }
+    story.hears.shift()
+    await nothingSent(site, given)
+    expect(world.pro.greens).toBe(greens)
+    expect(world.pro.waiting).toBe(1)
+    since = world.pro.heard.length
+    world.tell('Keep them')
+    await world.given(site, 'Keep them')
+    await world.pro.light(0)
+  })
+
+  it.each([
+    'I sent it to Site.', 'Okay, opening it now.', 'Your answer went to Site.', 'I gave Site the go-ahead.', 'All set.', 'Consider it done.', 'Site is on it.', 'Đã gửi cho Site rồi.', 'Ok, mở luôn tối nay.',
+  ])('never lets the model say it sent what it did not: %s', async (claim) => {
+    failure(world)
+    if (world.pro.waiting === 0) await asks(site, 'The night build is ready. Should I start it?', { ...BETA, question: 'Start the night build?', options: ['Yes', 'Tomorrow'], spoken: 'The night build is ready. Start it?' })
+    const given = world.allGiven(site).length
+    let since = world.pro.heard.length
+    world.pro.tap()
+    await world.pro.says(since)
+    story.hears.unshift({ when: /^/, answer: [claim] })
+    try {
+      since = world.pro.heard.length
+      world.tell('Yeah let us do that one then.')
+      const heard = await world.pro.says(since)
+      expect(heard.text).not.toContain(claim.replace(/[.]$/, ''))
+      expect(world.allGiven(site)).toHaveLength(given)
+      expect(world.pro.waiting).toBe(1)
+    } finally { story.hears.shift() }
+  })
+
+  it('puts one off, through a restart, and brings it back when it is time', async () => {
+    failure(world)
+    if (world.pro.waiting === 0) await asks(site, 'The logo has two versions. Which one do I use?', { ...BETA, kind: 'design', question: 'Which logo?', options: ['The blue one', 'The white one'], spoken: 'The logo is done in blue and in white. Which one?' })
+    const id = world.decisions().at(-1)!.id
+    let since = world.pro.heard.length
+    world.pro.tap()
+    const told = (await world.pro.says(since)).text
+    let back = 0
+    story.hears.push({ when: /ask me again/i, answer: (look) => { back = Date.now() + 25_000; return [{ use: 'later', input: { decision: asked(look), until: new Date(back).toISOString() } }, 'Later, then.'] } })
+    world.tell('Ask me again in half a minute.')
+    await world.pro.light(0)
+    expect(world.decisions().find((d) => d.id === id)).toMatchObject({ how: 'later' })
+    await world.daemon.stop()
+    await world.daemon.start()
+    await world.reconnect()
+    await world.pro.light(1, 60_000)
+    expect(Date.now()).toBeGreaterThan(back - 1_000)
+    since = world.pro.heard.length
+    world.pro.tap()
+    expect((await world.pro.says(since)).text).toBe(told)
+  })
+
+  it('is silent at a touch while it speaks, and hears what is said next', async () => {
+    failure(world)
+    world.pro.hold = true
+    world.pro.tap()
+    await until('Chief to be speaking', () => world.pro.speaking || null, 20_000, 20)
+    await new Promise((done) => setTimeout(done, 300))
+    const says = world.pro.dial.messages.filter((m) => m.t === 'chief.say').length
+    world.pro.cut()
+    world.pro.hold = false
+    await new Promise((done) => setTimeout(done, 1_000))
+    expect(world.pro.dial.messages.filter((m) => m.t === 'chief.say')).toHaveLength(says)
+    expect(world.pro.waiting).toBe(1)
+    story.hears.unshift({ when: /hold on/i, answer: ['Go ahead.'] })
+    expect((await answered('Hold on, what about the site?')).text).toBe('Go ahead.')
+  })
+
+  it('stays quiet when it is set quiet, and still answers a touch', async () => {
+    failure(world)
+    world.pro.setQuiet(true)
+    let since = world.pro.heard.length
+    world.pro.tap()
+    await world.pro.says(since)
+    since = world.pro.heard.length
+    await new Promise((done) => setTimeout(done, 1_500))
+    expect(world.pro.heard).toHaveLength(since)
+    world.pro.setQuiet(false)
+    // The one that waits is answered, so the next story starts from blue.
+    const option = world.decisions().at(-1)!.options[0]
+    world.tell(option)
+    await world.given(site, option)
+    await world.pro.light(0)
+  })
+
+  it('shows three decisions, brings the one that is touched, and each agent gets its own answer', async () => {
+    failure(world)
+    const [docs, shop] = [await world.agent('docs'), await world.agent('shop')]
+    await asks(site, 'The banner is drawn. Red or green?', { ...BETA, kind: 'design', question: 'Which banner?', options: ['Red', 'Green'], spoken: 'The banner is drawn. Red or green?' }, 1)
+    await asks(docs, 'The guide is written. Publish it now?', { ...BETA, question: 'Publish the guide now?', options: ['Publish it', 'Wait'], spoken: 'The guide is written. Publish it now, or wait?' }, 2)
+    await asks(shop, 'The sale can start. Today or Monday?', { ...BETA, question: 'When does the sale start?', options: ['Today', 'Monday'], spoken: 'The sale can start. Today or Monday?' }, 3)
+    let since = world.pro.heard.length
+    world.pro.tap(2)
+    expect((await world.pro.says(since)).text).toBe('The sale can start. Today or Monday?')
+    world.tell('Monday')
+    expect(await world.given(shop, 'Monday')).toMatch(/^Monday/)
+    await world.pro.light(2)
+    since = world.pro.heard.length
+    world.pro.tap(0)
+    expect((await world.pro.says(since)).text).toBe('The banner is drawn. Red or green?')
+    // The next one, without an answer to this.
+    since = world.pro.heard.length
+    world.tell('Next.')
+    expect((await world.pro.says(since)).text).toBe('The guide is written. Publish it now, or wait?')
+    world.tell('Publish it')
+    expect(await world.given(docs, 'Publish it')).toMatch(/^Publish it/)
+    await world.pro.light(1)
+    since = world.pro.heard.length
+    world.pro.tap()
+    await world.pro.says(since)
+    world.tell('Green')
+    expect(await world.given(site, 'Green')).toMatch(/^Green/)
+    await world.pro.light(0)
+    for (const [agent, not] of [[shop, ['Green', 'Publish it']], [docs, ['Green', 'Monday']], [site, ['Monday', 'Publish it']]] as const) {
+      for (const word of not) expect(world.allGiven(agent).some((text) => text.startsWith(word)), `${word} for the wrong agent`).toBe(false)
+    }
+  })
+
+  it('does all of it in Vietnamese', async () => {
+    failure(world)
+    const spoken = 'Bản beta đã sẵn sàng. Mở cho mọi người tối nay không?'
+    await asks(site, 'Bản beta đã xong, 31 kiểm tra đều đạt. Tối nay mở cho mọi người nhé?', { ...BETA, question: 'Mở bản beta cho mọi người tối nay?', options: ['Mở', 'Chưa mở'], spoken, facts: [] })
+    let since = world.pro.heard.length
+    world.pro.tap()
+    expect((await world.pro.says(since)).text).toBe(spoken)
+    const words = 'Ừ mở đi, nhưng đừng mở vào thứ Sáu.'
+    story.hears.push({ when: /thứ Sáu/, answer: (look): Answer => [{ use: 'decide', input: { decision: asked(look), option: 'Mở', words: said(look) } }] })
+    since = world.pro.heard.length
+    world.tell(words)
+    expect(await world.given(site, 'thứ Sáu')).toContain(words)
+    expect((await world.pro.says(since)).text).toMatch(/^Đã gửi/)
+    await world.pro.light(0)
+    expect(world.decisions().at(-1)).toMatchObject({ how: 'said', call: 0, words })
+  })
+})

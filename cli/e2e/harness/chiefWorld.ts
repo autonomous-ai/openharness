@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { newIdentity } from '../../src/lib/e2ee/core.js'
+import { b64e, newIdentity } from '../../src/lib/e2ee/core.js'
 import { resolveBinaryOnPath } from '../../src/lib/binaryOnPath.js'
 import type { Decision } from '../../src/chief/types.js'
 import { ChiefPro } from './chiefPro.js'
@@ -18,12 +18,16 @@ import { ChiefRelay } from './chiefRelay.js'
 import { LocalClient, type Frame } from './client.js'
 import { until, type DaemonOptions, type IsolatedDaemon } from './daemon.js'
 import { FakeBackend } from './fakeBackend.js'
-import { signedInDaemon, startFleet, type Fleet } from './fleet.js'
+import { signedInDaemon, startFleet, writeE2ee, type Fleet } from './fleet.js'
 
 /** The person's own Claude Code, by the worker's PATH; a developer's Mac keeps it in ~/.local/bin. */
 export const REAL_CLAUDE = resolveBinaryOnPath('claude', { ...process.env, PATH: `${process.env.PATH}:${join(homedir(), '.local', 'bin')}` })
 
-const MACHINE = { machineId: 'a1'.repeat(16), computerId: 'e2e-computer-0000-0000-00000000000a', name: 'studio', token: 'e2e-token-machine-a', identity: newIdentity() }
+const person = (letter: string, name: string) => ({
+  machineId: `${letter}1`.repeat(16), computerId: `e2e-computer-0000-0000-00000000000${letter}`, name: `${name}-mac`, token: `e2e-token-machine-${letter}`,
+  account: name, email: `${name}@acme.example`, identity: newIdentity(),
+})
+const MACHINE = person('a', 'kim'), COLLEAGUE = person('d', 'dee')
 
 export interface WorldOptions {
   /** A second computer of the person's, paired with the first. */
@@ -31,14 +35,25 @@ export interface WorldOptions {
   /** The tester's key file, in place of the fake relay's: null for none. */
   key?: string | null
   env?: DaemonOptions['env']
+  /** Run before the computer's daemon first starts: what its home holds already. */
+  before?(daemon: IsolatedDaemon): Promise<void> | void
+}
+
+/** A computer of [who]'s, signed in, with the identity its account knows it by. */
+async function signIn(backend: FakeBackend, who: typeof MACHINE, env: DaemonOptions['env'] = {}): Promise<IsolatedDaemon> {
+  backend.addMachine({ ...who, pub: b64e(who.identity.pub) })
+  const daemon = await signedInDaemon(backend, who, env)
+  await writeE2ee(daemon, { 'identity.json': { priv: b64e(who.identity.priv), pub: b64e(who.identity.pub) } })
+  return daemon
 }
 
 /** One of the person's computers. */
-export interface Desk { daemon: IsolatedDaemon; machineId: string; window: LocalClient }
+export interface Desk { readonly daemon: IsolatedDaemon; readonly machineId: string; window: LocalClient }
 
 export class ChiefWorld {
   private words = 0
   private unplugged = false
+  private readonly others: IsolatedDaemon[] = []
   private constructor(
     readonly backend: FakeBackend, readonly relay: ChiefRelay, readonly pro: ChiefPro,
     readonly desk: Desk, readonly second: Desk | null, private readonly dials: string, private readonly fleet: Fleet | null,
@@ -67,10 +82,10 @@ export class ChiefWorld {
         keep(fleet.a.daemon)
       } else {
         backend = await FakeBackend.start()
-        backend.addMachine(MACHINE)
-        const daemon = await signedInDaemon(backend, MACHINE, env)
+        const daemon = await signIn(backend, MACHINE, env)
         daemons.push(daemon)
         keep(daemon)
+        await options.before?.(daemon)
         await daemon.start()
         desks = [{ daemon, machineId: MACHINE.machineId }]
       }
@@ -101,6 +116,28 @@ export class ChiefWorld {
     this.unplugged = true
     writeFileSync(this.dials, '[]')
     await this.pro.lose()
+  }
+
+  /** A colleague's computer, on another account, which they share with this person and this person has added. */
+  async colleague(): Promise<Desk> {
+    const daemon = await signIn(this.backend, COLLEAGUE)
+    this.others.push(daemon)
+    await daemon.start()
+    const desk: Desk = { daemon, machineId: COLLEAGUE.machineId, window: await LocalClient.connect(daemon, { machineId: COLLEAGUE.machineId }) }
+    await until('both computers on the relay', () => (this.backend.nodeUp(COLLEAGUE.machineId) && this.backend.nodeUp(MACHINE.machineId)) || null, 30_000)
+    const share = await until('sharing to be there', async () => { const answer = await desk.window.request('shared_machines', { action: 'set', emails: [], sameDomain: true }, 30_000); return answer.error ? null : answer }, 30_000, 500)
+    if (share.sameDomain !== true) throw new Error(`not shared: ${JSON.stringify(share)}`)
+    const added = await this.desk.window.request('shared_machines', { action: 'add', machineId: COLLEAGUE.machineId }, 30_000)
+    if (added.ok !== true) throw new Error(`not added: ${JSON.stringify(added)}`)
+    return desk
+  }
+
+  /** A window on [desk] again, after its daemon started again. What was heard before is the old one's. */
+  async reconnect(desk: Desk = this.desk): Promise<void> {
+    const seen = desk.window.frames
+    desk.window.close()
+    desk.window = await LocalClient.connect(desk.daemon, { machineId: desk.machineId })
+    desk.window.frames.unshift(...seen)
   }
 
   /** An agent in a pane of [desk]'s, on a conversation of its own. */
@@ -172,10 +209,19 @@ export class ChiefWorld {
     return all
   }
 
+  private table(): Array<{ pid: number; ppid: number; command: string }> {
+    return execFileSync('ps', ['-A', '-o', 'pid=,ppid=,command='], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }).split('\n')
+      .map((line) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)).filter((row) => row !== null).map(([, pid, ppid, command]) => ({ pid: Number(pid), ppid: Number(ppid), command }))
+  }
+  /** Every process of [desk]'s daemon: what stops when that computer sleeps. */
+  processes(desk: Desk): number[] {
+    const rows = this.table(), all = new Set([desk.daemon.pid!])
+    for (let grew = true; grew;) { grew = false; for (const row of rows) if (all.has(row.ppid) && !all.has(row.pid)) { all.add(row.pid); grew = true } }
+    return [...all]
+  }
   /** Chief's process, and the Claude Codes it runs: by whose child each is, never by name. */
   chiefPids(): { chief: number[]; sessions: number[] } {
-    const rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,command='], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }).split('\n')
-      .map((line) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)).filter((row) => row !== null).map(([, pid, ppid, command]) => ({ pid: Number(pid), ppid: Number(ppid), command }))
+    const rows = this.table()
     const devices = new Set(this.daemon.servicePids('devices'))
     const chief = rows.filter((row) => devices.has(row.ppid) && row.command.includes('__chief')).map((row) => row.pid)
     return { chief, sessions: rows.filter((row) => chief.includes(row.ppid)).map((row) => row.pid) }
@@ -185,6 +231,7 @@ export class ChiefWorld {
     this.desk.window.close()
     this.second?.window.close()
     await this.pro.close()
+    await Promise.allSettled(this.others.map((daemon) => daemon.close()))
     if (this.fleet) await this.fleet.close()
     else {
       await this.daemon.close()
