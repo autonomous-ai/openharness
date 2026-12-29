@@ -158,7 +158,8 @@ int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint
 uint32_t pro_app_chief_played(bool *ok, const char **over);
 // chief.end: nothing is said to what he heard. renews: it was for him, and the 20 s begin anew.
 void pro_app_chief_end(bool renews);
-// chief.heard: the computer made out a word in the recording that is open. A pause ends it, whatever the Pro's own ear says.
+// chief.heard: the computer made out a word, or one more, in the recording that is open. The pause after the last ends it,
+// whatever the Pro's own ear says.
 void pro_app_chief_heard(void);
 // chief.sent: an agent took the person's words, for this decision ("" none).
 void pro_app_chief_sent(const char *decision);

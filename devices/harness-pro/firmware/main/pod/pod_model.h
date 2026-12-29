@@ -155,7 +155,7 @@ typedef struct {
         bool noise;                      // there was a sound in it at least: a tap sends it
         bool hushed;                     // the computer was told of a pause in what they say
         uint32_t said_at;                // when what they said ended, by a pause or a tap
-        bool doubted;                    // a tap ended it and no voice was heard: no words in it, no talk
+        const char *doubted;             // a tap or the silence ended it, with a sound in it but no voice: no words, no talk
         bool led;                        // they began the talk and nothing is heard yet
         uint32_t turn_at;                // when the last turn was: the 20 s run from here
         bool spared;                     // … and were stretched once, for words that were not made out

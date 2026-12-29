@@ -197,11 +197,11 @@ static void sender(void *unused)
         if (aborted && !atomic_load(&s_quiet)) (void)pro_cable_voice_abort(upload, "capture or cable interrupted");
         ESP_LOGI(TAG,
                  "voice_ms=%lu produced=%lu delivered=%lu ring_peak=%lu read_max_us=%lu send_max_us=%lu "
-                 "rx_overruns=%lu aborted=%d heard=%d room=%u bang_ms=%d-%d forgot_ms=%u clipped=%u stack_rx=%u stack_tx=%u",
+                 "rx_overruns=%lu aborted=%d heard=%d hum_ms=%u room=%u bang_ms=%d-%d forgot_ms=%u clipped=%u stack_rx=%u stack_tx=%u",
                  (unsigned long)((esp_timer_get_time() - began) / 1000), (unsigned long)s_produced,
                  (unsigned long)delivered, (unsigned long)s_high_water, (unsigned long)s_read_max_us,
                  (unsigned long)send_max_us, (unsigned long)audio_capture_overruns(), aborted,
-                 atomic_load(&s_heard), s_activity.room / 16, s_start.bang_first / 16, s_start.bang_last / 16, s_start.forgot / 16,
+                 atomic_load(&s_heard), s_activity.longest / 16, s_activity.room / 16, s_start.bang_first / 16, s_start.bang_last / 16, s_start.forgot / 16,
                  s_start.clipped, (unsigned)uxTaskGetStackHighWaterMark(s_capture_task),
                  (unsigned)uxTaskGetStackHighWaterMark(NULL));
         // The next utterance cannot reuse the metadata or the ring until capture and finalisation finished.

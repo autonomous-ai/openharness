@@ -90,13 +90,13 @@ bool voice_start_feed(voice_start_t *start, const int16_t *pcm, size_t samples)
 // An office holds 190 to 380 units of mean amplitude by itself. A threshold of 275 whatever the room heard somebody speak in
 // that without end, and in a quiet one missed who speaks low. Twice the room passes no noise, not one that swells either; in a
 // loud one a step above it does, as its hiss is steady (2026-12-29: ten sentences over three kinds of noise, 60 to 473 rms).
-enum { ROOM_FIRST = 250, ROOM_MOST = 400, VOICE_LEAST = 130, VALLEY = 120 };
+enum { ROOM_FIRST = 250, ROOM_MOST = 400, VOICE_LEAST = 130, HUM_LOW = 100, VALLEY = 120 };
 
 // A desk's own noise is as loud as who sits at it: 473 rms nobody, 473 and 668 a sentence and a "Hi." (2026-12-29). But a voice
-// hums: its sound comes back 75 to 360 times a second, as good as the same. A knock, a key and paper do not, or not for long.
-// 80 ms of it: thirty short words and ten sentences at 473 to 1,000 rms pass but for one in eight of the words, one knock in
-// a hundred, and no typing.
-enum { HUM_NOW = 96, HUM_LEAST = 11, HUM_MOST = 53, HEARD = 16 * 80, HUM_GAP = 3 };
+// hums: its sound comes back 67 to 360 times a second, as good as the same. A knock, a key and paper do not, or not for long.
+// 80 ms of it, six tenths of the sound and half above the room: ten of ten sentences and nine of ten single short words as low as
+// 5 dB over the floor and with a room's echo in them, no typing, no paper, and one in twenty of the knocks that ring.
+enum { HUM_NOW = 96, HUM_LEAST = 11, HUM_MOST = 60, HEARD = 16 * 80, HUM_GAP = 3 };
 _Static_assert(HUM_NOW + HUM_MOST <= VOICE_HUM, "the longest period is looked back to");
 
 static bool hums(const int16_t *low)
@@ -110,7 +110,7 @@ static bool hums(const int16_t *low)
             both += (float)now[i] * now[i - back];
             then += (float)now[i - back] * now[i - back];
         }
-        if (both > 0 && both * both >= .64f * own * then) return true;
+        if (both > 0 && both * both >= .36f * own * then) return true;
     }
     return false;
 }
@@ -151,17 +151,18 @@ bool voice_activity_feed(voice_activity_t *state, const int16_t *pcm, size_t sam
         state->blocks = 0;
     }
     if (state->room > ROOM_MOST * 16) state->room = ROOM_MOST * 16;
-    const unsigned room = state->room / 16, least = room < 250 ? room * 2 : room + 250;
-    const bool loud = level >= (least > VOICE_LEAST ? least : VOICE_LEAST);
-    if (loud && hums(state->low)) {
+    const unsigned room = state->room / 16, least = room < 250 ? room * 2 : room + 250, low = room * 3 / 2;
+    const bool loud = level >= (least > VOICE_LEAST ? least : VOICE_LEAST), hum = level >= (low > HUM_LOW ? low : HUM_LOW) && hums(state->low);
+    if (hum) {
         state->hum += (unsigned)samples;
         state->gap = 0;
+        if (state->hum > state->longest) state->longest = state->hum;
         if (state->hum >= HEARD) state->heard = true;
     } else if (++state->gap > HUM_GAP) {
         state->hum = 0;
     }
     // Require 100 ms of activity, allowing brief gaps within a word. It is over 20 ms after the last.
-    if (loud) {
+    if (loud || hum) {
         state->energy += (unsigned)samples;
         if (state->energy > 16 * 120) state->energy = 16 * 120;
     } else state->energy = state->energy > samples ? state->energy - (unsigned)samples : 0;

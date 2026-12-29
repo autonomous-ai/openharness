@@ -51,7 +51,7 @@ class Day:
         self.lost = set()     # recordings the computer knows nothing of since the cable was out
         self.ident = self.waiting = 0
         self.loud, self.heard_at = 0, 0                # how loud they speak now, and when they last did
-        self.noise = self.touched_at = 0               # how loud the desk is without them; when a finger last was on the glass
+        self.noise = 0                                 # how loud the desk is without them
         self.thinks_since = None
         self.counts = {}
         self.noted = None                              # whom the last one that ended was for
@@ -335,7 +335,6 @@ class Day:
 
     def on_voice_end(self, m):
         u = self.closes(m)
-        self.rule(u["to"] != "@chief" or u.get("spoken") or self.t - self.touched_at < 300, "noise ended a recording")
         self.late[u["id"]] = u
         self.noted = u["to"]
         how = R.random()
@@ -369,6 +368,7 @@ class Day:
     def on_chief_control(self, m):
         op = m["op"]
         self.count(op)
+        self.rule(op != "pause" or self.upload and self.upload.get("spoken"), "a pause in mere noise")   # it would end the recording
         if op == "next":
             self.rule(m["decision"] in self.rows_seen, f"a tap for {m['decision']}, which was not there: {self.rows_seen}")
             self.talk = True
@@ -460,7 +460,6 @@ class Day:
     def touch(self, *points):   # [down, x, y, ms from now]. What the glass shows as the finger comes down stays under it
         at = self.t
         before = self.screen()
-        self.touched_at = at + max((p[3] for p in points), default=0)
         self.rows_seen = {r["id"] for r in before["rows"]}
         x, y = points[0][1:3]
         self.cmd(at=at, touch=[[1, x, y, at]])

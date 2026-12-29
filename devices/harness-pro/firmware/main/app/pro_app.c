@@ -61,6 +61,7 @@ static const char *TAG = "pro";
 #define CHIEF_LED_MS 2500u          // they began the talk and say nothing: what waits may be brought
 #define CHIEF_THINK_MS 60000u       // a think nobody answers ends the talk
 #define CHIEF_DOUBT_MS 1000u        // a sound this old and still no voice is noise
+#define CHIEF_WORD_MS 500u          // from a word to when the computer has made it out
 #define CHIEF_NOISE_MS 300u         // and so is one that is over for as long
 #define CHIEF_TURN_MS 100u          // from the end of a clip to the microphone, which takes as long to be there
 #define CHIEF_TOLD_MS 20u           // … and from when the computer is told of it, which is up to 100 ms later: it hears of the end first
@@ -618,11 +619,13 @@ void pro_app_chief_heard(void)
 {
     pro_app_lock();
     struct pod_chief *c = &s_pod.model.chief;
-    if (to_chief() && !c->heard) {
+    if (to_chief()) {
         c->heard = true;
         c->led = false;
-        if (!c->last_sound) c->last_sound = stamp();
-        if (!c->first_sound) c->first_sound = c->last_sound;   // it had passed for noise
+        // Each says that they still speak, for a voice too low for the Pro's own ear. The word is half a second old by now.
+        const uint32_t said = ms() - CHIEF_WORD_MS;
+        if (!c->last_sound || (int32_t)(said - c->last_sound) > 0) c->last_sound = said;
+        if (!c->first_sound) c->first_sound = c->last_sound;
     }
     pro_app_unlock();
 }
@@ -1657,7 +1660,13 @@ void pro_app_tick(void)
     if (to_chief() && !chief->heard && !doubt(now)) {
         // One 100 ms detector attack and a tick more, for a word that began just before the end.
         if (now - chief->turn_at >= POD_LISTEN_MS + 150) {
-            pod_ui_talk_over(&s_pod, "silence");
+            // A sound that passed for noise may have been a low word: the computer looks before the talk is over.
+            if (open && chief->noise) {
+                pod_ui_said(&s_pod, now);
+                chief->doubted = "silence";
+            } else {
+                pod_ui_talk_over(&s_pod, "silence");
+            }
         } else if (chief->led && now - chief->started >= CHIEF_LED_MS) {
             chief->led = false;
             tell = "nothing";
