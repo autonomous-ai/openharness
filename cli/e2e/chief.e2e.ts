@@ -15,7 +15,7 @@ import { until } from './harness/daemon.js'
 const BETA = { kind: 'ship', question: 'Open the beta to everyone tonight?', options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?', facts: ['All 31 checks pass'] }
 const failure = (world: ChiefWorld | undefined) => onTestFailed(() => {
   if (!world) return
-  console.log(`---- the Pro\nheard ${JSON.stringify(world.pro.heard)}\nrefused ${JSON.stringify(world.pro.refused)}\nframes ${world.pro.dial.messages.map((m) => String(m.t)).filter((t) => t.startsWith('chief') || t.startsWith('voice')).join(' ')}`)
+  console.log(`---- the Pro\nheard ${JSON.stringify(world.pro.heard)}\nrefused ${JSON.stringify(world.pro.refused)}\nlights ${world.pro.dial.messages.filter((m) => m.t === "chief.light").map((m, i) => m.waiting).join(" ")}\nframes ${world.pro.dial.messages.map((m) => String(m.t)).filter((t) => t.startsWith('chief') || t.startsWith('voice')).join(' ')}`)
   console.log(`---- asked of the model\n${world.relay.looks.slice(-6).map((look) => `[${look.session}] ${look.asked.slice(-900)}`).join('\n\n')}`)
   console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /chief|voice|think|talk|tools|listen|inject|submit|question|turn\]/i.test(line)).slice(-60).join('\n')}`)
 })
@@ -111,15 +111,18 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     failure(world)
     // Claude Code's own dialog: Tea or Coffee.
     story.brings.push({ when: 'Which drink would you like?', open: { ...BETA, kind: 'other', question: 'Which drink?', options: ['Tea', 'Coffee'], spoken: 'Site asks which drink you would like. Tea or coffee?' } })
+    const asking = world.desk.window.next((frame) => frame.type === 'commander_question' && frame.agentId === site, 45_000, 'the question on its screen')
     world.desk.window.send('message', { agentId: site, content: '!ask' })
-    await world.pro.light(1)
-    const since = world.pro.heard.length, greens = world.pro.greens
+    await Promise.all([asking, world.pro.light(1)])
+    // It goes on waiting once the question is seen on the screen too, and not only read in the conversation.
+    await new Promise((done) => setTimeout(done, 4_000))
+    expect(world.pro.waiting).toBe(1)
+    const since = world.pro.heard.length, greens = world.pro.greens, before = world.desk.window.frames.length
     world.pro.tap()
     expect((await world.pro.says(since)).text).toMatch(/tea.*coffee/i)
     world.tell('Coffee')
     // The engine goes on with what was chosen in its dialog, not with words typed beside it.
-    const chose = await world.desk.window.waitFor((frame) => frame.type === 'turn_ended' && frame.agentId === site && world.desk.window.frames.indexOf(frame) > 0 && /coffee/i.test(JSON.stringify(world.desk.window.frames.slice(-12))), 45_000, 'the agent to go on with Coffee')
-    expect(chose.type).toBe('turn_ended')
+    await world.desk.window.waitFor((frame) => frame.type === 'text_delta' && frame.agentId === site && JSON.stringify(frame).includes('you chose Coffee'), 45_000, 'the agent to go on with Coffee', before)
     await world.pro.light(0)
     await until('the green light', () => world.pro.greens > greens || null, 15_000, 50)
   })

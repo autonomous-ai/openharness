@@ -46,9 +46,10 @@ export class StoryMind {
 
   readonly mind: Mind = (look) => look.session === 'think' ? this.think(look) : look.session === 'talk' ? this.talk(look) : look.session === 'look' ? this.look(look) : undefined
 
-  /** One agent on its own: whether what it said last is the person's. */
+  /** One agent on its own: whether what it said last, or asks on its screen, is the person's. */
   private look(look: Look): Answer {
-    const last = quoted(look.asked).findLast(({ who }) => who === 'the agent')?.text ?? ''
+    const onScreen = /^The question open on its screen[^\n]*:\n((?:\|.*(?:\n|$))+)/m.exec(look.asked)?.[1]
+    const last = onScreen ?? quoted(look.asked).findLast(({ who }) => who === 'the agent')?.text ?? ''
     const it = isEcho(last) ? undefined : this.brings.find(({ when }) => last.includes(when))
     if (!it) return [JSON.stringify({ asks: '', if_silent: 'Nothing.', bring: false, why: 'A report.' })]
     const { question, options, spoken, facts = [], pick = 0, why = 'It is ready.' } = it.open
