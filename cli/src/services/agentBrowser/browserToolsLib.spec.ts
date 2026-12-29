@@ -393,9 +393,12 @@ describe('typeWithin', () => {
   })
 
   // What one text does to Chrome is bounded: a session per tab, a window look per page.
-  it('more than 32 tabs refuse at once, opening no session', async () => {
+  it('more than 32 tabs refuse at once, counted before Chrome\'s list is fetched, opening no session', async () => {
     const many = chrome(Array.from({ length: 33 }, (_, n) => `t${n}`))
+    const listed = vi.fn(many.targets)
+    many.targets = listed
     await expect(type(many)).resolves.toBe('refused')
+    expect(listed).not.toHaveBeenCalled()
     expect(many.tabs.flatMap(tab => tab.sent)).toEqual([])
     await expect(type(chrome(Array.from({ length: 32 }, (_, n) => `t${n}`)))).resolves.toBe('typed')
   })
