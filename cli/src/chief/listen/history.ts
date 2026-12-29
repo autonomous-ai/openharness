@@ -1,5 +1,6 @@
 /** An agent's conversation as its computer's history reader answers it (`session_get`), as Chief keeps it: what was said
- *  to it, what it said and asked, and each call it made in one line. Never a result, a thought or a picture. */
+ *  to it, what it said and asked, and each call it made in one line. Never a result, a thought or a picture; that the
+ *  person sent one, or stopped it, or refused a call, stands in square brackets, as those are no words of theirs. */
 import type { HistoryEvent } from '../../agentClient/model.js'
 import { quotaStop } from '../../cable/quotaStop.js'
 import { cutText } from '../../lib/cleanText.js'
@@ -54,6 +55,12 @@ const string = (value: unknown): string => (typeof value === 'string' ? value : 
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {})
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
+/** A call's input. Codex gives that of its own tools as the JSON text its model wrote. */
+function inputOf(value: unknown): unknown {
+  if (typeof value !== 'string' || !value.trimStart().startsWith('{')) return value
+  try { return JSON.parse(value) } catch { return value }
+}
+
 /** The input's strings with no key in them, before any of them is cut: half a key is no shape a mask knows. */
 function safeInput(input: unknown): unknown {
   if (typeof input === 'string') return redact(input)
@@ -64,7 +71,7 @@ function safeInput(input: unknown): unknown {
 /** The prompt [input] hands to a schedule, on one line; null when [tool] sets none. */
 function scheduledPrompt(tool: string, input: unknown): string | null {
   const prompt = string(record(input).prompt)
-  return prompt && SCHEDULES.test(tool) ? oneLine(redact(prompt.replace(/\n…\[truncated\]$/, ''))) : null
+  return prompt && SCHEDULES.test(tool) ? oneLine(redact(prompt.replace(CUT_SHORT, ''))) : null
 }
 
 /** How a schedule's call is kept: `<tool> asks: <prompt>`. */
@@ -81,7 +88,7 @@ export function questionIn(input: unknown): Asked | null {
   const raw = record(input)
   const questions = (Array.isArray(raw.questions) ? raw.questions : [raw]).map(record)
   const asked = questions.flatMap((question) => {
-    const words = string(question.question) || string(question.prompt) || string(question.q) || string(question.header)
+    const words = string(question.question) || string(question.prompt) || string(question.q) || string(question.title) || string(question.header)
     if (!words) return []
     const options = (Array.isArray(question.options) ? question.options : Array.isArray(question.choices) ? question.choices : [])
       .map((option) => ({ label: string(option) || string(record(option).label), about: string(record(option).description) })).filter((option) => option.label)
@@ -99,6 +106,17 @@ export function questionIn(input: unknown): Asked | null {
 }
 
 const QUESTION_TOOLS = new Set(['AskUserQuestion', 'request_user_input', 'request_user_input_async'])
+const PLAN_TOOL = 'ExitPlanMode'
+const APPROVE = 'Approve this plan?'
+/** Where a computer cut a long input short (engines/claude/normalize.ts `MAX_OUTPUT`). */
+const CUT_SHORT = /\n…\[truncated\]$/
+
+/** What [tool] asks the person: a question of its own, or a plan to approve. Null when it asks nothing. */
+function askedBy(tool: string, input: unknown): (Asked & { cut?: true }) | null {
+  if (QUESTION_TOOLS.has(tool)) return questionIn(input)
+  const plan = tool === PLAN_TOOL ? string(record(input).plan) : '', kept = plan && keptText(`${APPROVE}\n\n${plan.replace(CUT_SHORT, '\n…')}`)
+  return kept ? { words: APPROVE, options: [], ...kept, ...(CUT_SHORT.test(plan) ? { cut: true } : {}) } : null
+}
 
 /** What the person chose or wrote, from the result of the call that asked: Claude Code's and OpenCode's sentence
  *  (`"<question>"="<answer>"`), Codex's JSON. Null when they answered nothing. */
@@ -126,9 +144,19 @@ export function saidInTurn({ ask, answer, tools }: Turn): Said[] {
   return said
 }
 
-/** What the person wrote as they refused a call (Claude Code: `… the user said:`). */
+/** What Claude Code answers a call with that the person refused, or that they stopped it in, and what they wrote then. */
+const REFUSED = /^The user doesn't want to (?:proceed with this tool use|(take this action right now))\./
 const REFUSED_WITH = /\bthe user said:\s*([\s\S]+?)(?:\n\nNote: The user's next message|$)/
+const APPROVED = /^User has approved\b/
 const FAILED = /^API Error\b/
+
+/** What the person did to [tool]'s call, by its result: their words, or the deed in brackets. Null: nothing. */
+function doneTo(tool: string, output: string, isError: boolean): string | null {
+  const answer = QUESTION_TOOLS.has(tool) ? answerIn(output) : tool === PLAN_TOOL && !isError && APPROVED.test(output) ? '[approved the plan]' : null
+  if (answer || !isError) return answer
+  const refused = REFUSED.exec(output)
+  return refused && (REFUSED_WITH.exec(output)?.[1] ?? (refused[1] ? '[stopped it]' : '[refused this]'))
+}
 
 /** [events] oldest first, as messages; and what the last turn stands at. */
 export function saidIn(events: readonly HistoryEvent[], now: number): { said: Said[]; standing?: Standing } {
@@ -140,28 +168,27 @@ export function saidIn(events: readonly HistoryEvent[], now: number): { said: Sa
   }
   for (const { type, payload = {} } of events) {
     if (type === 'user_message') {
-      const prompt = string(payload.content), author = authorOf(prompt)
-      if (author) add(author.from, author.text, { prompt, ...(author.program ? { program: true } : {}) })
-      else if (Array.isArray(payload.images) && payload.images.length) add('person', '[a picture]', { prompt })
+      const prompt = string(payload.content), author = authorOf(prompt), hasPicture = Array.isArray(payload.images) && payload.images.length > 0
+      if (author) add(author.from, `${author.text}${hasPicture && !author.text.includes('[Image') ? ' [a picture]' : ''}`, { prompt, ...(author.program ? { program: true } : {}) })
+      else if (hasPicture) add('person', '[a picture]', { prompt })
     } else if (type === 'text_delta') {
       const text = string(payload.content)
       add(FAILED.test(text) || quotaStop(text, now) ? 'harness' : 'agent', text)
     } else if (type === 'tool_start') {
-      const tool = string(payload.tool), id = string(payload.id)
-      calls.set(id, { tool, input: payload.input })
-      const question = QUESTION_TOOLS.has(tool) ? questionIn(payload.input) : null
-      if (question) add('agent', question.text)
-      else said.push({ from: 'tool', text: toolLine(tool, payload.input) })
+      const tool = string(payload.tool), id = string(payload.id), input = inputOf(payload.input), asked = askedBy(tool, input)
+      calls.set(id, { tool, input })
+      if (asked) add('agent', asked.text, asked.cut ? { cut: true } : {})
+      else said.push({ from: 'tool', text: toolLine(tool, input) })
     } else if (type === 'tool_end') {
-      const id = string(payload.id), output = string(payload.output), call = calls.get(id)
+      const id = string(payload.id), call = calls.get(id)
       calls.delete(id)
-      const answer = call && QUESTION_TOOLS.has(call.tool) ? answerIn(output) : payload.isError === true ? REFUSED_WITH.exec(output)?.[1] : null
+      const answer = doneTo(call?.tool ?? '', string(payload.output), payload.isError === true)
       if (answer) add('person', answer, { answers: true })
     }
   }
   const last = [...calls].at(-1)
   if (!last) return { said }
   const [id, { tool, input }] = last
-  const asked = QUESTION_TOOLS.has(tool) ? questionIn(input) : null
+  const asked = askedBy(tool, input)
   return { said, standing: { id, call: toolLine(tool, input), ...(asked ? { asked } : {}) } }
 }
