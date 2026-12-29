@@ -41,7 +41,7 @@ export async function openNotes({ book, log }: { book: Book; log: Log }): Promis
   const words = new Map<string, Word>()
   const read = (file: string): string => {
     const found = readState(join(book.folder, file), 'cache', (text) => text)
-    if (found.state === 'unreadable') log(`notes: ${file} could not be read`)
+    if (found.state === 'unreadable') log('notes: the rules in the person\'s own file could not be read')
     return found.state === 'ok' ? found.value : ''
   }
   const readPage = (): string => book.page()?.text ?? ''
