@@ -21,7 +21,7 @@ import { isOpen } from './check.js'
 import type { Again, Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
 import { handsTo } from './hands.js'
-import { asksAgain, asksAPerson, asksBackground, asksDecided, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, content, doubts, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYesOrNo, letsItBe, namesThing, onlyAnswers, optionOf, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, stopsShort, type Tongue, tongueOf, usualTongue, wantsMore, wantsQuiet } from './heard.js'
+import { asksAgain, asksAPerson, asksBackground, asksDecided, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYesOrNo, letsItBe, namesThing, onlyAnswers, optionOf, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, stopsShort, type Tongue, tongueOf, usualTongue, wantsMore, wantsQuiet } from './heard.js'
 import { bareWords, callsChief } from './lead.js'
 import { agrees_, letsGo } from './letgo.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn } from './names.js'
@@ -227,7 +227,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     /** For nobody else, whoever is in the room. */
     const isPlain = (whom.to === 'chief' && !whom.isLoose) || (answers_ && onlyAnswers(heard, `${asked!.question} ${asked!.spoken} ${asked!.options.join(' ')} ${asked!.topic ?? ''} ${asked!.facts.join(' ')}`)) || (talk.before?.opens !== undefined && (isYesOrNo(heard) || wantsIt(heard)))
       || /(?:^| )chief(?= |$)/.test(plain(heard)) || wantsQuiet(heard) || (hasSent && halts(heard)) || (isAsked_ && (asksAgain(heard) || asksWhy(heard) || asksWhatFor(heard) || agrees_(heard)))
-    const isKnown = isPlain || whom.to === 'chief' || answers_ || (talk.before?.opens !== undefined && (isBusy(heard) || letsItBe(heard))) || isForChief(heard) || asksPicture(heard) || asksStatus(heard) || asksView(heard) || wantsMore(heard) || asksBackground(heard) || asksDecided(heard) || asksLater(heard) || shortOf(heard) !== undefined || saysBye(heard) || asksAgain(heard) || loudness(heard, asked, names.length > 0 || isOrder(heard)) !== undefined
+    const isKnown = isPlain || whom.to === 'chief' || answers_ || (talk.before?.opens !== undefined && (isBusy(heard) || letsItBe(heard))) || isForChief(heard) || asksPicture(heard) || asksStatus(heard) || asksView(heard) || wantsMore(heard) || asksBackground(heard) || asksDecided(heard) || asksLater(heard) || shortOf(heard) !== undefined || saysBye(heard) || hadEnough(heard, asked) || asksAgain(heard) || loudness(heard, asked, names.length > 0 || isOrder(heard)) !== undefined
     // One word that a topic has too makes nothing sure either: "close the window please".
     const topic = wantsTopic(talk.waits(), heard), isNamed = names.some(({ score }) => score >= EXACT) || (topic !== undefined && namesThing(heard, talk.waits().find(({ id }) => id === topic)?.topic ?? heard))
     // What people say in another language than the talk's has the same words in it, and is mostly theirs among each other; but a bare yes

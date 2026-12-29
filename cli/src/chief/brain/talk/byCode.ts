@@ -10,16 +10,16 @@ import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { everything, project } from '../going.js'
-import { answersIt, asksAgain, asksBackground, asksBeside, asksDecided, asksElse, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksViewOf, asksWhatFor, asksWhichOne, asksWhy, beforeDoubt, beginsNo, chosenOf, content, doubts, forbidden, isAnswer, isBareHum, isForChief, isGlad, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysThanks, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, understood, wantsAsked, wantsQuiet, wrongTongue } from '../heard.js'
+import { answersIt, asksAgain, asksBackground, asksBeside, asksDecided, asksElse, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksViewOf, asksWhatFor, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, chosenOf, content, doubts, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, understood, wantsAsked, wantsQuiet, wrongTongue } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
 import { agrees_, agreesTo, leaving, letsGo, saysDone } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
 import { type Mention, mentioned, NAMED, named, namedIn, whichOf } from '../names.js'
 import { nearTo } from '../near.js'
-import { asksOfItself, greetSaid, ofItselfSaid, isGreeting, quietSaid, whenIn } from '../opening.js'
+import { asksOfItself, enoughUntil, greetSaid, isAtIt, isGreeting, ofItselfSaid, quietSaid, whenIn } from '../opening.js'
 import { couldDo } from '../could.js'
 import { answeredLately, CHANGE_MS, namesOther, yesOrNoIn } from '../other.js'
-import { inWords, moreWaits, offSaid, stuckSaid, wantsTopic } from '../picking.js'
+import { inWords, leftSaid, moreWaits, offSaid, stuckSaid, wantsTopic } from '../picking.js'
 import { order, orderForOne, sinceSaid, whetherDone } from '../plain.js'
 import { anotherSaid, arrivedSaid, asksThemAgain, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, whichSaid, whySaid } from '../speech.js'
 import { BYES } from '../../standby.js'
@@ -204,6 +204,27 @@ export function openByCode(talk: Talking): ByCode {
     if (before?.heard && questionsIn(turn.before) && plain(before.heard) === plain(heard) && !isYesOrNo(heard)) {
       turn.saidTwice = true
       turn.stands = { ...turn.stands, later: undefined }
+    }
+    // "Yes. Enough for now.": the answer is heard by itself, and nothing comes after it. "Enough for now" alone, to the first of several, came back as
+    // "So keep separate builds?", and "let's leave it there" was sent as that no (2026-12-30). Right after "Sent!" a "stop" may be to that.
+    const answer = turn.isLast ? undefined : beforeEnough(heard)
+    if (answer !== undefined && hadEnough(heard.slice(answer.length), asked)) {
+      const choice = asked && understood(asked, answer, turn.put, turn.before, turn.isBack)
+      if ((asked && isYesOrNo(answer)) || isOrder(answer) || (typeof choice === 'object' && choice.sure)) {
+        turn.isLast = true
+        turn.whole ??= heard
+        turn.code.push('they answer, and have had enough after that')
+        Object.assign(turn, { heard: answer }, talk.looksLike(answer, asked, undefined))
+        return await byCode(turn)
+      }
+    }
+    const sentLast = talk.past.findLast((one) => one.heard !== ''), isToSent = sentLast?.sent !== undefined && turn.since - Date.parse(sentLast.t) < CHANGE_MS && saysStop(heard)
+    const isEnough = hadEnough(heard, asked) || (answer !== undefined && hadEnough(heard.slice(answer.length), asked) && (saysThanks(answer) || isGlad(answer) || isYesOrNo(answer)))
+    if (!turn.isLast && !turn.isAfterStop && !isToSent && !wantsQuiet(heard) && (isEnough || (asked && talk.queue.length && isAtIt(heard) && whenIn(heard, talk.now()) === undefined && optionOf(asked.options, heard) === undefined))) {
+      const { offer, crowd, which, again, opens } = turn.stands, n = talk.waits().length, isUnsent = (offer ?? crowd ?? which ?? again) !== undefined
+      talk.queue = []
+      if (talk.talking) talk.talking.isLater = true
+      return did('they have had enough for now: the talk is over, and what waits stays as it is', () => talk.finish(turn, opens ? SAID.busy[talk.tongue] : [isUnsent ? SAID.unsaid[talk.tongue] : '', n ? leftSaid(n, asked !== undefined, talk.tongue) : isUnsent ? '' : BYES[talk.tongue][talk.byes++ % BYES[talk.tongue].length]].filter(Boolean).join(' '), { ends: true, busy: enoughUntil(heard, talk.now()), asks: asked?.id }))
     }
     // "Yes. You know what?", to what was just said back: the yes is to that, and what comes after it is heard by itself.
     const [, first, then] = turn.rest === undefined ? /^\s*([^.!?…]+)[.!?…]+\s+(\S[^]*)$/u.exec(heard) ?? [] : [], isBack = turn.stands.offer ?? turn.stands.crowd ?? turn.stands.again ?? turn.stands.leaves ?? (turn.put?.how === 'back' || undefined)
@@ -466,7 +487,7 @@ export function openByCode(talk: Talking): ByCode {
       const at = laterAt(heard, talk.now(), LATER_MS, turn.stands.later !== undefined)
       if (at !== undefined && !isOption) {
         talk.decisions.close(asked.id, 'later', { until: talk.iso(at) }, 'they said when')
-        return did('they want it brought again then', () => talk.finish(turn, whenIn(heard, talk.now()) === undefined ? SAID.later[talk.tongue] : thenSaid(at, talk.now(), talk.tongue)))
+        return did('they want it brought again then', () => talk.finish(turn, whenIn(heard, talk.now()) === undefined ? SAID.later[talk.tongue] : thenSaid(at, talk.now(), talk.tongue), { goesOn: true }))
       }
       if (asked.sent && isRetry(heard)) {
         const again = await talk.delivery.decide(turn, { decision: asked.id, words: heard })

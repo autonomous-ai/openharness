@@ -458,6 +458,12 @@ export function stuckSaid(names: readonly string[], isAll: boolean, tongue: Tong
   return `${who} ${names.length === 1 ? 'waits' : 'wait'} for your word.${isAll ? ' Nobody else is stuck.' : ''}`
 }
 
+/** What is left as it is, where they have had enough. [isIt]: the one that was before them, alone. */
+export function leftSaid(n: number, isIt: boolean, tongue: Tongue): string {
+  if (n === 1 && isIt) return tongue === 'vi' ? 'Việc đó vẫn ở trên màn hình.' : 'It waits on your screen.'
+  return tongue === 'vi' ? `Còn ${countSaid(n, 'vi')} việc trên màn hình.` : `${upper(countSaid(n, 'en'))} more ${n === 1 ? 'waits' : 'wait'} on your screen.`
+}
+
 /** "Ask you about the other seventeen tomorrow at 9?": said back before many are put off at once. It is the asking that is put
  *  off, and these sentences say so: "the beta launch on Friday at 9" sounded as if the launch were set. */
 export function restSaid(n: number, until: number, now: number, tongue: Tongue): string {

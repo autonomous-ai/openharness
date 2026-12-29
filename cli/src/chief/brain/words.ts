@@ -54,6 +54,26 @@ const HOLDS = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', '
 /** [said] as plain() has it (heard.ts). */
 export const holdsBack = (said: string): boolean => HOLDS.test(said)
 
+const REST = '(?:(?:the )?(?:rest|others|other (?:ones?|two|three|four|five|things|questions)|remaining (?:ones|things))(?: of (?:it|them|those|these))?)', WHO = '(?:anh|chị|tôi|mình|em)'
+/** They have had enough for now, and answer nothing with it: "enough for now", "I have to go", "the rest later". Nothing else is in it: "that's enough
+ *  tests, ship it" and "stop the old one" are for an agent. */
+const ENDS = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes', 'no', 'stops', 'thinks'])}(?:${[
+  '(?:(?:that|this|it)(?: s| is) |i(?: ve| have)? had )?(?:quite )?enough(?: (?:already|of (?:that|this|these|those)|for one (?:day|morning|evening)))?',
+  `let s (?:(?:stop|pause|end|finish|leave)(?: (?:it|this))? (?:here|there|at that)|(?:stop|pause|finish)(?= (?:for )?(?:now|today|tonight))|take a break|wrap (?:(?:it|this) )?up|call it a day)`,
+  '(?:(?:we|i) (?:should|could|can|d better) |i d (?:rather )?)?stop here|stop', '(?:i m|i am|we re|we are) (?:all )?(?:done|finished|through)(?: here)?(?= (?:for )?(?:now|today|tonight))', 'no more(?: (?:questions|decisions|of (?:these|those|this|that)))?(?= (?:for )?(?:now|today|tonight|the moment))',
+  '(?:(?:(?:i|we)(?: (?:ve|d|really|just|have|had))* )?(?:have to|got to|gotta|need to|must|should|better) )(?:go|run|leave|head out|dash|get going|be going|be off|be somewhere|get back to work)', '(?:i m|i am) (?:off|leaving|heading out|on my way(?: out)?)',
+  '(?:i|we)(?: have| ve got| got| ve) (?:a|an|another|my|this) (?:meeting|call|appointment|interview|class|train|flight)',
+  `(?:(?:(?:i|we)(?: (?:ll|will|can|d rather))?|let s|let me) (?:do|look at|see|check|handle|take|finish|answer|get to) )?${REST} (?:can wait|later(?: on)?|(?:an|some )other time|(?:on|from) (?:the|my) (?:screen|pro|list)|myself)`, `(?:let s )?leave ${REST} for (?:later|now|another time)`,
+  '(?:let s )?talk (?:to you )?later', '(?:catch|see|talk to) (?:you|ya) later',
+  '(?:(?:vậy|thế|nhiêu đó|bấy nhiêu|hôm nay|bây giờ|giờ|tạm)(?: (?:là|vậy|thế))* )*đủ rồi', '(?:(?:hôm nay|vậy) )?(?:tới|đến) đây(?: (?:thôi|là đủ|đủ rồi|là được|đã))+', '(?:(?:mình|ta) )?(?:tạm )?(?:dừng|ngừng|nghỉ)(?: (?:(?:ở|tại) (?:đây|đó)|lại|chút|tay))*',
+  '(?:để )?(?:(?:mấy|những|các) (?:cái|việc|chuyện|câu)|phần|việc|cái) (?:kia|còn lại|khác)(?: (?:để|thì|tính|làm|nói|trả lời))* (?:sau|lát nữa|khi khác|lúc khác|bữa khác|hôm khác)', '(?:để )?(?:(?:bữa|hôm|khi|lúc|lần) (?:khác|sau)|(?:lát|chút|tí)(?: nữa)?|(?:sáng |chiều |tối )?mai) (?:mình )?(?:nói |làm |tính )?tiếp',
+  `(?:${WHO} )?(?:(?:phải|cần|sắp) )+(?:đi|chạy|về)(?: (?:họp|làm|ăn|đây|có việc|công chuyện))*`, `(?:${WHO} )?đi (?:đây|họp|ăn|làm)`, `(?:${WHO} )?(?:đang |sắp )?có (?:cuộc )?(?:họp|hẹn)`,
+].join('|')})(?: (?:(?:for|until) (?:now|today|tonight|the moment|later)|today|tonight|now|right now|soon|already|then|please|chief|thanks|thank you|bye|anyway|guys|everyone|nhé|nha|đã|em|ạ|rồi|thôi|đi|đây|cảm ơn))*$`, 'u')
+/** [said] as plain() has it (heard.ts). */
+export const saysEnough = (said: string): boolean => ENDS.test(said)
+/** Of those words, what a question may be about as well: "Is one lamp enough?" */
+export const OF_AN_END: ReadonlySet<string> = new Set('enough stop pause done finished finish end rest others đủ dừng ngừng nghỉ'.split(' '))
+
 /** What people say all day. An agent may be called so: "Later", "fix", "1". */
 const EVERYDAY = new Set(('yes yeah yep yup no nope nah ok okay sure right good great fine cool perfect thanks hi hello hey now later soon today tonight tomorrow yesterday morning evening night week month next last first second third then again back more less '
   + 'stop go start wait hold pause resume restart open close fix test try run build make do done finish help please new old this that it all none both other another up down on off in out here there work call send show tell ask say talk look see read write check '

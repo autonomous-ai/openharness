@@ -4,7 +4,7 @@
  */
 import { soundsLike } from './names.js'
 import type { Decision } from '../types.js'
-import { holdsBack, led, proposes } from './words.js'
+import { holdsBack, led, OF_AN_END, proposes, saysEnough } from './words.js'
 
 export type Tongue = 'en' | 'vi'
 
@@ -702,6 +702,25 @@ const DEAF = '(?:stop|quit) (?:listening|recording|hearing)(?: (?:to )?(?:me|us|
 const TO_HUSH = whole(`${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'no', 'stops'])}(?:chief(?: ơi)? (?:please )?${HUSH}|${HUSH} chief|stop talking|be quiet|shut up|hush|im đi|im lặng|${DEAF})(?: (?:please|now|thanks|đi|nhé|nha))*`)
 /** They tell Chief itself to stop: by its name, or by what nobody says to an agent. "Stop." alone may be for one. */
 export const wantsQuiet = (text: string): boolean => TO_HUSH.test(plain(text))
+/** They have had enough for now, and that answers nothing; but where [d] asks whether it is enough, or whether to stop, it is their answer. */
+export function hadEnough(words: string, d?: Pick<Decision, 'question' | 'spoken' | 'options'>): boolean {
+  const said = plain(words)
+  // "Mấy cái còn lại để sau" begins as a question does.
+  if (!saysEnough(said) || /\?\s*$/.test(words)) return false
+  const asks = new Set(d ? plain(`${d.question} ${d.spoken} ${d.options.join(' ')}`).split(' ') : [])
+  return !said.split(' ').some((word) => OF_AN_END.has(word) && asks.has(word)) && !d?.options.some((one) => saysEnough(plain(one)) || saysEnough(`let s ${plain(one)}`))
+}
+const STOP = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'no', 'stops'])}(?:stop|dừng|ngừng)(?: (?:lại|now|please|đi|nhé))*$`, 'u')
+/** "Stop." and no more: right after something went it may be to that. */
+export const saysStop = (words: string): boolean => STOP.test(plain(words))
+/** What they say before that, by itself: "Yes." of "Yes. Enough for now." After "ship it", "stop" alone may be to that. */
+export function beforeEnough(words: string): string | undefined {
+  for (const at of words.matchAll(/(?:[.!?…;]+\s+|,?\s+(?=(?:and|but|then|và|mà|nhưng|rồi)\s))(?:(?:and|but|then|và|mà|nhưng|rồi)\s+)*/giu)) {
+    const then = plain(words.slice(at.index + at[0].length))
+    if (at.index > 0 && then.includes(' ') && saysEnough(then)) return words.slice(0, at.index + /^[.!?…;]*/.exec(at[0])![0].length).trim()
+  }
+  return undefined
+}
 /** They end the talk. */
 export const saysBye = (text: string): boolean => BYE.test(plain(text))
 const THANKS = whole('(?:(?:ok|okay|great|cool|perfect|good|nice) )*(?:thanks|thank you|many thanks|thanks a lot|thank you (?:so|very) much|cảm ơn|cám ơn)(?: (?:chief|a lot|so much|very much|nhiều|nhé|nha))*')
@@ -761,7 +780,7 @@ export function asksOfIt(words: string, d: Pick<Decision, 'question' | 'spoken' 
   if (asksElse(words) || asksPicture(words)) return false
   if (asksMore(words) || asksWhy(words) || asksWhatFor(words) || asksOptions(words)) return !proposes(said) || asksMore(words)
   if (!isQuestion(words) && !isQuestion(said)) return false
-  if (proposes(said) || OF_THE_DAY.test(said) || asksSent(said.replace(GOT_IT, '$1it'), []) || asksDecided(words)) return false
+  if (proposes(said) || OF_THE_DAY.test(said) || asksSent(words, []) || asksSent(said.replace(GOT_IT, '$1it'), []) || asksDecided(words)) return false
   // "Why now?", "how much?", "xong chưa?": what names nothing at all is about what lies before them, and not about Chief or people.
   const its = `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''} ${d.facts.join(' ')}`
   return OF_IT.test(said) || shares(asked, its) || (content(said.replace(/(?:^| )(?:xong|chưa|rồi)(?= |$)/gu, ' ')).length === 0 && all.length <= 4 && !/(?:^| )(?:you|we|i|everyone|everybody|anyone|anybody|there|chief|em|con|mẹ|bố)(?= |$)/u.test(said))

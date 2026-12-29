@@ -8,7 +8,7 @@
  * What came of an order of theirs (report.ts) begins one too, under the same rules and together with what else came up. It is
  * news and asks for nothing: it is told once, and once more as they come back where nobody had answered.
  */
-import { isHum, isNo, isYes, plain, type Tongue } from './heard.js'
+import { hadEnough, isHum, isNo, isYes, plain, type Tongue } from './heard.js'
 import { COUNTS } from './speech.js'
 import { timeIn } from './when.js'
 import { inWords, isMany, type Waits } from './picking.js'
@@ -300,11 +300,19 @@ const GOES_ON = [
 /** They want to hear what Chief has begun to tell. */
 const GO_ON = only(GREETS, YES_THEN, GOES_ON)
 const RIGHT_NOW = '(?: (?:right now|now|at the moment|today|just now|for now|then|lắm|rồi|quá|lúc này|bây giờ))*', SO = '(?:so |really |very |a bit |a little |kind of |kinda |pretty |too |still )*'
+/** They are at something else: with several things before them that is to all of it. */
+const AT_IT = [
+  'not (?:right )?now', `(?:it s |this is |now s |now is )?(?:not a (?:good|great)|a bad|bad) (?:time|moment)${RIGHT_NOW}`,
+  `(?:i m |i am |we re )?${SO}busy${RIGHT_NOW}`, `(?:i m |i am |we re )?(?:still )?(?:in|at) (?:a |the |my )?(?:meeting|call|lunch|dinner|class|middle of (?:something|it))${RIGHT_NOW}`, `(?:i m |i am |we re )?(?:on|having) (?:a |the |my )?(?:call|phone|lunch|dinner|break)${RIGHT_NOW}`,
+  `(?:i m |i am )?(?:driving|eating|sleeping|asleep|working|talking|cooking)${RIGHT_NOW}`, `(?:i )?(?:can t|cannot|can not) (?:talk|speak|listen|do this)${RIGHT_NOW}`, `(?:i (?:have|ve got|got) |i (?:don t|do not) (?:really )?have |there s )?no time${RIGHT_NOW}|i (?:don t|do not) have (?:the )?time${RIGHT_NOW}`,
+  '(?:anh |tôi |mình |chị )?(?:đang |hơi |còn |vẫn )*bận(?: (?:lắm|rồi|quá|xíu|chút|việc))*', '(?:anh |tôi |mình |chị )?đang (?:họp|ăn(?: cơm)?|ngủ|lái xe|nghe điện thoại|nói chuyện|gọi điện|làm việc|dở tay|đi đường)(?: rồi)?', '(?:anh |tôi |mình |chị )?(?:không|chưa|hông|ko) (?:rảnh|nói được|phải lúc này|phải bây giờ|nghe được)(?: (?:lắm|đâu|lúc này|bây giờ))*',
+]
 const NOT_NOW = [
-  `(?:maybe |perhaps |a bit |much )?later${RIGHT_NOW}`, `not (?:now|right now|today|yet|this minute)`, `(?:it s |this is |now s |now is )?(?:not a (?:good|great)|a bad|bad) (?:time|moment)${RIGHT_NOW}`, `(?:i m |i am |we re )?${SO}busy${RIGHT_NOW}`, `(?:i m |i am |we re )?(?:still )?(?:in|at) (?:a |the |my )?(?:meeting|call|lunch|dinner|class|middle of (?:something|it))${RIGHT_NOW}`, `(?:i m |i am |we re )?(?:on|having) (?:a |the |my )?(?:call|phone|lunch|dinner|break)${RIGHT_NOW}`,
-  `(?:i m |i am )?(?:driving|eating|sleeping|asleep|working|talking|cooking)${RIGHT_NOW}`, `(?:i )?(?:can t|cannot|can not)(?: talk| speak| listen)?${RIGHT_NOW}`, `(?:i (?:have|ve got|got) |i (?:don t|do not) (?:really )?have |there s )?(?:no |any |the )?time${RIGHT_NOW}`, 'not really(?: now)?|not at all|rather not|i d rather not', 'no|nope|nah|no no|no thanks|no thank you|sorry|i m sorry', '(?:some |an)?other time', '(?:come|try|ask|check|get) (?:me |back |again |back to me )*(?:later|tomorrow|tonight|in .{3,20})', 'remind me later', 'give me (?:a few|a couple of|\\d+|five|ten|fifteen|twenty|thirty) minutes',
+  ...AT_IT,
+  `(?:maybe |perhaps |a bit |much )?later${RIGHT_NOW}`, `not (?:now|right now|today|yet|this minute)`, 
+  `(?:i )?(?:can t|cannot|can not)(?: talk| speak| listen)?${RIGHT_NOW}`, `(?:i (?:have|ve got|got) |i (?:don t|do not) (?:really )?have |there s )?(?:no |any |the )?time${RIGHT_NOW}`, 'not really(?: now)?|not at all|rather not|i d rather not', 'no|nope|nah|no no|no thanks|no thank you|sorry|i m sorry', '(?:some |an)?other time', '(?:come|try|ask|check|get) (?:me |back |again |back to me )*(?:later|tomorrow|tonight|in .{3,20})', 'remind me later', 'give me (?:a few|a couple of|\\d+|five|ten|fifteen|twenty|thirty) minutes',
   'in (?:an|half an|one|two|a few|\\d+|five|ten|fifteen|twenty|thirty) (?:hours?|minutes?)', '(?:after|before) (?:lunch|dinner|work|the meeting|this call|this)', 'tomorrow(?: morning| afternoon| evening)?|tonight|this (?:afternoon|evening)|on (?:monday|tuesday|wednesday|thursday|friday)', 'leave me alone|go away|(?:be )?quiet|shut up|sh+|stop(?: it| talking)?|not interested|please|but|i|let me finish(?: this)?',
-  '(?:để |tí |chút |lát )?(?:sau|lát nữa|chút nữa|tí nữa|lát|tí)(?: (?:đi|nói))?', '(?:anh |tôi |mình |chị )?(?:đang |hơi |còn |vẫn )*bận(?: (?:lắm|rồi|quá|xíu|chút|việc))*', '(?:anh |tôi |mình |chị )?đang (?:họp|ăn(?: cơm)?|ngủ|lái xe|nghe điện thoại|nói chuyện|gọi điện|làm việc|dở tay|đi đường)(?: rồi)?', '(?:anh |tôi |mình |chị )?(?:không|chưa|hông|ko)(?: (?:rảnh|được|nói được|phải lúc này|phải bây giờ|nghe được))?', 'giờ|bây giờ|lúc này',
+  '(?:để |tí |chút |lát )?(?:sau|lát nữa|chút nữa|tí nữa|lát|tí)(?: (?:đi|nói))?', '(?:anh |tôi |mình |chị )?(?:không|chưa|hông|ko)(?: (?:rảnh|được|nói được|phải lúc này|phải bây giờ|nghe được))?', 'giờ|bây giờ|lúc này',
   'thôi(?: khỏi)?|khỏi(?: (?:cần|đi))?', '(?:để )?(?:mai|tối|tối nay|chiều|chiều nay|hôm khác|khi khác|lúc khác|bữa khác)(?: (?:đi|nói|tính|hẵng nói))*', 'im(?: (?:đi|lặng))?|đừng (?:làm phiền|nói)(?: nữa)?|trật tự', 'xin lỗi',
 ].join('|')
 const N_OF = '(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|\\d{1,2}|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười)', SHORT_WHILE = '(?:sec|secs|second|seconds|moment|tick|bit)'
@@ -322,6 +330,8 @@ export const isWait = (words: string): boolean => { const said = plain(words); r
 const MINUTE_MS = 60_000, MOMENT_MS = 2 * MINUTE_MS, FEW_MS = 5 * MINUTE_MS
 /** Until when they want none of Chief's own talks: their time where they name one, two minutes for "hold on", an hour for "later". */
 export const busyUntil = (words: string, at: number): number => whenIn(words, at) ?? at + (isWait(words) ? MOMENT_MS : BUSY_MS)
+/** The same where they have had enough: "for today" is until the morning, and no "at eight tonight". */
+export const enoughUntil = (words: string, at: number): number => (/(?:^| )(?:today|tonight|one (?:day|evening)|hôm nay|tối nay)(?= |$)/u.test(plain(words)) ? timeIn('tomorrow morning', at) : undefined) ?? busyUntil(words, at)
 /** The time they name, "five minutes" as well as "in five minutes": undefined where they name none. "A minute", of somebody who has none
  *  to spare, is a few. */
 export function whenIn(words: string, at: number): number | undefined {
@@ -341,9 +351,13 @@ export const wantsIt = (words: string): boolean => isYes(words) || isHum(words) 
 /** Or not now. "He is in a meeting" and "is Shelf busy" are none: they would have silenced Chief for an hour. */
 export const isBusy = (words: string): boolean => {
   const said = plain(words)
-  if (isNo(words) || isWait(words)) return true
+  if (isNo(words) || isWait(words) || hadEnough(words)) return true
   // Something in it has to say so, and not only greet or agree.
   return NOT_NOW_THEN.test(said) && said.split(' ').some((_, from, all) => all.slice(from).some((__, more) => { const part = all.slice(from, from + more + 1).join(' '); return PUTS_OFF.test(part) && !SAYS_NOTHING.test(part) }))
 }
+const AT_IT_THEN = only(GREETS, YES_THEN, ...AT_IT, 'sorry|i m sorry|but|please|xin lỗi|nhé|nha|nè|ạ|đi|đã|em|thôi|no|không')
+const IS_AT_IT = new RegExp(`(?:^| )(?:${AT_IT.join('|')})(?= |$)`, 'u')
+/** They are busy with something else, name no time, and say it of nothing: "not now", "I'm in a meeting". */
+export const isAtIt = (words: string): boolean => AT_IT_THEN.test(plain(words)) && IS_AT_IT.test(plain(words))
 /** Of NOT_NOW, by themselves no "not now". */
 const SAYS_NOTHING = only('please|but|i|giờ|bây giờ|lúc này|sorry|i m sorry|xin lỗi|đi|time')

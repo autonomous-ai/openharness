@@ -122,6 +122,8 @@ export interface Answering extends Turn {
   rest?: string
   /** All they said, where a part of it is done already and [heard] is the rest. */
   whole?: string
+  /** They have had enough after this: what they answer goes, and nothing comes after it. */
+  isLast?: true
   /** It failed once, and was asked again. */
   isAgain?: boolean
   /** A question that came with an order, and stands to be answered. */

@@ -1,7 +1,7 @@
 /**
  * They paused, and it may be all they say: what only the model can answer is begun at once, and nothing else is done on it.
  */
-import { asksBackground, asksDecided, asksElse, asksOptions, asksPicture, asksSent, asksStatus, asksView, asksWhy, isForChief, isHum, isNoise, isQuestion, saysBye, saysThanks, shortOf, stopsShort, wantsMore } from '../heard.js'
+import { asksBackground, asksDecided, asksElse, asksOptions, asksPicture, asksSent, asksStatus, asksView, asksWhy, hadEnough, isForChief, isHum, isNoise, isQuestion, saysBye, saysThanks, shortOf, stopsShort, wantsMore } from '../heard.js'
 import { callsChief } from '../lead.js'
 import { asksLimits } from '../limits.js'
 import { mentioned } from '../names.js'
@@ -25,7 +25,7 @@ export function openEarly(talk: Talking): Early {
     const asked = talk.onTable(), names = talk.reader.agents(), named_ = mentioned(names, heard)
     if (talk.current || talk.isOut() || stopsShort(heard) || isHum(heard) || isNoise(heard) || !(isQuestion(heard) || isForChief(heard) || asksStatus(heard) || asksPicture(heard) || wantsMore(heard) || asksBackground(heard))) return false
     const { acting, maybe, isSure } = talk.looksLike(heard, asked, isQuestion(heard) ? undefined : talk.unfinished())
-    if (acting || maybe || !(isSure || callsChief(heard, whole)) || shortOf(heard) || saysBye(heard) || saysThanks(heard) || asksDecided(heard) || asksElse(heard) || asksLimits(heard) || order(heard, names) || asksDone(heard, names, [])) return false
+    if (acting || maybe || !(isSure || callsChief(heard, whole)) || shortOf(heard) || saysBye(heard) || hadEnough(heard) || saysThanks(heard) || asksDecided(heard) || asksElse(heard) || asksLimits(heard) || order(heard, names) || asksDone(heard, names, [])) return false
     if (asksSent(heard, named_.map((one) => one.heard)) || loudness(heard, asked, named_.length > 0) || pick(heard, talk.waits(), { asked, queue: talk.queue }, talk.now())) return false
     return !asked || !(asksWhy(heard) || asksOptions(heard) || asksView(heard))
   }

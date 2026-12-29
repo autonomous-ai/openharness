@@ -9,6 +9,8 @@ import { shorter } from '../bring.js'
 import { isOpen, unspeakable } from '../check.js'
 import type { Again, Sent } from '../deliver.js'
 import { plain, saysNot, shares, tongueOf } from '../heard.js'
+import { enoughUntil } from '../opening.js'
+import { leftSaid } from '../picking.js'
 import { handles, namedIn } from '../names.js'
 import { asksToLeave } from '../sound.js'
 import { asksThemAgain, behindSaid, bothSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, offersLater, once, optionsSaid, outcomeSaid, questionsIn, SAID, sayable, sentences } from '../speech.js'
@@ -142,13 +144,22 @@ export function openSays(talk: Talking): Says {
     // "I'm passing that on." was said a moment ago: an "Okay" after it says nothing.
     if (turn.held) said_ = said_.replace(OKAY, (_, mark: string, first: string) => `${mark}${first.toUpperCase()}`)
     const on = turn.clip, became = outcome(turn)
+    // "Yes. Enough for now.": what did not arrive, and what Chief has to ask, still comes first.
+    if (turn.isLast && !said_.includes('?') && !missed(turn).length) {
+      const n = talk.waits().length
+      talk.queue = []
+      goesOn = undefined
+      ends = true
+      busy ??= enoughUntil(turn.whole ?? turn.heard, talk.now())
+      if (n) said_ = [said_, leftSaid(n, false, talk.tongue)].filter(Boolean).join(' ')
+    }
     // Decided, and more was picked: that comes by itself.
     const isDecided = said_ === '' && turn.asked !== undefined && turn.sent.some((one) => one.ok) && !isOpen(talk.decisions.get(turn.asked.id) ?? turn.asked)
     // Chief had asked for a minute, and they had something of their own: that is done, and what it came for comes after it.
     const for_ = turn.stands.opens ?? turn.stands.cameFor, cameFor = for_ && !stands.opens && !ends && !busy ? talk.openOf(for_).map((d) => d.id) : []
     if (cameFor.length && !said_.includes('?')) talk.queue = [...talk.queue, ...cameFor.filter((id) => !talk.queue.includes(id))]
     else if (cameFor.length) stands.cameFor = cameFor
-    const up = goesOn || isDecided || (cameFor.length && !said_.includes('?')) ? await talk.nextUp() : undefined
+    const up = goesOn || (isDecided && !ends) || (cameFor.length && !said_.includes('?')) ? await talk.nextUp() : undefined
     if (turn.signal.aborted) return
     const its_ = up && (isTold ? questionsIn(up.spoken) || up.spoken : words(up))
     // What is put to them is said whole: their own answer gives way to it.
