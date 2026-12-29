@@ -3,13 +3,20 @@
  * itself: they wrote to an agent about two other things, it worked on, and its question waited an hour while Chief said
  * that nothing waits (2026-12-29).
  */
-import type { ChiefMessage, Decision } from '../types.js'
+import type { ChiefMessage, Decision, Reader } from '../types.js'
 import { quoted, shown } from './describe.js'
 import { stamp } from './page.js'
 
 const THEIRS_CHARS = 2_000
 const ITS_CHARS = 700
-const MESSAGES = 25
+/** Of what was said since, so much is read at once. */
+export const PART = 25
+/** A question may wait for days while its agent works on. */
+const SINCE = 20_000
+
+/** All that was written after message [n] of an agent's, oldest first. [isFresh]: with what it writes at this moment. */
+export const writtenSince = (reader: Pick<Reader, 'agent' | 'read'>, agent: string, n: number, isFresh = false): Promise<ChiefMessage[]> =>
+  reader.read(agent, { after: n, ...(!isFresh && { before: (reader.agent(agent)?.last ?? n) + 1 }), limit: SINCE })
 
 const REQUEST = /\b(?:let me know|your call|up to you|(?:please|could you|can you) (?:confirm|decide|choose|pick|tell|send|say|approve|check|answer)|tell me (?:which|whether|if|when|what|how)|wait(?:ing)? (?:for|on) you(?:r)?|needs? you(?:r)?)\b/i
 /** Whether an agent's message may ask the person for something. Code's guess, and a wide one: a look says whether it does. */
@@ -43,12 +50,13 @@ export function settledItself(options: string[], since: ChiefMessage[]): { by: C
   return undefined
 }
 
-/** The question, the message it came from, and what was said since: all there is to judge by. */
-export function stillText({ name, decision: d, asked, since }: { name: string; decision: Pick<Decision, 'id' | 'question' | 'options'>; asked?: ChiefMessage; since: ChiefMessage[] }): string {
+/** The question, the message it came from, and what was said since: all there is to judge by. [left]: so many were read
+ *  before, and answer nothing. */
+export function stillText({ name, decision: d, asked, since, left = 0 }: { name: string; decision: Pick<Decision, 'id' | 'question' | 'options'>; asked?: ChiefMessage; since: ChiefMessage[]; left?: number }): string {
   return [
     `The question, of the agent ${name}${asked ? `, asked ${stamp(asked.at)}` : ''}:\n${quoted([d.question, ...d.options.map((o, i) => `${i}: ${o}`)].join('\n'))}`,
     ...(asked ? [`The message it came from:\n${shown(asked, THEIRS_CHARS)}`] : []),
-    `What was said since, oldest first:\n${since.slice(-MESSAGES).map((m) => shown(m, m.from === 'person' ? THEIRS_CHARS : ITS_CHARS)).join('\n')}`,
+    `What was said since, oldest first${left ? `, without ${left} earlier messages that answer nothing` : ''}:\n${since.map((m) => shown(m, m.from === 'person' ? THEIRS_CHARS : ITS_CHARS)).join('\n')}`,
   ].join('\n\n')
 }
 

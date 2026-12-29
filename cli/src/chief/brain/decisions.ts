@@ -10,7 +10,7 @@ import { findSeen } from '../shared/saw.js'
 import type { ChiefAgent, Decision, Log, Reader, Saw } from '../types.js'
 import { isOpen } from './check.js'
 import { plain, understood } from './heard.js'
-import { asks } from './still.js'
+import { asks, writtenSince } from './still.js'
 
 /** What opens one: the rest is the store's. */
 export type NewDecision = Omit<Decision, 'id' | 't' | 'by' | 'machine' | 'screen' | 'still' | 'until' | 'call' | 'words' | 'reason' | 'how' | 'called' | 'sent' | 'outcome'>
@@ -264,7 +264,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
    * agent, so there the first words are the answer whatever they say. All other words are for Think to read.
    */
   const answerIn = async (d: Decision, { agent, message }: Side, wasOnScreen: boolean): Promise<Pick<Decision, 'words' | 'call'> | undefined> => {
-    const since = (await reader.read(agent, { after: message, limit: 100 })).filter((m) => !d.still || m.at > d.still)
+    const since = (await writtenSince(reader, agent, message)).filter((m) => !d.still || m.at > d.still)
     const words = since.find((m) => m.from === 'person')
     if (!words || sentByUs(agent, words.text)) return undefined
     const choice = understood(d, words.text)

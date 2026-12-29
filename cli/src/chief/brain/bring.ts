@@ -36,6 +36,8 @@ export interface Seen {
   circles?: boolean
   /** The newest message the looks were shown: what was said to the agent until then is no answer. */
   upTo?: ChiefMessage
+  /** The newest up to which they were shown all of it. */
+  known?: ChiefMessage
 }
 
 const choice = (d: { question: string; options: string[] }) => `${d.question} ${d.options.join(' ')}`
@@ -173,8 +175,8 @@ export async function bring(seen: Seen, desk: Desk): Promise<Brought> {
           code.push(`${name} works on meanwhile, and they are told so.`)
         }
         const opened = decisions.add(checked.decision)
-        // What was said since it asked was read, and is about something else.
-        if (seen.upTo && now_ && now_.answered > message) decisions.stands(opened.id, seen.upTo.at)
+        // What was said since it asked was read by the looks, and does not settle it.
+        if (seen.known && seen.known.n > message) decisions.stands(opened.id, seen.known.at)
         return { decision: decisions.get(opened.id) ?? opened, code }
       }
       const [id] = checked.ids ?? []

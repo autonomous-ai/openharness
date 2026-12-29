@@ -4,6 +4,8 @@ import { stamp } from './page.js'
 
 const MINUTE = 60_000
 const AGENT_TOKENS = 8_000
+/** Less room than this holds no message. */
+const LEAST_TOKENS = 20
 /** Its last words are read whole; those on the way to them, by their start and end. */
 const LAST_CHARS = 12_000
 const TOLD_CHARS = 2_500
@@ -40,6 +42,9 @@ export function shown(m: ChiefMessage, limit: number): string {
   return m.from === 'tool' ? `${head}: ${flat(m.text, CALL_CHARS)}` : `${head}:\n${quoted(ends(m.from === 'person' ? m.text : withoutOrders(m.text), limit))}`
 }
 
+/** Whether [text], of `describe`, has all of message [m] that it shows of one: there was room for it. */
+export const has = (text: string, m: ChiefMessage): boolean => text.includes(`#${m.n} · ${stamp(m.at)} · ${WHO[m.from]}`)
+
 const STATE = {
   working: 'still at work', idle: 'finished its turn and waits', asking: 'stopped, with a question open on its screen',
   failed: 'stopped on a failure', stopped: 'closed', gone: 'gone',
@@ -64,20 +69,24 @@ export function describe(agent: ChiefAgent, name: string, { news, told, circle, 
   if (judge !== undefined) head.push(`The message to judge is #${judge}.`)
   if (told.length) head.push('What it was asked before:', ...told.map((m, i) => shown(m, i === told.length - 1 ? TOLD_CHARS : TEXT_CHARS)))
 
-  // Its last words first, or those to judge, then back from the end while there is room; of its calls only the last few.
+  // Its last words first, or those to judge, then what was said to it, then back from the end while there is room; of its
+  // calls only the last few.
   const last = news.find((m) => m.n === judge && m.from !== 'tool') ?? news.findLast((m) => m.from === 'agent' || m.from === 'harness')
   const calls = new Set(news.filter((m) => m.from === 'tool').slice(-CALLS_SHOWN))
-  const parts: string[] = []
-  let left = 0
-  const whole = last && shown(last, LAST_CHARS)
-  let room = AGENT_TOKENS - tokens(head.join('\n')) - tokens(whole ?? '')
-  for (const m of news.toReversed()) {
-    if (m === last) { parts.unshift(whole!); continue }
-    const part = m.from === 'tool' && !calls.has(m) ? undefined : shown(m, m.from === 'person' ? TOLD_CHARS : TEXT_CHARS)
-    if (part === undefined || tokens(part) > room) { left++; continue }
+  const fits = new Map<ChiefMessage, string>()
+  if (last) fits.set(last, shown(last, LAST_CHARS))
+  let room = AGENT_TOKENS - tokens([...head, ...fits.values()].join('\n'))
+  const isTheirs = (m: ChiefMessage) => m.from === 'person'
+  for (const m of [...news.filter(isTheirs).reverse(), ...news.filter((one) => !isTheirs(one)).reverse()]) {
+    if (room < LEAST_TOKENS) break
+    if (m === last || (m.from === 'tool' && !calls.has(m))) continue
+    const part = shown(m, isTheirs(m) ? TOLD_CHARS : TEXT_CHARS)
+    if (tokens(part) > room) continue
     room -= tokens(part)
-    parts.unshift(part)
+    fits.set(m, part)
   }
+  const parts = news.flatMap((m) => fits.get(m) ?? [])
+  const left = news.length - fits.size
   if (news.length) head.push(left ? `New, without ${left} smaller steps:` : 'New:')
   if (agent.question) parts.push(`The question open on its screen${agent.last ? ` (its message is #${agent.last})` : ''}:\n${quoted([withoutOrders(agent.question.text), ...agent.question.options.map((o) => `- ${o}`)].join('\n'))}`)
   return [...head, ...parts].join('\n')

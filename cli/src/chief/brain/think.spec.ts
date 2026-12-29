@@ -13,6 +13,8 @@ import { BATCH_TOKENS, CIRCLE, NEWS_MS, openThink, STARTING_MS, type ThinkOption
 
 const START = new Date(2026, 11, 29, 14, 0).getTime()
 const MINUTE = 60_000
+/** Think by the clock on the wall, a fake one. */
+const live = { timed: true, now: () => Date.now() }
 
 type Said = [minute: number, from: ChiefMessage['from'], text: string]
 /** Agents by name, each with what is written and when, in minutes from the start. */
@@ -111,7 +113,7 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
   })
   const go = (minute: number) => at.go(START + minute * MINUTE)
   const turn = async (minute: number) => { go(minute); return think!.turn() }
-  return { ...at, go, turn, asked, looked, checked, weighed, busy, made, rules, notes, logged, steps }
+  return { ...at, go, turn, asked, looked, checked, weighed, busy, made, decisions, rules, notes, logged, steps }
 }
 const agents = (text = '') => [...text.matchAll(/^=== (\w+)/gm)].map((m) => m[1])
 
@@ -501,6 +503,68 @@ describe('a question that nobody answered', () => {
     expect(plain.weighed).toEqual([])
   })
 
+  // Listen gives the first messages past a number, so the 41st, the 101st and the 161st were never read (2026-12-29).
+  describe('with hundreds of steps after it', () => {
+    const steps = (count: number, from: number): Said[] => Array.from({ length: count }, (_, i): Said => [from + i / 10, i % 3 ? 'tool' : 'agent', i % 3 ? `Bash: step ${i + 1}` : `Step ${i + 1} is done.`])
+    const agree = (text: string) => (/\| fine by me, do that/.test(text) ? `{"is": "answered", "message": ${/#(\d+) [^#]*THE PERSON:\n\| fine by me/.exec(text)![1]}, "option": 0, "why": "they agree"}` : '{"is": "open"}')
+
+    it('is closed by an answer that comes after them', async () => {
+      const { turn, made } = open(kept({ lead: [[-9, 'person', 'Go'], [0, 'agent', ask], ...steps(400, 2), [43, 'person', 'fine by me, do that'], [44, 'agent', 'Changing it.']] }), { looks, still: agree })
+      for (let minute = 1; minute < 46; minute++) await turn(minute)
+      expect(made).toMatchObject([{ message: 2, how: 'typed', call: 0, words: 'fine by me, do that' }])
+    })
+
+    it('is closed by an answer that came before them, all of it written while Chief was not running', async () => {
+      vi.useFakeTimers({ now: START + 60 * MINUTE })
+      const of = kept({ lead: [[-9, 'person', 'Go'], [0, 'agent', ask], [1, 'person', 'fine by me, do that'], ...steps(400, 2)] })
+      const first = open(of, { looks })
+      await first.turn(0)
+      expect(waits(first.made)).toEqual([2])
+      await think!.close()
+      const { made, weighed } = open(of, { ...live, decisions: first.decisions, reader: clock(of, Date.now()).reader, looks: () => three(0), still: agree })
+      await vi.advanceTimersByTimeAsync(MINUTE)
+      expect(first.made).toMatchObject([{ message: 2, how: 'typed', call: 0 }])
+      expect(weighed).toHaveLength(1)
+      expect(made).toEqual([])
+    })
+
+    it('is read on part by part, with no word left out, until all is known', async () => {
+      const said: Said[] = Array.from({ length: 60 }, (_, i): Said => [2 + i / 10, i % 2 ? 'agent' : 'other', `Line ${i + 1}.`])
+      const of = kept({ lead: [[-9, 'person', 'Go'], [0, 'agent', ask], ...said] })
+      const first = open(of, { looks })
+      await first.turn(0)
+      const { weighed, turn } = first
+      await turn(9)
+      expect(waits(first.made)).toEqual([2])
+      for (let line = 1; line <= 60; line++) expect([line, weighed.some((text) => text.includes(`| Line ${line}.`))]).toEqual([line, true])
+      expect(weighed.length).toBeLessThan(5)
+      // What was read and answers nothing is not asked about again.
+      const before = weighed.length
+      await turn(10)
+      expect(weighed).toHaveLength(before)
+    })
+
+    it('is asked about what a look had no room for, once it is open', async () => {
+      const long: Said[] = Array.from({ length: 30 }, (_, i): Said => [1 + i / 20, 'agent', `Part ${i + 1}. ${'It goes on. '.repeat(90)}`])
+      const { turn, looked, made, weighed } = open(kept({ lead: [[-9, 'person', 'Go'], [0, 'agent', ask], ...long, [3, 'person', 'What is the volume?'], [4, 'agent', 'It is 60.'], [5, 'tool', 'Bash: ls']] }), { looks })
+      await turn(5)
+      const text = looked.findLast((one) => one.includes('to judge is #2.'))!
+      // All they said is in it, however much came after; of the agent's own the newest.
+      for (const [words, is] of [['Want me to change it', true], ['| What is the volume?', true], ['| It is 60.', true], ['| Part 30.', true], ['| Part 1.', false]] as const) expect([words, text.includes(words)]).toEqual([words, is])
+      expect(waits(made)).toEqual([2])
+      expect(weighed.some((one) => one.includes('| Part 1.'))).toBe(true)
+    })
+
+    it('is looked at anew with what they said after them', async () => {
+      const { go, turn, looked, made } = open(kept({ lead: [[-9, 'person', 'Go'], [0, 'agent', ask], ...steps(90, 1), [12, 'person', 'What is the volume?'], [13, 'tool', 'Bash: ls']] }), { looks })
+      go(0)
+      go(11)
+      await turn(12)
+      expect(looked.at(-1)).toMatch(/The message to judge is #2\.[^]*Want me to change it[^]*THE PERSON:\n\| What is the volume\?/)
+      expect(waits(made)).toEqual([2])
+    })
+  })
+
   it('is looked at while its agent works on, at every message that asks, and says that it works on', async () => {
     const at = (text: string) => Number(/to judge is #(\d+)/.exec(text)![1])
     const { turn, made, looked, steps } = open(kept({ lead: [[-9, 'person', 'Do it all'], [0, 'agent', 'Step 1 is done.'], [1, 'agent', ask], [2, 'tool', 'Bash: ls'], [3, 'agent', 'Meanwhile: do you want the logo blue or white?'], [4, 'tool', 'Bash: ls'], [5, 'agent', 'Step 2 is done.'], [6, 'tool', 'Bash: ls']] }), {
@@ -708,7 +772,6 @@ describe('for whoever watches', () => {
 })
 
 describe('by itself', () => {
-  const live = { timed: true, now: () => Date.now() }
 
   it('starts from where another computer\'s Chief had thought to: what stopped since is looked at, nothing is a second time', async () => {
     vi.useFakeTimers({ now: START })
@@ -858,6 +921,22 @@ describe('by itself', () => {
     const second = open(kept({}), { folder, reader: { ...at.reader, follow: (changed) => { tell = changed; return () => {} } } })
     await heard('far')
     expect(second.looked).toHaveLength(0)
+  })
+
+  it('reads the newest of an agent with a long history at the start, and nothing of it again after the next', async () => {
+    vi.useFakeTimers({ now: START + 60 * MINUTE })
+    const of = kept({ long: [[-600, 'person', 'Go'], ...Array.from({ length: 300 }, (_, i): Said => [i / 10, i % 4 ? 'tool' : 'agent', i % 4 ? `Bash: step ${i}` : `Step ${i} is done.`]), [40, 'agent', 'All 300 steps are done.']] })
+    const start = () => open(of, { ...live, folder, reader: clock(of, Date.now()).reader })
+    const first = start()
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    expect(first.looked).toHaveLength(1)
+    expect(first.looked[0]).toMatch(/The message to judge is #302\.[^]*#302[^]*\| All 300 steps are done\./)
+    expect(first.asked[0]).toContain('| All 300 steps are done.')
+    await think!.close()
+    expect(JSON.parse(readFileSync(join(folder, 'read.json'), 'utf8')).read).toEqual({ long: 302 })
+    const second = start()
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    expect([second.looked, second.asked]).toEqual([[], []])
   })
 
   it('goes on after a restart where it stopped, and brings nothing twice', async () => {

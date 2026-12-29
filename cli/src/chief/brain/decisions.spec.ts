@@ -123,6 +123,14 @@ describe('what no longer waits, with no model', () => {
     expect(decisions.get(beta.id)).toMatchObject({ how: 'typed', words: 'yes', call: 0 })
   })
 
+  it('is closed by a plain answer that comes after hundreds of steps', async () => {
+    const beta = ask(site, 'Open the beta?')
+    for (let i = 0; i < 250; i++) reader.write(site, 'tool', `Bash: step ${i}`)
+    reader.write(site, 'person', 'yes')
+    await settled()
+    expect(decisions.get(beta.id)).toMatchObject({ how: 'typed', words: 'yes', call: 0 })
+  })
+
   it('stays when the agent only writes more', async () => {
     const beta = ask(site, 'Open the beta?')
     reader.write(site, 'agent', 'The tests are done. I still wait for your word on the beta.')
