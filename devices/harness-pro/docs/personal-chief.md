@@ -10,6 +10,7 @@ The first coordinator is the machine provisioned for the Pro relay.
 | Record | Created and updated | End, loss and rejoin |
 | --- | --- | --- |
 | Preferences | Explicit owner feedback only. Keep the latest 32 masked instructions. | Forget removes the named entry. A reset removes all. Rejoining reads the same account file. |
+| Spoken answers | A tap on Reply or a question just opened on the paired Pro identifies one current card. Keep the question revision and any spoken suggestion for the immediate response in memory only. The owner’s own words answer the question. A request for advice is a conversation. Only an explicit choice of the stated suggestion can send its words. | Consume the response once. Recheck the question, recipient, session and connection immediately before delivery. Expire on interruption, cancellation, lock, disconnect, changed question or timeout. A generic cue or Home conversation never grants permission. No new logs, audio storage or grant. |
 | Predictions | Freeze up to 32 proposed choices in the owner's policy file before receiving an answer. Opening one starts a two-minute feedback window. | An explicit correction may teach the policy. Dismissal, receipt and silence never become labels. Reset clears predictions. An older reader can reject this newer file, so preserve the previous file when rolling back. |
 | Decisions | Keep at most 128 short, masked observations and explicit corrections. Show the last 20. | Remove on forget, reset or eviction. Skips and silence contribute no training label. |
 | Automatic help | Once a message is accepted, move its frozen recommendation to the existing private decision history. Keep the local acceptance time, queued status and a one-way reference to the worker. Resolve that reference against the current roster for the owner's question. Never persist a display name in a training example or give a receipt a reward. | A matching fresh test result updates the same entry. A late result from a different binding cannot close it. Recovery across process restarts shows the saved receipt and any unknown result. Forget removes the entry. |
@@ -75,8 +76,9 @@ required for receiving the live stream.
 
 ## Running a decision
 
-The deployed host currently starts a temporary Codex thread for each request.
-The target above keeps one thread running. The existing Qwen4 relay provides inference.
+The current host reuses an isolated, ephemeral Codex thread for management and
+owner questions until the thread closes. It cannot resume the same thread across
+a host restart. The existing Qwen4 relay provides inference.
 The only optional read tool searches Harness. It can ask twice. A lookup
 considers up to 1,000 registered sessions and searches relevant computers three
 at a time. All computers share 750 ms for discovery and 2.2 s for the full
@@ -114,10 +116,13 @@ A spoken “Remember that …” applies to the next request. “Instead, …”
 the most recent suggestion for two minutes. “Just this time” adds no example.
 Changing a draft supplies a preference pair only after the edited reply was
 accepted. An unedited approval adds history without inventing a rejected option.
-On Desktop, a change in Settings → Chief applies at the coordinator. Only an
-explicit “Reply, …” to a pinned question with Replies set to Act can bypass
-the second readback. Generated replies always wait for review. “Forget everything” also restores the
-original permissions and clears recent conversation context.
+On Desktop, a change in Settings → Chief applies at the coordinator.
+On this branch, a clear direct answer captured for a freshly opened question
+is the owner’s instruction in every mode. Chief uses the current card’s reply
+route and reports the delivery result. Asking for advice never sends it.
+The older draft path remains for other requests. A plan involving multiple workers
+retains its separate review. “Forget everything” also restores the original
+permissions and clears recent conversation context.
 
 | Permission | Ask | Recommend | Act |
 | --- | --- | --- | --- |

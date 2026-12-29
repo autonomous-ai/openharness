@@ -351,7 +351,7 @@ describe('the Needs you rows of a round dial', () => {
     logHolds(d, id, engine.sessionId)
   })
 
-  it('Chief reads one Codex decision, keeps a dictated draft private and submits exactly once on Send', async () => {
+  it('Chief reads one Codex decision and delivers the spoken answer once without a second tap', async () => {
     const { d, desk } = await freshHearing()
     const mac = 'e2:e0:00:00:00:0a'
     const folder = join(d.env.HOME!, '.config', 'harness')
@@ -377,16 +377,14 @@ describe('the Needs you rows of a round dial', () => {
     pro.send({ t:'voice.begin', agentId:'@chief', uploadId, sr:16000, lang:'en' })
     for (const piece of heardClip()) pro.audio(piece)
     expect(await endReply(pro, uploadId)).toMatchObject({ t:'voice.transcript', text:'' })
-    const receipt = await pro.next(m => m.t === 'chief.answer' && m.id !== selected.id, SEEN_MS, 'dictation readback', from)
-    expect(receipt).toMatchObject({ target:'api', text:WORDS, voiceReply:true })
+    const receipt = await pro.next(m => m.t === 'chief.answer' && m.id !== selected.id, SEEN_MS, 'spoken decision receipt', from)
+    expect(receipt).toMatchObject({ target:'', text:expect.stringMatching(/I told api|Queued for api/i), remaining:0 })
+    expect(receipt.voiceReply).toBeUndefined()
     const ledger = join(d.root, 'codex-queue')
-    expect(existsSync(ledger)).toBe(false)
     const send = { t:'chief.control', op:'confirm', id:receipt.id }
-    const sending = pro.messages.length
     pro.send(send)
     pro.send(send)
-    const done = await pro.next(m => m.t === 'chief.answer', SEEN_MS, 'completion', sending)
-    expect(done.text).toMatch(/sent|queued/i)
+    expect(await listAgain(pro)).toEqual([])
     const calls = readFileSync(ledger,'utf8').trim().split('\n').map(line => JSON.parse(line))
     expect(calls.map(({ args }) => args.map(ageless))).toEqual([
       ['queue','--thread',codex.sessionId,'--message=' + quoted(id, WAITING)],

@@ -1182,19 +1182,19 @@ describe('cable session', () => {
       expect(await speak('mixed', focus.id, 'a1')).toBe('voice.error')
       expect(transcribe).not.toHaveBeenCalled()
       expect(await speak('focused', focus.id)).toBe(chief === 'v2' ? 'voice.transcript' : 'voice.error')
-      expect(sendReply).not.toHaveBeenCalled()
       if (chief === 'v2') {
         await vi.waitFor(() => expect(port.frames.some(f => f[3] === CableType.Pcm)).toBe(true), NEXT_TICKS)
-        const preview = port.sent.find(m => m.t === 'chief.answer')!
-        expect(preview).toMatchObject({ target: AGENTS[1].name, text: 'Use staging first.', remaining: 1 })
+        const receipt = port.sent.find(m => m.t === 'chief.answer')!
+        expect(receipt).toMatchObject({ target:'', text:expect.stringContaining('I told '+AGENTS[1].name), remaining:0 })
         expect(request).toHaveBeenCalledOnce()
-        expect(sendReply).not.toHaveBeenCalled()
-        port.say({ t: 'chief.ack', id: preview.id, offset: 320 })
-        for (let i = 0; i < 2; i++) port.say({ t: 'chief.control', op: 'confirm', id: preview.id })
-        await vi.waitFor(() => expect(sendReply).toHaveBeenCalledOnce())
+        expect(sendReply).toHaveBeenCalledOnce()
+        port.say({ t: 'chief.ack', id: receipt.id, offset: 320 })
+        for (let i = 0; i < 2; i++) port.say({ t: 'chief.control', op: 'confirm', id: receipt.id })
+        expect(sendReply).toHaveBeenCalledOnce()
         expect(sendReply.mock.calls[0].slice(0, 2)).toEqual([pin, 'Use staging first.'])
       } else {
         expect(transcribe).not.toHaveBeenCalled()
+        expect(sendReply).not.toHaveBeenCalled()
         expect(request).not.toHaveBeenCalled()
       }
       expect(host.sendTurn).not.toHaveBeenCalled()

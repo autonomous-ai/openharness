@@ -52,6 +52,7 @@ interface Port {
   audio(chunk: Buffer): Promise<void>
   log(event: string): void
 }
+type Prompt = { item:Focus; until:number; suggestion?:string }
 type FollowUp = { person: PlayerSession; until: number }
 interface Proposal {
   followUp?: true
@@ -507,7 +508,8 @@ export class Chief {
   private recording = false
   private topic?: Focus
   private followUp?: FollowUp
-  private capture?: { item?: Focus; focusId?: number; proposal?: Proposal; followUp?: FollowUp }
+  private prompt?: Prompt
+  private capture?: { prompt?:Prompt; item?: Focus; focusId?: number; proposal?: Proposal; followUp?: FollowUp }
 
   // The live board is independent of whether the ordinary notification chime rang.
   sync(force = false) {
@@ -747,6 +749,7 @@ export class Chief {
   private queue?: { items: Focus[]; until: number; skipped: number; sent: number; queued: number }
   private queueExpiry?: ReturnType<typeof setTimeout>
   private endQueue() {
+    this.prompt = undefined
     clearTimeout(this.queueExpiry)
     this.queue = undefined
   }
@@ -1069,8 +1072,10 @@ export class Chief {
         ? this.focus.current
         : (this.topic ?? this.focus.current)
     const followUp = !answer && !proposal ? this.followUp : undefined
+    const prompt = !answer && !proposal && this.prompt && this.prompt.until > Date.now() &&
+      this.prompt.item === this.queue?.items[0] ? this.prompt : undefined
     this.interrupt()
-    this.capture = { item, focusId: answer ? this.focus.id : undefined, proposal, followUp }
+    this.capture = { prompt, item, focusId: answer ? this.focus.id : undefined, proposal, followUp }
     this.recording = true
     return true
   }
@@ -1089,6 +1094,7 @@ export class Chief {
     this.busy = false
   }
   interrupt() {
+    this.prompt = undefined
     this.followUp = undefined
     this.capture = undefined
     this.ordering?.abort()
@@ -1521,7 +1527,7 @@ export class Chief {
     this.speech = new AbortController()
     return this.speech.signal
   }
-  private async result(answer: string | WalkAnswer, signal: AbortSignal, proposal?: Proposal, label = '') {
+  private async result(answer: string | WalkAnswer, signal: AbortSignal, proposal?: Proposal, label = '', suggestion?:string) {
     if (signal.aborted || this.locked) return
     const { text, ...walk } = typeof answer === 'string' ? { text: answer } : answer
     const id = proposal?.id ?? randomInt(1, 0x7fffffff)
@@ -1539,7 +1545,12 @@ export class Chief {
         : {}),
     })
     if (ok && !signal.aborted) {
+      const item = this.queue?.items[0]
+      if (!proposal && item?.draft && 'question' in walk && walk.question && item.line === walk.question) {
+        this.prompt = { item, suggestion, until: Date.now() + 30000 }
+      }
       const delivered = await this.play(id, text, signal)
+      if (!signal.aborted && this.prompt && this.prompt.item === item) this.prompt.until = Date.now() + 30000
       if (voiceReply && this.draft === proposal && delivered) proposal.readBack = true
     }
     if (!signal.aborted) {
@@ -1611,6 +1622,7 @@ export class Chief {
     if (this.locked || !this.connected || this.committing) return
     const answering = focusId !== undefined
     const capturedId = this.capture?.focusId
+    const prompt = this.capture?.prompt
     const followUp = this.capture?.followUp ?? this.followUp
     const signal = this.start()
     const suggested = this.suggested
@@ -1712,7 +1724,13 @@ export class Chief {
       }
       // When walking a queue, the speaker already supplied both the recipient and the exact words.
       let direct = intent?.kind === 'reply' ? intent.text : undefined
-      const advise = /^(?:what would you do|what do you recommend|what should I do(?: next)?)$/i.test(command)
+      const recording = !!queued && (answering || prompt?.item === queued)
+      const advice = prompt?.item === queued ? prompt?.suggestion : undefined
+      if (recording && advice && /^(?:tell them that|do that|send that|say that|go with that)$/i.test(command))
+        direct = advice
+      if (recording && advice && !intent)
+        direct = /^(?:change (?:it|that) to|say instead|instead say)[, :]+(.+)$/i.exec(words.trim())?.[1]
+      const advise = /^(?:what would you do|what do you think|what do you recommend|what should I do(?: next)?)$/i.test(command)
       if (
         (queued && (direct || intent?.kind === 'draft')) ||
         (advise && selected?.kind === 'question' && selected.draft)
@@ -1737,9 +1755,20 @@ export class Chief {
           return
         }
       }
-      if (!fact && answering && !intent && !wantDraft && words !== brief) {
-        direct = focusedReply(inputWords)
+      if (!fact && recording && !intent && !wantDraft && words !== brief) {
+        const reply = focusedReply(inputWords)
+        if (reply && /^(?:please[, ]+)?(?:(?:yes|no|ok|okay)[, ]+)?(?:use|choose|take|pick|go with|go ahead|start|stop|continue|proceed|hold|wait|rerun|run|ship|deploy|release|keep|leave|change|send|try|skip|pause|delay|do not|don't|don’t|no changes|let['’]s|let them)\b/i.test(reply) &&
+            !/\b(?:maybe|not sure|what if|wonder|unsure|instead of|on second thought)\b/i.test(reply)) direct = reply
         if (direct) wantDraft = true
+      }
+      if (recording && direct && queued && inputWords === words.trim()) {
+        if (direct.length > 1600 || clean(direct,1600) !== direct)
+          return await this.result('I missed some of that. What should I tell them?',signal)
+        if (/^(?:yes|yeah|no|okay|ok)[.!]?$/i.test(direct) &&
+            (advice || !/^(?:can|may|should|would|could|is|are|do|does|will|shall|run|start|wait|continue|proceed)\b/i.test(queued.line) ||
+             /\bor\b/i.test(queued.line)))
+          return await this.result({ text:'Which option should I use?', question:queued.line, remaining:this.queue!.items.length },signal)
+        return await this.ownerReply(queued,direct,signal,advice)
       }
       if (direct && direct.length > 104) {
         await this.result('That reply is too long. What’s the short version?', signal)
@@ -2157,6 +2186,13 @@ export class Chief {
           id: randomInt(1, 0x7fffffff),
           until: Date.now() + 120000,
         }
+        if (card && !direct && !review && !failureKey && (opening || (recording && wantDraft))) {
+          const item = this.queue?.items[0]
+          if (!item || !sameQuestion(item.row,card.row)) return await this.result('That question changed. Nothing was sent.',signal)
+          const text = (opening ? opening.text + ' ' : '') + 'I’d suggest “' + reply.message + '”'
+          return await this.result({text, question:item.line, asker:item.name, remaining:this.queue!.items.length},
+            signal, undefined, '', reply.message)
+        }
         this.history.at(-1)!.chief = 'Draft for ' + label + ': ' + reply.message
         const spoken = review
           ? 'With your approval, ' + label + ' goes first and ' + review.recipient.name + ' reviews if tests pass.'
@@ -2183,6 +2219,61 @@ export class Chief {
         await this.result(opening && this.queue ? this.stepQueue() : 'I couldn’t get an answer just now.', signal)
       }
     }
+  }
+
+  // A spoken answer to the open question goes through the same session-bound reply pin as a
+  // dial reply. The player list is a separate, sometimes delayed, view of the workspace.
+  private async ownerReply(item:Focus, message:string, signal:AbortSignal, original?:string) {
+    const row = item.row
+    const queue = this.queue
+    const live = row && this.rows('walk').find(n => n.id === row.id && n.takes)
+    if (!row || !item.draft || queue?.items[0] !== item || !sameQuestion(live,row) || live?.engine !== row.engine ||
+        live.kind !== 'card' || !['v','vc'].includes(live.act) || Date.now() >= queue.until) {
+      this.port.log('chief decision unavailable · row changed')
+      this.endQueue()
+      return this.result('That question changed. Nothing was sent.',signal)
+    }
+    const send = this.port.pin?.(live)
+    if (!send) {
+      this.port.log('chief decision unavailable · no reply route')
+      return this.result('I can’t reach ' + item.name + ' for this question yet. Nothing was sent.',signal)
+    }
+    this.committing = true
+    try {
+      if (signal.aborted || this.locked || !this.connected) return
+      const outcome = await send(message)
+      if (!outcome?.ok) {
+        this.port.log('chief decision refused')
+        return await this.result('I couldn’t deliver that to ' + item.name + '. Nothing was sent.',signal)
+      }
+      const receipt = (outcome.queued ? 'Queued for ' : 'I told ') + item.name + '.'
+      this.keys.talked([row.agentId])
+      this.focus.watch(row.agentId,item.name)
+      this.recordDelivery(receipt,message,row.text,original)
+      if (signal.aborted || this.locked || this.queue !== queue) return
+      queue.items.shift()
+      if (outcome.queued) queue.queued++
+      else queue.sent++
+      this.sync()
+      const next = this.stepQueue(receipt + ' ')
+      if (!next.remaining) next.text = receipt + ' I’ll watch for results.'
+      this.history = [...this.history, { user:message, chief:next.text }].slice(-4)
+      return await this.result(next,signal)
+    } catch {
+      this.port.log('chief decision delivery unknown')
+      return await this.result('I couldn’t confirm delivery. I won’t send it twice.',signal)
+    } finally { this.committing = false }
+  }
+
+  private recordDelivery(words:string, message:string, subject:string, original?:string) {
+    const policy = this.port.policy
+    if (!policy) return
+    try {
+      const pair = original && original !== message
+        ? { prompt: clean(subject, 240), chosen: message, rejected: original } : undefined
+      policy.record(words + ' ' + message, pair)
+      policy.proposed(subject,message)
+    } catch (error) { this.port.log('chief delivery history unavailable' + ' · ' + errorKind(error)) }
   }
 
   async confirm(id: number, automatic?: 'replies' | 'followups') {
@@ -2260,15 +2351,7 @@ export class Chief {
             '.' +
             (p.review && this.handoff ? ' I’ll wait for passing tests before review.' : '')
           : accepted + ' of ' + p.people.length + ' accepted. I stopped at the first refusal.'
-      if (accepted && this.port.policy) {
-        const policy = this.port.policy
-        try {
-          const pair = p.original && p.original !== p.message && pinned
-            ? { prompt: clean(pinned.text, 240), chosen: p.message, rejected: p.original } : undefined
-          policy.record(words + ' ' + p.message, pair)
-          policy.proposed(pinned?.text ?? p.people[0].name, p.message)
-        } catch (error) { this.port.log('chief delivery history unavailable' + ' · ' + errorKind(error)) }
-      }
+      if (accepted) this.recordDelivery(words,p.message,pinned?.text ?? p.people[0].name,pinned && p.original)
       let response: string | WalkAnswer = words
       if (
         pinned &&
