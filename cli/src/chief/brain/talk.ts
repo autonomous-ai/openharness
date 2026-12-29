@@ -211,7 +211,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   let lastAt: string | undefined
   /** What the file holds that this Chief did not write, oldest first. */
   /** What came of the orders that went through Chief. */
-  const reports = openReports({ reader, waits: () => decisions.open(), ...(report && { reason: report }), log, now, changed: () => opening.changed() })
+  const reports = openReports({ reader, waits: () => decisions.open(), ...(report && { reason: report }), log, now, trace, changed: () => opening.changed() })
   const readOn = (): Exchange[] => {
     const all: Array<Exchange & { w: string }> = []
     book.news('talk', (line) => { all.push(line as unknown as Exchange & { w: string }) })
@@ -619,7 +619,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       const rows = waits(), needs = asks.flatMap((id) => rows.filter((one) => one.id === id)), isBack = back !== undefined
       const also = told.length ? newsAndSaid('', needs, { isBack, tongue }).length : 0
       const text = again?.text ?? (told.length ? newsAndSaid(reportSaid(told, handles(reader.agents()), tongue, MOST_LETTERS - also), needs, { isBack, tongue }) : openingSaid(needs, { isBack, isAgain: isAgain(ids), finished: back?.finished, times: begun.times, tongue }))
-      const from = ids.map((id) => about(id)).filter((one) => one !== undefined)
+      const from = [...told.map(({ step }) => step), ...ids.map((id) => about(id))].filter((one) => one !== undefined)
       const { clip, taken } = voice.say({ text, from, decision: asks.length === 1 ? decisions.get(asks[0])?.id : undefined })
       // One that was not taken has said nothing: what they were asked before still stands.
       if (!await taken) return undefined

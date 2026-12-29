@@ -34,7 +34,7 @@ async function main(): Promise<void> {
   for (let run = 0; run < Number(values.runs); run++) {
     const found = await Promise.all(ENDINGS.map(async ({ who, heard, given, wrote, says }) => {
       const logs: string[] = [], from = performance.now()
-      const news = await writeReport({ who, heard, given, since: [wrote], tongue: tongueOf(heard) }, { signal: new AbortController().signal, log: (line) => logs.push(line), reason: (asked) => reason({ ...asked, ...REPORT_TOKENS, access, timeoutMs: 20_000 }) })
+      const { news } = await writeReport({ who, heard, given, since: [wrote], tongue: tongueOf(heard) }, { signal: new AbortController().signal, log: (line) => logs.push(line), reason: (asked) => reason({ ...asked, ...REPORT_TOKENS, access, timeoutMs: 20_000 }) })
       const said = news && reportSaid([{ agent: who, news }], new Map([[who, who]]), tongueOf(heard))
       return { isRight: says ? said !== undefined && says.every((one) => one.test(said)) : said === undefined, isOwn: said !== undefined && logs.length > 0, line: `${Math.round(performance.now() - from)} ms  ${said ?? '(nothing)'}${logs.length ? `  [${logs.join('; ')}]` : ''}` }
     }))

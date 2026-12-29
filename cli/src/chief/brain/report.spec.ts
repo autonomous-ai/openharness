@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChiefAgent, Decision } from '../types.js'
+import type { ChiefAgent, Decision, Step, Trace } from '../types.js'
 import { LookFailed } from './reason.js'
 import { openReports, readReport, reportSaid, type Line, type News, type Reports } from './report.js'
 import type { Reason } from './second.js'
@@ -10,11 +10,13 @@ let reader: FakeReader, reports: Reports, lines: Line[], changed: number, open: 
 /** What the model writes for what it is given. */
 let mind: (text: string) => string | Promise<string>
 let onChanged: () => void
+let steps: Map<string, Partial<Step>>
+const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step }); return id }
 const reason: Reason = async ({ text }) => { asked.push(text); return { text: await mind(text), ms: 1 } }
 const done = (said: string, is = 'yes'): string => JSON.stringify({ done: is, said })
 
 const start = (): Reports => {
-  reports = openReports({ reader, waits: () => open, reason, log: () => {}, changed: () => { changed++; onChanged() } })
+  reports = openReports({ reader, waits: () => open, reason, log: () => {}, trace, changed: () => { changed++; onChanged() } })
   for (const line of lines) reports.line(line)
   return reports
 }
@@ -40,6 +42,7 @@ beforeEach(() => {
   asked = []
   changed = 0
   onChanged = () => {}
+  steps = new Map()
   mind = () => done('the new photo is up')
   start()
 })
@@ -55,7 +58,7 @@ describe('what came of an order', () => {
     ends(shelf, 'The launch photo is on the first page now. It loads in 2 seconds.')
     const since = iso()
     await pass(10_000)
-    expect(reports.rows()).toEqual([{ id, agent: shelf.id, order: 'tell Shelf to use the photo from the launch', news: { how: 'done', what: 'the new photo is up' }, since }])
+    expect(reports.rows()).toEqual([{ id, step: 's1', agent: shelf.id, order: 'tell Shelf to use the photo from the launch', news: { how: 'done', what: 'the new photo is up' }, since }])
     expect(said()).toEqual(['Shelf is done: the new photo is up.'])
     expect(changed).toBe(1)
     expect(asked[0]).toContain('The launch photo is on the first page now.')
@@ -94,6 +97,27 @@ describe('what came of an order', () => {
     ends(porch, 'I went on with the list.')
     await pass(10_000)
     expect(reports.rows().map((row) => row.agent)).toEqual([shelf.id])
+  })
+})
+
+describe('whoever watches', () => {
+  it('sees what the model was given, what it wrote, and why that is not said', async () => {
+    const shelf = reader.add('Shelf')
+    order(shelf, 'tell Shelf to use the photo from the launch')
+    ends(shelf, 'The launch photo is on the first page now.')
+    await pass(10_000)
+    expect(reports.rows()[0]).toMatchObject({ step: 's1' })
+    expect(steps.get('s1')).toMatchObject({ kind: 'check', agent: shelf.id, prompt: 'report', in: expect.stringContaining('The launch photo is on the first page now.'), title: 'What came of it: Shelf is done: the new photo is up.', runs: [{ out: done('the new photo is up') }] })
+    mind = () => done('the photo loads in 9 seconds')
+    order(shelf, 'tell Shelf to use the photo of the garden')
+    ends(shelf, 'The garden photo is on the first page now.')
+    await pass(10_000)
+    expect(steps.get('s2')).toMatchObject({ title: 'What came of it: Shelf is done. It says: The garden photo is on the first page now.', code: ["it says 9, which is in none of the agent's words: so it is said in the agent's own"] })
+    mind = () => { throw new LookFailed('unreachable') }
+    order(shelf, 'tell Shelf to use the photo of the beach')
+    ends(shelf, 'The beach photo is on the first page now.')
+    await pass(10_000)
+    expect(steps.get('s3')).toMatchObject({ code: ["the model gave none (unreachable): so it is said in the agent's own words"], runs: [{ out: '', failed: 'unreachable' }] })
   })
 })
 
@@ -254,7 +278,7 @@ describe('it follows from the talk and the agents alone', () => {
     start()
     expect(reports.rows()).toEqual([])
     await pass(10_000)
-    expect(reports.rows()).toEqual(rows)
+    expect(reports.rows()).toEqual(rows.map((row) => ({ ...row, step: 's2' })))
   })
 
   it('and a newer order takes the place of one that was not told yet', async () => {
