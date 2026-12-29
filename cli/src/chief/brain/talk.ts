@@ -184,17 +184,21 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   /** The last of what was said, on every computer of theirs. */
   let past: Exchange[] = []
   let tongue: Tongue = 'en'
+  /** When the newest line was written. Each is written after those it follows, whatever the clock there says, so of two
+   *  computers' lines the last is known: by their clocks alone, a yes went to the question before it. */
+  let lastAt: string | undefined
   /** What the file holds that this Chief did not write, oldest first. */
   const readOn = (): Exchange[] => {
-    const news: Exchange[] = []
-    book.news('talk', (line) => { news.push(line as unknown as Exchange) })
+    const news: Array<Exchange & { w: string }> = []
+    book.news('talk', (line) => { news.push(line as unknown as Exchange & { w: string }) })
     news.sort((a, b) => (a.t < b.t ? -1 : 1))
     past = [...past, ...news].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-PAST)
     tongue = news.slice(-PAST).reduce<Tongue>((before, one) => tongueOf(one.heard, before), tongue)
     for (const one of news) heed(one)
-    const newest = news.at(-1)
+    const newest = news.length ? news.reduce((a, b) => (a.w > b.w ? a : b)) : undefined
     // It is one talk: what was asked at the other Pro is what their next words here are to.
-    if (newest && Date.parse(newest.t) > (before?.at ?? 0)) {
+    if (newest && !(lastAt && newest.w < lastAt)) {
+      lastAt = newest.w
       before = { ...newest.stands, text: newest.said, at: Date.parse(newest.t), step: '' }
       queue = newest.stands?.queue ?? []
       if (newest.stands?.asks) table = { id: newest.stands.asks, at: before.at }
@@ -277,7 +281,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     heed(exchange)
     if (!heardBySession) unheard.push(exchange)
     try {
-      book.write('talk', { ...exchange, heard: redact(exchange.heard), said: redact(exchange.said) })
+      lastAt = book.write('talk', { ...exchange, heard: redact(exchange.heard), said: redact(exchange.said) }, lastAt).w
     } catch (error) { log(`talk: an exchange was not kept: ${errorKind(error)}`) }
   }
 
