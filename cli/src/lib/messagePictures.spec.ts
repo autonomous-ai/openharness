@@ -433,9 +433,17 @@ describe('a message\'s pictures in its writer', () => {
     expect(p.steps).toEqual([picture, 'paste hi', 'Enter'])
   })
 
-  // Behind a command its words are in the box: none read before, a box with words is no empty one.
-  it('behind a command, a box unreadable at first, then not empty, leaves its words alone', async () => {
-    const p = writing([files[0]!], '/review hi')
+  // Behind a command its words are in the box: none read before, the box holding exactly them is the one it began from.
+  it('behind a command, a box unreadable at first, then its words alone, takes each picture once', async () => {
+    const p = writing(files, '/review hi')
+    unread(p, 1)
+    expect(await p.send()).toEqual(ok)
+    expect(p.steps).toEqual(['paste /review hi', ...pasted, 'Enter'])
+  })
+
+  // One letter more is a person's: the pictures never go behind it.
+  it('behind a command, a box unreadable at first, then its words and a letter, leaves its words alone', async () => {
+    const p = writing(files, '/review hi', { onLook: (box, looks) => { if (looks === 2) box.text = 'x' } })
     unread(p, 1)
     expect(await p.send()).toEqual(terminalEnterWithheld('pictures_box_not_empty'))
     expect(p.steps).toEqual(['paste /review hi'])
