@@ -29,17 +29,18 @@ Swipe left from Chief. Tap a worker to start a voice note. A green ring fills th
 
 - **All** shows the roster. Tap a team or app name to filter. The pinned grid icon cycles through 3×3, 2×2 and 1×1. All tabs keep that size, even after a restart. Scroll the agents vertically. Live remembers the last tab when you swipe away and return. Swipe right for Chief.
 - The latest matched prompt comes first, typed on the paired Mac or delivered through Pro. Opening a chat and automated work do not count. At the top, new prompts update the order. Scrolling, a touch or a recording holds the grid still.
-- Hold a tile for a closer look. Tap there to record a note. Swipe right to return to the grid. Decisions live on their own page.
+- Hold a tile for a closer look. Tap there to record a note. Swipe right to return to the grid.
+- Chief's light is small at the top right here and on Decisions. A light inside its ring is an open microphone, a bright head
+  running round it is Chief thinking, and it opens out as Chief speaks. A tap or a hold on it is one on the big light.
 
-Without the paired Chief, the board is home. Tapping an ordinary tile opens the chat on the computer.
+Only a swipe or the side button changes the screen. Without Chief the light is dim, Decisions is empty, and Live works in full.
+The roster holds 100 agents. The device does not grant permission when it opens an agent.
 
-The board and its shortcuts use the existing cable events and IDs. The roster holds 100 agents, with up to
-20 additional request rows. The device does not grant permission when opening a question.
-
-Render the firmware with synthetic data from `firmware/` to check the unpaired grid, queue and voice states. For paired screens, run `PRO_REVIEW_DIR=/tmp/pro-review bash test/test_pro_sim.sh`.
+See any screen without a board, from `firmware/`:
 
 ```sh
-python3 test/pod_render.py tabs:working:keys:needs tabs:working:keys:second tabs:working:keys:hundred:needs inbox:needs talk:fw talk:fw:quiet talk:fw:send --now 118340
+python3 test/pod_render.py chief:waits decisions:lit:speak decisions:viet live:waits:listen live:note look:desk --now 118340
+PRO_REVIEW_DIR=/tmp/pro-review bash test/test_pro_sim.sh   # the frames of the whole walk
 ```
 
 ## Build
@@ -96,9 +97,16 @@ python3 devices/harness-pro/firmware/test/test_tree_isolation.py
 python3 devices/harness-pro/firmware/test/test_fonts.py
 ```
 
-`run.sh` also runs the app, hello and voice-gate tests. It can also check the Pets render time (`test/test_ph_perf.sh`: each screen within 85% of its recorded host time in `test/ph_perf_baseline.txt`). That check is opt-in, because absolute microseconds recorded on a Mac are flaky on shared or Linux CI machines: run it with `PH_PERF=1` (`PH_PERF_RECORD=1` prints fresh numbers).
+`run.sh` also runs the app, hello and voice-gate tests, and three on the whole firmware built for the host:
 
-Golden screens: `firmware/test/golden.sh --check` renders every Pod screen at five instants and compares hashes with
+- `test/test_pro_sim.sh` walks through every rule of [chief.md](docs/chief.md) by touch, sound and the computer's frames.
+- `test/soak_pro_sim.py [minutes] [seed]` plays a person and a computer at random, by the same rules: ten minutes in `run.sh`,
+  an hour or another seed by hand.
+- `test/stress_pro_app.sh [seconds] [seed]` runs the app under its five real tasks with ThreadSanitizer.
+
+It can also check the render time (`test/test_ph_perf.sh`: each screen within 85% of its recorded host time in `test/ph_perf_baseline.txt`). That check is opt-in, because absolute microseconds recorded on a Mac are flaky on shared or Linux CI machines: run it with `PH_PERF=1` (`PH_PERF_RECORD=1` prints fresh numbers).
+
+Golden screens: `firmware/test/golden.sh --check` renders every screen at five instants and compares hashes with
 `test/golden.txt` (or `golden-liberation.txt` when `PRO_FONT` is Liberation). Run it after any change to drawing or
 assets; it must match. Rewrite the baseline (`golden.sh` without `--check`) only for an intended visual change.
 
@@ -117,7 +125,7 @@ never plays (the alert scenes, the small working and done loops) and Codex's row
 
 Codex is HD and is not imported: `firmware/scripts/upscale_codex.py` upscales the art into `firmware/assets/codex/hd`,
 `firmware/scripts/gen_pro_codex.py` turns that into `firmware/main/pod/pets_codex.c` (`pod_codex_pet`), and
-`pod_pet_for("codex")` returns it ahead of `ht_pets`. It is drawn at zoom 8 in the Agent room and on the voice screen; the cards, Inbox and Recap draw it below 1x, in sixteenths.
+`pod_pet_for("codex")` returns it ahead of `ht_pets`. It is drawn at zoom 8 in the closer look; Live's tiles draw it below 1x, in sixteenths.
 The generator copies the round's Codex timings and geometry as literals, so a retime on the round does not propagate: update them by hand.
 `test/codex_size.py` holds its on-screen size.
 
@@ -156,7 +164,7 @@ only for `# > _ ?`, and font 32 only for `> _` (`test_fonts.py` fails on any oth
 - `firmware/main/audio/`: microphone capture, recorder and the voice state machine.
 - `firmware/main/board/`: board pins, I2C, the AXP2101 (chargers off, input limits, the supply's minute read), the C5
   held in reset and the board input pins. Navigation uses the touchscreen.
-- `firmware/main/cable/`: cable link, frame parsing, JSON guard, features, machines, scroll.
+- `firmware/main/cable/`: cable link, frame parsing, JSON guard, features, machines.
 - `firmware/main/display/`: panel and bus, GT911 touch, compositor, canvas, terminal, fonts.
 - `firmware/main/pod/`: the Pod model, navigation, views, pets and engine logos.
 - `firmware/main/sys/`: config store, device MAC, last words and crash record, RAM telemetry.

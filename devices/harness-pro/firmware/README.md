@@ -1,22 +1,5 @@
 # Harness Pro firmware
 
-## Design for Chief playback receipts
-
-Only Pro adds numeric `"played":1` beside `"chief":"v2"` in `hello`. Each `chief.ack`
-still reports a PCM byte offset or `-1`. For a complete `chief.cue`, the cable reader
-sends one `{"t":"chief.played","id":42,"ok":true}` with the original numeric cue ID
-after the speaker finishes and the I2S output drains. An interrupted or failed
-playback gives `"ok":false`. Answers and chimes have no playback receipt.
-
-The reader owns one cue on the existing connection. It keeps the ID in RAM across
-chunk retries and drops it on disconnect or host change. The speaker publishes its
-result before releasing the single 16-second buffer. The same result gates the
-follow-up mic. No words, audio or new identity leave Pro. Only the connected host
-gets the receipt, at most one small frame per cue even under repeated transfers.
-Older hosts ignore it. No storage or migration is needed. On rejection, timeout
-or a lost receipt the host has no confirmation. A successful receipt confirms
-device playback only.
-
 ## Release runbook (OTA)
 
 Maintainer only; needs ESP-IDF 5.5.4 at `~/esp/esp-idf-5.5.4` (`IDF_DIR`; a build refuses any other version, read
@@ -64,8 +47,8 @@ pro: frames screen=<name> n=<n> s=<s.t> fps=<f.t> raster_avg_us=<us> raster_max_
   `main/app/frame_stats.h`. A window goes out when the screen changes (the line is the screen just left), at each `alive`
   heartbeat (every 60 s) and when the glass goes dark; a window with no frames prints nothing. Dark time is in no
   window.
-- `screen` is a fixed name, never content (`pod_ui_screen_name`; the names `test/golden.txt` uses): `tabs`, `apps`
-  (Home's two levels), `agent`, `recap`, `talk`, `inbox` (Notices), `need` (the card). The update: `ota`. Else `other`.
+- `screen` is a fixed name, never content (`pod_ui_screen_name`): `chief`, or `listen` with its microphone open, `off` with no
+  Chief there, `decisions`, `live`, `agent` (a closer look), `waiting` (the computer is locked), `ota`.
 - `s` is the window's length and `fps` is `n` over it, both to a tenth. `raster` is the scene's raster time and `frame`
   the whole present (raster and push); `px_avg` is the pixels pushed per frame. Averages round down.
 - `gap_max_ms` is the longest time between two frames of the window: the jank on an animated screen, idle time on a still
@@ -85,3 +68,8 @@ pro: frames screen=<name> n=<n> s=<s.t> fps=<f.t> raster_avg_us=<us> raster_max_
   failed ones, and the longest. `touch_press_*` (#5491): press to read, from the GT911's INT edge for a finger's first
   report to the read that saw it, since boot. `touch_held_reads_per_s`: how often the controller is read while a
   finger is down, since boot.
+- `chief plays volume=<n> peak=<n> rms=<n> ms=<ms>` as a clip begins, and `chief played=<n> total=<n> ok=<0|1> ... dry_ms=<ms>
+  vbus_mv=<mV> vbus_min_mv=<mV> ...` as it ends: samples played of those that came, how long it waited for more, and the supply
+  at its start and at its lowest. `chief supply ...` and `chief turned down to 45` when the supply fell under it.
+- `voice_ms=<ms> ... room=<n>` after each recording: `room` is how loud it is with nobody speaking, in units of mean amplitude,
+  as the threshold for a voice follows it (`main/audio/voice_buffer.c`).
