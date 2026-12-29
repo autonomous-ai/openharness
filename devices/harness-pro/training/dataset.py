@@ -17,13 +17,13 @@ from pathlib import Path
 from string import ascii_uppercase
 from zoneinfo import ZoneInfo
 
-ASKED = ("t", "kind", "question", "options", "facts", "spoken")
+ASKED = ("t", "kind", "question", "options", "facts", "spoken", "proposed")
 # Written once the person has said something to it.
 ANSWERED = ("call", "words", "reason", "how", "until", "called", "sent", "outcome")
 # Names and numbers of the record, which say nothing of the decision, how Chief says it, and Chief's own pick: a model shown
 # the pick can copy it, and once this model makes the pick it would be reading its own answers.
 LEFT_OUT = ("id", "on", "n", "w", "agent", "machine", "message", "saw", "also", "screen", "still", "yes", "no",
-            "topic", "tone", "because", "due", "pick", "why", "by", "beside", "imported")
+            "topic", "tone", "because", "about", "due", "pick", "why", "by", "brought", "beside", "recalled", "sure", "imported")
 
 SYSTEM = (
     "You know one person well: how they decide, and what they always or never do. An agent that works for them needs a "
@@ -42,12 +42,13 @@ class Question:
     pick: int | None
     """When they answered."""
     at: datetime
-    """A call from before Chief, brought in: it trains, and is never held out."""
+    """A call from before Chief, brought in."""
     imported: bool
     """What they said as they chose, and why. Shown of a call that is past, and never of the one that is asked."""
     words: str = ""
-    """How many of their past calls were beside the question when Chief made that pick: 0 for a look's."""
-    beside: int = 0
+    """What Chief picked with their past calls beside the question, also where a model of their own picked in the end; None
+    where it did not."""
+    recalled: int | None = None
 
 
 def moment(text):
@@ -129,6 +130,7 @@ def understood(text):
     again = given_again(histories)
     for id, history in histories.items():
         last, first = as_it_stands(history), as_asked(history)
+        recalled = first.get("pick") if first.get("beside") else first.get("recalled")
         options, how, call = first.get("options") or [], last.get("how"), last.get("call")
         if how in ("later", "moved_on"):
             aside[how.replace("_", " ")] += 1
@@ -149,22 +151,18 @@ def understood(text):
                 at=moment(last.get("called") or last["t"]),
                 imported=bool(last.get("imported")),
                 words="; ".join(clip(last[field], 300) for field in ("words", "reason") if last.get(field)),
-                beside=first.get("beside") or 0,
+                recalled=recalled if is_option(recalled, options) else None,
             ))
     return sorted(questions, key=lambda question: (question.at, question.id)), aside
 
 
 def split(questions, newest=None):
-    """The older part to train on and the newest fifth of the person's own calls, never trained on, or the `newest` so many.
-
-    A call brought in from before is dropped where it is not older than all that is held out: it may be one the log holds
-    too, and would show its answer.
-    """
-    own = [question for question in questions if not question.imported]
-    if len(own) < 5:
+    """The older part to train on and the newest fifth of their calls, or the `newest` so many, never trained on. By the
+    moment they answered: what they decided in the same one is on the same side."""
+    if len(questions) < 5:
         return questions, []
-    since = own[-(newest or len(own) // 5)].at
-    return [question for question in questions if question.at < since], [question for question in own if question.at >= since]
+    since = questions[-(newest or len(questions) // 5)].at
+    return [question for question in questions if question.at < since], [question for question in questions if question.at >= since]
 
 
 def moments(questions, count=3):
@@ -248,6 +246,9 @@ def messages(asked, zone, order=None, past=()):
         f"Question: {clip(asked['question'], 600)}",
     ]
     facts = [clip(fact, 300) for fact in (asked["facts"] or [])[:12]]
+    if asked.get("proposed") is not None:
+        # What they are asked most is whether to go along with it.
+        facts.insert(0, f"The agent itself proposes{': ' + clip(options[asked['proposed']], 200) if is_option(asked['proposed'], options) else ' none of them'}")
     if facts:
         lines += ["Facts:", *(f"- {fact}" for fact in facts)]
     if asked["spoken"]:

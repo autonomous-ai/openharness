@@ -1,6 +1,7 @@
 """Train an adapter that answers as the person did: a LoRA on an open Qwen, by TRL.
 
-    train.py decisions.jsonl --zone Asia/Tokyo --out adapter
+    train.py decisions.jsonl --zone Asia/Tokyo --out adapter            on the older four fifths, to be judged by the newest
+    train.py decisions.jsonl --zone Asia/Tokyo --out adapter --all      on all of them, to be used
 """
 
 import argparse
@@ -17,21 +18,25 @@ from trl import DPOConfig, DPOTrainer, GRPOConfig, GRPOTrainer, SFTConfig, SFTTr
 
 from dataset import orders, read, split
 
-# A person changes, and a night is bounded: the newest are what they are like now. 400 take a Mac Studio two hours.
-NEWEST = 400
-# How often each decision is shown, its options laid out another way each time.
-SHOWN = 3
-RATE = 2e-4
+# A night is bounded: the newest are what they are like now. So many take a card of 24 GB a quarter of an hour, a Mac Studio four.
+NEWEST = 2500
+# Each decision is shown once, and where there are fewer than this, twice or three times, its options laid out another way each time.
+LESSONS = 1000
+RATE = 1e-4
 # The layers of Qwen3.5 that SGLang can serve an adapter on.
 LAYERS = ["q_proj", "k_proj", "v_proj", "o_proj", "in_proj_qkv", "in_proj_z", "out_proj", "gate_proj", "up_proj", "down_proj"]
 
 
-def rows(tokenizer, questions, zone, shown=SHOWN):
+def often(count):
+    return max(1, min(3, round(LESSONS / count)))
+
+
+def rows(tokenizer, questions, zone, shown):
     """What the model reads, the letter it should answer with, and one it should not."""
     laid = []
     for turn in range(shown):
-        for question in questions:
-            order = orders(question)[turn % len(question.asked["options"])]
+        for place, question in enumerate(questions):
+            order = orders(question)[(turn + place) % len(question.asked["options"])]
             right = ascii_uppercase[order.index(question.call)]
             wrong = [letter for letter in ascii_uppercase[: len(order)] if letter != right]
             laid.append({"prompt": prompt(tokenizer, question.asked, zone, order), "right": right, "wrong": wrong[turn % len(wrong)]})
@@ -58,7 +63,7 @@ METHODS = {
 }
 
 
-def train(questions, zone, out, base=BASE, method="sft", rate=RATE, shown=SHOWN):
+def train(questions, zone, out, base=BASE, method="sft", rate=RATE, shown=None):
     questions, began = questions[-NEWEST:], time.monotonic()
     model, tokenizer = load(base)
     trainer, reads, settings = METHODS[method]
@@ -81,7 +86,7 @@ def train(questions, zone, out, base=BASE, method="sft", rate=RATE, shown=SHOWN)
     training = trainer(
         model=model,
         processing_class=tokenizer,
-        train_dataset=Dataset.from_list([reads(row, tokenizer.eos_token) for row in rows(tokenizer, questions, zone, shown)]),
+        train_dataset=Dataset.from_list([reads(row, tokenizer.eos_token) for row in rows(tokenizer, questions, zone, shown or often(len(questions)))]),
         peft_config=LoraConfig(r=16, lora_alpha=32, target_modules=LAYERS, task_type="CAUSAL_LM"),
         **settings(same),
     )
@@ -93,18 +98,19 @@ def train(questions, zone, out, base=BASE, method="sft", rate=RATE, shown=SHOWN)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Train an adapter on the older four fifths of a person's decisions.")
+    parser = argparse.ArgumentParser(description="Train an adapter on a person's decisions: the older four fifths, or all.")
     parser.add_argument("decisions")
     parser.add_argument("--zone", required=True, help="where the person lives, such as Asia/Tokyo")
     parser.add_argument("--out", required=True)
     parser.add_argument("--base", default=BASE)
     parser.add_argument("--method", choices=METHODS, default="sft")
     parser.add_argument("--rate", type=float, default=RATE, help="the learning rate")
-    parser.add_argument("--shown", type=int, default=SHOWN, help="how often each decision is shown")
-    parser.add_argument("--newest", type=int, help="how many are held out, in place of a fifth: of made-up people")
+    parser.add_argument("--shown", type=int, help="how often each decision is shown, in place of once and up to three times where there are few")
+    parser.add_argument("--newest", type=int, help="how many are held out, in place of a fifth")
+    parser.add_argument("--all", action="store_true", help="hold none out: for the one that is used, once the same way was judged")
     given = parser.parse_args()
     questions, _ = read(given.decisions)
-    train(split(questions, given.newest)[0], given.zone, given.out, given.base, given.method, given.rate, given.shown)
+    train(questions if given.all else split(questions, given.newest)[0], given.zone, given.out, given.base, given.method, given.rate, given.shown)
 
 
 if __name__ == "__main__":

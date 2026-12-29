@@ -10,7 +10,7 @@ from collections import Counter
 from math import comb, sqrt
 from pathlib import Path
 
-from dataset import known, messages, moment, nearest, read, split
+from dataset import is_option, known, messages, moment, nearest, read, split
 
 # Below this a share says nothing: 14 right of 20 may be anything from 48% to 85%.
 ENOUGH = 20
@@ -49,7 +49,7 @@ def beside(ours, theirs):
     return f"{only_ours} to {only_theirs}, p {luck(only_ours, only_theirs):.2f}"
 
 
-CHIEF, RECALLED = "Chief's pick", "recalled"
+CHIEF, PROPOSED, RECALLED = "Chief's pick", "what the agent proposes", "recalled"
 
 
 def without_a_model(train, held):
@@ -61,6 +61,7 @@ def without_a_model(train, held):
 
     return {
         CHIEF: [question.pick for question in held],
+        PROPOSED: [question.asked["proposed"] if is_option(question.asked["proposed"], question.asked["options"]) else 0 for question in held],
         "always the first": [0 for _ in held],
         "the most common": [commonest(question) for question in held],
     }
@@ -127,9 +128,9 @@ def main():
                 if given.before:
                     picks[f"{adapter} before"] = model.answers(learned, tokenizer, held, given.zone)
                 if given.recalled and RECALLED not in picks:
-                    asked = [(messages(one.asked, given.zone, past=nearest(one, known(one, train), given.zone)), len(one.asked["options"])) for one in held if not one.beside]
+                    asked = [(messages(one.asked, given.zone, past=nearest(one, known(one, train), given.zone)), len(one.asked["options"])) for one in held if one.recalled is None]
                     here = iter(model.likeliest(learned, tokenizer, asked))
-                    picks[RECALLED] = [one.pick if one.beside else next(here) for one in held]
+                    picks[RECALLED] = [next(here) if one.recalled is None else one.recalled for one in held]
     print(numbers(held, picks) if given.json else table(held, picks))
 
 

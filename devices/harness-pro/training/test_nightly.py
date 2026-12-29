@@ -15,7 +15,7 @@ from unittest import mock
 
 import made_up
 import nightly
-from score import CHIEF, RECALLED
+from score import CHIEF, PROPOSED, RECALLED
 
 ZONE = "Asia/Tokyo"
 HERE = Path(__file__).parent
@@ -35,21 +35,22 @@ class ANight(unittest.TestCase):
         made_up.write(self.decisions, count=200)
         self.asked = []
 
-    def night(self, new=30, before=20, recalled=20, fails=None, count=None, held=40, others=10, seed=None, **options):
+    def night(self, new=30, recalled=20, fails=None, count=None, others=10, seed=None, **options):
         """A night with a stand-in for the two scripts that need the model. The numbers are what each has right: of the same
         calls from the first on, so that whichever has more had every one of the other's too."""
 
         def run(name, *arguments, work):
-            self.asked.append((name, [str(argument) for argument in arguments]))
-            if fails and fails[0] == name:
+            given = [str(argument) for argument in arguments]
+            self.asked.append((name, given))
+            if fails and fails[0] in (name, given[-1]):
                 raise fails[1]
             if name == "train.py":
-                (work / "new").mkdir()
-                (work / "new" / "weights").write_text(f"right {new} times")
+                out = Path(given[given.index("--out") + 1])
+                out.mkdir()
+                (out / "weights").write_text(f"learned from {'all' if '--all' in given else 'the older'}, seed {seed or 1}")
                 return ""
-            adapters = [argument for option, argument in zip(self.asked[-1][1], self.asked[-1][1][1:]) if option == "--adapter"]
-            right = dict(zip(adapters, [new, before])) | {CHIEF: recalled, RECALLED: recalled, "always the first": others, "the most common": others + 1}
-            return json.dumps({"held": held, "marks": {name: "1" * count + "0" * (held - count) for name, count in right.items()}}) + "\n"
+            right = {given[given.index("--adapter") + 1]: new, CHIEF: recalled, RECALLED: recalled, PROPOSED: others, "always the first": others, "the most common": others + 1}
+            return json.dumps({"held": 80, "marks": {name: "1" * count + "0" * (80 - count) for name, count in right.items()}}) + "\n"
 
         if count or seed:
             made_up.write(self.decisions, count=count or 200, seed=seed or 1)
@@ -66,38 +67,39 @@ class ANight(unittest.TestCase):
 
 
 class Night(ANight):
-    def test_one_that_is_surely_better_is_used(self):
+    def test_where_training_is_surely_better_the_one_that_learned_from_all_is_used(self):
+        """What was judged has not seen the newest calls, which say most of what the person is like now."""
         code, line = self.night(new=26, recalled=20)
-        self.assertEqual((code, self.kept(), line["used"]), (0, "right 26 times", "trained"))
-        self.assertEqual(line["did"], "recalled 20, trained 26 of the same 40 calls (6 to 0, p 0.03)")
+        self.assertEqual((code, self.kept(), line["used"]), (0, "learned from all, seed 1", "trained"))
+        self.assertEqual(line["did"], "recalled 20, trained 26 of the same 80 calls (6 to 0, p 0.03)")
+        self.assertEqual([(name, "--all" in given) for name, given in self.asked], [("train.py", False), ("score.py", False), ("train.py", True)])
 
-    def test_one_that_is_better_by_what_may_be_luck_is_kept_and_not_used(self):
-        _, line = self.night(new=25, recalled=20)
-        self.assertEqual((self.kept(), line["used"]), ("right 25 times", "recalled"))
-        self.assertIn("(5 to 0, p 0.06)", line["did"])
+    def test_the_newest_two_fifths_judge_it(self):
+        """With one a gain of 3 in 100 is missed every other night, by luck alone."""
+        _, line = self.night(count=200)
+        self.assertEqual((line["learned"], line["held"]), (120, 80))
+        self.assertEqual([given[given.index("--newest") + 1] if "--newest" in given else None for _, given in self.asked], ["80", "80", None])
 
-    def test_one_that_is_surely_worse_than_recalling_is_kept_as_the_best_there_is_and_not_used(self):
-        """What comes after it has to beat it, and it may be the better one some day."""
-        _, line = self.night(new=15, recalled=30)
-        self.assertEqual((self.kept(), line["used"]), ("right 15 times", "recalled"))
-        self.assertIn("(0 to 15, p 0.00)", line["did"])
+    def test_what_may_be_luck_or_is_worse_is_not_used(self):
+        for number, (new, recalled, said) in enumerate(((25, 20, "(5 to 0, p 0.06)"), (15, 30, "(0 to 15, p 0.00)")), 1):
+            _, line = self.night(new=new, recalled=recalled, seed=number)
+            self.assertEqual((self.kept(), line["used"]), (None, "recalled"))
+            self.assertIn(said, line["did"])
 
-    def test_one_that_is_worse_than_what_needs_no_model_is_not_kept(self):
-        _, line = self.night(new=11, others=10)
-        self.assertEqual((self.kept(), line["used"], line["kept"]), (None, "recalled", False))
+    def test_one_that_is_no_better_than_what_needs_no_model_is_not_used(self):
+        _, line = self.night(new=30, recalled=10, others=30)
+        self.assertEqual((self.kept(), line["used"]), (None, "recalled"))
 
-    def test_the_best_that_was_trained_is_the_one_that_is_held_against_recalling(self):
-        self.night(new=30)
-        for number, (new, before, stays) in enumerate(((29, 30, "right 30 times"), (30, 30, "right 30 times"), (31, 30, "right 31 times")), 2):
-            _, line = self.night(new=new, before=before, seed=number)
-            self.assertEqual((self.kept(), line["used"]), (stays, "trained"))
-            self.assertIn(f"trained {max(new, before)} of", line["did"])
+    def test_each_night_that_shows_it_again_leaves_one_new_adapter(self):
+        for number in (1, 2, 3):
+            self.night(seed=number)
+            self.assertEqual(self.kept(), f"learned from all, seed {number}")
         self.assertEqual(len(list(self.folder.glob("adapter-*"))), 1)
 
     def test_recalling_is_used_again_once_it_is_as_good(self):
         """The newest calls are others each night, and recalling has more to go by each day."""
         self.assertEqual(self.night(new=30, recalled=20)[1]["used"], "trained")
-        self.assertEqual(self.night(new=30, before=29, recalled=28, seed=2)[1]["used"], "recalled")
+        self.assertEqual(self.night(new=30, recalled=28, seed=2)[1]["used"], "recalled")
 
     def test_the_same_decisions_again_do_no_work(self):
         self.night()
@@ -111,21 +113,17 @@ class Night(ANight):
 
     def test_too_few_decisions_train_nothing(self):
         code, line = self.night(count=60)
-        self.assertEqual((code, line["did"], line["used"], self.asked), (0, "not enough yet, 12 of 20 calls held out", "recalled", []))
-
-    def test_too_few_that_no_adapter_has_seen_change_nothing(self):
-        """The one from before may have learned from some of the held-out, which leaves fewer to compare on."""
-        _, line = self.night(new=19, held=19, recalled=5)
-        self.assertEqual((self.kept(), line["used"], line["did"]), (None, "recalled", "not enough yet, 19 of 20 calls that no adapter has seen"))
+        self.assertEqual((code, line["did"], line["used"], self.asked), (0, "not enough yet, 24 of 40 calls held out", "recalled", []))
 
     def test_a_night_that_fails_leaves_all_as_it_was_and_says_why(self):
         self.night(new=30)
-        for number, (error, said) in enumerate((
-            (nightly.Stopped("train.py failed"), "nothing changed, train.py failed"),
-            (ValueError("Open the beta to everyone tonight?"), "nothing changed, ValueError at test_nightly.py:"),
+        for number, (where, error, said) in enumerate((
+            ("train.py", nightly.Stopped("train.py failed"), "nothing changed, train.py failed"),
+            ("score.py", ValueError("Open the beta to everyone tonight?"), "nothing changed, ValueError at test_nightly.py:"),
+            ("--all", nightly.Stopped("train.py failed"), "nothing changed, train.py failed"),
         ), 2):
-            code, line = self.night(fails=("train.py", error), seed=number)
-            self.assertEqual((code, self.kept(), line["used"]), (1, "right 30 times", "trained"))
+            code, line = self.night(fails=(where, error), seed=number)
+            self.assertEqual((code, self.kept(), line["used"]), (1, "learned from all, seed 1", "trained"))
             self.assertTrue(line["did"].startswith(said), line)
 
     def test_an_error_never_tells_their_words(self):
@@ -137,7 +135,7 @@ class Night(ANight):
         (self.folder / "work" / "new").mkdir(parents=True)
         (self.folder / "work" / "new" / "weights").write_text("half of an adapter")
         self.night(new=30)
-        self.assertEqual(self.kept(), "right 30 times")
+        self.assertEqual(self.kept(), "learned from all, seed 1")
 
     def test_the_folder_is_theirs_alone(self):
         self.folder.mkdir(parents=True, mode=0o755)
@@ -199,8 +197,8 @@ class ForReal(ANight):
             "    mark.touch(exist_ok=False)\n"
             "    time.sleep(0.1)\n"
             "    mark.unlink()\n"
-            "    if name == 'train.py': (work / 'new').mkdir(); return ''\n"
-            "    return json.dumps({'held': 40, 'marks': {str(work / 'new'): '1' * 30 + '0' * 10, 'recalled': '1' * 18 + '0' * 22, 'always the first': '0' * 40}})\n"
+            "    if name == 'train.py': pathlib.Path(arguments[arguments.index('--out') + 1]).mkdir(); return ''\n"
+            "    return json.dumps({'held': 80, 'marks': {str(work / 'new'): '1' * 30 + '0' * 50, 'recalled': '1' * 18 + '0' * 62, 'always the first': '0' * 80}})\n"
             "sys.exit(nightly.night(pathlib.Path(sys.argv[2]), 'UTC', run=run))\n"
         )
         folders = [self.root / "people" / name for name in ("one", "two")]

@@ -906,15 +906,15 @@ an agent ended its turn on something to settle and the person's own next words s
   brought in, for every computer, and does it anew. What was brought in by hand stays.
 
 **Each night**, by hand for now, a model of their own learns to give their call: a LoRA adapter per person, never mixed
-([how](../training/README.md)). It is held against recalling on the newest calls, which neither has seen, and is what the
-pick is made with only once it is surely better there (the exact paired test, p 0.05 or less). `night.log` has a line of each.
+([how](../training/README.md)). It learns from the older three fifths of their calls and is held against recalling on the
+newest two, which neither has seen. Where it is surely better there (the exact paired test, p 0.05 or less), one trained the
+same way on all of them is what the pick is made with. `night.log` has a line of each.
 
 - It is asked with what was known when the decision opened, as it stood before they answered: kind, day and hour,
-  question, options, facts, and what Chief said. Never with `pick`, which it would copy.
+  question, options, what the agent itself proposes, facts, and what Chief said. Never with `pick`, which it would copy.
 - It answers with `call`. `later`, `moved_on` and an answer that is none of the options teach it nothing.
-- The newest fifth is never trained on. A call from before Chief, brought in, says `"imported": true`: it trains, and is
-  never in that fifth.
-- Under 20 decisions in that fifth nothing is trained, and recalling goes on.
+- A call from before Chief, brought in, counts like any other: somebody new has no others.
+- Under 100 calls nothing is trained, and recalling goes on.
 
 ## Trying it
 

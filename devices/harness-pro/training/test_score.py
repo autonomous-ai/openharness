@@ -43,6 +43,8 @@ class Score(unittest.TestCase):
         baselines = without_a_model(self.train, self.held)
         self.assertEqual(right(self.held, baselines["always the first"]), sum(question.call == 0 for question in self.held))
         self.assertEqual(right(self.held, baselines["Chief's pick"]), sum(question.pick == question.call for question in self.held))
+        asked = [replace(question, asked={**question.asked, "proposed": proposed}) for question, proposed in zip(self.held, (1, -1, None))]
+        self.assertEqual(without_a_model(self.train, asked)["what the agent proposes"], [1, 0, 0])
 
     def test_the_most_common_is_that_of_the_older_calls_and_one_the_decision_has(self):
         def question(call, options):

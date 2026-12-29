@@ -26,7 +26,7 @@ from huggingface_hub import snapshot_download
 from peft import PeftModel
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
-from dataset import NOW, messages
+from dataset import NOW, messages, orders
 
 
 class In32Bits(torch.autograd.Function):
@@ -143,9 +143,35 @@ def likeliest(model, tokenizer, asked):
     return chosen
 
 
+@torch.inference_mode()
+def chances(model, tokenizer, texts, size=12):
+    """For each text the log chance of every letter to be what follows. Many at once, the longest first: what is filled up at
+    the end of a text changes nothing before it."""
+    letters = [tokenizer.convert_tokens_to_ids(letter) for letter in ascii_uppercase]
+    read = [tokenizer(text, add_special_tokens=False)["input_ids"] for text in texts]
+    order, found = sorted(range(len(read)), key=lambda place: -len(read[place])), [[]] * len(read)
+    for start in range(0, len(order), size):
+        some = order[start : start + size]
+        longest = len(read[some[0]])
+        ids = torch.tensor([read[place] + [tokenizer.pad_token_id] * (longest - len(read[place])) for place in some], device=model.device)
+        mask = torch.tensor([[1] * len(read[place]) + [0] * (longest - len(read[place])) for place in some], device=model.device)
+        ends, which = torch.unique(mask.sum(1) - 1, return_inverse=True)
+        said = model(input_ids=ids, attention_mask=mask, use_cache=False, logits_to_keep=ends).logits
+        for row, place in enumerate(some):
+            found[place] = said[row, which[row]].float().log_softmax(-1)[letters].tolist()
+    return found
+
+
 def answers(model, tokenizer, questions, zone):
-    """The option it finds likeliest for each question."""
-    return likeliest(model, tokenizer, [(messages(question.asked, zone), len(question.asked["options"])) for question in questions])
+    """The option it finds likeliest for each question. Asked once for each order of its options, as Chief asks: where an
+    option stands says nothing."""
+    ways = [(place, order) for place, question in enumerate(questions) for order in orders(question)]
+    found = [[0.0] * len(question.asked["options"]) for question in questions]
+    for (place, order), said in zip(ways, chances(model, tokenizer, [prompt(tokenizer, questions[place].asked, zone, order) for place, order in ways])):
+        letters = torch.tensor(said[: len(order)]).log_softmax(-1).tolist()
+        for option, chance in zip(order, letters):
+            found[place][option] += chance
+    return [max(range(len(chance)), key=chance.__getitem__) for chance in found]
 
 
 @torch.inference_mode()

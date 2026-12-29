@@ -53,7 +53,7 @@ class NothingLeaks(unittest.TestCase):
             "why": "canary why", "by": "canary", "agent": "canary", "machine": "canary", "message": 7,
             "also": [{"agent": "canary", "message": 1}], "screen": "canary", "until": "2026-12-19T01:00:00Z", "imported": True, "on": "canary", "n": 7,
             "w": "2026-12-19T01:00:00Z", "saw": {"at": "canary", "text": "canary"}, "still": "canary", "yes": 1, "no": 0, "beside": 16,
-            "topic": "canary topic", "tone": "concerned", "because": "canary because", "due": "2026-12-19T02:00:00Z", "a field of tomorrow": "canary",
+            "topic": "canary topic", "tone": "concerned", "because": "canary because", "about": "canary about", "brought": "canary", "sure": 0.9, "recalled": 1, "due": "2026-12-19T02:00:00Z", "a field of tomorrow": "canary",
         }
         self.assertEqual({*other} - {"a field of tomorrow"}, {*ANSWERED, *LEFT_OUT} - {"id"})
         [one], _ = reading([answered()])
@@ -61,6 +61,15 @@ class NothingLeaks(unittest.TestCase):
         self.assertNotEqual(one.call, two.call)
         self.assertEqual(prompts(one), prompts(two))
         self.assertNotIn("canary", json.dumps(prompts(two)))
+
+    def test_what_the_agent_proposes_is_the_first_fact(self):
+        def facts(**fields):
+            [one], _ = reading([answered(**fields)])
+            return [line for line in prompts(one)[0][1]["content"].splitlines() if line.startswith("- ")]
+
+        self.assertEqual(facts(proposed=1), ["- The agent itself proposes: Keep it closed", "- 31 of 31 checks pass"])
+        self.assertEqual(facts(proposed=-1, facts=[]), ["- The agent itself proposes none of them"])
+        self.assertEqual(facts(), ["- 31 of 31 checks pass"])
 
     def test_words_changed_once_the_answer_was_known_are_not_shown(self):
         waiting = {field: value for field, value in answered().items() if field not in ANSWERED}
@@ -148,6 +157,16 @@ class WhatIsRead(unittest.TestCase):
         [question], _ = reading([waiting, answered(pick=1)])
         self.assertEqual(question.pick, 0)
 
+    def test_what_recalling_picked_is_known_also_where_their_own_model_picked(self):
+        for picked, recalled in (
+            ({"pick": 1, "beside": 16}, 1),
+            ({"pick": 0, "by": "own", "sure": 0.91, "recalled": 1}, 1),
+            ({"pick": 0, "by": "own", "sure": 0.91}, None),
+            ({"pick": 0}, None),
+        ):
+            [one], _ = reading([answered(call=None, how=None, called=None, w="2026-12-18T10:40:20Z", **picked), answered(w="2026-12-18T10:45:00Z")])
+            self.assertEqual((one.pick, one.recalled), (picked["pick"], recalled))
+
     def test_put_off_and_answered_the_next_day_is_an_answer(self):
         waiting = {field: value for field, value in answered().items() if field not in ANSWERED}
         questions, aside = reading([waiting, {**waiting, "how": "later", "until": "2026-12-19T01:00:00Z"}, answered()])
@@ -208,20 +227,17 @@ class WhatIsHeldOut(unittest.TestCase):
         records[0]["called"] = "2026-12-01T00:00:00Z"
         self.assertIn("d000", [question.id for question in split(reading(records)[0])[1]])
 
-    def test_a_call_from_before_chief_trains_and_is_never_held_out(self):
-        old = [{**record, "id": f"old {record['id']}", "t": "2025-01-01T00:00:00Z", "called": None, "imported": True} for record in self.days(20)]
-        train, held = split(reading(old + self.days(10))[0])
-        self.assertEqual(sum(question.imported for question in train), 20)
-        self.assertEqual([question.id for question in held], ["d008", "d009"])
+    def test_calls_from_before_chief_are_theirs_as_well(self):
+        """Somebody new has no others: their model is trained on them, and judged by the newest."""
+        train, held = split(reading(self.days(20, imported=True))[0])
+        self.assertEqual((len(train), [question.id for question in held]), (16, ["d016", "d017", "d018", "d019"]))
 
-    def test_a_call_brought_in_that_is_as_new_as_the_held_out_is_dropped(self):
-        """The log may hold the same one: training on it would show the answer."""
-        twice = {**self.days(10)[9], "id": "the same again", "imported": True}
-        train, held = split(reading([*self.days(10), twice])[0])
-        self.assertNotIn("the same again", [question.id for question in train + held])
-
-    def test_brought_in_alone_holds_nothing_out(self):
-        self.assertEqual(split(reading(self.days(20, imported=True))[0])[1], [])
+    def test_what_was_decided_in_one_moment_is_on_one_side(self):
+        """The log may hold a call twice, brought in as well: training on the one would show the answer to the other."""
+        records = self.days(10)
+        twice = [{**records[place], "id": f"{records[place]['id']} again", "imported": True} for place in (7, 8, 9)]
+        train, held = split(reading(records + twice)[0])
+        self.assertFalse({question.at for question in train} & {question.at for question in held})
 
 
 if __name__ == "__main__":

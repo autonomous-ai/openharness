@@ -1,18 +1,18 @@
 # Chief's training
 
-**Chief uses recalling: their past calls beside the question, given to the model it has anyway.** No trained model was ever
-right more often, neither on one person's 51 calls nor on made-up people with 35 to 560 ([both tables](#past-calls-beside-the-question)),
-and it needs no server: so build none for one. This folder is what says so, and what would say when that changes.
+What Chief's pick is made with, for one person: by their past calls beside the question from the first day (recalling, which
+needs no server), and by a model of their own once that is right more often. The model learns from
+[their decisions](../docs/chief.md#learning), those they made with Chief and those from before: a LoRA adapter for each person
+on an open Qwen, made with Hugging Face TRL and PEFT. In no Harness build.
 
-What Chief's pick is made with, for one person: by their past calls beside the question from the first day, and by a model
-of their own once that is right more often. The model learns from the decisions they made with
-[Chief](../docs/chief.md#learning): a LoRA adapter for each person on an open Qwen, made with Hugging Face TRL and PEFT. In
-no Harness build.
+**Up to a few hundred calls nothing was ever better than recalling. With more than a thousand a model of their own is**
+([on one person's calls](#with-many-calls)).
 
 ```sh
 ./setup.sh                                          # once: all it installs is in home/
 home/venv/bin/python sweep.py quick                 # does it all work here
 home/venv/bin/python nightly.py people/kim --zone Asia/Tokyo < decisions.jsonl
+home/venv/bin/python serve.py                       # answers Chief, for each person with their own
 home/venv/bin/python score.py decisions.jsonl       # how often Chief's own pick is their call; needs no card
 home/venv/bin/python dataset.py decisions.jsonl     # how many there are, and how they divide
 ```
@@ -27,22 +27,41 @@ stopped or is killed.
 
 1. The decisions come in on standard input. The run works on a copy in the person's folder, which only its owner can open,
    and removes it when it ends, also when it fails or is stopped. It has no way out to the network.
-2. The newest fifth of their calls is held out. Under 20 of those (100 calls) it says "not enough yet" and trains nothing.
-3. It trains a new adapter on the newest 400 of the rest, and asks for the held-out calls: that one, the best from before,
-   and recalling: Chief's own pick where it was made with past calls beside it, else the untrained model with the same.
-4. The best that was trained is kept. It is used only when it had more of those calls right than recalling, by the paired
-   test (p 0.05 or less): recalling needs no server, and knows a call the moment it is made.
+2. The newest two fifths of their calls are held out. Under 40 of those (100 calls) it says "not enough yet" and trains
+   nothing.
+3. It trains an adapter on the newest 2,500 of the rest, each shown once (up to three times where there are few), and asks
+   for the held-out calls: that one, and recalling: Chief's own pick where it was made with past calls beside it, else the
+   untrained model with the same. Beside them stands what needs no model: what the agent proposes, always the first, the most
+   common.
+4. Training is used only where it had more of those calls right than recalling, by the paired test (p 0.05 or less), and
+   more than each of the others: recalling needs no server, and knows a call the moment it is made. What is used is then
+   trained the same way once more, on all their calls: the newest say most of what they are like now.
 5. It prints one line, "recalled 20, trained 26 of the same 40 calls (6 to 0, p 0.03): trained is used", and writes its
    numbers to `runs.jsonl`. None of their words are in either. The same decisions again are "nothing new".
 
-One night at a time on a computer, three hours at most, one adapter a person.
+A gain of 3 in 100, which is what a model of their own had with many calls, that test sees 4 times in 5 with 1,000 calls
+held out, and every other time with 500: so two fifths, and not one.
+
+One night at a time on a computer, five hours at most, one adapter a person.
+
+## When Chief asks
+
+`serve.py` keeps the base on a card and answers for each person with their adapter, as long as their last night says that
+trained is used. It knows them by their key alone, `people/<theirs>/key`, which it makes. It listens on its own computer only;
+a tester's computer reaches it through ssh, `ssh -N -L 51840:127.0.0.1:51840 server`, with `"own": {"key": "…", "url":
+"http://127.0.0.1:51840"}` in their [key file](../docs/chief.md#trying-it). A question is asked once for each order of its
+options, all at once, and answered in 0.3 s (a 4090 at the other end of the tunnel). The first after a new adapter takes
+longer than the 5 s Chief gives it, and recalling's pick stands for that one. Nothing asked is kept or logged. Asked so, by
+Chief's own code (`cli/src/chief/brain/own.ts`), it chose as in the test before on 177 of 178 calls: all but that first one,
+which a start now asks itself.
 
 ## What the model is asked
 
-Kind, day and hour, question, options, facts and what Chief said, as they stood before the person answered. It answers with
-one letter. `dataset.py` lists the fields that go in, so a field added to a decision later stays out until someone puts it
-in. Chief's `pick` stays out: shown it, the model would copy it. The tests change every other field and compare the prompts,
-and let a simple reader look for the answer in them where a coin decided it.
+Kind, day and hour, question, options, what the agent itself proposes, facts and what Chief said, as they stood before the
+person answered. It answers with one letter, once for each order of the options, and what is likeliest over all of them is
+its answer: where an option stands says nothing. `dataset.py` lists the fields that go in, so a field added to a decision
+later stays out until someone puts it in. Chief's `pick` stays out: shown it, the model would copy it. The tests change every
+other field and compare the prompts, and let a simple reader look for the answer in them where a coin decided it.
 
 ## Which model
 
@@ -94,10 +113,37 @@ right of 600; asked alone 308) recalling is ahead at every size:
 | All of them beside it | 345 | 333 | 335 | 325 | 321 |
 | Trained on them | 301 | 284 | 327 | 323 | 332 |
 
-Nothing has to be trained up to there, and 35 to 70 past calls give most of what more would.
+Nothing has to be trained up to there, and 35 to 70 past calls give most of what more would. So recalling is what Chief does
+from the first day, and wherever a person's own model does not answer (`cli/src/chief/brain/recall.ts`; `test_recall.py` and
+`recall.spec.ts` hold the two to the same words). `recall.py` measures it: Chief's own model on the relay, or with `--here`
+this computer's.
 
-So recalling is what Chief does (`cli/src/chief/brain/recall.ts`; `test_recall.py` and `recall.spec.ts` hold the two to the same
-words). `recall.py` measures it: Chief's own model on the relay, or with `--here` this computer's.
+### With many calls
+
+One person's calls from May to December 2026, read out of what they had typed to their agents (2026-12-30). The training was
+chosen by 507 of them. Then it was asked, once, for calls that had chosen nothing: the 500 before those, by one that learned
+from the 1,295 before them, and the newest 178, by one that learned from the 2,261 before.
+
+| | The 507 | The 500 | The newest 178 | Both of these, 678 | There only trained had right, to only it |
+|---|---|---|---|---|---|
+| Trained, Qwen3.5 9B | 395 | 412 | 131 | **543** | |
+| Chief's model, with the 16 nearest | 389 | 399 | 124 | 523 | 35 to 15, p 0.007 |
+| Chief's pick as it was until then | | 396 | 125 | 521 | 44 to 22, p 0.009 |
+| Qwen3.5 9B, with the 16 nearest | 384 | 395 | 118 | 513 | 47 to 17, p 0.0002 |
+| What the agent proposes, always | 379 | 396 | 117 | 513 | 45 to 15, p 0.0001 |
+| The first option, always | 296 | 301 | 95 | 396 | 173 to 26 |
+
+They go along with what the agent proposes three times in four, so that is what a pick has to beat. Of the 154 times they did
+not, the trained one saw 39 coming.
+
+On the 507 two runs of the same training differ by up to 4. By that measure none of this changed anything:
+
+- each call shown three times (395) in place of once (399), or at half the rate (398);
+- a reward for their letter in place of the letter itself (394);
+- the size: a 4B, the 9B and a 27B in 4 bits had 299, 303 and 302 of the same 353 right;
+- what they had said to their agents just before, beside the question (389);
+- each call learned twice, once with the end of what the agent wrote beside it (405, and 404 of the 500: 809 in place of 807);
+- and with those two thousand more of their answers, to whatever an agent wrote, as "goes along" or "wants it otherwise" (403).
 
 ## What they ask for with it
 

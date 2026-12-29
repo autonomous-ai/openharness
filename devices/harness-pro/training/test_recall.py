@@ -105,6 +105,9 @@ def as_the_cli_says_it():
     lines[9] |= {"facts": [f"The {word} of it is long. " + "It goes on and on. " * 40 for word in ("first", "second", "third", "fourth", "fifth", "sixth")], "words": "yes  and\n more " * 60}
     lines[11] |= {"how": "later", "call": None}
     lines[12] |= {"how": "typed", "call": None, "words": "neither of them"}
+    # What the agent proposes, where somebody looked: an option, none of them, and nobody looked.
+    lines[-1] |= {"proposed": 1}
+    lines[-2] |= {"proposed": -1}
     lines[13] = {name: value for name, value in lines[13].items() if name not in ("how", "called")} | {"imported": True}
     log = "".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines)
     questions, _ = understood(log)

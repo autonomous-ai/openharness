@@ -5,14 +5,23 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections import Counter
+from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 import torch
 
 import made_up
-from dataset import read, split
+import model  # before Hugging Face's own: it says where the models are
+from transformers import AutoModelForCausalLM
+from transformers.models.qwen3_5.configuration_qwen3_5 import Qwen3_5TextConfig
+
+from dataset import orders, read, split
 from model import In32Bits
-from train import METHODS, SHOWN, is_right, rows
+from train import METHODS, is_right, often, rows
+
+SHOWN = 3
 
 
 class Words:
@@ -30,7 +39,7 @@ class WhatIsTaught(unittest.TestCase):
             path = Path(folder, "decisions.jsonl")
             made_up.write(path, count=100)
             self.train, _ = split(read(path)[0])
-        self.rows = rows(Words(), self.train, "UTC")
+        self.rows = rows(Words(), self.train, "UTC", SHOWN)
 
     def option(self, row, letter):
         [line] = [line for line in row["prompt"].splitlines() if line.startswith(f"{letter}. ")]
@@ -45,11 +54,54 @@ class WhatIsTaught(unittest.TestCase):
             ways = {row["prompt"] for row in self.rows[place :: len(self.train)]}
             self.assertEqual(len(ways), min(SHOWN, len(question.asked["options"])))
 
+    def test_no_place_is_the_right_one(self):
+        """Somebody who always takes the first is not to be learned as "A": what they choose is an option, wherever it stands."""
+        first = [replace(question, call=0) for question in self.train]
+        letters = Counter(row["right"] for row in rows(Words(), first, "UTC", shown=1))
+        options = max(len(question.asked["options"]) for question in first)
+        self.assertEqual(len(letters), options)
+        self.assertLess(letters["A"], 0.7 * len(first))
+
+    def test_few_decisions_are_shown_more_often(self):
+        self.assertEqual([often(count) for count in (20, 160, 400, 700, 1000, 2500)], [3, 3, 2, 1, 1, 1])
+
     def test_each_method_reads_the_right_letter(self):
         row = {"prompt": "?", "right": "B", "wrong": "A"}
         self.assertEqual(METHODS["sft"][1](row, "<end>"), {"prompt": "?", "completion": "B<end>"})
         self.assertEqual(METHODS["dpo"][1](row, "<end>"), {"prompt": "?", "chosen": "B<end>", "rejected": "A<end>"})
         self.assertEqual(is_right(["B", " B", "A", "", "Because"], ["B", "B", "B", "B", "A"]), [1, 1, 0, 0, 0])
+
+
+class HowItIsAsked(unittest.TestCase):
+    def test_texts_read_together_say_what_each_says_alone(self):
+        """They differ in length, and the shorter are filled up at the end."""
+        kinds = ["linear_attention", "full_attention"]
+        torch.manual_seed(1)
+        tiny = AutoModelForCausalLM.from_config(Qwen3_5TextConfig(vocab_size=128, hidden_size=32, intermediate_size=64, num_hidden_layers=2, num_attention_heads=2,
+            num_key_value_heads=1, head_dim=16, linear_num_key_heads=2, linear_num_value_heads=4, linear_key_head_dim=8, linear_value_head_dim=8, layer_types=kinds)).eval()
+        by_letter = mock.Mock(side_effect=lambda text, **_: {"input_ids": [ord(letter) for letter in text]}, pad_token_id=0, convert_tokens_to_ids=ord)
+        texts = ["Ship it tonight?", "No.", "Shall the violet kettle go out before the lamp does?", "Which of the two is it?", "Now?"]
+        together = model.chances(tiny, by_letter, texts, size=3)
+        self.assertEqual([len(each) for each in together], [26] * 5)
+        for text, said in zip(texts, together):
+            [alone] = model.chances(tiny, by_letter, [text])
+            for one, other in zip(said, alone):
+                self.assertAlmostEqual(one, other, places=4)
+
+    def test_where_an_option_stands_says_nothing(self):
+        """One that leans to the first letter, whatever it is, and a little to what they would choose."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "decisions.jsonl")
+            made_up.write(path, count=30)
+            questions, _ = read(path)
+
+        def leaning(_, tokenizer, texts):
+            ways = [(question, order) for question in questions for order in orders(question)]
+            self.assertEqual(len(texts), len(ways))
+            return [[2.0 * (place == 0) + 0.5 * (place < len(order) and order[place] == question.call) for place in range(26)] for question, order in ways]
+
+        with mock.patch.object(model, "chances", leaning):
+            self.assertEqual(model.answers(None, Words(), questions, "UTC"), [question.call for question in questions])
 
 
 class WithoutTheNetwork(unittest.TestCase):

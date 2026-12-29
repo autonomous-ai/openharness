@@ -5,7 +5,8 @@ the same held-out calls, on every card there is at once. It ends by itself, with
     sweep.py sizes --zone Asia/Tokyo < decisions.jsonl   on a person's own, as they stood at three earlier moments
     sweep.py sizes | methods | rates | calls                   on three people who do not exist, 200 held out of each
 
-A person's newest fifth has no part in it: nightly.py judges by that, and what is chosen here must not be chosen by it.
+A person's newest fifth has no part in it: nightly.py judges by that and the one before, and what is chosen here must not be
+chosen by it.
 """
 
 import argparse
@@ -33,7 +34,7 @@ from model import FOUR, HERE, IN_4_BITS, NINE, SMALLEST, TWENTY_SEVEN, device, f
 from nightly import alone, inside, stop
 from recall import WAYS
 from score import CHIEF, beside, said
-from train import METHODS, RATE, SHOWN
+from train import METHODS, RATE
 
 FOLDER = HERE / "home" / "sweep"
 # Of one run, and of them all: what has not begun by then is left out, and the table says so.
@@ -50,7 +51,7 @@ class Trial:
     method: str = "sft"
     calls: int = CALLS
     rate: float = RATE
-    shown: int = SHOWN
+    shown: int = 3
 
     @property
     def model(self):
@@ -68,7 +69,7 @@ def trials(what):
         "quick": lambda: [*(Trial(SMALLEST, method, calls=40) for method in METHODS), Trial(SMALLEST, "nearest", calls=40)],
         "sizes": lambda: [Trial(base) for base in (FOUR, NINE, largest)],
         "methods": lambda: [Trial(FOUR, method) for method in METHODS],
-        "rates": lambda: [Trial(base, calls=70, rate=rate, shown=shown) for base in (FOUR, NINE) for rate in (RATE, 5e-4) for shown in (SHOWN, 8)],
+        "rates": lambda: [Trial(base, calls=70, rate=rate, shown=shown) for base in (FOUR, NINE) for rate in (RATE, 5e-4) for shown in (3, 8)],
         "calls": lambda: [Trial(FOUR, method, calls=calls) for calls in (35, 70, 140, 280, 560) for method in ("sft", *WAYS) if method != "alone"],
     }[what]()
 
