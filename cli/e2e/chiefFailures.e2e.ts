@@ -318,6 +318,27 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     expect(it.allGiven(site).filter((text) => text.includes(YES))).toHaveLength(1)
   })
 
+  // The new one knows of no talk: until the Pro's own was over, what they said went to nobody (chiefWalk.e2e.ts, seeds 1 and 16).
+  story('Harness starts again in the middle of a talk: that one is over on the Pro, and what they say next is answered', async (it, mind) => {
+    await it.agent('site')
+    await it.plug()
+    mind.hears.push({ when: /orders/i, answer: ['Four came in this morning.'] })
+    const ask = async (ms: number): Promise<string> => {
+      const since = it.pro.heard.length
+      it.tell('How many orders came in?')
+      return (await it.pro.says(since, ms)).text
+    }
+    expect(await ask(45_000)).toContain('Four came in this morning.')
+    await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
+    const since = it.pro.dial.messages.length
+    await it.daemon.stop()
+    await it.daemon.start()
+    await it.reconnect()
+    await it.pro.dial.next((m) => m.t === 'chief.ready', 60_000, 'chief.ready', since)
+    await until('the talk of before to be over', () => it.pro.talk === null || null, 3_000, 20)
+    expect(await ask(20_000)).toContain('Four came in this morning.')
+  })
+
   story('Harness starts again in the middle of a decision: it still waits, and is answered once', async (it) => {
     const site = await brought(it)
     const since = it.pro.dial.messages.length
