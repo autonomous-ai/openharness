@@ -242,6 +242,7 @@ export class ChiefWorld {
   later(ms: number): void {
     const file = join(this.own, 'clock')
     writeFileSync(file, String(Number(readFileSync(file, 'utf8')) + ms))
+    for (const pro of [this.pro, ...this.more]) pro.passes(ms)
   }
   /** The computer is locked, or unlocked, as Harness Desktop tells the devices. */
   async lock(on: boolean): Promise<void> {
@@ -320,7 +321,8 @@ export class ChiefWorld {
     const rows = this.table()
     const devices = new Set(desk.daemon.servicePids('devices'))
     const chief = rows.filter((row) => devices.has(row.ppid) && row.command.includes('__chief')).map((row) => row.pid)
-    return { chief, sessions: rows.filter((row) => chief.includes(row.ppid)).map((row) => row.pid) }
+    // Run from its sources it has a child more, tsx's compiler.
+    return { chief, sessions: rows.filter((row) => chief.includes(row.ppid) && /claude/i.test(row.command)).map((row) => row.pid) }
   }
 
   async close(): Promise<void> {

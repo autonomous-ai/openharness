@@ -182,20 +182,26 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(it.pro.waiting).toBe(2)
   })
 
-  story('“later” is an hour of quiet, and what nobody answered is never begun with again', async (it) => {
+  story('“later” is an hour of quiet, and what nobody answered comes once more as they are back, and then lets them be', async (it) => {
     const [site, shop] = [await it.agent('site'), await it.agent('shop')]
     await it.plug()
     it.pro.swipe('light')
     await it.says(site, PHONE.words)
     await it.pro.says(0, 60_000, 'Chief to begin')
-    // Nobody answers. Twenty minutes on, with the person there, it does not begin with that again.
+    // Nobody answers. Twenty minutes on they are back, and hear of it once more. Who comes and goes is not asked each time.
     await until('the talk to be over', () => it.pro.talks[0].over, 30_000, 50)
+    await sleep(1_500)
     it.later(20 * MINUTE)
     it.pro.swipe('decisions')
+    await until('Chief to begin as they are back', () => it.pro.talks.length === 2 || null, 90_000, 50)
+    await until('the talk to be over', () => it.pro.talks[1].over, 40_000, 50)
+    await sleep(1_500)
+    it.later(20 * MINUTE)
+    it.pro.swipe('light')
     await sleep(30_000)
-    expect(it.pro.talks).toHaveLength(1)
+    expect(it.pro.talks).toHaveLength(2)
     await it.says(shop, BUTTON.words)
-    await until('Chief to begin with the new one', () => it.pro.talks.length === 2 || null, 60_000, 50)
+    await until('Chief to begin with the new one', () => it.pro.talks.length === 3 || null, 60_000, 50)
     await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
     expect(await goesOn(it, 'Not now, later.')).toMatch(/later|okay/i)
     // Put off: the talk, not what waits.
@@ -204,8 +210,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     it.pro.swipe('light')
     await it.says(site, MAC.words)
     await sleep(35_000)
-    expect(it.pro.talks, 'begun within the hour').toHaveLength(2)
-  }, { clock: true, ms: 400_000 })
+    expect(it.pro.talks, 'begun within the hour').toHaveLength(3)
+  }, { clock: true, ms: 420_000 })
 
   // Four ways to be a nuisance (the lead, 2026-12-29): twice for one thing within the hour, over their words or right after "sent", with the
   // question itself in place of a "got a minute?", and more than once in ten minutes.

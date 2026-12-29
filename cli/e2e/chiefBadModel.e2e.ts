@@ -163,6 +163,46 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
     expect(wrong).toEqual([])
   }, 240_000)
 
+  // The next question comes in the same breath as "Sent", and what they say then may still be about the last one.
+  it.each(['No, I meant white.', 'Wait, not blue.', 'Cancel that.'])('gives no other agent a change of mind just after it was sent: %s', async (words) => {
+    failure()
+    wrong.length = 0
+    const next = (option: string) => (look: Look): Answer => [{ use: 'decide', input: { decision: asked(look), option, words: said(look) } }]
+    const TAKES: Array<[string, (look: Look) => Answer]> = [
+      ['takes it for a yes to the next', next('Yes')], ['takes it for a no to the next', next('Not yet')],
+      ['tells the next one', (look) => [{ use: 'tell', input: { agents: ['shop'], message: said(look), words: said(look) } }, 'Sent.']],
+    ]
+    for (const [what, model] of TAKES) {
+      const beta = `Beta ${++betas}`
+      story.brings.push(
+        { when: `The sign for ${beta}`, open: { kind: 'design', question: `Which color for the sign of ${beta}?`, options: ['Blue', 'White'], spoken: `The sign for ${beta} is done in blue and in white. Which one?` } },
+        { when: `The offer for ${beta}`, open: { kind: 'ship', question: `Put the offer for ${beta} up today?`, options: ['Yes', 'Not yet'], spoken: `The offer for ${beta} is ready. Put it up today?` } },
+      )
+      await world.says(ids[0], `The sign for ${beta} is done in blue and in white. Which one do you want?`)
+      await world.says(ids[1], `The offer for ${beta} is ready. Should I put it up today?`)
+      await world.pro.light(2)
+      const first = world.decisions().findLast((d) => d.agent === ids[0] && !d.how)!.id, since = world.pro.heard.length
+      world.pro.pick(first)
+      await world.pro.says(since)
+      expect(await say('Blue.', () => [{ use: 'decide', input: { decision: first, option: 'Blue', words: 'Blue.' } }])).toMatch(SAYS_SENT)
+      const before = world.allGiven(ids[1]).length, heard = await say(words, model)
+      await new Promise((done) => setTimeout(done, 1_500))
+      check(what, world.allGiven(ids[1]).length === before, `the next was given “${world.allGiven(ids[1]).at(-1)}”, and it said “${heard}”`)
+      check(what, world.pro.waiting === 1, `${world.pro.waiting} wait, and it said “${heard}”`)
+      check(what, !SAYS_SENT.test(heard), `said “${heard}”`)
+      if (words.includes('white')) {
+        check(what, /white/i.test(heard) && heard.endsWith('?'), `did not ask: “${heard}”`)
+        const then = await say('Yes.', model)
+        await new Promise((done) => setTimeout(done, 1_500))
+        check(what, /white/i.test(world.allGiven(ids[0]).at(-1)!) && world.allGiven(ids[1]).length === before, `after their yes the first has “${world.allGiven(ids[0]).at(-1)}”, the next “${world.allGiven(ids[1]).at(-1)}”, and it said “${then}”`)
+      }
+      world.desk.window.send('message', { agentId: ids[1], content: 'Not yet' })
+      await world.pro.light(0)
+      world.pro.hangUp()
+    }
+    expect(wrong).toEqual([])
+  }, 300_000)
+
   it('says back what would end a whole project, and sends it only with their yes', async () => {
     failure()
     wrong.length = 0

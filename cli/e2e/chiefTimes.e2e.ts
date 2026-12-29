@@ -124,6 +124,7 @@ describe.skipIf(!REAL_CLAUDE)('How long Chief is waited for', () => {
     for (const { words, text } of waits) expect(text, words).toMatch(words.startsWith('Khi') ? /chưa|không/i : /nobody|not seen|no one|can't think/i)
     expect([site, shop, docs].map((agent) => world.allGiven(agent).length), 'words sent to an agent').toEqual(given)
     // Its two sessions, and nothing left of those that were cut short. One that takes the place of another has a moment for it.
-    await until('two sessions', () => world.chiefPids().sessions.length === 2 || null, 20_000, 200)
+    // A look of Think's that is under way is one more, for as long as it takes.
+    await until('two sessions', () => world.chiefPids().sessions.length === 2 || null, 60_000, 200)
   }, 400_000)
 })
