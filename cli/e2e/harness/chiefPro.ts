@@ -48,6 +48,8 @@ const LISTS = new Set(['machines.begin', 'machine', 'machines.end', 'machine.upd
 const ON_ITS_WAY_MS = 2_000
 /** A tap while Chief is away is a wish to know: for so long after it one sentence may come. */
 const WISH_MS = 10_000
+/** A tap from before the first Chief after a plug-in waits for so long, and the talk begins with him (from firmware 0.1.6423). */
+const EARLY_MS = 3_000
 /** The most rows of DECISIONS a frame has, the most there are, and what a row holds, in bytes. */
 const ROWS = { page: 12, most: 49, id: 24, words: 48 }
 
@@ -301,9 +303,14 @@ export class ChiefPro {
   }
   private get isThere(): boolean { return this.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' }
   private wish = 0
+  private early = 0
   /** A tap while Chief is away begins nothing, and is told each time. */
   private wishes(): boolean {
     if (!this.isTalker || this.isThere) return false
+    if (!this.dial.messages.some((m) => m.t === 'chief.ready')) {
+      this.early = Date.now()
+      return true
+    }
     this.dial.send({ t: 'chief.control', op: 'seen', id: 0 })
     this.wish = Date.now() + WISH_MS
     return true
@@ -517,6 +524,11 @@ export class ChiefPro {
     if (message.t === 'voice.transcript' && message.agentId === '@chief' && message.text) this.broken.push('voice.transcript carries what was said')
     // The computer keeps nothing of it, so a quiet Pro says so to each session.
     if (message.t === 'chief.ready' && this.quiet) this.dial.send({ t: 'chief.control', op: 'quiet', id: 0 })
+    if (message.t === 'chief.ready' && this.early) {
+      const isSoon = Date.now() - this.early < EARLY_MS
+      this.early = 0
+      if (isSoon && !this.talk) this.touch()
+    }
     // What it was asked or was saying is over with it.
     if (message.t === 'chief.gone') {
       if (this.isTalker) this.ends('lost')

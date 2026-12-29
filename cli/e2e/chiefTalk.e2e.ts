@@ -368,6 +368,19 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(it.pro.waiting).toBe(1)
   })
 
+  story('one tap on a Pro that was plugged in a moment ago waits for Chief, and the talk begins with him', async (it, mind) => {
+    await it.agent('site')
+    await it.plug()
+    mind.hears.push({ when: /orders/i, answer: ['Four came in this morning.'] })
+    await it.unplug()
+    const plugged = it.plug()
+    it.pro.touch()
+    expect(it.pro.talk, 'begun with nobody there').toBeNull()
+    await plugged
+    await until('the talk to begin', () => it.pro.talk?.by === 'tap' || null, 3_000, 20)
+    expect(await goesOn(it, 'How many orders came in?')).toContain('Four came in this morning.')
+  })
+
   // A tap shuts the microphone for good, in the noise of an office, where nothing else would: it only opens again where Chief asks.
   const isDeaf = async (it: ChiefWorld, ms = 6_000): Promise<void> => {
     await until('the talk to be over', () => it.pro.talk === null || null, 10_000, 20)
