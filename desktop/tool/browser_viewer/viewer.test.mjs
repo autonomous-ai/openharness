@@ -657,6 +657,17 @@ test('a key that commits a composition and is left to the field still arrives', 
   assert.deepEqual(p.rfb.log.slice(-2), typed(0x101f600));
 });
 
+test('an Enter that commits a composition and is left to the field arrives as Return', () => {
+  const p = page({ mac: false });
+  compose(p, 'compositionstart', '');
+  input(p, 'việt', true);
+  deliver(p, 'keydown', { key: 'Enter', code: 'Enter', keyCode: 13, isComposing: true });
+  compose(p, 'compositionend', 'việt');
+  input(p, 'việt', false);
+  input(p, 'việt\n', false);
+  assert.deepEqual(p.rfb.log, typed(0x76, 0x69, 0x1001ec7, 0x74, 0xff0d));
+});
+
 test('a composition cut short by Esc sends nothing', () => {
   const p = page({ mac: true });
   compose(p, 'compositionstart', '');
