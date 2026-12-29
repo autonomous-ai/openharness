@@ -6,7 +6,7 @@
  * something in them says so and nothing speaks for Chief; what may be either is unsure, and the model has it.
  */
 import type { ChiefAgent, Decision } from '../types.js'
-import { asksBackground, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, isForChief, isHum, isQuestion, isYesOrNo, leavesIt, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
+import { asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, isForChief, isHum, isQuestion, isYesOrNo, leavesIt, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
 import { mentioned, NAMED, SURE } from './names.js'
 import { pick, type Waits } from './picking.js'
 import { order } from './plain.js'
@@ -32,15 +32,18 @@ const N = '(?:\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|t
 const CLOCK = whole(`(?:(?:it s|it is|at|about|around|by|exactly|almost|nearly|already|now) )*(?:(?:half|quarter|a quarter|${N}) (?:past|to) )?${N}(?: (?:\\d\\d|thirty|fifteen|forty five|o clock|oclock|sharp|am|pm|a m|p m|in the (?:morning|afternoon|evening)))*|(?:(?:bây giờ|mới|đã|gần|khoảng|lúc|là) )*${N} giờ(?: (?:rưỡi|kém|phút|sáng|trưa|chiều|tối|rồi|đúng|${N}))*`)
 const IN_THE_ROOM = has('right here|over (?:here|there)|on (?:your|his|her) (?:desk|table|chair|shelf|left|right)|behind (?:you|me)|next to (?:you|me|him|her|the)|(?:up|down)stairs|next door|đằng (?:kia|này|đó)|ở (?:kia|kìa|đây nè)|trên (?:bàn|kệ|lầu)|dưới (?:nhà|bàn|đất|lầu)|ngoài (?:cửa|sân|đường)|trong (?:tủ|bếp|phòng|túi)|trước cửa|bên cạnh|kìa')
 const PLACE = has('in the (?:\\p{L}+ )?(?:kitchen|room|hallway|drawer|fridge|car|garage|bag|box|cupboard|office|corner|back)|at the (?:\\p{L}+ )?(?:door|gate|front|back|reception|entrance|corner)|on the (?:\\p{L}+ )?(?:desk|table|chair|shelf|floor|counter|wall|left|right|door)|under the|outside|inside|tầng|chỗ (?:này|kia|đó)|ở đây|ở trên|ở dưới')
+/** Signs of a person's own day: what they were asked may be answered with one, "at lunch", "my wife says no". */
+const FOOD = 'speaks of food', DAY_OF = 'is about their day, or somebody\'s', TIME = 'is a time and nothing more'
+const THEIR_DAY = new Set([FOOD, DAY_OF, TIME])
 /** What people in a room, a phone or a device speak of. 2: that alone says so. */
 const AGAINST: Array<[weight: 1 | 2, sign: RegExp, is: string]> = [
   [2, has('weather|forecast|rain|rains|raining|rainy|sunny|cloudy|snow|snowing|humid|humidity|windy|storms?|thunderstorms?|celsius|fahrenheit|umbrella|(?:it s |so |too )?(?:hot|cold|freezing) (?:today|outside|in here)|trời|mưa|nắng|bão|giông|thời tiết|nhiệt độ|độ ẩm'), 'speaks of the weather'],
-  [2, has('lunch|dinner|breakfast|coffee|tea|pizza|noodles?|rice|sandwich|sandwiches|burgers?|salad|soup|hungry|thirsty|eat|eating|ate|snacks?|milk|sugar|beer|wine|restaurant|delicious|leftovers|fridge|ăn|uống|cơm|phở|bún|bánh|cà phê|trà|trà sữa|bia|đói|khát|nhậu|quán'), 'speaks of food'],
+  [2, has('lunch|dinner|breakfast|coffee|tea|pizza|noodles?|rice|sandwich|sandwiches|burgers?|salad|soup|hungry|thirsty|eat|eating|ate|snacks?|milk|sugar|beer|wine|restaurant|delicious|leftovers|fridge|ăn|uống|cơm|phở|bún|bánh|cà phê|trà|trà sữa|bia|đói|khát|nhậu|quán'), FOOD],
   [2, has('i ll call (?:you|him|her|them)(?: back)?|call (?:you|me) back|who(?: s| is) (?:calling|speaking)|this is \\p{L}+(?: \\p{L}+)? (?:speaking|calling|from)|\\p{L}+ speaking|wrong number|leave a message|you re breaking up|put (?:me|you|him|her) through|voicemail|on the other line|gọi lại(?: sau)?|nghe máy|cúp máy|mất sóng|số điện thoại|ai đầu dây|alo (?:dạ|anh|chị|em|ai)'), 'is said on a phone'],
   [2, has('hey siri|siri|alexa|(?:ok|okay|hey) google|now playing|playing (?:your|the|music)|(?:turn|keep|bear) (?:left|right)|in \\p{L}+(?: \\p{L}+)? (?:meters|metres|feet|kilometers|kilometres|miles)|you have arrived|your destination|battery (?:is )?low|bluetooth|breaking news|subscribe|rẽ (?:trái|phải)|đi thẳng'), 'is what a device says'],
   [2, has('guys|dude|bro|mate|honey|babe|sweetie|mom|mum|dad|mommy|daddy|sir|madam|(?:mẹ|ba|bố|má|con|chị|cô|chú|bác|dì|cậu|ông|bà|anh em|mọi người|mấy đứa) (?:ơi|à)|(?:con|bác|dì|cậu) (?:về|đi) (?:rồi|nha|đây)'), 'is said to somebody else'],
   [2, has('(?:close|open|lock|shut) the (?:window|door|gate|blinds|curtains?)|(?:turn|switch) (?:on|off|up|down) the (?:light|lights|heating|heater|fan|aircon|air con|ac|tv)|(?:đóng|mở|khoá|khóa) (?:cửa|cổng|rèm)|(?:bật|tắt) (?:đèn|quạt|máy lạnh|điều hoà|tivi)|lock(?:ed)? the (?:door|car|gate)|máy lạnh|điều hoà|điều hòa|aircon|air con'), 'is about the room itself'],
-  [2, has('(?:my|your|his|her|our) (?:wife|husband|kids?|son|daughter|mother|father|boss|girlfriend|boyfriend|car|bike|keys|desk|jacket|shoes|hair|wallet|glasses)|the (?:kids|baby|dog|cat|toilet|bathroom|elevator|lift)|birthday|weekend|gym|doctor|dentist|hospital|traffic|parking|the (?:football |last )?(?:game|match) (?:last night|tonight|yesterday)|watch(?:ed)? the (?:game|match|movie)|football|kẹt xe|sinh nhật|cuối tuần|đá banh|bóng đá|vợ|chồng|bác sĩ|bệnh viện|đón con|có khách|(?:the|a|my|your) (?:taxi|bus|train|flight|elevator|parcel|package|movie|film|jacket|coat|shirt)|that movie|haircut|coi phim|xem phim|cắt tóc|giao hàng|nhận hàng|để xe|giữ xe'), 'is about their day, or somebody\'s'],
+  [2, has('(?:my|your|his|her|our) (?:wife|husband|kids?|son|daughter|mother|father|boss|girlfriend|boyfriend|car|bike|keys|desk|jacket|shoes|hair|wallet|glasses)|the (?:kids|baby|dog|cat|toilet|bathroom|elevator|lift)|birthday|weekend|gym|doctor|dentist|hospital|traffic|parking|the (?:football |last )?(?:game|match) (?:last night|tonight|yesterday)|watch(?:ed)? the (?:game|match|movie)|football|kẹt xe|sinh nhật|cuối tuần|đá banh|bóng đá|vợ|chồng|bác sĩ|bệnh viện|đón con|có khách|(?:the|a|my|your) (?:taxi|bus|train|flight|elevator|parcel|package|movie|film|jacket|coat|shirt)|that movie|haircut|coi phim|xem phim|cắt tóc|giao hàng|nhận hàng|để xe|giữ xe'), DAY_OF],
   [2, whole('(?:excuse me|bless you|after you|well done|congratulations|nice (?:shirt|shoes|hair|car|to (?:see|meet) you)|you look (?:\\p{L}+ )?\\p{L}+|thanks for the (?:lift|coffee|help|ride)|see you(?: \\p{L}+){0,5}|have a (?:nice|good|great) (?:day|weekend|evening|trip)|good luck|welcome back)'), 'is a courtesy'],
   [2, IN_THE_ROOM, 'points at something in the room'],
   [1, PLACE, 'names a place'],
@@ -77,8 +80,9 @@ export function forWhom(heard: string, { agents, waits, asked, before = '', isNe
   const said = plain(heard), words = said.split(' ').filter(Boolean)
   const chief = (why: string): Whom => ({ to: 'chief', why })
   const signs = AGAINST.filter(([, sign]) => sign.test(said)).map(([weight, , is]) => ({ weight: weight as number, is }))
-  if (CLOCK.test(said)) signs.push({ weight: 2, is: 'is a time and nothing more' })
-  if (namesSomebody(heard, agents)) signs.push({ weight: 2, is: 'is said to somebody by name' })
+  if (CLOCK.test(said)) signs.push({ weight: 2, is: TIME })
+  const isToSomebody = namesSomebody(heard, agents)
+  if (isToSomebody) signs.push({ weight: 2, is: 'is said to somebody by name' })
   const against = signs.reduce((sum, { weight }) => sum + weight, 0)
 
   if (NAMES_CHIEF.test(said)) return chief('it names Chief')
@@ -100,7 +104,8 @@ export function forWhom(heard: string, { agents, waits, asked, before = '', isNe
   if (against < 2 && isNamed) return chief('it names an agent of theirs')
 
   const isOurs = picked !== null || named.length > 0 || isNear || waits.some(({ topic }) => shares(heard, topic)) || (asked !== undefined && shares(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`))
-    || WORK.test(said) || LOUD.test(said) || TO_DO.test(said) || isForChief(heard) || [asksPicture, asksStatus, asksView, wantsMore, asksBackground, asksDecided, saysBye, saysThanks].some((asks) => asks(heard)) || shortOf(heard) !== undefined
-  if (against >= 2 && !isOurs) return { to: 'room', why: `it ${signs.map(({ is }) => is).join(' and ')}, and names nothing of theirs` }
+    || WORK.test(said) || LOUD.test(said) || TO_DO.test(said) || isForChief(heard) || [asksPicture, asksStatus, asksView, wantsMore, asksBackground, asksDecided, saysBye, saysThanks].some((asks) => asks(heard)) || shortOf(heard) !== undefined || (asksBeside(heard) && !isToSomebody)
+  const mayAnswer = before.trim().endsWith('?') && signs.every(({ weight, is }) => weight < 2 || THEIR_DAY.has(is))
+  if (against >= 2 && !isOurs && !mayAnswer) return { to: 'room', why: `it ${signs.map(({ is }) => is).join(' and ')}, and names nothing of theirs` }
   return { to: 'unsure', why: against && isOurs ? `it ${signs[0].is}, and may be about something of theirs` : isOurs ? 'it may be about something of theirs' : 'nothing in it tells' }
 }

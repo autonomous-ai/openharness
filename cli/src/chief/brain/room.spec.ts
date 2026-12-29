@@ -28,7 +28,18 @@ const ANSWERS = ['yes', 'no', 'the second one', 'thick paper', 'keep the thin on
 
 describe('words in the room', () => {
   it.each(ROOM)('"%s" is not to Chief', (heard) => { expect(forWhom(heard, QUIET)).toMatchObject({ to: 'room', why: expect.stringMatching(/\w/) }) })
-  it.each(ROOM)('"%s" is not to Chief either while a question is open', (heard) => { expect(to(heard, ASKED)).toBe('room') })
+  it.each(ROOM)('"%s" is not to Chief either while a question is open', (heard) => { expect(to(heard, ASKED)).not.toBe('chief') })
+  it('nor has the model any of it that only a phone, a device or the room itself says', () => {
+    for (const heard of ["it's right here, on your desk", 'partly cloudy with a high of thirty one', 'could you put me through to Robert', 'turn left in two hundred meters', 'now playing your morning mix', 'the one over there next to the plant', "close the window please it's cold", 'trời sắp mưa rồi', 'alo dạ em nghe chị ơi']) expect(to(heard, ASKED), heard).toBe('room')
+  })
+  it('a meal, a time or somebody at home may be the answer to what they were asked: the model has it, and nobody is met with silence', () => {
+    const up: Stood = { ...ASKED, asked: { options: ['Tonight', 'On Monday'], question: 'When should they go up?', spoken: 'The new prices are in. When should they go up?' }, before: 'The new prices are in. When should they go up?' }
+    for (const heard of ['at lunch', 'on the weekend', 'Sunday after breakfast', 'when the kids are asleep', 'my wife says no', 'ask my boss first', 'when traffic is low', 'when I am back from lunch', 'cuối tuần này', 'ăn trưa xong đã', 'hỏi vợ anh đã']) for (const stood of [up, ASKED]) expect(to(heard, stood), heard).not.toBe('room')
+    for (const heard of ['at 5', "at five o'clock", 'around ten']) for (const stood of [up, ASKED]) expect(to(heard, stood), heard).not.toBe('room')
+  })
+  it('what they ask beside it is asked of Chief', () => {
+    for (const heard of ['I was at lunch, what is new', 'the traffic was bad, what did I miss', 'I had lunch, go on']) expect(to(heard), heard).not.toBe('room')
+  })
   it.each(OURS)('"%s" is never the room\'s', (heard) => { for (const stood of [QUIET, ASKED]) expect(forWhom(heard, stood).to, forWhom(heard, stood).why).not.toBe('room') })
   it.each(ANSWERS)('"%s" is to Chief, after its question', (heard) => { expect(to(heard, ASKED)).toBe('chief') })
 })
