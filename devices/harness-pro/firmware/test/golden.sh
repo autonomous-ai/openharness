@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Golden hashes of every Pets screen pod_render draws (dev tool for refactors that must not change a pixel).
+# Golden hashes of every screen pod_render draws (dev tool for refactors that must not change a pixel).
 #   test/golden.sh           writes the baseline: test/golden.txt, or test/golden-liberation.txt when PRO_FONT is Liberation
 #   test/golden.sh --check   compares a fresh render with that baseline: exit 0 match, 1 differs, 2 no baseline
-#   --skin pets              accepted and ignored (Pets is the only interface)
 # Builds test/pod_render.c the way pod_render.py does, into test/out/golden/.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -11,7 +10,7 @@ out="$here/out/golden"
 disp="$fw/main/display"
 check=""
 while [[ $# -gt 0 ]]; do
-    case "$1" in --skin) shift ;; --check) check=1 ;; esac
+    case "$1" in --check) check=1 ;; esac
     shift
 done
 case "${PRO_FONT:-}" in *Liberation*) base="$here/golden-liberation.txt" ;; *) base="$here/golden.txt" ;; esac
@@ -30,26 +29,20 @@ python3 "$fw/scripts/gen_fonts.py" ${font_args[@]+"${font_args[@]}"} --out "$out
 cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -I"$disp" -I"$fw/main" \
    -o "$out/pod_render" "$here/pod_render.c" "$fw"/main/pod/*.c "$fw"/main/pod/home/*.c "$disp/pro_canvas.c" "$disp/terminal.c" "$out/pro_fonts.c"
 
-screens=(tabs tabs:bell tabs:mock tabs:0+2 tabs:2+2 tabs:long tabs:9 tabs:linkdown tabs:1 tabs:3 tabs:5 tabs:seven tabs:single tabs:notices tabs:working tabs:working:keys:needs tabs:working:keys:second tabs:working:keys:hundred:needs tabs:none
- agent:fw agent:cli agent:be agent:desk agent:kilo agent:fw:long agent:cli:long agent:be:offline agent:fw:banner agent:cli:banner tabs:banner agent:fw:toast@0 agent:fw:toast@200 agent:fw:toast@2500 agent:fw:toast@4900
- recap:desk:toast@200 recap:desk:toast@2500 recap:docs:toast@4900
- recap:desk recap:desk:unread recap:desk:long recap:desk:long:mid recap:desk:long:end recap:desk:scroll recap:desk:viet recap:desk:short recap:desk:medium recap:docs:long recap:docs:unreadfail agent:fw:unread recap:docs recap:kilo recap:desk:testfail recap:desk:extreme recap:desk:banner
- talk:fw talk:fw:quiet talk:fw:send talk:cur talk:cur:send talk:be talk:be:send
- inbox inbox:viet inbox:quiet inbox:failed ota:0 ota:62 ota:100 ota:restart notice:queued rest rest:nosync rest:0 rest:linkdown rest:need rest:need:aside
- tabs:switch tabs:notices:switch apps apps:harness apps:noicon apps:nowindow agent:chatgpt:seeit
- need:short need:long need:long:mid need:long:end need:one need:answerin need:pane need:proceed need:line need:offline need:again need:sending need:reply need:ignored need:ignored:last
- need:menu need:menu:picked need:menu:sending need:menu:upgrade need:menu:closed need:menu:line need:menu:longest
- inbox:needs agent:fw:need agent:be:needs tabs:needs tabs:notices:needs
- recap:desk:short:need recap:desk:long:need recap:desk:long:mid:need
- agent:fw:builder
- agent:site agent:site:asks agent:site:asks:press agent:fw:asks agent:fw:asks:press recap:desk:asks recap:desk:asks:press
- agent:site:asks:need)
-for s in "${screens[@]}"; do
-    for now in 0 600 1234 2500 5000; do
-        hash=$("$out/pod_render" "$s" - "$now" | shasum -a 256 | cut -d' ' -f1)
-        echo "$hash  $s@$now"
-    done
-done | LC_ALL=C sort > "$out/now.txt"
+screens=(chief chief:listen chief:think chief:speak chief:needs chief:needs3 chief:needs9 chief:needs3:think chief:quiet chief:needs3:quiet chief:sent
+ off off:no waiting
+ live live:2 live:1 live:note live:2:note live:1:note live:sending live:sent live:needs live:2:needs live:hundred live:team live:team:needs live:empty
+ look:fw look:cli look:be look:web look:desk look:docs look:cur look:kilo look:be:offline look:desk:long look:fw:needs look:fw:note look:fw:sending look:fw:sent
+ ota:0 ota:62 ota:100 ota:restart)
+python3 - "$out/pod_render" "${screens[@]}" > "$out/now.txt" <<'EOF'
+import concurrent.futures, hashlib, os, subprocess, sys
+exe, *screens = sys.argv[1:]
+def one(shot):
+    px = subprocess.run([exe, shot[0], "-", str(shot[1])], check=True, stdout=subprocess.PIPE).stdout
+    return f"{hashlib.sha256(px).hexdigest()}  {shot[0]}@{shot[1]}"
+with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+    print("\n".join(sorted(pool.map(one, [(s, now) for s in screens for now in (0, 600, 1234, 2500, 5000)]))))
+EOF
 
 if [[ -z "$check" ]]; then
     cp "$out/now.txt" "$base"

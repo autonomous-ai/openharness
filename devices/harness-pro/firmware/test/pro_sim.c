@@ -699,7 +699,7 @@ static void put_screen(void)
         }
         fputc('}', g_out);
     }
-    fprintf(g_out, "],\"card\":{\"up\":%s,\"rows\":[", u->nav.card.up ? "true" : "false");
+    fputs("],\"needs\":[", g_out);
     for (int i = 0; i < m->needs.count; i++) {
         const ht_need_t *r = &m->needs.row[i];
         fputs(i ? ",{\"id\":" : "{\"id\":", g_out);
@@ -708,7 +708,7 @@ static void put_screen(void)
         put_str(r->agent, sizeof r->agent);
         fprintf(g_out, ",\"kind\":\"%s\",\"state\":\"%s\"}", NAME_OF(NEED_KIND, r->kind), NAME_OF(NEED_STATE, r->state));
     }
-    fputs("]},\"appShown\":", g_out);
+    fputs("],\"appShown\":", g_out);
     put_str(m->app_shown, sizeof m->app_shown);
     fputs(",\"apps\":[", g_out);
     for (int i = 0; i < m->app_count; i++) {

@@ -1,4 +1,4 @@
-// Shared text measurement for Decisions and replies.
+// The words of a closer look, laid out in lines, and one line cut to its width.
 #include <stdio.h>
 #include <string.h>
 

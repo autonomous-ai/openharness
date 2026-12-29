@@ -73,7 +73,7 @@
 // Payload kinds. An unknown code is NOT rejected by this layer — it is handed up with its raw byte, so a
 // newer daemon talking to older firmware is a visible mismatch rather than a silently swallowed message.
 #define CABLE_TYPE_JSON 0x01   // UTF-8 JSON object with a "t" discriminator — the vocabulary
-#define CABLE_TYPE_PCM  0x02   // one chunk of 16-bit mono PCM, device → daemon, during a voice turn
+#define CABLE_TYPE_PCM  0x02   // one chunk of 16-bit mono PCM: device → daemon, during a voice turn; daemon → Pro, Chief's words (chief.md)
 #define CABLE_TYPE_FW   0x03   // one slice of a firmware image, daemon → device only
 #define CABLE_TYPE_LOG  0x04   // one ESP_LOG line, device → daemon, raw bytes (no JSON escaping)
 

@@ -1,8 +1,6 @@
-agent:be 247 291 512 566
-agent:cli 83 391 293 659
-agent:be:offline 277 369 443 565
-recap:docs 29 428 115 511
-talk:be 195 231 530 505
-talk:be:send 190 233 418 503
-inbox#a 58 164 109 225
-inbox#b 58 334 109 395
+look:be 229 195 490 463
+look:cli 253 195 463 463
+look:be:offline 279 270 441 461
+look:docs 164 195 437 459
+live 481 90 690 177
+live:2 31 400 345 566

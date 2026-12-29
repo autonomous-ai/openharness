@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Codex on-screen size guard: python3 test/codex_size.py [--record]
 
-Renders the Pets screens that show a Codex pet (test/pod_render.py), measures the pet's ink box in a fixed region around
-it and compares it with test/codex_size_baseline.txt (each side within 3%). --record writes the baseline.
+Renders the screens that show a Codex pet (test/pod_render.py), measures the pet's ink box in a fixed region around it and
+compares it with test/codex_size_baseline.txt (each side within 3%). --record writes the baseline.
 Ink = a pixel with b > r + 20 that differs by more than 40 (L1) from the region's left-edge pixel of its row: the region
-holds only the pet (and its overlays), the row reference removes the Tabs card's blue gradient. Relax is the Recap
-screen (recap:docs): the Pets UI plays RELAX only there, at zoom 8. Rest is agent:be:offline.
+holds only the pet and its overlays.
 """
 import subprocess
 import sys
@@ -18,16 +17,12 @@ base = here / "codex_size_baseline.txt"
 TOL = 0.03
 # label: (screen, region x0 y0 x1 y1 in the 720 x 720 render)
 REGIONS = {
-    "agent:be": ("agent:be", (150, 260, 610, 580)),                 # working, 13/8 smooth today
-    # asking: the Codex waving scene at 1x (pod_codex_ask, the asking look), no longer the small pet. It is taller, so the region starts higher
-    # (380, under the question's tail) and this row's baseline was re-recorded by design; the "?" bubble is cream, not blue: never measured.
-    "agent:cli": ("agent:cli", (40, 380, 360, 680)),
-    "agent:be:offline": ("agent:be:offline", (150, 260, 610, 580)),  # rest room
-    "recap:docs": ("recap:docs", (0, 415, 260, 560)),               # relax + recap
-    "talk:be": ("talk:be", (150, 200, 600, 560)),
-    "talk:be:send": ("talk:be:send", (150, 200, 600, 560)),
-    "inbox#a": ("inbox", (20, 128, 145, 260)),                      # harness-cli's avatar
-    "inbox#b": ("inbox", (20, 298, 145, 430)),                      # backend's avatar
+    "look:be": ("look:be", (150, 180, 620, 480)),                    # working, a closer look
+    "look:cli": ("look:cli", (150, 180, 620, 480)),                  # asking; the "?" bubble is cream, not blue: never measured
+    "look:be:offline": ("look:be:offline", (150, 180, 620, 480)),    # rest
+    "look:docs": ("look:docs", (150, 180, 620, 480)),                # done
+    "live": ("live", (480, 90, 690, 205)),                           # backend's tile, in three columns
+    "live:2": ("live:2", (30, 400, 345, 590)),                       # and in two
 }
 
 

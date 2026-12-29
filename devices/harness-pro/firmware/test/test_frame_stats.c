@@ -15,41 +15,32 @@ static int checks;
 
 static pod_ui_t U;
 
-static pod_frame_t *top(void) { return &U.nav.stack[U.nav.depth - 1]; }
-static void push(pod_view_t v) { U.nav.stack[U.nav.depth] = (pod_frame_t){.view = v}; U.nav.depth++; }
-
-static void fresh(void)
+static void names(void)
 {
     memset(&U, 0, sizeof U);
     pod_ui_init(&U);
-    U.model.linked = true;
-}
-
-static void pets_names(void)
-{
-    fresh();
-    NAME("tabs");   // Home on Harness's tabs (the zeroed nav, no apps)
-    U.model.app_count = 1;
-    U.model.apps[0] = (pod_app_t){.id = "chatgpt", .name = "ChatGPT", .count = 2};
-    NAME("apps");   // Home's level 1: an app's card
-    U.model.app_count = 0;
-    push(POD_V_AGENT);
-    NAME("agent");
-    top()->view = POD_V_RECAP;
-    NAME("recap");
-    top()->view = POD_V_TALK;
-    NAME("talk");
-    top()->view = POD_V_INBOX;
-    NAME("inbox");
-    U.nav.card.up = true;
-    NAME("need");   // the card screen over the stack
+    struct pod_chief *c = &U.model.chief;
+    NAME("off");       // no Chief there
+    c->ready = true;
+    NAME("chief");
+    c->recording = true;
+    NAME("listen");
+    c->team = true;
+    NAME("live");      // a note records on its tile, not on the light
+    c->ready = c->recording = false;
+    NAME("live");      // Live needs no Chief
+    U.waiting_for_host = true;
+    NAME("waiting");
     pod_ui_ota(&U, "0.1.0", "0.1.1", 40, false);
-    NAME("ota");    // the update owns the glass
+    NAME("ota");       // the update owns the glass
     pod_ui_ota(&U, "0.1.0", "0.1.1", -1, false);
-    NAME("need");
-    U.nav.depth = 0;
-    U.nav.card.up = false;
-    NAME("tabs");   // no frame draws Home
+    U.waiting_for_host = false;
+    pod_model_agent(&U.model, "a", "Alpha", "claude", "Mac");
+    U.nav.stack[0].scroll = POD_HOME_WORKING;
+    CHECK(pod_nav_follow(&U.nav, &U.model, "a", 0));
+    NAME("agent");     // a closer look, whose own name the line never carries
+    c->team = false;
+    NAME("off");
 }
 
 static frame_stats_t W, D;
@@ -79,22 +70,22 @@ static void line_is(const frame_stats_t *w, const char *want)
 static void window_by_screen(void)
 {
     memset(&W, 0, sizeof W);
-    // Notices from 10,000 ms (its first frame's start): three frames, the second after a touch at 10,050.
-    CHECK(!frame("inbox", 10040, 30000, 40, 518400, 0));
-    CHECK(!frame("inbox", 10140, 20000, 30, 100000, 10050));
-    CHECK(!frame("inbox", 10440, 10000, 20, 50000, 0));
+    // Live from 10,000 ms (its first frame's start): three frames, the second after a touch at 10,050.
+    CHECK(!frame("live", 10040, 30000, 40, 518400, 0));
+    CHECK(!frame("live", 10140, 20000, 30, 100000, 10050));
+    CHECK(!frame("live", 10440, 10000, 20, 50000, 0));
     // The screen changes at 10,480 (the next frame's start): the window just left is handed back, 480 ms long.
-    CHECK(frame("talk", 10500, 5000, 20, 1000, 10470));
-    CHECK(!strcmp(D.screen, "inbox") && D.n == 3 && D.start_ms == 10000 && D.end_ms == 10480);
+    CHECK(frame("listen", 10500, 5000, 20, 1000, 10470));
+    CHECK(!strcmp(D.screen, "live") && D.n == 3 && D.start_ms == 10000 && D.end_ms == 10480);
     CHECK(D.raster_max_us == 30000 && D.raster_sum_us == 60000 && D.frame_max_us == 40000 && D.frame_sum_us == 90000);
     CHECK(D.px_sum == 668400 && D.gap_max_ms == 300);   // 10,140 -> 10,440
     CHECK(D.touch_n == 1 && D.touch_sum_ms == 90 && D.touch_max_ms == 90);
-    line_is(&D, "frames screen=inbox n=3 s=0.5 fps=6.3 raster_avg_us=20000 raster_max_us=30000 frame_avg_us=30000 "
+    line_is(&D, "frames screen=live n=3 s=0.5 fps=6.3 raster_avg_us=20000 raster_max_us=30000 frame_avg_us=30000 "
                 "frame_max_us=40000 px_avg=222800 gap_max_ms=300 touch_n=1 touch_avg_ms=90 touch_max_ms=90 "
                 "touch_wait_avg_us=0 touch_wait_max_us=0 touch_lock_avg_us=0 touch_lock_max_us=0 touch_build_avg_us=0 "
                 "touch_build_max_us=0");
     // The new window began at that frame's start and holds it, its touch too.
-    CHECK(!strcmp(W.screen, "talk") && W.n == 1 && W.start_ms == 10480 && W.touch_n == 1 && W.touch_max_ms == 30);
+    CHECK(!strcmp(W.screen, "listen") && W.n == 1 && W.start_ms == 10480 && W.touch_n == 1 && W.touch_max_ms == 30);
     CHECK(W.gap_max_ms == 0);   // one frame: no gap
 }
 
@@ -119,7 +110,7 @@ static void heartbeat_close(void)
     CHECK(!frame_stats_close(&W, 400000, &D));
     CHECK(W.start_ms == 400000 && W.n == 0);
     // A window that left with no frames (closed, then the screen changed) gives no line.
-    CHECK(!frame("tabs", 400100, 9000, 20, 1000, 0));
+    CHECK(!frame("chief", 400100, 9000, 20, 1000, 0));
     CHECK(W.start_ms == 400080 && W.n == 1);
 }
 
@@ -127,11 +118,11 @@ static void bounds(void)
 {
     memset(&W, 0, sizeof W);
     // A frame that ends at its start (0 ms) and the clock's wrap: no division by zero, no wrapped gap or latency.
-    CHECK(!frame("talk", 0xFFFFFFF0u, 100, 0, 1, 0xFFFFFFE0u));
-    CHECK(!frame("talk", 0x00000010u, 100, 0, 1, 0));
+    CHECK(!frame("listen", 0xFFFFFFF0u, 100, 0, 1, 0xFFFFFFE0u));
+    CHECK(!frame("listen", 0x00000010u, 100, 0, 1, 0));
     CHECK(W.gap_max_ms == 32 && W.touch_max_ms == 16);
     CHECK(frame_stats_close(&W, 0x00000010u, &D));
-    line_is(&D, "frames screen=talk n=2 s=0.0 fps=62.5 raster_avg_us=100 raster_max_us=100 frame_avg_us=0 frame_max_us=0 "
+    line_is(&D, "frames screen=listen n=2 s=0.0 fps=62.5 raster_avg_us=100 raster_max_us=100 frame_avg_us=0 frame_max_us=0 "
                 "px_avg=1 gap_max_ms=32 touch_n=1 touch_avg_ms=16 touch_max_ms=16 "
                 "touch_wait_avg_us=0 touch_wait_max_us=0 touch_lock_avg_us=0 touch_lock_max_us=0 touch_build_avg_us=0 "
                 "touch_build_max_us=0");
@@ -148,13 +139,13 @@ static void bounds(void)
 static void touch_split(void)
 {
     memset(&W, 0, sizeof W);
-    CHECK(!touched("tabs", 20030, 2, 20000, 21000, 3000, 4000));
-    CHECK(!frame("tabs", 20050, 1000, 2, 1000, 0));
-    CHECK(!touched("tabs", 20110, 2, 20090, 9000, 500, 6000));
+    CHECK(!touched("chief", 20030, 2, 20000, 21000, 3000, 4000));
+    CHECK(!frame("chief", 20050, 1000, 2, 1000, 0));
+    CHECK(!touched("chief", 20110, 2, 20090, 9000, 500, 6000));
     CHECK(W.touch_n == 2 && W.touch_wait_max_us == 21000);
     CHECK(W.touch_lock_max_us == 3000 && W.touch_build_max_us == 6000);
     CHECK(frame_stats_close(&W, 20200, &D));
-    line_is(&D, "frames screen=tabs n=3 s=0.2 fps=17.4 raster_avg_us=1000 raster_max_us=1000 frame_avg_us=2000 "
+    line_is(&D, "frames screen=chief n=3 s=0.2 fps=17.4 raster_avg_us=1000 raster_max_us=1000 frame_avg_us=2000 "
                 "frame_max_us=2000 px_avg=1000 gap_max_ms=60 touch_n=2 touch_avg_ms=25 touch_max_ms=30 "
                 "touch_wait_avg_us=15000 touch_wait_max_us=21000 touch_lock_avg_us=1750 touch_lock_max_us=3000 "
                 "touch_build_avg_us=5000 touch_build_max_us=6000");
@@ -163,7 +154,7 @@ static void touch_split(void)
 // The longest line, every number at its widest, fits FRAME_STATS_LINE_MAX.
 static void longest(void)
 {
-    frame_stats_t w = {.screen = "inbox", .start_ms = 0, .end_ms = 1, .n = UINT32_MAX, .raster_max_us = UINT32_MAX,
+    frame_stats_t w = {.screen = "waiting", .start_ms = 0, .end_ms = 1, .n = UINT32_MAX, .raster_max_us = UINT32_MAX,
                        .frame_max_us = UINT32_MAX, .gap_max_ms = UINT32_MAX, .raster_sum_us = UINT64_MAX,
                        .frame_sum_us = UINT64_MAX, .px_sum = UINT64_MAX, .touch_n = 1, .touch_sum_ms = UINT32_MAX,
                        .touch_max_ms = UINT32_MAX, .touch_wait_sum_us = UINT32_MAX, .touch_wait_max_us = UINT32_MAX,
@@ -177,7 +168,7 @@ static void longest(void)
 
 int main(void)
 {
-    pets_names();
+    names();
     window_by_screen();
     heartbeat_close();
     bounds();

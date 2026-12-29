@@ -178,10 +178,10 @@ static void set_tab(pod_frame_t *f, const pod_model_t *m, int tab)
 
 static pod_view_t view_for(const pod_model_t *m, const pod_agent_t *a) { return pod_model_opens_on_recap(m, a) ? POD_V_RECAP : POD_V_AGENT; }
 
-// The recap is on the glass: a RECAP frame on top, and no card screen drawn over the stack.
+// The recap is on the glass: a RECAP frame on top.
 static bool recap_shown(const pod_nav_t *n)
 {
-    return !n->card.up && n->depth && n->stack[n->depth - 1].view == POD_V_RECAP;
+    return n->depth && n->stack[n->depth - 1].view == POD_V_RECAP;
 }
 
 // An agent shown on the Pod is read: its unread entry goes (and a token one is queued for notif.read).

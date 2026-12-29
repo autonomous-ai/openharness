@@ -21,8 +21,8 @@ typedef struct {
     uint32_t recap_key;    // RECAP frames: a hash of the text ph_recap.c last drew in it; another text starts it again at row 1
 } pod_frame_t;
 
-// The Needs you card screen: drawn over the stack, which stays as it was under it. Its owner (the Pro's glue, the Max's
-// feed) holds it and pod_card.c runs it; the nav only keeps it.
+// The Needs you card screen: drawn over the stack, which stays as it was under it. The Max's feed holds it and pod_card.c
+// runs it; the Pro has none.
 typedef struct {
     bool up;                                   // the card screen is on the glass, over the stack
     bool replying, reply_sending;              // its Reply records, then sends
@@ -60,7 +60,6 @@ typedef struct {
                                // card, a swipe across the tabs, Home from a tab's room and a pick of Harness's row; cleared by the
                                // pill's Apps cell and Home on an app's card; kept when the pill goes
     char home_app[CABLE_APP_ID_MAX];   // the app card Home is on, by id ("" none): an apps frame that reorders the list never moves the person
-    pod_card_t card;
 } pod_nav_t;
 
 typedef enum {

@@ -57,7 +57,7 @@ for f in "$pod"/*.c; do
 done
 build_obj 1024 "${cable_task[@]}"
 build_obj 4096 "${render_task[@]}"
-build_obj 100000 "${other[@]}" "$disp/scroll.c" "$disp/touch_edge.c" "$disp/pro_canvas.c" "$disp/terminal.c" "$out/pro_fonts.c"
+build_obj 100000 "${other[@]}" "$disp/touch_edge.c" "$disp/pro_canvas.c" "$disp/terminal.c" "$out/pro_fonts.c"
 
 shopt -s nullglob
 for t in "$here"/test_pod_*.c; do
@@ -81,13 +81,13 @@ cc "${cflags[@]}" -o "$out/test_ph_need" "$here/test_ph_need.c" "${objs[@]}"
 cc "${cflags[@]}" -o "$out/test_touch_edge" "$here/test_touch_edge.c" "${objs[@]}"
 "$out/test_touch_edge"
 
-# Pets Home paints the whole canvas PH_HOME_BG (#151413); pod_render is the entry the golden uses.
+# The light paints the whole canvas its night (#03060B); pod_render is the entry the golden uses.
 cc "${cflags[@]}" -o "$out/pod_render" "$here/pod_render.c" "${objs[@]}"
-"$out/pod_render" tabs "$out/pets.ppm" >/dev/null
-px="$(dd if="$out/pets.ppm" bs=1 skip=$(( 15 + (690 * 720 + 10) * 3 )) count=3 2>/dev/null | od -An -tx1 | tr -d ' \n')"
-# #151413 through RGB565 and back to the PPM's 8 bits is 101410.
-[[ "$px" == "101410" ]] || { echo "run.sh: pets pixel (10,690) is $px, want 101410 (#151413 in RGB565)" >&2; exit 1; }
-echo "pets home: pixel (10,690) = #151413"
+"$out/pod_render" chief "$out/light.ppm" >/dev/null
+px="$(dd if="$out/light.ppm" bs=1 skip=$(( 15 + (690 * 720 + 10) * 3 )) count=3 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+# #03060B through RGB565 and back to the PPM's 8 bits is 000408.
+[[ "$px" == "000408" ]] || { echo "run.sh: the light's pixel (10,690) is $px, want 000408 (#03060B in RGB565)" >&2; exit 1; }
+echo "the light: pixel (10,690) = #03060B"
 
 # Pets render time: every screen within 85% of its pre-change host time (test_ph_perf.sh; opt-in: runs only with PH_PERF=1, since absolute host microseconds are flaky on CI machines).
 bash "$here/test_ph_perf.sh"
@@ -265,6 +265,8 @@ python3 "$here/test_app_icons.py"
 python3 "$here/test_pro_voice_gate.py"
 # The recorder under it, with its real capture and sender threads: one voice.abort per discard, in order.
 python3 "$here/test_pro_recorder.py"
+# The same code on its real tasks at once, with ThreadSanitizer: no race, no hang, and it still takes a note afterwards.
+bash "$here/stress_pro_app.sh" 6 1
 bash "$here/test_pro_sim.sh"   # the Pro sim: the firmware for the host, driven over JSON lines as the dial eval drives it
 # Ten minutes of a person and a computer at random, by the same rules; an hour of it, and other seeds, by hand.
 python3 "$here/soak_pro_sim.py" 10 1
