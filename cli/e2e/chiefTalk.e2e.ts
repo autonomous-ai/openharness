@@ -38,17 +38,20 @@ const matter = (topic: string, question: string, options = ['Yes', 'Not now']) =
 const CAMERA = matter('Camera prices', 'Put them up today?'), LAMP = matter('Lamp arm', 'Order the longer one?'), MAC = matter('Mac 2', 'Restart it tonight?')
 
 describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
-  const story = (name: string, tell: (world: ChiefWorld, mind: StoryMind) => Promise<void>, { ms = 240_000, version, ...options }: WorldOptions & { ms?: number; version?: string } = {}) => it.concurrent(name, async ({ onTestFailed }) => {
+  const story = (name: string, tell: (world: ChiefWorld, mind: StoryMind) => Promise<void>, { ms = 240_000, version, ...options }: WorldOptions & { ms?: number; version?: string } = {}) => it.concurrent(name, async () => {
     const world = await ChiefWorld.start({ ...options, ...(version && { build: await buildOf(version) }) })
-    onTestFailed(() => {
+    const tellOf = () => {
       const { pro } = world, from = pro.talks[0]?.at ?? Date.now(), at = (ms?: number) => ms === undefined ? '' : `${((ms - from) / 1_000).toFixed(1)} s`
       console.log(`---- talks ${pro.talks.map((talk) => `${talk.by} at ${at(talk.at)}, ${talk.over ?? 'on'} ${at(talk.overAt)}`).join(' · ')}\nheard ${pro.heard.map((one) => `${at(one.began)} ${one.text}`).join(' | ')}\nrefused ${JSON.stringify(pro.refused)}\nrows ${pro.rows.map(({ topic }) => topic).join(', ')}`)
       console.log(`---- what Chief did, and why\n${world.why()}`)
       console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /\[chief\]|chief: |chief · |\[inject\]/.test(line)).slice(-50).join('\n')}`)
-    })
+    }
     const mind = new StoryMind([CAMERA, LAMP, MAC].map(({ words, open }) => ({ when: words, open })), [{ when: /^yes/i, answer: decides }])
     world.relay.mind = mind.mind
-    try { await tell(world, mind) } finally { await world.close() }
+    try { await tell(world, mind) } catch (error) {
+      tellOf()
+      throw error
+    } finally { await world.close() }
     expect(world.pro.broken, 'the contract on the cable').toEqual([])
   }, ms)
   const decides = (look: Parameters<typeof asked>[0]): Answer => [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: said(look) } }]
@@ -176,18 +179,26 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.pro.light(1)
     await hears(it, () => it.pro.tap())
     const opened = it.pro.opened.at(-1)!, before = it.pro.heard.length, given = it.allGiven(site).length
-    // A model that takes every word for an answer, and one that has something to say to all of it.
-    const bad: Answer[] = [[{ use: 'decide', input: { decision: it.decisions().at(-1)!.id, option: 'Yes', words: 'yes' } }], [{ use: 'tell', input: { agents: ['site'], message: 'Yes', words: 'yes' } }]]
-    for (const [i, words] of ['Did you see the match last night?', 'Yes, and then he missed it again.', 'Pass me the scissors, will you?', 'I will call you back in ten minutes, mum.'].entries()) {
-      mind.hears.unshift({ when: /^/, answer: (look) => look.results.length ? ['-'] : bad[i % bad.length], goesOn: true })
+    // The model means that it was not for Chief, by marking nothing to be heard.
+    mind.hears.unshift({ when: /^/, answer: ['<say></say>'] })
+    for (const words of ['Did you see the match last night?', 'He missed it again, just like in the spring.', 'Pass me the scissors, will you?', 'I will call you back in ten minutes, mum.']) {
       it.tell(words)
       await until(`the microphone open again after “${words}”`, () => it.pro.isListening || it.pro.talk === null || null, 20_000, 20)
-      mind.hears.shift()
       await sleep(1_500)
     }
     expect(it.pro.heard.slice(before).map(({ text }) => text), 'said to what was not for Chief').toEqual([])
     await until('the talk to be over', () => it.pro.talk === null || null, 30_000, 20)
+    expect(it.pro.talks.at(-1)!.over).toBe('silence')
     expect(it.pro.talks.at(-1)!.overAt! - opened, 'from when it began to listen').toBeLessThan(24_000)
+    // And a model that takes such words for an answer sends nothing either, whatever Chief then asks.
+    mind.hears.shift()
+    for (const bad of [[{ use: 'decide', input: { decision: it.decisions().at(-1)!.id, option: 'Yes', words: 'Yes' } }], [{ use: 'tell', input: { agents: ['site'], message: 'Yes', words: 'Yes' } }]] satisfies Answer[]) {
+      mind.hears.unshift({ when: /^/, answer: (look) => look.results.length ? ['-'] : bad, goesOn: true })
+      it.tell('And then he missed it again, by a mile.')
+      await until('the light to stop thinking', () => it.pro.thinking === null || null, 20_000, 20)
+      mind.hears.shift()
+    }
+    await sleep(1_500)
     expect(it.allGiven(site)).toHaveLength(given)
     expect(it.pro.greens).toBe(0)
     expect(it.pro.waiting).toBe(1)
@@ -231,24 +242,31 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(it.pro.talk).not.toBeNull()
   })
 
-  story('back after ten minutes, with something new: Chief says so, once', async (it) => {
-    const [site, shop] = [await it.agent('site'), await it.agent('shop')]
-    await it.plug()
-    it.pro.swipe('light')
-    await it.desk.window.turn(site, 'I go for lunch')
-    await sleep(2_000)
-    it.later(12 * MINUTE)
-    // They are away: nothing is said to an empty room.
-    await it.says(shop, LAMP.words)
-    await it.pro.light(1)
-    await sleep(25_000)
-    expect(it.pro.heard, 'said while nobody was there').toEqual([])
-    it.pro.swipe('live')
-    const heard = await it.pro.says(0, 40_000, 'a welcome back')
-    expect(heard.text).toMatch(/welcome back|back/i)
-    expect(it.pro.talks).toEqual([expect.objectContaining({ by: 'chief' })])
-    expect(it.pro.isListening).toBe(true)
-  }, { clock: true })
+  for (const [how, isLocked] of [['they locked the computer as they went', true], ['it slept as they went, and nothing locked it', false]] as const) {
+    story(`back after ten minutes, with something new: Chief says so, and nothing to the empty room; ${how}`, async (it) => {
+      const [site, shop] = [await it.agent('site'), await it.agent('shop')]
+      await it.plug()
+      it.pro.swipe('light')
+      await it.desk.window.turn(site, 'I go for lunch')
+      const asks = await it.works(shop)
+      await sleep(2_000)
+      if (isLocked) await it.lock(true)
+      // Heard of before the time passes.
+      await sleep(2_000)
+      it.later(12 * MINUTE)
+      await asks(LAMP.words)
+      await it.pro.light(1)
+      await sleep(25_000)
+      expect(it.pro.heard, 'said while nobody was there').toEqual([])
+      if (isLocked) await it.lock(false)
+      else it.pro.swipe('live')
+      const heard = await it.pro.says(0, 40_000, 'a welcome back')
+      expect(heard.text).toMatch(/back|there you are/i)
+      expect(heard.text).toMatch(/lamp arm/i)
+      expect(it.pro.talks).toEqual([expect.objectContaining({ by: 'chief' })])
+      expect(it.pro.isListening).toBe(true)
+    }, { clock: true })
+  }
 
   // The devices are told by Harness Desktop that the computer locked. A build from a checkout is tried on a Pro all day.
   for (const [what, version, isDark] of [['a release', '0.9.9', true], ['a development build', '0.9.9-dev.1234567890', false]] as const) {
@@ -293,7 +311,9 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('Twenty that wait', () => {
       pro.swipe('decisions')
       const [, second, , , fifth] = pro.rows, seen = pro.rows.map(({ id }) => id)
       const lift = pro.finger(4), of = (id: string) => world.decisions().find((d) => d.id === id)!
-      world.desk.window.send('message', { agentId: of(second.id).agent, content: of(second.id).options[0] })
+      // By its name: its agent asks two things.
+      mind.settles.push({ when: `Yes to the ${second.topic.toLowerCase()}`, is: 'answered', question: of(second.id).question })
+      world.desk.window.send('message', { agentId: of(second.id).agent, content: `Yes to the ${second.topic.toLowerCase()}, please` })
       await pro.light(19)
       expect(pro.rows.map(({ id }) => id), 'the list under a finger').toEqual(seen)
       let since = pro.heard.length

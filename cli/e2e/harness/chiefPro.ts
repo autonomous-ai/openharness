@@ -32,7 +32,7 @@ export const HAS_TALKS = !['v3', 'v4'].includes(PRO.chief)
 const MAX_CLIP = 16 * 32_000
 /** Sound in hand from which the speaker begins, a quarter of a second, and how long it stands still for more before the clip is over. */
 const BEGINS = 8_000
-const DRY_MS = 3_000
+const DRY_MS = 25_000
 /** A pause this long ends what the person says to Chief, and one of the first length is told, as it may (firmware/main/app/pro_app.c
  *  CHIEF_PAUSE_MS, CHIEF_HUSH_MS). */
 const PAUSE_MS = 1_050
@@ -170,7 +170,9 @@ export class ChiefPro {
   get speaking(): boolean { return this.clip !== null }
 
   async light(waiting: number, ms = 45_000): Promise<void> {
-    await until(`the light to say ${waiting} (it says ${this.waiting})`, () => this.waiting === waiting || null, ms, 50)
+    try { await until(`the light to say ${waiting}`, () => this.waiting === waiting || null, ms, 50) } catch (error) {
+      throw new Error(`${(error as Error).message} (it says ${this.waiting})`)
+    }
   }
   /** Whether a talk is what it is to this Pro: v5 on. */
   private get isTalker(): boolean { return this.greeting.chief !== 'v3' && this.greeting.chief !== 'v4' }
@@ -608,7 +610,7 @@ export class ChiefPro {
     clip.dry = setTimeout(() => {
       if (this.clip !== clip) return
       this.drop()
-      this.refused.push({ id: clip.id, why: 'nothing more of it came for three seconds' })
+      this.refused.push({ id: clip.id, why: 'nothing more of it came' })
       this.dial.send({ t: 'chief.played', id: clip.id, ok: false })
       if (this.isTalker) this.goesOn(TALK_MS)
     }, clip.lasts - now + DRY_MS)

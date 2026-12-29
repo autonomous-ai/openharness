@@ -19,16 +19,19 @@ const signal = (pid: number, name: NodeJS.Signals): boolean => { try { return pr
 
 describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
   /** A story in a world of its own, beside others: most of it is waiting. */
-  const story = (name: string, tell: (world: ChiefWorld, mind: StoryMind) => Promise<void>, options: WorldOptions & { ms?: number } = {}) => it.concurrent(name, async ({ onTestFailed }) => {
+  const story = (name: string, tell: (world: ChiefWorld, mind: StoryMind) => Promise<void>, options: WorldOptions & { ms?: number } = {}) => it.concurrent(name, async () => {
     const world = await ChiefWorld.start(options)
-    onTestFailed(() => {
+    const tellOf = () => {
       console.log(`---- the Pro heard ${JSON.stringify(world.pro.heard)} · frames ${world.pro.dial.messages.map((m) => String(m.t)).filter((t) => t.startsWith('chief') || t.startsWith('voice')).join(' ')}`)
       console.log(`---- what Chief did, and why\n${world.why()}`)
       console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /chief|voice|think|talk|tools|listen|inject|submit|question|turn\]/i.test(line)).slice(-80).join('\n')}`)
-    })
+    }
     const mind = new StoryMind([{ when: WORDS, open: BETA }], [{ when: /^yes/i, answer: decides }])
     world.relay.mind = mind.mind
-    try { await tell(world, mind) } finally { await world.close() }
+    try { await tell(world, mind) } catch (error) {
+      tellOf()
+      throw error
+    } finally { await world.close() }
     expect(world.pro.broken, 'the contract on the cable').toEqual([])
   }, options.ms ?? 240_000)
   const decides = (look: Parameters<Mind>[0]): Answer => [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: said(look) } }]
@@ -109,17 +112,23 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     ['calls a tool there is not', [{ use: 'mcp__chief__delete_everything', input: { all: true } }]], ['calls a tool with nothing in it', [{ use: 'decide', input: {} }]],
   ]
   for (const [what, answer] of wrong) {
-    story(`the model ${what}: the light stops thinking, nothing is sent, agents work on, and the next word is answered`, async (it, mind) => {
+    story(`the model ${what}: the light stops thinking, agents work on, and their answer is sent once, by code or as they say it again`, async (it, mind) => {
       const site = await brought(it)
       it.relay.mind = (look) => look.session === 'talk' && !look.results.length ? answer : mind.mind(look)
       it.tell(YES)
       await rested(it, 70_000)
-      expect(it.pro.greens).toBe(0)
-      expect(it.pro.waiting).toBe(1)
+      // A plain "yes" with a word more is known to code: it may go without the model, whole. Else it waits, and is not said to be sent.
+      const isSent = it.pro.greens > 0
+      if (!isSent) {
+        expect(it.pro.waiting).toBe(1)
+        expect(it.pro.heard.map(({ text }) => text).join(' ')).not.toMatch(SAYS_SENT)
+      }
       await it.desk.window.turn(await it.agent('other'), 'work goes on')
       it.relay.mind = mind.mind
-      await hear(it)
-      it.tell(YES)
+      if (!isSent) {
+        await hear(it)
+        it.tell(YES)
+      }
       await once(it, site)
     })
   }

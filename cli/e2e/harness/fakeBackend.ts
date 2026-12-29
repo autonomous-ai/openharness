@@ -160,6 +160,10 @@ export class FakeBackend {
   speech: string | null = null
   /** How long it takes to make them out. */
   speechMs = 0
+  /** `/api/voice-stream-ws`, where a recording is made out as it is spoken (backend lib/voiceStreamWs.ts): the words of a stretch of
+   *  sound [wordMs] after it, sure once it was still for a third of a second, and all of them [finalMs] after the end. It hears
+   *  `speech`, a part of it in each stretch where that has ` … ` between them. Null, a 404: the upload hears all of it. */
+  speechStream: { wordMs: number; finalMs: number } | null = null
   /** The size of each upload `speech` answered, with its WAV header and the form around it. */
   readonly spokenBytes: number[] = []
   /** `POST /api/route/jev`, Harness's hosted Jev. Unset answers 503 JEV_BUSY, which callers treat as unavailable. */
@@ -261,7 +265,7 @@ export class FakeBackend {
         return
       }
       if (backend.speech !== null && req.method === 'POST' && req.url?.split('?')[0] === '/api/voice/stt') {
-        const transcript = backend.speech
+        const transcript = backend.speech.replaceAll(' … ', ' ')
         let bytes = 0
         req.on('data', (chunk: Buffer) => { bytes += chunk.length })
         req.on('end', () => {
@@ -724,6 +728,8 @@ export class FakeBackend {
   }
 
   private upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
+    // A caller that leaves as it is refused is no error of the test's.
+    socket.on('error', () => { /* its close says so */ })
     const url = new URL(req.url ?? '/', this.httpUrl)
     this.seen.push(`WS ${url.pathname}`)
     const machine = this.byToken(req)
@@ -752,7 +758,50 @@ export class FakeBackend {
       this.wss.handleUpgrade(req, socket, head, (ws) => this.attachDevice(ws, machine, sendOnly))
       return
     }
+    if (url.pathname === '/api/voice-stream-ws' && this.speechStream) {
+      this.wss.handleUpgrade(req, socket, head, (ws) => this.attachSpeech(ws, this.speechStream!))
+      return
+    }
     refuse(404, 'Not Found')
+  }
+
+  // ── speech ───────────────────────────────────────────────────────────────────────────────────
+
+  private attachSpeech(ws: WebSocket, { wordMs, finalMs }: NonNullable<FakeBackend['speechStream']>): void {
+    const parts = () => (this.speech ?? '').split(' … ')
+    const later = (ms: number, frame: Record<string, unknown>, then?: () => void) => setTimeout(() => {
+      if (ws.readyState !== WebSocket.OPEN) return
+      ws.send(json(frame))
+      then?.()
+    }, ms)
+    /** In ms of what came: all of it, the stretch of sound that is on, and how long it has been still since. */
+    let at = 0, part = -1, from = 0, until = 0, still = 0
+    let isSounding = false
+    const words = (final: boolean) => later(wordMs, { type: 'partial', text: parts()[part] ?? '', final, start: from / 1_000, end: until / 1_000 })
+    later(0, { type: 'ready', model: 'e2e' })
+    ws.on('error', () => { /* its close says so */ })
+    ws.on('message', (raw, binary) => {
+      if (binary) {
+        const pcm = raw as Buffer, ms = pcm.length / 32
+        let isLoud = false
+        for (let i = 0; i + 1 < pcm.length && !isLoud; i += 32) isLoud = Math.abs(pcm.readInt16LE(i)) > 600
+        if (isLoud) {
+          if (!isSounding) { part++; from = at }
+          isSounding = true
+          still = 0
+          until = at + ms
+          words(false)
+        } else if (isSounding && (still += ms) >= 300) {
+          isSounding = false
+          words(true)
+        }
+        at += ms
+        return
+      }
+      const { type } = JSON.parse(String(raw)) as { type?: string }
+      if (type === 'close') ws.close(1_000)
+      else if (type === 'finalize') later(finalMs, { type: 'done', text: parts().slice(0, part + 1).join(' ').trim(), ms: at }, () => ws.close(1_000))
+    })
   }
 
   // ── nodes ────────────────────────────────────────────────────────────────────────────────────
