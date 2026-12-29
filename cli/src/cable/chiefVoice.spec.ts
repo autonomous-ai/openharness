@@ -3,54 +3,90 @@ import { VoiceFailed } from '../chief/model.js'
 import type { VoiceAccess } from '../chief/types.js'
 import { VoiceWatch } from './chiefVoice.js'
 
-/** What the service does with each request: its sound, or the error it fails with; no service at all. */
-let does: Array<'sound' | Error | null>
+/** What the service does with each request, the last one from then on: its sound, some of it and then an error, or an error at once;
+ *  no service at all. */
+let does: Array<'sound' | Error | ['sound', Error] | null>
 let asked: string[]
 let changes: boolean[]
 let logs: string[]
 let isWanted: boolean
+const PLAIN = 'Okay.', SHOP = 'The shop is open.'
 const refused = new VoiceFailed('sign in', 'HTTP_401'), away = new VoiceFailed('the voice cannot be reached', 'UNREACHABLE')
 const watch = () => new VoiceWatch({
-  voice: async (): Promise<VoiceAccess | null> => does[0] === null ? (asked.push('none'), does.length > 1 && does.shift(), null) : { async *speak(text) {
+  voice: async (): Promise<VoiceAccess | null> => does[0] === null ? null : { async *speak(text) {
     asked.push(text)
     const what = does.length > 1 ? does.shift()! : does[0]!
-    if (what !== 'sound') throw what
+    if (what instanceof Error) throw what
     yield Buffer.alloc(320)
+    if (what !== 'sound') throw what[1]
   } },
   changed: (isOut) => changes.push(isOut), wanted: () => isWanted, log: (line) => logs.push(line),
 })
-const say = async (one: VoiceWatch, text = 'The shop is open.', signal = new AbortController().signal): Promise<void> => {
-  for await (const _ of (await one.access())?.speak(text, signal) ?? []) { /* its sound */ }
+/** How many pieces of sound came of it. */
+const say = async (one: VoiceWatch, text = SHOP, signal = new AbortController().signal): Promise<number> => {
+  let pieces = 0
+  for await (const _ of (await one.access())?.speak(text, signal) ?? []) pieces++
+  return pieces
 }
 
 beforeEach(() => { vi.useFakeTimers(); does = ['sound']; asked = []; changes = []; logs = []; isWanted = true })
 afterEach(() => { vi.useRealTimers() })
 
 describe('whether Chief has a voice', () => {
-  it.each<[string, Error | null]>([['refused', refused], ['refused another way', new VoiceFailed('sign in', 'HTTP_403')], ['none on this computer', null]])('it is out at once where it is %s', async (_name, what) => {
-    does = [what]
-    await say(watch()).catch(() => {})
-    expect(changes).toEqual([true])
-    expect(logs).toEqual([expect.stringMatching(/^\[chief\] voice out · (?:VoiceFailed HTTP_40[13]|none on this computer)$/)])
+  // Behind the sign-in a key that the relay refuses is the server's 502: no code tells it from a bad moment.
+  it.each<[string, Error]>([['is refused', refused], ['is refused behind the sign-in', new VoiceFailed('the voice did not answer', 'HTTP_502')], ['cannot be reached', away]])(
+    'it is out within the one clip that %s: one plain word is asked at once, and fails too', async (_name, what) => {
+      does = [what]
+      let wasOut: boolean[] | undefined
+      expect(await say(watch()).catch((error: unknown) => { wasOut = [...changes]; return error })).toBe(what)
+      // By the time the clip is given up, so that the light still thinks as it says why.
+      expect(wasOut).toEqual([true])
+      expect(asked).toEqual([SHOP, PLAIN])
+      expect(logs).toEqual([`[chief] voice out · VoiceFailed ${(what as VoiceFailed).code}`])
+    })
+
+  it('it is out where this computer has none', async () => {
+    does = [null]
+    await say(watch())
+    expect([changes, logs]).toEqual([[true], ['[chief] voice out · none on this computer']])
   })
 
-  it('it is out when it failed twice running, not when a clip was cut off or one worked between', async () => {
-    const one = watch(), cut = new AbortController()
-    cut.abort()
-    does = [away, 'sound', away, away]
-    await say(one, 'a', cut.signal).catch(() => {})
-    does = [away, 'sound', away, away]
-    for (const text of ['b', 'c', 'd']) await say(one, text).catch(() => {})
+  it('a clip that failed is said once more where one plain word is spoken: it was that moment', async () => {
+    does = [away, 'sound']
+    expect(await say(watch())).toBe(1)
+    expect(asked).toEqual([SHOP, PLAIN, SHOP])
+    expect([changes, logs]).toEqual([[], []])
+  })
+
+  it('or it is that text, which some filter refuses: that one is not said, and Chief is there', async () => {
+    const filtered = new VoiceFailed('sign in', 'HTTP_403'), one = watch()
+    does = [filtered, 'sound', filtered, 'sound']
+    await expect(say(one)).rejects.toBe(filtered)
+    expect(asked).toEqual([SHOP, PLAIN, SHOP])
+    expect(await say(one, 'Two things wait.')).toBe(1)
     expect(changes).toEqual([])
-    await say(one, 'e').catch(() => {})
-    expect(changes).toEqual([true])
-    // One that stops in the middle of a sentence is no cut of theirs.
-    const stalled = new AbortController(), two = watch()
+  })
+
+  it('one that breaks off in the middle is not said again; whether it is out is looked into meanwhile', async () => {
+    const one = watch()
+    does = [['sound', away], 'sound']
+    await expect(say(one)).rejects.toBe(away)
+    await vi.advanceTimersByTimeAsync(0)
+    expect([asked, changes]).toEqual([[SHOP, PLAIN], []])
+    does = [['sound', away], away]
+    await expect(say(one)).rejects.toBe(away)
+    await vi.waitFor(() => expect(changes).toEqual([true]))
+  })
+
+  it('one that they cut off says nothing of it; one that stopped by itself does', async () => {
+    const cut = new AbortController(), stalled = new AbortController()
+    cut.abort()
     stalled.abort(new Error('the voice stopped'))
     does = [away]
-    await say(two, 'f', stalled.signal).catch(() => {})
-    await say(two, 'g', stalled.signal).catch(() => {})
-    expect(changes).toEqual([true, true])
+    await say(watch(), SHOP, cut.signal).catch(() => {})
+    expect([asked, changes]).toEqual([[SHOP], []])
+    await say(watch(), SHOP, stalled.signal).catch(() => {})
+    expect(changes).toEqual([true])
   })
 
   it('it is tried again after 5, 10, 20 and then every 30 seconds, and is back once it speaks', async () => {

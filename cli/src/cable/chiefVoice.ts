@@ -1,18 +1,17 @@
 /**
- * Whether Chief has a voice (devices/harness-pro/docs/chief.md, `out`). A clip says it: one that is refused, or two running that
- * fail with nobody cutting them off. On 2026-12-29 the relay refused every request for hours, and the Pro looked alive all the
- * while. Out, it is tried with one short word, soon at first and then every half minute, and at once when they touch the Pro.
+ * Whether Chief has a voice (devices/harness-pro/docs/chief.md, `out`). On 2026-12-29 the relay refused every request for hours, and
+ * the Pro looked alive all the while. A clip that fails is looked into at once with one plain word. That fails too: Chief is out, and
+ * the word is tried again, soon at first and then every half minute, and at once when they touch the Pro. It is spoken: the clip is
+ * said once more, or it was that text alone, which some filter refuses. No code tells the two apart: a key that the relay refuses is
+ * the server's 502 behind the sign-in.
  */
 import type { VoiceAccess } from '../chief/types.js'
 import { errorKind } from '../lib/log.js'
 
-/** Not let in, whoever says so: waiting for a second one would only be a second silence. */
-const REFUSED: ReadonlySet<unknown> = new Set(['HTTP_401', 'HTTP_403', 'COMPUTER_SESSION_REQUIRED'])
-const RUNNING = 2
 const TRY_MS = [5_000, 10_000, 20_000, 30_000]
 const TRY_WAIT_MS = 10_000
 /** A few letters of the day's speech. */
-const TRY_TEXT = 'Okay.'
+const PLAIN = 'Okay.'
 
 export interface VoiceWatchDeps {
   /** The voice service, null when this computer has none: it has said why. */
@@ -25,11 +24,10 @@ export interface VoiceWatchDeps {
 }
 
 export class VoiceWatch {
-  private failed = 0
   private outAt: number | undefined
   private tries = 0
   private next: NodeJS.Timeout | undefined
-  private trying: Promise<void> | undefined
+  private looking: Promise<void> | undefined
   private isStopped = false
 
   constructor(private readonly deps: VoiceWatchDeps) {}
@@ -42,15 +40,36 @@ export class VoiceWatch {
   }
 
   private async *speak(voice: VoiceAccess, text: string, signal: AbortSignal): AsyncGenerator<Buffer> {
+    let hasBegun = false
     try {
-      yield* voice.speak(text, signal)
+      for await (const part of voice.speak(text, signal)) {
+        hasBegun = true
+        yield part
+      }
+      return this.comes()
     } catch (error) {
       // Cut off by them: that says nothing of the voice. One that stops in the middle is ended with an error of ours.
-      const isCut = signal.aborted && (signal.reason as Error | undefined)?.name === 'AbortError'
-      if (!isCut && (REFUSED.has((error as { code?: unknown }).code) || ++this.failed >= RUNNING)) this.goes(errorKind(error))
-      throw error
+      if (signal.aborted && (signal.reason as Error | undefined)?.name === 'AbortError') throw error
+      const speaks = this.speaks().then((does) => {
+        if (!does) this.goes(errorKind(error))
+        return does
+      })
+      // Before it is given up: the light thinks still, and what it says next is said to that.
+      if (hasBegun || signal.aborted || !await speaks) throw error
     }
-    this.comes()
+    yield* voice.speak(text, signal)
+  }
+
+  /** Whether one plain word is spoken now. */
+  private async speaks(): Promise<boolean> {
+    try {
+      const voice = await this.deps.voice()
+      if (!voice) return false
+      for await (const _ of voice.speak(PLAIN, AbortSignal.timeout(TRY_WAIT_MS))) { /* It speaks. */ }
+      return true
+    } catch {
+      return false
+    }
   }
 
   private goes(why: string): void {
@@ -63,7 +82,6 @@ export class VoiceWatch {
   }
 
   private comes(): void {
-    this.failed = 0
     if (this.outAt === undefined) return
     this.deps.log(`[chief] voice back · out for ${Math.round((performance.now() - this.outAt) / 1_000)}s`)
     this.outAt = undefined
@@ -80,14 +98,7 @@ export class VoiceWatch {
   async look(): Promise<void> {
     if (this.outAt === undefined || !this.deps.wanted()) return
     clearTimeout(this.next)
-    await (this.trying ??= this.try().catch(() => this.wait()).finally(() => { this.trying = undefined }))
-  }
-
-  private async try(): Promise<void> {
-    const voice = await this.deps.voice()
-    if (!voice) return this.wait()
-    for await (const _ of voice.speak(TRY_TEXT, AbortSignal.timeout(TRY_WAIT_MS))) { /* It speaks. */ }
-    this.comes()
+    await (this.looking ??= this.speaks().then((does) => does ? this.comes() : this.wait()).finally(() => { this.looking = undefined }))
   }
 
   stop(): void {
