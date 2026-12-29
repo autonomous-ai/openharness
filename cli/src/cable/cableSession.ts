@@ -3496,14 +3496,28 @@ export class CableSession {
     this.voiceCarryId = undefined
   }
 
-  /** The dial starts a new session, which it asks its machines in: a recording it was making went with its restart, its
-   *  port open all along (#6430). Never on a hello alone, which it sends every 15 s, recording or not. */
+  /** The dial starts a new session, which it asks its machines in, with its port open all along: a recording it was
+   *  making went with its restart, or with a cable lost for a moment (#6430). One whose audio still comes goes on. Never
+   *  on a hello alone, which it sends every 15 s, recording or not. */
   private dropLostRecording(): void {
-    if (!this.voice || performance.now() - Math.max(this.voiceOpenedAt, this.voiceHeardAt) < VOICE_LOST_MS) return
+    if (!this.voice) return
+    const generation = this.voiceGeneration, heard = this.voiceHeardAt
+    if (performance.now() - Math.max(this.voiceOpenedAt, heard) >= VOICE_LOST_MS) return this.loseRecording()
+    // Its last audio may have come with the new session: the next second tells.
+    setTimeout(() => {
+      if (this.voice && generation === this.voiceGeneration && heard === this.voiceHeardAt) this.loseRecording()
+    }, VOICE_LOST_MS).unref()
+  }
+
+  private loseRecording(): void {
     this.log('cable: voice ended · the dial started anew while recording')
     this.abortRecording('unlisted')
-    setTimeout(() => { void this.toast({ kind: 'voice_lost' }).catch((error: unknown) => this.fault(error)) },
-      VOICE_LOST_SAY_MS).unref()
+    const link = this.link, generation = this.voiceGeneration
+    setTimeout(() => {
+      // Not over a newer recording, which the person would take it for.
+      if (link !== this.link || generation !== this.voiceGeneration) return
+      void this.toast({ kind: 'voice_lost' }).catch((error: unknown) => this.fault(error))
+    }, VOICE_LOST_SAY_MS).unref()
   }
 
   /** A recording whose voice.end never came ends here, its one end said: a newer recording, an abort, a cancelled

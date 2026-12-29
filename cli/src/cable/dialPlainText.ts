@@ -22,6 +22,8 @@ export const CRASH_LINES = 32
 export const CRASH_BYTES = 4096
 /** A backtrace is one line, about 22 letters a frame: this much of it, its innermost frames first. */
 const BACKTRACE_MAX = 1024
+/** Its addresses, and the panic's own word on where they stop. Whatever else follows is not the device's and is cut. */
+const BACKTRACE = /^Backtrace:(?: *0x[0-9a-f]{8}:0x[0-9a-f]{8})+(?: *\|<-[A-Z]+)?/
 export const PLAIN_EVERY_MS = 10 * 60_000
 export const PLAIN_PER_HOUR = 6
 /** A line longer than this as it arrives is no line of the device's: it is dropped whole. */
@@ -221,13 +223,15 @@ export class DialPlainText {
   }
 
   private end(): void {
-    const line = this.line.trim()
+    let line = this.line.trim()
     const spoiled = this.spoiled
     this.line = ''
     this.spoiled = false
     if (!line || spoiled || FRAME_TEXT.test(line)) return
+    if (line.startsWith('Backtrace:')) line = BACKTRACE.exec(line)?.[0] ?? ''
     const starts = (prefixes: string[]) => prefixes.some((p) => line.startsWith(p))
-    if (!LOG_LINE.test(line) && !starts(DEVICE_PREFIXES) && !(this.crashing && REGISTERS.test(line))) return
+    const registers = this.crashing && REGISTERS.test(line)
+    if (!LOG_LINE.test(line) && !starts(DEVICE_PREFIXES) && !registers) return
     // The next boot's text ends a panic that was cut off before its own last line.
     if (LOG_LINE.test(line) || starts(['ESP-ROM:', 'rst:'])) this.crashing = false
     if (!this.crashing && starts(CRASH_STARTS)) {
@@ -235,7 +239,8 @@ export class DialPlainText {
       for (const old of this.lines) old.crash = false
       this.crashing = true
     }
-    const text = redact(line).slice(0, line.startsWith('Backtrace:') ? BACKTRACE_MAX : PLAIN_LINE_MAX)
+    // Names and hex alone hold nothing to redact, and a register's name can look like a path (S0/FP).
+    const text = registers || line.startsWith('Backtrace:') ? line : redact(line).slice(0, PLAIN_LINE_MAX)
     this.lines.push({ text, crash: this.crashing && this.fits(true, CRASH_LINES - 1, CRASH_BYTES - text.length - 1) })
     if (starts(['Rebooting...'])) this.crashing = false
     this.kept++

@@ -146,6 +146,22 @@ describe('a dial\'s plain text (#5469)', () => {
     expect(plain.take(0)!.lines).toEqual([PANIC[0], PANIC[2]])
   })
 
+  it('keeps a backtrace\'s addresses alone: no word after them, or in their place, however long the line (#6430)', () => {
+    const plain = fresh()
+    const frames = 'Backtrace: 0x42010203:0x3fcabc10 0x42010204:0x3fcabc20'
+    feed(plain, `${frames} ${'secret words '.repeat(100)}"}\n`)
+    feed(plain, 'Backtrace: secret words\n')
+    feed(plain, `${frames} |<-CORRUPTED\n`)
+    expect(plain.take(0)!.lines).toEqual([frames, `${frames} |<-CORRUPTED`])
+  })
+
+  it('keeps a Pro\'s registers by their names (#6430)', () => {
+    const plain = fresh()
+    const registers = 'S0/FP   : 0x4ff3c0a0  S1      : 0x00000001  A0      : 0x4ff3c0b4  A1      : 0x00000000'
+    feed(plain, PANIC[0] + '\n' + registers + '\n')
+    expect(plain.take(0)!.lines).toEqual([PANIC[0], registers])
+  })
+
   it('gives a panic without waiting out the 10 minutes, never more than 6 tails an hour (#6430)', () => {
     const plain = fresh()
     feed(plain, 'I (1) app: plugged in\n')

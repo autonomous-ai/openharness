@@ -560,8 +560,41 @@ describe('each voice turn reports one end', () => {
     expect(toasts(port)).toHaveLength(1)
   })
 
-  // The dial greets every 15 s while its session is up, and starts a new session after a short loss of the cable, which
-  // its buffer rides through: neither is a restart.
+  // A cable lost for a moment ends the recording on the dial, and its abort can go with it; its last audio comes with the
+  // new session, so only the silence after it tells.
+  it('each voice turn reports one end: failed a second into a new session whose recording sends no more', async () => {
+    const { port, voiceEnded } = await talk()
+    port.say(HELLO)
+    await vi.waitFor(() => expect(port.sent.some((m) => m.t === 'agents.end')).toBe(true))
+    port.say({ t: 'voice.begin', uploadId: 'u1', agentId: 'a1' })
+    for (const frame of heardClip()) port.pcm(frame)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    port.say({ t: 'machines.list' })
+    expect(voiceEnded).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'unlisted', agentId: 'a1' }]])
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(toasts(port)).toEqual(['Voice not sent. Say it again.'])
+  })
+
+  it('says nothing of a lost recording once the person records again', async () => {
+    const wait = laterBy()
+    const { port, voiceEnded } = await talk()
+    port.say(HELLO)
+    await vi.waitFor(() => expect(port.sent.some((m) => m.t === 'agents.end')).toBe(true))
+    port.say({ t: 'voice.begin', uploadId: 'old', agentId: 'a1' })
+    wait(4_000)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    port.say({ t: 'machines.list' })
+    expect(voiceEnded).toHaveBeenCalledTimes(1)
+    port.say({ t: 'voice.begin', uploadId: 'new', agentId: 'a1' })
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(toasts(port)).toEqual([])
+  })
+
+  // The dial greets every 15 s while its session is up, and may start a new session with no restart, as it misread the bus.
   it.each(['a keepalive hello', 'a new session with its audio still coming'])('a recording goes on through %s', async (what) => {
     const wait = laterBy()
     const { port, host, voiceEnded, answered } = await talk()
@@ -571,7 +604,14 @@ describe('each voice turn reports one end', () => {
     for (const frame of heardClip()) port.pcm(frame)
     if (what === 'a keepalive hello') wait(4_000)
     port.say(HELLO)
-    if (what !== 'a keepalive hello') port.say({ t: 'machines.list' })
+    if (what !== 'a keepalive hello') {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      onTestFinished(() => { vi.useRealTimers() })
+      port.say({ t: 'machines.list' })
+      port.pcm(heardClip()[0]!)
+      await vi.advanceTimersByTimeAsync(2_000)
+      vi.useRealTimers()
+    }
     port.say({ t: 'voice.end' }); await answered()
     expect(voiceEnded.mock.calls.map(([end]) => end.outcome)).toEqual(['sent'])
     expect(host.sendTurn).toHaveBeenCalledTimes(1)
