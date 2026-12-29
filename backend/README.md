@@ -254,8 +254,9 @@ The product usage collections have distinct purposes:
 | `account_usage_dials` | Account ID, a dial's made-up ID, its model, the first and last UTC day it was connected, whether the computer had it before the account's first day | About 13 months after that last day (TTL); deleted with the rows above |
 
 **Counts by account** (#6375) are on unless `ACCOUNT_USAGE_ON=false`. A computer sends its days to
-`POST /api/product-usage/days`; `GET` answers a person their own rows. An account's first day is the whole UTC day after
-one of its computers first asks. Turning sharing off, or deleting the account, deletes the rows in that request.
+`POST /api/product-usage/days`; `GET` answers a person their own rows. An account's first day is the UTC day one of its
+computers first asks; after sharing was turned off or its rows were erased, the next whole UTC day.
+Turning sharing off, or deleting the account, deletes the rows in that request.
 One gap: a send whose connection broke can still reach the database up to 10 seconds after it was sent, and what it
 writes then stays until the daily pass (`lib/accountUsageSweep.ts`), at most about a day. Turning
 `ACCOUNT_USAGE_ON` off refuses every send at once and leaves the rows to expire. The way back is that setting, or a
