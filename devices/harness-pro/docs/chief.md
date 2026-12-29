@@ -35,6 +35,12 @@ one Chief to the person ([One Chief, every computer](#one-chief-every-computer))
 4. Chief reads the person's own agents only: never another account's in a shared tab, and never its own two sessions.
 5. Keys and tokens are taken out of every text before it is stored or sent to the model.
 6. Chief's pick is written down before the person answers, and told only when they ask for it.
+7. What an agent is sent makes sense to one who heard nothing of the talk: the choice in full, the question as the person
+   heard it, then all they said. An assent ("okay, do that") is to the option Chief put forward last, its own view among
+   them; with none put forward nothing is sent, and Chief asks which. An order goes in the model's words only when each of
+   them was said.
+8. "Nothing needs you" is said only when every agent that stopped was looked at. Until then Chief says how many are left, or
+   since when it could not look.
 
 ## On the cable
 
@@ -111,8 +117,14 @@ Chief to devices:
   the rest as news at most every 30 s: it keeps one page, closes what was settled, writes down what came of a decision, and
   opens one itself only for what lies between two agents. An agent that nobody answered for half an hour is looked at once
   more: then all three must agree. News of an agent starts its looks over.
-- **Talk.** A second Claude Code session on Qwen4, which does not reason: the person waits for it. It gets what the person said with the page, the open decisions and one
-  line per agent, and answers in one or two sentences.
+- **Talk.** Code answers what needs no model: a tap, one of the options, a plain yes or no, "next", "later", "again", "what
+  needs me", "did you send it". The rest goes to a second Claude Code session on Qwen4, which does not reason, as the person
+  waits for it: what they said, with what is new since it last heard of the page, the open decisions, what they decided and
+  what came of it, who is stuck, and one line per agent, about 5,000 tokens at most. It answers in one or two sentences, in
+  the language they just spoke. With an answer or an order that no tool was called for, only a question of its is said.
+- **Names** (`brain/names.ts`). Each agent has one name to say, made in code: its title with no path, host, date or id, four
+  words at most, and two of one name told apart by their computer or project. What the person said is matched to it by
+  letters and by sound, as a transcriber knows no names. Between two that fit alike, Chief asks.
 - **A second thought** (`brain/second.ts`). Behind a quick answer to a question that asks for more than what is (why, is
   that right, what should I do), one call reasons over the agents' own messages. What it finds is said once, in one
   sentence, within 20 s and only while the person is still at it: no new talk, no touch, not quiet. It starts once the
@@ -138,8 +150,8 @@ What reasoning is worth, on 99 real moments labelled by hand (2026-12-29):
 | `decide` (records the call and sends it), `tell`, `later`, `remember` | | yes |
 
 Both sessions run on a configuration folder of Chief's own, so the person's Claude Code settings, plugins and history are
-neither read nor changed. A session is replaced by a fresh one once it holds
-150,000 tokens, Talk's at 10,000; the page carries over.
+neither read nor changed. A session is replaced by a fresh one once it holds 150,000 tokens, Talk's at 10,000, as our server
+reads a conversation again whole at each turn; the page carries over.
 
 ## Watching it
 
