@@ -63,9 +63,13 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     await it.pro.dial.next((m) => m.t === 'chief.ready', 60_000, 'chief.ready', since)
     await it.pro.dial.next((m) => m.t === 'chief.light', 60_000, 'chief.light', since)
     const took = Date.now() - at
-    console.log(`the light was Chief's ${took} ms after the start`)
+    // Where the time went, by the daemon's own clock.
+    const steps = ['core started', 'service devices started', 'cable: dial', '[chief] ready', 'chief · open'].map((step) => {
+      const line = it.log.split('\n').findLast((one) => one.includes(step)) ?? ''
+      return `${step} ${Date.parse(line.slice(0, 23)) - at} ms`
+    }).join(', ')
     // As it ships (E2E_BUNDLE=1). From the sources every one of its processes first reads the whole tree through tsx.
-    expect(took).toBeLessThan(process.env.E2E_BUNDLE_PATH ? 10_000 : 40_000)
+    expect(took, steps).toBeLessThan(process.env.E2E_BUNDLE_PATH ? 10_000 : 40_000)
   })
 
   story('the agent is gone as it is answered: no green light, and the person hears that it did not arrive', async (it) => {

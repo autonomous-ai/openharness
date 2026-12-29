@@ -53,6 +53,7 @@ export class ChiefPro {
   private recording = false
   private clip: { id: number; total: number; parts: Buffer[]; held: number; answer: boolean; listen: boolean; landed: boolean; began: number } | null = null
   private uploads = 0
+  private isNumbered = false
 
   /** The versions it was updated to, in order, and why it refused others. */
   readonly updates: string[] = []
@@ -150,14 +151,26 @@ export class ChiefPro {
 
   /** The cable is pulled: what it was hearing and saying is gone, and so is its light. Its next port is a new one. */
   async lose(): Promise<void> {
+    this.forget()
+    this.isNumbered = false
+    await this.dial.close()
+  }
+  private forget(): void {
     this.clip = null
     this.recording = false
     this.thinking = null
-    await this.dial.close()
   }
   close(): Promise<void> { return this.dial.close() }
 
   private told(message: DialMessage): void {
+    // The daemon numbers what it sends a Pro it has welcomed. One without a number is from a daemon that never did, so the
+    // last one is gone: the Pro greets again at once, not at its next keepalive (firmware/main/cable/pro_cable.c track_seq).
+    if (message.t === 'welcome') this.isNumbered = typeof message.seq === 'number'
+    else if (this.isNumbered && message.seq === undefined) {
+      this.isNumbered = false
+      this.forget()
+      this.dial.reboot()
+    }
     if (message.t === 'fw.offer') return this.offered(message)
     if (message.t === 'chief.light') {
       const n = message.waiting
