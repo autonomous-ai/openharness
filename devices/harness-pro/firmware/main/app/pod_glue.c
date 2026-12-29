@@ -293,6 +293,7 @@ static bool hears_chief(const struct pod_chief *c) { return c->recording && !c->
 
 static uint32_t clock_of(const pod_ui_t *u) { return u->model.clock_ms ? u->model.clock_ms : 1; }   // 0 is "never"
 
+// Chief's words, or the talk: a finger that comes down so soon after was on its way for them.
 static void ended(pod_ui_t *u, uint32_t late_ms)
 {
     struct pod_chief *c = &u->model.chief;
@@ -426,7 +427,7 @@ enum { LIGHT_SAID_MS = 1000, LIGHT_HOLD_MS = 550 };
 static void light_tap(pod_ui_t *u, uint32_t now)
 {
     struct pod_chief *c = &u->model.chief;
-    if (u->down_ms - c->ended_at < c->late_ms) return;
+    if (u->down_ms - c->ended_at < c->late_ms) return;   // for what has just ended
     switch (u->down_light) {
     case POD_LIGHT_RESTS:
         if (!c->talk) begin_talk(u, now);

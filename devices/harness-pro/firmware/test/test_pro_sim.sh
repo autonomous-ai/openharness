@@ -770,9 +770,9 @@ for ends_by in ("the ear", "the words", "neither"):
         sim.rx(10000, [dict(t="chief.heard", over=True)])
         sim.cmd({"at": 10020})
     elif ends_by == "neither":
-        hear(10000, 11450, room=room)
+        hear(10000, 12950, room=room)
         check(mic(), "a stream that hangs is waited for")
-        hear(11450, 11600, room=room)
+        hear(12950, 13100, room=room)
     check(not mic() and light() == "thinks" and count("voice.end") == 1, f"{ends_by} ends it")
     if ends_by == "neither":
         ends("a crowd")

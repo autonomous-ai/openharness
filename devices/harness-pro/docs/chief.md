@@ -71,7 +71,7 @@ The owner's words, 2026-12-29.
   with a voice in it (the Pro listens for its hum, as a desk's noise is as loud): for noise the microphone stays open. A full
   office is never quiet: from the first word made out the pause is theirs, as the Pro knows by then how loud their voice is,
   and what is not half as loud is somebody else. The words end it too, where somebody beside them is as loud
-  (`chief.heard`), and none for 2.5 s after one is an end, should their stream hang.
+  (`chief.heard`), and none for 4 s after one is an end, should their stream hang.
 - Two Pros, one talk: a tap on the other's light, or on a row there, takes it over, and it goes on from where it stood,
   whichever computers they are on ([One Chief, every computer](#one-chief-every-computer)).
 

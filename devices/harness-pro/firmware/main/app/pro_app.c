@@ -62,11 +62,11 @@ static const char *TAG = "pro";
 #define CHIEF_ASKED_MS 10000u       // a tap that found him gone may be answered for so long
 #define CHIEF_THINK_MS 60000u       // a think nobody answers ends the talk
 #define CHIEF_DOUBT_MS 1000u        // a sound this old and still no voice is noise
-#define CHIEF_WORDS_MS 2500u         // a word was made out, and for this long none: they are done, whatever hums. The computer knows it sooner
+#define CHIEF_WORDS_MS 4000u        // a word was made out, and for this long none, though a voice as near as theirs goes on: they are done
 #define CHIEF_FIRST_WORD_MS 2500u   // from a voice to its first word made out: one that began at the very end has so long
 #define CHIEF_WORD_MS 500u          // from a word to when the computer has made it out
 #define CHIEF_NOISE_MS 300u         // and so is one that is over for as long
-#define CHIEF_TURN_MS 100u          // from the end of a clip to the microphone, which takes as long to be there
+#define CHIEF_TURN_MS 100u          // from the end of a clip to the microphone, which would hear his last word in the room
 #define CHIEF_TOLD_MS 20u           // … and from when the computer is told of it, which is up to 100 ms later: it hears of the end first
 #define CHIEF_LATE_MS 5000u         // a microphone that cannot open for this long ends the talk
 #define BEGIN_WAIT_MS 1000u         // the recorder still lets go of the voice before: a new one waits this long
@@ -1622,7 +1622,8 @@ void pro_app_tick(void)
             tell = "pause";
         }
     }
-    // A full office never goes quiet for the ear.
+    // Somebody beside them is as loud, or their stream hangs. The computer knows the first sooner (chief.heard over); in the second it is
+    // worse to cut them off than to wait.
     if (open && to_chief() && chief->word_at && now - chief->word_at >= CHIEF_WORDS_MS) pod_ui_said(&s_pod, now);
     // Twenty seconds without a word made out end the talk, whatever hums meanwhile: somebody further away, music, a full office.
     // A voice that began in the last of them has CHIEF_FIRST_WORD_MS for its first.
