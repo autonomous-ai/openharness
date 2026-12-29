@@ -145,16 +145,37 @@ function distance(a: string, b: string): number {
   return row[b.length]
 }
 const like = (a: string, b: string): number => (a && b ? 1 - distance(a, b) / Math.max(a.length, b.length) : 0)
+/** What is worked out for a text, kept: the same few words and names meet some ten thousand times in one turn. */
+function kept<T>(of: (text: string) => T): (text: string) => T {
+  const known = new Map<string, T>()
+  return (text) => {
+    let one = known.get(text)
+    if (one === undefined) {
+      if (known.size >= KEPT) known.clear()
+      known.set(text, one = of(text))
+    }
+    return one
+  }
+}
+const KEPT = 5_000
+const lettersOf = kept((text) => { const count = new Uint8Array(32); for (let i = 0; i < text.length; i++) count[text.charCodeAt(i) & 31]++; return count })
+/** Two texts are no more `like` than this, whatever the order of their letters: found in a tenth of the time. */
+function atMost(a: string, b: string): number {
+  const one = lettersOf(a), other = lettersOf(b)
+  let same = 0
+  for (let i = 0; i < 32; i++) same += Math.min(one[i], other[i])
+  return same / Math.max(a.length, b.length)
+}
 
 /** How a word sounds, roughly: its consonants, with those a transcriber takes for each other made one. */
-const sound = (word: string): string => letters(word).normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd')
+const sound = kept((word) => letters(word).normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd')
   .replace(/^kn/, 'n').replace(/^wr/, 'r').replace(/ph/g, 'f').replace(/gh/g, '').replace(/tch|ch|sh|j|dge/g, 'x').replace(/ck|qu|q/g, 'k').replace(/c(?=[eiy])/g, 's').replace(/[cg]/g, 'k').replace(/z/g, 's').replace(/v/g, 'f').replace(/d/g, 't').replace(/b/g, 'p')
-  .replace(/(?!^)[wyh]/g, '').replace(/[aeiou]+/g, '').replace(/(.)\1+/g, '$1')
+  .replace(/(?!^)[wyh]/g, '').replace(/[aeiou]+/g, '').replace(/(.)\1+/g, '$1'))
 /** Two words a transcriber may take for each other. A short one has to sound the same from its first letter on. */
 function sameWord(a: string, b: string): boolean {
   if (a === b || a === `${b}s` || b === `${a}s`) return true
   if (Math.min(a.length, b.length) < 4) return false
-  return like(a, b) >= 0.8 || (sound(a) === sound(b) && sound(a).length >= 2 && Math.abs(a.length - b.length) <= 2)
+  return (atMost(a, b) >= 0.8 && like(a, b) >= 0.8) || (sound(a) === sound(b) && sound(a).length >= 2 && Math.abs(a.length - b.length) <= 2)
 }
 /** One may be heard as the other: "drop" as "trouble". */
 export function soundsLike(a: string, b: string): boolean {
@@ -163,8 +184,12 @@ export function soundsLike(a: string, b: string): boolean {
 }
 /** How much two phrases sound alike with their words run together, 0 to 1. */
 export const soundsNear = (a: string, b: string): number => alikeWhole(joined(a), joined(b))
-/** How alike two names are when their words run together or split: "Lambo SPM" and "lampOS PM" (measured, 2026-12-29). */
-const alikeWhole = (a: string, b: string): number => Math.max(like(a, b), sound(a).length >= 3 && sound(b).length >= 3 ? like(sound(a), sound(b)) * 0.97 : 0)
+/** How alike two names are when their words run together or split: "Lambo SPM" and "lampOS PM" (measured, 2026-12-29). Below
+ *  [least] it is any number below it. */
+function alikeWhole(a: string, b: string, least = 0): number {
+  const one = sound(a), other = sound(b), whole = atMost(a, b) >= least ? like(a, b) : 0
+  return one.length >= 3 && other.length >= 3 && atMost(one, other) * 0.97 >= least ? Math.max(whole, like(one, other) * 0.97) : whole
+}
 
 /** A number comes as a word in both languages: "builder two b", "Builder hai B". */
 const NUMBERS = new Map(['zero không', 'one một', 'two hai', 'three ba', 'four bốn', 'five năm', 'six sáu', 'seven bảy', 'eight tám', 'nine chín', 'ten mười', 'eleven', 'twelve']
@@ -272,16 +297,19 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
     if (!telling(phrase.join(' ')).length) continue
     for (const agent of nearest(alive, names, weigh, phrase.join(' '))) take(agent, phrase.join(' '), 0.95)
   }
+  /** So many words from a place on, as they are compared: the same for every name. */
+  const windows = words.map(() => [] as Array<{ said: string; heard: string }>)
+  const windowAt = (from: number, length: number): { said: string; heard: string } => windows[from][length] ??= { said: words.slice(from, from + length).map(counted).join(''), heard: words.slice(from, from + length).join(' ') }
   for (const agent of alive) {
     const name = names.get(agent.id)!
     for (const form of new Set([name.say, name.full])) {
       const whole = joined(form), size = tokens(form).length
       for (let from = 0; from < words.length; from++) for (let length = 1; length <= Math.min(size + 2, words.length - from); length++) {
-        const window = words.slice(from, from + length), said = window.map(counted).join(''), heard = window.join(' ')
+        const { said, heard } = windowAt(from, length)
         // A name of one word may be a word like any other: "do not touch it".
         if (said === whole) take(agent, heard, size > 1 || stands(from) || words[from + length] === 's' ? 1 : 0.7)
         else if (whole.length >= 6 && Math.abs(said.length - whole.length) <= whole.length * 0.35) {
-          const alike = alikeWhole(said, whole)
+          const alike = alikeWhole(said, whole, 0.64)
           if (alike >= 0.78 || (alike >= 0.64 && length > 1 && stands(from) && sound(said)[0] === sound(whole)[0])) take(agent, heard, SURE + alike * 0.15)
         } else if (length === 1 && size === 1 && stands(from) && sameWord(said, whole)) take(agent, said, SURE)
       }
