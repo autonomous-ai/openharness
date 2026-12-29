@@ -107,11 +107,10 @@ export function openAsksBack(talk: Talking): AsksBack {
     if (turn.meant !== undefined) return sayBack(turn, d, { option: turn.meant, sure: false })
     // They said not to something, and the thing itself is not offered again: what they said is.
     if (saysNot(turn.heard) && !isYesOrNo(turn.heard)) return await askWhether(turn, d)
-    const both = d.options.length === 2 && d.options.every((one) => tongueOf(one) === talk.tongue) ? bothSaid(d.options, talk.tongue) : undefined
-    if (d.options.length === 2) return await talk.finish(turn, both ?? (questionsIn(d.spoken) || d.spoken), { asks: d.id, isBack: true })
-    const all = d.options.map(bareOption).join()
-    const text = all.length <= 2 * BACK_LETTERS && tongueOf(all) === talk.tongue ? optionsSaid(d.options, talk.tongue)
-      : await askShort(turn, d, 'Asking which, short and in their language', `Ask them which of these they want, as one question: ${d.options.map((option) => `"${option}"`).join(', ')}.`)
+    const isTheirs = d.options.every((one) => tongueOf(one) === talk.tongue), all = d.options.map(bareOption).join()
+    const both = !isTheirs ? undefined : d.options.length === 2 ? bothSaid(d.options, talk.tongue) : all.length <= 2 * BACK_LETTERS ? optionsSaid(d.options, talk.tongue) : undefined
+    const text = both ?? (d.options.length === 2 && tongueOf(d.spoken) === talk.tongue ? undefined
+      : await askShort(turn, d, 'Asking which, short and in their language', `Ask them which of these they want, as one question: ${d.options.map((option) => `"${option}"`).join(', ')}.`))
     talk.trace({ id: turn.step, code: turn.code })
     await talk.finish(turn, text ?? (questionsIn(d.spoken) || d.spoken), { asks: d.id, isBack: true })
   }
@@ -138,8 +137,11 @@ export function openAsksBack(talk: Talking): AsksBack {
   /** Is it to the one before them? By what would go out: their own words. A yes or a no alone says nothing by itself, so the question is
    *  put once more, and it is that they answer. "Yes to the lamps?" had come of an "Okay" somewhere in it, and the "Sure" to that sent an
    *  option that nobody had said (2026-12-29). */
-  const askWhether = (turn: Answering, d: Decision): Promise<void> => (isYesOrNo(turn.heard) || agrees_(turn.heard) ? talk.finish(turn, d.spoken, { asks: d.id })
-    : talk.finish(turn, tellSaid(talk.nameOf(d.agent), turn.heard, talk.tongue), { offer: { agent: d.agent, words: turn.heard, decision: d.id } }))
+  const askWhether = async (turn: Answering, d: Decision): Promise<void> => {
+    if (!isYesOrNo(turn.heard) && !agrees_(turn.heard)) return await talk.finish(turn, tellSaid(talk.nameOf(d.agent), turn.heard, talk.tongue), { offer: { agent: d.agent, words: turn.heard, decision: d.id } })
+    const again = tongueOf(d.spoken) === talk.tongue ? undefined : await askShort(turn, d, 'The question once more, in their language', `Ask them this once more, as one question: "${questionsIn(d.spoken) || d.spoken}"`)
+    await talk.finish(turn, again ?? d.spoken, { asks: d.id })
+  }
   /** What would end a whole project is said back first, with its name: it goes with their yes. */
   const askEnding = (turn: Answering, { agent, words, decision }: { agent: string; words: string; decision?: string }, heardBySession = false): Promise<void> =>
     talk.finish(turn, endSaid(words, talk.nameOf(agent), talk.tongue, talk.namesIn(words)), { offer: { agent, words, ...(decision && { decision }) }, ...(turn.asked && { asks: turn.asked.id }), heardBySession })

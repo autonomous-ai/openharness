@@ -124,3 +124,15 @@ it.each([['yes', LAMPS, /Yes, ship it/], ['no', LAMPS, /No, hold it/], ['dark gr
   const text = await say(words); if (!GOT().length && /\?$/.test(text)) await say('yes')
   expect(GOT().join()).toMatch(goes)
 })
+it('P10 in a talk in the other language both are asked in that one, by the model, and none is put forward', async () => {
+  await puts_(COLOUR); mind = ((text: string) => (/At most ten words/.test(text) ? '<say>Xanh đậm hay xanh nhạt?</say>' : '<say>Ừ.</say>')) as unknown as typeof mind
+  expect(await say('ừ làm đi')).toBe('Xanh đậm hay xanh nhạt?')
+  await say('ừ'); expect(GOT()).toEqual([])
+})
+it('P11 and so is the question itself, where their yes may have been to something else', async () => {
+  await puts_(LAMPS); mind = ((text: string) => (/At most ten words/.test(text) ? '<say>Gửi bản mới cho khách tám giờ sáng mai nhé?</say>' : '<say>Bốn chỗ sửa.</say>')) as unknown as typeof mind
+  reader.add('Shelf'); await say('bảo Shelf chờ tới mai nhé'); const sent = GOT().length
+  const text = await say('ừ')
+  expect(GOT().slice(sent).filter((one) => /ship it/i.test(one)).length === 0 || /đã|gửi rồi|xong/i.test(text)).toBe(true)
+  expect(text).not.toMatch(/Ship it to customers/)
+})
