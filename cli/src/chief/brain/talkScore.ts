@@ -118,6 +118,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
       setImmediate(() => talk?.line({ said: { id: clip.id, ok: true } }))
       return true
     },
+    volume: async (level = 8) => level,
     end: async (missed) => heard(missed ? 'missed' : 'ended'),
     send: async ({ agentId, text }) => { sent.push({ name: nameOf(agentId), text }); write(agentId, text); return { ok: true } },
   }

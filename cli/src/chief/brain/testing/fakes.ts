@@ -78,11 +78,19 @@ export class FakeDevices implements Devices {
   private seen = 0
 
   async light(waiting: number): Promise<void> { this.lights.push(waiting); this.wake() }
+  level: number | undefined = 8
+  /** How loud each clip was. */
+  readonly loud: Array<number | undefined> = []
+  async volume(level?: number): Promise<number | undefined> {
+    if (level !== undefined && this.level !== undefined) this.level = level
+    return this.level
+  }
   /** Whether the Pro takes a clip. */
   takes: (clip: ChiefClip) => boolean = () => true
   async say(clip: ChiefClip): Promise<boolean> {
     if (!this.takes(clip)) return false
     this.clips.push(clip)
+    this.loud.push(this.level)
     this.wake()
     return true
   }

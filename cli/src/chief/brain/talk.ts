@@ -14,12 +14,12 @@ import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, readState } from '../../lib/secureState.js'
 import { redact } from '../listen/redact.js'
 import type { ChiefAgent, ChiefLine, Decision, Devices, Log, Reader, Trace } from '../types.js'
-import { EXCHANGES, LATELY_MS, oneLine, openBrief, took, type Exchange, type Talked } from './brief.js'
+import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, openBrief, took, type Exchange, type Talked } from './brief.js'
 import { alike, isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
 import type { Delivery, Turn } from './deliver.js'
 import {
-  asksBackground, asksOptions, asksPicture, asksSent, asksView, isAnswer, isFinal, isNoise, isOrder, isQuestion, isRetry, meant, needsThought, plain, shortOf, tongueOf, understood, viewOf, within, wrongTongue,
+  asksBackground, asksOptions, asksPicture, asksSent, asksStatus, asksView, isAnswer, isFinal, isNoise, isOrder, isQuestion, isRetry, meant, needsThought, plain, shortOf, tongueOf, understood, viewOf, within, wrongTongue,
   type Choice, type Put, type Tongue,
 } from './heard.js'
 import { handles, mentioned, named } from './names.js'
@@ -28,9 +28,10 @@ import { stamp } from './page.js'
 import { holdLooks } from './reason.js'
 import { openSecond, type Reason } from './second.js'
 import { SessionFailed, type Run, type Session } from './session.js'
-import { arrivedSaid, backSaid, bareOption, behindSaid, countSaid, firstSaid, glanceSaid, isBehind, nothingSaid, optionsSaid, outcomeSaid, questionsIn, sayable, withoutClaims, SAID, type Behind } from './speech.js'
+import { arrivedSaid, backSaid, bareOption, behindSaid, countSaid, firstSaid, glanceSaid, isBehind, nothingSaid, optionsSaid, outcomeSaid, plainest, questionsIn, sayable, tooMuch, withoutClaims, MOST_LETTERS, SAID, type Behind } from './speech.js'
 import { untraced } from './steps.js'
 import { messageLine } from './tools.js'
+import { loudness, setLoudness, type Loudness } from './volume.js'
 
 export interface Talk {
   line(line: ChiefLine): void
@@ -74,8 +75,10 @@ interface Answering extends Turn {
   /** The model is theirs until they are answered: called at the end. */
   release: Array<() => void>
 }
-/** What Chief says, and what it comes from. */
-interface Words { text: string; listen: boolean; answers?: string; from: string[]; decision?: string; code?: string[]; put?: Put }
+/** What Chief said last. [put]: the option of the decision on the table that it put forward with that. */
+interface Before { text: string; at: number; listen: boolean; put?: Put; step: string }
+/** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
+interface Words { text: string; listen: boolean; answers?: string; from: string[]; decision?: string; code?: string[]; put?: Put; keeps?: Before }
 
 export function openTalk({ folder, reader, decisions, notes, delivery, devices, session, reason, log, now = Date.now, trace = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }) }: {
   folder: string
@@ -102,8 +105,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
   let unheard: Exchange[] = past.slice(-EXCHANGES)
   let tongue: Tongue = past.reduce<Tongue>((before, one) => tongueOf(one.heard, before), 'en')
   let table: { id: string; at: number } | undefined
-  /** What Chief said last. [put]: the option of the decision on the table that it put forward with that. */
-  let before: { text: string; at: number; listen: boolean; put?: Put; step: string } | undefined
+  let before: Before | undefined
   let current: Answering | undefined
   let glancing: AbortController | undefined
   // Anywhere: a Pro still holds the clips of a Chief that ended a moment ago, and refuses another by one of their numbers.
@@ -129,7 +131,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     const d = table && now() - table.at < TABLE_MS ? decisions.get(table.id) : undefined
     return d && isOpen(d) && d.how !== 'later' ? d : undefined
   }
-  const recent = (): typeof before => (before && now() - before.at < TABLE_MS ? before : undefined)
+  const recent = (): Before | undefined => (before && now() - before.at < TABLE_MS ? before : undefined)
   /** They have heard this one: a "yes" is about it. */
   const lay = (d: Decision): void => {
     table = { id: d.id, at: now() }
@@ -162,7 +164,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
   /** The clip it was said in, once the Pro took it. */
   const speak = async (words: Words): Promise<number | undefined> => {
     const said = send(words)
-    before = { text: words.text, at: now(), listen: words.listen, step: said.step, ...(words.put && { put: words.put }) }
+    before = words.keeps ? { ...words.keeps, at: now() } : { text: words.text, at: now(), listen: words.listen, step: said.step, ...(words.put && { put: words.put }) }
     if (await said.taken) return said.clip
     log(`talk: the Pro did not take what Chief had to say (${words.text.length} letters)`)
     // They never heard it: a "yes" that comes next is not about this.
@@ -292,6 +294,8 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       if (asksOptions(heard) && short.length <= 2 * BACK_LETTERS && tongueOf(short) === tongue) return did('they ask what they can choose from', () => finish(turn, optionsSaid(asked.options, tongue)))
     }
     const named = mentioned(reader.agents(), heard)
+    const loud = named.length || isOrder(heard) ? undefined : loudness(heard, asked)
+    if (loud) return did('they speak of how loud Chief is: it is set, then said', () => turnUp(turn, loud))
     const sent = asksSent(heard, named.map((one) => one.heard))
     if (sent) return did('they ask whether their words arrived: answered from what the delivery said', () => finish(turn, arrived(sent.of === undefined ? undefined : named.find((one) => one.heard === sent.of)!.agent.id)))
     const short = shortOf(heard)
@@ -315,6 +319,19 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       return did('they want nothing: nothing is said', () => devices.end())
     }
     return false
+  }
+
+  /** As loud as they want it. What they were asked stays before them, and what they could not hear is said again. */
+  const turnUp = async (turn: Answering, wanted: Loudness): Promise<void> => {
+    const last = recent()
+    const { said, clear, level } = await setLoudness(devices, wanted, tongue)
+    if (turn.spoken || turn.signal.aborted) return
+    turn.spoken = true
+    const again = wanted === 'unheard' && level !== undefined && last ? last.text : undefined
+    const text = sayable(again === undefined ? said : clear ? again : `${said} ${again}`)
+    keep({ ...exchange(turn, text), ms: now() - turn.since }, false)
+    const listen = last?.listen === true && (again !== undefined || turn.asked !== undefined)
+    await speak({ text, listen, answers: turn.id, keeps: last, from: [turn.step], decision: turn.asked?.id, code: [level === undefined ? 'the Pro did not say how loud it is' : `the volume is ${level} of 10`] })
   }
 
   /** What the model answers, held to what was done. */
@@ -390,6 +407,18 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
           if (!reply.text) code.push('still nothing was done, so they are told that')
           reply.text ||= SAID.unsent[tongue]
         }
+      }
+    }
+    // Said whole or not at all: a sentence that was cut told them half (their first quarter of an hour, 2026-12-29).
+    const isOwners = !acting && !background && !told.view && (asksStatus(heard) || asksPicture(heard))
+    const why = turn.spoken || !reply.text ? undefined : isOwners ? tooMuch(reply.text, heard) : reply.text.length > MOST_LETTERS ? 'That is too long to listen to.' : undefined
+    if (why) {
+      code.push(`${why} It is asked for once more, shorter`)
+      const shorter = await ask(`${why} Say it again in two short sentences, 25 words in all${isOwners ? `: what they can use or see now, then what comes next or is stuck. ${EVERYDAY}` : ', the answer first. A question you asked them stays, at the end.'}`)
+      if (shorter.text) reply = shorter
+      if (isOwners && tooMuch(reply.text, heard)) {
+        code.push('it still is, so only its plain sentences are said, two at most')
+        reply.text = plainest(reply.text, heard)
       }
     }
     if (reply.text && !turn.spoken && wrongTongue(reply.text, tongue)) {
@@ -483,7 +512,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     try {
       const said = (await reader.read(agent.id, { limit: 14 })).filter((one) => one.from !== 'tool').slice(-4)
       const asking = `They touched ${name} on the screen. In one sentence: what is it doing now, or what did it finish last?\n${brief.line(agent)}\nIts newest messages:\n${said.map((one) => messageLine(one, name, 600)).join('\n') || 'none'}\n`
-        + `Say it in one plain sentence of at most 20 words that begins with "${name}", in ${tongue === 'vi' ? 'Vietnamese' : 'English'}. Nothing of another agent, nothing of what waits for them, no question. Call no tool.`
+        + `Say it in one plain sentence of at most 20 words that begins with "${name}", in ${tongue === 'vi' ? 'Vietnamese' : 'English'}. Nothing of another agent, nothing of what waits for them, no question. ${EVERYDAY} Call no tool.`
       const step = trace({ kind: 'talk', title: `Looking up ${name}`, from: [from], prompt: 'talk', in: asking, agent: agent.id })
       let text = ''
       let how = 'the model did not answer at once: code says it from what the agent wrote last'

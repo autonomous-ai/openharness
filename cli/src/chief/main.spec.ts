@@ -27,7 +27,7 @@ describe('Chief, joined', () => {
       return { line: (line) => { happened.push(`heard ${JSON.stringify(line)}`) }, close: async () => { happened.push('brain closed') } }
     },
     openChief: (line) => { happened.push('stream'); hear = line; return { close: () => { happened.push('stream closed') } } },
-    devices: { light: async () => {}, say: async () => true, end: async () => {}, send: async () => ({ ok: true }) },
+    devices: { light: async () => {}, say: async () => true, end: async () => {}, volume: async () => 10, send: async () => ({ ok: true }) },
     keys: async () => {},
     ...given,
   })

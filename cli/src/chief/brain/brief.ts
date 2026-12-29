@@ -7,7 +7,7 @@ import { errorKind } from '../../lib/log.js'
 import type { ChiefAgent, Decision, Log, Reader } from '../types.js'
 import type { Decisions } from './decisions.js'
 import type { Turn } from './deliver.js'
-import { asksDecided, asksPicture, asksStuck, asksView, type Tongue } from './heard.js'
+import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, content, type Tongue } from './heard.js'
 import { letters, named, namesOf, type Name } from './names.js'
 import type { Notes } from './notes.js'
 import { isBehind, type Behind } from './speech.js'
@@ -28,6 +28,9 @@ export const LATELY_MS = 24 * 60 * 60_000
 /** A pause this long and they are talking again, not still. */
 const PAUSE_MS = 10 * 60_000
 const NEWS = 8
+
+/** How work is told to the person whose it is. They were told of "three failing specs" (2026-12-29). */
+export const EVERYDAY = 'Everyday words: nothing of tests, branches, commits, parts of the code, or who is doing which.'
 
 /** [sent]: what the delivery to each agent answered. [view]: they had heard what Chief would do. */
 export interface Exchange { t: string; heard: string; said: string; table?: string; sent?: Array<{ agent: string; ok: boolean; held?: boolean }>; ms?: number; view?: true; /** The agent they touched, by name, when that was their question. */ tap?: string }
@@ -188,6 +191,16 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         text += `They do not know what this is about. ${background.order ? `What ${background.who} was asked: "${background.order}" ` : ''}${background.wrote ? `What it wrote that needs them: "${background.wrote}" ` : ''}\n`
           + 'Tell them in two short sentences who asks and what that is for, and why it came to them. Then put the question again in other, simpler words. At most 35 words in all. No tool.\n'
       }
+      const isStatus = asksStatus(turn.heard)
+      if (isStatus) {
+        const words = new Set(content(turn.heard))
+        const [its] = projects.map((part) => { const own = content(/^## (.*)/.exec(part)?.[1] ?? ''); return { part, all: own.length, shared: own.filter((word) => words.has(word)).length } })
+          .filter(({ shared, all }) => shared > 0 && shared * 2 >= all).sort((a, b) => b.shared - a.shared)
+        text += 'They ask how this stands, and they own it: they do not build it. In at most two short sentences, 30 words in all: what is new that they can use or see, then what comes next and when, or what is stuck. '
+          + `Leave out what nobody has said. ${EVERYDAY}\n${its ? `Your page on it:\n${its.part.trim()}\n` : ''}`
+      } else if (asksMore(turn.heard) && !asked && turn.before) {
+        text += `They want more of what you said last: "${turn.before}" Two or three more short sentences on that same work, 35 words in all, and nothing you have said already. ${EVERYDAY}\n`
+      }
       // Its own pick is in nothing the model reads until they ask for it.
       const viewed = asksView(turn.heard) ? (asked ? [asked] : waiting.slice(0, 3)) : []
       if (viewed.length) text += `They ask what you would do. ${viewed.map((d) => `On ${d.id} your own view is "${d.options[d.pick]}": ${d.why}`).join(' ')}\n`
@@ -196,7 +209,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         const order: Partial<Record<ChiefAgent['state'], [rank: number, did: string]>> = { failed: [0, 'failed'], asking: [1, 'asks'], idle: [2, 'finished'] }
         const news = agents.filter((agent) => Date.parse(agent.at) > from && order[agent.state]).sort((a, b) => order[a.state]![0] - order[b.state]![0]).slice(0, NEWS)
         text += 'They ask for the whole picture, not about one agent. They are told by someone else how many decisions wait, so do not count them. '
-          + `In one sentence, say the one thing that matters most of what is new since you last talked, ${stamp(from)}:\n`
+          + `In one sentence, say the one thing that matters most of what is new since you last talked, ${stamp(from)}. ${EVERYDAY}\n`
           + `${news.map((agent) => `- ${nameOf(agent.id)} ${order[agent.state]![1]} at ${stamp(agent.at)}: "${lastWords.get(agent.id)?.text ?? ''}"`).join('\n') || '- No agent has finished or failed since.'}\n`
       } else if (asksDecided(turn.heard)) {
         text += `They ask what they decided or ordered themselves: it is in <done>. The last: ${done.at(-1)?.[2] ?? 'nothing in the last day'}\n`

@@ -5,6 +5,7 @@ import type { ChiefAgent, ChiefClip, Decision, Step, Trace } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
+import { stamp } from './page.js'
 import { untilFree } from './reason.js'
 import { SessionFailed, type AskOptions, type Session } from './session.js'
 import type { Behind } from './speech.js'
@@ -604,6 +605,92 @@ describe('the questions a chief of staff is asked', () => {
     expect((await say('where is Site now')).text).toBe('Site finished the price page this morning.')
     expect(asked[1]).toMatch(/\nAnswer in English\.$/)
   })
+})
+
+describe('how loud it is', () => {
+  it('is theirs to say, and the answer comes at the new level (the owner\'s first try)', async () => {
+    devices.level = 5
+    for (const [words, text, level] of [
+      ['louder', 'Louder now.', 7], ['speak up', 'Louder now.', 9], ['max volume', 'That is as loud as I go.', 10], ['louder', 'That is as loud as I go.', 10],
+      ['quieter', 'Quieter now.', 8], ['volume three', 'Volume 3.', 3], ['nhỏ lại', 'Nhỏ hơn rồi.', 1], ['nhỏ lại', 'Đây là nhỏ nhất rồi.', 1], ['to lên', 'To hơn rồi.', 3],
+    ] as const) {
+      expect(await say(words), words).toMatchObject({ text, listen: false })
+      expect(devices.loud.at(-1), words).toBe(level)
+    }
+    expect(asked).toEqual([])
+  })
+
+  it('leaves what they were asked where it was: their next yes is to that', async () => {
+    const beta = open(site, 'Open the beta to everyone tonight?', { options: ['Yes', 'Keep it closed'] })
+    await tap()
+    expect(await say('louder')).toMatchObject({ text: 'Louder now.', listen: true })
+    expect(await say("I can't hear you")).toMatchObject({ text: `That is as loud as I go. ${beta.spoken}`, listen: true })
+    expect((await say('say that again')).text).toBe(beta.spoken)
+    await say('quieter')
+    expect((await say('yes')).text).toBe('Sent.')
+    expect(asked).toEqual([])
+  })
+
+  it('says the last thing again, louder, when they could not hear it', async () => {
+    devices.level = 6
+    mind = () => 'Site is testing the new sign-in.'
+    await say('what is Site doing')
+    expect(await say("sorry, I can't hear you")).toMatchObject({ text: 'Site is testing the new sign-in.', listen: false })
+    expect(devices.loud).toEqual([6, 8])
+    expect(asked).toHaveLength(1)
+  })
+
+  it('is said to be out of reach when no Pro answers, and is not claimed', async () => {
+    devices.level = undefined
+    expect((await say('louder')).text).toBe('I could not change how loud I am.')
+    devices.volume = async () => { throw new Error('gone') }
+    expect((await say('to lên')).text).toBe('Chưa chỉnh được âm lượng.')
+  })
+})
+
+describe('how a piece of work stands', () => {
+  const update = 'Give me an update on the harness pro design that we are doing'
+  const inside = "The design is moving: Chief's talk part is done and pushed, quick answers need no model, and the step-by-step tracing is pushed but not yet seen on the monitor page. The lead is fixing the louder voice and three failing specs, and after that the branch goes to main."
+  const plain = 'You can talk to Chief on the Pro since this morning, and it answers at once. A louder voice comes tonight.'
+
+  it('is told as its owner wants it: new, next and stuck, in two short sentences that come to their end (the owner\'s first try)', async () => {
+    const at = stamp(Date.now())
+    notes.writePage(`## Harness Pro\n- Chief answers on the Pro since this morning (${at})\n- Next: a louder voice, tonight (${at})\n\n## Shop\n- The first orders came in (${at})\n`)
+    const said = [inside, plain]
+    mind = () => said.shift()!
+    expect(await say(update)).toMatchObject({ text: plain, listen: false })
+    expect(asked[0]).toMatch(/what is new that they can use or see, .*what comes next and when, .*what is stuck/s)
+    // What is known of that work stands right there, and nothing of the rest.
+    expect(asked[0].slice(asked[0].indexOf('They ask how this stands'))).toMatch(/Chief answers on the Pro since this morning.*Next: a louder voice/s)
+    expect(asked[0].slice(asked[0].indexOf('They ask how this stands'))).not.toContain('first orders')
+    expect(asked[1]).toMatch(/two short sentences/)
+  })
+
+  it('is not asked for twice when it is short and plain, and is cut to what is plain when it never is', async () => {
+    mind = () => plain
+    expect((await say(update)).text).toBe(plain)
+    expect(asked).toHaveLength(1)
+    mind = () => 'The Pro speaks louder now. Three specs still fail on the branch. The rest comes tonight, once the owner has heard it. Then it ships.'
+    expect((await say(update)).text).toBe('The Pro speaks louder now. The rest comes tonight, once the owner has heard it.')
+    expect(asked).toHaveLength(3)
+  })
+
+  it('gives more when they ask for more', async () => {
+    mind = () => plain
+    await say(update)
+    mind = () => 'The light shows when it listens. Three more voices are on the way.'
+    expect((await say('tell me more')).text).toBe('The light shows when it listens. Three more voices are on the way.')
+    expect(asked[1]).toContain('They want more of what you said last')
+  })
+})
+
+it('asks for a shorter answer before it cuts one that is longer than a clip', async () => {
+  const long = Array.from({ length: 6 }, (_, i) => `Part ${i} of the answer is one more sentence that is rather long.`).join(' ')
+  const said = [long, 'All six parts are done.', long, long]
+  mind = () => said.shift()!
+  expect((await say('how many parts are done')).text).toBe('All six parts are done.')
+  expect((await say('and which are they')).text).toBe(long.split('. ').slice(0, 3).join('. ') + '.')
+  expect(asked).toHaveLength(4)
 })
 
 describe('the model is theirs', () => {

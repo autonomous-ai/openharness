@@ -276,6 +276,23 @@ export function asksSent(text: string, names: string[]): { of?: string } | undef
   }
   return undefined
 }
+const STATUS = [
+  /(?:^| )(?:update|status|progress|news|latest|report|summary|overview|rundown) (?:on|of|about|for|with|from) \p{L}/u, /^(?:so |and )?how(?: s| is| are) (?!you)\p{L}.*$/u, /^(?:so |and )?where (?:are|do) we (?:at |stand |be )?(?:with|on) /u,
+  /(?:^| )what(?: s| is) (?:new|the latest|happening|going on|the status|the state) (?:with|on|in|of) \p{L}/u, /^how far (?:is|are|along|did) /u, /\p{L} (?:tới|đến) đâu(?: rồi)?$/u, /\p{L} (?:sao|thế nào|ra sao) rồi$/u, /(?:^| )(?:tình hình|tiến độ|cập nhật)(?: về)? \p{L}/u, /\p{L} có gì mới(?: không)?$/u,
+]
+/** They ask how one piece of work stands, as its owner: what is new, what comes next, what is stuck. */
+export const asksStatus = (text: string): boolean => !asksPicture(text) && STATUS.some((one) => one.test(plain(text)))
+const MORE = whole([
+  '(?:(?:can|could) you )?(?:tell|give|say)(?: me)?(?: a (?:bit|little))? more(?: (?:about|on|of) (?:it|that|this))?', '(?:(?:some|a (?:bit|little)|any) )?more(?: (?:details?|info|information|about (?:it|that|this)|on (?:it|that|this)))?', 'more please', '(?:the )?details', '(?:go|carry) on', 'go into (?:more )?detail', 'what else(?: is there)?', '(?:and )?anything else', 'and(?: then)?', 'continue',
+  '(?:nói|kể|cho|cho biết)(?: rõ| kỹ)? thêm(?: (?:về (?:nó|cái đó|việc đó)|chút|một chút))?', '(?:nói )?(?:chi tiết|rõ|kỹ) hơn(?: (?:chút|một chút))?', 'thêm', 'chi tiết', '(?:còn )?gì nữa(?: không)?', 'còn gì(?: nữa)?(?: không)?', 'tiếp', 'rồi sao(?: nữa)?',
+].join('|'))
+/** They want more of what was just said. */
+export const asksMore = (text: string): boolean => MORE.test(meant(text).join(' ')) || MORE.test(plain(text))
+/** What only those who build it say. */
+const BUILDERS = /\b(?:specs?|unit tests?|e2e|test suites?|branch(?:es)?|commits?|committed|merged?|merging|rebas(?:ed?|ing)|refactor(?:s|ed|ing)?|pull requests?|PRs?|repos?|repositor(?:y|ies)|CI|lint(?:er|ing)?|endpoints?|payloads?|schemas?|stack traces?|push(?:ed|ing)|TypeScript|APIs?|SDK|JSON|HTTP|regex|codebase)\b/g
+/** The words of [text] that only those who build it say, but for those the person says themselves. */
+export const buildersWords = (text: string, heard: string): string[] => { const theirs = new Set(plain(heard).split(' ')); return [...new Set(text.match(BUILDERS) ?? [])].filter((word) => !plain(word).split(' ').some((one) => theirs.has(one))) }
+
 const BACKGROUND = whole([
   '(?:sorry )?what (?:are you|is this|s this|is it|s it|was this) (?:talking about|on about|asking about|all about|about|for)', '(?:sorry )?what(?: s| is) this(?: again| now)?', 'what do you mean(?: by that| exactly)?', '(?:what s |what is |give me |tell me |i need )?(?:some |more |the |a bit of )?(?:context|background)(?: please)?',
   'who(?: s| is) (?:this|that|asking|it)(?: for| from| about)?', 'why (?:are you|do you|is it|are they|does it|is this) (?:asking|ask|asks|coming)(?: me| to me)?(?: this| that)?', 'why me',

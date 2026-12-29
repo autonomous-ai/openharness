@@ -4,7 +4,7 @@
  * no tool to send with).
  */
 import type { ChiefState } from '../types.js'
-import type { Tongue } from './heard.js'
+import { buildersWords, type Tongue } from './heard.js'
 
 /** What came of words for one agent, with the name the person knows it by. */
 export interface Told { who: string; ok: boolean; held?: boolean; reason?: string; name?: true }
@@ -169,6 +169,21 @@ export function arrivedSaid(last: { who: string[]; how: 'has' | 'held' | 'not' }
   const who = some(last.who, tongue === 'vi' ? 'và' : 'and', (n) => tongue === 'vi' ? `${n} agent khác` : `${n} others`), one = last.who.length === 1
   if (tongue === 'vi') return last.how === 'has' ? `Rồi, ${who} nhận được rồi.` : last.how === 'held' ? `Chưa: ${who} đang bận, làm xong sẽ nhận được.` : `Chưa, chưa gửi được cho ${who}.`
   return last.how === 'has' ? `Yes, ${who} ${one ? 'has' : 'have'} it.` : last.how === 'held' ? `Not yet: ${who} ${one ? 'is' : 'are'} busy, and ${one ? 'gets' : 'get'} it when ${one ? 'it finishes' : 'they finish'}.` : `No, it did not reach ${who}.`
+}
+
+/** What an owner listens to when they ask how work stands: two sentences, and time to say how many decisions wait before it. */
+const STATUS = { sentences: 2, letters: 165 }
+/** How work stands, when it is more than they listen to or in the words of those who build it: what is wrong with it. */
+export function tooMuch(text: string, heard: string): string | undefined {
+  const builders = buildersWords(text, heard)
+  if (builders.length) return `They do not know what ${builders.slice(0, 3).map((word) => `"${word}"`).join(', ')} means.`
+  return text.length > STATUS.letters || sentences(text).length > STATUS.sentences ? 'That is too long to listen to.' : undefined
+}
+/** What is left of it when the model does not get it right: the first sentences that are plain, if any is. */
+export function plainest(text: string, heard: string): string {
+  const all = sentences(text)
+  const plain = all.filter((one) => !buildersWords(one, heard).length)
+  return sayable((plain.length ? plain : all).slice(0, STATUS.sentences).join(' '), STATUS.letters)
 }
 
 /** One agent in a sentence of code's own, when the model's does not come at once: [words] is the last thing it wrote. */

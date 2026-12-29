@@ -113,6 +113,9 @@ export interface Devices {
   say(clip: ChiefClip): Promise<boolean>
   /** Nothing to say. [missed]: nothing could be made of what was heard, so the microphone may open again. */
   end(missed?: boolean): Promise<void>
+  /** How loud Chief is on the Pro they spoke to, 1 to 10: sets [level], which is kept and holds from the next clip on, or only
+   *  tells. The level that holds now; undefined with no Pro. */
+  volume(level?: number): Promise<number | undefined>
   /** What really happened to words sent to an agent. `held`: it takes them when its turn ends. [machine]: where it is, for one
    *  on another computer just after a start. */
   send(to: { agentId: string; text: string; machine?: string }): Promise<{ ok: boolean; held?: boolean; reason?: string }>

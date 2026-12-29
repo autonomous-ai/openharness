@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { against, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, optionOf, saysWhat, shortOf, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksOptions, isFinal, type Put } from './heard.js'
+import { against, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, optionOf, saysWhat, shortOf, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isFinal, type Put } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -160,6 +160,20 @@ it('what cannot be taken back is known by its kind and by its words, and not doi
   expect(isFinal(of('design', ['Yes, and drop the old tables', 'No']), { option: 0, sure: true })).toBe(true)
   expect(isFinal(of('design', ['Blue', 'No, delete both']), { option: 1, sure: true, not: true })).toBe(true)
   expect(isFinal(of('design', ['Blue', 'White']), { option: 0, sure: true })).toBe(false)
+})
+
+it('they want more of it', () => all(asksMore,
+  ['tell me more', 'more', 'more details please', 'go on', 'what else', 'and then?', 'can you say more about that', 'chi tiết hơn', 'nói thêm đi', 'còn gì nữa không', 'kể thêm đi'],
+  ['one more', 'no more', 'tell Docs more', 'give me an update', 'yes', 'more pictures on the page', 'what do you think']))
+
+it('how a piece of work stands', () => all(asksStatus,
+  ['Give me an update on the harness pro design that we are doing', 'how is the shop', "how's the new site coming along", 'where are we with the beta', "what's new with Docs", 'status of the launch', 'how far is Cleaner', 'bản beta tới đâu rồi', 'tình hình bản beta', 'cập nhật về trang giá'],
+  ["what's going on", 'how is it going', 'how are you', 'give me an update', 'why is the shop stuck', 'yes', 'tell Docs to update the page', "what's Site doing"]))
+
+it('words of those who build it, but for those they say themselves', () => {
+  expect(buildersWords('Three specs fail on the branch, and the PR is not merged.', 'how is the beta')).toEqual(['specs', 'branch', 'PR', 'merged'])
+  expect(buildersWords('The new API answers in half the time.', 'how is the API')).toEqual([])
+  expect(buildersWords('You can try the new price page now. Payments come on Thursday.', 'how is the shop')).toEqual([])
 })
 
 it('they do not know what it is about', () => all(asksBackground,
