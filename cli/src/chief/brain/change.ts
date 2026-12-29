@@ -24,8 +24,11 @@ const HALTS = /(?:^| )(?:no|nope|nah|wait|not yet|không|khoan|nhầm)(?= |$)/u
 /** And these only where nothing else was asked since, or that in the same breath: "no" alone is its answer. */
 const HALT = /^(?:(?:no|nope|nah|wait|oh|sorry|actually|not yet|à|ơ|không|khoan|đã|nhầm|rồi)(?: |$))+$/u
 
+/** So does this, where nothing was asked since: "never mind", right after "Sent to Van!", was met with silence, and Van went on with it. */
+const NEVER = /^(?:(?:no|oh|ah|well|wait|sorry|actually|ok|okay|you know what|à|ơ|thôi) )*(?:never ?mind|forget (?:it|that|about (?:it|that))|bỏ đi|quên đi)(?: (?:it|that|then|please|now|nhé|đi))*$/u
+
 /** They stop what has just been sent, whatever else is before them: "wait, no", "undo that". */
-export const halts = (heard: string): boolean => { const words = plain(heard); return BACK.test(words) || (HALT.test(words) && HALTS.test(words)) }
+export const halts = (heard: string): boolean => { const words = plain(heard); return BACK.test(words) || NEVER.test(words) || (HALT.test(words) && HALTS.test(words)) }
 
 const asks = (d: Decision): string => `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''}`
 /** What of [heard] changes what was just sent ([last]). [asked]: what is before them since. [isFirst]: that was put in the same
@@ -42,7 +45,7 @@ export function changeOf(heard: string, last: Gone | undefined, asked: Decision 
       return { agents: last.agents, words: isVi ? `${wish}, thay cho câu trả lời vừa rồi.` : `${wish}, instead of my last answer.`, said: isVi ? `[curious] Nhắn ${who}: ${small}, thay cho câu trước nhé?` : `[curious] Shall I tell ${who}: ${small} instead?` }
     }
   }
-  if (!BACK.test(said) && !(HALT.test(said) && HALTS.test(said) && (asked === undefined || (isFirst && said !== 'wait' && !said.split(' ').every(isNo))))) return undefined
+  if (!BACK.test(said) && !(NEVER.test(said) && (asked === undefined || isFirst)) && !(HALT.test(said) && HALTS.test(said) && (asked === undefined || (isFirst && said !== 'wait' && !said.split(' ').every(isNo))))) return undefined
   const all = last.agents.length === 1 ? who : isVi ? 'họ' : 'them'
   return { agents: last.agents, words: isVi ? 'Khoan làm việc vừa rồi nhé, đổi ý rồi.' : 'Please wait with that: I changed my mind.', said: isVi ? `[curious] Nhắn ${all} khoan làm nhé?` : `[curious] Shall I tell ${all} to wait with it?` }
 }

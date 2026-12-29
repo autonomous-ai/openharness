@@ -15,7 +15,7 @@ it.each([undefined, oak])('another choice for the one they just answered, whatev
 
 it('nothing of the kind', () => {
   for (const words of ['no', 'yes', 'order it', 'no, wait for a price', 'not tonight', 'no, tomorrow', 'blue', 'okay', 'thanks', 'what about white?', 'the oak is fine']) expect(change(words, oak), words).toBeUndefined()
-  for (const words of ['yes', 'blue', 'never mind', 'thanks', 'that is all', 'what else', 'thôi', 'is it white?']) expect(change(words), words).toBeUndefined()
+  for (const words of ['yes', 'blue', 'thanks', 'that is all', 'what else', 'thôi', 'is it white?']) expect(change(words), words).toBeUndefined()
   expect(changeOf('cancel that', undefined, undefined, false, () => 'Van', 'en')).toBeUndefined()
   expect(changeOf('cancel that', { agents: [] }, undefined, false, () => 'Van', 'en')).toBeUndefined()
 })
@@ -38,4 +38,12 @@ it('the first words after "Sent!" and the next question are for that one only wh
   // "No wait" is for what was just sent, and "no" is not.
   const first = (heard: string) => changeOf(heard, { agents: ['van'], decision: van }, oak_, true, () => 'Van', 'en')?.said
   expect([first('no wait'), first('oh no'), first('no'), first('no no'), first('wait')]).toEqual(['[curious] Shall I tell Van to wait with it?', '[curious] Shall I tell Van to wait with it?', undefined, undefined, undefined])
+})
+
+it('"never mind" takes back what was just sent, where nothing was asked since', () => {
+  const said = (heard: string, asked?: Decision, isFirst = false) => changeOf(heard, { agents: ['van'], decision: undefined }, asked, isFirst, () => 'Van', 'en')?.said
+  for (const words of ['never mind', 'Nevermind.', 'forget it', 'oh, forget about it', 'actually, never mind that', 'thôi bỏ đi']) expect(said(words), words).toBe('[curious] Shall I tell Van to wait with it?')
+  // It may be to what was asked since: that is let go of then.
+  expect([said('never mind', van), said('never mind', van, true)]).toEqual([undefined, '[curious] Shall I tell Van to wait with it?'])
+  for (const words of ['never mind the rain', 'I will never forget it', 'forget the old photo', 'do you mind']) expect(said(words), words).toBeUndefined()
 })
