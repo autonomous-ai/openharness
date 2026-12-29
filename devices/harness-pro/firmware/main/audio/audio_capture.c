@@ -130,12 +130,17 @@ bool audio_capture_init(void)
 // before a 5 V amplifier). So at the DAC 60 is -16.5, 90 is -1.5, 93 is full scale and 100 is +3.5, where the peaks of a
 // loud clip are cut.
 #define BEEP_VOLUME 60
-// Chief's words have a volume of their own, which the computer sets. Speech may use all of it: its average is far under its
-// peaks, and it fades in.
-#define SPEECH_VOLUME 90
+// Chief's words have a volume of their own, which the computer sets: 60 until it does, and never over 75. At 90 the first
+// clip took a V3 board's power 200 ms in (2026-12-29: its peak 32113 of 32768, its rms 6559), as the beep had at 100.
+// Every clip before it had played at 60. What the board stands between the two is not measured.
+#define SPEECH_VOLUME 60
+#define SPEECH_VOLUME_MAX 75
 #define FADE_SAMPLES (AUDIO_SAMPLE_RATE / 100)   // 10 ms
 static atomic_uint s_speech_volume = SPEECH_VOLUME;
-void audio_speech_volume(unsigned percent) { atomic_store(&s_speech_volume, percent > 100 ? 100 : percent); }
+void audio_speech_volume(unsigned percent)
+{
+    atomic_store(&s_speech_volume, percent > SPEECH_VOLUME_MAX ? SPEECH_VOLUME_MAX : percent);
+}
 static int16_t s_tone[TONE_BLOCK_SAMPLES];
 
 // The amplifier is ours, not the codec driver's (#4851: the first beep after a new image once hung the V3 Pro inside
@@ -183,26 +188,40 @@ static void loudness(const int16_t *pcm, unsigned count, unsigned *peak, unsigne
     *rms = root;
 }
 
-// The supply while the amplifier draws, read every 40 ms on the speaker's own task (about 1 ms on the I2C bus; the DMA ring
-// holds 120 ms of sound). A chip that does not answer is left alone for the rest of the clip.
-typedef struct { unsigned vbus_mv, vsys_mv, limited, reads; bool lost; } supply_low_t;
-static void supply_watch(supply_low_t *low)
+// The supply while the amplifier draws, on the speaker's own task: read before the amplifier goes on and then every 20 ms
+// (about 1 ms on the I2C bus; the DMA ring holds 120 ms of sound). Each new low is said at once, so if the power goes the
+// last line is how far it had fallen. A chip that does not answer is left alone for the rest of the clip.
+#define VBUS_FALL_MV 250
+#define VSYS_FALL_MV 150
+#define NEW_LOW_MV 25
+typedef struct { unsigned vbus_first, vsys_first, vbus_mv, vsys_mv, limited, reads; bool limited_first, lost; } supply_low_t;
+// True when it falls: under where it stood before the amplifier drew, or the chip begins to hold the input current back.
+static bool supply_falls(supply_low_t *low, unsigned ms)
 {
     unsigned vbus, vsys;
     bool limited;
-    if (low->lost) return;
-    if (!power_supply(&vbus, &vsys, &limited)) { low->lost = true; return; }
-    if (!low->reads || vbus < low->vbus_mv) low->vbus_mv = vbus;
-    if (!low->reads || vsys < low->vsys_mv) low->vsys_mv = vsys;
+    if (low->lost) return false;
+    if (!power_supply(&vbus, &vsys, &limited)) { low->lost = true; return false; }
+    if (!low->reads++) {
+        low->vbus_first = low->vbus_mv = vbus;
+        low->vsys_first = low->vsys_mv = vsys;
+        low->limited_first = limited;
+        return false;
+    }
+    const bool news = vbus + NEW_LOW_MV <= low->vbus_mv || vsys + NEW_LOW_MV <= low->vsys_mv || (limited && !low->limited);
+    if (vbus < low->vbus_mv) low->vbus_mv = vbus;
+    if (vsys < low->vsys_mv) low->vsys_mv = vsys;
     low->limited += limited;
-    low->reads++;
+    if (news) ESP_LOGI(TAG, "chief supply ms=%u vbus_mv=%u vsys_mv=%u limited=%d", ms, vbus, vsys, limited);
+    return (limited && !low->limited_first) || vbus + VBUS_FALL_MV < low->vbus_first || vsys + VSYS_FALL_MV < low->vsys_first;
 }
 
 static bool play_tone(unsigned speech)
 {
     esp_codec_dev_sample_info_t fs = { .sample_rate = AUDIO_SAMPLE_RATE, .channel = 1, .bits_per_sample = 16 };
-    const unsigned volume = speech ? atomic_load(&s_speech_volume) : BEEP_VOLUME;
-    unsigned peak = 0, rms = 0;
+    unsigned volume = speech ? atomic_load(&s_speech_volume) : BEEP_VOLUME;
+    unsigned peak = 0, rms = 0, falling = 0;
+    bool turned_down = false;
     supply_low_t low = {0};
     char crumb[12] = "beep.write";
     if (speech) {
@@ -218,8 +237,10 @@ static bool play_tone(unsigned speech)
         return false;
     }
     bool ok = esp_codec_dev_set_out_vol(s_spk, (int)volume) == ESP_CODEC_DEV_OK;
+    if (speech) (void)supply_falls(&low, 0);
     last_words_phase(LW_VOICE, "beep.pa_on");
     if (ok) ok = gpio_set_level(BSP_PA_IO, 1) == ESP_OK;
+    const int64_t on_us = esp_timer_get_time();
     if (!ok) ESP_LOGW(TAG, "spk enable failed");
     last_words_phase(LW_VOICE, crumb);   // once for the whole tone, not per 20 ms block
     const size_t total = speech ? speech : beep_tone_samples();
@@ -250,8 +271,22 @@ static bool play_tone(unsigned speech)
             atomic_store(&s_speech_level, level<tail ? tail : level>100 ? 100 : level);
         } else beep_tone_render(s_tone, offset, count);
         if (esp_codec_dev_write(s_spk, s_tone, (int)(count * sizeof s_tone[0])) != ESP_CODEC_DEV_OK) { ESP_LOGW(TAG, "spk write failed"); break; }
-        if (speech && offset < total && offset / TONE_BLOCK_SAMPLES % 2) supply_watch(&low);
         offset += count;
+        if (!speech || offset >= total) continue;
+        // A clip louder than all that have played gives way before the supply does. The codec's volume acts at once, on what
+        // is queued too. The next clips stay down until the computer sets a volume again; if it still falls, the clip ends.
+        if (!supply_falls(&low, (unsigned)((esp_timer_get_time() - on_us) / 1000))) {
+            falling = 0;
+        } else if (volume > SPEECH_VOLUME) {
+            volume = SPEECH_VOLUME;
+            turned_down = true;
+            atomic_store(&s_speech_volume, SPEECH_VOLUME);
+            if (esp_codec_dev_set_out_vol(s_spk, SPEECH_VOLUME) != ESP_CODEC_DEV_OK) break;
+            ESP_LOGW(TAG, "chief turned down to %u: the supply fell", volume);
+        } else if (turned_down && ++falling == 10) {   // 200 ms on: the chip has measured anew
+            ESP_LOGW(TAG, "chief stopped: the supply still falls");
+            break;
+        }
     }
     last_words_phase(LW_VOICE, "beep.pa_off");
     if (gpio_set_level(BSP_PA_IO, 0) != ESP_OK) ok = false;
@@ -260,9 +295,9 @@ static bool play_tone(unsigned speech)
     last_words_phase(LW_VOICE, "beep.done");
     ok = ok && offset == end && !s_open && (!speech || !atomic_load(&s_silenced));
     if (speech)
-        ESP_LOGI(TAG, "chief played=%u total=%u ok=%d volume=%u peak=%u rms=%u vbus_min_mv=%u vsys_min_mv=%u limited=%u reads=%u lost=%d",
-                 (unsigned)(offset < total ? offset : total), speech, ok, volume, peak, rms, low.vbus_mv, low.vsys_mv, low.limited,
-                 low.reads, low.lost);
+        ESP_LOGI(TAG, "chief played=%u total=%u ok=%d volume=%u peak=%u rms=%u vbus_mv=%u vbus_min_mv=%u vsys_mv=%u vsys_min_mv=%u "
+                 "limited=%u reads=%u lost=%d", (unsigned)(offset < total ? offset : total), speech, ok, volume, peak, rms,
+                 low.vbus_first, low.vbus_mv, low.vsys_first, low.vsys_mv, low.limited, low.reads, low.lost);
     else ESP_LOGI(TAG, "beep");
     return ok;
 }

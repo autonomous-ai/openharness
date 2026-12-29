@@ -336,8 +336,8 @@ bool audio_speak(const int16_t *samples, uint32_t count)
 }
 void audio_silence(void) { if (audio_speaking()) g_speech_end = 0; }
 unsigned audio_speech_level(void) { return 0; }
-static unsigned g_volume = 90;
-void audio_speech_volume(unsigned percent) { g_volume = percent; }
+static unsigned g_volume = 60;
+void audio_speech_volume(unsigned percent) { g_volume = percent > 75 ? 75 : percent; }   // audio_capture.c's rule
 bool audio_beep_active(void) { return audio_speaking() || g_now_ms < g_chime_end; }
 void audio_beep(void) { if (!audio_beep_active() && !g_rec.recording) g_chime_end = g_now_ms + beep_tone_samples() * 1000LL / AUDIO_SAMPLE_RATE; }
 

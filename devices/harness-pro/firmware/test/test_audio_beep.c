@@ -23,11 +23,13 @@ static int s_fail_write_at;   // the block whose write fails (1-based; 0: none)
 static int s_record_at;       // the block during whose write a recording opens (1-based; 0: none)
 static int s_silence_at, s_speech_bytes;
 static bool s_fail_open, s_fail_close;
+static int s_turned_at;   // the block after which a clip was turned down (0: it was not)
+static int s_falls_to = -1;   // what it is turned down to
 static int s_volume = SPEECH_VOLUME;   // what the next clip must play at; a beep always at its own
 static int16_t s_heard[AUDIO_SAMPLE_RATE * 2];   // what reached the codec of a clip, its silent end included
 static size_t s_heard_n;
 // The supply, one entry a read, the last one held; and the read that gets no answer (1-based; 0: none).
-static struct { unsigned vbus, vsys; bool limited; } s_supply[4] = {{5000, 4900, false}};
+static struct { unsigned vbus, vsys; bool limited; } s_supply[40] = {{5000, 4900, false}};
 static int s_supply_n = 1, s_supply_reads, s_supply_fails_at;
 bool power_supply(unsigned *vbus_mv, unsigned *vsys_mv, bool *limited)
 {
@@ -37,14 +39,15 @@ bool power_supply(unsigned *vbus_mv, unsigned *vsys_mv, bool *limited)
     *vbus_mv = s_supply[i].vbus; *vsys_mv = s_supply[i].vsys; *limited = s_supply[i].limited;
     return true;
 }
-static char s_lines[4][256];   // ESP_LOGI, since the log was cleared
+static char s_lines[24][320];   // ESP_LOGI, since the log was cleared; the W ones marked "W: "
 static int s_nlines;
 void host_esp_logi(const char *tag, const char *fmt, ...)
 {
     (void)tag;
     va_list ap;
     va_start(ap, fmt);
-    if (s_nlines < 4) vsnprintf(s_lines[s_nlines++], sizeof s_lines[0], fmt, ap);
+    CHECK(s_nlines < 24);
+    vsnprintf(s_lines[s_nlines++], sizeof s_lines[0], fmt, ap);
     va_end(ap);
 }
 // The codec calls that put the ES8311 on the I2C bus, and how many of them saw audio_beep_active() false (#5474).
@@ -76,7 +79,7 @@ static void clear(void)
     s_writes = s_fail_write_at = s_record_at = 0;
     s_silence_at = s_speech_bytes = 0;
     s_heard_n = 0;
-    s_supply_reads = s_nlines = 0;
+    s_supply_reads = s_nlines = s_turned_at = 0;
     s_fail_open = s_fail_close = false;
     s_open = false;
     s_codec_calls = s_codec_calls_idle = 0;
@@ -155,8 +158,9 @@ int esp_codec_dev_open(esp_codec_dev_handle_t dev, esp_codec_dev_sample_info_t *
 }
 int esp_codec_dev_set_out_vol(esp_codec_dev_handle_t dev, int volume)
 {
-    CHECK(dev == &s_spk_tok && volume == (audio_speaking() ? s_volume : BEEP_VOLUME));
-    note("vol");
+    CHECK(dev == &s_spk_tok && volume == (!audio_speaking() ? BEEP_VOLUME : s_writes ? s_falls_to : s_volume));
+    if (audio_speaking() && s_writes) s_turned_at = s_writes;   // while it plays: the codec's volume alone, no other step
+    else note("vol");
     codec_call();
     return ESP_CODEC_DEV_OK;
 }
@@ -220,14 +224,17 @@ const char *esp_err_to_name(esp_err_t code) { (void)code; return "err"; }
 static const char *const BEEP = "crumb:beep.open open vol crumb:beep.pa_on pa=1 crumb:beep.write write "
                                 "crumb:beep.pa_off pa=0 crumb:beep.close close crumb:beep.done";
 // Chief's words: the same, with their volume in the crumb.
-static const char *const WORDS = "crumb:beep.open open vol crumb:beep.pa_on pa=1 crumb:say.v90 write "
+static const char *const WORDS = "crumb:beep.open open vol crumb:beep.pa_on pa=1 crumb:say.v60 write "
                                  "crumb:beep.pa_off pa=0 crumb:beep.close close crumb:beep.done";
 
-// A clip at each volume the computer may set: the codec gets it, the chime after it keeps its own, more than all is all.
+// A clip at each volume the computer may set: the codec gets it, the chime after it keeps its own. None passes the most the
+// board is trusted with.
 static void words_have_their_own_volume(const int16_t *pcm, unsigned count)
 {
+    CHECK(SPEECH_VOLUME == 60 && SPEECH_VOLUME_MAX == 75);
     static const struct { unsigned told; int plays; const char *crumb; } v[] = {
-        {0, 0, "crumb:say.v0 "}, {42, 42, "crumb:say.v42 "}, {100, 100, "crumb:say.v100 "}, {101, 100, "crumb:say.v100 "}, {90, 90, "crumb:say.v90 "}};
+        {0, 0, "crumb:say.v0 "}, {42, 42, "crumb:say.v42 "}, {75, 75, "crumb:say.v75 "}, {76, 75, "crumb:say.v75 "}, {100, 75, "crumb:say.v75 "},
+        {4294967295u, 75, "crumb:say.v75 "}, {60, 60, "crumb:say.v60 "}};
     for (size_t i = 0; i < sizeof v / sizeof v[0]; i++) {
         audio_speech_volume(v[i].told);
         s_volume = v[i].plays;
@@ -265,45 +272,101 @@ static void words_fade_in(void)
     CHECK(audio_played() && s_heard[0] == 0 && s_heard[1] == -204 && s_heard[2] == -409 && s_heard[3] == 0);
 }
 
-// The line before the clip and the one after it: volume, peak and rms, and the lowest the supply was read at meanwhile.
+static void supply(int n, unsigned vbus, unsigned vsys, bool limited)   // the next n reads
+{
+    while (n--) { s_supply[s_supply_n].vbus = vbus; s_supply[s_supply_n].vsys = vsys; s_supply[s_supply_n++].limited = limited; }
+}
+static int16_t s_half[AUDIO_SAMPLE_RATE / 2];   // half a second, 25 blocks: one read before the amplifier, then one a block but the last
+static void say_half(int volume)
+{
+    clear();
+    audio_speech_volume((unsigned)volume);
+    s_volume = volume;
+    CHECK(audio_speak(s_half, AUDIO_SAMPLE_RATE / 2));
+}
+
+// The line before the clip and the one after it: volume, peak and rms, where the supply stood and the lowest it was read at.
 static void words_say_what_they_drew(void)
 {
-    static int16_t half[AUDIO_SAMPLE_RATE / 2];   // half a second: 25 blocks, every other one read
-    for (int i = 0; i < AUDIO_SAMPLE_RATE / 2; i++) half[i] = i % 2 ? 3000 : -4000;   // rms 3535
-    half[77] = -32768;
-    s_supply[0].vbus = 5010; s_supply[0].vsys = 4890; s_supply[0].limited = false;
-    s_supply[1].vbus = 4400; s_supply[1].vsys = 4700; s_supply[1].limited = true;
-    s_supply[2].vbus = 4600; s_supply[2].vsys = 4650; s_supply[2].limited = true;
-    s_supply[3].vbus = 5000; s_supply[3].vsys = 4880; s_supply[3].limited = false;
-    s_supply_n = 4;
-    clear();
-    CHECK(audio_speak(half, AUDIO_SAMPLE_RATE / 2));
+    for (int i = 0; i < AUDIO_SAMPLE_RATE / 2; i++) s_half[i] = i % 2 ? 3000 : -4000;   // rms 3535, 3554 with the peak
+    s_half[77] = -32768;
+    s_supply_n = 0;
+    supply(2, 5010, 4890, false); supply(1, 4990, 4880, false); supply(1, 4980, 4850, false); supply(3, 5010, 4900, false); supply(1, 4940, 4850, false);
+    say_half(60);
     play_beep();
-    CHECK(s_nlines == 2 && !strcmp(s_lines[0], "chief plays volume=90 peak=32768 rms=3554 ms=500"));
-    CHECK(!strcmp(s_lines[1], "chief played=8000 total=8000 ok=1 volume=90 peak=32768 rms=3554 vbus_min_mv=4400 vsys_min_mv=4650 "
-                              "limited=2 reads=12 lost=0"));
+    CHECK(audio_played() && s_supply_reads == 25 && s_nlines == 4);
+    CHECK(!strcmp(s_lines[0], "chief plays volume=60 peak=32768 rms=3554 ms=500"));
+    CHECK(!strcmp(s_lines[1], "chief supply ms=0 vbus_mv=4980 vsys_mv=4850 limited=0"));   // each new low of 25 mV, at once
+    CHECK(!strcmp(s_lines[2], "chief supply ms=0 vbus_mv=4940 vsys_mv=4850 limited=0"));
+    CHECK(!strcmp(s_lines[3], "chief played=8000 total=8000 ok=1 volume=60 peak=32768 rms=3554 vbus_mv=5010 vbus_min_mv=4940 vsys_mv=4890 "
+                              "vsys_min_mv=4850 limited=0 reads=25 lost=0"));
     // A chip that stops answering is left alone, and the clip plays on.
-    clear();
+    say_half(75);
     s_supply_fails_at = 3;
-    CHECK(audio_speak(half, AUDIO_SAMPLE_RATE / 2));
     play_beep();
-    CHECK(audio_played() && s_supply_reads == 3 && strstr(s_lines[1], " vbus_min_mv=4400 vsys_min_mv=4700 limited=1 reads=2 lost=1"));
+    s_supply_fails_at = 0;
+    CHECK(audio_played() && s_supply_reads == 3 && !s_turned_at && strstr(s_lines[s_nlines - 1], " reads=2 lost=1"));
     // A chime reads nothing.
     clear();
     play_beep();
     CHECK(!s_supply_reads && s_nlines == 1 && !strcmp(s_lines[0], "beep"));
-    s_supply_fails_at = 0;
     // Silence, and full scale throughout.
     static int16_t flat[320];
     clear();
+    audio_speech_volume(60); s_volume = 60;
     CHECK(audio_speak(flat, 320));
     play_beep();
-    CHECK(!strcmp(s_lines[0], "chief plays volume=90 peak=0 rms=0 ms=20"));
+    CHECK(!strcmp(s_lines[0], "chief plays volume=60 peak=0 rms=0 ms=20"));
     for (int i = 0; i < 320; i++) flat[i] = INT16_MIN;
     clear();
     CHECK(audio_speak(flat, 320));
     play_beep();
-    CHECK(!strcmp(s_lines[0], "chief plays volume=90 peak=32768 rms=32768 ms=20"));
+    CHECK(!strcmp(s_lines[0], "chief plays volume=60 peak=32768 rms=32768 ms=20"));
+}
+
+// A clip over 60 under which the supply falls is turned down to 60 at that read, and so are the clips after it until the
+// computer sets a volume again. Falling: 250 mV less at the input or 150 less inside than before the amplifier drew, or
+// the chip holding the input current back. If it still falls 200 ms on, the clip ends with the amplifier off.
+static void a_falling_supply_turns_it_down(void)
+{
+    static const struct { unsigned vbus, vsys; bool limited, falls; } to[] = {
+        {4749, 4900, false, true}, {4750, 4900, false, false}, {5000, 4749, false, true}, {5000, 4750, false, false}, {5000, 4900, true, true}};
+    for (size_t i = 0; i < sizeof to / sizeof to[0]; i++) {
+        s_supply_n = 0;
+        supply(4, 5000, 4900, false); supply(1, to[i].vbus, to[i].vsys, to[i].limited); supply(1, 5000, 4900, false);
+        say_half(75);
+        s_volume = 75;
+        s_falls_to = 60;
+        play_beep();
+        CHECK(audio_played() && s_turned_at == (to[i].falls ? 4 : 0));
+        CHECK(atomic_load(&s_speech_volume) == (to[i].falls ? 60 : 75));
+        CHECK(strstr(s_lines[s_nlines - 1], to[i].falls ? " ok=1 volume=60 " : " ok=1 volume=75 "));
+        s_volume = to[i].falls ? 60 : 75;   // what the next clip plays at, told nothing new
+        clear();
+        CHECK(audio_speak(s_half, AUDIO_SAMPLE_RATE / 2));
+        play_beep();
+        CHECK(audio_played());
+    }
+    // It goes on falling: ten reads after the turn, the end.
+    s_supply_n = 0;
+    supply(2, 5000, 4900, false); supply(1, 4700, 4900, false);
+    say_half(75);
+    s_falls_to = 60;
+    play_beep();
+    CHECK(!audio_played() && !audio_speaking() && s_turned_at == 2 && s_writes == 12 && log_ends_with("crumb:beep.done"));
+    CHECK(!strcmp(s_lines[s_nlines - 2], "W: chief stopped: the supply still falls"));
+    // The level that every clip has played at is not taken away: a weak cable is no reason to be silent.
+    say_half(60);
+    play_beep();
+    CHECK(audio_played() && !s_turned_at);
+    // One that stood low before the amplifier drew, or was held back already, has not fallen.
+    s_supply_n = 0;
+    supply(1, 4600, 4600, true);
+    say_half(75);
+    play_beep();
+    CHECK(audio_played() && !s_turned_at);
+    s_supply_n = 0;
+    supply(1, 5000, 4900, false);
 }
 
 int main(void)
@@ -401,6 +464,7 @@ int main(void)
     words_have_their_own_volume(spoken, 700);
     words_fade_in();
     words_say_what_they_drew();
+    a_falling_supply_turns_it_down();
     // A recording already open: nothing at all, not even a crumb.
     clear();
     s_open = true;
