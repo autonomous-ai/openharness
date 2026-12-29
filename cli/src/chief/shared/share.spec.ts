@@ -320,11 +320,12 @@ describe('the one that thinks', () => {
     await quiet()
     expect([desk.thinks, laptop.thinks]).toEqual([false, true])
     // A network that is gone for a moment changes nothing.
+    const told = desk.told.length
     desk.share.gone('laptop')
     await pass(GONE_MS - 1_000)
     desk.share.back('laptop')
     await pass(2_000)
-    expect(desk.thinks).toBe(false)
+    expect([desk.thinks, desk.told.length]).toEqual([false, told])
     laptop.isOn = false
     desk.share.gone('laptop')
     await pass(GONE_MS)

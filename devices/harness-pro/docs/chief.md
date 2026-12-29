@@ -287,8 +287,8 @@ heard every computer that is on, 10 s at most.
 **One thinks.** Every Chief reads the agents. One looks and thinks: the one whose Pro came last. The others rest, with Think's
 session closed: they show its decisions, talk with the person and take their answers, and it hears of those as of its own. It
 alone writes down what became of a decision; a light is right before that, from what each computer reads. It says it is there
-every 30 s; silent for 90 s, or out of reach, it is over, and the next one thinks, from where it had thought to: no agent is
-looked at twice for what was said before.
+every 30 s; silent for 90 s, or out of reach for ten, it is over, and the next one thinks, from where it had thought to: no
+agent is looked at twice for what was said before. A computer that slept hears the others before it thinks again.
 
 **Never twice.** Before words for a decision go to an agent, the other Chiefs at work are asked for it, 700 ms at most, and
 hold it from then on. Of two at the same moment the earlier goes, and the other tells the person that it is answered. A
