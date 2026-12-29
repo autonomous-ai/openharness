@@ -465,15 +465,14 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
   })
 
   // "Later.", and at once a question, whose words were there before those of the first: both answers were ready within four milliseconds of each
-  // other, the Pro took one, and nobody said the other again (chiefHurry.e2e.ts, seed 7). Said within a tenth of a second of the microphone's
-  // opening it is lost still: the devices have one word for "it is open" and "they speak".
+  // other, the Pro took one, and nobody said the other again (chiefHurry.e2e.ts, seed 7).
   story('the second of two things in a row is answered as well when it is made out before the first', async (it, mind) => {
     const site = await it.agent('site')
     await it.plug()
     it.pro.setQuiet(true)
     mind.hears.unshift({ when: /orders/i, answer: ['Four came in this morning.'] })
     const without: string[] = []
-    for (const [at, after] of [200, 300, 400, 500].entries()) {
+    for (const [at, after] of [0, 100, 200, 300, 400, 500].entries()) {
       const lamp = matter(`Lamp ${at + 1}`, 'Hang it up today?')
       mind.brings.push({ when: lamp.words, open: lamp.open })
       await it.says(site, lamp.words)
