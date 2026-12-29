@@ -175,8 +175,9 @@ describe('a judge that is wrong as it can be', () => {
   it.each(['yes', 'no', 'yes, open it'])('F2 "%s" beside the Pro, and at home however quiet', async (words) => {
     await known(true); await puts(); expect(await say(words, -23)).toMatch(/^Sent/)
   })
-  it('F6 who stands farther away themselves is asked once, and not for ever', async () => {
-    await known(true); await puts(); expect(await say('yes', -34)).toMatch(/\?$/); expect(await say('yes', -34)).toMatch(/Sent|Done|have it/); expect(whose()).toEqual(['Site: Yes, open it'])
+  it.each([['yes, open it', -34], ['yes', -27]])('F6 who stands farther away themselves says what it is to, or says it louder, and is not asked for ever: "%s" at %d dB', async (words, loud) => {
+    await known(true); await puts(); for (const _ of [1, 2]) expect(await say('yes', -34)).toMatch(/\?$/)
+    expect(await say(words, loud)).toMatch(/Sent|Done|have your/); expect(whose()).toEqual(['Site: Yes, open it'])
   })
   it('F7 and each question of its own: what is said back is one yes, the next that is asked another', async () => {
     await known(true); await puts(); expect(await say('yeah', -34)).toMatch(/\?$/); await say('yes', -21); expect(whose()).toEqual(['Site: Yes, open it'])
@@ -294,15 +295,33 @@ describe('a judge that is wrong as it can be', () => {
     expect(await say('it should be blue all over', -22)).toBe('I see.')
   })
   // "Shall I tell Shelf to wait?", and the other Chief said "Yes?" three metres away: Shelf was told to wait (e2e/chiefBeside.e2e.ts, 2026-12-30).
-  it('N12 a yes from much farther away to what Chief offered is asked once more, and once only', async () => {
+  it('N12 a yes from much farther away to what Chief offered is asked once more, until it says what it is to', async () => {
     await known(false); odds = -6; expect(await say('they sat there for an hour', -33)).toBe(''); odds = 6
     talk.line({ heard: { id: 'half', text: 'tell Shelf to use the short title', unsure: ['short'], loud: -20 } })
     await devices.until(() => devices.clips.some(({ text }) => /^Shall I tell Shelf/.test(text)))
-    expect(await say('Yes.', -34)).toMatch(/^Shall I tell Shelf/); expect(whose()).toEqual([])
-    expect(await say('Yes.', -34)).toMatch(/Shelf/); expect(whose()).toHaveLength(1)
-    // An order from there is asked back, and their yes to that is the one more.
+    for (const _ of [1, 2]) expect(await say('Yes.', -34)).toMatch(/^Shall I tell Shelf/)
+    expect(whose()).toEqual([])
+    await say('Yes, the short title.', -34); expect(whose()).toEqual([expect.stringMatching(/^Shelf: .*short title/i)])
+    // An order from there is asked back, and is one where it is said again.
     expect(await say('tell Site to wait', -34)).toMatch(/^Shall I tell Site/)
-    expect(await say('Yes.', -34)).toMatch(/Sent|Done|have it|Site/); expect(whose()).toHaveLength(2)
+    await say('tell Site to wait', -34); expect(whose()).toHaveLength(2)
+  })
+  // "Not yet." and "Yes.", both said to the other Chief three metres away: the first was asked back, and the second sent it (chiefBeside.e2e.ts, 1 of 5).
+  const doubted = async (): Promise<void> => {
+    await known(false); odds = -6; expect(await say('they sat there for an hour', -33)).toBe(''); odds = 6
+    await puts(); await say('Yes, open it.', -20); expect(whose()).toHaveLength(1)
+    expect(await say('Not yet.', -34)).toMatch(/^Shall I tell Site to wait/)
+  }
+  it.each(['Yes.', 'Okay.', 'Exactly.', 'Yes, that is what I mean.'])('N13 "%s" from there is not enough for what was doubted from there', async (words) => {
+    await doubted()
+    for (const _ of [1, 2]) await say(words, -34)
+    expect(whose()).toHaveLength(1)
+  })
+  it.each([['Yes.', -22], ['Yes, wait with it.', -34], ['Tell Site to wait.', -34]])('N14 "%s" at %d dB is: beside the Pro, or with what it is to', async (words, loud) => {
+    await doubted(); await say(words, loud); expect(whose()).toEqual(['Site: Yes, open it', expect.stringMatching(/^Site: .*wait/i)])
+  })
+  it('N15 and a no from there ends it, as nothing is sent for that', async () => {
+    await doubted(); await say('No.', -34); await say('No.', -34); expect(await say('Yes.', -20)).not.toMatch(/Sent|Done/); expect(whose()).toHaveLength(1)
   })
   it('N4 and where nobody else was heard their first yes goes at once', async () => {
     await puts(); expect(await say('yes', -45)).toMatch(/^Sent/)

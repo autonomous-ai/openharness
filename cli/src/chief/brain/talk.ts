@@ -21,7 +21,7 @@ import { isOpen } from './check.js'
 import type { Again, Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
 import { handsTo } from './hands.js'
-import { asksAgain, asksAPerson, asksBackground, asksDecided, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYesOrNo, letsItBe, namesThing, onlyAnswers, optionOf, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, stopsShort, type Tongue, tongueOf, usualTongue, wantsMore, wantsQuiet } from './heard.js'
+import { asksAgain, asksAPerson, asksBackground, asksDecided, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, optionOf, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, stopsShort, type Tongue, tongueOf, usualTongue, wantsMore, wantsQuiet } from './heard.js'
 import { bareWords, callsChief } from './lead.js'
 import { agrees_, letsGo } from './letgo.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn } from './names.js'
@@ -353,11 +353,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const known = talk.past.flatMap(({ loud }) => (loud === undefined ? [] : [loud])), voice = nearer(turn.loud, known)
     /** "Yeah", at the next table, right after "Open it to everyone tonight?": what they would send is said back first, as soon as anybody else
      *  was heard here lately. So is, in a full office, the first of somebody new, whose voice nothing tells from the others yet. What they say
-     *  to that is theirs from wherever they stand: who is farther away themselves would be asked for ever. And so is a bare yes or no after
+     *  to that is theirs from wherever they stand: who is farther away themselves would be asked for ever. But a yes that does not say what it
+     *  is to is not, from there: "Not yet." and "Yes.", both to the other Chief, were one order (2026-12-30). And so is a bare yes or no after
      *  somebody else has asked something: it is to whoever asked last. */
     const doubtsWhose = (): void => {
-      const isToThem = askedAfter !== undefined && askedAfter === talk.before && isYesOrNo(turn.heard), wasDoubted = isDoubted
-      isDoubted = isToThem || (turn.loud !== undefined && (known.length ? voice <= FAR && room.hasOthers() : room.lean() <= 0) && !wasDoubted)
+      const isToThem = askedAfter !== undefined && askedAfter === talk.before && isYesOrNo(turn.heard), isFar = known.length > 0 && voice <= FAR
+      const isEnough = isDoubted && !(isFar && isYes(yesOrNoIn(turn.heard) ?? '') && !shares(turn.heard, turn.before))
+      isDoubted = isToThem || (turn.loud !== undefined && (known.length ? isFar && room.hasOthers() : room.lean() <= 0) && !isEnough)
       if (!isDoubted) return
       Object.assign(turn, { unsure: turn.heard.split(/\s+/), loud: undefined })
       turn.code.push(`${isToThem ? 'somebody else has just asked something, and that may be the answer to them' : known.length ? 'they were heard from much farther away than they mostly are, and somebody else is here' : 'their voice is not known yet, in a full office'}: what that would send is asked first`)
