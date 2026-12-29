@@ -3,7 +3,7 @@ import { stripVTControlCharacters } from 'node:util'
 import { tellDevices } from '../devices/listenerClient.js'
 import type { LiveEvent } from '../engines/kit/events.js'
 import { identifyRun, reportText } from './chiefTestRuns.js'
-import { chiefPassage } from './chiefPassage.js'
+import { chiefVisibleText, MAX_TURN_TEXT } from './chiefPassage.js'
 import { redactSecretsInText } from '../lib/redactSecrets.js'
 import { maskSecrets } from '../lib/secretMask.js'
 import type { Recaps } from '../services/recaps.js'
@@ -17,6 +17,7 @@ type Worker = {
   source: Binding
   request: string
   text: string
+  clipped?: boolean
   withheld?: boolean
   forgotten?: boolean
   timer?: NodeJS.Timeout
@@ -25,7 +26,6 @@ type Worker = {
   calls: Map<string, string | null>
 }
 
-const MAX_TEXT = 2048
 const MAX_EVENTS = 1024
 const hash = (...values: string[]) => createHash('sha256').update(JSON.stringify(values)).digest('hex').slice(0, 32)
 const key = (s: string, max: number) => typeof s === 'string' && s.length <= max && /^[a-zA-Z0-9_.:-]+$/.test(s)
@@ -145,22 +145,24 @@ export class ChiefReporter {
       case 'user_message': {
         if (!visible(e, 'user') || !visible(e.payload, 'user')) return
         const raw = e.type === 'turn_started' ? e.payload.userMessage : e.payload.content
-        const text = chiefPassage(raw.slice(0, MAX_TEXT))
+        const clipped = raw.length > MAX_TURN_TEXT
+        const text = chiefVisibleText(raw.slice(0, MAX_TURN_TEXT).replace(/[\uD800-\uDBFF]$/, ''))
         if (!text) return
         const request = hash(text)
         if (w.request === request) return
         this.flush(w)
         if (e.type === 'turn_started') w.calls.clear()
         w.request = request
-        if (raw.length > 512) w.gap = true
-        this.emit(w, { kind: 'request', text })
+        if (clipped) w.gap = true
+        this.emit(w, { kind: 'request', text, ...(clipped && {source:'partial'}) })
         return
       }
       case 'text_delta': {
         if (w.withheld || !visible(e, 'assistant') || !visible(e.payload, 'assistant')) return
-        const left = MAX_TEXT - w.text.length
+        const left = MAX_TURN_TEXT - w.text.length
         const { content } = e.payload
-        w.text += content.length > left ? Buffer.from(content.slice(0, left)).toString() : content
+        if (content.length > left) w.clipped = true
+        w.text += content.length > left ? Buffer.from(content.slice(0, left).replace(/[\uD800-\uDBFF]$/, '')).toString() : content
         w.timer ??= setTimeout(() => this.flush(w, true), 750).unref()
         return
       }
@@ -214,16 +216,18 @@ export class ChiefReporter {
   private flush(w: Worker, continues = false) {
     clearTimeout(w.timer)
     w.timer = undefined
-    const passage = chiefPassage(w.text)
+    const passage = chiefVisibleText(w.text)
     // Never relax the credential filter for "token". A complete stop can be
     // reported as a fixed status without carrying any of the original text.
     const limit = /^(?:I (?:hit|reached|exceeded) (?:my |the )?token limit|token limit (?:reached|exceeded|exhausted))[.!]?$/i
     const text = !passage && limit.test(w.text.trim()) ? 'Usage limit reached.' : passage
     // A subsequent delta may be the value after a credential label in the preceding fragment.
     w.withheld = continues && !passage && !!w.text.trim()
-    if (w.text.length > 512) w.gap = true
+    const clipped = w.clipped
+    if (clipped) w.gap = true
     w.text = ''
-    if (text) this.emit(w, { kind: 'progress', text })
+    w.clipped = false
+    if (text) this.emit(w, { kind: 'progress', text, ...(clipped && {source:'partial'}) })
   }
 
   private emit(w: Worker, event: Observation, reference?: string) {
@@ -250,7 +254,15 @@ export class ChiefReporter {
 
   private async send() {
     if (!this.queue.length) return
-    const events = this.sending = this.queue.slice(0, 16)
+    // Stay under the listener's 64 KiB envelope even for long Unicode reports.
+    const events: ChiefSignal[] = []
+    let bytes = 128
+    for (const e of this.queue.slice(0,16)) {
+      bytes += 1 + Buffer.byteLength(JSON.stringify(e))
+      if (bytes > 64 * 1024) break
+      events.push(e)
+    }
+    this.sending = events
     const ok = await tellDevices(this.dataDir, { type: 'chiefSignal', events }, { timeoutMs: 1000 }).catch(() => false)
     if (this.sending !== events) return
     this.sending = undefined

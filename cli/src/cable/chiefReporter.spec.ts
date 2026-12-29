@@ -212,14 +212,22 @@ describe('Chief observations from one computer', () => {
     expect(JSON.stringify(send.mock.calls)).not.toMatch(/private|abcabc|Harness|harness|your browser|Bearer|Lamp_|teammate-message/)
   })
 
+  it('keeps all visible paragraphs and the final line of a long request and answer',async () => {
+    const { live, received } = setup()
+    const body = 'Watch the display.\n\n' + 'Running the fixture. '.repeat(125) + '\nStill blocked.'
+    live([request(body),text(body),done])
+    await tick()
+    expect(received).toMatchObject([{kind:'request',text:body},{kind:'progress',text:body},{kind:'end'}])
+  })
+
   it('cuts long text at a character boundary, marks the gap and keeps the next update', async () => {
     const { live, received } = setup()
     live([request('x'.repeat(511) + '😀 continued'), text('z'.repeat(510) + 'ok ' + 'y'.repeat(20_000)), done])
     live([text('A new update'), done])
     await tick()
     expect(received).toMatchObject([
-      { kind: 'request', text: 'x'.repeat(511), gap: true },
-      { kind: 'progress', text: 'z'.repeat(510) + 'ok', gap: true }, { kind: 'end' },
+      { kind: 'request', text: 'x'.repeat(511) + '😀 continued' },
+      { kind: 'progress', text: 'z'.repeat(510) + 'ok ' + 'y'.repeat(8192 - 513), gap: true, source:'partial' }, { kind: 'end' },
       { kind: 'progress', text: 'A new update' }, { kind: 'end' },
     ])
   })

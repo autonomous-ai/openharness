@@ -408,8 +408,12 @@ export class DaemonCableHost implements CableHost {
     const current = () => this.personal?.thread === thread && this.wiring.machineId() === owner && !!this.wiring.signedIn?.()
     let projects: ReturnType<typeof groups> = []
     const membership = new Map<string,string[]>()
-    const supervisor = new ChiefSupervisor({
+    const supervisor: ChiefSupervisor = new ChiefSupervisor({
       policy, current, log,
+      source: a => ({
+        machine:this.describe(a.id)?.machine ?? '',
+        feed:a.machineId === owner ? 'Local events' : peers.summaryOnly(a.machineId) ? 'Remote reports' : 'Live events',
+      }),
       ask: async (system, data, signal) => {
         const provision = chiefProvision()
         if (!provision || !current()) throw Error('Chief unavailable')

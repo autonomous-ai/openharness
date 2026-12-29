@@ -27,6 +27,7 @@ function rig() {
   const roster = vi.fn(async () => agents)
   const supervisor = new ChiefSupervisor({
     policy, ask, changed, log, send, verify, request:lookup,
+    source: () => ({machine:'Office', feed:'Live events'}),
     current: () => active,
     roster,
     related: () => ['p1'],
@@ -1037,4 +1038,23 @@ it('closes the private trace with the coordinator, reports backpressure and neve
   expect(supervisor.rows()).toHaveLength(1)
   supervisor.close()
   expect(stream.finish).toHaveBeenCalledWith({stage:'closed'})
+})
+
+it('shows the complete visible request, source, local memory and per-row assessment in the same review', async () => {
+  const { supervisor, feed, event, ask, log } = rig()
+  const lines: Record<string, any>[] = []
+  supervisor.trace.open({ write: line => { lines.push(line as Record<string, any>); return true },
+    onWritable: () => {}, ended: new AbortController().signal, finish:vi.fn() })
+  const text = 'Check the new fixture.\n' + 'Cross-check the display. '.repeat(42) + 'Keep the amber option.'
+  const assessments = [{ row:1, reason:'A request arrived with no evidence of a block.' }]
+  ask.mockResolvedValueOnce(JSON.stringify({issues:[],assessments}))
+  feed(event({kind:'request',text}))
+  await vi.advanceTimersByTimeAsync(31000)
+  expect(lines[0].run).toBeTruthy()
+  expect(lines.find(e => e.stage === 'batch')?.workers[0]).toMatchObject({
+    machine:'Office',feed:'Live events',changes:[{kind:'request',excerpt:text}],memory:expect.any(Array),
+  })
+  expect(lines.find(e => e.stage === 'output')).toMatchObject({issues:[],assessments})
+  expect(JSON.stringify(log.mock.calls)).not.toContain('amber')
+  supervisor.close()
 })

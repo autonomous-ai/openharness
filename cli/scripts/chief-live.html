@@ -2,22 +2,31 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Chief · Live reviews</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f6f7f8;color:#182331;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;--edge:#dce2e6;--muted:#5b6978;--green:#02755b;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
-button,input,select{font:inherit;color:inherit;border-radius:8px;border:1px solid #cfd7db;background:white;padding:7px 12px}button,summary,select{cursor:pointer}button:hover,button:focus-visible,summary:hover{color:var(--green);background:#f2f9f7}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #298578}button[aria-pressed=true]{background:#0b6857;color:white;border-color:#0b6857}
-header,.bar,.metrics,section h3,.stamp{display:flex;align-items:center;gap:12px}header{height:72px;background:#fff;border-bottom:1px solid var(--edge);padding:0 clamp(20px,4vw,82px)}h1,h2,h3,p{margin:0}h1{font-size:21px;letter-spacing:-.7px}.mark{width:30px;height:30px;border-radius:100%;background:radial-gradient(circle,#fff 31%,#a5ede0 37%,#1b987f 55%,#045244 70%);box-shadow:0 0 0 3px #e6f6f3}
-.grow{flex:1}small,.muted,time,summary{color:var(--muted);font-size:13px}#status{font-size:13px;font-weight:550;color:#925412}#status:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin-right:8px}#status.on{color:var(--green)}
-main{max-width:1630px;margin:auto;padding:22px clamp(16px,4vw,84px)}.metrics{margin:0 0 16px;gap:0;flex-wrap:wrap}.metric{padding-right:28px;margin-right:28px;border-right:1px solid #d6dfe3}.metric:last-child{border:0;margin:0;padding:0}.metric b{font-size:23px;font-weight:550;letter-spacing:-.6px;display:block;line-height:1.3;font-variant-numeric:tabular-nums}.metrics small{display:block}
-#pulse{font:12px/1.6 var(--mono);color:var(--muted);min-height:24px}#warn{color:#925412}#warn:not(:empty){margin:6px 0;padding:10px 16px;background:#fff5dd;border-radius:8px}
-.layout{margin-top:12px;display:grid;grid-template-columns:minmax(290px,29%) minmax(0,1fr);gap:18px;align-items:start}aside,article{background:white;border:1px solid var(--edge);border-radius:14px;overflow:hidden}aside{position:sticky;top:10px}.toolbar{padding:16px;border-bottom:1px solid var(--edge)}h2{font-size:18px;font-weight:620;letter-spacing:-.3px}#find{width:100%;margin:12px 0 0;background:#f8fafb}#filter{font-size:13px;padding:5px 6px}.list{max-height:calc(100vh - 360px);overflow:auto;min-height:155px}.item{width:100%;border:none;border-bottom:1px solid #ecf0f1;border-radius:0;text-align:left;display:block;padding:15px 16px}.item.active{background:#eaf7f3;box-shadow:inset 3px 0 #168670}.stamp{gap:7px}.stamp time,time{font:12px var(--mono)}.name{font-weight:600;margin:5px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tag{font-size:12px;border-radius:5px;color:#405469;background:#edf2f7;padding:2px 7px;display:inline-block;font-weight:550}.tag.yes{background:#ddf4ec;color:#066353}.tag.note{color:#965007;background:#fff0d4}.tag.active{color:#3557a1;background:#eaf0ff}
-article{padding:22px 26px;overflow-wrap:anywhere}.hero{border-bottom:1px solid var(--edge);padding-bottom:16px;margin-bottom:4px}.hero h2{font-size:22px;line-height:1.35;margin:5px 0}section{position:relative;padding:17px 0 15px 44px}section:before{content:"";position:absolute;top:47px;bottom:-15px;left:13px;width:1px;background:#d8e1e4}section:last-child:before{display:none}section h3{font-size:16px;letter-spacing:-.25px;margin:0 0 9px}section h3:before{content:attr(data-step);position:absolute;left:0;font:600 13px/28px var(--mono);text-align:center;color:#fff;background:#22473f;width:28px;height:28px;border-radius:100%}section.wait h3:before{background:#edf1f4;color:#778490}section time{margin-left:auto;font-weight:400;letter-spacing:0}section p{margin:5px 0}section .meta{font-size:12px;color:#617181;font-family:var(--mono)}
-.block{background:#f5f7f9;border-radius:9px;padding:10px 14px;margin:8px 0}.block.choice{background:#ecf7f3}.block b{display:block}.line{white-space:pre-wrap;font-size:14px;margin-top:4px}.facts{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}
-summary{padding:6px 0;width:fit-content}details{margin-top:4px}pre{margin:3px 0;max-height:390px;overflow:auto;background:#142333;color:#d4eae6;border-radius:8px;padding:14px;font:12px/1.55 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
-.empty{padding:38px 20px;text-align:center;color:var(--muted)}footer{font-size:12px;color:var(--muted);padding:18px 0}
-@media(max-width:840px){header{height:auto;padding:13px;flex-wrap:wrap;gap:8px}h1{font-size:18px}.metric{border:0;margin:4px 12px 4px 0;padding:0 8px 0 0}.layout{grid-template-columns:1fr}aside{position:static}.list{max-height:235px}.metric b{font-size:19px}article{padding:16px}section{padding-left:36px}.desktop{display:none}}
+*{box-sizing:border-box}
+:root{--ink:#172632;--small:#586978;--line:#dde4e8;--green:#086956;--soft:#edf8f4;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--rail:clamp(184px,15vw,258px)}
+body{margin:0;color:var(--ink);background:white;font:14px/1.48 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:flex;flex-direction:column;height:100vh;height:100dvh}
+button,input,select{font:inherit;color:inherit;border:1px solid #ccd6db;background:white;padding:6px 10px;border-radius:7px;min-width:0}button,select{cursor:pointer}button:hover{background:#f1f8f6;color:var(--green)}
+:is(button,input,select):focus-visible{outline:2px solid #13987a;outline-offset:-2px}button[aria-pressed=true]{color:white;background:#116753;border-color:#116753}
+header,.metrics,.bar,.stamp,.summary,h3,.brand{display:flex;align-items:center;gap:9px}
+header{padding:12px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap;gap:14px}.brand{width:calc(var(--rail) - 30px)}.mark{height:27px;width:27px;border-radius:50%;background:radial-gradient(circle,white 27%,#7ad5c5 39%,#105d50 60%,#0c463d 65%,#e8f2f0 69%)}h1,h2,h3,p{margin:0}h1{font-size:20px;line-height:1.1;letter-spacing:-.75px}.grow{flex:1}
+small,.muted{color:var(--small);font-size:12px}#status{font-size:12px;font-weight:550;color:#925412;white-space:nowrap}#status:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:6px}#status.on{color:var(--green)}
+.metrics{gap:0;flex:1;justify-content:space-around}.metric{padding:0 12px;border-left:1px solid var(--line)}.metric b{display:block;font-size:18px;font-variant-numeric:tabular-nums;font-weight:600;line-height:1.12}.metric small{font-size:11px;white-space:nowrap}
+.bar button{font-size:13px}.layout{display:grid;grid-template-columns:var(--rail) minmax(0,1fr);min-height:0;flex:1}aside{background:#f7f9fa;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}.toolbar{padding:12px 10px}.toolbar .bar{justify-content:space-between}.toolbar h2{font-size:15px;font-weight:650;letter-spacing:-.2px}select{font-size:12px;padding:5px}input{width:100%;margin:9px 0 0;font-size:13px}#list{overflow-y:auto;border-top:1px solid var(--line);flex:1;min-height:0}.item{width:100%;display:block;text-align:left;background:none;padding:12px 11px;border:none;border-bottom:1px solid var(--line);border-radius:0}.item.active{background:#dff3ec;box-shadow:inset 3px 0 #118266}.stamp{font:11px var(--mono);color:var(--small);gap:5px}.name{font-weight:600;line-height:1.3;margin:6px 0;font-size:13px;overflow-wrap:anywhere}.item small{display:block;line-height:1.5;overflow-wrap:anywhere}.item time,.meta,time{font:11px/1.55 var(--mono);color:var(--small)}.item .dot{border-radius:50%;height:7px;width:7px;background:#748698}.dot.yes{background:#26997c}.dot.note{background:#df8d11}.dot.active{background:#537bcd}
+article{display:flex;flex-direction:column;min-height:0;overflow-x:auto}
+#title{padding:11px 16px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:center;flex-wrap:wrap}#title h2{font-size:17px;line-height:1.3;letter-spacing:-.35px;flex:1;min-width:156px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tag{padding:3px 8px;font-size:11px;line-height:1.4;display:inline-block;border-radius:5px;color:#415266;background:#eff2f5;font-weight:600}.tag.note{background:#fff1d8;color:#885205}.tag.yes{background:#daf2e9;color:#11654e}.tag.active{background:#e8effe;color:#3557a1}
+#detail{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));flex:1;min-height:0}
+.line{white-space:pre-wrap;overflow-wrap:anywhere}section{overflow:auto;min-width:0;overflow-wrap:anywhere;padding:0 clamp(10px,1.05vw,22px) 20px;border-right:1px solid var(--line);scrollbar-width:thin;scrollbar-color:#bcc8ce transparent}section:last-child{border:none}
+section h3{background:white;position:sticky;top:0;padding:14px 0 13px;font-size:16px;letter-spacing:-.3px;z-index:1;border-bottom:1px solid var(--line);margin-bottom:14px}h3:before{content:attr(data-step);border-radius:50%;font:600 12px/24px var(--mono);text-align:center;height:24px;width:24px;color:white;background:#265344}section:not(:last-child) h3:after{content:"→";color:#8b9ba8;font-size:17px;font-weight:400;margin-left:auto}section.wait h3:before{background:#e7ecef;color:#788b97}section h3 time{font-weight:400;letter-spacing:0}
+.block{margin:10px 0 14px;padding:10px 11px;background:#f4f7f9;border-radius:8px}.block b{display:block;line-height:1.42;margin-bottom:4px}.choice{background:#eaf7f2;border-left:3px solid #219576}.warn{background:#fff5e1;border-left:3px solid #d89117}.line,section p{white-space:pre-wrap;margin:6px 0}.evt{padding:9px 0 0;margin-top:8px;border-top:1px solid #dee5e8}.label{font-size:11px;font-weight:650;text-transform:uppercase;letter-spacing:.055em;color:var(--small);margin:16px 0 6px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.55 var(--mono);padding:11px 9px;color:#455466;background:#f5f7fa;border:1px solid #e6ebef;border-radius:8px;margin:6px 0 15px;tab-size:2}.key{color:#235b91}.str{color:#057045}.num{color:#894597}.bool{color:#a4551b}
+footer{border-top:1px solid var(--line);display:flex;gap:12px;align-items:center;padding:7px 14px;color:var(--small);font:11px/1.5 var(--mono);background:#fbfcfd}#warn{color:#905309}.empty{padding:18px 12px;color:var(--small);font-size:13px}.subtitle{font-family:var(--mono);font-size:11px;color:var(--small)}
+@media(max-width:1199px){header{gap:7px;padding:10px}.brand{width:auto;margin-right:6px}.metrics{flex:1}.metric{padding:0 7px}section h3{flex-wrap:wrap;gap:5px}section h3 time{display:none}.desktop{display:none}}
+@media(max-width:1020px){#detail,#title{min-width:850px}.metrics{order:3;width:100%;flex-basis:100%}.brand{flex:1}.metric:first-child{border:0}footer{flex-wrap:wrap}}
+@media(max-width:640px){.layout{display:flex;flex-direction:column}aside{height:150px}.toolbar{display:flex;align-items:center;gap:10px;padding:6px 10px}input{margin:0}#list{display:flex}.item{min-width:162px;overflow-y:auto;padding:7px}article{flex:1}.metrics{overflow-x:auto;justify-content:flex-start}header{padding:8px}.brand{min-width:110px}.bar{gap:5px}.bar button{padding:6px 7px}#detail,#title{min-width:1140px}#detail{scroll-snap-type:x proximity}section{scroll-snap-align:start}}
 </style></head>
-<body><header><div class="mark"></div><h1>Chief <span class="muted">/ Live reviews</span></h1><span class="grow"></span><span id="status" role="status">Connecting</span><button id="follow" aria-pressed="true">Following latest</button><button id="clear">Clear view</button></header>
-<main>
+<body>
+<header><div class="brand"><div class="mark"></div><div><h1>Chief</h1><span id="status" role="status">Connecting</span></div></div>
 <div class="metrics">
 <div class="metric"><small>New events</small><b id="events">0</b></div>
 <div class="metric"><small>Reviews</small><b id="reviews">0</b></div>
@@ -25,12 +34,10 @@ summary{padding:6px 0;width:fit-content}details{margin-top:4px}pre{margin:3px 0;
 <div class="metric"><small>Local fallback</small><b id="fallback">0</b></div>
 <div class="metric"><small>Open decisions</small><b id="open">—</b></div>
 <div class="metric"><small>Sent to Pro</small><b id="tray">—</b></div>
-</div>
-<div id="pulse">Waiting for the local devices service</div><div id="warn" role="status"></div>
-<div class="layout"><aside><div class="toolbar"><div class="bar"><h2 class="grow">Timeline</h2><select id="filter" aria-label="Filter reviews"><option value="all">All reviews</option><option value="issue">With issues</option><option value="local">Fallback</option></select></div><input id="find" type="search" placeholder="Find a worker or event" aria-label="Find a worker or event"></div><div class="list" id="list"></div></aside>
-<article id="detail"></article></div>
-<footer>On this Mac only · Totals since connection · Last 80 reviews in this tab · No stored trace</footer>
-</main>
+</div><div class="bar"><button id="follow" aria-pressed="true">Following latest</button><button id="clear">Clear view</button></div></header>
+<div class="layout"><aside><div class="toolbar"><div class="bar"><h2>Events</h2><select id="filter" aria-label="Filter reviews"><option value="all">All reviews</option><option value="issue">With issues</option><option value="local">Fallback</option></select></div><input id="find" type="search" placeholder="Find worker or event" aria-label="Find worker or event"></div><div id="list"></div></aside>
+<article><div id="title"></div><div id="detail"></div></article></div>
+<footer><span id="pulse" class="grow">Waiting for the local devices service</span><span id="warn" role="status"></span><span class="desktop">This Mac only · Last 80 reviews</span></footer>
 <script>
 'use strict'
 const $ = id => document.getElementById(id)
@@ -48,20 +55,34 @@ function el(parent,tag,text='',cls='') {
  return child
 }
 function pill(parent,label,cls=''){return el(parent,'span',label,'tag '+cls)}
+function label(parent,text){el(parent,'div',text,'label')}
 function raw(parent,title,data) {
- const box=el(parent,'details')
- el(box,'summary',title)
- box.open=opened.has(title)
- box.ontoggle=()=>{if(box.isConnected){if(box.open)opened.add(title);else opened.delete(title)}}
- el(box,'pre',typeof data==='string'?data:JSON.stringify(data,null,2))
+ label(parent,title)
+ const pre=el(parent,'pre')
+ const text=JSON.stringify(data,null,2)
+ let pos=0
+ for(const token of text.matchAll(/"(?:\\.|[^"\\])*"(?=\s*:)|"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?|\b(?:true|false|null)\b/g)){
+  pre.append(text.slice(pos,token.index))
+  pos=token.index+token[0].length
+  const cls=token[0].startsWith('"')?text[pos]===':'?'key':'str':/[-\d]/.test(token[0][0])?'num':'bool'
+  el(pre,'span',token[0],cls)
+ }
+ pre.append(text.slice(pos))
 }
-const opened=new Set(), groups=new Map()
-const reasons={question:'A worker needs an answer',limit:'A worker hit a usage limit',blocked:'A worker is blocked',repeated:'The same check failed again',dependency:'Another worker may have a needed result',conflict:'Two workers need the same resource at overlapping times'}
+function paragraph(parent,text){el(parent,'p',text,'line')}
+function block(parent,title,desc,style=''){
+ const box=el(parent,'div','','block '+style)
+ el(box,'b',title)
+ if(desc)paragraph(box,desc)
+ return box
+}
+const groups=new Map()
+const reasons={belowTarget:'Below the stated target',question:'A worker needs an answer',limit:'A worker hit a usage limit',blocked:'A worker is blocked',repeated:'The same check failed again',dependency:'Another worker may have a needed result',conflict:'Two workers need the same resource at overlapping times'}
 const options={owner:'Ask the owner',check:'Check progress',protectDemo:'Protect the demo',protectTest:'Protect the test'}
 let base,selected,live=true,last,scheduled=false,shown,version,waiting=0
 const increment=id=>$(id).textContent=Number($(id).textContent)+1
 function clear() {
- groups.clear();opened.clear();selected=shown=last=undefined;waiting=0
+ groups.clear();selected=shown=last=undefined;waiting=0
  for(const id of ['events','reviews','models','fallback'])$(id).textContent='0'
  $('open').textContent=$('tray').textContent='—'
  $('warn').textContent=''
@@ -75,9 +96,9 @@ function follow(value) {
  render()
 }
 function receive(e){
- if(e.stage==='connected'){clear();base=e;$('status').textContent='Live on this Mac';$('status').className='on';return}
+ if(e.stage==='connected'){if(!base || !e.run || base.run!==e.run)clear();base=e;$('status').textContent='Live on this Mac';$('status').className='on';return}
  if(e.stage==='offline'){if(e.reason===409)$('warn').textContent='Another viewer is connected.';return}
- if(e.stage==='closed'){clear();return}
+ if(e.stage==='closed'){clear();base=undefined;return}
  if(e.stage==='gap'){$('warn').textContent=e.missed+' samples missed while the viewer was busy.';return}
  if(e.stage==='tray'){$('open').textContent=e.open;$('tray').textContent=e.transmitted;return}
  if(e.stage==='event'){
@@ -103,6 +124,7 @@ function receive(e){
 }
 function state(g){
  if(!g.done)return ['Reviewing','active']
+ if(g.actions.some(a=>a.action.includes('Discarded')))return ['Superseded','note']
  if(g.output?.failure)return ['Fallback','note']
  if(g.assessment?.issues.length)return ['Needs help','note']
  return [g.input?'Reviewed':'Local check','yes']
@@ -118,84 +140,117 @@ function render(){
  list.replaceChildren()
  for(const g of entries){
   const b=el(list,'button','','item'+(selected===g.batch?' active':''))
+  const [status,tone]=state(g)
   const top=el(b,'div','','stamp')
-  el(top,'time',clock(g.start));el(top,'small','#'+g.batch,'grow');pill(top,...state(g))
+  el(top,'span','','dot '+tone);el(top,'time',clock(g.start));el(top,'span','','grow');el(top,'span','#'+g.batch)
   el(b,'div',title(g),'name')
-  el(b,'small',word(g.workers.reduce((n,w)=>n+w.changes.length,0),'event')+' · '+(g.actions.at(-1)?.action||(g.done?duration(g.done.ms):'In progress')))
+  el(b,'small',[...new Set(g.workers.flatMap(w=>w.changes.map(c=>c.kind)))].join(' · '))
+  el(b,'small',[...new Set(g.workers.map(w=>w.machine).filter(Boolean)),status].join(' · '))
   b.onclick=()=>{selected=g.batch;follow(false)}
  }
- if(!entries.length)el(list,'p',groups.size?'No matches':'Listening for a review','empty')
+ if(!entries.length)el(list,'p',groups.size?'No matches':'Waiting for events','empty')
  list.scrollTop=live?0:pos
  const g=groups.get(selected)
  if(g&&shown===selected&&version===g.version)return
- if(shown!==selected)opened.clear()
+ const page=$('detail'),hero=$('title')
+ const offsets=shown===selected?[...page.children].map(s=>s.scrollTop):[]
  shown=selected;version=g?.version
- const page=$('detail');page.replaceChildren()
- if(!g){
-  el(page,'h2',groups.size?'No matching review':'Waiting for new work')
-  el(page,'p','The timeline updates as changes arrive. Quiet sessions do not trigger model calls.','muted')
-  return
- }
- const hero=el(page,'div','','hero'),top=el(hero,'div','','stamp')
- el(top,'time',clock(g.start)+' · Review #'+g.batch,'grow');pill(top,...state(g))
- el(hero,'h2',title(g))
- el(hero,'p',word(g.workers.length,'worker')+' in context'+(g.done?' · '+duration(g.done.ms)+' total':''),'muted')
- function step(number,title,at){
+ page.replaceChildren();hero.replaceChildren()
+ const step=(n,name,at)=>{
   const s=el(page,'section','',at?'':'wait')
-  const h=el(s,'h3',title);h.dataset.step=number
+  const h=el(s,'h3',name);h.dataset.step=n
   if(at)el(h,'time',clock(at))
   return s
  }
- const input=step(1,'Input',g.start)
+ const input=step(1,'Input',g?.start)
+ const review=step(2,'Chief',g?.input?.at||g?.done?.at)
+ const out=step(3,'Output',g?.output?.at||g?.assessment?.at)
+ const dec=step(4,'Decisions',g?.decisions[0]?.at||g?.actions[0]?.at||g?.done?.at)
+ if(!g){
+  el(hero,'h2',groups.size?'No matching review':'Waiting for new work')
+  for(const [column,text] of [[input,'Agent events and context'],[review,'Codex and Qwen4 assessment'],[out,'Returned JSON and evidence checks'],[dec,'Policy choice, delivery and result']])el(column,'p',text,'muted')
+  return
+ }
+ el(hero,'time',clock(g.start)+' · #'+g.batch)
+ el(hero,'h2',title(g))
+ el(hero,'small',word(g.workers.length,'worker')+(g.done?' · '+duration(g.done.ms):''))
+ pill(hero,...state(g))
+ const data=g.input?JSON.parse(g.input.data):undefined
  for(const w of g.workers){
-  const box=el(input,'div','','block')
-  el(box,'b','Row '+w.row+' · '+w.name+' · '+w.engine)
-  el(box,'p','Worker '+w.worker+(w.gap?' · Missing history':'')+(w.changes.length?'':' · Related context only'),'meta')
+  const box=block(input,w.row+' · '+w.name)
+  el(box,'p',[w.machine,w.engine,'Worker '+w.worker].filter(Boolean).join(' · '),'meta')
+  if(w.feed) pill(box,w.feed,w.feed.includes('ummary')?'note':'yes')
+  if(w.gap)el(box,'p',w.feed==='Remote reports'?'Reports only. Intermediate activity can be missing.':'Earlier events may be missing.','muted')
+  if(!w.changes.length)el(box,'p','Related context only','muted')
   for(const e of w.changes){
-   el(box,'div',[clock(e.at),e.kind,e.passed!=null?e.passed+' passed':'',e.failed!=null?e.failed+' failed':'',e.error?'error':''].filter(Boolean).join(' · '),'meta')
-   if(e.excerpt)el(box,'div',e.excerpt,'line')
+   const item=el(box,'div','','evt')
+   el(item,'div',[clock(e.at),e.kind,e.passed!=null?e.passed+' passed':'',e.failed!=null?e.failed+' failed':'',e.error?'error':''].filter(Boolean).join(' · '),'meta')
+   if(e.excerpt){
+    const source={answer:'Full answer',summary:'Summary only',partial:'Partial text'}[e.source]||({request:'Request',progress:'Agent text'})[e.kind]||'Text'
+    pill(item,source+' · '+word(Array.from(e.excerpt).length,'character'),['partial','summary'].includes(e.source)?'note':'yes')
+    paragraph(item,e.excerpt)
+   }
+   else el(item,'p',e.omitted||({request:'This review captured no request text.',end:'End of turn.',progress:'No progress text supplied.',attempt:'Check started.',result:'Check finished.'})[e.kind]||'Status change.','muted')
   }
+  if(w.memory?.length)raw(box,'Local memory',w.memory)
  }
- if(g.input){
-  el(input,'p','Worker labels and excerpts stay here. Chief sends numbered facts for this review.','muted')
-  const rows=JSON.parse(g.input.data).rows
-  const refs=el(input,'div','','facts')
-  for(const r of rows){
-   const labels=[...new Set([r.state,...(r.history||[]).flatMap(h=>[h.kind,...h.tags]),...(r.memory||[]).map(m=>m.kind)].filter(Boolean))]
-   pill(refs,'Row '+r.row+' · '+(labels.join(' · ')||'context'))
-  }
-  raw(input,'Exact Codex turn',JSON.stringify({task:g.input.task,data:g.input.data}))
-  raw(input,'Qwen input and memory', {instructions:base?.instructions,task:g.input.task,rows})
+ if(data){
+  raw(input,'Model input · data',data)
+  el(input,'small','The text above reached Chief on this Mac. This JSON is the data sent to Codex and Qwen.')
  }
- const review=step(2,'Codex + Qwen assessment',g.input?.at||g.done?.at)
- el(review,'p',(base?.model||'Qwen4')+(g.output?' · '+duration(g.output.ms):''),'meta')
- if(g.output?.failure)el(review,'p',g.output.failure==='invalid'?'The reply failed validation. Chief used local checks.':'No usable reply arrived. Chief used local checks.')
+ el(review,'b','Codex · Qwen4')
+ el(review,'p',(base?.model||'')+(g.output?' · '+duration(g.output.ms):''),'meta')
+ if(g.output?.failure)block(review,'Local fallback',g.output.failure==='invalid'?'The reply failed validation.':'The model request did not return a usable reply.','warn')
  else if(g.output){
-  el(review,'p',g.output.issues.length?word(g.output.issues.length,'finding')+' returned for evidence checks.':'Qwen reported no issue.')
-  raw(review,'Validated model reply',{issues:g.output.issues})
- }else el(review,'p',g.done?'No new evidence needed a model call.':g.input?'Waiting for the model…':'Preparing the changed rows…')
- const out=step(3,'Output',g.assessment?.at)
- if(g.assessment){
-  if(!g.assessment.issues.length)el(out,'p','No supported issue in this batch.')
-  for(const i of g.assessment.issues){
-   const box=el(out,'div','','block')
-   el(box,'b','Row '+i.row+' · '+reasons[i.kind])
-   el(box,'p',(i.source==='model'?'Qwen + evidence check':'Local evidence')+(i.related?' · Related row '+i.related:''),'meta')
-   el(box,'p',i.options.map(o=>options[o]).join('  /  '))
+  if(g.output.assessments?.length){
+   label(review,'Qwen assessment')
+   for(const a of g.output.assessments)block(review,'Row '+a.row,a.reason||a.summary)
+   const answered=new Set(g.output.assessments.map(a=>a.row))
+   for(const r of data.rows)if(!answered.has(r.row))block(review,'Row '+r.row,'No explanation returned for this row.','warn')
+  }else block(review,g.output.issues.length?word(g.output.issues.length,'finding'):'No issue reported','The model returned no explanation for this turn.')
+ }else el(review,'p',g.done?'No new evidence needed a model call.':g.input?'Waiting for the model…':'Preparing input…')
+ if(g.input){
+  label(review,'Evidence supplied by Harness')
+  for(const r of data.rows){
+   const summary=[...new Set([r.state,...(r.history||[]).flatMap(h=>[h.kind,...(h.tags||[])]),...(r.memory||[]).map(m=>m.kind)].filter(Boolean))]
+   el(review,'p','Row '+r.row+' · '+(summary.join(' · ')||'Related context'))
+   for(const e of r.history||[]) if(e.metric)raw(review,'Reported result',e.metric)
   }
-  raw(out,'Checked findings',g.assessment.issues)
+  label(review,'Task sent to Codex')
+  for(const line of g.input.task.split('\n')) paragraph(review,line)
+  if(base?.instructions){label(review,'Session instructions');paragraph(review,base.instructions)}
  }
- const dec=step(4,'Decision and follow-through',g.decisions[0]?.at||g.actions[0]?.at||g.done?.at)
+ if(g.output){
+  raw(out,g.output.failure?'Model status':'Model reply',g.output.failure?{error:g.output.failure}:g.output.response||{issues:g.output.issues,...(g.output.assessments?{assessments:g.output.assessments}:{})})
+ }
+ if(g.assessment){
+  label(out,'Evidence checks')
+  if(!g.assessment.issues.length)el(out,'p','No supported issue in this review.')
+  for(const i of g.assessment.issues){
+   const box=block(out,'Row '+i.row+' · '+(reasons[i.kind]||i.kind))
+   el(box,'p',(i.source==='model'?'Model finding verified':'Local evidence')+(i.related?' · Related row '+i.related:''),'meta')
+   for(const o of i.options)el(box,'p',options[o]||o)
+  }
+  for(const i of g.output?.issues||[]){
+   if(!g.assessment.issues.some(a=>a.row===i.row && a.kind===i.kind && a.source==='model'))
+    block(out,'Row '+i.row+' · Discarded','The proposal did not pass the evidence and row checks.','warn')
+  }
+  raw(out,'Accepted findings',g.assessment.issues)
+ }else el(out,'p','Waiting for the assessment…','muted')
  for(const d of g.decisions){
-  const box=el(dec,'div','','block choice')
-  el(box,'b','Row '+d.row+' · '+d.options[d.pick])
-  el(box,'p',d.evidence)
-  el(box,'p','Test help · '+d.mode+' · '+({default:'default choice',trained:'trained policy',correction:'owner correction',rerun:'failed rerun'})[d.source],'meta')
+  const box=block(dec,'Row '+d.row+' · '+d.options[d.pick],d.evidence,'choice')
+  el(box,'p','Policy · '+d.mode+' · '+({default:'default choice',trained:'trained policy',correction:'owner correction',rerun:'failed rerun'})[d.source],'meta')
   el(box,'p','Other option · '+d.options[1-d.pick],'muted')
  }
- for(const a of g.actions)el(dec,'p',clock(a.at)+' · Row '+a.row+' · '+a.action)
- if(!g.actions.length&&g.done)el(dec,'p',g.assessment?.issues.length?'No new action. Existing decisions stay in place.':'Keep watching. No new action.')
- if(g.decisions.length)raw(dec,'Policy and actions',{policy:g.decisions,actions:g.actions})
+ if(g.done&&!g.actions.length&&!g.decisions.length){
+  block(dec,'Keep watching',g.assessment?.issues.length?'No new action. Existing decisions stay in place.':'No issue to decide. Chief did not call your policy.')
+ }
+ if(g.actions.length)label(dec,'What happened')
+ for(const a of g.actions){el(dec,'time',clock(a.at)+' · Row '+a.row);paragraph(dec,a.action)}
+ if(g.decisions.length||g.actions.length)raw(dec,'Policy and actions',{policy:g.decisions,actions:g.actions})
+ else if(!g.done)el(dec,'p','Waiting for checked findings…','muted')
+ if(g.done)raw(dec,'Review totals',{newEvents:g.done.changes,context:g.done.context,modelReply:g.done.model,durationMs:g.done.ms})
+ offsets.forEach((x,i)=>{page.children[i].scrollTop=x})
 }
 $('follow').onclick=()=>follow(!live)
 $('clear').onclick=()=>clear()

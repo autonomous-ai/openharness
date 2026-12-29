@@ -115,7 +115,7 @@ describe('ChiefFeed', () => {
     await feed.observe(watch)
     const token = 'sk-' + 'a'.repeat(30)
     const a = signal(1, { text: 'Trying again', check: 'wake' })
-    feed.publish([{ ...a, machine: 'other' } as ChiefSignal, signal(2, { text: 'A'.repeat(513) }),
+    feed.publish([{ ...a, machine: 'other' } as ChiefSignal, signal(2, { text: 'A'.repeat(8193) }),
       signal(3, { text: 'Trying ' + token, check: token }), a])
     a.text = 'private mutation'
     expect(await feed.observe({ ...watch, after: 0 })).toEqual(page(1,
@@ -338,6 +338,52 @@ describe('ChiefPeers', () => {
       expect(JSON.stringify(log.mock.calls)).not.toMatch(/there|thread|prototype/)
     })
 
+  it('waits past a bare completion and forwards the actual report with its body once', async () => {
+    const remote = client()
+    remote.request.mockResolvedValueOnce(bad)
+    const lookup = client()
+    lookup.request.mockResolvedValue({sessions:[{id:'original'}]})
+    open.mockResolvedValueOnce(remote).mockResolvedValue(lookup)
+    peers.sync(['there'])
+    await advance()
+    const e = {machineId:'there',agentId:'worker',kind:'done' as const,text:'done',recap:''}
+    const engine = ()=>'claude'
+    peers.card(e,engine)
+    await advance()
+    expect(receive).not.toHaveBeenCalled()
+    expect(lookup.request).not.toHaveBeenCalled()
+    const report = {...e,kind:'summary' as const,recap:'The lab build passed 8 of 9.',text:'Still blocked on the noisy case.'}
+    peers.card(report,engine)
+    peers.card(report,engine)
+    await advance()
+    expect(receive).toHaveBeenCalledOnce()
+    expect(receive.mock.calls[0][1]).toMatchObject([
+      {kind:'progress',gap:true,text:'The lab build passed 8 of 9. Still blocked on the noisy case.'},{kind:'end'},
+    ])
+    peers.card({...report, recap:'Run finished.', text:'password is private'},engine)
+    await advance()
+    expect(receive.mock.calls.at(-1)![1][0].text).toBe('Run finished.')
+  })
+
+  it('uses the whole matching end turn even when the blocker is after the first 512 characters', async () => {
+    const remote = client()
+    remote.request.mockResolvedValueOnce(bad)
+    const lookup = client()
+    const report = {kind:'summary' as const,recap:'Display update.',text:'Testing is running.'}
+    const fullText = 'Testing is running on `build-42`.\n\n' + 'Good so far. '.repeat(95) + '\nI am blocked on approval.'
+    const sessions = [{id:'original',agentId:'worker',engine:'claude'}]
+    lookup.request.mockResolvedValueOnce({sessions}).mockResolvedValueOnce({events:[
+      {...report,recap:'Other.',fullText:'Older answer.'},{...report,fullText},
+    ]}).mockResolvedValueOnce({sessions})
+    open.mockResolvedValueOnce(remote).mockResolvedValue(lookup)
+    peers.sync(['there'])
+    await advance()
+    peers.card({...report,machineId:'there',agentId:'worker'},()=>'claude')
+    await advance()
+    expect(receive.mock.calls[0]?.[1][0]).toMatchObject({kind:'progress',text:fullText,source:'answer'})
+    expect(JSON.stringify(log.mock.calls)).not.toContain('approval')
+  })
+
   it('uses visible progress on an older linked machine once, and pins it to the live remote session', async () => {
     const remote = client()
     remote.request.mockResolvedValueOnce(bad)
@@ -510,7 +556,7 @@ describe('ChiefPeers', () => {
   it('never spins on fast empty renewals or delivers malformed, oversized or unsequenced pages', async () => {
     for (const reply of [
       page(0), page(4, signal(1)), page(1, { ...signal(1), owner: 'fake' } as ChiefSignal),
-      page(1, { ...signal(1), machine: 'fake' } as ChiefSignal), page(1, signal(1, { text: 'x'.repeat(513) })),
+      page(1, { ...signal(1), machine: 'fake' } as ChiefSignal), page(1, signal(1, { text: 'x'.repeat(8193) })),
       page(33, ...Array.from({ length: 33 }, (_, i) => signal(i))), { events: null }, { error: 'SERVICE_UNAVAILABLE' },
     ]) {
       const remote = client()

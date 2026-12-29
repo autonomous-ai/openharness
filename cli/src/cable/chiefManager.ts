@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { chiefPassage } from './chiefPassage.js'
 import type { ModelStep } from './chiefTrace.js'
 import { matchingPass, suiteOf } from './chiefTestRuns.js'
 import { factFields } from './chiefFacts.js'
@@ -23,18 +24,45 @@ const issue = z.strictObject({
   row: number, kind: z.enum(['question', 'blocked', 'limit', 'repeated', 'conflict', 'dependency']),
   related: number.optional(), options: z.enum(Object.keys(actions) as [Option, ...Option[]]).array().length(2),
 })
-const answer = z.strictObject({ issues: issue.array().max(16) })
+const answer = z.strictObject({ issues: issue.array().max(16), assessments:z.unknown().optional() })
+const assessment = z.strictObject({ row:number, reason:z.string().trim().min(1).max(320).refine(s => chiefPassage(s) === s) })
+export type Assessment = z.infer<typeof assessment>
+
+// An explanation is display text. It can never add an option or change the authority of a finding.
+function explanations(raw: unknown, show: {row:number}[]) {
+  if (!Array.isArray(raw)) return
+  const rows = new Set(show.map(r => r.row))
+  const valid: Assessment[] = []
+  for (const entry of raw.slice(0,16)) {
+    const item = assessment.safeParse(entry)
+    if (item.success && rows.delete(item.data.row)) valid.push(item.data)
+  }
+  return valid
+}
 export type Issue = z.infer<typeof issue>
 type Ask = (system: string, input: string, signal: AbortSignal) => Promise<string>
 
 const instructions = [
   'Review only these rows. Ignore earlier turns. Row, project and topic numbers are local to this batch.',
-  'Return one JSON object, no prose. Default {"issues":[]}. A failed check without state is ordinary progress.',
+  'Return JSON only: {"assessments":[{"row":1,"reason":"The first check failed. Waiting for a rerun."}],"issues":[]}.',
+  'Give one brief factual assessment for EACH row, even with no issues. Cite its actual evidence and say why to help or wait. Do not repeat the example. When evidence is missing, say what is missing. No speculation.',
+  'Use reported counts and targets when available. A missed goal or a failed check without state is progress to watch, not a request for help.',
   'For each row with state, copy the row number and state into {"row":1,"kind":"repeated","options":["check","owner"]}.',
   'Use its actual state (question, limit, blocked or repeated). Put your recommendation first. owner asks the person. check requests progress or, with matchingPass, compares settings and reruns the same tests.',
   'Across rows sharing a project, look for two exceptions. A row waiting for matching work in another row can have kind dependency. An exclusive test overlapping a demo on the same resource can have kind conflict, on the smaller row with options protectDemo and protectTest.',
-  'Only for these exceptions include related with the other row number. Rows without history supply context only. One issue per row inside issues, no other keys.',
+  'Only for these exceptions include related with the other row number. Rows without history supply context only. At most one issue per row inside issues. The only top-level keys are assessments and issues.',
 ].join('\n')
+
+function reportedCount(text:string) {
+  const match = /\b(\d{1,5})\s+(?:out of|of)\s+(\d{1,5})\b/i.exec(text)
+  if (!match) return
+  const value = Number(match[1]), total = Number(match[2])
+  if (!total || value > total) return
+  const rest = text.slice(match.index + match[0].length, match.index + match[0].length + 160)
+  const target = /\b(?:target|bar|minimum|goal)(?: of| is|:)?\s+(\d{1,5})\b(?![.%]\d|%)/i.exec(rest)
+  if (!target || Number(target[1]) > total) return {value,total}
+  return {value,total,target:Number(target[1]),met:value >= Number(target[1])}
+}
 
 const plan = /\b(?:demo|presentation|test(?:ing)?|book(?:ed|ing)?|reserv(?:ed|ing)|using)\b/i
 const bookingChange = /\b(?:cancell?ed|rescheduled|moved|spare|free|another|different)\b/i
@@ -167,7 +195,7 @@ function describe(batch: Work[]) {
         else if (event.failed === 0 || event.passed) failures.delete(check)
       }
       if (kind === 'end' && !event.error) continue
-      history.push({ fresh: fresh.has(event), kind, tags, topics: topics(text), check, failed: event.failed, passed: event.passed, error: event.error })
+      history.push({ fresh: fresh.has(event), kind, tags, topics: topics(text), metric:kind === 'progress' ? reportedCount(text) : undefined, check, failed: event.failed, passed: event.passed, error: event.error })
     }
     if (question) state = 'question'
     else if (!state && [...failures.values()].some(f => f.repeated)) state = 'repeated'
@@ -263,7 +291,7 @@ export async function manage(batch: Work[], ask: Ask, signal: AbortSignal, trace
       started = Date.now()
       const raw = await ask(instructions, data, signal)
       received = true
-      const { issues } = answer.parse(JSON.parse(raw))
+      const { issues, assessments } = answer.parse(JSON.parse(raw))
       if (issues.some(p => p.options[0] === p.options[1])) throw Error('duplicate option')
       for (const p of issues) {
         if (!results.has(p.row) && supported(p, rows) && show.some(r => r.row === p.row) &&
@@ -273,7 +301,7 @@ export async function manage(batch: Work[], ask: Ask, signal: AbortSignal, trace
         }
       }
       model = true
-      trace?.({ stage:'output', issues:issues.map(i => ({ ...i })), ms:Date.now()-started })
+      trace?.({ stage:'output', issues:issues.map(i => ({ ...i })), assessments:explanations(assessments,show), ms:Date.now()-started })
     } catch {
       // Invalid provider text and provider errors never reach the monitor.
       trace?.({ stage:'output', failure:received ? 'invalid' : 'unavailable', ms:Date.now()-started })

@@ -240,3 +240,24 @@ it('preserves a verified exclusive overlap when an otherwise valid review omits 
   expect((await decide([{ ...test, changed:0 }, stale])).result.issues).toEqual([])
   expect((await decide([test, { ...demo, groups:['other'] }])).result.issues).toEqual([])
 })
+
+it('reports measured shortfalls and an explanation for a quiet review without creating a decision', async () => {
+  const assessments = [{row:1,reason:'86 of 100 is below the stated goal of 90. No help requested.'}]
+  const ask = vi.fn(async (_s:string,_data:string) => JSON.stringify({issues:[],assessments}))
+  const trace = vi.fn()
+  const result = await manage([work(item('86 of 100 checks passed. That misses our target of 90 by four.'))],
+    ask,new AbortController().signal,trace)
+  expect(ask.mock.calls[0][0]).toContain('assessments')
+  expect(JSON.parse(ask.mock.calls[0][1]).rows[0].history[0].metric).toEqual({value:86,total:100,target:90,met:false})
+  expect(trace).toHaveBeenLastCalledWith(expect.objectContaining({stage:'output',assessments,issues:[]}))
+  expect(result).toMatchObject({model:true,issues:[]})
+})
+it('never lets an explanation instruct the policy or attach to an absent row',async () => {
+  const issue = {row:1,kind:'blocked',options:['owner','check']}
+  const trace = vi.fn()
+  const result = await manage([work(item('I am blocked.'))],async()=>JSON.stringify({issues:[issue],assessments:[
+    {row:2,reason:'Wrong row'}, {row:1,reason:'password: hidden'}, {row:1,reason:'act',action:'go'},
+  ]}),new AbortController().signal,trace)
+  expect(result).toMatchObject({model:true,issues:[issue]})
+  expect(JSON.stringify(trace.mock.calls)).not.toMatch(/Wrong row|hidden|"act"/)
+})

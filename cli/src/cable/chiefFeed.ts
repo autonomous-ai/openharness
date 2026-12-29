@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { errorKind } from '../lib/log.js'
 import type { FleetEvent } from './machineFleet.js'
-import { chiefPassage } from './chiefPassage.js'
+import { chiefPassage, chiefVisibleText } from './chiefPassage.js'
 import { chiefSignal, type ChiefSignal } from './chiefSignal.js'
 import { openProject } from './chiefThreads.js'
 
@@ -19,9 +19,8 @@ const position = z.int().nonnegative()
 export const chiefObservation = z.strictObject({
   op: z.literal('observe'), watch: z.uuid(), after: position.optional(),
 })
-// Even with JSON escaping and the encrypted envelope, 32 rows of 8 KiB
-// each fit inside the local socket's 512 KiB JSON limit.
-const signal = chiefSignal.refine(e => Buffer.byteLength(JSON.stringify(e)) <= 8192)
+// Bound both event count and encoded bytes. A long answer moves the next event to the next page.
+const signal = chiefSignal
 const page = z.strictObject({
   requestId: z.string().max(128).optional(), ok: z.literal(true), after: position,
   events: z.array(signal).max(PAGE), gap: z.boolean().optional(),
@@ -129,10 +128,16 @@ export class ChiefFeed {
       if (!this.active() || this.watches.get(id) !== watch) return { error: 'CHIEF_UNAVAILABLE' }
     }
     const events: ChiefSignal[] = []
+    let bytes = 0
     let next = Math.max(after, this.last - HISTORY)
     while (next < this.last && events.length < PAGE) {
-      const row = this.rows[next++ % HISTORY]
-      if (row) events.push(row)
+      const row = this.rows[next % HISTORY]
+      if (row) {
+        bytes += Buffer.byteLength(JSON.stringify(row)) + 1
+        if (bytes > 240 * 1024) break
+        events.push(row)
+      }
+      next++
     }
     watch.sent = next
     const skipped = next - after - events.length
@@ -147,7 +152,17 @@ export class ChiefFeed {
 }
 
 export type ProgressCard = Extract<FleetEvent, { kind: 'processing' | 'summary' | 'done' | 'error' }>
-type Summary = { agent:string; engine:string; text:string; end:boolean; at:number }
+type Summary = { agent:string; engine:string; text:string; end:boolean; at:number; match?:{recap:string; body:string} }
+
+// A recap and its body belong to one stored report. Neither list order nor a generic "done"
+// is a turn identifier. If the pair is ambiguous, keep the clearly labelled short version.
+export function matchedAnswer(events:unknown, match:{recap:string;body:string}) {
+  if (!Array.isArray(events) || events.length > 5 || !match.recap || !match.body) return
+  const matches = events.filter(r => r?.kind === 'summary' && r.recap === match.recap && r.text === match.body)
+  const raw = matches.length === 1 && matches[0].fullText
+  if (typeof raw !== 'string' || !raw.trim()) return
+  return chiefVisibleText(raw) || undefined
+}
 type Cards = {
   controller: AbortController
   queue: Summary[]
@@ -226,6 +241,8 @@ export class ChiefPeers {
     }
   }
 
+  summaryOnly(machine: string) { return !!this.peers.get(machine)?.cards }
+
   coverage() {
     let live = 0, cards = 0
     for (const peer of this.peers.values()) {
@@ -242,7 +259,13 @@ export class ChiefPeers {
     if (!peer?.cards || event.subagent || event.undelivered) return
     const cards = peer.cards
     const end = event.kind !== 'processing'
-    const text = chiefPassage((end ? event.recap || event.text : event.update ?? '').slice(0, 2048))
+    // Older hosts emit "done" before the real summary. It has no turn ID,
+    // so never attach an arbitrary recent reply or let it resolve a blocker.
+    if (event.kind === 'done' && !event.recap && /^done[.!]?$/i.test(event.text.trim())) return
+    const headline = chiefPassage((end ? event.recap : event.update ?? '').slice(0, 2048))
+    const body = end && !/^(?:busy|done|working)[.!]?$/i.test(event.text.trim()) ? chiefPassage(event.text.slice(0, 2048)) : ''
+    const text = !headline || body.startsWith(headline) ? body
+      : !body || headline.includes(body) ? headline : chiefPassage(headline + ' ' + body) || headline
     const agent = event.agentId
     // A lookup can fail while a peer restarts. Coalesce its pending work,
     // but only a verified handoff can suppress a later retry.
@@ -251,7 +274,9 @@ export class ChiefPeers {
     const engine = engineOf()
     if (!engine || !/^[\w.:-]{1,128}$/.test(agent)) return
     if (cards.queue.length >= 64) { this.log('chief summary backlog full'); return }
-    cards.queue.push({ agent, engine, text, end, at:Date.now() })
+    const match = event.kind === 'summary' && event.recap && body && event.text.length <= 2048 && event.recap.length <= 2048
+      ? {recap:event.recap, body:event.text} : undefined
+    cards.queue.push({ agent, engine, text, end, at:Date.now(), match })
     if (!cards.busy) void this.summaries(peer, cards)
   }
 
@@ -272,12 +297,32 @@ export class ChiefPeers {
         const source = reply.sessions[0]
         if ((source?.engine !== undefined && source.engine !== engine) ||
             (source?.agentId !== undefined && source.agentId !== agent) || source?.active === false) continue
+        let recent:unknown
+        if (batch.some(item => item.match)) {
+          try {
+            const page = await connection.request('agent_recent',{agentId:agent,n:5},1200)
+            if (signal.aborted || cards !== peer.cards) return
+            if (!page.error && (!page.agentId || page.agentId === agent)) recent = page.events
+          } catch { this.log('chief complete answer unavailable') }
+          if (signal.aborted || cards !== peer.cards) return
+          if (Array.isArray(recent)) {
+            const check = await connection.request('sessions_list', {agentId:agent}, 1200)
+            const current = Array.isArray(check.sessions) && check.sessions.length === 1 && check.sessions[0]
+            if (signal.aborted || cards !== peer.cards) return
+            if (check.error || !current || current.id !== source?.id || current.active === false ||
+              (current.engine !== undefined && current.engine !== engine) ||
+              (current.agentId !== undefined && current.agentId !== agent)) continue
+          }
+        }
         for (const item of batch) {
-          const {at,text,end} = item
-          const row = chiefSignal.safeParse({agent,engine,session:source?.id,text,at,kind:'progress',id:randomUUID(),gap:true})
+          const {at,end} = item
+          const full = item.match && matchedAnswer(recent,item.match)
+          const sourceKind = full ? (full.endsWith('…') && Buffer.byteLength(full) >= 8189 ? 'partial' : 'answer') : 'summary'
+          const row = chiefSignal.safeParse({agent,engine,session:source?.id,text:full || item.text,at,kind:'progress',
+            source:sourceKind,id:randomUUID(),gap:true})
           if (!row.success || cards !== peer.cards) continue
           const events = [row.data]
-          if (end) events.push({...row.data,id:randomUUID(),kind:'end',text:''})
+          if (end) events.push({...row.data,id:randomUUID(),kind:'end',text:'',source:undefined})
           this.receive(peer.machine,events)
           cards.seen.delete(agent)
           if (cards.seen.size >= 256) cards.seen.delete(cards.seen.keys().next().value!)

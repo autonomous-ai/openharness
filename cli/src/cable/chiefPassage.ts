@@ -9,6 +9,15 @@ const sensitive = /Lamp_|(?:^|[^a-z0-9])(?:sk-|(?:gh[opsur]|github_pat)(?:_|$)|(
 const technical = /[@\\\x60]|:\/\/|(?:^|[\s=])\/\S|(?:^|\s)(?:harness (?:send|tell|keys|new|reply|device)|curl|sudo|ssh|npm|git)\s/i
 const shell = /^\s*(?:[$%>]\s|\w+=|(?:cat|cd|echo|export|printenv|env|git|node|python3?|pytest|vitest|npm|npx|cargo|make|bash|zsh|powershell)(?:\s|$))/im
 
+export const MAX_TURN_TEXT = 8192
+
+// Preserve layout for the local reviewer. Scan the entire passage before any display cut.
+export function chiefVisibleText(raw: string) {
+  if (!raw || raw.startsWith('Your browser is ready:') || raw.length > MAX_TURN_TEXT || /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(raw.replace(/[\r\n\t]/g,''))) return ''
+  // Markdown uses backticks for build IDs and filenames. Keep them in the original report.
+  return chiefPassage(raw.replace(/\x60/g, ' ')) ? raw : ''
+}
+
 export function chiefPassage(raw: string) {
   const value = shownOneLine(raw).replace(/\s+/g, ' ')
   if (!value || envelope.test(value) || sensitive.test(value) || technical.test(value) || shell.test(raw)

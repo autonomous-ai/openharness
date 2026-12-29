@@ -15,6 +15,7 @@ import type { PlayerSession } from './playerLibrary.js'
 export const progressRequest = 'Please report progress, blockers, and your next step.'
 export const chiefCard = (id: string) => /^c_[\da-f]{12}$/.test(id)
 interface Port {
+  source?(agent:PlayerSession): {machine:string; feed:string}
   current(): boolean
   ask: Parameters<typeof manage>[1]
   roster(): Promise<PlayerSession[]>
@@ -344,7 +345,7 @@ export class ChiefSupervisor {
 
     rows.sort((a,b) => a.agent.id.localeCompare(b.agent.id))
     for (const row of rows) row.slot.reviewed = row.version
-    const batch = this.batchNumber = this.trace.start(rows)
+    const batch = this.batchNumber = this.trace.start(rows,this.port.source)
     const result = await manage(rows.map(r => r.work), this.port.ask, this.controller.signal,
       step => this.trace.step(batch, step))
     if (!this.current()) return

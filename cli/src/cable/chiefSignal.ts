@@ -1,3 +1,4 @@
+import { chiefVisibleText, MAX_TURN_TEXT } from './chiefPassage.js'
 import { z } from 'zod'
 import { redactSecretsInText } from '../lib/redactSecrets.js'
 import { maskSecrets } from '../lib/secretMask.js'
@@ -14,9 +15,11 @@ const count = z.int().nonnegative()
 export const chiefSignal = z.strictObject({
   agent: key.max(128), session: key.max(200), engine: key.max(32), id: key.max(128),
   kind: z.enum(['request', 'progress', 'attempt', 'result', 'question', 'answered', 'end', 'purge', 'cancel']),
-  at: count, text: line.max(512), check: line.min(1).max(128).optional(),
+  at: count, text: z.string().max(MAX_TURN_TEXT), source:z.enum(['answer','summary','partial']).optional(), check: line.min(1).max(128).optional(),
   passed: count.optional(), failed: count.optional(), error: z.boolean().optional(), gap: z.boolean().optional(),
-})
+}).refine(e => e.kind === 'request' || e.kind === 'progress'
+  ? !e.text || chiefVisibleText(e.text) === e.text
+  : line.safeParse(e.text).success && !e.source)
 export type ChiefSignal = z.infer<typeof chiefSignal>
 
 const batch = z.strictObject({ type: z.literal('chiefSignal'), events: chiefSignal.array().min(1).max(16) })
