@@ -2291,6 +2291,7 @@ export class CableSession {
         await this.syncSwarms(true)
         return
       case 'resync':
+        this.chief?.lost()
         await this.resync(lostRange(msg.lost))
         return
       case 'swarm.select':
@@ -3066,6 +3067,7 @@ export class CableSession {
         const words = this.voice?.chief ? this.voiceSegments?.soFar?.() : undefined
         return words && isLetter(words.text) && !this.voiceSegments!.level().heard ? { ...words, text: '' } : words
       },
+      speaks: (wordMs) => this.voiceSegments?.speaks?.(wordMs) ?? false,
       asleep: this.glassOn && this.host.glassState?.() === 'sleep',
       over: () => {
         const owed = [...this.listsOwed]

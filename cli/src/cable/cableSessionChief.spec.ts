@@ -504,6 +504,19 @@ it('speaks with them in the language they chose on the Pro, as it is now, else i
   await vi.waitFor(() => expect(desk.lang).toBeUndefined())
 })
 
+it('a frame of Chief\'s voice that lost a part on the way goes again as soon as the Pro says so', async () => {
+  const { desk, greet, port } = await plugged()
+  await greet()
+  const at: number[] = []
+  port.heard = (packet) => { at.push(performance.now()); if (at.length > 1) port.say({ t: 'chief.ack', id: 7, offset: packet.readUInt32LE(4) + packet.length - 12 }) }
+  desk.say({ id: 7, text: 'The phone prices.' })
+  await vi.waitFor(() => expect(at).toHaveLength(1))
+  port.say({ t: 'resync', lost: [90, 90] })
+  await vi.waitFor(() => expect(at.length).toBeGreaterThan(2))
+  expect(at[1]! - at[0]!).toBeLessThan(100)
+  expect(port.sound.slice(0, 2).map((packet) => packet.readUInt32LE(4))).toEqual([0, 0])
+})
+
 // A second "Hello?" fell into the microphone that was shut while the first was still looked for.
 describe('a note to Chief whose words are still looked for', () => {
   /** A clear voice with no word yet: the stream takes its time for the last one, and the second transcriber for its own. */

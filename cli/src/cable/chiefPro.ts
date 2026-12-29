@@ -17,12 +17,15 @@ export const CHIEF = '@chief'
 
 /** The most sound in one frame, beside its header of three numbers. */
 const PART_BYTES = 4_096
-/** A frame is acknowledged in a few milliseconds. One that is not within this is sent once more. */
-const ACK_MS = 1_000
+/** A frame of sound is answered in about 25 ms. One that is not within this is sent once more, and at once when the Pro says that it
+ *  lost something (`lost`): it speaks with a quarter of a second in hand, and after a whole one had stood still for most of it. Each
+ *  time in a row it waits twice as long, so that a Pro that hangs is not flooded. */
+const ACK_MS = 120
+const ACK_MOST_MS = 1_000
 /** How long a clip may wait for its first frame to be taken: one lost and sent again, or a clip before it still leaving the
  *  speaker. One the Pro has begun goes on for as long as the Pro waits for more (NEXT_MS): given up sooner, it sits there with
  *  half a clip, says nothing else and hears nobody. */
-const STILL_MS = 2 * ACK_MS
+const STILL_MS = 2_000
 /** A Pro that holds no more than before is asked again this much later: its speaker still has the clip before. */
 const AGAIN_MS = 100
 /** Past a clip's own length, how long until its end is told: a chime goes first, and its last sound leaves the speaker. */
@@ -37,6 +40,11 @@ const LISTEN_MS = 20_000
 const TALK_STILL_MS = 90_000
 /** The Pro tells a pause after this long without a word. */
 const PAUSE_MS = 450
+/** And so long without a word after one, as far as the recognizer has listened: it tells about once a second, now a little sooner and now a
+ *  little later. */
+const WORDLESS_MS = 900
+/** A whole sentence, as the recognizer writes it. */
+const WHOLE = /[.?!…。？！]$/u
 /** How long the next piece of a clip may take to come, as on the Pro. Chief makes a sentence in a second or two; when its
  *  model is slow it says "One moment." first, and the answer goes on in the same clip. */
 const NEXT_MS = 25_000
@@ -76,9 +84,11 @@ export interface ChiefPort {
   sound(packet: Buffer): Promise<void>
   /** Whom the person's open microphone is for. An agent's note counts until its words are in and answered, as on the Pro. */
   talking(): 'chief' | 'agent' | undefined
-  /** What they have said so far of a note to Chief, how much of its sound that does not reach yet, and whether it can still
-   *  change; `ChiefPro.listened` is told as there is more. None where the words come at its end alone. */
-  words(): { text: string; behindMs: number; isFinal: boolean; unsure: string[] } | undefined
+  /** What they have said so far of a note to Chief, how far into its sound that reaches and how much of it it does not yet, and whether
+   *  it can still change; `ChiefPro.listened` is told as there is more. None where the words come at its end alone. */
+  words(): { text: string; behindMs: number; listenedMs: number; isFinal: boolean; unsure: string[] } | undefined
+  /** The end of that sound is as loud as up to [wordMs] in it, where their last word was. */
+  speaks(wordMs: number): boolean
   /** This computer is locked, so the glass is dark. */
   asleep: boolean
   /** The talk is over: the cable is free for what waited. */
@@ -128,6 +138,8 @@ export class ChiefDesk {
   /** What of Chief is out though its process is there, and since when. */
   private readonly outs = new Set<'voice' | 'model'>()
   outSince: string | undefined
+  /** The Pros in a room that is never quiet to their ears: the last sentence there ended by its words. */
+  readonly loud = new Set<string>()
   /** The Pro whose cable went in the middle of a talk last, and when. */
   cutOff: { mac: string; at: number } | undefined
 
@@ -319,6 +331,8 @@ interface Clip {
   isWhole: boolean
   /** The Pro speaks it already. */
   sounds?: true
+  /** The frame of it that is on its way goes again. */
+  lost?(): void
   after?(): void
   /** The devices say it themselves, and Chief is told of no such clip. `isOut`: that Chief is out, which begins no talk. */
   own?: { isOut: boolean }
@@ -367,6 +381,9 @@ export class ChiefPro {
   private speaking = false
   /** So many letters of the recording under way the Pro was told were made out. */
   private madeOut = 0
+  /** How far the recognizer had listened as the last new word of it came, and that none came for a second after that was told. */
+  private wordAtMs = 0
+  private isWordless = false
   /** Until when an open microphone may be one that has heard nothing yet. */
   private listens = 0
   private quietSaid: NodeJS.Timeout | undefined
@@ -532,6 +549,7 @@ export class ChiefPro {
     this.isShut = false
     this.hasVoice = false
     this.madeOut = 0
+    this.isWordless = false
     this.lightThinks = false
     this.speaks(true)
   }
@@ -551,7 +569,8 @@ export class ChiefPro {
   }
 
   /** There may be more words of the note under way. The Pro is told each time there are, as its own ear misses a low voice and
-   *  ends the recording a pause after the last it knows of. In a pause Chief is told of them once they are all there. */
+   *  ends the recording a pause after the last it knows of; and once there is none for a second, as in a loud room that ear hears a
+   *  voice all the time and no sentence ended. In a pause Chief is told of them once they are all there. */
   listened(): void {
     const words = this.port.words()
     if (!words?.text) return
@@ -559,16 +578,37 @@ export class ChiefPro {
     const letters = words.text.replace(/[^\p{L}\p{N}]+/gu, '').length
     if (letters > this.madeOut) {
       this.madeOut = letters
+      this.wordAtMs = words.listenedMs
+      this.isWordless = false
       void this.port.send({ t: 'chief.heard' })
+      if (this.desk.loud.has(this.port.mac)) {
+        // No pause tells when they may be done: a whole sentence does.
+        if (this.goesOn()) this.desk.tell({ speaking: true })
+        if (WHOLE.test(words.text)) this.guess(words)
+        return
+      }
+    } else if (!this.isWordless && this.isDone(words.listenedMs - this.wordAtMs)) {
+      this.isWordless = true
+      // Where it is quiet the Pro has heard the pause by now.
+      if (this.paused === undefined) this.desk.loud.add(this.port.mac)
+      void this.port.send({ t: 'chief.heard', over: true })
+      return this.guess(words)
     }
     // The pause itself has none: the last word is before it.
-    if (this.paused === undefined || words.behindMs > PAUSE_MS + performance.now() - this.paused) return
-    const { text, isFinal, unsure } = words
-    if (this.perhaps) Object.assign(this.perhaps, { isFinal: isFinal && isSame(text, this.perhaps.text), unsure })
-    else {
-      const id = randomUUID()
-      if (this.desk.tell({ perhaps: { id, text, ...doubts(unsure) } })) this.perhaps = { id, text, isFinal, unsure }
+    if (this.perhaps || (this.paused !== undefined && words.behindMs <= PAUSE_MS + performance.now() - this.paused)) this.guess(words)
+  }
+
+  /** No word came for [ms]. A breath can take most of a second, and then their voice is there before its first word is. */
+  private isDone(ms: number): boolean { return ms >= WORDLESS_MS + 1_000 || (ms >= WORDLESS_MS && !this.port.speaks(this.wordAtMs)) }
+
+  /** Chief thinks about it as it stands. */
+  private guess({ text, isFinal, unsure }: { text: string; isFinal: boolean; unsure: string[] }): void {
+    if (this.perhaps) {
+      Object.assign(this.perhaps, { isFinal: isFinal && isSame(text, this.perhaps.text), unsure })
+      return
     }
+    const id = randomUUID()
+    if (this.desk.tell({ perhaps: { id, text, ...doubts(unsure) } })) this.perhaps = { id, text, isFinal, unsure }
   }
 
   /** The pause was not the end. */
@@ -704,6 +744,7 @@ export class ChiefPro {
       case 'pause':
         this.paused = performance.now()
         this.hasVoice = true
+        this.desk.loud.delete(this.port.mac)
         this.listened()
         return
       case 'resume':
@@ -795,6 +836,9 @@ export class ChiefPro {
     this.speak(mine, clip.about, pieces).then((ok) => mine.told(ok)).catch((error: unknown) => this.port.log(`chief: clip · ${errorKind(error)}`))
     return true
   }
+
+  /** The Pro lost something on the way: a frame of sound has no number, so it may be the one that is not answered yet. */
+  lost(): void { this.clip?.lost?.() }
 
   /** A piece of the clip it says: false after the last. */
   add({ text, ends, more }: ChiefClip): boolean {
@@ -931,7 +975,7 @@ export class ChiefPro {
     signal.addEventListener('abort', () => end('cut'), { once: true })
     if (signal.aborted) return 'cut'
 
-    let moved = 0
+    let moved = 0, waits = ACK_MS
     while (!isHeld && !over) {
       if (clip.waits || (held === speech.length && !speech.isOver)) {
         isIdle = true
@@ -954,9 +998,12 @@ export class ChiefPro {
         if (!await this.port.send({ t: 'chief.say', id, answer, ...(about !== undefined && { about }), ends })) return 'not sent'
       }
       // Listening before it is written: the word on it can come before the write's own end.
-      const next = word(ACK_MS)
+      const next = word(held ? waits : Math.min(waits, STILL_MS - (performance.now() - moved)))
+      clip.lost = wake
       await this.port.sound(frameOf(id, from, last ? speech.length : 0, speech.pcm.subarray(from, to)))
       await next
+      clip.lost = undefined
+      waits = held > from ? ACK_MS : Math.min(2 * waits, ACK_MOST_MS)
       if (held > from) moved = performance.now()
       else if (!isHeld && !over && performance.now() - moved >= (held ? NEXT_MS : STILL_MS)) return 'not taken'
     }

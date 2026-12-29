@@ -49,9 +49,11 @@ export interface VoiceRecording {
   counts(): SegmentCounts
   /** The words of what was made out that the transcriber itself doubts. */
   unsure(): string[]
-  /** The words known while it is still spoken: how much of the audio so far they do not reach yet, and whether none of them
-   *  can change any more. Undefined where they are known at its end alone. */
-  soFar?(): { text: string; behindMs: number; isFinal: boolean; unsure: string[] } | undefined
+  /** The words known while it is still spoken: how far into the audio they reach, how much of it so far they do not, and whether none
+   *  of them can change any more. Undefined where they are known at its end alone. */
+  soFar?(): { text: string; behindMs: number; listenedMs: number; isFinal: boolean; unsure: string[] } | undefined
+  /** They speak now, about as loud as up to [wordMs], where their last word was, whatever of it is known yet. */
+  speaks?(wordMs: number): boolean
 }
 
 /** The rate a recording is read at: the backend's WAV range, which also bounds the segment count whatever rate the dial

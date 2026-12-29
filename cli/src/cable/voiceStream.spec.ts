@@ -228,13 +228,62 @@ describe('VoiceStream: the words while they are still spoken', () => {
     p.partial('open the door', true, 0, 1.25)
     p.partial('and close', false, 1.3, 2.5)
     await heard(2)
-    expect(stream.soFar()).toEqual({ text: 'open the door and close', behindMs: 500, isFinal: false, unsure: [] })
+    expect(stream.soFar()).toEqual({ text: 'open the door and close', behindMs: 500, listenedMs: 2_500, isFinal: false, unsure: [] })
     p.partial('and close it', true, 1.3, 2.75)
     await heard(3)
-    expect(stream.soFar()).toEqual({ text: 'open the door and close it', behindMs: 250, isFinal: true, unsure: [] })
+    expect(stream.soFar()).toEqual({ text: 'open the door and close it', behindMs: 250, listenedMs: 2_750, isFinal: true, unsure: [] })
     expect(more).toHaveBeenCalledTimes(3)
     p.ws.terminate()
     await vi.waitFor(() => expect(stream.soFar()).toBeUndefined())
+    stream.abort()
+  })
+
+  it('they speak now where the last of the sound is about as loud as their last word was, whatever the room does', async () => {
+    const { stream, push } = await setup()
+    /** So many seconds of an office at 1,189 with their voice at 3,350 over it, or without. */
+    const sound = (seconds: number, amplitude: number) => {
+      const pcm = Buffer.alloc(Math.round(seconds * 16_000) * 2)
+      for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(Math.round(Math.sin(i / 7) * amplitude * Math.SQRT2), i * 2)
+      return pcm
+    }
+    expect(stream.speaks(0)).toBe(false)
+    // One word in ten seconds: of the whole recording the room is the voice.
+    push(sound(9, 1_189))
+    push(sound(0.5, 3_350))
+    expect(stream.speaks(9_500)).toBe(true)
+    push(sound(0.25, 1_189))
+    expect(stream.speaks(10_000)).toBe(true)
+    push(sound(1, 1_189))
+    expect(stream.speaks(10_000)).toBe(false)
+    push(sound(0.12, 3_350))
+    expect(stream.speaks(10_000)).toBe(true)
+    stream.abort()
+  })
+
+  // The backend sends nothing for a second that has no word in it, once the words before it are final.
+  it('after a final one, a second of sound with no word in it is known by its silence', async () => {
+    const more = vi.fn()
+    const { stream, peer, push, heard } = await setup({ more })
+    const p = await peer()
+    p.ready()
+    push(hum(1.5, 3000))
+    p.partial('open the door', false, 0, 1)
+    await heard(1)
+    push(hum(3, 3000))
+    // Its words may still change: it goes on telling of them.
+    expect([stream.soFar()!.listenedMs, more.mock.calls.length]).toEqual([1_000, 1])
+    p.partial('open the door', true, 0, 2.9)
+    await heard(2)
+    expect(more).toHaveBeenCalledTimes(2)
+    push(hum(0.05, 3000))
+    expect([stream.soFar()!.listenedMs, more.mock.calls.length]).toEqual([2_900, 2])
+    // 1.7 s after its end: a second, which is told a quarter of one later, and as much again for a slow way.
+    push(hum(0.1, 3000))
+    expect([stream.soFar()!.listenedMs, more.mock.calls.length]).toEqual([3_900, 3])
+    push(hum(0.9, 3000))
+    expect(more).toHaveBeenCalledTimes(3)
+    push(hum(0.1, 3000))
+    expect([stream.soFar()!.listenedMs, more.mock.calls.length]).toEqual([4_900, 4])
     stream.abort()
   })
 })

@@ -13,6 +13,14 @@ export const STREAM_OPEN_MS = 3_000
 /** From the upgrade to `ready`. The backend gives Deepgram 3 s to open and says UPSTREAM_FAILED past them: this only
  *  bounds a backend that says nothing. */
 export const STREAM_READY_MS = 4_000
+/** Deepgram tells what it has made out about once a second, a quarter of one behind the sound: a look with no word in it is over by then,
+ *  with as much again for a slow way. */
+const LOOK_MS = 1_000
+const LOOK_LATE_MS = 700
+/** The end of the sound so far that says whether somebody speaks in it: more than the gap between two syllables. */
+const NOW_MS = 400
+const AS_LOUD = 0.7
+const WORD_IN_MS = 2_000
 /** From voice.end to a whole `done`. The backend's own finalize wait is 2 s, so a whole done lands before this. */
 export const STREAM_FINAL_MS = 2_500
 /** And of a note to Chief that no word has shown of by then. Words show a quarter of a second after they are said, and the Pro
@@ -161,6 +169,11 @@ export class VoiceStream implements VoiceRecording {
     this.chunks.push(chunk)
     this.bytes += chunk.length
     this.firstChunkAt ??= this.now()
+    // The backend tells only of what has a word in it, so after a final one the next second is known by its silence.
+    if (this.phase === 'live' && this.confirmed && !this.tentative && this.soundMs() - this.listenedMs >= LOOK_MS + LOOK_LATE_MS) {
+      this.listenedMs += LOOK_MS
+      this.more?.()
+    }
     if (this.batch) this.batch.push(chunk)
     else if (this.phase === 'live') this.ws?.send(chunk)
     else if (this.phase === 'opening') this.queue.push(chunk)
@@ -244,9 +257,24 @@ export class VoiceStream implements VoiceRecording {
 
   unsure(): string[] { return [...this.doubted, ...this.batch?.unsure() ?? []] }
 
-  soFar(): { text: string; behindMs: number; isFinal: boolean; unsure: string[] } | undefined {
+  /** They speak now, though no word of it is known yet: the last of the sound is about as loud as the two seconds up to [wordMs], in which
+   *  their last word was. Others in the room are further from the microphone. */
+  speaks(wordMs: number): boolean {
+    const pcm = this.clip(), at = (ms: number) => Math.max(0, Math.round(ms / 1_000 * this.rate) * 2)
+    const loudest = (fromMs: number, toMs: number, of: number) => {
+      const levels = new FrameLevels(Math.floor(this.rate / 50))
+      levels.add(pcm.subarray(at(fromMs), at(toMs)))
+      return levels.at(1 - of)
+    }
+    const now = loudest(this.soundMs() - NOW_MS, this.soundMs(), 1 / 4)
+    return now > 0 && now >= AS_LOUD * loudest(wordMs - WORD_IN_MS, wordMs, 1 / 10)
+  }
+
+  private soundMs(): number { return this.bytes / 2 / this.rate * 1_000 }
+
+  soFar(): { text: string; behindMs: number; listenedMs: number; isFinal: boolean; unsure: string[] } | undefined {
     if (this.phase !== 'live') return undefined
-    return { unsure: [...this.doubted, ...this.tentativeDoubted], text: [this.confirmed, this.tentative].filter(Boolean).join(this.joiner), behindMs: this.bytes / 2 / this.rate * 1_000 - this.listenedMs, isFinal: !this.tentative }
+    return { unsure: [...this.doubted, ...this.tentativeDoubted], text: [this.confirmed, this.tentative].filter(Boolean).join(this.joiner), behindMs: this.soundMs() - this.listenedMs, listenedMs: this.listenedMs, isFinal: !this.tentative }
   }
 
   /** A URL or token the socket refuses throws as it is made: the batch path, never a rejection left unhandled, which
