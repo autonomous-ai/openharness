@@ -7,14 +7,15 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 # Harness OS is no longer maintained: its workflows stay as they are.
 FILES = sorted(path for path in (ROOT / ".github").rglob("*.y*ml") if not re.match(r"os[-.]", path.name))
-PIN = re.compile(r"([\w.-]+/[\w./-]+)@([0-9a-f]{40}) # (v\d[\w.]*)")
 RUST = "dtolnay/rust-toolchain"
+# rust-toolchain's one release is v1.
+PIN = re.compile(rf"[\w.-]+/[\w./-]+@[0-9a-f]{{40}} # v\d+\.\d+\.\d+|{RUST}@[0-9a-f]{{40}} # v1")
 
 
 def used(path):
-    """Each action of others a file uses, as written after `uses:`."""
-    return [line for line in re.findall(r"(?m)^\s*(?:- )?uses:\s*(.*?)\s*$", path.read_text())
-            if not line.startswith("./")]
+    """Each action of others a file uses, as written after `uses:`, however the step is spelled."""
+    found = re.findall(r"""(?m)^(?!\s*#).*?(?<![\w-])["']?uses["']?\s*:\s*(.*?)\s*$""", path.read_text())
+    return [line for line in found if not line.startswith("./")]
 
 
 class ActionPinTests(unittest.TestCase):
@@ -24,15 +25,16 @@ class ActionPinTests(unittest.TestCase):
             for line in used(path):
                 found += 1
                 with self.subTest(file=str(path.relative_to(ROOT)), uses=line):
-                    self.assertRegex(line, rf"^{PIN.pattern}$")
+                    self.assertTrue(PIN.fullmatch(line), "not a full commit with its release, as `# v1.2.3`")
         self.assertGreater(found, 0)
 
     def test_a_commit_is_called_the_same_release_everywhere(self):
         releases = {}
         for path in FILES:
             for line in used(path):
-                if pin := PIN.fullmatch(line):
-                    releases.setdefault((*pin[1].split("/")[:2], pin[2]), set()).add(pin[3])
+                if PIN.fullmatch(line):
+                    action, commit, release = re.split("@| # ", line)
+                    releases.setdefault((*action.split("/")[:2], commit), set()).add(release)
         self.assertEqual({pin: names for pin, names in releases.items() if len(names) > 1}, {})
 
     def test_every_rust_toolchain_is_named(self):

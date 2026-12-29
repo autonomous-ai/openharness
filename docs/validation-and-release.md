@@ -170,9 +170,10 @@ the PR run already tested the change. Queue setup is not required to merge or re
 
 Every action that is not ours is named by its full commit, with its release beside it, and one commit has one release
 name everywhere (`scripts/tests/test_action_pins.py`; Harness OS's workflows stay as they are). To raise one: read the
-release's notes, take the commit its tag names (`gh api repos/<owner>/<name>/commits/<tag> --jq .sha`), and change it in
-every file at once. `dtolnay/rust-toolchain` takes a commit of its `master`, since those of its other branches are
-deleted in time, and each use names its toolchain. After a change to a release workflow, one candidate from `main`.
+release's notes, take the commit its tag names (`gh api repos/<owner>/<name>/commits/<tag> --jq .sha`), and change it
+in every file at once. Read what the action itself uses too: the rule sees our files only. `dtolnay/rust-toolchain`
+takes a commit of its `master`, since those of its other branches are deleted in time, and each use names its
+toolchain. After a change to a release workflow, one candidate from `main`.
 
 ### Reuse after Update branch
 
