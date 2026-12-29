@@ -105,12 +105,6 @@ export async function serve(watched: Watched, at?: Address, build = pageBuild())
         response.write(`data: ${JSON.stringify({ build })}\n\n`)
         return
       }
-      if (name === 'marks.jsonl') {
-        const cases = await watched.ask({ get: 'cases' })
-        if (!Array.isArray(cases)) return end(502)
-        response.setHeader('content-disposition', 'attachment; filename="chief-marks.jsonl"')
-        return end(200, 'application/x-ndjson', cases.map((one) => `${JSON.stringify(one)}\n`).join(''))
-      }
       return end(404)
     }
     if (request.method !== 'POST' || name !== 'ask') return end(405)

@@ -40,7 +40,6 @@ export interface Brief {
 }
 
 export type CauseKind = NonNullable<Mark['cause']>['what']
-export type Cause = Omit<NonNullable<Mark['cause']>, 'by'>
 
 /**
  * One thing that came in and all that came of it, which is what the page shows: what came in, what Chief thought, what it
@@ -81,7 +80,7 @@ export interface ChiefEvent {
 /** An event with every step in it whole, the first first. */
 export interface WholeEvent {
   event: ChiefEvent
-  steps: Array<Step & { mark?: Brief['mark']; took?: Took; causes?: Cause[] }>
+  steps: Array<Step & { mark?: Brief['mark']; took?: Took }>
   /** The decision it is about, as it stands. */
   decision?: Decision
 }
@@ -122,28 +121,6 @@ export interface Now {
 
 export interface MarkedStep extends Pick<Mark, 't' | 'step' | 'right' | 'note' | 'cause'> { brief?: Brief }
 
-/** A marked step as brain/score.ts and training read it: a line of the export. */
-export interface MarkedCase {
-  step: string
-  kind: StepKind
-  /** When the step was taken, and when it was marked. */
-  at: string
-  t: string
-  right: boolean
-  note?: string
-  /** Where it went wrong. */
-  cause?: Mark['cause']
-  /** What the model was told: [prompt] names its standing prompt. */
-  prompt?: string
-  in?: string
-  /** What it wrote, each time it was asked. */
-  outs: string[]
-  /** Of a look or a decision: whether it was brought, and whether it should have been by the person's word. */
-  brought?: boolean
-  bring?: boolean
-  decision?: { id: string; kind: DecisionKind; question: string; options: string[]; facts: string[]; spoken: string; pick: number; call?: number | null; words?: string }
-}
-
 export type Ask =
   /** The newest first. [only]: what the person said, and what reached them. */
   | { get: 'events'; before?: string; limit?: number; only?: 'you'; agent?: string; words?: string }
@@ -153,18 +130,16 @@ export type Ask =
   | { get: 'marks' }
   /** How often Chief's own pick was the call they made (known.ts). */
   | { get: 'known' }
-  | { get: 'cases' }
   /** [cause]: the person says where it went wrong. */
   | { mark: { step: string; right: boolean; note?: string; cause?: CauseKind } }
 
 export interface Answers {
   events: { events: ChiefEvent[]; more: boolean }
   event: WholeEvent
-  step: Step & { mark?: Brief['mark']; took?: Took; causes?: Cause[] }
+  step: Step & { mark?: Brief['mark']; took?: Took }
   why: Why
   marks: MarkedStep[]
   known: Known
-  cases: MarkedCase[]
   mark: { ok: true }
 }
 export type Answer = Answers[keyof Answers] | { error: string }
@@ -185,7 +160,7 @@ export function askIn(value: unknown): Ask | null {
       ? { mark: { step, right, ...(note !== undefined ? { note } : {}), ...(cause ? { cause } : {}) } } : null
   }
   switch (get) {
-    case 'marks': case 'cases': case 'known': return { get }
+    case 'marks': case 'known': return { get }
     case 'events': {
       const { only, agent, words } = value
       if (!maybe(before) || !maybe(agent) || !maybe(words) || (only !== undefined && only !== 'you') || (limit !== undefined && !Number.isSafeInteger(limit))) return null

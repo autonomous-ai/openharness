@@ -21,7 +21,7 @@ export const short = (text: string, most = MOST): string => { const one = squeez
 const COMMON = new Set(('the and that this was were with from have has had not but for you your are what when which who why how did does done should would could about there their they them then than been being just only also into over more most some any all its it is said says say saw told tell chief wrong right agent agents know known because after before already still never ever really '
   + 'không của cho với này rồi đang được một những các như thì khi nào sao vậy phải chưa còn anh em tôi mình nói biết').split(' '))
 /** The words that carry a note's meaning, and numbers. */
-export const telling = (text: string): string[] => [...new Set((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => (word.length > 3 || /\d/.test(word)) && !COMMON.has(word)))]
+const telling = (text: string): string[] => [...new Set((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => (word.length > 3 || /\d/.test(word)) && !COMMON.has(word)))]
 /** "releases" is in what says "release": the start of a word is enough. */
 export const has = (text: string, word: string): boolean => text.includes(word.length > 6 ? word.slice(0, -2) : word)
 

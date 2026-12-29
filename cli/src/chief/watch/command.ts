@@ -1,20 +1,16 @@
-/** `harness chief watch`: Chief's brain at work, in the browser, or as lines (devices/harness-pro/docs/chief.md, "Watching it"). */
+/** `harness chief watch`: Chief's brain at work, in the browser (devices/harness-pro/docs/chief.md, "Watching it"). */
 import { accountMachines, isLinked } from '../../accounts/computers.js'
 import { openDaemon, whereFor } from '../../agentClient/daemon.js'
 import { openInBrowser } from '../../lib/openInBrowser.js'
-import type { Answers, Brief, Watched } from './protocol.js'
 import { findChief, watchElsewhere, whereOf, type Found } from './remote.js'
 import { keptAddress, openAt } from './address.js'
 import { doorOf, isServed, serve, urlOf, type Address } from './serve.js'
 import { openWatcher } from './watcher.js'
 
-export const WATCH_USAGE = `Usage: harness chief watch [--json | --cases]
+export const WATCH_USAGE = `Usage: harness chief watch
 
 Opens a page that shows Chief's brain at work: what went in, what it thought, what it decided, live and back seven days.
-It finds the computer of yours that Chief runs on. The page is on this one, and ends with Ctrl-C.
-
-  --json   print each step whole as it comes, a line each, instead of the page
-  --cases  print what you marked right or wrong, a line each, and end`
+It finds the computer of yours that Chief runs on. The page is on this one, and ends with Ctrl-C.`
 
 export interface WatchDeps {
   folder: () => string | null
@@ -57,24 +53,9 @@ const until = (signal: AbortSignal): Promise<void> => new Promise((done) => {
   else signal.addEventListener('abort', () => done(), { once: true })
 })
 
-/** Each step once it is whole: one still under way is printed when it lands. */
-async function lines(watched: Watched, { out, signal }: Pick<WatchDeps, 'out' | 'signal'>): Promise<void> {
-  let printing: Promise<void> = Promise.resolve()
-  const print = (steps: Brief[]): void => {
-    for (const { id, kind, runs } of steps) {
-      if ((kind === 'look' || kind === 'think' || kind === 'talk') && !runs) continue
-      printing = printing.then(async () => { const step = await watched.ask({ get: 'step', id }); if (!('error' in step)) out(JSON.stringify(step)) })
-    }
-  }
-  const unfollow = watched.follow((news) => print(news.steps ?? []))
-  await until(signal)
-  unfollow()
-  await printing
-}
-
 export async function runWatch(args: string[], deps: Partial<WatchDeps> & Pick<WatchDeps, 'folder'>): Promise<number> {
   const { out, err, open, found, folder: find } = { out: console.log, err: console.error, open: openInBrowser, found: paired, ...deps }
-  if (args.length > 1 || (args[0] !== undefined && args[0] !== '--json' && args[0] !== '--cases')) {
+  if (args.length) {
     out(WATCH_USAGE)
     return 2
   }
@@ -91,19 +72,12 @@ export async function runWatch(args: string[], deps: Partial<WatchDeps> & Pick<W
     out(open(doorOf(at)) ? `Chief's brain is open in your browser: ${url}\n${more}` : `Open this in a browser on this computer: ${url}\n${more}`)
   }
   // One page a computer: the one that runs is opened.
-  const kept = args[0] ? null : keptAddress(folder)
+  const kept = keptAddress(folder)
   if (kept && await isServed(kept)) { said(kept, 'It runs already, in another terminal.'); return 0 }
   const there = await findChief(await whereOf(folder), found, err)
   const watched = there ? watchElsewhere(there, err) : openWatcher(folder, err)
   try {
-    if ('ready' in watched) { if (args[0]) await watched.ready } else err(`Chief runs on ${there!.name}.`)
-    if (args[0] === '--cases') {
-      const cases = await watched.ask({ get: 'cases' }) as Answers['cases'] | { error: string }
-      if ('error' in cases) { err(cases.error); return 1 }
-      for (const one of cases) out(JSON.stringify(one))
-      return 0
-    }
-    if (args[0] === '--json') { await lines(watched, { out, signal }); return 0 }
+    if (there) err(`Chief runs on ${there.name}.`)
     const server = await openAt(folder, (at) => serve(watched, at), { signal })
     if (signal.aborted) { if ('close' in server) await server.close(); return 0 }
     if (!('close' in server)) { said(server, 'It runs already, in another terminal.'); return 0 }

@@ -7,7 +7,7 @@ let server: Awaited<ReturnType<typeof serve>>
 let asked: Ask[]
 let tell: Set<(news: News) => void>
 const watched: Watched = {
-  async ask(ask) { asked.push(ask); return 'get' in ask && ask.get === 'cases' ? [] : { ok: true } },
+  async ask(ask) { asked.push(ask); return { ok: true } },
   follow(told) { tell.add(told); return () => { tell.delete(told) } },
   close() {},
 }

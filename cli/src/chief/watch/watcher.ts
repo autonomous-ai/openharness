@@ -13,9 +13,8 @@ import { readAnswer } from '../brain/look.js'
 import { isFileName } from '../listen/kept.js'
 import { redact } from '../listen/redact.js'
 import { aloud } from '../brain/speech.js'
-import type { Answer, Answers, Ask, Brief, Cause, CauseKind, ChiefEvent, LiveWords, MarkedCase, MarkedStep, News, Now, Took, Watched, Why } from './protocol.js'
+import type { Answer, Answers, Ask, Brief, CauseKind, ChiefEvent, LiveWords, MarkedStep, News, Now, Took, Watched, Why } from './protocol.js'
 import { Events, gistOf, ownWords } from './events.js'
-import { causesOf } from './cause.js'
 import { known } from './known.js'
 import { answerOf, tookFrom } from './time.js'
 import { madeOf, noteLines, saidIn } from './plain.js'
@@ -41,9 +40,6 @@ const WHY_CHARS = 200
 /** Sentences kept of a message: the one that made Chief act is chosen among them. */
 const SAID_MOST = 16
 const WORDS_CHARS = 1_000
-/** What is read to find where something went wrong. */
-const CAUSE_STEPS = 24
-const CAUSE_MESSAGES = 600
 const NOTE_CHARS = 2_000
 const READ_BLOCK = 8 * 1024 * 1024
 /**
@@ -516,35 +512,11 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     const step = entry && await whole(entry)
     if (entry && step?.id) {
       const { brief } = entry
-      return {
-        ...step, title: brief.title, ...(brief.mark ? { mark: brief.mark } : {}), ...tookIn(brief),
-        ...(brief.mark && !brief.mark.right ? { causes: await causes(brief, brief.mark.note ?? '') } : {}),
-      }
+      return { ...step, title: brief.title, ...(brief.mark ? { mark: brief.mark } : {}), ...tookIn(brief) }
     }
     // Gone after seven days, but for what was marked.
     const mark = marks.get(id)
     return mark?.of ? { ...mark.of, mark: markOf(mark) } : undefined
-  }
-
-  /** Where it went wrong, from the steps on the way to it. */
-  async function causes(brief: Brief, note: string): Promise<Cause[]> {
-    const { heard, talks } = answerOf(brief, (id) => entries.get(id)?.brief)
-    // What is in its event, and for what Chief brought by itself the event it came from, with its looks.
-    const own = [brief.id, ...(heard ? [] : brief.from ?? [])].flatMap((id) => events.of(id) ?? []).flatMap((id) => events.steps(id))
-    const chain = new Set<string>([brief.id, ...(heard ? [heard.id] : []), ...talks.map((one) => one.id)])
-    for (const id of own) {
-      const one = entries.get(id)?.brief
-      if (one && (one.at <= brief.at) && (['fault', 'sent'].includes(one.kind) || (!heard && ['look', 'check'].includes(one.kind)))) chain.add(id)
-    }
-    const steps = await Promise.all([...chain].flatMap((id) => entries.get(id) ?? []).slice(0, CAUSE_STEPS).map(whole))
-    const asks = steps.filter((one) => ASKS.has(one.kind)).sort((a, b) => a.at.localeCompare(b.at))
-    const day = new Date(Date.parse(brief.at) - 24 * HOUR).toISOString()
-    const wrote: Array<{ step: string; who: string; at: string; text: string }> = []
-    for (let i = place(order, brief.at) - 1; i >= 0 && order[i]!.brief.at >= day && wrote.length < CAUSE_MESSAGES; i -= 1) {
-      const one = order[i]!
-      if (one.brief.kind === 'message' && one.brief.agent) wrote.push({ step: one.brief.id, who: nameOf(one.brief.agent), at: one.brief.at, text: (await whole(one)).in ?? '' })
-    }
-    return causesOf({ note, asked: asks, others: steps.filter((one) => !ASKS.has(one.kind) && one.id !== heard?.id), wrote, ...tookIn(brief), ...(heard ? { heard: steps.find((one) => one.id === heard.id) } : {}) })
   }
 
   async function putMark({ step, right, note, cause: said }: { step: string; right: boolean; note?: string; cause?: CauseKind }): Promise<Answer> {
@@ -552,37 +524,19 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     const had = marks.get(step)
     const of = entry ? await whole(entry) : had?.of
     if (!of) return { error: 'That step is no longer kept.' }
-    const came = entry && of.kind === 'decision'
-      ? await Promise.all((of.from ?? []).flatMap((id) => { const e = entries.get(id); return e?.brief.kind === 'look' ? [e] : [] }).slice(0, 2).map(whole)) : had?.came
     const decision = of.decision ? decisions.get(of.decision) : undefined
-    const all = right || !entry ? [] : await causes(entry.brief, note ?? '')
     // What the person says stands also when they write more.
     const theirs = right ? undefined : said ?? (had?.cause?.by === 'person' && !had.right ? had.cause.what : undefined)
-    const cause: Mark['cause'] = right ? undefined : theirs ? { text: 'They say so.', ...all.find((one) => one.what === theirs), what: theirs, by: 'person' } : all[0] ? { ...all[0], by: 'code' } : had?.cause
+    const cause: Mark['cause'] = theirs && { text: 'They say so.', what: theirs, by: 'person' }
     const line: Mark = {
       t: new Date().toISOString(), step, right, ...(note?.trim() ? { note: redact(note.trim().slice(0, NOTE_CHARS)) } : {}),
-      ...(cause ? { cause } : {}), of, ...(came?.length ? { came } : {}), ...(decision ? { decision } : {}),
+      ...(cause ? { cause } : {}), of, ...(decision ? { decision } : {}),
     }
     // not a state file: a line is added, on a new line, as a crash may have cut the last
     await appendFile(join(folder, 'marks.jsonl'), `\n${JSON.stringify(line)}\n`, { mode: 0o600 })
     await readers['marks.jsonl']!()
     tell()
     return { ok: true }
-  }
-
-  const caseOf = (mark: Mark): MarkedCase[] => {
-    const { of, decision } = mark
-    if (!of) return []
-    // A decision is marked for what the looks were told.
-    const asked = of.kind === 'decision' ? mark.came?.[0] ?? of : of
-    const brought = of.kind === 'decision' ? true : of.kind === 'look' ? bringing(briefOf(of) as Brief) >= AGREE : undefined
-    return [{
-      step: mark.step, kind: of.kind, at: of.at, t: mark.t, right: mark.right, ...(mark.note ? { note: mark.note } : {}), ...(mark.cause ? { cause: mark.cause } : {}),
-      ...(asked.prompt ? { prompt: asked.prompt } : {}), ...(asked.in ? { in: asked.in } : {}), outs: (asked.runs ?? []).filter((run) => run.failed === undefined).map((run) => run.out),
-      ...(brought === undefined ? {} : { brought, bring: mark.right ? brought : !brought }),
-      ...(decision ? { decision: { id: decision.id, kind: decision.kind, question: decision.question, options: decision.options, facts: decision.facts, spoken: decision.spoken, pick: decision.pick,
-        ...(decision.call !== undefined ? { call: decision.call } : {}), ...(decision.words ? { words: decision.words } : {}) } } : {}),
-    }]
   }
 
   async function ask(it: Ask): Promise<Answer> {
@@ -602,7 +556,6 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
         return { t, step, right, ...(note ? { note } : {}), ...(cause ? { cause } : {}), ...(brief ? { brief } : {}) }
       })
       case 'known': return { ...knows, other: knows.other.map((one) => { const event = events.opener(one.id); return { ...one, ...(event && { event }) } }) }
-      case 'cases': return [...marks.values()].flatMap(caseOf)
     }
   }
 

@@ -144,14 +144,13 @@ describe.skipIf(!path)('the page', () => {
     expect(await page.run(`getComputedStyle(document.querySelector('${is('on2')}'), '::before').width`)).toBe('3px')
   })
 
-  it('leads from "that was wrong" to what went wrong, and takes the person\'s word for it', async () => {
+  it('asks what went wrong of what they mark wrong, and keeps their word for it', async () => {
     const id = made.steps.find((step) => step.in?.startsWith('What is going on with the French'))!.id
     await page.click(`${is(id)} .time`)
     await page.click(`${is(id)} .button.wrong`)
     await page.until("document.activeElement?.placeholder === 'Why?'")
     await page.type('docs links wrote that they go live on Thursday')
     await page.key('Enter')
-    await page.until("document.querySelector('.causes [aria-pressed=true]')?.innerText === 'It was not told'")
     await page.click('.causes button', 'Too late')
     await expect.poll(() => readFileSync(join(made.folder, 'marks.jsonl'), 'utf8').trim().split('\n').at(-1), { timeout: 8_000 }).toMatch(/"note":"docs links wrote[^}]*"cause":\{[^}]*"what":"late","by":"person"|"what":"late"[^}]*"by":"person"/)
     await page.click(`${is(id)} .button.right`)
@@ -170,7 +169,7 @@ describe.skipIf(!path)('the page', () => {
     await expect.poll(() => readFileSync(join(made.folder, 'marks.jsonl'), 'utf8'), { timeout: 8_000 }).toContain('it was settled elsewhere')
     await page.click('#marks')
     await page.until("/it was settled elsewhere/.test(document.querySelector('#stream').innerText)")
-    expect(await text('#stream')).toMatch(/You marked 2 steps\.[\s\S]*it was settled elsewhere\s+It thought wrong[\s\S]*Right/)
+    expect(await text('#stream')).toMatch(/You marked 2 steps\.[\s\S]*it was settled elsewhere[\s\S]*Right/)
     await page.click('.about .link', 'Back')
     await page.until("document.querySelectorAll('.event').length > 20")
   })

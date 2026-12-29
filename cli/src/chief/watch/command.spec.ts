@@ -80,32 +80,8 @@ it('keeps no address it cannot use', () => {
   }
 })
 
-it('prints each step whole as it comes, one under way once it landed', async () => {
-  const running = run(['--json'])
-  const file = join(made.folder, 'steps', `${new Date().toISOString().slice(0, 10)}.jsonl`)
-  // It prints what comes after it is there: written again until it is.
-  await vi.waitFor(() => {
-    appendFileSync(file, `${JSON.stringify({ id: 'under way', at: new Date().toISOString(), kind: 'look', title: 'Looking' })}\n${JSON.stringify({ id: 'said', at: new Date().toISOString(), kind: 'said', title: 'Said: hello', in: 'hello' })}\n`)
-    expect(said.length).toBeGreaterThan(0)
-  }, { timeout: 8_000, interval: 400 })
-  expect(said.map((line) => (JSON.parse(line) as { id: string }).id)).not.toContain('under way')
-  expect(JSON.parse(said[0]!)).toMatchObject({ id: 'said', in: 'hello' })
-  over.abort()
-  expect(await running).toBe(0)
-})
-
-it('prints what was marked and ends, and refuses what it does not know', async () => {
-  const watcher = openWatcher(made.folder)
-  await watcher.ready
-  await watcher.ask({ mark: { step: made.steps.find((step) => step.kind === 'look')!.id, right: true } })
-  watcher.close()
-  expect(await run(['--cases'])).toBe(0)
-  expect(said.map((line) => JSON.parse(line) as object)).toMatchObject([{ kind: 'look', right: true }])
-  // Chief runs elsewhere, and that computer stops answering.
-  const away = { computers: async () => [{ id: 'b', name: 'Studio' }], open: async () => ({ close() {}, ask: async (payload: Record<string, unknown>) => { if (!JSON.stringify(payload).includes('find')) throw new Error('gone'); return { ok: true, runs: true, wrote: 9e15 } } }) }
-  expect(await run(['--cases'], { found: away })).toBe(1)
-  expect(wrong.at(-1)).toBe('Studio does not answer.')
-  expect([await run(['--all']), await run(['--json', '--cases'])]).toEqual([2, 2])
+it('refuses what it does not know', async () => {
+  expect([await run(['--all']), await run(['--json'])]).toEqual([2, 2])
   expect(await run([], { folder: () => null })).toBe(1)
   expect(wrong.at(-1)).toContain('harness login')
 })

@@ -519,7 +519,7 @@ function judge(step) {
   const note = h('input', { type: 'text', placeholder: 'Why?', 'aria-label': 'Why', value: step.mark?.note ?? '', maxLength: 2000, hidden: !step.mark })
   const causes = h('.causes', { role: 'group', 'aria-label': 'What went wrong' })
   const show = () => {
-    const { mark } = step, is = mark?.cause?.what ?? step.causes?.[0]?.what
+    const { mark } = step, is = mark?.cause?.what
     yes.setAttribute('aria-pressed', mark?.right === true); no.setAttribute('aria-pressed', mark?.right === false)
     causes.replaceChildren(...(mark?.right === false ? Object.entries(CAUSES).map(([what, name]) => h('button.button', { 'aria-pressed': what === is, onclick: () => say(false, what) }, name)) : []))
   }
@@ -531,7 +531,7 @@ function judge(step) {
     const answer = await (marksGoing = marksGoing.catch(() => {}).then(() => ask({ mark: { step: step.id, right, note: note.value, ...(cause ? { cause } : {}) } }))).catch((error) => ({ error: error.message }))
     kept.textContent = answer.error ?? 'Kept'
     const now = await ask({ get: 'step', id: step.id }).catch(() => ({}))
-    if (now.mark) { step.mark = now.mark; step.causes = now.causes; show() }
+    if (now.mark) { step.mark = now.mark; show() }
   }
   const yes = h('button.button.right', { onclick: () => say(true) }, 'Right'), no = h('button.button.wrong', { onclick: () => say(false) }, 'Wrong')
   const kept = h('span.soft', { role: 'status' }, step.mark && 'Kept')
@@ -588,7 +588,7 @@ async function marks() {
   events.clear()
   unseen = 0
   $('fresh').hidden = true
-  $('stream').replaceChildren(...knows(known), h('.about', all.length ? `You marked ${count(all.length, 'step')}. ` : 'Nothing is marked yet. Open an event and say whether it was right. ', all.length > 0 && h('a.link', { href: 'marks.jsonl', download: '' }, 'Save them'), ' ', h('button.link', { onclick: () => choose({}) }, 'Back')),
+  $('stream').replaceChildren(...knows(known), h('.about', all.length ? `You marked ${count(all.length, 'step')}. ` : 'Nothing is marked yet. Open an event and say whether it was right. ', h('button.link', { onclick: () => choose({}) }, 'Back')),
     ...all.map((one) => h('article.event.loud', h('.row', h('span.time', one.brief ? clock(one.brief.at) : ''), h('.cell', h('p', one.brief?.title ?? 'It is no longer kept')), h('.cell', h('p', one.note || '')), h('.cell', h('span', h(`span.tag.${one.right ? 'closed' : 'failed'}`, one.right ? 'Right' : one.cause ? CAUSES[one.cause.what] : 'Wrong')))))))
 }
 
