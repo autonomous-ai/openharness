@@ -1475,6 +1475,18 @@ for state in ("speaking", "listening", "thinking", "resting"):
     check(light() == "rests" and not talk() and not mic() and not sim.screen()["lit"] and not overs(), "over while " + state)
     check(played() == ([] if state == "resting" else [(130, state != "speaking")]) and count("voice.abort") == (state == "listening"), "and what was going on ended with it")
     ends("over elsewhere")
+# Also where he ends just then by himself: its end is still to be told, and is not.
+boot("over at his goodbye")
+for k, late in enumerate(range(-40, 200, 20)):
+    t = 1000 + 4000 * k
+    sim.rx(t, [dict(t="ping")])
+    check(say(t, 500 + k, ends=True, ms=1000), "a goodbye")
+    sim.cmd({"at": t + 1000 + late})
+    before = len(overs())
+    sim.rx(t + 1000 + late, [dict(t="chief.over")])
+    sim.cmd({"at": t + 1500})
+    check(len(overs()) == before and not talk() and light() == "rests" and played()[-1][0] == 500 + k, f"over {late} ms on, nothing is said back: {overs()[before:]}")
+ends("over at his goodbye")
 
 # Many tap twice by habit, and two taps in quick succession began a talk and ended it without a word (2026-12-30). On Chief's screens the
 # second is no tap of its own: whatever the light does, two taps lead to what one leads to, on the glass and on the cable.

@@ -421,6 +421,7 @@ void pro_app_chief_over(void)
     pro_app_lock();
     pod_ui_talk_over(&s_pod, NULL);
     settle();
+    s_over = s_untold.over = NULL;   // also of one that ended by itself just now: the computer knows
     leave();
 }
 
