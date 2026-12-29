@@ -353,7 +353,11 @@ export function openByCode(talk: Talking): ByCode {
     }
     if (asked && talk.decisions.isAnswering(asked.id) && (isYesOrNo(heard) || isAnswer(asked, heard))) return did('their answer to that is on its way: it is not sent twice', () => talk.finish(turn, SAID.underway[talk.tongue]))
     if (!asked && await comesBack(turn, did)) return true
-    if (asked) {
+    // An order with a clear name for another agent is no answer to what is before them, whatever is in it: "tell Docs to stop" was asked back as
+    // the end of what Site had asked about.
+    const ordered = order(heard, talk.reader.agents()), others = mentioned(talk.reader.agents(), heard)
+    const isForOther = asked !== undefined && (ordered?.agents ? !ordered.agents.includes(asked.agent) : others.length > 0 && others.every((one) => one.score >= NAMED && one.agent.id !== asked.agent) && ordersIt(heard, others.map((one) => one.heard)))
+    if (asked && !isForOther) {
       const at = laterAt(heard, talk.now(), LATER_MS, turn.stands.later !== undefined)
       if (at !== undefined && !isOption) {
         talk.decisions.close(asked.id, 'later', { until: talk.iso(at) }, 'they said when')
@@ -465,7 +469,6 @@ export function openByCode(talk: Talking): ByCode {
       if (others.length === 1) { turn.spoken = true; return did('they ask what else waits: that is one, and it is brought', () => talk.bring(talk.openOf([others[0].id]), '', { answers: turn.id, from: turn.step })) }
     }
     // An order with a clear name goes in their own words, and no model is waited for. Where that is not sure they are asked.
-    const ordered = order(heard, talk.reader.agents())
     if (ordered?.asks) {
       const { asks, message, besides } = ordered
       if (isTwice(asks, message)) return false

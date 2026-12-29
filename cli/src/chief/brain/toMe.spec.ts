@@ -224,3 +224,26 @@ describe('a yes after a sentence of Chief\'s own', () => {
     expect(devices.sends).toHaveLength(1)
   })
 })
+
+/** "Shall I tell Site: tell Docs to stop?" was the answer to "tell Docs to stop", with Site's question before them: a yes to it would have
+ *  closed that. Found in the net: 83 of its readings. */
+describe('an order for another agent, with a question before them', () => {
+  it.each([
+    ['tell Shelf to stop', 'Stop.'], ['tell Shelf to stop until tomorrow', 'Stop until tomorrow.'], ['tell Shelf to remove the old label', 'Remove the old label.'], ['tell Shelf to cancel the meeting', 'Cancel the meeting.'], ['tell Shelf to end each line with a full stop', 'End each line with a full stop.'],
+    ['bảo Shelf dừng lại', 'Dừng lại.'], ['bảo Shelf bỏ dấu phẩy ở tiêu đề', 'Bỏ dấu phẩy ở tiêu đề.'], ['Shelf should stop now', 'Stop now.'],
+  ])('goes there, and the question stands: "%s"', async (words, goes) => {
+    await ask(ASKS.give)
+    await say(words)
+    // Code is not sure that this one is an order: it is the model's, and never Van's.
+    if (/should/.test(words)) expect([devices.sends, last()]).toEqual([[], 'They come at nine.'])
+    else expect(devices.sends.map(({ agentId, text }) => `${agentId}: ${text.split('\n')[0]}`)).toEqual([expect.stringMatching(new RegExp(`^shelf.*: ${goes.replace('.', '\\.')}`, 'i'))])
+    expect(devices.sends.filter(({ agentId }) => agentId === van.id)).toEqual([])
+    expect(decisions.open()).toHaveLength(1)
+  })
+  it('and what ends all of that one is said back by its name', async () => {
+    await ask(ASKS.give)
+    await say('tell Shelf to cancel the whole project')
+    expect(last()).toBe('Cancel the whole Shelf project?')
+    expect(devices.sends).toEqual([])
+  })
+})
