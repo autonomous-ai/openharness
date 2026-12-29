@@ -13,6 +13,10 @@ const NO_SCANCODE = 'Unidentified';
 const XK_BackSpace = 0xff08;
 const XK_Tab = 0xff09;
 const XK_Return = 0xff0d;
+// An input method's repeat of the word just committed came 0-26 ms after it
+// (WebKitGTK 2.52 with ibus-unikey and Fcitx5, measured on Linux); a person
+// typing the word again takes longer than 300 ms.
+const REPEAT_MS = 300;
 
 // noVNC's keysym table: Latin-1 is its own keysym, any other code point is
 // 0x01000000 plus the code point. A newline, a tab or a backspace in the text
@@ -51,10 +55,13 @@ export function createKeyTarget(win, sendKey, sendText) {
   // The text of the composition the last commit closed; null once anything
   // else is typed. WebKitGTK commits a word cut short by leaving the pane, then
   // the input method commits it again with no compositionstart, before or after
-  // the window's blur: a commit with none open that repeats it is dropped. Any
-  // other commit with none open is the input method committing with no preedit
-  // (Pinyin's '，', also twice in a row).
+  // the window's blur: a commit with none open that repeats it within
+  // REPEAT_MS is dropped. Any other commit with none open is the input method
+  // committing with no preedit (Pinyin's '，', also twice in a row; '好' typed
+  // again).
   let closed = null;
+  // The timeStamp of the event that closed it.
+  let closedAt = 0;
   // The remote went away during this composition: its text goes nowhere.
   let gone = false;
   // The text an insertFromComposition committed and put in the textarea, ahead
@@ -88,12 +95,14 @@ export function createKeyTarget(win, sendKey, sendText) {
       for (const character of run) press(keysymOf(character.codePointAt(0)));
     }
   }
-  function commit(text) {
+  // at: the timeStamp of the event that commits it.
+  function commit(text, at) {
     if (!text) return;
-    const repeated = !open && text === closed;
+    const repeated = !open && text === closed && at - closedAt < REPEAT_MS;
     if (gone) gone = false;
     else if (!repeated) type(text);
     closed = open ? text : null;
+    closedAt = at;
     open = false;
   }
   function empty() {
@@ -133,11 +142,11 @@ export function createKeyTarget(win, sendKey, sendText) {
     const text = e.data || '';
     if (inserted !== null) {
       // Its input committed it already, unless that carried no text.
-      if (!inserted) commit(text);
+      if (!inserted) commit(text, e.timeStamp);
       inserted = null;
       return;
     }
-    commit(text);
+    commit(text, e.timeStamp);
     last += text;
     settling = true;
   });
@@ -150,7 +159,7 @@ export function createKeyTarget(win, sendKey, sendText) {
       // Settling: a WebKit that fires it after its compositionend, which sent it.
       if (!settling) {
         inserted = e.data || '';
-        commit(inserted);
+        commit(inserted, e.timeStamp);
       }
       settling = false;
       last = area.value;
