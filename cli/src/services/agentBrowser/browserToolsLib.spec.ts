@@ -504,20 +504,37 @@ describe('typeWithin', () => {
     expect(other.made.map(session => session.detach.mock.calls.length)).toEqual([0, 0])
   })
 
-  // Chrome can detach a session under a live tab (a prerendered page swapped in): its sends reject from then on.
-  it('a session whose send rejects is dropped, never detached, and the next ask opens a fresh one', async () => {
+  // Chrome can detach a session under a live tab (a prerendered page swapped in): its sends reject from then on, with
+  // playwright-core 1.58.2's TargetClosedError. A look that fails on a live session (a navigation) keeps it.
+  it('a session whose send rejects as gone is dropped, never detached, and the next ask opens a fresh one; an ordinary error keeps it', async () => {
     const { page, made, make } = keeping()
     const open = vi.fn(async () => make())
     const sessionOf = keptSessions(open)
     const first = await sessionOf(page)
-    made[0]!.send.mockRejectedValueOnce(new Error('Target closed'))
-    await expect(first.send('m')).rejects.toThrow('Target closed')
+    for (const ordinary of ['Protocol error (Runtime.evaluate): Cannot find context with specified id', 'Protocol error (Input.insertText): Execution context was destroyed']) {
+      made[0]!.send.mockRejectedValueOnce(new Error(ordinary))
+      await expect(first.send('m')).rejects.toThrow(ordinary)
+      await expect((await sessionOf(page)).send('m')).resolves.toBe(0)
+    }
+    expect(open).toHaveBeenCalledTimes(1)
+    for (const gone of ['Target page, context or browser has been closed', 'Protocol error (Runtime.evaluate): Internal server error, session closed.', 'Session already detached. Most likely the page has been closed.', 'Protocol error (Page.getFrameTree): No session with given id', 'Target crashed ']) {
+      const { page: tab, made: sessions, make: making } = keeping()
+      const opening = vi.fn(async () => making())
+      const kept = keptSessions(opening)
+      const session = await kept(tab)
+      sessions[0]!.send.mockRejectedValueOnce(new Error(gone))
+      await expect(session.send('m')).rejects.toThrow()
+      await kept(tab)
+      expect(opening, gone).toHaveBeenCalledTimes(2)
+    }
+    made[0]!.send.mockRejectedValueOnce(new Error('Target page, context or browser has been closed'))
+    await expect(first.send('m')).rejects.toThrow('has been closed')
     await expect((await sessionOf(page)).send('m')).resolves.toBe(1)
     expect(open).toHaveBeenCalledTimes(2)
     expect(made[0]!.detach).not.toHaveBeenCalled()
     // A rejection on the dropped one leaves the fresh one be.
-    made[0]!.send.mockRejectedValueOnce(new Error('Target closed'))
-    await expect(first.send('m')).rejects.toThrow('Target closed')
+    made[0]!.send.mockRejectedValueOnce(new Error('Target page, context or browser has been closed'))
+    await expect(first.send('m')).rejects.toThrow('has been closed')
     await expect((await sessionOf(page)).send('m')).resolves.toBe(1)
     expect(open).toHaveBeenCalledTimes(2)
     expect(page.listenerCount('close')).toBe(1)
