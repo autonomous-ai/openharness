@@ -11,7 +11,7 @@ import json
 import re
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from math import log
 from pathlib import Path
 from string import ascii_uppercase
@@ -81,6 +81,30 @@ def as_asked(history):
     return waiting[-1] if waiting else history[0]
 
 
+# Nobody has read a question and answered it within this.
+AT_ONCE = timedelta(seconds=1)
+
+
+def answered(history):
+    """The first line with anything of an answer on it."""
+    return next((record for record in history if record.get("call") is not None or record.get("how") in ("said", "typed")), None)
+
+
+def given_again(histories):
+    """Those that hold an answer the person gave to another one: sent again after it was lost, or given to one more agent that
+    asked the same. Counted twice it weighs twice, and past calls beside the question would show it its own twin
+    (cli/src/chief/watch/known.ts has the same rule)."""
+    firsts = {id: first for id, history in histories.items() if (first := answered(history)) and not first.get("imported")}
+    same = {}
+    for id, first in firsts.items():
+        same.setdefault((first.get("question"), tuple(first.get("options") or ())), []).append((id, written(first)))
+    return {
+        id for id, first in firsts.items() for opened in [moment(histories[id][0]["t"])]
+        if abs(written(first) - opened) < AT_ONCE
+        or any(other != id and abs(at - opened) < AT_ONCE for other, at in same[first.get("question"), tuple(first.get("options") or ())])
+    }
+
+
 def read(path):
     return understood(Path(path).read_text(encoding="utf-8"))
 
@@ -100,14 +124,18 @@ def understood(text):
             aside["not a decision"] += 1
 
     questions = []
-    for id, history in histories.items():
+    for history in histories.values():
         history.sort(key=written)
+    again = given_again(histories)
+    for id, history in histories.items():
         last, first = as_it_stands(history), as_asked(history)
         options, how, call = first.get("options") or [], last.get("how"), last.get("call")
         if how in ("later", "moved_on"):
             aside[how.replace("_", " ")] += 1
         elif how is None and call is None:
             aside["waiting"] += 1
+        elif id in again:
+            aside["given to another one"] += 1
         elif call is None:
             aside["none of the options"] += 1
         elif not is_option(call, options) or not 2 <= len(options) <= len(ascii_uppercase):
