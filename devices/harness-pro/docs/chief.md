@@ -110,8 +110,12 @@ Chief to devices:
   start it reads each agent's newest turn first, so every agent is known in seconds, then the last day before that: those
   come as a change marked `older`, with lower numbers, and are no news.
 - **Look.** The model reasons about each agent the moment it finishes, asks, fails or goes in circles: three calls side by
-  side, each agent on its own, at most 24 calls at once. Each says what is left open, what happens if nobody answers, and
-  whether to bring it to the person, with the words and the facts they would ask for next.
+  side, each agent on its own, at most 24 calls at once. Each says what is left open, whether the person has answered it
+  already, what a wrong guess costs, and whether to bring it, with the words and the facts they would ask for next. Two
+  things are code's and no look's: words in an agent's text that give Chief orders are left out before any model reads them,
+  and an agent that another one started, to which the person never wrote, is its starter's to answer: it is looked at only
+  when nobody has for half an hour. What the person answered within the hour is not brought again to them because the agent
+  asks it once more in the same words, until it has stood so for half an hour.
 - **Opening a decision** (`brain/think.ts`, `brain/bring.ts`). Two of the three would bring it: it is the person's, and
   opens within seconds of the agent's stop. With all three it opens at once. With two it opens once it is checked, and the
   check begins at the second yes. Code opens it in the best of the looks' words, held to `brain/check.ts`: the agent's own
