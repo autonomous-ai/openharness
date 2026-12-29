@@ -122,7 +122,10 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     const walked = Date.now()
     other.touch()
     await until('the first to let the talk go', () => pro.talk ? null : pro.talks.at(-1)!.over, 5_000, 5)
-    console.log(`the first Pro let the talk go ${Date.now() - walked} ms after a tap on the other`)
+    const freed = Date.now() - walked
+    // Before they can say a word, that Chief has what was said at the first.
+    await until('what the talk stood on to be there', () => world.files(second).some(({ path, text }) => path.endsWith('/talk.jsonl') && text.includes('Open it to everyone tonight?')) || null, 5_000, 5)
+    console.log(`the first Pro let the talk go ${freed} ms after a tap on the other, and what it stood on was there after ${Date.now() - walked} ms`)
     expect([pro.talks.at(-1)!.over, pro.isListening, other.isListening]).toEqual(['elsewhere', false, true])
     expect(await heard(world, 'Yes', other)).not.toMatch(/\?$/)
     await world.given(site, 'Yes', desk)
@@ -134,7 +137,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     pro.pick(pro.rows[0]!.id)
     expect((await pro.says(since)).text).toBe('The guide is written. Publish it now?')
     await until('the other to let the talk go', () => other.talk ? null : other.talks.at(-1)!.over, 5_000, 5)
-    await heard(world, 'Tomorrow')
+    await heard(world, 'Later')
     await Promise.all([pro.light(0, 2_000), other.light(0, 2_000)])
     expect(stand(world, desk)).toEqual(stand(world, second))
     expect(stand(world, desk).map((line) => line.split(' ')[1])).toEqual(['said', 'later'])
