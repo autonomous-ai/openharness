@@ -395,7 +395,8 @@ class Day:
     def on_chief_control(self, m):
         op = m["op"]
         self.count(op)
-        self.rule(op != "pause" or self.upload and self.upload.get("spoken"), "a pause in mere noise")   # it would end the recording
+        # A pause would end the recording, and a voice after it takes back what the computer began.
+        self.rule(op not in ("pause", "resume") or self.upload and self.upload.get("spoken"), f"a {op} in mere noise, or after the end")
         if op == "next":
             self.rule(m["decision"] in self.rows_seen, f"a tap for {m['decision']}, which was not there: {self.rows_seen}")
             self.talk = True

@@ -152,7 +152,14 @@ unsigned audio_speech_level(void) { return 0; }
 bool audio_beep_active(void) { return false; }
 bool pro_rec_recording(void) { return pro_voice_open() && !pro_voice_waiting(); }
 bool pro_rec_active(void) { return false; }   // the voice before has always let go
-bool pro_cable_chief(const char *op, const char *what) { CHECK(LOCK_DEPTH == 0); (void)op; (void)what; return true; }
+static char TOLD[128];   // what Chief was told, in order
+bool pro_cable_chief(const char *op, const char *what) {
+    CHECK(LOCK_DEPTH == 0);
+    (void)what;
+    const size_t n = strlen(TOLD);
+    snprintf(TOLD + n, sizeof TOLD - n, "%s ", op);
+    return true;
+}
 void audio_beep(void) { CHECK(LOCK_DEPTH == 0); BEEPS++; }
 bool pro_cable_send_notif_read(const char *a, const char *t) { CHECK(LOCK_DEPTH == 0); READS++; snprintf(READ_AGENT, sizeof READ_AGENT, "%s", a); snprintf(READ_TOKEN, sizeof READ_TOKEN, "%s", t); return !UNSENT; }
 static bool WAS_UPDATED;   // fw_was_updated: this boot is the first of an update
@@ -237,7 +244,8 @@ void pro_voice_close(void) {
 }
 void pro_voice_link_lost(void) { CHECK(LOCK_DEPTH == 0); V.lost++; V.open = V.pending = V.waiting = false; }
 void pro_voice_tick(uint32_t t) { (void)t; }
-bool pro_rec_speaking(void) { return false; }
+static bool SPEAKS;
+bool pro_rec_speaking(void) { return SPEAKS; }
 bool pro_rec_voice(void) { return false; }
 void pro_rec_word(void) {}
 unsigned pro_rec_loudness(void) { return 0; }
@@ -2375,6 +2383,26 @@ static void words_chief_did_not_get(void) {
     CHECK(R.end_abort == 1 && !pod_ui_talking(&U) && !U.model.chief.thinking && !V.open);
 }
 
+// The twenty seconds, or a stream that hangs, end what they say in the very tick that a pause in it is due, or a voice after one: the
+// computer hears of neither once it is over.
+static void no_pause_after_the_end(void) {
+    for (int hangs = 0; hangs < 2; hangs++) for (int resumes = 0; resumes < 2; resumes++) {
+        to_chief();
+        struct pod_chief *c = &U.model.chief;
+        they_spoke();
+        now += 5000;
+        c->last_sound = now - 450;
+        c->hushed = resumes;
+        if (hangs) c->word_at = now - 4000;
+        else c->turn_at = now - POD_LISTEN_MS - 150;
+        TOLD[0] = 0;
+        SPEAKS = resumes;
+        pro_app_tick();
+        SPEAKS = false;
+        CHECK(V.waiting && c->thinking && !strcmp(TOLD, hangs ? "" : "last "));
+    }
+}
+
 // The computer's clock runs on here for 60 days with no word of it, the glass dark: longer than ms fit into 32 bits.
 static void the_clock_runs_on(void) {
     setup();
@@ -2554,7 +2582,7 @@ int main(int argc, char **argv) {
         {"a_rows_line_is_cleaned", a_rows_line_is_cleaned},
         {"notices_replaced_seen_and_read", notices_replaced_seen_and_read},
         {"a_tick_before_chiefs_words_go", a_tick_before_chiefs_words_go},
-        {"words_chief_did_not_get", words_chief_did_not_get},
+        {"words_chief_did_not_get", words_chief_did_not_get}, {"no_pause_after_the_end", no_pause_after_the_end},
         {"the_clock_runs_on", the_clock_runs_on}, {"the_cap_sends_chief_the_words", the_cap_sends_chief_the_words},
         {"chief_ends_while_it_listens", chief_ends_while_it_listens},
         {"small_cable_stack", small_cable_stack},

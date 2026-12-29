@@ -1675,6 +1675,7 @@ void pro_app_tick(void)
         }
     }
     if (pod_ui_return(&s_pod, !pro_app_asleep(), now)) change();
+    if (!to_chief()) tell = NULL;   // it ended in this very tick
     settle();
     // A cross-task abort (link lost, side button) can land between leave() and pro_voice_begin claiming s_open, leaving
     // a voice with no recording on the glass. One that is not on its way either is that orphan.
