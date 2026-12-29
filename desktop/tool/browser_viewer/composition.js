@@ -35,8 +35,10 @@ export function createKeyTarget(win, sendKey) {
   let composing = false;
   // The remote went away during this composition: its text goes nowhere.
   let dropComposition = false;
-  // After a compositionend, until the next key: WebKit may fire input events
-  // for the text just sent, so they only catch up with the textarea.
+  // After a compositionend, until the textarea holds the text just sent: WebKit
+  // fires input events on its way there (the composition removed, then its
+  // text), which send nothing. Text past it (a space the input method left to
+  // the field, an emoji) goes as on the rewrite path.
   let settling = false;
   // The textarea's text as the remote has it, for the rewrite path's difference.
   let last = '';
@@ -96,8 +98,8 @@ export function createKeyTarget(win, sendKey) {
     // Chromium's input for a composition comes before its compositionend.
     if (composing || e.isComposing) return;
     if (settling) {
-      last = area.value;
-      return;
+      if (!area.value.startsWith(last)) return;
+      settling = false;
     }
     const before = Array.from(last);
     const after = Array.from(area.value);
