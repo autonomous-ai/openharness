@@ -38,7 +38,8 @@ describe('Chief on a Harness Pro\'s cable', () => {
   let clips = 0
   /** The one in a pane, once it is there. */
   let agent = ''
-  const ROWS = [{ id: 'd1-abc', topic: 'Phone prices', agent: 'button edge', urgent: 'by 18:00' }, { id: 'd2-abc', topic: 'Opening the beta', agent: 'api' }]
+  const since = Math.round(Date.now() / 1_000) - 540
+  const ROWS = [{ id: 'd1-abc', topic: 'Phone prices', agent: 'button edge', since, urgent: 'by 18:00' }, { id: 'd2-abc', topic: 'Opening the beta', agent: 'api', since }]
   /** Chief hears the next line that [is] so. */
   const hears = (what: string, is: (line: ChiefLine) => boolean, since: number) => until(what, () => lines.slice(since).find(is) ?? null, 30_000, 50)
 
