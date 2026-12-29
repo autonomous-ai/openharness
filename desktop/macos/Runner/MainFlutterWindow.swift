@@ -1,5 +1,6 @@
 import Cocoa
 import FlutterMacOS
+import WebKit
 
 /// Channel the app menu talks to Dart over.
 ///
@@ -34,6 +35,36 @@ class MainFlutterWindow: NSWindow, InstantResizing {
 
   override func animationResizeTime(_ newFrame: NSRect) -> TimeInterval {
     resizesInstantly ? 0 : super.animationResizeTime(newFrame)
+  }
+
+  /// A press on a web view (a viewer, a web pane, the Browser) gives it the keyboard. AppKit leaves
+  /// it with Flutter's text input, which a terminal or box holds, and every letter typed on the page
+  /// went there instead (#6414). A press anywhere else is Flutter's, which takes the keyboard back
+  /// itself when a terminal or box is pressed.
+  override func sendEvent(_ event: NSEvent) {
+    if event.type == .leftMouseDown || event.type == .rightMouseDown,
+       let webView = Self.webView(at: event.locationInWindow, in: contentView),
+       !Self.holds(webView, firstResponder) {
+      makeFirstResponder(webView)
+    }
+    super.sendEvent(event)
+  }
+
+  /// The web view under [point] (window coordinates), if the press lands on one.
+  static func webView(at point: NSPoint, in content: NSView?) -> WKWebView? {
+    guard let content, let frame = content.superview else { return nil }
+    var view = frame.hitTest(point)
+    while let current = view {
+      if let webView = current as? WKWebView { return webView }
+      view = current.superview
+    }
+    return nil
+  }
+
+  /// Whether [responder] is [webView] or inside it: the keyboard is the page's already.
+  static func holds(_ webView: WKWebView, _ responder: NSResponder?) -> Bool {
+    guard let view = responder as? NSView else { return false }
+    return view === webView || view.isDescendant(of: webView)
   }
 
   private var swarmTitlebar: SwarmTitlebar?
