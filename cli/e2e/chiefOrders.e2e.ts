@@ -172,6 +172,25 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     await pro.light(0)
   })
 
+  // A model that knows what waits makes it the answer to that (chiefWalk.e2e.ts, seed 73).
+  it.each([['No, leave it.', 'No, leave them'], ['Yes, do that.', 'Yes, tell them'], ['Okay, fine.', 'Yes, tell them']])('is none to a question that nobody has put to them, whatever the model makes of it: %s', async (words, option) => {
+    failure()
+    const { pro } = world, price = ids.get('price page')!, gate = `gate ${++banners}`
+    story.brings.push({ when: `asked about ${gate}`, open: { kind: 'other', question: `Tell the painters the date of ${gate}?`, options: ['Yes, tell them', 'No, leave them'], spoken: `The painters asked about ${gate}. Tell them the date?` } })
+    await world.says(price, `The painters asked about ${gate}. Should I tell them the date?`)
+    await pro.light(1)
+    expect(await say('Tell sort the photo albums to use euros.')).toMatch(SAYS_SENT)
+    const before = given(), id = world.decisions().findLast((d) => !d.how)!.id
+    story.hears.push({ when: /leave it|do that|okay, fine/i, answer: () => [{ use: 'decide', input: { decision: id, option, words } }, 'Okay.'] })
+    const told = await say(words)
+    expect(await got(before), `heard “${told}”, and nothing of the painters before`).toEqual([])
+    const from = pro.heard.length
+    pro.pick(id)
+    await pro.says(from)
+    await say('No, leave them.')
+    await pro.light(0)
+  })
+
   it('goes once they said yes to who was meant', async () => {
     failure()
     const before = given(), asked = await say('Tell the kitchen to use the short title.')

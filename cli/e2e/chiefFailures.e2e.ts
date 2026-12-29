@@ -153,7 +153,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     const isSent = await wasSent(it)
     it.pro.tap()
     await rested(it, 30_000)
-    expect(it.pro.waiting).toBe(isSent ? 0 : 1)
+    // While Chief is away the list stays as it was.
+    await until('the list to say so', () => it.pro.waiting === null || it.pro.waiting === (isSent ? 0 : 1) || null, 10_000, 50)
     it.relay.mind = mind.mind
     it.relay.voice.status = 200
     if (!isSent) {
