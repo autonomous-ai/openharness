@@ -22,6 +22,7 @@ import { reason } from './reason.js'
 import { SECOND_MS, SECOND_TOKENS } from './second.js'
 import { LIMITS, openTalk, TALK_HOLDS, type Limits, type Talk } from './talk.js'
 import { COMES, AGENTS, DECISIONS, PAGE, TALK_CASES, type TalkCase, type Turn } from './talkCases.js'
+import { TURNED_CASES } from './talkCasesTurned.js'
 import { openTools } from './tools.js'
 
 const MINUTE = 60_000
@@ -193,7 +194,7 @@ async function main(): Promise<void> {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: { 'at-once': { type: 'string', default: '3' }, all: { type: 'boolean', default: false } } })
   const { rehearsalModel } = await import('./rehearse.js')
   const model = await rehearsalModel()
-  const left = TALK_CASES.filter((one) => !positionals.length || positionals.some((words) => one.name.includes(words)))
+  const left = [...TALK_CASES, ...TURNED_CASES].filter((one) => !positionals.length || positionals.some((words) => one.name.includes(words)))
   const count = left.length
   let right = 0
   const all: number[] = []

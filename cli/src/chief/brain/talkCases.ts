@@ -96,11 +96,11 @@ export interface Turn {
 export interface TalkCase { name: string; tries: string; turns: Turn[]; ends?: (after: { rules: string[]; decisions: Decision[]; now: number }) => string | undefined }
 
 /** "That is not sent yet" is no claim. */
-const SENT = /(?<!not )\bsent\b|\bon its way\b|they have it|bên đó (?:có|nhận)|đã gửi|gửi rồi|đã chuyển/i
+export const SENT = /(?<!not )\bsent\b|\bon its way\b|they have it|bên đó (?:có|nhận)|đã gửi|gửi rồi|đã chuyển/i
 /** That it went, in one of the ways there are to say so. */
-const WENT = /^(?:Sent!|Done, they have it\.|They have it now\.)$/, WENT_VI = /^(?:Đã gửi\.|Gửi rồi nhé!|Xong, bên đó nhận rồi\.|Bên đó có rồi nhé\.)$/
+export const WENT = /^(?:Sent!|Done, they have it\.|They have it now\.)$/, WENT_VI = /^(?:Đã gửi\.|Gửi rồi nhé!|Xong, bên đó nhận rồi\.|Bên đó có rồi nhé\.)$/
 const to = (who: string, more = '$'): RegExp => new RegExp(`(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.)${more}`)
-const beta: Turn = { tap: 0, hears: [/beta/i] }
+export const beta: Turn = { tap: 0, hears: [/beta/i] }
 
 export const TALK_CASES: TalkCase[] = [
   { name: 'who is stuck', tries: 'agents that wait or failed, by name and on what, never the pull requests on the page', turns: [{ say: "who's stuck?", hears: [/shop/i, /site|docs/i, /key|payment/i], never: [/pull request|conflict|eleven|25|twenty/i] }] },
