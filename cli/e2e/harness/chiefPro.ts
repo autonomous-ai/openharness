@@ -477,7 +477,10 @@ export class ChiefPro {
     if (message.t === 'chief.ready') this.readyAt = Date.now()
     const { talk } = this
     // A frame alone is one the computer stopped after, as it heard of the talk. Of one from before it started again it never does.
-    if (this.isTalker && talk && talk.at > this.readyAt && Date.now() - talk.at > ON_ITS_WAY_MS && LISTS.has(String(message.t))) setTimeout(() => { if (this.talk === talk && ++this.strays % 3 === 0) this.broken.push(`${message.t} in the middle of a talk`) }, 500)
+    if (this.isTalker && talk && talk.at > this.readyAt && Date.now() - talk.at > ON_ITS_WAY_MS && LISTS.has(String(message.t))) {
+      const how = `${Date.now() - talk.at} ms into a talk that ${talk.by} began, as it ${this.clip?.began ? 'speaks' : this.thinking ? 'thinks' : this.mic ? 'listens' : 'waits'}, ${this.dial.messages.slice(-9).map(({ t }) => t).join(' ')}`
+      setTimeout(() => { if (this.talk === talk && ++this.strays % 3 === 0) this.broken.push(`${message.t}, ${how}`) }, 500)
+    }
     // Words for the glass are in no frame of Chief's but DECISIONS.
     if (typeof message.t === 'string' && message.t.startsWith('chief.') && ['text', 'say', 'question'].some((key) => key in message)) this.broken.push(`${message.t} carries text`)
     if (message.t === 'chief.list') this.listed(message)
