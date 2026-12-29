@@ -3,7 +3,9 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { AddressInfo } from 'node:net'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { WebSocketServer, type WebSocket as ServerSocket } from 'ws'
 
 import type { ChiefLine, VoiceAccess } from '../chief/types.js'
 import { heardClip } from './__fixtures__/heardClip.js'
@@ -288,6 +290,42 @@ describe('what the person says to Chief', () => {
     expect(desk.say({ id: 1, text: 'Hello.', listen: false })).toBe(false)
     port.say({ t: 'voice.abort', uploadId: 'u1' })
     expect(desk.say({ id: 2, text: 'Hello.', listen: false })).toBe(true)
+  })
+})
+
+describe('a note to Chief that pauses', () => {
+  it('is told as it stands, and answered as soon as it is over', async () => {
+    // The backend's end of a streamed note (backend/src/lib/voiceStreamWs.ts).
+    const server = new WebSocketServer({ host: '127.0.0.1', port: 0, handleProtocols: (protocols) => [...protocols][0] ?? false })
+    onTestFinished(() => { server.close() })
+    const transcriber = new Promise<ServerSocket>((resolve) => server.once('connection', resolve))
+    await new Promise((resolve) => server.once('listening', resolve))
+    const { desk, greet, lines, logged, port } = await plugged({
+      voiceStreamDial: () => ({ url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}`, token: async () => 'token' }),
+    })
+    await greet()
+    port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u1' })
+    const backend = await transcriber
+    const say = (frame: Record<string, unknown>) => backend.send(JSON.stringify(frame))
+    say({ type: 'ready' })
+    // A second of it, the last half silent.
+    port.pcm(Buffer.concat(heardClip()).subarray(0, 32_000))
+    port.say({ t: 'chief.control', op: 'pause' })
+    say({ type: 'partial', text: 'Open it', final: true, start: 0, end: 0.7 })
+    const perhaps = await vi.waitFor(() => { const line = lines.find((one) => 'perhaps' in one); expect(line).toBeDefined(); return (line as { perhaps: { id: string; text: string } }).perhaps })
+    expect(perhaps.text).toBe('Open it')
+    expect(desk.say({ id: 41, text: 'Open.', listen: false, answers: perhaps.id })).toBe(true)
+    await settle()
+    expect(port.of('chief.say')).toEqual([])
+    port.say({ t: 'voice.end', uploadId: 'u1' })
+    // Its words were sure: Chief hears them now, and the Pro what it made ready, before the transcriber has said its last.
+    await vi.waitFor(() => expect(port.of('chief.say')).toHaveLength(1))
+    expect(lines.filter((line) => 'heard' in line)).toEqual([{ heard: { id: perhaps.id, text: 'Open it', ms: 0 } }])
+    say({ type: 'done', text: 'Open it.' })
+    await vi.waitFor(() => expect(port.of('voice.')).toEqual([{ t: 'voice.transcript', agentId: '', text: '', routeId: '', uploadId: 'u1' }]))
+    await settle()
+    expect(lines.filter((line) => 'heard' in line)).toHaveLength(1)
+    expect(logged.join('\n')).not.toContain('Open it')
   })
 })
 

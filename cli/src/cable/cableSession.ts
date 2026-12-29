@@ -2842,7 +2842,8 @@ export class CableSession {
             !('selectionId' in msg) && !('cmd' in msg)
           const dial = streams ? this.host.voiceStreamDial?.(lang, rate) : undefined
           this.voiceSegments = dial
-            ? new VoiceStream({ rate, lang, dial, transcribe, timer: realTimer, againByMs: VOICE_RETRY_BY_MS, short: toChief, log: (line) => this.log(line) })
+            ? new VoiceStream({ rate, lang, dial, transcribe, timer: realTimer, againByMs: VOICE_RETRY_BY_MS, short: toChief,
+              ...(toChief && { more: () => this.chief?.listened() }), log: (line) => this.log(line) })
             : new VoiceSegments({ rate, lang, timer: realTimer, transcribe, short: toChief })
         }
         if (toChief) this.chief!.begun()
@@ -3006,6 +3007,7 @@ export class CableSession {
         await this.put(this.link, encodeCableFrame(CableType.Pcm, packet))
       },
       talking: () => this.voice !== null,
+      words: () => this.voice?.chief ? this.voiceSegments?.soFar?.() : undefined,
       asleep: this.glassOn && this.host.glassState?.() === 'sleep',
       log: (line) => this.log(`cable: ${line}`),
     })
@@ -3540,6 +3542,7 @@ export class CableSession {
     // Read before the answer takes them: whether this voice.end ends a turn, and whether its words are for an agent.
     const turn = this.voice
     const refused = this.voiceRefusal?.generation === this.voiceGeneration ? this.voiceRefusal : undefined
+    if (turn?.chief) this.chief?.ended()
     // A voice.end with no turn ends none: its recording's end was said already.
     let ended = !turn && !refused
     const other = review || (!!turn && otherVoice(turn))

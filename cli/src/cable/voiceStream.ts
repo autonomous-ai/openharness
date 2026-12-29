@@ -80,6 +80,10 @@ export class VoiceStream implements VoiceRecording {
   /** The words Deepgram confirmed, joined, and where the last of them ends in the audio, in ms. */
   private confirmed = ''
   private confirmedMs = 0
+  /** Those it may still change, after the confirmed ones, and how far into the audio it has listened. */
+  private tentative = ''
+  private listenedMs = 0
+  private readonly more?: () => void
   private batch?: VoiceSegments
   /** The spent day's words, said at the end. */
   private refusal?: DeviceLine
@@ -108,7 +112,8 @@ export class VoiceStream implements VoiceRecording {
 
   constructor(options: { rate: number; lang: string; dial: VoiceStreamDial; transcribe: SegmentTranscriber;
     timer: SegmentTimer; /** From voice.end, how long a second ask may run until. */ againByMs: number;
-    /** As VoiceSegments has it, for what a takeover hands it. */ short?: boolean; now?: () => number; log(line: string): void }) {
+    /** As VoiceSegments has it, for what a takeover hands it. */ short?: boolean;
+    /** Told as `soFar` may have more. */ more?: () => void; now?: () => number; log(line: string): void }) {
     this.rate = recordingRate(options.rate)
     this.lang = options.lang
     // As VoiceSegments joins its texts: Japanese is written without spaces between words.
@@ -118,6 +123,7 @@ export class VoiceStream implements VoiceRecording {
     this.timer = options.timer
     this.againByMs = options.againByMs
     this.short = options.short === true
+    this.more = options.more
     this.now = options.now ?? (() => performance.now())
     this.log = options.log
     this.startedAt = this.now()
@@ -204,6 +210,11 @@ export class VoiceStream implements VoiceRecording {
 
   counts(): SegmentCounts {
     return this.batch?.counts() ?? { segments: 1, early: 0, retries: this.retries }
+  }
+
+  soFar(): { text: string; behindMs: number; isFinal: boolean } | undefined {
+    if (this.phase !== 'live') return undefined
+    return { text: [this.confirmed, this.tentative].filter(Boolean).join(this.joiner), behindMs: this.bytes / 2 / this.rate * 1_000 - this.listenedMs, isFinal: !this.tentative }
   }
 
   /** A URL or token the socket refuses throws as it is made: the batch path, never a rejection left unhandled, which
@@ -308,7 +319,9 @@ export class VoiceStream implements VoiceRecording {
       if (text && this.firstMs === undefined) this.firstMs = at - this.firstChunkAt
       if (endMs !== undefined && this.lags.length < LAGS_MAX) this.lags.push(at - (this.firstChunkAt + endMs))
     }
-    if (frame.final !== true) return
+    if (endMs !== undefined) this.listenedMs = Math.max(this.listenedMs, endMs)
+    this.tentative = frame.final === true ? '' : text
+    if (frame.final !== true) return this.more?.()
     if (text) this.confirmed = this.confirmed ? this.confirmed + this.joiner + text : text
     if (this.confirmed.length > CONFIRMED_MAX) {
       // No word of such a stream is trusted, nor where one ends: today's path hears the whole recording.
@@ -317,6 +330,7 @@ export class VoiceStream implements VoiceRecording {
       return this.takeOver('unknown')
     }
     if (endMs !== undefined) this.confirmedMs = Math.max(this.confirmedMs, endMs)
+    this.more?.()
   }
 
   /**

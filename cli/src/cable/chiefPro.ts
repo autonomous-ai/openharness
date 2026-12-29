@@ -29,6 +29,8 @@ const PLAYED_MS = 5_000
 const THINK_MS = 60_000
 /** How long a microphone that Chief's words opened waits for a first sound, as the Pro has it (`CHIEF_LISTEN_MS`). */
 const LISTEN_MS = 20_000
+/** The Pro tells a pause after this long without a word. */
+const PAUSE_MS = 450
 /** How long the next piece of a clip may take to come. Chief makes a sentence in a second or two. */
 const NEXT_MS = 15_000
 /** A Pro set quiet says so after each `chief.ready`, at once. One that has not by then is not: it started again. */
@@ -52,6 +54,9 @@ export interface ChiefPort {
   sound(packet: Buffer): Promise<void>
   /** The person's microphone is open, for Chief or for an agent. */
   talking(): boolean
+  /** What they have said so far of a note to Chief, how much of its sound that does not reach yet, and whether it can still
+   *  change; `ChiefPro.listened` is told as there is more. None where the words come at its end alone. */
+  words(): { text: string; behindMs: number; isFinal: boolean } | undefined
   /** This computer is locked, so the glass is dark. */
   asleep: boolean
   log(line: string): void
@@ -216,6 +221,9 @@ interface Clip {
   listen: boolean
   /** Its last piece came. */
   isWhole: boolean
+  /** It answers what they may still go on with: it is made, and not said before `go`. */
+  waits: boolean
+  go(): void
   /** A piece of it, for the voice. */
   add(text: string, isLast: boolean): void
   /** The Pro's word on its bytes, and on its end. */
@@ -229,6 +237,11 @@ export class ChiefPro {
   /** What the light thinks about: a note, by its id, or a touch (none). */
   private thinking: { note?: string; timer: NodeJS.Timeout } | undefined
   private clip: Clip | undefined
+  /** Since when they pause in a note to Chief, and what it was told they had said by then. */
+  private paused: number | undefined
+  private perhaps: { id: string; text: string; isFinal: boolean } | undefined
+  /** What Chief heard at the note's end already, before its words were asked for once more. */
+  private known: string | undefined
   /** Chief was told that the person speaks to it. */
   private speaking = false
   /** Until when an open microphone may be the one Chief's own words opened. */
@@ -316,12 +329,47 @@ export class ChiefPro {
   /** The microphone opened for Chief: what would slow its answer gives way from here on. */
   begun(): void {
     this.desk.soon()
+    this.goesOn()
     this.speaks(true)
   }
 
   /** What it recorded was taken back, or lost. */
   dropped(): void {
+    this.goesOn()
     this.speaks(false)
+  }
+
+  /** There may be more words of the note under way. In a pause, Chief is told of them once they are all there. */
+  listened(): void {
+    if (this.paused === undefined) return
+    const words = this.port.words()
+    // The pause itself has none: the last word is before it.
+    if (!words?.text || words.behindMs > PAUSE_MS + performance.now() - this.paused) return
+    const { text, isFinal } = words
+    if (this.perhaps) this.perhaps.isFinal = isFinal && isSame(text, this.perhaps.text)
+    else {
+      const id = randomUUID()
+      if (this.desk.tell({ perhaps: { id, text } })) this.perhaps = { id, text, isFinal }
+    }
+  }
+
+  /** The pause was not the end. */
+  private goesOn(): boolean {
+    this.paused = undefined
+    const { perhaps } = this
+    this.perhaps = undefined
+    if (perhaps && this.clip?.waits) this.cut()
+    return perhaps !== undefined
+  }
+
+  /** The note is over. Its words are asked for once more, which takes a moment: when every one of them was sure at the pause,
+   *  and none came after it, they are known. */
+  ended(): void {
+    this.paused = undefined
+    if (!this.perhaps?.isFinal) return
+    const { text } = this.perhaps
+    this.heard(text, 0)
+    this.known = text
   }
 
   private speaks(is: boolean): void {
@@ -332,14 +380,20 @@ export class ChiefPro {
 
   /** What a note to Chief says, [ms] after its end, '' when nothing was made out of it. Whatever was being said is over: they talked. */
   heard(text: string, ms?: number): void {
-    this.cut()
+    const { known, perhaps } = this
+    this.known = this.perhaps = undefined
+    if (known !== undefined && isSame(text, known)) return
+    // It was all, and what Chief began on it at the pause stands: said from here on.
+    const isAll = perhaps !== undefined && isSame(text, perhaps.text)
+    if (!isAll) this.cut()
     // Words end it by themselves.
     if (text) this.speaking = false
     else this.speaks(false)
     this.listens = 0
-    const note = randomUUID()
+    const note = isAll ? perhaps.id : randomUUID()
     const told = this.desk.tell({ heard: { id: note, text, ...(ms !== undefined && { ms: Math.round(ms) }) } })
     this.think(note)
+    if (isAll) this.clip?.go()
     if (!text || !told) this.end(!text)
   }
 
@@ -364,6 +418,14 @@ export class ChiefPro {
         if (!this.desk.tell({ touch: 'next', light, ...agent })) this.end()
         return
       }
+      case 'pause':
+        this.paused = performance.now()
+        this.listened()
+        return
+      case 'resume':
+        // What Chief began is dropped: they speak still.
+        if (this.goesOn()) this.desk.tell({ speaking: true })
+        return
       case 'later':
       case 'stop':
         this.cut()
@@ -425,7 +487,9 @@ export class ChiefPro {
   say(clip: ChiefClip): boolean {
     if (!clip.text || !this.takes(clip)) return false
     const pieces: Array<[text: string, isLast: boolean]> = []
-    const mine: Clip = { id: clip.id, stop: new AbortController(), listen: clip.listen, isWhole: false, add: (...piece) => { pieces.push(piece) }, acked: () => {}, played: () => {} }
+    const mine: Clip = { id: clip.id, stop: new AbortController(), listen: clip.listen, isWhole: false,
+      waits: clip.answers !== undefined && clip.answers === this.perhaps?.id, go: () => { mine.waits = false },
+      add: (...piece) => { pieces.push(piece) }, acked: () => {}, played: () => {} }
     this.clip = mine
     this.add(clip)
     void this.speak(mine, pieces).then((ok) => {
@@ -452,7 +516,7 @@ export class ChiefPro {
 
   private takes({ answers }: ChiefClip): boolean {
     if (this.asleep || this.clip) return false
-    if (answers !== undefined) return this.thinking?.note === answers
+    if (answers !== undefined) return answers === this.perhaps?.id || answers === this.thinking?.note
     // Words of its own while the person waits for an answer to theirs would come out of nowhere: only a touch asks for any.
     if (this.thinking) return this.thinking.note === undefined
     // Chief may add to what it asked before the person has begun: the Pro knows whether they have, and refuses it then.
@@ -468,7 +532,7 @@ export class ChiefPro {
   /** Whether all of it was heard. Never rejects. */
   private async speak(clip: Clip, pieces: ReadonlyArray<[text: string, isLast: boolean]>): Promise<boolean> {
     const { signal } = clip.stop
-    const answer = this.thinking !== undefined
+    const answer = this.thinking !== undefined || clip.waits
     const asked = performance.now()
     const since = (at: number): number => Math.round(at - asked)
     try {
@@ -525,6 +589,10 @@ export class ChiefPro {
     })
     let isIdle = false
     heed(() => { if (isIdle) wake() })
+    clip.go = () => {
+      clip.waits = false
+      if (isIdle) wake()
+    }
     const end = (what: string): void => {
       over ??= what
       wake()
@@ -554,7 +622,7 @@ export class ChiefPro {
     let listen: boolean | undefined
     let moved = 0
     while (!isHeld && !over) {
-      if (held === speech.length && !speech.isOver) {
+      if (clip.waits || (held === speech.length && !speech.isOver)) {
         isIdle = true
         await word()
         isIdle = false
@@ -581,6 +649,12 @@ export class ChiefPro {
     if (!over) await word(speech.length / 32 + PLAYED_MS)
     return over ?? 'not heard of again'
   }
+}
+
+/** The same words: how a transcriber writes them may change as it hears the rest. */
+function isSame(a: string, b: string): boolean {
+  const plain = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim()
+  return plain(a) === plain(b)
 }
 
 /** `u32 id, u32 offset, u32 total`, 0 while that is not known, then the sound from [offset]. */

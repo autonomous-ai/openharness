@@ -48,8 +48,11 @@ class FakePro {
   private dry: NodeJS.Timeout | undefined
   pro!: ReturnType<ChiefDesk['connect']>
 
+  /** The words of the note under way, as the transcriber has them so far. */
+  words: ReturnType<ChiefPort['words']>
   readonly port: ChiefPort = {
     mac: 'pro-1',
+    words: () => this.words,
     asleep: false,
     talking: () => this.talks,
     log: (line) => { this.logged.push(line) },
@@ -884,5 +887,117 @@ describe('a clip that comes in pieces', () => {
     expect(said(lines)).toEqual([{ said: { id: 7, ok: false } }])
     expect(pro.logged.join()).toMatch(/not all said · Error/)
     expect(pro.logged.join()).not.toContain('stranger')
+  })
+})
+
+describe('a pause in what they say to Chief', () => {
+  const perhaps = (lines: ChiefLine[]) => lines.flatMap((line) => ('perhaps' in line ? [line.perhaps] : []))
+  const heard = (lines: ChiefLine[]) => lines.flatMap((line) => ('heard' in line ? [line.heard] : []))
+  /** They began, and pause: [words] are known by then, [behind] ms of the sound not listened to yet. */
+  const paused = (words = 'What waits for me?', { behind = 450, isFinal = false } = {}, over: Partial<ChiefDeskDeps> = {}) => {
+    const all = deskOf(over)
+    const pro = all.plug()
+    pro.pro.begun()
+    pro.words = { text: words, behindMs: behind, isFinal }
+    pro.control('pause')
+    return { ...all, pro }
+  }
+  /** The note ends on the Pro, and its words are made out. */
+  const ends = (pro: FakePro, text?: string) => {
+    pro.thinking = true
+    pro.pro.ended()
+    if (text !== undefined) pro.pro.heard(text, 300)
+  }
+
+  it('is thought about at once, and its answer said when it was all: the same words, however they are written now', async () => {
+    const { desk, lines, pro } = paused()
+    const { id, text } = perhaps(lines)[0]!
+    expect(text).toBe('What waits for me?')
+    expect(desk.say(clip({ answers: id }))).toBe(true)
+    await pass(500)
+    // Made, and not said over them.
+    expect(pro.frames).toEqual([])
+    ends(pro)
+    await settled()
+    expect([heard(lines), pro.frames]).toEqual([[], []])
+    pro.pro.heard('what waits, for me', 300)
+    expect(heard(lines)).toEqual([{ id, text: 'what waits, for me', ms: 300 }])
+    await settled()
+    expect(pro.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: 7, answer: true, listen: false }])
+    expect(said(lines)).toEqual([{ said: { id: 7, ok: true } }])
+  })
+
+  it('whose words were sure is over with the note: they are not waited for again, nor told twice', async () => {
+    const { desk, lines, pro } = paused('Yes.', { isFinal: true })
+    const { id } = perhaps(lines)[0]!
+    desk.say(clip({ answers: id }))
+    await settled()
+    ends(pro)
+    expect(heard(lines)).toEqual([{ id, text: 'Yes.', ms: 0 }])
+    await settled()
+    expect(said(lines)).toEqual([{ said: { id: 7, ok: true } }])
+    pro.pro.heard('yes', 300)
+    expect(heard(lines)).toHaveLength(1)
+    // The next note is one of its own.
+    pro.note('No.')
+    expect(heard(lines)).toHaveLength(2)
+  })
+
+  it('that was not the end drops what was begun: they speak on, or said something else', async () => {
+    const more = paused('Yes', {}, {})
+    const { id } = perhaps(more.lines)[0]!
+    more.desk.say(clip({ answers: id }))
+    await settled()
+    more.pro.control('resume')
+    await settled()
+    expect(more.lines.slice(-2)).toEqual([{ speaking: true }, { said: { id: 7, ok: false } }])
+    expect(more.desk.say(clip({ id: 8, answers: id }))).toBe(false)
+    more.pro.words = { text: 'Yes but not Europe', behindMs: 450, isFinal: false }
+    more.pro.control('pause')
+    expect(perhaps(more.lines).map(({ text }) => text)).toEqual(['Yes', 'Yes but not Europe'])
+    ends(more.pro, 'Yes, but not Europe yet.')
+    // Another word at the very end: nothing that was begun stands.
+    expect(heard(more.lines)[0]!.id).not.toBe(perhaps(more.lines)[1]!.id)
+    expect(more.pro.frames).toEqual([])
+    // A pause of which nothing was told is resumed in silence.
+    const early = paused('', {})
+    early.lines.length = 0
+    early.pro.control('resume')
+    expect(early.lines).toEqual([])
+  })
+
+  it('is told once every word before it is there, and no sooner', async () => {
+    const { lines, pro } = paused('What waits', { behind: 900 })
+    expect(perhaps(lines)).toEqual([])
+    await pass(100)
+    pro.pro.listened()
+    expect(perhaps(lines)).toEqual([])
+    pro.words = { text: 'What waits for me?', behindMs: 500, isFinal: false }
+    pro.pro.listened()
+    pro.words = { text: 'What waits for me?', behindMs: 100, isFinal: true }
+    pro.pro.listened()
+    expect(perhaps(lines).map(({ text }) => text)).toEqual(['What waits for me?'])
+    // Sure since: it needs no second look.
+    ends(pro)
+    expect(heard(lines)).toHaveLength(1)
+    // Not in a pause, words are only counted on.
+    const talking = deskOf()
+    const other = talking.plug()
+    other.pro.begun()
+    other.words = { text: 'What', behindMs: 0, isFinal: true }
+    other.pro.listened()
+    expect(perhaps(talking.lines)).toEqual([])
+  })
+
+  it('in a note that is taken back, or on a Pro that goes, comes to nothing', async () => {
+    for (const over of [(pro: FakePro) => pro.pro.dropped(), (pro: FakePro) => pro.pro.close(), (pro: FakePro) => pro.pro.begun()]) {
+      const { desk, lines, pro } = paused()
+      desk.say(clip({ answers: perhaps(lines)[0]!.id }))
+      await settled()
+      over(pro)
+      await settled()
+      expect(said(lines)).toEqual([{ said: { id: 7, ok: false } }])
+      expect(pro.frames).toEqual([])
+    }
   })
 })

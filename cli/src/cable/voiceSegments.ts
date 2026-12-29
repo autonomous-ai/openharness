@@ -45,6 +45,9 @@ export interface VoiceRecording {
   level(): RecordingLevel
   again(ms: number): Promise<{ text: string; end: AgainEnd }> | undefined
   counts(): SegmentCounts
+  /** The words known while it is still spoken: how much of the audio so far they do not reach yet, and whether none of them
+   *  can change any more. Undefined where they are known at its end alone. */
+  soFar?(): { text: string; behindMs: number; isFinal: boolean } | undefined
 }
 
 /** The rate a recording is read at: the backend's WAV range, which also bounds the segment count whatever rate the dial

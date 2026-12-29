@@ -86,7 +86,7 @@ interface Call { pcm: Buffer; signal: AbortSignal; fallback: boolean; resolve(te
 
 /** A stream at 16 kHz in English unless told otherwise, against a fake backend; its timers fire when the test says, its
  *  clock moves when the test moves it, and its batch transcriber answers when the test settles `calls[i]`. */
-async function setup(options: { lang?: string; rate?: number; refusals?: number[]; dialUrl?: string } = {}) {
+async function setup(options: { lang?: string; rate?: number; refusals?: number[]; dialUrl?: string; more?: () => void } = {}) {
   const backend = await fakeBackend(options.refusals)
   const tokens = vi.fn(async (opts?: { force?: boolean; failedToken?: string }) => opts?.force ? 'token-2' : 'token-1')
   const timeouts = new Set<Timeout>()
@@ -103,7 +103,7 @@ async function setup(options: { lang?: string; rate?: number; refusals?: number[
   const stream = new VoiceStream({
     rate: options.rate ?? 16_000, lang: options.lang ?? 'en', againByMs: 55_000, timer, now: () => clock, transcribe,
     dial: { url: options.dialUrl ?? `${backend.url}?lang=${options.lang ?? 'en'}&sr=16000&autonomousEnv=prod`, token: tokens },
-    log: (line) => lines.push(line),
+    log: (line) => lines.push(line), ...(options.more && { more: options.more }),
   })
   onTestFinished(() => stream.abort())
   const peer = async (i = 0): Promise<Peer> => {
@@ -217,6 +217,28 @@ describe('VoiceStream: the socket', () => {
 })
 
 // Design §5.4, one test a row: every turn still gets its text, each second is paid once.
+describe('VoiceStream: the words while they are still spoken', () => {
+  it('are the confirmed ones and those that may change, with how much sound they do not reach; none before it is open or after it failed', async () => {
+    const more = vi.fn()
+    const { stream, peer, push, heard } = await setup({ more })
+    expect(stream.soFar()).toBeUndefined()
+    const p = await peer()
+    p.ready()
+    push(hum(3, 3000))
+    p.partial('open the door', true, 0, 1.25)
+    p.partial('and close', false, 1.3, 2.5)
+    await heard(2)
+    expect(stream.soFar()).toEqual({ text: 'open the door and close', behindMs: 500, isFinal: false })
+    p.partial('and close it', true, 1.3, 2.75)
+    await heard(3)
+    expect(stream.soFar()).toEqual({ text: 'open the door and close it', behindMs: 250, isFinal: true })
+    expect(more).toHaveBeenCalledTimes(3)
+    p.ws.terminate()
+    await vi.waitFor(() => expect(stream.soFar()).toBeUndefined())
+    stream.abort()
+  })
+})
+
 describe('VoiceStream: when the stream fails', () => {
   it('an upgrade refused (503): the batch path at once, on the whole clip so far and the chunks after it', async () => {
     const { stream, backend, push, calls, lines } = await setup({ refusals: [503] })
