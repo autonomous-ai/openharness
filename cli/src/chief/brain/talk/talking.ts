@@ -8,7 +8,7 @@ import type { Feelings } from '../feeling.js'
 import type { Tongue } from '../heard.js'
 import type { Notes } from '../notes.js'
 import type { Begun, Opening, Raised } from '../opening.js'
-import type { Report, Reports } from '../report.js'
+import type { Reports } from '../report.js'
 import type { Reason, Second } from '../second.js'
 import type { Run, Session } from '../session.js'
 import type { Behind } from '../speech.js'
@@ -207,8 +207,8 @@ export interface Turns {
   nameOf(id: string): string
   stayOn(): void
   iso(at: number): string
-  /** What came of their orders and they were not told, or not when it was said to an empty room: that once more (opening.ts). */
-  news(): Report[]
+  /** What came of this order they were not told, or not when it was said to an empty room: that once more (opening.ts). */
+  isNews(order: string): boolean
   /** The agents they name, as they were heard. */
   namesIn(words: string): string[]
   /** `acting`: these words answer what they were asked, or are an order. `maybe`: they begin as one does, and name an agent or

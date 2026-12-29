@@ -414,12 +414,12 @@ describe('Chief reports back', () => {
     expect(asked).toEqual([])
   })
 
-  it('and not once more of what they have just heard as they asked for it', async () => {
+  it.each([[1, 'before its sentence is there'], [10, 'after it']])('and not once more of what they have just heard as they asked for it, %i s after it ended: %s', async (seconds) => {
     const site = await orders('Site', 'use the photo from the launch')
     await pass(5 * 60_000)
     talk.line({ touch: 'talk' })
     ends(site, 'The launch photo is on the first page now.')
-    await pass(10_000)
+    await pass(seconds * 1_000)
     mind = () => '<say>[calm] Site is done, the launch photo is on the first page.</say>'
     expect(await say('how is Site doing')).toContain('Site is done')
     const heard = devices.clips.length

@@ -75,6 +75,8 @@ export interface Reports {
   line(line: Line): void
   /** Those that are done, told or not, the first that was done first. */
   rows(): Report[]
+  /** The order of theirs that this agent has ended, by the id that what comes of it has, or will have once its sentence is there. */
+  ended(agent: string): string | undefined
   close(): void
 }
 
@@ -286,6 +288,10 @@ export function openReports({ reader, waits, reason, log, now = Date.now, trace,
       }
     },
     rows: () => [...known.entries()].flatMap(([id, { row, n }]) => (row && over(id)?.last === n ? [row] : [])).sort((a, b) => a.since.localeCompare(b.since)),
+    ended(id) {
+      const agent = over(id)
+      return agent && orders.get(id)?.findLast(({ t }) => t - NEAR_MS.before <= Date.parse(agent.personAt))?.id
+    },
     close() {
       unfollow()
       for (const id of [...known.keys()]) drop(id)
