@@ -58,6 +58,12 @@ one Chief to the person ([One Chief, every computer](#one-chief-every-computer))
    that agent is told again (`brain/undone.ts`).
 12. An answer that rests on a word the recognizer itself doubts (`unsure`) is asked back in a few words, and not sent. A sure
    yes stays one ([Heard right](#heard-right)).
+13. What is for Chief never ends in silence. Where code is sure whose the words are, or the model that is asked says that they are
+   for Chief (`brain/toWhom.ts`), the talk's model is asked once more when it gave nothing to be heard. With nothing again they
+   hear what code knows of the agent they ask about, that Chief has not seen anything about it, or that they may say it once
+   more. What is for the room gets silence.
+14. What only leads up to a sentence or ends it ("um, okay so, …", "…, please", `brain/lead.ts`) is taken off once, before anything
+   reads it. Right after a question "okay" is a yes, and stays. The agent, the model and the record have what was said whole.
 
 ## A talk, and three screens
 
