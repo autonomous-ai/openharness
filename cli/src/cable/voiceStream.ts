@@ -15,6 +15,9 @@ export const STREAM_OPEN_MS = 3_000
 export const STREAM_READY_MS = 4_000
 /** From voice.end to a whole `done`. The backend's own finalize wait is 2 s, so a whole done lands before this. */
 export const STREAM_FINAL_MS = 2_500
+/** And of a note to Chief that no word has shown of by then. Words show a quarter of a second after they are said, and the Pro
+ *  ends a note half a second after the last: what would come later is rare, and the microphone is shut meanwhile. */
+export const NO_WORD_MS = 300
 /** The longest and the largest clip the backend's fallback takes (FALLBACK_MAX_MS, and FALLBACK_MAX_BYTES past its room
  *  for the header, in backend/src/routes/voice.ts): voiceStream.spec.ts fails when they differ. Past either the route
  *  would ask Deepgram, which the stream already did, so the clip is not sent again. */
@@ -51,6 +54,9 @@ type StreamEnd = 'done' | 'batch' | 'again' | 'error'
  * whole `done` had no words for, all of it: today's path raises it, and the stream sent it as it came. A rest that holds
  * speech and comes back with no words is asked for once more, as a whole such turn is (again()). A day's quota
  * spent ends the turn in the daily limit's words instead: today's path would be refused the same way.
+ *
+ * A note to Chief (`short`) that no word came of is none of these: it is the room, which ends a recording many times in a
+ * talk, and the microphone stays shut until it is answered. Raised, it was an "I" that Chief answered (2026-12-29).
  */
 export class VoiceStream implements VoiceRecording {
   private readonly rate: number
@@ -154,13 +160,15 @@ export class VoiceStream implements VoiceRecording {
     const finished = new Promise<string>((resolve, reject) => { this.waiting = { resolve, reject } })
     if (this.refusal) this.fail(this.refusal)
     else if (this.batch) this.finishBatch()
-    else {
-      // Before ready, ready() sends it after the queued audio.
-      if (this.phase === 'live') this.send({ type: 'finalize' })
-      this.final = this.timer.set(() => { this.final = undefined; this.takeOver('final_timeout') }, STREAM_FINAL_MS)
+    else if (this.short && this.phase === 'live' && !this.confirmed && !this.tentative) {
+      this.meter = this.read()
+      if (!this.meter.speech) this.nothing('nobody')
+      else this.last(NO_WORD_MS, () => this.nothing('no_word'))
+    } else {
+      this.last(STREAM_FINAL_MS, () => this.takeOver('final_timeout'))
+      // Read once, the finalize on its way: the whole recording is in.
+      this.meter = this.read()
     }
-    // Read once, the finalize on its way: the whole recording is in.
-    if (!this.batch) this.meter = this.read()
     return finished
   }
 
@@ -293,9 +301,9 @@ export class VoiceStream implements VoiceRecording {
       // A quiet voice the gate did not hear, which today's path would raise. Once: the takeover hears no later frame. It
       // raises nothing under a second: a word that short, and speech today's path would not raise, are again()'s, which
       // asks the fallback. Read only here, so a turn with words, or speech the gate heard, does not pay for it.
-      if (!text && !this.level().heard && raisesAny(this.clip(), this.rate)) return this.takeOver('quiet')
+      if (!text && !this.short && !this.level().heard && raisesAny(this.clip(), this.rate)) return this.takeOver('quiet')
       this.phase = 'done'
-      this.emptyDone = !text
+      this.emptyDone = !text && !this.short
       this.doubted = wordsOf(frame.unsure)
       this.end = 'done'
       this.leave()
@@ -345,6 +353,22 @@ export class VoiceStream implements VoiceRecording {
     }
     if (endMs !== undefined) this.confirmedMs = Math.max(this.confirmedMs, endMs)
     this.more?.()
+  }
+
+  /** Asks for the stream's last words, and gives them [ms]. */
+  private last(ms: number, late: () => void): void {
+    // Before ready, ready() sends it after the queued audio.
+    if (this.phase === 'live') this.send({ type: 'finalize' })
+    this.final = this.timer.set(() => { this.final = undefined; late() }, ms)
+  }
+
+  /** A note to Chief that no word came of: over, whatever the stream still has to say. */
+  private nothing(kind: string): void {
+    this.phase = 'done'
+    this.end = 'done'
+    this.kind = kind
+    this.leave()
+    this.settle('')
   }
 
   /**

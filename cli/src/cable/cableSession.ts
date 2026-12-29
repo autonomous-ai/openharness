@@ -36,7 +36,7 @@ import { SerialLink, findDialPort, serialPortName } from './serial.js'
 import { PortAccessError } from './portAccess.js'
 import { PLAYER_PAGE_SIZE, playerPage, type PlayerSession } from './playerLibrary.js'
 import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry.js'
-import { CHIEF, type ChiefDesk, type ChiefPro } from './chiefPro.js'
+import { CHIEF, isHum, type ChiefDesk, type ChiefPro } from './chiefPro.js'
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { VOICE_MAX_MS } from '../lib/voiceOpen.js'
 import { dialText, noticeSummary } from './dialText.js'
@@ -3037,7 +3037,10 @@ export class CableSession {
         await this.put(this.link, encodeCableFrame(CableType.Pcm, packet))
       },
       talking: () => this.voice ? (this.voice.chief ? 'chief' : 'agent') : this.agentNotes > 0 ? 'agent' : undefined,
-      words: () => this.voice?.chief ? this.voiceSegments?.soFar?.() : undefined,
+      words: () => {
+        const words = this.voice?.chief ? this.voiceSegments?.soFar?.() : undefined
+        return words && isHum(words.text) && !this.voiceSegments!.level().heard ? { ...words, text: '' } : words
+      },
       asleep: this.glassOn && this.host.glassState?.() === 'sleep',
       log: (line) => this.log(`cable: ${line}`),
     })
@@ -3744,6 +3747,7 @@ export class CableSession {
       this.log(`cable: voice retry · ${again.end === 'answered' ? `transcript=${transcript.length}` : again.end}`)
       if (!current()) return
     }
+    if (note && isHum(transcript) && !level.heard) transcript = ''
     if (!transcript) {
       // Speech with no word in the transcript is the transcriber's miss (language, noise, clipping), not a press with
       // nothing said; that one is told apart at a second, under which segments upload none (voiceSegments.ts, #6372).

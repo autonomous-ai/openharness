@@ -7,7 +7,7 @@ import { WebSocketServer, type RawData, type WebSocket as ServerSocket } from 'w
 import { spoken } from './__fixtures__/voiceClips.js'
 import { DeviceLine } from './deviceLine.js'
 import { realTimer, VoiceSegments, type SegmentTimer, type SegmentTranscriber, type Transcription } from './voiceSegments.js'
-import { AGAIN_MAX_BYTES, AGAIN_MAX_SECONDS, VoiceStream } from './voiceStream.js'
+import { AGAIN_MAX_BYTES, AGAIN_MAX_SECONDS, NO_WORD_MS, VoiceStream } from './voiceStream.js'
 
 /** Bytes in one second of 16 kHz mono 16-bit audio. */
 const SECOND = 32_000
@@ -86,7 +86,7 @@ interface Call { pcm: Buffer; signal: AbortSignal; fallback: boolean; resolve(te
 
 /** A stream at 16 kHz in English unless told otherwise, against a fake backend; its timers fire when the test says, its
  *  clock moves when the test moves it, and its batch transcriber answers when the test settles `calls[i]`. */
-async function setup(options: { lang?: string; rate?: number; refusals?: number[]; dialUrl?: string; more?: () => void; terms?: string[] } = {}) {
+async function setup(options: { lang?: string; rate?: number; refusals?: number[]; dialUrl?: string; more?: () => void; terms?: string[]; short?: boolean } = {}) {
   const backend = await fakeBackend(options.refusals)
   const tokens = vi.fn(async (opts?: { force?: boolean; failedToken?: string }) => opts?.force ? 'token-2' : 'token-1')
   const timeouts = new Set<Timeout>()
@@ -103,7 +103,7 @@ async function setup(options: { lang?: string; rate?: number; refusals?: number[
   const stream = new VoiceStream({
     rate: options.rate ?? 16_000, lang: options.lang ?? 'en', againByMs: 55_000, timer, now: () => clock, transcribe,
     dial: { url: options.dialUrl ?? `${backend.url}?lang=${options.lang ?? 'en'}&sr=16000&autonomousEnv=prod`, token: tokens },
-    log: (line) => lines.push(line), ...(options.more && { more: options.more }), ...(options.terms && { terms: options.terms }),
+    log: (line) => lines.push(line), ...(options.more && { more: options.more }), ...(options.terms && { terms: options.terms }), ...(options.short && { short: true }),
   })
   onTestFinished(() => stream.abort())
   const peer = async (i = 0): Promise<Peer> => {
@@ -293,6 +293,71 @@ describe('VoiceStream: the words to expect, and the words it doubts', () => {
     q.say({ type: 'done', text: 'the lamb arm', ms: 9, unsure: ['lamb'] })
     await expect(done).resolves.toBe('the lamb arm')
     expect(whole.stream.unsure()).toEqual(['lamb'])
+  })
+})
+
+// The room ended a recording to Chief with nobody heard, and the microphone stayed shut for 2.6 s: 1.3 s for the raised retry of
+// it, and as long again for the fallback (the owner's Pro, 2026-12-29 13:54). Words show 250 ms after they are said.
+describe('VoiceStream: a note to Chief that no word came of', () => {
+  it('is nothing at once where nobody spoke, whatever the stream still has to say', async () => {
+    const { stream, peer, push, calls, lines, pending } = await setup({ short: true })
+    const p = await peer()
+    p.ready()
+    push(room(2))
+    await vi.waitFor(() => expect(p.pcm()).toHaveLength(2 * SECOND))
+    await expect(stream.finish()).resolves.toBe('')
+    expect([pending(NO_WORD_MS), pending(2_500), stream.again(10_000), calls]).toEqual([false, false, undefined, []])
+    // The backend ends its stream unpaid.
+    await vi.waitFor(() => expect(p.types()).toEqual(['close']))
+    stream.abort()
+    expect(streamLine(lines)[0]).toMatch(/partials=0 .*end=done kind=nobody$/)
+  })
+
+  it('is waited for a moment where somebody may have, and then it is nothing: no batch, and no fallback', async () => {
+    const { stream, peer, push, fire, pending, calls, lines } = await setup({ short: true })
+    const p = await peer()
+    p.ready()
+    push(hum(1, 3000))
+    await vi.waitFor(() => expect(p.pcm()).toHaveLength(SECOND))
+    const finished = stream.finish()
+    await vi.waitFor(() => expect(p.types()).toEqual(['finalize']))
+    expect(pending(2_500)).toBe(false)
+    fire(NO_WORD_MS)
+    await expect(finished).resolves.toBe('')
+    expect([stream.again(10_000), calls]).toEqual([undefined, []])
+    stream.abort()
+    expect(streamLine(lines)[0]).toMatch(/end=done kind=no_word$/)
+  })
+
+  it('has the words that come within that moment, and none of what the stream took back', async () => {
+    for (const [text, said] of [['Yes.', 'Yes.'], ['', '']]) {
+      const { stream, peer, push, calls } = await setup({ short: true })
+      const p = await peer()
+      p.ready()
+      push(hum(1, 3000))
+      await vi.waitFor(() => expect(p.pcm()).toHaveLength(SECOND))
+      const finished = stream.finish()
+      await vi.waitFor(() => expect(p.types()).toEqual(['finalize']))
+      p.say({ type: 'done', text, ms: 9 })
+      await expect(finished).resolves.toBe(said)
+      expect([stream.again(10_000), calls]).toEqual([undefined, []])
+    }
+  })
+
+  it('is waited for as ever once a word of it has come, or where the stream has not had its sound', async () => {
+    const { stream, peer, push, heard, pending } = await setup({ short: true })
+    const p = await peer()
+    p.ready()
+    push(hum(1, 3000))
+    p.partial('Yes', false, 0, 0.7)
+    await heard(1)
+    stream.finish().catch(() => undefined)
+    expect([pending(NO_WORD_MS), pending(2_500)]).toEqual([false, true])
+
+    const late = await setup({ short: true })
+    late.push(hum(1, 3000))
+    late.stream.finish().catch(() => undefined)
+    expect([late.pending(NO_WORD_MS), late.pending(2_500)]).toEqual([false, true])
   })
 })
 

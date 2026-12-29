@@ -789,6 +789,10 @@ export class ChiefPro {
   }
 }
 
+/** A lone letter or a hum, as a transcriber writes a noise: no word where nobody was heard. One letter is a whole word in other
+ *  scripts ("네"), and so is "ừ". */
+export const isHum = (text: string): boolean => /^(?:[a-z]|h*m+(?:h+m+)?|u+[hm]+|e+[hmr]+|a+h+|o+h+|huh)$/i.test(text.replace(/[^\p{L}\p{M}\p{N}]+/gu, ''))
+
 const doubts = (unsure: string[]): { unsure?: string[] } => unsure.length > 0 ? { unsure } : {}
 const isDecision = (id: unknown): id is string => typeof id === 'string' && /^[\w-]{1,24}$/.test(id)
 

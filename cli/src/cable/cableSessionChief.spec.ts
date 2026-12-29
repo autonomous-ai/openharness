@@ -401,21 +401,70 @@ describe('the words a note is likely to hold', () => {
   })
 })
 
+/** A note to Chief under way, through the backend's end of a stream (backend/src/lib/voiceStreamWs.ts), which says what the test
+ *  has it say. */
+async function streamed() {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0, handleProtocols: (protocols) => [...protocols][0] ?? false })
+  onTestFinished(() => { server.close() })
+  const transcriber = new Promise<ServerSocket>((resolve) => server.once('connection', resolve))
+  await new Promise((resolve) => server.once('listening', resolve))
+  const all = await plugged({ voiceStreamDial: () => ({ url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}`, token: async () => 'token' }) })
+  await all.greet()
+  all.port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u1' })
+  const backend = await transcriber
+  const got: Buffer[] = []
+  backend.on('message', (data: Buffer, isBinary: boolean) => { if (isBinary) got.push(data) })
+  const say = (frame: Record<string, unknown>) => backend.send(JSON.stringify(frame))
+  say({ type: 'ready' })
+  /** Its sound, once the backend has all of it. */
+  const sound = async (pcm: Buffer) => {
+    all.port.pcm(pcm)
+    await vi.waitFor(() => expect(Buffer.concat(got)).toHaveLength(pcm.length))
+  }
+  return { ...all, say, sound, over: () => all.port.say({ t: 'voice.end', uploadId: 'u1' }) }
+}
+
+describe('a note to Chief that is only the room', () => {
+  /** Chief is told that nothing was made out, and the Pro that its microphone is open again. */
+  const isNothing = async ({ port, notes, transcribe }: Awaited<ReturnType<typeof streamed>>) => {
+    await vi.waitFor(() => expect(port.of('chief.end')).toHaveLength(1))
+    expect(notes()).toEqual([''])
+    expect(transcribe).not.toHaveBeenCalled()
+  }
+
+  // The backend says no last word here, so what is waited for shows.
+  it.each<[string, Buffer]>([['with nobody heard in it', unspoken(1_500, 110)], ['that the judge takes for somebody', spoken('two syllables', { rms: 2_000, room: 110 })]])(
+    '%s opens the microphone again within half a second', async (_name, clip) => {
+      const one = await streamed()
+      await one.sound(clip)
+      const at = performance.now()
+      one.over()
+      await isNothing(one)
+      expect(performance.now() - at).toBeLessThan(500)
+    })
+
+  it('is no letter and no hum, not in a pause either; one that somebody said is', async () => {
+    const quiet = await streamed()
+    await quiet.sound(unspoken(1_500, 110))
+    quiet.say({ type: 'partial', text: 'I', final: true, start: 0, end: 1.4 })
+    quiet.port.say({ t: 'chief.control', op: 'pause' })
+    await settle()
+    quiet.over()
+    quiet.say({ type: 'done', text: 'I' })
+    await isNothing(quiet)
+    expect(quiet.lines.filter((line) => 'perhaps' in line)).toEqual([])
+
+    const loud = await streamed()
+    await loud.sound(Buffer.concat(heardClip()))
+    loud.over()
+    loud.say({ type: 'done', text: 'B.' })
+    await vi.waitFor(() => expect(loud.notes()).toEqual(['B.']))
+  })
+})
+
 describe('a note to Chief that pauses', () => {
   it('is told as it stands, and answered as soon as it is over', async () => {
-    // The backend's end of a streamed note (backend/src/lib/voiceStreamWs.ts).
-    const server = new WebSocketServer({ host: '127.0.0.1', port: 0, handleProtocols: (protocols) => [...protocols][0] ?? false })
-    onTestFinished(() => { server.close() })
-    const transcriber = new Promise<ServerSocket>((resolve) => server.once('connection', resolve))
-    await new Promise((resolve) => server.once('listening', resolve))
-    const { desk, greet, lines, logged, port } = await plugged({
-      voiceStreamDial: () => ({ url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}`, token: async () => 'token' }),
-    })
-    await greet()
-    port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u1' })
-    const backend = await transcriber
-    const say = (frame: Record<string, unknown>) => backend.send(JSON.stringify(frame))
-    say({ type: 'ready' })
+    const { desk, lines, logged, port, say } = await streamed()
     // A second of it, the last half silent.
     port.pcm(Buffer.concat(heardClip()).subarray(0, 32_000))
     port.say({ t: 'chief.control', op: 'pause' })
