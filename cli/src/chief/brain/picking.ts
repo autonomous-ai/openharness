@@ -404,6 +404,13 @@ export function whatWaits(rows: readonly Waits[], tongue: Tongue): string {
   return rows.length <= NAMED ? `${upper(n)}: ${names}. Which one first?` : `${upper(n)}. ${upper(names)} matter most. Which ones?`
 }
 
+/** "Three more: the welcome script, the guide structure and the cadence image." */
+export function moreWaits(rows: readonly Waits[], tongue: Tongue): string {
+  const names = list(rows.slice(0, NAMED).map(({ topic }) => inWords(topic, tongue)), tongue === 'vi' ? 'và' : 'and'), n = countSaid(rows.length, tongue)
+  if (tongue === 'vi') return rows.length <= NAMED ? `Còn ${n} việc: ${names}.` : `Còn ${n} việc. Gấp nhất là ${names}.`
+  return rows.length <= NAMED ? `${upper(n)} more: ${names}.` : `${upper(n)} more. ${upper(names)} matter most.`
+}
+
 /** "The other seventeen tomorrow at 9?": said back before many are put off at once. */
 export function restSaid(n: number, until: number, now: number, tongue: Tongue): string {
   const when = whenSaid(until, now, tongue)

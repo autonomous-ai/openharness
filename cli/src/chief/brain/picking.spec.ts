@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { countSaid, inWords, laterSaid, offSaid, pick, restSaid, wantsTopic, whatWaits, whichTopicSaid, type Before, type Waits } from './picking.js'
+import { countSaid, inWords, laterSaid, moreWaits, offSaid, pick, restSaid, wantsTopic, whatWaits, whichTopicSaid, type Before, type Waits } from './picking.js'
 
 /** A Tuesday, noon. */
 const NOW = new Date(2026, 11, 29, 12, 0).getTime()
@@ -171,6 +171,9 @@ describe('what is said', () => {
       'Twenty. The camera prices, the lamp arm and Mac 2 matter most. Which ones?', 'Three: the camera prices, the lamp arm and Mac 2. Which one first?', 'Two: the camera prices and the lamp arm. Which one first?'])
     expect([[...VI, ...VI, ...VI].slice(0, 20), VI.slice(0, 2)].map((some) => whatWaits(some, 'vi'))).toEqual([
       'Có hai mươi việc. Gấp nhất là Giá camera, Tay đèn và Máy Mac 2. Cái nào trước?', 'Có hai việc: Giá camera và Tay đèn. Cái nào trước?'])
+  })
+  it('is what waits besides', () => {
+    expect([moreWaits(EN.slice(1, 4), 'en'), moreWaits(EN, 'en'), moreWaits(VI.slice(1, 3), 'vi'), moreWaits(VI, 'vi')]).toEqual(['Three more: the lamp arm, Mac 2 and the shop colours.', 'Seven more. The camera prices, the lamp arm and Mac 2 matter most.', 'Còn hai việc: Tay đèn và Máy Mac 2.', 'Còn bảy việc. Gấp nhất là Giá camera, Tay đèn và Máy Mac 2.'])
   })
   it('is what will be put off, said back with how many and until when', () => {
     expect([restSaid(17, at(1, 9), NOW, 'en'), restSaid(1, at(0, 20), NOW, 'en'), restSaid(3, NOW + 7_200_000, NOW, 'en'), restSaid(4, at(3, 9), NOW, 'en')]).toEqual(['The other seventeen tomorrow at 9?', 'The other one tonight at 8?', 'The other three today at 2?', 'The other four on Friday at 9?'])
