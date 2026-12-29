@@ -10,6 +10,7 @@ import { afterEach, expect, it } from 'vitest'
 import { b64e, newIdentity, type Identity } from '../src/lib/e2ee/core.js'
 import { nextDevLogEntry, signDevLogEntry } from '../src/lib/e2ee/deviceLog.js'
 import { connectWithPassword } from '../src/lib/e2ee/relayClient.js'
+import { localDaemonFetch } from '../src/testing/localDaemon.js'
 import { linkByCode } from './harness/codePairing.js'
 import { until, type IsolatedDaemon } from './harness/daemon.js'
 import { startFleet, writeE2ee, type Fleet } from './harness/fleet.js'
@@ -23,8 +24,8 @@ afterEach(async () => { await fleet?.close(); fleet = null })
 
 const file = async <T>(daemon: IsolatedDaemon, name: string): Promise<T> => JSON.parse(await readFile(join(daemon.dataDir, 'e2e', name), 'utf8')) as T
 const call = async (daemon: IsolatedDaemon, path: string, body?: unknown): Promise<Record<string, unknown>> => {
-  const headers = daemon.localHeaders({ 'x-adapter-local': '1', ...(body ? { 'content-type': 'application/json' } : {}) })
-  const res = await fetch(`http://127.0.0.1:${daemon.port}/api/devices${path}`, { headers, ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}) })
+  const res = await localDaemonFetch(daemon.dataDir, daemon.configuredPort)(`http://127.0.0.1:${daemon.port}/api/devices${path}`,
+    body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {})
   return await res.json() as Record<string, unknown>
 }
 /** How `daemon` has the key: trusted (it may connect), a member of the group, removed with nothing that put it back since,
@@ -120,8 +121,8 @@ it.each([['code', 'on'], ['code', 'off'], ['password', 'off']])('a phone linked 
   if (meanwhile === 'off') await desk.daemon.stop()
   if (how === 'code') await linkByCode({ backend, machineId: book.machineId, daemon: book.daemon, identity: phone.id, token: 'phone', label: 'phone' })
   else {
-    const res = await fetch(`http://127.0.0.1:${book.daemon.port}/api/remote-password/set`, {
-      method: 'POST', headers: book.daemon.localHeaders({ 'x-adapter-local': '1', 'content-type': 'application/json' }), body: JSON.stringify({ password: 'a password of the test' }),
+    const res = await localDaemonFetch(book.daemon.dataDir, book.daemon.configuredPort)(`http://127.0.0.1:${book.daemon.port}/api/remote-password/set`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'a password of the test' }),
     })
     expect(res.status).toBe(200)
     expect(await connectWithPassword({ targetMachineId: book.machineId, password: 'a password of the test', selfIdentity: phone.id, accessToken: 'phone',

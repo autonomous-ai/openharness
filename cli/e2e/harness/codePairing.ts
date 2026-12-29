@@ -5,6 +5,7 @@
  */
 import { WebSocket } from 'ws'
 import * as C from '../../src/lib/e2ee/core.js'
+import { localDaemonFetch } from '../../src/testing/localDaemon.js'
 import type { IsolatedDaemon } from './daemon.js'
 import type { FakeBackend } from './fakeBackend.js'
 
@@ -32,8 +33,8 @@ export async function linkByCode(options: { backend: FakeBackend; machineId: str
         }
         else if (type === 'e2e_pair_intent_result') {
           if (!payload.accepted) return reject(new Error(`no pairing: ${String(payload.error)}`))
-          fetch(`http://127.0.0.1:${daemon.port}/api/pair`, {
-            method: 'POST', headers: daemon.localHeaders({ 'x-adapter-local': '1', 'content-type': 'application/json' }), body: JSON.stringify({ code }),
+          localDaemonFetch(daemon.dataDir, daemon.configuredPort)(`http://127.0.0.1:${daemon.port}/api/pair`, {
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }),
           }).then(async (res) => { if (!res.ok) reject(new Error(`the computer took no code: ${await res.text()}`)) }, reject)
         } else if (type === 'e2e_pake' && payload.round === 1) {
           const { y, Y } = C.cpaceStart(C.cpaceGenerator(code, pairId, ci))
