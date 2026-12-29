@@ -20,12 +20,7 @@ describe.skipIf(!REAL_CLAUDE)('Several things wait', () => {
     await world.plug()
     world.pro.setQuiet(true)
   }, 200_000)
-  beforeEach(async () => {
-    story.hears.length = 0
-    world.pro.hangUp()
-    // The microphone of the talk before is made out by then: nobody begins the next one sooner.
-    await sleep(1_000)
-  })
+  beforeEach(() => { story.hears.length = 0; world.pro.hangUp() })
   // What is left of a story is over before the next.
   afterEach(async () => {
     diary = `---- the Pro heard\n${world.pro.heard.slice(-8).map(({ text }) => text).join('\n')}\n---- given\n${given().slice(-6).join('\n')}\n---- why\n${world.why(12)}\n---- log\n${world.log.split('\n').filter((line) => /\[chief\]|cable: (?:chief|voice turn)/.test(line)).slice(-20).join('\n')}`

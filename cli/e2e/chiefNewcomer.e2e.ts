@@ -108,7 +108,7 @@ describe.skipIf(!REAL_CLAUDE)('Somebody new to Chief', () => {
     expect(await held()).toBe("I'll speak up again.")
     const again = Date.now(), brought = await it.pro.says(since + 1, 30_000, 'what waits')
     note(`what waits comes by itself ${((brought.began - again) / 1_000).toFixed(1)} s later: “${brought.text}”`)
-    expect(brought.text).toMatch(/print/i)
+    expect(brought.text).toMatch(/the poster/i)
     // Held in the middle of that talk, which it ends. Whoever asks something is answered all the same.
     expect(await held()).toBe("I'm quiet now. Hold again and I'll speak up.")
     expect(await says('Hello?')).not.toBe('')
