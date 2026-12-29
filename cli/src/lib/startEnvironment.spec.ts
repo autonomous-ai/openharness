@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ENV_FIELD_NAMES } from '../config/env.js'
+import { accountHome } from './accountHome.js'
 import { AGENT_SESSION_VARIABLES, ORCA_VARIABLES } from './agentSessionEnv.js'
 import {
   DROPPED_ON_PURPOSE, START_ENV_NAMES, START_ENV_PREFIXES, narrowOwnEnvironment, startEnvironment, startEnvLine,
@@ -115,6 +116,13 @@ describe('a start that becomes the daemon', () => {
     const given: NodeJS.ProcessEnv = { PATH: '/bin', HARNESS_ENV_FILE: file, FROM_FILE: 'in-the-file', GH_TOKEN: 'g' }
     expect(startEnvLine(given, startEnvironment(given, 'linux')))
       .toBe('[env] started with 3 variables; 1 left out (docs/cli.md#the-daemons-environment)')
+  })
+  it('leaves out one of Harness\'s account folders that the env file names, as at its start (#6416)', () => {
+    const file = join(folder, 'harness.env'), account = join(accountHome(), '.harness', 'codex-profiles', '2')
+    writeFileSync(file, `CODEX_HOME=${account}\nCLAUDE_CONFIG_DIR=${folder}\n`)
+    const env: NodeJS.ProcessEnv = { PATH: '/bin', HARNESS_ENV_FILE: file }
+    narrowOwnEnvironment(env, 'darwin')
+    expect(env).toEqual({ PATH: '/bin', HARNESS_ENV_FILE: file, CLAUDE_CONFIG_DIR: folder })
   })
   it('narrows with no env file named', () => {
     const env: NodeJS.ProcessEnv = { HOME: '/h', CLAUDE_CODE_MESSAGING_TOKEN: 't', NODE_OPTIONS: '--require /fake/hook.cjs' }
