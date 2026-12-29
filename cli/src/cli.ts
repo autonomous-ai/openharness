@@ -2652,7 +2652,7 @@ async function devicesCommand(sub: string | undefined, arg: string | undefined, 
     const { status, json: out } = await deviceCall('POST', '/api/devices/dismiss', target ? { pub: target.pub, confirm: true } : {})
     needsNewerDaemon(status)
     if (status !== 200) {
-      console.error(`\n  ✗ ${target?.machineId && out.error === 'WAITS_FOR_LINK' ? waitsForLink({ ...target, machineId: target.machineId }) : `Could not mark ${target ? 'it' : 'them'} as seen (is this machine signed in?).`}\n`)
+      console.error(`\n  ✗ ${target?.machineId && out.error === 'WAITS_FOR_LINK' ? waitsForLink({ ...target, machineId: target.machineId }) : target && out.error === 'NO_ROOM' ? `No room for “${target.label || '(no name)'}”. Remove a device you don't use, then try again.` : `Could not mark ${target ? 'it' : 'them'} as seen (is this machine signed in?).`}\n`)
       process.exit(1)
     }
     const name = target?.label || '(no name)'

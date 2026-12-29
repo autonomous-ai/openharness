@@ -978,6 +978,18 @@ describe('the Wi-Fi device, over the gateway\'s sessions', () => {
   })
 })
 
+describe('a pairing by a code', () => {
+  it('is said to the trust group', async () => {
+    const socket = relaySocket(MACHINE)
+    const gateway = gatewayOf(socket)
+    const heard: string[] = []
+    gateway.onLinkedByCode = (pub) => heard.push(pub)
+    gateway.e2ee['deps'].onIdentityPaired!('web-1', 'pub')
+    expect(heard).toEqual(['pub'])
+    await socket.stop()
+  })
+})
+
 describe('a hello from a key the device key log may name', () => {
   it('waits for the gateway to read the log, and opens the session the read trusted', async () => {
     const socket = relaySocket(MACHINE)

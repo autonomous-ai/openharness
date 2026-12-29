@@ -34,6 +34,7 @@ import {
 import { devLogHistory, removalLabel, toldByOf, type DevLogHistoryRow, type DevLogToldBy } from './deviceHistory.js'
 import { b64d, fingerprint, verify } from './core.js'
 import type { FormerKey, MachineKeys } from './machineKeys.js'
+import type { GroupMember } from './trustGroup.js'
 import type { OwnKeysStore } from './ownKeys.js'
 import { codeOrLength, errorKind } from '../log.js'
 import { knownCode } from '../knownLine.js'
@@ -99,6 +100,10 @@ export interface DeviceLogSyncerDeps {
   trustedNow: () => string[]
   /** Whether the trust group holds a removal for `pub`: one from before the log, or one the log did not take yet. */
   tombstoned: (pub: string) => boolean
+  /** The keys so removed that another device has a newer entry of: the person is asked, and the log is not (`marks`). */
+  toldAgain: () => ReadonlySet<string>
+  /** The person says one of those is theirs: it is back here. False when it can't be. */
+  takeBack: (member: DevLogMember) => boolean
   /** The device whose word that removal was, empty when it is not known which; undefined when it was made here. */
   teller: (pub: string) => string | undefined
   /** The key each computer has here, or had (machineKeys.ts). Throws StateFileUnreadable. */
@@ -275,6 +280,10 @@ export function devLogDivergence(state: DevLogState, theirs: unknown): number | 
   }
   return null
 }
+
+/** What this machine trusted as it joined the log, less the keys that left since: one that comes back later is new. */
+const withoutGone = (preLog: string[] | undefined, gone: readonly DevLogMember[]): Pick<DevLogFile, 'preLog'> =>
+  (preLog ? { preLog: preLog.filter((k) => !gone.some((m) => m.pub === k)) } : {})
 
 export class DeviceLogSyncer {
   private readonly now: () => number
@@ -514,19 +523,37 @@ export class DeviceLogSyncer {
     }
   }
 
-  /** The file, every computer that waits for its link new in it: it stays so as it comes in, until the person says it
-   *  is theirs. Nothing is marked while the machines' keys cannot be read. */
+  /** The file, every computer that waits for its link new in it, and every device removed here that another one told of
+   *  again, which is said once: each stays so until the person says it is theirs. No computer is marked while the machines'
+   *  keys cannot be read. */
   private marks(): DevLogFile {
     const file = this.joinedFile()
-    const keys = file.state && this.readableKeys()
-    if (!keys) return file
+    if (!file.state) return file
+    const keys = this.readableKeys()
     const pending = file.pending ?? []
-    const more = this.notTaken(file.state!, keys).filter((k) => !pending.includes(k))
+    const again = this.toldAgain(file.state).filter((k) => !pending.includes(k))
+    const more = uniq([...(keys ? this.notTaken(file.state, keys) : []), ...again]).filter((k) => !pending.includes(k))
     if (!more.length) return file
-    const next: DevLogFile = { ...file, pending: [...pending, ...more] }
+    const confirmed = Object.fromEntries(Object.entries(file.confirmed ?? {}).filter(([k]) => !again.includes(k)))
+    const next: DevLogFile = {
+      ...file, pending: [...pending, ...more], ...(file.confirmed ? { confirmed } : {}),
+      ...(again.length ? { announced: uniq([...(file.announced ?? []), ...again]) } : {}),
+    }
     this.deps.store.write(next)
+    for (const pub of again) this.handOn(`announce ${fp(pub)}`, () => this.deps.announce(file.state!.active[pub]))
     this.deps.changed?.()
     return next
+  }
+
+  /** A device removed here was told of again: shown as new from now on. */
+  showToldAgain(): void {
+    this.marks()
+  }
+
+  /** The keys of `state` that were removed here and told of again since, but for what the person unpaired here. */
+  private toldAgain(state: DevLogState): string[] {
+    const selfPub = this.deps.identity().pub
+    return [...this.deps.toldAgain()].filter((pub) => pub !== selfPub && !!state.active[pub] && !this.deps.blocked(pub))
   }
 
   /** The computers on `state` whose key is not the one known here, nor let go for it: only the person's link lets them in. */
@@ -540,6 +567,12 @@ export class DeviceLogSyncer {
   waits(pub: string): boolean {
     const { state } = this.deps.store.read()
     return !!state && !this.suspendedKeys().includes(pub) && this.notTaken(state, this.deps.machineKeys()).includes(pub)
+  }
+
+  /** Whether `pub`, removed here and told of again, is out until the person says: after their "It's mine", no room for it. */
+  stillOut(pub: string): boolean {
+    const { state } = this.deps.store.read()
+    return !!state && this.toldAgain(state).includes(pub)
   }
 
   /** Reads the list as it is from now on. False when that did not reach its end: `changed` tells once a read does. */
@@ -981,12 +1014,12 @@ export class DeviceLogSyncer {
   }
 
   /** The keys an acknowledgement could take off `pending` in `file`: new here, still active, not
-   *  suspended or waiting for a link, not this machine — and none at all from a log that is frozen or not this sign-in's. */
+   *  suspended, waiting for a link or for the person's word on its removal here, not this machine — and none at all from a log that is frozen or not this sign-in's. */
   private ackable(file: DevLogFile): DevLogMember[] {
     const state = file.state
     if (!state || file.frozen || !this.ownsFile(file)) return []
     const selfPub = this.deps.identity().pub
-    const not = new Set(this.suspendedKeys())
+    const not = new Set([...this.suspendedKeys(), ...this.toldAgain(state)])
     const open = uniq(file.pending ?? []).map((k) => state.active[k]).filter((m): m is DevLogMember => !!m && m.pub !== selfPub && !not.has(m.pub))
     if (!open.length) return open
     const held = this.heldBack(state)
@@ -1079,6 +1112,7 @@ export class DeviceLogSyncer {
       ...(file.conflict && !conflictOver ? { conflict: file.conflict } : {}),
       state: applied.state,
       joinedSeq,
+      ...withoutGone(file.preLog, applied.removed),
       recent: [...file.recent, ...parsed].slice(-DEVLOG_RECENT),
       frozen: null,
       notifiedUpTo: applied.state.head.seq,
@@ -1105,7 +1139,8 @@ export class DeviceLogSyncer {
       if (this.deps.ownKeys.isFormer(selfPub) || this.signedInAgain()) void this.register()
       else this.handOn('sign out', () => this.deps.signedOut())
     }
-    void this.carryOverTombstones(applied.state)
+    // Nor does the log undo a removal kept here from before it, or one it has not taken.
+    void this.askAgain()
     this.deps.changed?.()
     // Its holder gone, this machine takes its own place in the account.
     if (conflictOver && !this.hasPlace(applied.state)) void this.register()
@@ -1171,21 +1206,7 @@ export class DeviceLogSyncer {
     }
   }
 
-  /** A removal made in the trust group before the log existed must not be undone by the log: this
-   *  machine, holding that removal, writes it into the log. Stamped anew as it does: the log just gained
-   *  something, and with it maybe a computer that took the device in again. */
-  private async carryOverTombstones(state: DevLogState): Promise<void> {
-    const selfPub = this.deps.identity().pub
-    if (!state.active[selfPub]) return
-    for (const m of Object.values(state.active)) {
-      if (m.pub === selfPub || !this.deps.tombstoned(m.pub)) continue
-      // `askAgain` is asking for each in its turn.
-      if (this.askingAgain) this.deps.drop(m.pub, this.deps.teller(m.pub) ?? null)
-      else if (!this.removing.has(m.pub)) await this.remove(m.pub, undefined, 'renewed')
-    }
-  }
-
-  /** The removals the backend did not take when they were made, asked again at every `register`: once for each device,
+  /** The removals the backend did not take when they were made, asked again at every `register` and new entry: once for each device,
    *  one pass at a time. Never throws. */
   private askAgain(): Promise<void> {
     this.askingAgain ??= this.askEachAgain()
@@ -1206,7 +1227,7 @@ export class DeviceLogSyncer {
       const pub = this.nextKept(acct, asked)
       if (!pub) return
       asked.add(pub)
-      const r = await this.remove(pub, undefined, 'asItWas')
+      const r = await this.remove(pub, undefined, true)
       // Nobody to ask, or not now: the next check goes on. One the backend refuses holds up no other.
       if (!r.ok && (r.error === 'UNAVAILABLE' || r.error === 'UNCONFIRMED' || r.detail === 'RATE_LIMITED')) return
     }
@@ -1221,9 +1242,10 @@ export class DeviceLogSyncer {
       .find((pub) => pub !== selfPub && !asked?.has(pub) && this.stillKept(file, pub))
   }
 
-  /** Whether a removal kept here is still to be signed: this sign-in's list, not frozen, and the device not linked again. */
+  /** Whether a removal kept here is still to be signed: this sign-in's list, not frozen, and the device neither linked again
+   *  nor told of again: then the person is asked first. */
   private stillKept(file: DevLogFile, pub: string): boolean {
-    return !!this.deps.self().machineId && !file.frozen && this.ownsFile(file) && this.deps.tombstoned(pub)
+    return !!this.deps.self().machineId && !file.frozen && this.ownsFile(file) && this.deps.tombstoned(pub) && !this.deps.toldAgain().has(pub)
   }
 
   /** While frozen, a removal still counts — if a key this machine trusts signed it. A key a fork
@@ -1277,10 +1299,9 @@ export class DeviceLogSyncer {
   }
 
   /** Remove a device from the log (and so from every device). Signed by this machine, whoever asked: the log is all some
-   *  devices read. `teller` is the device whose word it was, which the entry says; empty when it is not known. `kept`: the trust group has the
-   *  removal already, with whose word it was, and it is stamped anew ('renewed') or, until the list gains something, left as old as it is
-   *  ('asItWas': stamped at every check, it would beat a link made since). */
-  remove(pub: string, teller?: string, kept?: 'renewed' | 'asItWas'): Promise<DeviceLogRemoveResult> {
+   *  devices read. `teller` is the device whose word it was, which the entry says; empty when it is not known. One the trust group
+   *  has already stays as old as it is: stamped anew, it would beat a link made since. `kept`: with whose word it was. */
+  remove(pub: string, teller?: string, kept = false): Promise<DeviceLogRemoveResult> {
     // One removal per key at a time: taking it out here tombstones it in the trust group, which hands
     // it straight back through `onDropped` — that second ask joins this one.
     const running = this.inFlightRemovals.get(pub)
@@ -1304,7 +1325,7 @@ export class DeviceLogSyncer {
     return task
   }
 
-  private async removeOnce(pub: string, teller: string | undefined, kept: 'renewed' | 'asItWas' | undefined): Promise<DeviceLogRemoveResult> {
+  private async removeOnce(pub: string, teller: string | undefined, kept: boolean): Promise<DeviceLogRemoveResult> {
     const { pub: selfPub, priv } = this.deps.identity()
     const acct = this.deps.store.read().state?.acct
     for (let attempt = 0; attempt < APPEND_ATTEMPTS; attempt++) {
@@ -1312,7 +1333,9 @@ export class DeviceLogSyncer {
       const state = file.state
       // Read again at every attempt: the list of an account switched to meanwhile is not the one it was removed from.
       if (!state || state.acct !== acct) return { ok: false, error: 'UNAVAILABLE' }
-      if (kept && !this.stillKept(file, pub)) return { ok: false, error: 'UNAVAILABLE' }
+      const stands = this.deps.tombstoned(pub) && !this.deps.toldAgain().has(pub)
+      // Linked again, or told of again, since the first try: that is not to be undone. A blocked one could not be written.
+      if (kept ? !this.stillKept(file, pub) : attempt > 0 && !stands && !this.deps.blocked(pub)) return { ok: false, error: 'UNAVAILABLE' }
       const target = state.active[pub]
       // Off the list already: done, whichever device's entry did it.
       if (!target) return !state.removed.includes(pub) ? { ok: false, error: 'NOT_IN_LOG' } : this.provesOff(file, pub) ? { ok: true } : { ok: false, error: 'UNCONFIRMED' }
@@ -1320,7 +1343,7 @@ export class DeviceLogSyncer {
       // Take effect here at once, whatever the backend does with it.
       // A kept one may have become another device's word meanwhile.
       const word = kept ? this.deps.teller(pub) : teller
-      if (kept !== 'asItWas') this.deps.drop(pub, word ?? null)
+      if (!kept && !stands && !attempt) this.deps.drop(pub, word ?? null)
       const entry = signDevLogEntry(nextDevLogEntry(state, {
         op: 'remove', pub, kind: target.kind, machineId: target.machineId, label: word === undefined ? target.label : removalLabel(word), signer: selfPub,
       }, this.now()), priv)
@@ -1483,6 +1506,7 @@ export class DeviceLogSyncer {
       const { joining: _j, ...rest } = base
       const reviewed: DevLogFile = this.carrySuspensions({
         ...rest,
+        ...withoutGone(base.preLog, removed),
         state: next, recent: parsed.slice(-DEVLOG_RECENT), frozen: null, notifiedUpTo: next.head.seq, joinedSeq,
         firstSeen: this.stamp(base.firstSeen, added, next),
         pending: this.prune([...(base.pending ?? []), ...news.map((m) => m.pub)], next),
@@ -1529,10 +1553,19 @@ export class DeviceLogSyncer {
     return keys.roomFor(machineId, active) ? null : 'TOO_MANY'
   }
 
-  /** The keys the log names, this machine's own aside. */
-  named(): string[] {
+  /** The devices the log names, as it has them; null until it was read to its end once. */
+  listed(): ReadonlyMap<string, Omit<GroupMember, 'at'>> | null {
+    const { state, joining } = this.deps.store.read()
+    if (!state || joining) return null
+    return new Map(Object.values(state.active).map((m) => [m.pub, { pub: m.pub, kind: m.kind, label: m.label, ...(m.machineId ? { machineId: m.machineId } : {}) }]))
+  }
+
+  /** The keys the log names, this machine's own aside; null until it was read to its end once. */
+  named(): string[] | null {
+    const { state, joining } = this.deps.store.read()
+    if (!state || joining) return null
     const selfPub = this.deps.identity().pub
-    return Object.keys(this.deps.store.read().state?.active ?? {}).filter((pub) => pub !== selfPub)
+    return Object.keys(state.active).filter((pub) => pub !== selfPub)
   }
 
   /** What rides this machine's side of a `group_sync`. */
@@ -1637,7 +1670,11 @@ export class DeviceLogSyncer {
   dismiss(opts: { pub?: string; pubs?: string[]; baseline?: boolean; confirm?: boolean } = {}): Promise<boolean> {
     const one = opts.pub ?? (opts.pubs?.length === 1 ? opts.pubs[0] : undefined)
     const wasNew = one !== undefined && (this.marks().pending ?? []).includes(one)
+    // Its removal here is over by this word alone: "Got it" is not one.
+    const back = one !== undefined && opts.confirm ? this.marks().state?.active[one] : undefined
+    const out = !!back && this.deps.toldAgain().has(back.pub) && !this.deps.takeBack(back)
     this.markSeen(opts)
+    if (out) return Promise.resolve(false)
     // Only a key that was new here, and that this machine trusts now: one a fork suspended here (and
     // "It's mine" did not lift), or one that waits for its link, is not this machine's to vouch for.
     if (!opts.confirm || opts.baseline || one === undefined || !wasNew || this.suspendedKeys().includes(one) || this.waits(one)) return Promise.resolve(false)
@@ -1650,7 +1687,7 @@ export class DeviceLogSyncer {
     const suspended = file.suspended ?? []
     const named = opts.pub !== undefined || opts.pubs !== undefined
     const gone = new Set([...(opts.pubs ?? []), ...(opts.pub !== undefined ? [opts.pub] : [])])
-    const waiting = opts.baseline && !named ? [] : this.notTaken(file.state, this.deps.machineKeys())
+    const waiting = opts.baseline && !named ? [] : [...this.notTaken(file.state, this.deps.machineKeys()), ...this.toldAgain(file.state)]
     const keep = (k: string): boolean => (named ? !gone.has(k) : !!opts.baseline) || (suspended.includes(k) && k !== opts.pub) || waiting.includes(k)
     const pending = (file.pending ?? []).filter(keep)
     const departed = this.tellersSeen((file.departed ?? []).filter((d) => (named ? !gone.has(d.pub) : !!opts.baseline)), (k) => !keep(k))

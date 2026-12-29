@@ -69,5 +69,22 @@
     {"name": "at the first read, one the person linked meanwhile, by another linked so", "read": "first", "pinned": {"a": "k1"}, "former": {}, "linked": ["k1", "k2"], "before": [], "list": ["k1", "k2", "k3"], "pending": [], "suspended": [], "removedHere": [], "entry": {"by": "k2", "told": null, "own": "box", "under": "a"}, "letGo": false},
     {"name": "at the first read, one it had", "read": "first", "pinned": {}, "former": {"a": {"key": "k1", "letGo": false}}, "linked": [], "before": [], "list": ["k1", "k2", "k3"], "pending": [], "suspended": [], "removedHere": [], "entry": {"by": "k2", "told": null, "own": "box", "under": "a"}, "letGo": false},
     {"name": "at the first read, one it had, under another id", "read": "first", "pinned": {}, "former": {"a": {"key": "k1", "letGo": false}}, "linked": [], "before": [], "list": ["k1", "k2", "k3"], "pending": [], "suspended": [], "removedHere": [], "entry": {"by": "k2", "told": null, "own": "box", "under": "b"}, "letGo": false}
+  ],
+  "removals": [
+    {"name": "here at the update, an older removal told", "was": {"entry": 100}, "told": [{"removal": 50}], "computer": "known", "phone": "known"},
+    {"name": "here at the update, a later removal told", "was": {"entry": 100}, "told": [{"removal": 150}], "computer": "out", "phone": "known"},
+    {"name": "here at the update, an older removal that waits elsewhere told", "was": {"entry": 100}, "told": [{"removal": 50, "again": 100}], "computer": "known", "phone": "known"},
+    {"name": "linked again before the update, another older removal told", "was": {"entry": 100, "removal": 50}, "told": [{"removal": 60}], "computer": "known", "phone": "known"},
+    {"name": "linked again before the update, both told", "was": {"entry": 100, "removal": 50}, "told": [{"entry": 100, "removal": 50}], "computer": "known", "phone": "known"},
+    {"name": "here at the update, a later entry told and then a removal between the two", "was": {"entry": 100}, "told": [{"entry": 200}, {"removal": 150}], "computer": "new", "phone": "known"},
+    {"name": "not here, both told by one that has the later entry", "was": {}, "told": [{"entry": 100, "removal": 50}], "computer": "known", "phone": "known"},
+    {"name": "not here, both told by one where it waits", "was": {}, "told": [{"entry": 100, "removal": 50, "again": 100}], "computer": "new", "phone": "known"},
+    {"name": "a new entry told, then a removal kept elsewhere", "was": {}, "told": [{"entry": 100}, {"removal": 50}], "computer": "new", "phone": "known"},
+    {"name": "both told, then the removal kept elsewhere", "was": {}, "told": [{"entry": 100, "removal": 50}, {"removal": 50}], "computer": "new", "phone": "known"},
+    {"name": "both told, then the removal that waits elsewhere", "was": {}, "told": [{"entry": 100, "removal": 50}, {"removal": 50, "again": 100}], "computer": "new", "phone": "known"},
+    {"name": "both told, the removal said later than it was, then the one kept elsewhere", "was": {}, "told": [{"entry": 100, "removal": 99}, {"removal": 50}], "computer": "new", "phone": "known"},
+    {"name": "removed here before the update, a later entry told", "was": {"removal": 50}, "told": [{"entry": 100}], "computer": "new", "phone": "new"},
+    {"name": "linked here since the update, an older removal told", "was": {"linked": 100}, "told": [{"removal": 50}], "computer": "known", "phone": "known"},
+    {"name": "linked here since the update, one that waits elsewhere told", "was": {"linked": 100}, "told": [{"entry": 100, "removal": 50, "again": 100}], "computer": "known", "phone": "known"}
   ]
 }

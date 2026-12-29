@@ -22,7 +22,7 @@ let removeRefusal: Record<string, unknown> | null = null
 /** Whether the fake daemon says an "It's mine" reached the account's other devices. */
 let dismissShared = false
 /** The fake daemon says the device named waits for its link. */
-let dismissWaits: 'refused' | 'lifted' | null = null
+let dismissWaits: 'refused' | 'lifted' | 'noRoom' | null = null
 const servers: Server[] = []
 
 afterEach(async () => {
@@ -68,8 +68,8 @@ function fakeDaemon(lastSeen: Record<string, number> = { 'pub-old': now - 3 * DA
           const body = JSON.parse(raw) as { confirm?: boolean }
           dismissed.push(body)
           if (dismissWaits) {
-            res.statusCode = dismissWaits === 'refused' ? 409 : 200
-            res.end(JSON.stringify(dismissWaits === 'refused' ? { error: 'WAITS_FOR_LINK' } : { ok: true, shared: false, waits: true }))
+            res.statusCode = dismissWaits === 'lifted' ? 200 : 409
+            res.end(JSON.stringify(dismissWaits === 'noRoom' ? { error: 'NO_ROOM' } : dismissWaits === 'refused' ? { error: 'WAITS_FOR_LINK' } : { ok: true, shared: false, waits: true }))
             return
           }
           res.end(JSON.stringify({ ok: true, ...(body.confirm ? { shared: dismissShared } : {}) }))
@@ -514,6 +514,16 @@ describe('harness devices', () => {
       expect(lifted.status).toBe(0)
       expect(lifted.stdout).toContain('✓ Trusted again. “old-box” needs a new sign-in. Run: harness machines delete m_old0000000, then sign in there')
       expect(lifted.stdout).not.toContain('Marked')
+    } finally { dismissWaits = null }
+  })
+
+  it('dismiss of a device there is no room for says so, and that nothing was marked', async () => {
+    const d = await fakeDaemon(undefined, undefined, {}, true)
+    dismissWaits = 'noRoom'
+    try {
+      const one = await run(d.port, ['dismiss', 'AAAA·BBBB'])
+      expect(one).toMatchObject({ status: 1, stdout: '' })
+      expect(one.stderr).toContain('✗ No room for “old-box”. Remove a device you don\'t use, then try again.')
     } finally { dismissWaits = null }
   })
 
