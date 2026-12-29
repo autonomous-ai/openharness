@@ -18,7 +18,7 @@ import { LookFailed, reason, type LookAccess } from './reason.js'
 const NEAREST = 16
 /** About 2,500 tokens. */
 const LETTERS = 10_000
-/** As a look: three times side by side, with room to think, and what most of them say. */
+/** As a look: what most of three thoughts say, with room to think. The third is asked for only when the first two differ. */
 const THOUGHTS = 3
 const THINKING = 2_500
 const WHY_THINKING = 1_000
@@ -128,7 +128,9 @@ export async function pickBeside(decision: Decision, all: readonly Decision[], a
     }
   }
   const text = put(decision, past)
-  const thoughts = (await Promise.all(Array.from({ length: THOUGHTS }, () => ask(PICK_PROMPT, text, THINKING)))).map((said) => optionIn(said, decision.options.length))
+  const think = async (count: number) => (await Promise.all(Array.from({ length: count }, () => ask(PICK_PROMPT, text, THINKING)))).map((said) => optionIn(said, decision.options.length))
+  const thoughts = await think(THOUGHTS - 1)
+  if (thoughts[0] === undefined || thoughts[0] !== thoughts[1]) thoughts.push(...await think(1))
   const times = (option: number | undefined): number => (option === undefined ? 0 : thoughts.filter((other) => other === option).length)
   const pick = thoughts.reduce((best, option) => (times(option) > times(best) ? option : best), undefined)
   if (pick === undefined) return undefined
