@@ -6,9 +6,10 @@ import { describe, expect, it, onTestFinished } from 'vitest'
 import { closeSqliteHandles, overrideBuiltinSqlite } from '../../lib/sqliteBuiltin.js'
 import { utf8Bytes } from '../../lib/sqlitePage.js'
 import { sqliteReadAll, sqliteValueLimit } from '../../lib/sqliteRead.js'
+import { hermesGatewayProcess, type ProcessRow } from '../../lib/processTable.js'
 import {
   HERMES_INTERFACE, HERMES_RECORD_SINCE, HERMES_SANDBOX_HOLD, HERMES_TERMINAL_RECORD, HERMES_TERMINAL_SAID, HERMES_VERSION,
-  hermesCreatedSourceSql, hermesIdSql, hermesSourceSql, hermesTextSql,
+  hermesCreatedSourceSql, hermesIdSql, hermesSourceSql, hermesTextSql, hookViaSharedGateway,
 } from './contract.js'
 
 const hasSqlite3 = (() => { try { execFileSync('sqlite3', ['-version'], { stdio: 'ignore' }); return true } catch { return false } })()
@@ -75,5 +76,39 @@ describe('Hermes contract', () => {
     expect(read).toEqual({ ok: true, via, rows: [
       { id: 'a'.repeat(128), source: 'cli', created_source: '', cwd: 'c'.repeat(4096) }, none, none, none,
     ] })
+  })
+})
+
+// Hermes 0.22+ runs every session's hooks in one shared gateway, a child of the first Hermes client (DESKTOP-0TFH0OJ,
+// 2026-11-09: client 24240 in pane %2002, gateway 23704 under it). A hook typed in another pane came from there, so its
+// ancestry and pane named the first harness, which took the conversation (`5afb24e8 rebound local-fc`).
+describe('a Hermes hook from its shared gateway', () => {
+  const row = (pid: number, parentPid: number, args = ''): ProcessRow => ({ pid, parentPid, startMarker: 'm', executable: '', args })
+  const gatewayTree = (): ProcessRow[] => [
+    row(24240, 24088, 'python.exe -I C:\\h\\hermes\\bin\\hermes-boot.py'),
+    row(23704, 24240, 'python.exe -m hermes_cli.main --profile default gateway run --quiet --idle-exit'),
+    row(500, 23704, 'cmd.exe /c node notify.mjs --engine hermes'),
+  ]
+  const shared = (callerPid: number, rows: ProcessRow[] | 'unread' | 'full') =>
+    hookViaSharedGateway(callerPid, async () => rows, hermesGatewayProcess)
+
+  it('is told apart from one a pane\'s own Hermes ran', async () => {
+    expect(await shared(500, gatewayTree())).toBe(true)
+    expect(await shared(500, [row(500, 24240, 'node notify.mjs'), gatewayTree()[0]!])).toBe(false)
+  })
+
+  it('is one when the caller named is the gateway itself, as a Linux hook names it past its shell', async () => {
+    expect(await shared(23704, gatewayTree().slice(0, 2))).toBe(true)
+  })
+
+  it('is not one when nothing says so: a chain that ends, or one that loops', async () => {
+    expect(await shared(500, [row(500, 0, 'node notify.mjs')])).toBe(false)
+    expect(await shared(500, [])).toBe(false)
+    expect(await shared(500, [row(500, 600), row(600, 500)])).toBe(false)
+  })
+
+  it('passes on a table that could not be read, never taking it as not shared', async () => {
+    expect(await shared(500, 'unread')).toBe('unread')
+    expect(await shared(500, 'full')).toBe('full')
   })
 })

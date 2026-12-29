@@ -108,3 +108,5 @@ Not sent: ChatGPT refused it.
 Not sent: opencode refused it.
 Rex: turn on Remote Control
 On WWWWWWWWWWW…
+Not changed: WWWWWWWWWWW… is busy.
+Could not change it.

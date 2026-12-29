@@ -383,7 +383,7 @@ function fakeP2p(overrides: Partial<Record<string, unknown>> = {}) {
     send: vi.fn(() => true),
     sendWithBackpressureRetry: vi.fn(async () => true),
     stop: vi.fn(async () => {}),
-    watch: vi.fn(), asked: vi.fn(),
+    watch: vi.fn(), asked: vi.fn(), moveTo: vi.fn(() => ({ again: 0, leftOut: 0 })),
     ...overrides,
   }
 }

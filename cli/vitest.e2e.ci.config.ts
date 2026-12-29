@@ -12,13 +12,15 @@ import { createDurationSequencer, E2E_HINT_PATH, readTimingHintsFile } from './s
  *
  * Left out: the agent browser on real Podman, which builds the browser's image (minutes, Chrome and
  * all) and runs only when asked, in its own job (`agent_browser_podman`); Codex hook trust, whose own workflow
- * (codex-hook-trust.yml) builds an image and runs real Codex with no network; and the dial's hosts, which need herdr,
- * WezTerm, Zellij and desktops installed and run in their own job (`e2e (dial hosts)`, vitest.e2e.dialHosts.config.ts).
+ * (codex-hook-trust.yml) builds an image and runs real Codex with no network; the kept pictures proof, which runs real
+ * Claude Code and Codex in containers with no network, by hand (e2e/keptPictures/run.sh); and the dial's hosts, which
+ * need herdr, WezTerm, Zellij and desktops installed and run in their own job (`e2e (dial hosts)`,
+ * vitest.e2e.dialHosts.config.ts).
  */
 export default mergeConfig(config, defineConfig({
   test: {
     exclude: [
-      ...configDefaults.exclude, 'e2e/agentBrowserPodman.e2e.ts', 'e2e/codexHookTrust.e2e.ts', ...DIAL_HOST_FILES,
+      ...configDefaults.exclude, 'e2e/agentBrowserPodman.e2e.ts', 'e2e/codexHookTrust.e2e.ts', 'e2e/keptPictures.e2e.ts', ...DIAL_HOST_FILES,
     ],
     sequence: { sequencer: createDurationSequencer(readTimingHintsFile('ci-e2e-durations.json', E2E_HINT_PATH)) },
   },

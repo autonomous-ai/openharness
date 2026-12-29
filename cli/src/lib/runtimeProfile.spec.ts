@@ -428,7 +428,7 @@ describe('RuntimeProfileManager', () => {
     manager.hydrate(value, [JSON.stringify({ type: 'assistant', message: { model: 'claude-opus-5-5' } })])
     await manager.ingestConfig(value, true)
     expect(parseRuntimeProfile(manager.selectedModel(value))).toMatchObject({ model: 'opus', effort: 'xhigh' })
-    manager.ingest(value, JSON.stringify({ message: { content: [{ text: 'Set effort level to medium' }] } }))
+    manager.ingest(value, JSON.stringify({ type: 'user', message: { content: '<local-command-stdout>Set effort level to medium</local-command-stdout>' } }))
     await manager.ingestConfig(value, true)
     expect(parseRuntimeProfile(manager.selectedModel(value))).toMatchObject({ effort: 'medium' })
   })
@@ -479,10 +479,10 @@ describe('RuntimeProfileManager', () => {
     manager.hydrate(value, [])
     manager.ingestPane(value, 'Opus 4.8 with high effort\n❯ ', true)
 
-    manager.ingest(value, JSON.stringify({ message: { content: [{ text: 'Set model to Sonnet 5' }] } }))
+    manager.ingest(value, JSON.stringify({ type: 'user', message: { content: '<local-command-stdout>Set model to Sonnet 5</local-command-stdout>' } }))
     expect(parseRuntimeProfile(manager.selectedModel(value))).toMatchObject({ model: 'sonnet', effort: 'high' })
 
-    manager.ingest(value, JSON.stringify({ message: { content: [{ text: 'Set model to Haiku 4.5' }] } }))
+    manager.ingest(value, JSON.stringify({ type: 'user', message: { content: '<local-command-stdout>Set model to Haiku 4.5</local-command-stdout>' } }))
     expect(parseRuntimeProfile(manager.selectedModel(value))).toMatchObject({ model: 'haiku', effort: 'auto' })
   })
 
@@ -496,7 +496,7 @@ describe('RuntimeProfileManager', () => {
       manager.hydrate(value, [])
       manager.ingestPane(value, 'Opus 4.8 with high effort\n❯ ', true)
 
-      manager.ingest(value, JSON.stringify({ message: { content: [{ text: `Set model to ${setModel}` }] } }))
+      manager.ingest(value, JSON.stringify({ type: 'user', message: { content: `<local-command-stdout>Set model to ${setModel}</local-command-stdout>` } }))
       expect(parseRuntimeProfile(manager.selectedModel(value))?.effort, setModel).toBe('high')
     }
   })
@@ -566,9 +566,10 @@ describe('RuntimeProfileManager', () => {
     }))
     expect(parseRuntimeProfile(manager.selectedModel(value))).toMatchObject({ model: 'opus', effort: 'ultracode' })
 
-    manager.confirmEffort(value.sessionId, 'auto')
-    manager.ingestPane(value, 'old output\n──────────────── ultracode ─\n❯\n────────────────', true)
-    expect(parseRuntimeProfile(manager.selectedModel(value))).toMatchObject({ model: 'opus', effort: 'ultracode' })
+    // The footer says it for one that has said nothing yet.
+    const launched = new RuntimeProfileManager()
+    launched.ingestPane(value, 'Opus 4.8 with high effort\n──────────────── ultracode ─\n❯\n────────────────', true)
+    expect(parseRuntimeProfile(launched.selectedModel(value))).toMatchObject({ model: 'opus', effort: 'ultracode' })
   })
 
   // A session launched with --effort, or adopted, never prints "Set effort level", and its banner names no effort:

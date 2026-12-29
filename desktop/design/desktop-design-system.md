@@ -1885,8 +1885,8 @@ on, with the background commands that stopped named, and only one that outlived 
 didn't stop` with `Dismiss`. It goes by itself at the next switch or once the agent's next turn ends. A switch that was not made says why, such as `Send or clear your
 text first`, with `Switch to Work` and `Not now`. Where more background commands run
 than the line had said, it asks again in the first one's words, limit and all. `Work
-already has another copy of this conversation` and `Work keeps its history on another
-disk. Still on Personal.` and `Work is paused` have `Not now` alone, as a switch would be refused again.
+already has another copy of this conversation` and `Work keeps its own history. Still
+on Personal.` and `Work is paused` have `Not now` alone, as a switch would be refused again.
 `Can't tell which account it's on. Restart the agent.`, where no account lists the agent's folder (another try won't tell),
 has `Restart`, the pane's own restart, and `Not now`; either closes the line. `The agent is still working. Try when it's
 done.` is said only of an agent at work, and Remove says the same of one it names: `Fix the login is still working. Try

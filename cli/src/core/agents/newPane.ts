@@ -31,6 +31,9 @@ export interface PaneWatcherDeps {
   retainExitedSession: (session: RegisteredSession, announce: boolean, authority?: RegistryAuthority) => Promise<LaunchPublication>
   revision?: (agentId: string) => number
   cancelled?: (agentId: string) => boolean
+  /** Whether the core is stopping. The computer may be going down, its panes with it: no start is ended for a pane lost
+   *  then, and the next core takes it up (#6415). */
+  stopping: () => boolean
   /** The backend that holds a new pane: its process, state and hold (`isHeld`) are asked of it. */
   terminals: Pick<TerminalBackendCoordinator, 'backendFor'>
   /** Keeps discovery off a pane until the returned release (TerminalAgentReconciler.holdRoute, with no timer). */
@@ -47,7 +50,7 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => {
 /** The process the watcher found is no longer what its pane runs when the readiness is published. */
 class PaneChanged extends IdentityReadUnavailable {}
 
-export function createPaneWatcher({ registry, announceSession, triggerHint, captureTerminal, retainExitedSession, terminals, holdRoute, revision, cancelled, startAgain }: PaneWatcherDeps) {
+export function createPaneWatcher({ registry, announceSession, triggerHint, captureTerminal, retainExitedSession, terminals, holdRoute, revision, cancelled, stopping, startAgain }: PaneWatcherDeps) {
   /**
    * Watch a pane this daemon just opened until its engine process shows up (ready), dies (failed), or
    * ten minutes pass. Shared by create and fork: the two open panes the same way and wait the same way.
@@ -179,9 +182,10 @@ export function createPaneWatcher({ registry, announceSession, triggerHint, capt
           else startAgain?.(pending.agentId)
           return
         }
+        const lost = () => current() && !stopping()
         if (paneState.dead) {
           const installed = await commandAvailableInInteractiveShell(command[0], undefined, installIfMissing)
-          if (!current()) return
+          if (!lost()) return
           const code = installed ? 'ENGINE_DID_NOT_START' : 'ENGINE_NOT_INSTALLED'
           const detail = installed
             ? `${engine} exited before its engine process became ready. See the terminal output for details.`
@@ -203,7 +207,7 @@ export function createPaneWatcher({ registry, announceSession, triggerHint, capt
           // or why it left. openharness#285 was exactly this: opencode printed its help over a flag
           // it did not know, and the only trace was one line saying the pane had become a terminal.
           const captured = await captureTerminal(pending.agentId, 40)
-          if (!current()) return
+          if (!lost()) return
           // An OpenClaw the person fixes outside the pane: a local run another OpenClaw's lock turned away (it needs
           // another folder), or a TUI whose config has no Gateway token. A failed launch that says what to do, which
           // show finds, not a terminal.
@@ -224,7 +228,7 @@ export function createPaneWatcher({ registry, announceSession, triggerHint, capt
           // A hook may have bound a conversation while this watcher was awaiting its probe.
           // Archive the current row, not the pre-hook pending snapshot.
           const row = registry.byAgent(pending.agentId)
-          const authority = { current, refresh: async () => {
+          const authority = { current: lost, refresh: async () => {
             const latest = await backend.paneState(spawned.runtime, paneServers.of(pending.agentId, spawned.runtime))
             if (latest === 'gone' || latest === 'unknown' || latest.dead || latest.engineExit !== paneState.engineExit
               || await resolvePaneEngineProcess(backend, spawned.runtime, engine, paneServers.of(pending.agentId, spawned.runtime))) {

@@ -125,3 +125,18 @@ describe('an answer taken (#6158)', () => {
     expect(r.keys).toEqual(['1', '3', 'Tab', '1'])
   })
 })
+
+// `ps` gives one process another second as the clock moves; its ticks never change (lib/terminalTypes.ts).
+it.each([['the same process, its start told a second later', 1, { ok: true }, 3], ['another process on its number', 2, { ok: false, error: 'STALE_QUESTION' }, 1]] as const)(
+  'an answer under way meets %s after its first key (#6417)', async (_what, startTicks, said, keys) => {
+    const captures = [form('first'), form('second'), form('submit'), CLOSED, CLOSED], sendKey = vi.fn(async () => {
+      session.processIdentity = { pid: 7, executable: 'claude', startMarker: 'Tue Dec 29 04:58:59 2026', startTicks }
+      return true
+    })
+    const session = { agentId: 'a1', sessionId: 's1', tmuxPane: '%1', engine: 'claude',
+      processIdentity: { pid: 7, executable: 'claude', startMarker: 'Tue Dec 29 04:58:58 2026', startTicks: 1 } } as unknown as RegisteredSession
+    const controller = new AskQuestionController({ getSession: () => session, capture: async () => captures.length > 1 ? captures.shift()! : captures[0], sendText: async () => true,
+      sendKey, wait: async () => {}, asking: () => ASKING, openCall: () => 'toolu_2', questionOpen: () => true })
+    expect(await controller.answer({ requestId: idOf(form('first')), sessionId: 's1', answers: { 'Tea or coffee?': 'Tea', 'Milk or lemon?': 'Milk' } })).toMatchObject(said)
+    expect(sendKey).toHaveBeenCalledTimes(keys)
+  })

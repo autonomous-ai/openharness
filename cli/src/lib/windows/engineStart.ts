@@ -186,6 +186,20 @@ export function windowsPaneLaunch(engine: AgentEngine, launch: WindowsPaneLaunch
   }
 }
 
+/**
+ * The variables of a pane's request: the launch's over those its pane adds on Windows ([pane], `windowsPaneLaunch`), but
+ * for PATH, which stays the pane's own. It holds grid's folder and Harness's Node, and `Path` and `PATH` are one name
+ * there, of which the host kept either by chance (#6416). Elsewhere a pane adds none and these are the launch's.
+ */
+export function paneVariables(pane: Pick<WindowsPaneLaunch, 'env'> | undefined, launch: Readonly<Record<string, string>> = {}): { env?: Record<string, string> } {
+  const own = pane?.env ?? {}
+  const names = Object.keys(own).some(isPath) ? Object.keys(launch).filter((name) => !isPath(name)) : Object.keys(launch)
+  const env = { ...own, ...Object.fromEntries(names.map((name) => [name, launch[name]!])) }
+  return Object.keys(env).length ? { env } : {}
+}
+
+const isPath = (name: string): boolean => name.toLowerCase() === 'path'
+
 /** The first and last PATH entries an engine's Windows pane needs, and grid's update check off. */
 function windowsPaneEnv(launch: WindowsPaneLaunchOptions): Record<string, string> {
   // A test that fakes the platform has no Windows environment to read; it passes one, or gets only

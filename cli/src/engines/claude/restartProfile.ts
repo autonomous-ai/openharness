@@ -4,12 +4,17 @@
  * last reply's model, so an agent at `max` on one account came back at the other's `high` (the #6038 kit, 2.1.357 on the
  * stubs). The rules are the issue's table (comment 7990055176), with the leader's cuts (7990968898):
  *
- * - The newest `/effort` or `/model` record that names a level decides the effort, however its replies ran since: two
- *   sessions on one home run their own levels (note 1), and a `/model` that names none keeps it (note 2).
- * - `/effort auto` runs the model's default: the level most replies since it ran at, with none, an answer with no
- *   `--effort`, so the restart drops the launch's own level.
- * - With no such record, the level most of the newest 5 own replies ran at, leaving out an ultrathink turn and a turn a
- *   typed skill command began. A skill the model calls mid-turn leaves its turn in: Harness's own agents do in most turns.
+ * - The newest own turn's level, or the newest `/effort` or `/model` record that names one, whichever came later: Claude
+ *   Code 2.1.358 writes no record of an `/effort` made while it works, so the next turn's replies are all that says it
+ *   (#6412). Two sessions on one home run their own levels (note 1), and a `/model` that names none keeps it (note 2).
+ * - A level chosen in a turn that no turn began after is in no record at all: the ask brings it from the agent's row
+ *   (`kept`), and whatever the file says of later wins.
+ * - A turn's level is its first reply's: a change made in it, or a skill the model calls in it, is no level it began at.
+ *   An ultrathink turn and a turn a typed skill command began say nothing of the session's own level.
+ * - Ultracode's replies name the level it runs over, so only a record ends it (`/effort`, `ultra_effort_exit`). Chosen in a
+ *   turn, only the next one's `ultra_effort_enter` says it began. A level chosen in a turn over it leaves it on (2.1.358).
+ * - `/effort auto` runs the model's default: the newest turn's level since, with none, an answer with no `--effort`, so the
+ *   restart drops the launch's own level.
  * - A `/model` counts only where its output confirms it (`Set model to …`): a refused or kept one is no record.
  * - A model only from a `/model` newer than the last reply: Claude Code loses one with no turn after it (note 4). On a launch
  *   on a mode (`opusplan`, RestartAsk.launchMode) from the newest `/model` wherever it is: a reply records Opus or Sonnet,
@@ -21,19 +26,18 @@
  * Only the agent's own records count: a `type:"user"` output whose `parentUuid` is its own command's `uuid`, one `promptId`,
  * neither a sidechain's. What a person pastes or a tool returns can hold the same words, never that pair. Words this
  * reader does not know are no record, and it looks further back. It reads the file backwards, its newest READ_BYTES at
- * most, and holds no more than a few levels and ids.
+ * most, and holds no more than a few ids.
  */
 import { scanRecordsBackward } from '../../lib/transcriptTail.js'
 import { storedLaunchModel } from '../../lib/launchModel.js'
 import { transcriptStat } from '../kit/transcriptOpen.js'
 import { record, text, versionAtLeast } from '../kit/runtime.js'
 import { READ_BYTES, RECORD_BYTES, type RestartAnswer, type RestartAsk } from '../worker/restartProtocol.js'
-import { CLAUDE_ULTRACODE_MIN_VERSION, normalizeClaudeDisplay } from './runtimeProfile.js'
+import { CLAUDE_ULTRACODE_MIN_VERSION, normalizeClaudeDisplay, SKILL_COMMAND } from './runtimeProfile.js'
 
 /** Outputs kept aside until their command is met. Claude Code writes the command just before its output, so a real one
  *  waits one record; what stays longer is a prompt with an output's words, and the longest-waiting goes first. */
 const PENDING_OUTPUTS = 8
-const REPLIES = 5
 
 const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 const LEVEL = LEVELS.join('|')
@@ -57,29 +61,19 @@ const ALIASES: ReadonlySet<string> = new Set(['best', 'fable', 'opus', 'sonnet',
 const PICKED_EFFORT = new RegExp(`\\bwith \`(${LEVEL})\` effort$`)
 const COMMAND = /^<command-name>\/(effort|model)<\/command-name>\n[ \t]*<command-message>\1<\/command-message>\n[ \t]*<command-args>([^<\n]*)<\/command-args>$/
 const OUTPUT = /^<local-command-stdout>([^<]*)<\/local-command-stdout>$/
-/** A prompt a typed skill or prompt command began: `<command-message>lowskill</command-message>\n<command-name>/lowskill…` */
-const SKILL_COMMAND = /^(?:<command-message>[^<\n]*<\/command-message>\n)?<command-name>\//
 
 /** Only a line holding one of these is parsed. Inside a JSON string its quotes are escaped, so no text holds one, and the
  *  request records (`api-request-blob`, `api-request-route`), which hold the conversation's text, are passed over unread. */
-const MARKERS = ['"type":"user"', '"type":"assistant"', '"ultrathink_effort"', '"ultra_effort_exit"'].map((marker) => Buffer.from(marker))
-/** Once 5 levels are counted and the model is decided, or on a launch on a mode once the effort is found, only a command,
+const MARKERS = ['"type":"user"', '"type":"assistant"', '"ultrathink_effort"', '"ultra_effort_exit"', '"ultra_effort_enter"'].map((marker) => Buffer.from(marker))
+/** Once a turn's level and the model are decided, or on a launch on a mode once the effort is found, only a command,
  *  its output and ultracode's end still matter. Parsing every reply and prompt took a 256 MiB walk 1.6-2.1 s, past the
  *  core's 2 s for four at once (Mac Studio, warm). Quoted
  *  as an own record's `content` is: a request blob holds the same text as `"text":"<command-name>/…`, never as content. */
-const LATE_MARKERS = ['"content":"<command-name>/', '"content":"<local-command-stdout>', '"ultra_effort_exit"']
+const LATE_MARKERS = ['"content":"<command-name>/', '"content":"<local-command-stdout>', '"ultra_effort_exit"', '"ultra_effort_enter"']
   .map((marker) => Buffer.from(marker))
 
 interface Output { promptId: string; words: string }
 type Found = { effort: string | null; rule: RestartAnswer['rule'] }
-
-/** The level most of [levels] ran at, newest first, a tie going to the newer. */
-function most(levels: readonly string[]): string | null {
-  const counts = new Map<string, number>()
-  for (const level of levels) counts.set(level, (counts.get(level) ?? 0) + 1)
-  const top = Math.max(0, ...counts.values())
-  return levels.find((level) => counts.get(level) === top) ?? null
-}
 
 /** A command's model, by its args, else by the name its output quotes when that maps whole; null for any other name, one
  *  not Claude Code's own among them, and undefined when the output does not confirm a change. */
@@ -105,10 +99,11 @@ export async function claudeRestartArgs(ask: RestartAsk, until: number, walk = s
   }
   const floor = Math.max(0, size - READ_BYTES)
 
+  const ultracode = versionAtLeast(ask.cliVersion, CLAUDE_ULTRACODE_MIN_VERSION) ? 'ultracode' : 'xhigh'
   const pending = new Map<string, Output>()
-  /** The levels of the turns met whole, newest first, and those of the turn being walked, whose prompt is still ahead. */
-  const levels: string[] = []
-  let turn: Array<{ id: string; level: string }> = []
+  /** The newest whole turn's level, and that of the turn being walked, whose prompt is still ahead: its oldest reply met. */
+  let newest: string | null = null
+  let turn: string | null = null
   let turnLeftOut = false
   let ultraEnded = false
   let found: Found | null = null
@@ -118,42 +113,57 @@ export async function claudeRestartArgs(ask: RestartAsk, until: number, walk = s
   let replied: string | undefined
   let late = false
 
-  const since = (): string[] => [...levels, ...(turnLeftOut ? [] : turn.map((reply) => reply.level))].slice(0, REPLIES)
+  const since = (): string | null => newest ?? (turnLeftOut ? null : turn)
   const endTurn = () => {
-    if (!turnLeftOut) for (const reply of turn) if (levels.length < REPLIES) levels.push(reply.level)
-    turn = []
+    newest = since()
+    turn = null
     turnLeftOut = false
+  }
+  /** [level] by its record, or by the turns that ran at another since. */
+  const at = (level: string): Found => {
+    const ran = since()
+    return ran && ran !== level ? { effort: ran, rule: 'replies' } : { effort: level, rule: 'command' }
   }
   /** The effort an own command's output decides, or undefined when its words are none this reads. */
   const effortOf = (kind: string, words: string): Found | undefined => {
     if (kind === 'model') {
       const picked = PICKED_EFFORT.exec(words)?.[1]
-      return picked ? { effort: picked, rule: 'command' } : undefined
+      return picked ? at(picked) : undefined
     }
     const level = SET_EFFORT.exec(words)?.[1] ?? ULTRACODE_OFF.exec(words)?.[1]
-    if (level) return { effort: level, rule: 'command' }
-    if (SET_AUTO.test(words)) return { effort: most(since()), rule: 'auto' }
+    if (level) return at(level)
+    if (SET_AUTO.test(words)) return { effort: since(), rule: 'auto' }
     if (!ULTRACODE.test(words)) return undefined
     // After `ultra_effort_exit` the session runs the level ultracode named, not ultracode.
     if (ultraEnded) {
       const stays = STAYS.exec(words)?.[1]
-      return stays ? { effort: stays, rule: 'command' } : undefined
+      return stays ? at(stays) : undefined
     }
-    return { effort: versionAtLeast(ask.cliVersion, CLAUDE_ULTRACODE_MIN_VERSION) ? 'ultracode' : 'xhigh', rule: 'command' }
+    return { effort: ultracode, rule: 'command' }
+  }
+  /** The row's level, once the walk is at what is no later than it: no whole turn since ran at another. */
+  const keptEffort = (): Found | null => {
+    if (!ask.kept || (newest !== null && newest !== ask.kept.effort)) return null
+    const { effort } = ask.kept
+    if (effort === 'auto') return { effort: null, rule: 'auto' }
+    return effort === 'ultracode' || (LEVELS as readonly string[]).includes(effort)
+      ? { effort: effort === 'ultracode' ? ultracode : effort, rule: 'kept' } : null
   }
 
   const visitRecord = (line: Buffer): boolean => {
-    const commandsOnly = ask.launchMode ? !!found || levels.length === REPLIES : modelDecided && levels.length === REPLIES
+    const commandsOnly = ask.launchMode ? !!found || !!newest : modelDecided && !!newest
     const markers = commandsOnly ? LATE_MARKERS : MARKERS
     if (!markers.some((marker) => line.includes(marker))) return false
     let raw: unknown
     try { raw = JSON.parse(line.toString('utf8')) } catch { return false }
     const r = record(raw)
     if (!r || r.isSidechain !== false) return false
+    if (ask.kept && !found && Date.parse(text(r.timestamp)) <= ask.kept.at) found = keptEffort()
     if (r.type === 'attachment') {
       const kind = record(r.attachment)?.type
       if (kind === 'ultrathink_effort') turnLeftOut = true
       if (kind === 'ultra_effort_exit') ultraEnded = true
+      if (kind === 'ultra_effort_enter' && !found && !ultraEnded) found = { effort: ultracode, rule: 'command' }
       return false
     }
     const message = record(r.message)
@@ -164,13 +174,12 @@ export async function claudeRestartArgs(ask: RestartAsk, until: number, walk = s
         modelDecided = true
         replied ??= text(message?.model)
       }
-      const id = text(message?.id), level = text(r.effort)
-      if (!found && id && (LEVELS as readonly string[]).includes(level) && turn.length < REPLIES && !turn.some((reply) => reply.id === id)) {
-        turn.push({ id, level })
-      }
-      return !!found
+      const level = text(r.effort)
+      if ((LEVELS as readonly string[]).includes(level)) turn = level
+      return !!found && modelDecided
     }
-    if (r.type !== 'user') return false
+    // A summary Claude Code writes as it compacts, in the turn it does it in, is nobody's prompt.
+    if (r.type !== 'user' || r.isCompactSummary === true) return false
     const content = message?.content
     const uuid = text(r.uuid)
     const output = pending.get(uuid)
@@ -216,10 +225,7 @@ export async function claudeRestartArgs(ask: RestartAsk, until: number, walk = s
   } catch {
     return null
   }
-  if (!found) {
-    const effort = most(since())
-    found = { effort, rule: 'replies' }
-  }
+  found ??= keptEffort() ?? { effort: since(), rule: 'replies' }
   const args = [...(found.effort ? ['--effort', found.effort] : []), ...(model ? ['--model', model] : [])]
   const kept = !model && replied !== undefined && !OWN_MODEL.test(replied) ? { keepModel: true as const } : {}
   // `/effort auto` with no reply since decided the model's default: an answer with no `--effort`, never null, which would

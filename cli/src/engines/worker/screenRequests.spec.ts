@@ -243,6 +243,12 @@ it('takes what a reader tells a Stop of the turn, and refuses any other shape of
     { drawn: false, agents: true, empty: 1 }, { drawn: false, again: true }, { drawn: false, asks: true }, { drawn: true, asks: 1 }, { drawn: null, again: true }, { drawn: null, agents: true }, { drawn: true, more: 1 }]) expect(screenReading({ ...answer, turn }), JSON.stringify(turn)).toBe(false)
 })
 
+// A level goes from the screen to the header (#6412): one of the known words, or null for a notice not understood.
+it('takes a chosen level from a worker, and refuses any other word', () => {
+  for (const chose of ['high', 'ultracode', 'auto', null]) expect(screenReading({ ...answer, chose }), String(chose)).toBe(true)
+  for (const chose of ['', 'highest', 'High', 1, true, ['high']]) expect(screenReading({ ...answer, chose }), String(chose)).toBe(false)
+})
+
 // Codex at work on a command: its Stop types /stop only for the command it waits on, and says how many it leaves running
 // (#6069). A worker gives those two facts as Codex drew them, and nothing else gets past the core.
 it('takes the commands Codex runs from a worker as Codex drew them, and refuses any other count or flag', async () => {

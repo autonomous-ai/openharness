@@ -272,6 +272,8 @@ The gateway's process counts the pictures a phone sends with a message (#6162), 
 - `paste_drops_refused_full`: a picture's upload refused, before any bytes, because the kept files are full.
 - `paste_drops_kept_<png|jpeg|file>`: a picture kept, by its kind.
 - `paste_drops_message_gone`: a message whose kept pictures were gone, refused and not passed on.
+- `paste_drops_refused_unusable`: a picture's or file's upload refused, before any bytes, because the kept files' folder
+  can't be used (linked, someone else's, unreadable); the gateway's log names the error's kind.
 
 The finer reason a message ended goes only in the gateway's log line, never in a count. Each is a name and a day's
 total, with no picture, file name, path, words, account or id, and goes by the same report as the counts above.

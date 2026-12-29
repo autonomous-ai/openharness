@@ -33,6 +33,9 @@ export const TOAST_LINES = {
   // Another computer's card on a dial host (#5597): its agent is that computer's, which nothing here opens. {name} is that
   // computer's name on this one's list.
   on_machine: 'On {name}',
+  // A change of model or effort that was refused (#6412): its agent is at work, or holds words not sent yet; or any other.
+  model_busy: 'Not changed: {name} is busy.',
+  model_failed: 'Could not change it.',
 } as const
 
 export type ToastKind = keyof typeof TOAST_LINES

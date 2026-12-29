@@ -42,7 +42,7 @@ export function createScreens(deps: ScreenDeps) {
         if (waiting?.length) screen = await reading(session, capture, cols, waiting)
       }
       if (!screen) throw new EngineReadError('ENGINE_UNAVAILABLE')
-      return { question: screen.question, dialog: screen.dialog, ...(screen.queued && { queued: screen.queued }) }
+      return { question: screen.question, dialog: screen.dialog, ...(screen.queued && { queued: screen.queued }), ...(screen.chose !== undefined && { chose: screen.chose }) }
     },
   }
 }

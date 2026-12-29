@@ -158,7 +158,8 @@
           "sessionId": "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb",
           "status": "completed",
           "transcriptPath": "<root>/CODEX_HOME/sessions/rollout-bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb.jsonl",
-          "firedAt": 1791590400123
+          "firedAt": 1791590400123,
+          "arrivedAt": 1791590400000
         }
       }
     ],
@@ -344,7 +345,8 @@
           "sessionId": "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb",
           "status": "completed",
           "transcriptPath": "<root>/CODEX_HOME/sessions/rollout-bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb.jsonl",
-          "firedAt": 1791590400123
+          "firedAt": 1791590400123,
+          "arrivedAt": 1791590400000
         }
       }
     ],

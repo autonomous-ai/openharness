@@ -6,7 +6,7 @@
  */
 import { engineHooks } from '../../engines/hooks.js'
 import { sessionStoreContracts } from '../../engines/sessionStoreContracts.js'
-import { chooseHookAgent, type HookServerHandlers } from '../../hookServer.js'
+import { chooseHookAgent, type HookServerHandlers, type TableRefusal } from '../../hookServer.js'
 import { confirmHomes, recoverEngineHomes } from '../../lib/engineHomes.js'
 import { createHomeAdoptions } from './homeAdoptions.js'
 import * as nativeHooks from '../../engines/nativeHooks.js'
@@ -18,7 +18,7 @@ import type { registry, RegisteredSession } from '../../lib/registry.js'
 import { validTerminalRuntime } from '../../lib/registry.js'
 import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
 import { processRows } from '../../lib/terminalAgentDiscovery.js'
-import { hermesGatewayProcess, type ProcessRow } from '../../lib/processTable.js'
+import type { ProcessRow } from '../../lib/processTable.js'
 import { sameProcessIdentity } from '../../lib/terminalRuntime.js'
 import type { TerminalAgentReconciler } from '../../lib/terminalAgentReconciler.js'
 import type { TerminalRuntimeRef } from '../../lib/terminalTypes.js'
@@ -48,8 +48,26 @@ export interface EngineHookDeps {
 export const PROCESS_RECORD_WAIT_MS = 20_000
 /** How often a waiting hook reads the rows on its panes again: memory, not a process table. */
 const PROCESS_RECORD_POLL_MS = 100
+/**
+ * The shortest pause before the process table is read again for hooks that could not read it. The pause is as long as
+ * the last read took when that is longer: a `ps` that failed past its 3 s on a busy computer is not run back to back.
+ */
+export const PROCESS_TABLE_REREAD_MIN_MS = 250
+/** A refusal for an unread table is said at most once in this long, as an unbound hook is (hookServer.ts). */
+const TABLE_REFUSAL_LOG_MS = 60_000
+/**
+ * The most hooks that wait for the process table at once; one over it is refused at once by name. Each holds a small
+ * closure for up to 20 s; 256 is what the core already lets wait behind sessions (`SESSION_HOOK_WAIT_BOUNDS.total`).
+ */
+export const PROCESS_TABLE_WAITERS_MAX = 256
 
 type HookQuery = Parameters<ResolveHookAgent>[0]
+
+/**
+ * The table waits of one resolution: said once at the first, and all of them over within 20 s of it. Each wait gave
+ * itself a fresh 20 s, and a resolution waited 45 s and more while its session's later hooks were held behind it.
+ */
+interface TableWait { readonly said?: () => void; until?: number }
 
 /** Which agent holds a pane, and the process it has recorded: what a waiting hook watches change. */
 const recordKey = (session: RegisteredSession | undefined): string =>
@@ -57,15 +75,97 @@ const recordKey = (session: RegisteredSession | undefined): string =>
 
 export function createEngineHooks(deps: EngineHookDeps) {
   const { ptyHostBackend, agentReconciler, registry, panePending, syncSession } = deps
+
+  // One read of the table for every hook at a time, and while any hook waits for one, one each pause: however many
+  // hooks wait, a busy computer runs one more `ps` a pause at most (#6395).
+  let tableRead: Promise<ProcessRow[] | null> | null = null
+  let lastReadMs = 0
+  let tableWaiters = 0
+  let lastTableRefusalAt = -Infinity
+  // When the full wait was last said, and the hooks refused for it since: said once a minute, with how many.
+  const fullSaid = { at: -Infinity, hooks: 0 }
+  /** Whether the wait is full; when it is, the refusal is counted and said once a minute. */
+  const waitFull = (engine: string): boolean => {
+    if (tableWaiters < PROCESS_TABLE_WAITERS_MAX) return false
+    fullSaid.hooks++
+    if (performance.now() - fullSaid.at >= TABLE_REFUSAL_LOG_MS) {
+      console.warn(`[hooks] ${engine} hook refused · ${PROCESS_TABLE_WAITERS_MAX} hooks already wait for the process table · ${fullSaid.hooks}`)
+      Object.assign(fullSaid, { at: performance.now(), hooks: 0 })
+    }
+    return true
+  }
+  const readNow = (): Promise<ProcessRow[] | null> => {
+    if (tableRead) return tableRead
+    const started = performance.now()
+    const read = tableRead = processRows()
+    // Beside the read, not after it: a hook copies the rows it arrived with in the same turn they come.
+    const done = () => {
+      lastReadMs = performance.now() - started
+      tableRead = null
+    }
+    read.then(done, done)
+    return read
+  }
+  const pauseMs = () => Math.max(PROCESS_TABLE_REREAD_MIN_MS, lastReadMs)
+  const readPaced = (): Promise<ProcessRow[] | null> => tableRead ??= (async () => {
+    await new Promise((resolve) => { setTimeout(resolve, pauseMs()).unref() })
+    // The pause ends here; the read itself is shared the same way.
+    tableRead = null
+    return readNow()
+  })()
+  /** A hook's read of the table: joins the paced one while a hook waits, so a new hook adds no read of its own. */
+  const readTableOnce = () => tableWaiters ? readPaced() : readNow()
+
+  /**
+   * [first] when it is a table; else waits for one, read again on the shared pace, until one comes or the bound of a
+   * record wait has passed, counted from the resolution's first wait (`wait`). "Could not look" is answered by its own
+   * name: refused as no agent of this caller, a finished agent's Stop was dropped and its turn stayed Working on every
+   * screen (#6395). Over the bound on how many wait, refused at once as `'full'`.
+   */
+  const readTable = async (first: ProcessRow[] | null, engine: string, wait: TableWait): Promise<ProcessRow[] | TableRefusal> => {
+    if (first) return first
+    if (waitFull(engine)) return 'full'
+    const began = performance.now()
+    if (wait.until === undefined) {
+      wait.until = began + PROCESS_RECORD_WAIT_MS
+      wait.said?.()
+    }
+    const until = wait.until
+    let reads = 1
+    // A read that outlasts the bound is left to the hooks still waiting for it: this one's wait ends at the bound.
+    let expire: NodeJS.Timeout | undefined
+    // A wait that begins past the bound (after a process-record wait) ends at once: a negative timer warns in Node 24.
+    const expired = new Promise<null>((resolve) => { expire = setTimeout(resolve, Math.max(0, until - began), null) })
+    tableWaiters++
+    try {
+      // No read begins whose pause alone would end past the bound: it would run a `ps` no hook waits for.
+      while (performance.now() + pauseMs() <= until) {
+        const rows = await Promise.race([readPaced(), expired])
+        reads++
+        if (rows) {
+          // Said as the table comes, before the hook is judged by it: an `unmatched` line may follow.
+          console.log(`[hooks] ${engine} hook: process table read after ${Math.round(performance.now() - began)} ms · ${reads} reads`)
+          return rows
+        }
+      }
+    } finally {
+      tableWaiters--
+      clearTimeout(expire)
+    }
+    if (performance.now() - lastTableRefusalAt >= TABLE_REFUSAL_LOG_MS) {
+      lastTableRefusalAt = performance.now()
+      console.warn(`[hooks] ${engine} hook refused · process table unread for 20 s · read ${reads} times`)
+    }
+    return 'unread'
+  }
+
   /**
    * The agents on the hinted panes: those whose recorded process the caller descends from, the rest,
    * and of the rest those with no live process recorded at all (none yet, or one that has exited).
    * `ancestry` is the hook's own process and those it descends from, read as the hook arrived
-   * (`resolveHookAgent`); `table`, the process table to judge the recorded processes by, else a new read.
+   * (`resolveHookAgent`); `rows`, the process table to judge the recorded processes by.
    */
-  const matchCaller = async (resolved: TerminalRuntimeRef[], engine: HookQuery['engine'], ancestry: ReadonlyMap<number, ProcessRow>, table?: ProcessRow[]) => {
-    const rows = table ?? await processRows()
-    if (!rows) return null
+  const matchCaller = (resolved: TerminalRuntimeRef[], engine: HookQuery['engine'], ancestry: ReadonlyMap<number, ProcessRow>, rows: ProcessRow[]) => {
     const recordedAlive = (session: RegisteredSession): boolean => {
       const recorded = session.processIdentity
       return !!recorded && rows.some((row) => sameProcessIdentity(row, recorded))
@@ -119,29 +219,18 @@ export function createEngineHooks(deps: EngineHookDeps) {
     }
   }
 
-  /**
-   * Whether the hook came through Hermes' shared gateway (lib/processTable.ts `hermesGatewayProcess`): Hermes 0.22+ runs
-   * every session's shell hooks there, with the gateway's environment, so the pane and processes above it are the
-   * gateway's. The hook server then names the session's own pane instead (hookServer.ts `hermesSessionHint`).
-   */
-  const hookViaSharedProcess: NonNullable<HookServerHandlers['hookViaSharedProcess']> = async ({ engine, callerPid }) => {
-    if (engine !== 'hermes') return false
-    const rows = await processRows()
-    if (!rows) return false
-    const byPid = new Map(rows.map(row => [row.pid, row]))
-    const seen = new Set<number>()
-    for (let pid = callerPid; pid > 0 && !seen.has(pid);) {
-      seen.add(pid)
-      const row = byPid.get(pid)
-      if (!row) return false
-      if (hermesGatewayProcess(row)) return true
-      pid = row.parentPid
-    }
-    return false
-  }
+  /** The table for an engine's own check of a hook's caller (engines/<name>/contract.ts), read and waited for as a hook's. */
+  const readProcessTable: NonNullable<HookServerHandlers['readProcessTable']> = async (engine, onTableWait) =>
+    readTable(await readTableOnce(), engine, { said: onTableWait })
 
-  const resolveHookAgent: ResolveHookAgent = async ({ engine, runtimeHints, callerPid, bySessionPane = false, onWait }) => {
+  const resolveHookAgent: ResolveHookAgent = async ({ engine, runtimeHints, callerPid, bySessionPane = false, onWait, onTableWait, tableWaitBegan }) => {
     if (!callerPid) return null
+    // While the wait is full the table has stayed unread since the last of those hooks came: one more would join the
+    // paced read and wait with them, so it is refused before it reads at all.
+    if (waitFull(engine)) return 'full'
+    // Said once and bounded once, however many of the reads below have to wait for a table: from an engine's own check
+    // of the caller that waited first, if one did, which said it.
+    const tableWait: TableWait = { said: onTableWait, until: tableWaitBegan === undefined ? undefined : tableWaitBegan + PROCESS_RECORD_WAIT_MS }
     // Who the hook came from, read as it arrives. A caller that exits with its hook (its 500ms, or `onWait`'s
     // answer) is gone after the reconcile pass or the wait, and a restart's new conversation was then never
     // bound (e2e/updates.e2e.ts, on Linux at the time). On Linux the hook now names the nearest ancestor that
@@ -149,7 +238,7 @@ export function createEngineHooks(deps: EngineHookDeps) {
     // is alive. Windows still needs this read: Codex and Copilot run their hook through PowerShell, Command
     // Code through cmd.exe, a shell that is the hook's parent and exits with it. The read only narrows that
     // window: a core held past the shell's exit starts it too late (e2e/stallHook.e2e.ts).
-    const arrival = processRows().then(rows => rows?.map(row => ({ ...row })) ?? null)
+    const arrival = readTableOnce().then(rows => rows?.map(row => ({ ...row })) ?? null)
     const resolved: TerminalRuntimeRef[] = []
     for (const hint of runtimeHints ?? []) {
       if (hint.backend === 'tmux') { if (deps.tmuxBackend) resolved.push({ backend: 'tmux', paneId: hint.paneId }) }
@@ -174,10 +263,11 @@ export function createEngineHooks(deps: EngineHookDeps) {
       }
     }
 
-    let table = await arrival
+    let first = await arrival
     // A `ps` already running (processRows shares it) may predate the hook's process; the next read has it.
-    if (table && !table.some((row) => row.pid === callerPid)) table = await processRows()
-    if (!table) return null
+    if (first && !first.some((row) => row.pid === callerPid)) first = await readTableOnce()
+    const table = await readTable(first, engine, tableWait)
+    if (typeof table === 'string') return table
     const parents = new Map(table.map(row => [row.pid, row]))
     const ancestry = new Map<number, ProcessRow>()
     // By its session's pane, the caller's processes are the shared gateway's: no evidence for any pane.
@@ -188,7 +278,7 @@ export function createEngineHooks(deps: EngineHookDeps) {
       pid = row.parentPid
     }
 
-    let found = (await matchCaller(resolved, engine, ancestry, table))!
+    let found = matchCaller(resolved, engine, ancestry, table)
     let choice = chooseHookAgent([...found.candidates.values()], [...found.onHintedRuntime.values()], engine, bySessionPane)
     // Every relaunch starts its engine before it records the new process — create, fork, resume, a
     // restart and the new conversation it falls back to, a retarget — so a SessionStart in between came
@@ -201,9 +291,9 @@ export function createEngineHooks(deps: EngineHookDeps) {
     if (!choice.agent && choice.reason === 'none' && (found.unrecorded.length || overdue)) {
       onWait?.()
       await recordChanged(resolved, engine)
-      const again = await matchCaller(resolved, engine, ancestry)
-      if (!again) return null
-      found = again
+      const rows = await readTable(await readTableOnce(), engine, tableWait)
+      if (typeof rows === 'string') return rows
+      found = matchCaller(resolved, engine, ancestry, rows)
       choice = chooseHookAgent([...found.candidates.values()], [...found.onHintedRuntime.values()], engine, bySessionPane)
     }
     // Cursor may admit a unique runtime without recorded ancestry. A hook from the engine just
@@ -214,9 +304,9 @@ export function createEngineHooks(deps: EngineHookDeps) {
       if (!pending) break
       onWait?.()
       try { await pending } catch { return null }
-      const again = await matchCaller(resolved, engine, ancestry)
-      if (!again) return null
-      found = again
+      const rows = await readTable(await readTableOnce(), engine, tableWait)
+      if (typeof rows === 'string') return rows
+      found = matchCaller(resolved, engine, ancestry, rows)
       choice = chooseHookAgent([...found.candidates.values()], [...found.onHintedRuntime.values()], engine, bySessionPane)
     }
     const { candidates } = found
@@ -256,7 +346,7 @@ export function createEngineHooks(deps: EngineHookDeps) {
     else delete row.admissionHold
     syncSession(row)
   }
-  return { resolveHookAgent, hookViaSharedProcess, onSessionEnd, onAdmissionHeld }
+  return { resolveHookAgent, readProcessTable, onSessionEnd, onAdmissionHeld }
 }
 
 /**

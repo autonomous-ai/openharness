@@ -9,7 +9,7 @@
 import type { AgentView } from '../core/api.js'
 import { errorKind } from '../lib/log.js'
 import { accountOf, homeOf } from './choices.js'
-import { switchable } from './codexHistory.js'
+import { isHeldByHistory, startable, switchable } from './ownHistory.js'
 import { tailOf } from './files.js'
 import { blocked, fromReading, nextAccount, untilOf, type Candidate } from './rules.js'
 import { isName } from './shared.js'
@@ -127,8 +127,8 @@ export function createLabels(deps: LabelDeps): {
   /** Answers `accounts_list { labels: true, agentId? }` with every account, and with `next` the account an agent of that engine
    *  would be switched to now. Rejects when the accounts or the agents can't be read. */
   answer(payload: Record<string, unknown>): Promise<Record<string, unknown>>
-  /** The accounts there are to go to, each with whose it was when last read. Asks nobody. */
-  candidates(engine: AccountEngine): Promise<Candidate[]>
+  /** The accounts there are to go to, or [forNew] to start an agent on, each with whose it was when last read. Asks nobody. */
+  candidates(engine: AccountEngine, forNew?: boolean): Promise<Candidate[]>
 } {
   const { store, now, log } = deps
   /** Those there are to a tool: none that is being added. */
@@ -215,13 +215,15 @@ export function createLabels(deps: LabelDeps): {
     return await Promise.race([afresh(), late]) ?? known()
   }
 
-  // One the switch would not take is no next account either (codexHistory.ts `switchable`).
-  const candidates = async (engine: AccountEngine): Promise<Candidate[]> =>
-    Promise.all((await switchable(listed(engine).filter(({ id }) => !deps.leaving(id)).map((account) => ({ account })))).map(async ({ account }): Promise<Candidate> => {
+  // One the switch would not take is no next account either (ownHistory.ts).
+  const candidates = async (engine: AccountEngine, forNew = false): Promise<Candidate[]> => {
+    const there = listed(engine).filter(({ id }) => !deps.leaving(id)).map((account) => ({ account }))
+    return Promise.all((await (forNew ? startable(there) : switchable(there, deps))).map(async ({ account }): Promise<Candidate> => {
       const key = lastKey(account)
       return key === null ? { account, identity: { state: 'out' }, windows: null }
         : { account, identity: { state: 'in', key, email: null, organization: null, plan: null }, windows: await deps.reading(engine, key) }
     }))
+  }
 
   async function next(engine: AccountEngine, agentId: string | undefined): Promise<Record<string, unknown>> {
     let timer: NodeJS.Timeout | undefined
@@ -230,6 +232,8 @@ export function createLabels(deps: LabelDeps): {
       await store.look()
       const rows = await deps.rows(), leaves = agentId === undefined ? null : await from(engine, agentId, rows)
       if (leaves && 'error' in leaves) return leaves
+      // Its conversation can't go along to any other, so none is its next (#6416).
+      if (leaves && await isHeldByHistory(leaves.account, deps).catch(() => false)) return { labels: true, after: labelOf(leaves.account), next: null, firstReset: null }
       const on = await agentsOn(rows, deps), found = await choice(engine, leaves, late)
       if ('error' in found) return found
       const { to } = found

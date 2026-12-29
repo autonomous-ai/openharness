@@ -93,7 +93,7 @@ export function modelsCoreApi(dataDir: string, ask: (query: string, payload?: Pa
         return answer.models as RuntimeModelOption[]
       },
       runtimeProfile: () => null,
-      setRuntime: () => {},
+      setRuntime: async () => ({ ok: false, error: 'UNSUPPORTED' }),
       fork: async () => ({ ok: false, error: 'UNSUPPORTED' }),
       ...AGENT_ACTIONS_OFF,
       activityText: UNASKED.activityText,

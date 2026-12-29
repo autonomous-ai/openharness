@@ -263,6 +263,18 @@ describe('the move, wired to the core', () => {
     }
   })
 
+  it('writes on the row the home the move\'s launch puts the engine in, in the new pane or back in the old (#6416)', async () => {
+    const home = { home: null, transcriptPath: '/homes/default/conversation.jsonl', resumeOnly: false }
+    const built = async () => ({ ...deferredLaunch(vi.fn(), null), home })
+    const moved = wiring({ buildLaunch: vi.fn(built) }), deps = hostMoveDeps(moved.row, () => true, moved.w)
+    await deps.buildLaunch(moved.row, { resumeSessionId: 's1', current: () => true, prepare: false })
+    await deps.swap('a1', NEW, NEW_ID)
+    const back = wiring({ buildLaunch: vi.fn(built) }), fallback = hostMoveDeps(back.row, () => true, back.w)
+    await fallback.buildLaunch(back.row, { resumeSessionId: 's1', current: () => true, prepare: false })
+    expect(await fallback.relaunchOld(back.row)).toBe(true)
+    for (const { w } of [moved, back]) expect(w.registry.confirmLaunch).toHaveBeenCalledWith('a1', expect.objectContaining({ home }), expect.anything())
+  })
+
   it('does not announce an unpublished row', async () => {
     const { w } = wiring()
     vi.mocked(w.registry.confirmLaunch).mockResolvedValue({ state: 'not-published' })

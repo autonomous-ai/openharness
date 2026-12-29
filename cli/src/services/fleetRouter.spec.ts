@@ -44,7 +44,7 @@ function fleetOf(machines: FleetMachine[], byMachine: Record<string, Array<{ id:
     select: async () => {},
     release: vi.fn(),
     listAgents: vi.fn(async (machineId: string) => (byMachine[machineId] ?? []) as never),
-    sendTurn: vi.fn(), stopTurn: vi.fn(async () => true), answer: vi.fn(), updateAgent: vi.fn(),
+    sendTurn: vi.fn(), stopTurn: vi.fn(async () => true), answer: vi.fn(), updateAgent: vi.fn(async () => {}),
     listModels: vi.fn(async () => ['m1']),
     recentSummaries: vi.fn(async () => []),
     recentAsks: vi.fn(async () => []),
@@ -546,8 +546,8 @@ describe('a turn, delivered and said so', () => {
   })
 
   it('stops, answers and switches models on the agent’s own machine', async () => {
-    const fleet = fleetOf([REMOTE], { other: [{ id: 'r1', name: 'api' }] })
-    const updateAgent = vi.fn()
+    const fleet = fleetOf([REMOTE], { other: [{ id: 'r1', name: 'api', engine: 'codex' }] })
+    const updateAgent = vi.fn(async () => ({ ok: true as const }))
     const local = localOf({ updateAgent }, [session('a1', 1, 'claude')])
     const router = new FleetRouter(local, fleet)
     await settled(router)
@@ -560,11 +560,21 @@ describe('a turn, delivered and said so', () => {
     expect(router.answer('r1', 'q', { k: 'v' })).toBe(true); expect(router.answer('a1', 'q', { k: 'v' })).toBe(true)
     expect(fleet.answer).toHaveBeenCalledWith('other', 'r1', 'q', { k: 'v' })
     expect(local.answer).toHaveBeenCalledWith('a1', 'q', { k: 'v' })
-    router.updateAgent('r1', 'opus', 'high'); router.updateAgent('a1', 'sonnet')
-    expect(fleet.updateAgent).toHaveBeenCalledWith('other', 'r1', 'opus', 'high')
+    expect(await router.updateAgent('r1', 'gpt-6-sol', 'high')).toEqual({ ok: true }); expect(await router.updateAgent('a1', 'sonnet')).toEqual({ ok: true })
+    // With its engine: that computer refuses a profile of another one (#6412).
+    expect(fleet.updateAgent).toHaveBeenCalledWith('other', 'r1', 'codex', 'gpt-6-sol', 'high')
+    // One known only from a card has no engine yet, and that computer refuses it; with no model nothing is asked.
+    router.noteAgent('other', 'r5')
+    await router.updateAgent('r5', 'gpt-6-sol')
+    expect(fleet.updateAgent).toHaveBeenLastCalledWith('other', 'r5', '', 'gpt-6-sol', undefined)
+    expect(await router.updateAgent('r1')).toEqual({ ok: false, error: 'INVALID_RUNTIME_PROFILE' })
+    expect(fleet.updateAgent).toHaveBeenCalledTimes(2)
+    // Its computer's refusal is the dial's to hear, by its code.
+    fleet.updateAgent = vi.fn(async () => { throw new Error('BUSY') })
+    expect(await router.updateAgent('r1', 'gpt-6-sol', 'high')).toEqual({ ok: false, error: 'BUSY' })
     expect(updateAgent).toHaveBeenCalledWith('a1', 'sonnet', undefined)
-    // A daemon with no model switch: nothing happens.
-    new FleetRouter(localOf()).updateAgent('a1', 'opus')
+    // A daemon with no model switch says so.
+    expect(await new FleetRouter(localOf({}, [session('a1', 1, 'claude')])).updateAgent('a1', 'opus')).toEqual({ ok: false, error: 'UNSUPPORTED' })
   })
 
   // #6216: the core knew that its Stop failed, and the router said it went.
@@ -597,7 +607,7 @@ describe('a turn, delivered and said so', () => {
       expect(router.answer(id, 'q', { k: 'v' })).toBe(false)
       expect(await router.answerReviewed({ ...reviewed, agentId: id }))
         .toEqual({ ok: false, error: 'That machine is unavailable. Check its connection.', unsent: true })
-      router.updateAgent(id, 'opus')
+      expect(await router.updateAgent(id, 'opus')).toEqual({ ok: false, error: 'AGENT_NOT_FOUND' })
       expect(await router.recentSummaries(id)).toEqual([])
       expect(await router.recentAsks(id)).toEqual([])
       expect(await router.listModels(id)).toEqual([])

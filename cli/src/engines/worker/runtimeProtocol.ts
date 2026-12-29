@@ -1,7 +1,7 @@
 /** Private runtime-profile reads and reductions. No registry or terminal capabilities cross this link. */
 import { isAbsolute } from 'node:path'
-import type { RuntimeCatalogModel, RuntimeContext, RuntimeControl, RuntimeModelOption, RuntimeNames, RuntimeRecord, RuntimeSession, RuntimeState } from '../facets/runtime.js'
-import { encodeRuntimeProfile, isKnownEffort, isModelId } from '../kit/runtime.js'
+import type { LevelSource, RuntimeCatalogModel, RuntimeContext, RuntimeControl, RuntimeModelOption, RuntimeNames, RuntimeRecord, RuntimeSession, RuntimeState } from '../facets/runtime.js'
+import { encodeRuntimeProfile, isChosenEffort, isKnownEffort, isModelId, isProfileOf, RUNTIME_EFFORTS } from '../kit/runtime.js'
 import { record, type ReaderEngine } from './protocol.js'
 
 export const RUNTIME_VERSION = 1
@@ -16,6 +16,7 @@ export const RUNTIME_RECORDS = 512
 export type RuntimeOperation =
   | { kind: 'records'; records: RuntimeRecord[] }
   | { kind: 'pane'; text: string }
+  | { kind: 'level'; effort: string; at: number; by: LevelSource }
   | { kind: 'config' | 'models' | 'catalog' | 'describe' }
   | { kind: 'effort'; model: string; effort: string; listed: string[] | null }
 
@@ -42,6 +43,9 @@ export function runtimeState(value: unknown): value is RuntimeState {
     && (value.observedAt === null || (typeof value.observedAt === 'number' && Number.isFinite(value.observedAt) && Math.abs(value.observedAt) <= 8.64e15))
     && (value.settingsEffort === undefined || label(value.settingsEffort))
     && (value.modelId === undefined || nullable(value.modelId))
+    && (value.ran === undefined || (Array.isArray(value.ran) && value.ran.length <= 32 && value.ran.every(label))) && (value.ultra === undefined || typeof value.ultra === 'boolean')
+    && (value.chosen === undefined || isChosenEffort(value.chosen)) && (value.aside === undefined || typeof value.aside === 'boolean')
+    && (value.named === undefined || Number.isSafeInteger(value.named)) && (value.repliedAt === undefined || Number.isSafeInteger(value.repliedAt))
 }
 
 function controlOf(value: unknown, session: RuntimeSession): RuntimeControl | undefined | null {
@@ -74,9 +78,12 @@ export function runtimeContext(value: unknown, engine: ReaderEngine): RuntimeCon
     ...(launchModel ? { launchModel } : {}) }
   const control = controlOf(value.control, session)
   if (control === null) return null
-  const { model, effort, mode, cliVersion, observedAt, settingsEffort, modelId } = value.state
+  const { model, effort, mode, cliVersion, observedAt, settingsEffort, modelId, ran, chosen, ultra, aside, named, repliedAt } = value.state
   return { session, state: { model, effort, mode, cliVersion, observedAt, ...(settingsEffort === undefined ? {} : { settingsEffort }),
-    ...(modelId === undefined ? {} : { modelId }) },
+    ...(modelId === undefined ? {} : { modelId }), ...(ran === undefined ? {} : { ran }), ...(ultra === undefined ? {} : { ultra }),
+    ...(aside === undefined ? {} : { aside }), ...(named === undefined ? {} : { named }),
+    ...(repliedAt === undefined ? {} : { repliedAt }),
+    ...(chosen === undefined ? {} : { chosen: { at: chosen.at, over: chosen.over } }) },
     ...(control ? { control } : {}) }
 }
 
@@ -91,6 +98,10 @@ export function runtimeOperation(value: unknown): RuntimeOperation | null {
     && value.records.length <= RUNTIME_RECORDS && value.records.every(runtimeRecord)) {
     return { kind: value.kind, records: value.records.map(r => ({ ...r })) }
   }
+  if (value.kind === 'level' && fields(value, ['kind', 'effort', 'at', 'by']) && RUNTIME_EFFORTS.has(value.effort as string)
+    && Number.isSafeInteger(value.at) && (value.by === 'screen' || value.by === 'stop')) {
+    return { kind: value.kind, effort: value.effort as string, at: value.at as number, by: value.by }
+  }
   if (value.kind === 'pane' && fields(value, ['kind', 'text']) && text(value.text, 256 * 1024)) return { kind: value.kind, text: value.text }
   if (['config', 'models', 'catalog', 'describe'].includes(value.kind as string) && fields(value, ['kind'])) return { kind: value.kind as 'config' | 'models' | 'catalog' | 'describe' }
   if (value.kind === 'effort' && fields(value, ['kind', 'model', 'effort', 'listed']) && label(value.model) && label(value.effort)
@@ -101,16 +112,7 @@ export function runtimeOperation(value: unknown): RuntimeOperation | null {
 }
 
 export function runtimeAnswer(value: unknown, context: RuntimeContext, operation: RuntimeOperation): value is RuntimeAnswer {
-  const prefix = `runtime-v1:${encodeURIComponent(context.session.agentId)}:${context.session.engine}:`
-  const profile = (id: unknown): boolean => {
-    if (!text(id, 32_768) || !id.startsWith(prefix)) return false
-    const split = id.lastIndexOf('@')
-    if (split <= prefix.length || !/^[a-z0-9_-]+$/.test(id.slice(split + 1))) return false
-    try {
-      const model = decodeURIComponent(id.slice(prefix.length, split))
-      return !!model && id === encodeRuntimeProfile({ sessionId: context.session.agentId, engine: context.session.engine, model, effort: id.slice(split + 1) })
-    } catch { return false }
-  }
+  const profile = (id: unknown): boolean => isProfileOf(id, context.session.agentId, context.session.engine)
   if (!record(value) || !runtimeState(value.state) || !nullable(value.cliVersion) || typeof value.supportsControl !== 'boolean'
     || (value.selectedModel !== null && !profile(value.selectedModel)) || (value.control !== null && !record(value.control))
     || (value.modelId !== undefined && !isModelId(value.modelId)) || (value.modelEffort !== undefined && !isKnownEffort(value.modelEffort))) return false

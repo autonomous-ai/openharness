@@ -225,8 +225,9 @@ it('keeps a report naming the counters of pictures a phone sends with a message 
   // first: an older one drops these from a report.
   const names = [...['claude', 'codex'].flatMap(engine => ['sent', 'refused', 'cancelled', 'unknown', 'in_prompt', 'left_in_box']
     .map(end => `message_pictures_${engine}_${end}`)),
-  'paste_drops_refused_full', ...['png', 'jpeg', 'file'].map(kind => `paste_drops_kept_${kind}`), 'paste_drops_message_gone']
-  expect(names).toHaveLength(17)
+  'paste_drops_refused_full', ...['png', 'jpeg', 'file'].map(kind => `paste_drops_kept_${kind}`), 'paste_drops_message_gone',
+  'paste_drops_refused_unusable']
+  expect(names).toHaveLength(18)
   expect(PRODUCT_USAGE_METRICS.filter(m => /^(message_pictures|paste_drops)_/.test(m))).toEqual(names)
   const counters = Object.fromEntries(names.map(name => [name, 1]))
   expect(await ingestProductUsage('private-account', { ...report, counters }, now)).toEqual({ accepted: true })

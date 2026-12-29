@@ -29,6 +29,7 @@ import { b64d, fingerprint, isWrapped, type WrappedPayload } from '../lib/e2ee/c
 import { E2eeManager, type LinkedPeer, type PairResult } from '../lib/e2ee/manager.js'
 import { MachinePeerStore } from '../lib/e2ee/machinePeers.js'
 import { errorKind, logFrame, sid } from '../lib/log.js'
+import { isWsl } from '../lib/osClipboard.js'
 import { BACKEND_ONLY_DOWN_TYPES, GATEWAY_REQUEST_TYPES, isLocalClientId, logSafeType } from '../lib/relayFrames.js'
 import { encodeTerminalHop, TerminalBinaryKind, TerminalHopDirection, type TerminalBinaryClear } from '../lib/terminalBinary.js'
 import {
@@ -51,6 +52,11 @@ type Frame = Record<string, unknown>
  *  this machine, or a machine shared with this account). Only it may open the agent browser (core/api.ts
  *  `mayOpenBrowser`) or a share window (#5592). */
 const isAccountOwner = (role: string | null, peer: { shared?: boolean } | undefined): boolean => role === 'web' && !!peer && !peer.shared
+
+/** Whether the owner's phone may keep files on this computer: a system listed in `KEEPS_ON`, and never WSL, which reports
+ *  itself as Linux but was not proved with the real engines and keeps today's way. Read here, not in keptMessages.ts, so
+ *  the specs' `KEEPS_ON` is the one read. */
+const keepsHere = (): boolean => KEEPS_ON.includes(process.platform) && !isWsl()
 
 /** A frame's payload without a client's own `pictures`: the core takes a message's pictures from any remote frame, and
  *  only this process sets them, from the files it checked (keptMessages.ts). Copied only when there is one to take out. */
@@ -274,6 +280,7 @@ export class RelayGateway implements GatewayPort {
         // A new hello on the connection drops its session first (manager.ts `answerHello`), and so does its leaving
         // (`__client_disconnected`): its share window goes with the session it was opened under.
         this.remoteWindows?.drop(connId)
+        this.terminalP2p.forgetSent(connId)
         this.forgetRoutes(connId)
         this.forgetBrowserStreams(connId)
         this.keptUploads.gone(connId)
@@ -313,11 +320,11 @@ export class RelayGateway implements GatewayPort {
     await this.link.stop()
   }
 
-  /** Where a phone's kept files go: the gateway's process holds the one store (gatewayProcess.ts). Only on a system listed
-   *  to keep (keptMessages.ts `KEEPS_ON`): elsewhere neither takes one, so a keep begin is refused and a message's paths
-   *  go as typed, whatever a phone sends unasked. */
+  /** Where a phone's kept files go: the gateway's process holds the one store (gatewayProcess.ts). Only where `keepsHere`:
+   *  elsewhere neither takes one, so a keep begin is refused and a message's paths go as typed, whatever a phone sends
+   *  unasked. */
   keepFiles(drops: PasteDrops): void {
-    if (!KEEPS_ON.includes(process.platform)) return
+    if (!keepsHere()) return
     this.keptUploads.store = drops
     this.keptMessages.store = drops
   }
@@ -325,6 +332,7 @@ export class RelayGateway implements GatewayPort {
   /** A keep upload's end, counted once: kept, by its kind, or refused for room. */
   private countKeep(type: string, payload: Record<string, unknown>): void {
     if (type === 'terminal_chunked_upload_begin_result' && payload.code === 'PASTE_DROPS_FULL') this.usageCounter('paste_drops_refused_full')
+    if (type === 'terminal_chunked_upload_begin_result' && payload.code === 'PASTE_DROPS_UNUSABLE') this.usageCounter('paste_drops_refused_unusable')
     if (type !== 'terminal_paste_file_result' || typeof payload.path !== 'string') return
     const name = basename(payload.path)
     this.usageCounter(!name.startsWith('picture-') ? 'paste_drops_kept_file' : name.endsWith('.png') ? 'paste_drops_kept_png' : 'paste_drops_kept_jpeg')
@@ -573,8 +581,8 @@ export class RelayGateway implements GatewayPort {
   /** Pairwise terminal output is never queued across reconnect: the stream/lease is closed on link loss. */
   terminal(connId: string, type: string, payload: Record<string, unknown>): boolean {
     this.keptUploads.answered(connId, type, payload)
-    // Only the owner's phone may keep files here, and only on a system where it was proved (keptMessages.ts `KEEPS_ON`).
-    if (type === 'terminal_capabilities_result' && KEEPS_ON.includes(process.platform) && this.mayKeep(connId, this.e2ee.sessionRole(connId) as RemoteRole)) {
+    // Only the owner's phone may keep files here, and only on a system where it was proved (`keepsHere`).
+    if (type === 'terminal_capabilities_result' && keepsHere() && this.mayKeep(connId, this.e2ee.sessionRole(connId) as RemoteRole)) {
       return this.terminalOut(connId, type, { ...payload, features: { ...(payload.features as Record<string, unknown> | undefined), keepFiles: KEPT_KINDS } })
     }
     return this.terminalOut(connId, type, payload)
@@ -1274,7 +1282,7 @@ export class RelayGateway implements GatewayPort {
       if (type === 'agent_browser_close' && streams?.delete(streamId) && streams.size === 0) this.browserStreams.delete(connId)
     }
     const direct = route === 'direct' || route === 'turn'
-    if (direct && this.terminalP2p.send(connId, JSON.stringify(frame))) return true
+    if (direct && this.terminalP2p.send(connId, JSON.stringify(frame), false)) return true
     const sent = this.link.sendBestEffort({ t: 'up', targetConnId: connId, webEligible: true, commanderEligible: false, frame })
     if (direct) this.demoteP2pConnection(connId, 'send_failed')
     return sent
@@ -1289,7 +1297,7 @@ export class RelayGateway implements GatewayPort {
     const route = this.browserStreams.get(connId)?.get(clear.streamId)
     const sealed = route ? this.e2ee.wrapTerminalBinary(connId, clear) : null
     if (sealed && route !== 'relay') {
-      if (this.terminalP2p.send(connId, Buffer.from(sealed))) return true
+      if (this.terminalP2p.send(connId, Buffer.from(sealed), false)) return true
       // The demotion ends this stream with every other one on the link.
       this.demoteP2pConnection(connId, 'send_failed')
       return false

@@ -12,7 +12,7 @@ import { DID_NOT_START, firstLaunchRebuildable, type RestoreAgentsDeps, type Res
 import { windowsLaunchRefusal } from '../../lib/windows/launch.js'
 import { FOLDER_HELD, WORKSPACE_GONE } from '../../lib/workspaceCheck.js'
 import { GUEST_HARNESS_REFUSAL } from '../guestPolicy.js'
-import { HOME_HELD, inItsHome, unknownHome } from './restartHome.js'
+import { HOME_HELD, homeFrom, inItsHome, unknownHome } from './restartHome.js'
 
 interface RestoreLaunchDeps {
   checkFolder(path: string): Promise<FolderAnswer>
@@ -117,8 +117,8 @@ export function createRestoreLaunch(deps: RestoreLaunchDeps): RestoreAgentsDeps[
       const { error: code, detail } = windowsLaunchRefusal(error)
       return { error: code, detail }
     }
-    // The grid the row keeps is the launch's, with the saved API's endpoint as this build refreshed it.
-    launched = { ...launched, grid: launchedGrid(built.overrides.gridLaunchRecord?.override) }
+    // The grid the row keeps is the launch's, with the saved API's endpoint as this build refreshed it. So is the home.
+    launched = { ...launched, grid: launchedGrid(built.overrides.gridLaunchRecord?.override), ...homeFrom(entry, source, !opts.resumeSessionId) }
     return prepare === false ? { ...launched, deferred: { prepare: preparation, overrides: built.overrides, permission } } : launched
   }
 }
