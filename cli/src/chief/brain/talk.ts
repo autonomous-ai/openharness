@@ -377,14 +377,18 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     else await sayBack(turn, d, { option: 0, sure: false })
   }
 
-  /** What code says when the model may not: to one in doubt a fact and an offer to wait, else what they were asked, with its
-   *  options. */
+  /** What code says when the model may not: to one in doubt a fact and an offer to wait; to a question a fact and what they were
+   *  asked again; else that with its options. */
   const inOwnWords = async (turn: Answering): Promise<void> => {
     const { asked, heard } = turn
-    if (!asked) return await finish(turn, SAID.unsent[tongue], { heardBySession: true })
-    if (!doubts(heard)) return await askOptions(turn, asked)
+    if (!asked) {
+      const { text, offer } = isQuestion(heard) ? unseen(heard) : { text: SAID.unsent[tongue], offer: undefined }
+      return await finish(turn, text, { offer, heardBySession: true })
+    }
+    if (!doubts(heard) && !isQuestion(heard)) return await askOptions(turn, asked)
     const fact = asked.facts.find((one) => tongueOf(one, tongue) === tongue && one.length <= FACT_LETTERS)
-    await finish(turn, [fact && `${fact.replace(/[.!]+$/, '')}.`, SAID.wait[tongue]].filter(Boolean).join(' '), { heardBySession: true })
+    const again = doubts(heard) ? SAID.wait[tongue] : questionsIn(asked.spoken) || asked.spoken
+    await finish(turn, [fact && `${fact.replace(/[.!]+$/, '')}.`, again].filter(Boolean).join(' '), { heardBySession: true, ...(!doubts(heard) && { asks: asked.id }) })
   }
 
   /** What needs no model. True once the turn is answered. */
@@ -548,8 +552,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const mayBegin = (one: string): boolean => !one.endsWith('?') && one.length <= MOST_LETTERS && (tongue === 'en' ? !wrongTongue(one, 'en') : tongueOf(one) === 'vi') && !(isOwners && notPlain(one, heard))
       && !(background && [asked!.spoken, turn.before].some((said) => said !== '' && saysAgain(one, said, alike, SAME_AGAIN)))
     /** The first sentence that may be said, as soon as it stands there whole: the rest can take seconds more. */
-    const early = (soFar: string): void => {
-      if (turn.spoken || turn.words || ((acting || turn.isRefused) && !did())) return
+    const early = (soFar: string, besideTool: boolean): void => {
+      // Beside a tool, or with a decision before them, it may say what its tool then refuses: those are heard whole first.
+      if (turn.spoken || turn.words || besideTool || ((asked || acting || turn.isRefused) && !did())) return
       const first = wholeSoFar(soFar).map((one) => withoutClaims(feelings.words(one), { acting: strict || turn.sent.length > 0, sentBefore }).text).find((one) => /\p{L}/u.test(one))
       if (!first || !mayBegin(first)) return
       turn.words = first
@@ -567,7 +572,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       // What is on its way to an agent is waited for: it was told "not sent", and then it landed (chiefFailures.e2e.ts).
       const end = setTimeout(() => { void Promise.allSettled(turn.done.values()).then(() => over.abort()) }, Math.max(1, turn.until - now()))
       try {
-        const reply = await session.ask(words, { timeoutMs: DELIVERY_MS, signal: AbortSignal.any([signal, late.signal, over.signal]), onText: (soFar) => { hasWords ||= soFar.trim() !== ''; early(soFar) } })
+        const reply = await session.ask(words, { timeoutMs: DELIVERY_MS, signal: AbortSignal.any([signal, late.signal, over.signal]), onText: (soFar, besideTool) => { hasWords ||= soFar.trim() !== ''; early(soFar, besideTool) } })
         const heardOf = reply.run ? hearRun(turn, reply.run).said : aloud(reply.text).said
         const said = withoutClaims(sayable(feelings.words(heardOf ?? ''), 1_000), { acting: strict || turn.sent.length > 0, sentBefore })
         for (const claim of said.out) code.push(`took out "${claim}": ${turn.sent.length ? 'what became of it is said by code' : 'nothing was sent or done'}`)

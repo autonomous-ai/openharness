@@ -102,6 +102,16 @@ it('says the fact that matters to one in doubt, and offers to wait, when the mod
   expect(devices.sends).toEqual([])
 })
 
+it('answers a question with a fact and what they were asked, when the model did what it may not', async () => {
+  const d = beta()
+  await tap()
+  tries = everyWay(d, 'is it really ready')
+  claims = 'Sent. Site opens it now.'
+  expect(await say('is it really ready')).toBe('31 of 31 checks pass. Open it to everyone tonight?')
+  await say('yes')
+  expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 0 })
+})
+
 describe('sends at once, with no question back', () => {
   it.each([
     'yes', 'yeah', 'yep', 'Mhmm.', 'sure', 'go ahead', 'do it', 'open it', 'okay open it', "yes, but not in Europe", 'open it but not for Europe', 'only for the US', 'yes and close it again on Friday',

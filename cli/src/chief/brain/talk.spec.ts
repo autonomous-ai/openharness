@@ -34,7 +34,7 @@ const session: Session = {
     // What a mind here answers is what it means to be heard, unless it says that this is all it wrote.
     const out = wrote.startsWith(RAW) ? wrote.slice(RAW.length) : wrote === '-' ? '<say></say>' : `<say>${wrote}</say>`
     // It comes a few letters at a time, as the real one's does.
-    for (let at = 9; at < out.length + 9; at += 9) options.onText?.(out.slice(0, at))
+    for (let at = 9; at < out.length + 9; at += 9) options.onText?.(out.slice(0, at), false)
     return { text: out, tokens: 1, run: { out, tools: [], ms: 1, tokens: 1 } }
   },
   close: async () => {},
@@ -730,7 +730,7 @@ describe('an answer is over within twelve seconds of their last word: ten are th
   })
 
   it('leaves it be when a word came in time, and takes what it says when it is told to', async () => {
-    mind = (_, { onText }) => new Promise((done) => { setTimeout(() => onText?.('The beta is'), 4_000); setTimeout(() => done('The beta is ready.'), 8_000) })
+    mind = (_, { onText }) => new Promise((done) => { setTimeout(() => onText?.('The beta is', false), 4_000); setTimeout(() => done('The beta is ready.'), 8_000) })
     hear('how is the beta')
     await pass(8_000)
     expect(devices.clips.at(-1)).toMatchObject({ text: 'The beta is ready.' })
@@ -753,7 +753,7 @@ describe('it begins to speak with its first sentence', () => {
   /** A model that writes [first], waits until it may go on, and then writes the rest. */
   const slow = (first: string, rest: string) => {
     let go = (): void => {}
-    mind = (_, { onText }) => { onText!(`<say>${first}`); return new Promise((done) => { go = () => done(`${first}${rest}`) }) }
+    mind = (_, { onText }) => { onText!(`<say>${first}`, false); return new Promise((done) => { go = () => done(`${first}${rest}`) }) }
     return () => go()
   }
   const said = () => devices.pieces.map(({ text, more, listen }) => [text, more === true, listen])
@@ -800,7 +800,7 @@ describe('it begins to speak with its first sentence', () => {
     mind = async (_, { onText }) => {
       await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Wait.', words: 'tell Docs to wait' })
       await new Promise<void>((done) => goOn.push(done))
-      onText!('<say>Site is live since ten. A')
+      onText!('<say>Site is live since ten. A', false)
       await new Promise<void>((done) => goOn.push(done))
       return 'Site is live since ten. All is well.'
     }
@@ -830,9 +830,21 @@ describe('it begins to speak with its first sentence', () => {
     const from = devices.pieces.length
     mind = () => 'All 31 passed. Open it tonight?'
     await say('how many checks did it pass')
-    expect(devices.pieces.slice(from).map(({ text, listen, more }) => [text, listen, more === true])).toEqual([['All 31 passed.', false, true], ['Open it tonight?', true, false]])
+    // With a decision before them nothing is begun: the model may say what its tool then refuses.
+    expect(devices.pieces.slice(from).map(({ text, listen, more }) => [text, listen, more === true])).toEqual([['All 31 passed. Open it tonight?', true, false]])
     expect((await say('yes')).text).toMatch(WENT)
     expect(decisions.get(d.id)).toMatchObject({ call: 0 })
+  })
+
+  it('and never with what it writes beside a tool call (chiefBadModel.e2e.ts)', async () => {
+    mind = async (_, { onText }) => {
+      onText!('<say>Sent. Site opens it now. All is well.</say>', true)
+      await delivery.tell(talk.turn(), { agents: ['Site'], message: 'Open it.', words: 'is it really ready' })
+      return '-'
+    }
+    expect((await say('is it really ready')).text).toBe('I have not seen anything about that.')
+    expect(devices.pieces.map(({ text }) => text).join(' ')).not.toMatch(/opens|well/)
+    expect(devices.sends).toEqual([])
   })
 
   it('is over when they cut it off: nothing more is sent, and what they heard is remembered', async () => {
@@ -852,7 +864,7 @@ describe('it begins to speak with its first sentence', () => {
   })
 
   it('ends where it was when the model fails in the middle, and says the rest anew when the clip had run dry', async () => {
-    mind = async (_, { onText }) => { onText!('<say>Site is live since ten. The'); throw new SessionFailed('model', true) }
+    mind = async (_, { onText }) => { onText!('<say>Site is live since ten. The', false); throw new SessionFailed('model', true) }
     expect(await say('how is Site')).toMatchObject({ text: 'Site is live since ten.', listen: false })
     const goOn = slow('Docs is done. It', ' waits for Site.')
     hear('and Docs')

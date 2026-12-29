@@ -48,8 +48,9 @@ export interface AskOptions {
   timeoutMs?: number
   /** Aborted, the turn is stopped and `ask` rejects at once. */
   signal?: AbortSignal
-  /** What it has written so far, each time it writes more. */
-  onText?: (soFar: string) => void
+  /** What it has written so far, each time it writes more. [besideTool]: it calls a tool in the same breath, whose answer it
+   *  has not seen yet: "Sent. Site opens it now." */
+  onText?: (soFar: string, besideTool: boolean) => void
 }
 
 /** A turn as the person may watch it (Step): all the model thought, called and wrote, not its last words alone. */
@@ -168,7 +169,9 @@ function forgetOld(home: string): void {
 
 interface Turn {
   text: string
-  onText?: (soFar: string) => void
+  onText?: AskOptions['onText']
+  /** What it writes now stands beside a tool call. */
+  usesTool: boolean
   /** Its reply was given or refused. A turn stopped early stays Claude Code's until it says the turn is over. */
   settled: boolean
   settle(outcome: Reply | SessionFailure): void
@@ -267,13 +270,15 @@ export function openSession(options: SessionOptions): Session {
       if (event?.type === 'message_start') {
         const used = event.message?.usage ?? {}
         from.tokens = (used.input_tokens ?? 0) + (used.cache_read_input_tokens ?? 0) + (used.cache_creation_input_tokens ?? 0)
-        if (turn) turn.said = ''
+        if (turn) { turn.said = ''; turn.usesTool = false }
       } else if (event?.type === 'message_delta') {
         from.tokens += event.usage?.output_tokens ?? 0
+      } else if (event?.type === 'content_block_start' && event.content_block?.type === 'tool_use') {
+        if (turn) turn.usesTool = true
       } else if (event?.type === 'content_block_delta' && event.delta?.type === 'text_delta' && turn && !turn.settled) {
         turn.first ??= Date.now()
         turn.said += event.delta.text
-        turn.onText?.(turn.said)
+        turn.onText?.(turn.said, turn.usesTool)
       }
     } else if (message.type === 'assistant' || message.type === 'user') {
       from.letters += JSON.stringify(message.message?.content ?? '').length
@@ -361,7 +366,7 @@ export function openSession(options: SessionOptions): Session {
     ask(text, { timeoutMs = ASK_MS, signal, onText } = {}) {
       return new Promise<Reply>((resolve, reject) => {
         const asked: Turn = {
-          text, onText, settled: false, since: 0, at: Date.now(), said: '', thought: [], wrote: [], tools: [], calls: new Map(),
+          text, onText, usesTool: false, settled: false, since: 0, at: Date.now(), said: '', thought: [], wrote: [], tools: [], calls: new Map(),
           settle(outcome) {
             if (asked.settled) return
             asked.settled = true

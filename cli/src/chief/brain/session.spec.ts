@@ -87,6 +87,14 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     expect(statSync(join(dir, 'claude', 'talk')).mode & 0o777).toBe(0o700)
   })
 
+  it('tells words that stand beside a tool call from those that follow its answer', async () => {
+    open()
+    const heard: Array<[string, boolean]> = []
+    expect((await session.ask('both Sent. Site opens it now.', { onText: (text, besideTool) => heard.push([text, besideTool]) })).text).toBe('It said no.')
+    expect(heard[0]).toEqual(['Sent. Site opens it now.', true])
+    expect(heard.at(-1)).toEqual(['It said no.', false])
+  })
+
   it('waits with a turn until it may have the model', async () => {
     let free: (() => void) | undefined
     let held: Promise<void> | undefined = new Promise((go) => { free = () => { held = undefined; go() } })
