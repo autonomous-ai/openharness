@@ -131,6 +131,10 @@ The daemon's log says how many variables a start left out, never which:
 
 After `harness service install`, launchd and systemd start the daemon with their own environment, as before.
 
+However it starts, and on every platform, the daemon leaves out a `CLAUDE_CONFIG_DIR` or `CODEX_HOME` that leads into one
+of Harness's own account folders, as in a pane of an agent on an added account: that folder is the account's, never System
+default's. The log says so, with the engine alone. A folder you moved Claude Code or Codex to yourself stays.
+
 ## Automation
 
 The app is one client of the daemon. Any process of the same OS user can be another: the loopback
