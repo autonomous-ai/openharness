@@ -1,0 +1,28 @@
+/**
+ * Whether what they say beside the question before them is about something else. "No, Docs is fine", to "The welcome letter is
+ * ready. Send it?", went to the letter's agent as its answer (a walk, 2026-12-29). An answer that names another agent, or
+ * another of what waits, is not one to that question by itself, whatever it begins with: they are asked.
+ */
+import type { ChiefAgent, Decision } from '../types.js'
+import { clauses, content, isNo, isYes } from './heard.js'
+import { mentioned, NAMED } from './names.js'
+import { order } from './plain.js'
+
+/** What of [heard] can be an answer: not what they ask Chief, nor a whole order for an agent it names. */
+const answering = (heard: string, agents: ChiefAgent[]): string[] => clauses(heard).filter((one) => !order(one, agents)?.agents)
+
+/** They name another agent than [asked] is of, or another of what waits. */
+export function namesOther(heard: string, asked: Decision, open: Decision[], agents: ChiefAgent[]): boolean {
+  const said = answering(heard, agents).join(', '), about = `${asked.spoken} ${asked.question} ${asked.options.join(' ')} ${asked.topic ?? ''}`
+  const own = new Set([asked.agent, ...asked.also?.map((side) => side.agent) ?? [], ...mentioned(agents, about).map((one) => one.agent.id)])
+  if (mentioned(agents, said).some((one) => one.score >= NAMED && !own.has(one.agent.id))) return true
+  // Of a topic one word is enough, where nothing else that waits has it and the question itself does not.
+  const others = open.filter((d) => d.id !== asked.id).map((d) => [...new Set(content(d.topic ?? ''))]), known = new Set(content(about)), words = new Set(content(said))
+  return others.some((topic) => topic.some((word) => words.has(word) && !known.has(word) && others.filter((one) => one.includes(word)).length === 1))
+}
+
+/** The yes or no it begins with, or that stands by itself in it. */
+export function yesOrNoIn(heard: string): string | undefined {
+  const first = /^\s*([\p{L}\p{M}]+)/u.exec(heard)?.[1] ?? ''
+  return [...clauses(heard), first].find((one) => isYes(one) || isNo(one))
+}

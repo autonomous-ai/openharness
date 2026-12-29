@@ -82,7 +82,7 @@ const HAS_YES = has(YES)
 const HAS_NO = has(`${NO}|not|never`)
 const NOT_NO = /(?:^| )(?:no (?:problem|worries|doubt|issue|objection)|không (?:sao|vấn đề|có vấn đề))(?= |$)/u
 const YES_OPTION = /^(?:yes|có|đồng ý)(?= |$)/u
-const NO_OPTION = /^(?:no|không|đừng)(?= |$)/u
+const NO_OPTION = /^(?:no|not|don t|không|đừng|chưa|khoan)(?= |$)/u
 /** "Okay, do that": whatever was just put forward. */
 const ASSENT = whole(`(?:(?:ok|okay|yes|yeah|alright|all right|fine|great|sure|right|then|good|perfect) )*(?:(?:do|let s do|go with|let s go with|take|go for) (?:that|it|this|so|the same|yours|that one|your (?:pick|idea|choice|suggestion|advice|way|plan|recommendation)|what you (?:said|say|suggest|suggested|think|would do|d do))|as you (?:say|said|suggest|think)|i agree|agree|agreed|works for me|makes sense|you re right|that works|that one|exactly|do as you (?:say|said|suggest))(?: then| please| now)?`
   + '|(?:(?:ok|ừ|được|vâng|rồi|thì) )*(?:làm (?:vậy|thế|như vậy|như thế|theo vậy|theo ý đó|cái đó)|theo (?:ý )?(?:đó|vậy|thế|em|chief)|như (?:vậy|thế)|vậy đi|thế đi|chốt (?:vậy|thế|cái đó)|được đó|hợp lý|chuẩn|đúng rồi|cái đó)(?: đi| nhé| luôn| nha)*')
@@ -455,18 +455,20 @@ const IT_FIRST = new RegExp(`^\\s*(?:(?:and|ok|okay|so|then|now)[,\\s]+)*(${OF}\
 const IT_LAST = new RegExp(`^(.*\\S)[,\\s]+(?:for|on|cho)\\s+((?:${A_THE}\\s+)?[^,:;.!?]{1,40}?)(\\s+${AS_ONE})?\\s*[.!]*$`, 'iu')
 /**
  * What they want of one that waits, where they name it first or last and apart: "the docs one, use topics", "the lamp, tonight",
- * "use dates for the guide". [isIt]: they said THE one, or its topic, so it answers that question; by its agent's name alone the
- * words may be for the agent. Undefined: they do not name it so.
+ * "use dates for the guide". [isIt]: they said THE one, or speak of what is asked ([asks]: the question and its options), so it
+ * answers that. By a name or a topic alone it may be for the agent, or for somebody in the room: "the green box, put it on the
+ * shelf". Undefined: they do not name it so.
  */
-export function saidOfIt(words: string, { topic, agent }: { topic: string; agent: string }): { words: string; isIt: boolean } | undefined {
+export function saidOfIt(words: string, { topic, agent, asks }: { topic: string; agent: string; asks: string }): { words: string; isIt: boolean } | undefined {
   const said = words.normalize('NFC'), topics = new Set(content(topic)), names = new Set(content(agent))
   const of = (clause: string, isOne: boolean, rest: string): { words: string; isIt: boolean } | undefined => {
-    const own = content(clause), byTopic = own.length > 0 && own.every((word) => topics.has(word))
-    if (!own.length || !(byTopic || own.every((word) => names.has(word) || topics.has(word))) || !/\p{L}/u.test(rest)) return undefined
-    return { words: rest.trim(), isIt: byTopic || isOne }
+    const own = content(clause)
+    if (!own.length || !own.every((word) => names.has(word) || topics.has(word)) || !/\p{L}/u.test(rest)) return undefined
+    return { words: rest.trim(), isIt: isOne || shares(rest, asks) }
   }
   const first = IT_FIRST.exec(said), last = IT_LAST.exec(said)
-  return (first && of(first[2]!, first[1] !== undefined || first[3] !== undefined, first[4]!)) ?? (last && of(last[2]!, last[3] !== undefined || /^\s*the\s/i.test(last[2]!), last[1]!)) ?? undefined
+  const isOne = (thing: string | undefined): boolean => thing !== undefined && !/agent/i.test(thing)
+  return (first && of(first[2]!, isOne(first[3]), first[4]!)) ?? (last && of(last[2]!, isOne(last[3]), last[1]!)) ?? undefined
 }
 /** To "Shall I tell Docs: use topics?": no, with or without a reason. What else they want then is another thing. */
 export const beginsNo = (words: string): boolean => isNo(words) || (/^\s*(?:no|nope|nah|không|thôi)\s*[,.!–-]/iu.test(words) && !parted(words).slice(1).some((one) => isOrder(one) || readsAsAnswer(one, '') === 'plain'))

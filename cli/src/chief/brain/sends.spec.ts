@@ -410,7 +410,8 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
 
   it('a choice with a limit goes in their own words, and is that choice to who counts them', async () => {
     for (const [words, options, call] of [['Yes, but not on Friday.', ['Yes, open it', 'Keep it closed'], 0], ['Ừ mở đi, nhưng đừng mở vào thứ Sáu.', ['Mở', 'Chưa mở'], 0], ['No, not before the euros are tested.', ['Yes, open it', 'Keep it closed'], 1], ['Wait until Monday.', ['Yes, open it', 'Keep it closed'], null]] as const) {
-      const d = decisions.add({ kind: 'design', agent: site.id, message: reader.write(site, 'agent', 'Open it?').n, question: 'Open it?', options: [...options], facts: [], spoken: options[0] === 'Mở' ? 'Mở luôn chứ?' : 'Open it?', pick: 0, why: 'x', yes: 0, no: 1 })
+      // Which of the two a yes takes is plain from the options alone.
+      const d = decisions.add({ kind: 'design', agent: site.id, message: reader.write(site, 'agent', 'Open it?').n, question: 'Open it?', options: [...options], facts: [], spoken: options[0] === 'Mở' ? 'Bản beta đã sẵn sàng. Mở cho mọi người tối nay không?' : 'Open it?', pick: 0, why: 'x' })
       talk.line({ touch: 'next', decision: d.id })
       await devices.says()
       await say(words)

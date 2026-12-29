@@ -10,6 +10,8 @@ import { buildersWords, plain, tongueOf, wrongTongue, type Tongue } from './hear
 /** What came of words for one agent, with the name the person knows it by. */
 export interface Told { who: string; ok: boolean; held?: boolean; unknown?: true; reason?: string; name?: true; resting?: true }
 
+/** The capital a sentence begins with, where it goes on inside another. "I" keeps its own. */
+const INSIDE = /^(?!I(?:['’\s]|$))\p{Lu}(?=\p{Ll}|\s)/u
 /** 16 s is the longest clip the Pro has room for: 14 of them at 15 letters a second, as check.ts counts what is spoken. */
 export const MOST_LETTERS = 14 * 15
 
@@ -227,7 +229,7 @@ export const heardSaid = (option: string): string => `${bareOption(option)}?`
 const BOTH_WORDS = 10
 /** Two options asked back in at most ten words, or nothing when they are longer than that. */
 export function bothSaid(options: string[], tongue: Tongue): string | undefined {
-  const inside = (option: string): string => option.replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase())
+  const inside = (option: string): string => option.replace(INSIDE, (first) => first.toLowerCase())
   const each = options.map(bareOption)
   const short = each.map((option) => option.split(/\s*[:;,(–—]\s*| (?:and|but|with|then|và|rồi|nhưng) /)[0])
   const say = ([one, other]: string[]): string => `${one}, ${tongue === 'vi' ? 'hay' : 'or'} ${inside(other)}?`
@@ -271,7 +273,7 @@ export function whichSaid(names: string[], tongue: Tongue): string {
 }
 /** An order for many, said back once with how many get it. */
 export function crowdSaid(n: number, order: string, tongue: Tongue): string {
-  const what = order.trim().replace(/[.!?…]+$/, '').replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase()), count = COUNTS[tongue][n] ?? String(n)
+  const what = order.trim().replace(/[.!?…]+$/, '').replace(INSIDE, (first) => first.toLowerCase()), count = COUNTS[tongue][n] ?? String(n)
   const short = what.length <= 80 ? what : ''
   return tongue === 'vi' ? `Cả ${count}, ${short || 'gửi luôn'} nhé?` : `${n === 2 ? 'Both' : `All ${count}`}, ${short || 'send it'}?`
 }
@@ -282,8 +284,12 @@ export function lostSaid(who: string[], isAnswer: boolean, tongue: Tongue): stri
   const names = list([...new Set(who)], tongue === 'vi' ? 'và' : 'and')
   return tongue === 'vi' ? `[sorry] ${isAnswer ? 'Câu trả lời' : 'Lời nhắn'} cho ${names} chưa tới nơi. Gửi lại nhé?` : `[sorry] Your ${isAnswer ? 'answer' : 'word'} to ${names} did not arrive. Send it again?`
 }
+/** To an answer that names something else as well: whether it is to this. [topic]: as a person says it. */
+export const toSaid = (isYes: boolean, topic: string, tongue: Tongue): string => tongue === 'vi' ? `[curious] ${topic.replace(/^./u, (first) => first.toUpperCase())}: ${isYes ? 'đồng ý' : 'không'}, đúng không?` : `[curious] ${isYes ? 'Yes' : 'No'} to ${topic}?`
+/** What else waits, with the last one before them. [question]: that one's. */
+export const onlyThisSaid = (question: string, tongue: Tongue): string => tongue === 'vi' ? `[cheerful] Hết rồi, chỉ còn việc này: ${question.replace(INSIDE, (first) => first.toLowerCase())}` : `[cheerful] Nothing else. Only this one: ${question.replace(INSIDE, (first) => first.toLowerCase())}`
 /** Whether they want that told to [who], in their own words where those are short. */
-export const tellSaid = (who: string, words: string, tongue: Tongue): string => { const what = words.replace(/[.!?…]+$/, '').replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase()), short = what.length <= 60 ? `: ${what}` : ''; return tongue === 'vi' ? `[curious] Nói ${who}${short} nhé?` : `[curious] Shall I tell ${who}${short}?` }
+export const tellSaid = (who: string, words: string, tongue: Tongue): string => { const what = words.replace(/[.!?…]+$/, '').replace(INSIDE, (first) => first.toLowerCase()), short = what.length <= 60 ? `: ${what}` : ''; return tongue === 'vi' ? `[curious] Nói ${who}${short} nhé?` : `[curious] Shall I tell ${who}${short}?` }
 const VERB = /^(?:add|allow|ask|begin|bring|build|buy|change|check|clean|close|continue|copy|cut|delay|delete|deploy|do|double|drop|finish|fix|give|go|hold|keep|leave|let|make|merge|move|open|pause|pay|pick|play|post|publish|put|raise|remove|rename|replace|restart|run|save|send|set|share|ship|show|skip|start|stay|stop|swap|switch|take|test|try|turn|use|wait|write)(?= |$)/i
 /** Chief's own view, by code: what it would pick, and why. Both were written as the decision was opened. Undefined when they are in
  *  another language than theirs. */
@@ -291,7 +297,7 @@ export function viewSaid(d: { options: string[]; pick: number; why: string }, to
   // An option may be in their own voice: "I'll add the key tonight".
   const option = bareOption(d.options[d.pick]!).replace(/^(?:(?:I|we)(?:['’]ll| will|['’]d| would| can)|let me|let['’]s|(?:tôi|anh|em|chị|mình) sẽ|để (?:tôi|anh|em|chị|mình))\s+(?=\S)/iu, '').replace(/^\p{Ll}/u, (first) => first.toUpperCase()), why = d.why.trim().replace(/([^.!?…])$/, '$1.')
   if (!option || option.length > 80 || why.length > 120 || tongueOf(option) !== tongue || tongueOf(why) !== tongue) return undefined
-  const said = option.replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase())
+  const said = option.replace(INSIDE, (first) => first.toLowerCase())
   return tongue === 'vi' ? `[calm] Nên ${said}. ${why}` : `[calm] I'd ${VERB.test(option) ? '' : 'go with '}${said}. ${why}`
 }
 /** Why they are asked, by code, from what was written as it was opened: why it is theirs, or [ofView] why Chief would pick what it
@@ -360,6 +366,7 @@ export function doneSaid(all: Array<{ who: string; asked: string }>, tongue: Ton
 /** What is said when there is no answer to give. */
 export const SAID = {
   nothing: { en: '[cheerful] Nothing needs you right now.', vi: '[cheerful] Hiện không có gì cần quyết.' },
+  noneLeft: { en: '[cheerful] Nothing is left.', vi: '[cheerful] Hết việc rồi.' },
   noMore: { en: '[calm] That was all.', vi: '[calm] Hết rồi.' },
   later: { en: '[calm] Later, then.', vi: '[calm] Để sau vậy.' },
   sorry: { en: '[curious] Say that once more?', vi: '[curious] Nói lại giúp nhé?' },

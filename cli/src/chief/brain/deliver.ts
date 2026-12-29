@@ -8,6 +8,7 @@ import { isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
 import { against, agrees, chooses, clauses, content, doubts, forbidden, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isYesOrNo, misheard, nearest, optionOf, ordersIt, plain, readsAsAnswer, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysTheRest, saysWhat, shares, takenBack, tellsWhat, theirWords, understood, within, type Put } from './heard.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, SURE } from './names.js'
+import { namesOther } from './other.js'
 import { questionsIn, takesYes } from './speech.js'
 import { untraced } from './steps.js'
 
@@ -83,6 +84,8 @@ export interface Turn {
   onUnclear?: (decision: Decision, option?: number) => void
   /** Told when nobody can say whom they mean, with those it could be. */
   onWhich?: (agents: string[]) => void
+  /** Told when an answer names something else as well: it is asked whether it is to this one. */
+  onOther?: (decision: Decision) => void
   /** Told when an order rests on a word that may have been heard wrong: it goes once they said yes to it. */
   onShaky?: (order: { agents: string[]; message: string; words: string }) => void
   /** Told when an order is for many: it goes once they said yes to that. */
@@ -238,7 +241,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       // asked. Or they said yes to what Chief offered to tell its agent, in the words they had for it.
       const isAbout = shares(said.turn.heard, `${d.question} ${d.options.join(' ')}`)
       // Who says the one, or its topic, and then something, answers that question: "the docs one, use topics".
-      const names = handles(reader.agents()), isIt = (one: Decision): boolean => saidOfIt(said.turn.heard, { topic: one.topic ?? '', agent: names.get(one.agent) ?? '' })?.isIt === true
+      const names = handles(reader.agents()), isIt = (one: Decision): boolean => saidOfIt(said.turn.heard, { topic: one.topic ?? '', agent: names.get(one.agent) ?? '', asks: `${one.question} ${one.options.join(' ')}` })?.isIt === true
       const isNamed = said.turn.isOffered === true || (isIt(d) && decisions.open().every((one) => one.id === d.id || !isIt(one))) || isAbout && how(d) > 0 && decisions.open().every((one) => one.id === d.id || how(one) < how(d))
       // One that is on its way is not sent a second time: a slow agent took six seconds, and they had said it again.
       if (decisions.isAnswering(d.id)) return no(`${d.id} is being given to its agent now. It is not sent twice. Say that it is on its way.`)
@@ -260,6 +263,10 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       const picked = exact ?? (given === undefined || given === null || given === '' ? null
         : optionOf(d.options, String(given)) ?? (/^\d$/.test(String(given)) && d.options[Number(given) - 1] !== undefined ? Number(given) - 1 : undefined))
       const back = 'In their language, say back the one they most likely mean as one short yes-or-no question.'
+      if (asked && !said.turn.isOffered && namesOther(said.turn.heard, d, decisions.open(), reader.agents())) {
+        said.turn.onOther?.(d)
+        return no(`They name something else than ${d.id} in "${said.turn.heard}". Nothing was sent: they are asked whether it is to that.`)
+      }
       if (!said.turn.isOffered && isShaky(said.turn.heard, said.turn.unsure)) {
         said.turn.onUnclear?.(d, picked ?? undefined)
         return no(`One of these words may have been heard wrong: "${said.turn.heard}". Nothing was sent. ${back}`)

@@ -367,7 +367,7 @@ describe('what the person says', () => {
   it('goes to the model with only what has changed since the last time', async () => {
     mind = () => 'Fine.'
     await say('how is it going')
-    await say('and the rest')
+    await say('how is it going with the printer')
     expect(asked[1]).not.toContain('<agents>')
     reader.write(docs, 'agent', 'The page is up.')
     const beta = open(site, 'Open the beta to everyone tonight?')
@@ -675,7 +675,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
 
   it('names nobody when nobody is near it, and never says that it cannot think', async () => {
     mind = searching
-    for (const [words, text] of [["what's the weather", 'I have not seen anything about that.'], ['how much did we spend this month', 'I have not seen anything about that.'], ['tháng này tốn bao nhiêu tiền', 'Chưa thấy gì về việc đó.']] as const) {
+    for (const [words, text] of [['how tall is the tower in Paris', 'I have not seen anything about that.'], ['how much did we spend this month', 'I have not seen anything about that.'], ['tháng này tốn bao nhiêu tiền', 'Chưa thấy gì về việc đó.']] as const) {
       hear(words)
       await pass(12_000)
       expect(last()!.text, words).toContain(text)
@@ -772,7 +772,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     }
     // Once the model says that it was for Chief, it is answered.
     mind = after(8_000, () => 'I only follow your agents, so I do not know.')
-    hear('did you see the match last night?')
+    hear('how tall is the tower in Paris')
     await pass(9_000)
     expect(devices.clips).toMatchObject([{ text: 'I only follow your agents, so I do not know.' }])
   })

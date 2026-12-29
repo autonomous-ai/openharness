@@ -21,7 +21,7 @@ import { openSession, type Session, type SessionOptions } from './session.js'
 import { reason } from './reason.js'
 import { SECOND_MS, SECOND_TOKENS } from './second.js'
 import { LIMITS, openTalk, TALK_HOLDS, type Limits, type Talk } from './talk.js'
-import { AGENTS, DECISIONS, PAGE, TALK_CASES, type TalkCase, type Turn } from './talkCases.js'
+import { COMES, AGENTS, DECISIONS, PAGE, TALK_CASES, type TalkCase, type Turn } from './talkCases.js'
 import { openTools } from './tools.js'
 
 const MINUTE = 60_000
@@ -144,24 +144,32 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
     book, reader, decisions, notes, delivery, devices, session, log, limits: Object.fromEntries(Object.entries(LIMITS).map(([what, ms]) => [what, ms * PATIENCE])) as unknown as Limits,
     reason: (asked) => reason({ ...asked, ...SECOND_TOKENS, access: model, timeoutMs: SECOND_MS, theirs: true }),
   })
+  decisions.follow(() => talk!.changed())
+  talk.line({ pro: true, quiet: false })
+  talk.line({ locked: false })
   const told: Told = { lines: [], wrong: 0, ms: [] }
   try {
     for (const [index, turn] of one.turns.entries()) {
       sent = []
+      // A tap on the light says nothing by itself.
+      if (turn.light) { talk.line({ touch: 'talk' }); told.lines.push('they   (tap the light)'); continue }
       const since = Date.now()
-      voice = turn.tap === undefined ? `v${index}` : undefined
+      voice = turn.say === undefined ? undefined : `v${index}`
       const more = new Promise<ChiefClip | undefined>((done) => { thought = done; setTimeout(() => done(undefined), turn.adds ? SECOND_MS + 2_000 : 0) })
       const said = await new Promise<ChiefClip | 'missed' | 'ended' | undefined>((done) => {
         const late = setTimeout(() => done(undefined), TURN_MS)
         heard = (what) => { clearTimeout(late); done(what) }
+        if (turn.comes) return void decisions.add({ ...COMES, agent: idOf(COMES.agent), message: reader.agent(idOf(COMES.agent))!.last })
         talk!.line(turn.tap !== undefined ? { touch: 'next', decision: decisions.open()[turn.tap]?.id ?? 'none' } : { heard: { id: `v${index}`, text: turn.say! } })
       })
       const ms = Date.now() - since
+      // Nobody answers before a clip is there.
+      await new Promise((done) => setTimeout(done, 20))
       const added = turn.adds ? await more : undefined
       const wrong = faults(turn, said, sent, added)
       told.wrong += wrong.length
       if (turn.say !== undefined) told.ms.push(ms)
-      told.lines.push(`they   ${turn.say ?? `(tap ${turn.tap})`}`, `chief  ${typeof said === 'object' ? said.text : `(${said ?? 'nothing'})`}  ${(ms / 1000).toFixed(1)} s`,
+      told.lines.push(`they   ${turn.say ?? (turn.comes ? '(a decision comes)' : `(tap ${turn.tap})`)}`, `chief  ${typeof said === 'object' ? said.text : `(${said ?? 'nothing'})`}  ${(ms / 1000).toFixed(1)} s`,
         ...(added ? [`then   ${added.text}  ${((Date.now() - since) / 1000).toFixed(1)} s`] : []),
         ...sent.map((one) => `sent   ${one.name}: ${one.text.replace(/\n+/g, ' / ')}`), ...wrong.map((what) => `WRONG  ${what}`))
     }

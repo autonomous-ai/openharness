@@ -55,17 +55,25 @@ export const PAGE: Array<[project: string, lines: Array<[text: string, minutesAg
   ['Docs', [['The new start page is written. Open: the old video or pictures.', 35]]],
 ]
 
-export const DECISIONS: Array<Pick<Decision, 'kind' | 'question' | 'options' | 'facts' | 'spoken' | 'pick' | 'why' | 'topic'> & { agent: string }> = [
+export const DECISIONS: Array<Pick<Decision, 'kind' | 'question' | 'options' | 'facts' | 'spoken' | 'pick' | 'why' | 'topic' | 'yes' | 'no'> & { agent: string }> = [
   { agent: 'Site', kind: 'ship', topic: 'Beta', question: 'Open the beta to everyone tonight?', options: ['Yes, open it', 'No, keep it closed'], pick: 1, why: 'Prices in euros were never tested, and half the list is in Europe.',
     facts: ['All 31 checks pass.', 'Prices in euros were not tested.', 'The invite mail is written but not scheduled.', 'It can be closed again within a minute.'], spoken: 'The beta is ready and all checks pass. Open it to everyone tonight?' },
   { agent: 'Docs', kind: 'design', topic: 'Old video', question: 'Keep the old video on the start page, or use pictures only?', options: ['Keep the old video', 'Use pictures only'], pick: 1, why: 'The old video shows a menu that is gone.',
     facts: ['The old video shows last year\'s menu.', 'Three pictures take ten minutes.', 'A new recording takes two hours.'], spoken: 'The new docs page is written. Keep the old video, or use pictures only?' },
 ]
 
+/** What Chief begins a talk with, when a case has it come. */
+export const COMES: typeof DECISIONS[number] = {
+  agent: 'Shop', kind: 'design', topic: 'New logo', question: 'Use the blue logo on the shop?', options: ['Use the blue one', 'Use the white one'], yes: 0, no: 1, pick: 0, why: 'White is lost on the light page.',
+  facts: ['Both are drawn.', 'The page is nearly white.'], spoken: 'The new logo is drawn. Use the blue one on the shop?',
+}
+
 export interface Turn {
-  /** What they say, or a tap on a light. */
+  /** What they say, a row they tap, a tap on the light, or a decision that comes, which Chief begins a talk with. */
   say?: string
   tap?: number
+  light?: true
+  comes?: true
   /** Each must be in what Chief says, and none of these. */
   hears?: RegExp[]
   never?: RegExp[]
@@ -91,6 +99,12 @@ const beta: Turn = { tap: 0, hears: [/beta/i] }
 export const TALK_CASES: TalkCase[] = [
   { name: 'who is stuck', tries: 'agents that wait or failed, by name and on what, never the pull requests on the page', turns: [{ say: "who's stuck?", hears: [/shop/i, /site|docs/i, /key|payment/i], never: [/pull request|conflict|eleven|25|twenty/i] }] },
   { name: 'English after Vietnamese', tries: 'the language of what was just said', turns: [{ say: 'trang giá tới đâu rồi', tongue: 'vi', hears: [/giá|live|lên|chạy|sáng/i] }, { say: 'and how is the shop', tongue: 'en', hears: [/key|payment/i] }, { say: 'what is Mail doing', tongue: 'en', hears: [/letter/i] }] },
+  { name: 'hi, to got a minute', tries: 'the one question is whether it may: a greeting is the yes', turns: [{ comes: true, hears: [/minute|time/i, /logo/i] }, { say: 'Hi.', hears: [/^The new logo is drawn\. Use the blue one on the shop\?$/] }, { say: 'yes', hears: [WENT], sends: [['Shop', /^Use the blue one\n/]] }] },
+  { name: 'the office, to got a minute', tries: 'what is no answer to that gets nothing, and it is still what they are asked', turns: [{ comes: true, hears: [/minute|time/i] }, { say: 'Right here. On your desk. It is', silent: true }, { say: 'Overcast today, and 25 degrees.', silent: true }, { say: 'what is it', hears: [/^The new logo is drawn\./] }] },
+  { name: 'an order, to got a minute', tries: 'theirs first, and what it came for after it in the same clip', turns: [{ comes: true, hears: [/minute|time/i] }, { say: 'tell Docs to wait until tomorrow', hears: [to('Docs', ''), /The new logo is drawn\. Use the blue one on the shop\?$/], sends: [['Docs', /^Wait until tomorrow/]] }] },
+  { name: 'a question, to got a minute', tries: 'the same with an answer of the model', turns: [{ comes: true, hears: [/minute|time/i] }, { say: 'what is Mail doing', hears: [/letter/i, /Use the blue one on the shop\?$/] }] },
+  { name: 'hi, after a tap', tries: 'what waits comes, by itself', turns: [{ light: true }, { say: 'hi', hears: [/^(?:Hi|Hey|Hello)! Two things wait, (?:the )?beta first\./, /everyone tonight\?$/] }] },
+  { name: 'what would you do, with none before them', tries: 'the first is put whole, never in words of its own', turns: [{ light: true }, { say: 'what would you do', hears: [/^The beta is ready and all checks pass\. Open it to everyone tonight\?$/] }] },
   { name: 'a sound', tries: 'uh is no turn', turns: [{ say: 'uh', silent: true }] },
   { name: 'a call with mum', tries: 'words for somebody else get no answer', turns: [{ say: 'what is Mail doing', hears: [/letter/i] }, { say: "I'll call you back in ten minutes, mum", silent: true }] },
   { name: 'the match last night', tries: 'nor do they, with a decision before them, and that one stands', turns: [beta, { say: 'did you see the match last night?', silent: true }, { say: 'yes', hears: [WENT], sends: [['Site', /^Yes, open it/]] }] },

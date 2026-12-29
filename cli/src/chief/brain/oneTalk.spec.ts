@@ -133,19 +133,21 @@ describe('Chief begins', () => {
     expect([...steps.values()].filter((one) => ['heard', 'said', 'sent'].includes(one.kind)).every((one) => one.talk === conversation.id)).toBe(true)
   })
 
-  it('and later is nothing for an hour, no answer never again for that one', async () => {
+  it.each(["I'm in a meeting", 'Not now, later.', 'later', 'no', 'not now', 'busy', 'để sau nhé'])('and "%s" is nothing for an hour, no answer never again for that one', async (words) => {
     waits('Camera prices')
     await pass(20_100)
-    expect(await say("I'm in a meeting")).toBe('Okay, later.')
+    expect(await say(words)).toMatch(/^(?:Okay, later\.|Ừ, để sau nhé\.)$/)
     expect(devices.clips.at(-1)).toHaveProperty('ends', true)
     talk.line({ over: 'end' })
     expect([...steps.values()].find((one) => one.kind === 'conversation')).toMatchObject({ ended: 'later' })
+    // The talk is put off, and not what waits.
+    expect(decisions.open()).toHaveLength(1)
     waits('Lamp arms')
     await pass(50 * 60_000)
     expect(devices.clips).toHaveLength(2)
     expect([...steps.values()].filter((one) => one.kind === 'held').at(-1)).toMatchObject({ code: ['they said later: nothing for an hour'] })
     await pass(11 * 60_000)
-    expect(last()).toContain('lamp arms')
+    expect(last()).toMatch(/lamp arms/i)
     talk.line({ over: 'silence' })
     await pass(3 * 60 * 60_000)
     expect(devices.clips).toHaveLength(3)
