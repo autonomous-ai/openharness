@@ -29,6 +29,13 @@ export function whatWaits(all: Waits[], tongue: Tongue): string {
   return all.length <= NAMED ? `${upper(n)}: ${named}. Which one first?` : `${upper(n)}. ${upper(named)} matter most. Which ones?`
 }
 
+/** "Three more: the welcome script, the guide structure and the cadence image." */
+export function moreWaits(all: Waits[], tongue: Tongue): string {
+  const named = list(all.slice(0, NAMED).map(({ topic }) => inWords(topic, tongue)), tongue === 'vi' ? 'và' : 'and'), n = count(all.length, tongue)
+  if (tongue === 'vi') return all.length <= NAMED ? `Còn ${n} việc: ${named}.` : `Còn ${n} việc. Gấp nhất là ${named}.`
+  return all.length <= NAMED ? `${upper(n)} more: ${named}.` : `${upper(n)} more. ${upper(named)} matter most.`
+}
+
 const words = (text: string): string[] => plain(text).split(' ').filter((word) => word.length > 1 && !SMALL.has(word))
 const SMALL = new Set('the an of to in on at for and or but not just only with without except about let us do take go talk first second third one ones that this it them all both rest skip leave out say tell me please ok okay yes no what how is are question cái việc và hoặc với của thôi chỉ trừ bỏ qua đi nhé là'.split(' '))
 /** How each of [all] is told from the others: by words of its topic, and of its agent's name. */

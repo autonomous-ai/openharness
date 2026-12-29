@@ -5,7 +5,7 @@
  */
 import type { ChiefState } from '../types.js'
 import { FEELINGS } from './feeling.js'
-import { buildersWords, plain, wrongTongue, type Tongue } from './heard.js'
+import { buildersWords, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
 
 /** What came of words for one agent, with the name the person knows it by. */
 export interface Told { who: string; ok: boolean; held?: boolean; unknown?: true; reason?: string; name?: true; resting?: true }
@@ -274,6 +274,17 @@ export function crowdSaid(n: number, order: string, tongue: Tongue): string {
 }
 /** The agent that may know, offered: a yes to this asks it. */
 export const askSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `Hỏi ${who} nhé?` : `Shall I ask ${who}?`
+/** Whether they want that told to [who], in their own words where those are short. */
+export const tellSaid = (who: string, words: string, tongue: Tongue): string => { const what = words.replace(/[.!?…]+$/, ''), short = what.length <= 60 ? `: ${what}` : ''; return tongue === 'vi' ? `[curious] Nói ${who}${short} nhé?` : `[curious] Shall I tell ${who}${short}?` }
+const VERB = /^(?:add|allow|ask|begin|bring|build|buy|change|check|clean|close|continue|copy|cut|delay|delete|deploy|do|double|drop|finish|fix|give|go|hold|keep|leave|let|make|merge|move|open|pause|pay|pick|play|post|publish|put|raise|remove|rename|replace|restart|run|save|send|set|share|ship|show|skip|start|stay|stop|swap|switch|take|test|try|turn|use|wait|write)(?= |$)/i
+/** Chief's own view, by code: what it would pick, and why. Both were written as the decision was opened. Undefined when they are in
+ *  another language than theirs. */
+export function viewSaid(d: { options: string[]; pick: number; why: string }, tongue: Tongue): string | undefined {
+  const option = bareOption(d.options[d.pick]!), why = d.why.trim().replace(/([^.!?…])$/, '$1.')
+  if (!option || option.length > 80 || why.length > 120 || tongueOf(option) !== tongue || tongueOf(why) !== tongue) return undefined
+  const said = option.replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase())
+  return tongue === 'vi' ? `[calm] Nên ${said}. ${why}` : `[calm] I'd ${VERB.test(option) ? '' : 'go with '}${said}. ${why}`
+}
 const OFFERS = /\b(?:shall|should|can|could|want me to|like me to) (?:I )?(?:go (?:and )?)?ask\b|(?:^|[^\p{L}])hỏi (?=.*(?:nhé|nha|không|chứ)\?$)/iu
 const LATER = /\b(?:later|(?:put|leave) (?:it|this|that) (?:off|for|until|till)|come back to (?:it|this)|another time)\b|(?:để sau|lát nữa|hoãn|để mai|khi khác)/iu
 /** [question] offers to put a decision off, and nothing else. */

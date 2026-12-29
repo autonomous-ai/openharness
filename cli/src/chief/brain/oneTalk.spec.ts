@@ -175,6 +175,30 @@ describe('what waits', () => {
     expect(asked).toEqual([])
   })
 
+  it('and what else waits is told by topic, or brought when it is one', async () => {
+    const all = await there('Welcome script', 'Guide structure', 'Cadence image', 'Lamp arm')
+    talk.line({ touch: 'next', decision: all[3].id })
+    await pass(50)
+    expect(await say('what else is waiting')).toBe('Three more: the welcome script, the guide structure and the cadence image.')
+    expect(await say('the cadence image')).toBe(all[2].spoken)
+    await say('yes')
+    decisions.close(all[0].id, 'moved_on')
+    talk.line({ touch: 'next', decision: all[3].id })
+    await pass(50)
+    expect(await say('and the other one?')).toBe(all[1].spoken)
+    expect(asked).toEqual([])
+  })
+
+  it('and what Chief would do is its pick and why, as they were written, and "do that" sends it', async () => {
+    const password = waits('Lamp password', { options: ['Add it tonight', 'Wait for them'], pick: 0, why: 'Only you have the password', yes: undefined, no: undefined })
+    talk.line({ touch: 'next', decision: password.id })
+    await pass(50)
+    expect(await say('what do you think?')).toBe("I'd add it tonight. Only you have the password.")
+    expect(await say('okay do that')).toMatch(WENT)
+    expect(devices.sends[0].text).toMatch(/^Add it tonight\n/)
+    expect(asked).toEqual([])
+  })
+
   it('and the rest is put off until tomorrow, once they said yes to how many', async () => {
     const all = await there('Camera prices', 'Lamp arms', 'Shop colours', 'Launch mails')
     talk.line({ touch: 'talk' })

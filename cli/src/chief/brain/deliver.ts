@@ -217,8 +217,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       // "Yes" is about what they were just asked. For any other decision their words have to say which.
       const about = `${d.question} ${d.options.join(' ')} ${d.spoken} ${name}`
       const asked = said.turn.table === d.id
-      const how = (one: Decision): number => { const known = new Set(content(`${one.question} ${one.options.join(' ')} ${one.spoken} ${reader.agent(one.agent)?.name ?? ''}`)); return new Set(content(said.turn.heard).filter((word) => known.has(word))).size }
-      const isNamed = how(d) > 0 && decisions.open().every((one) => one.id === d.id || how(one) < how(d))
+      const how = (one: Decision): number => { const known = new Set(content(`${one.question} ${one.options.join(' ')} ${one.spoken} ${one.topic ?? ''} ${reader.agent(one.agent)?.name ?? ''}`)); return new Set(content(said.turn.heard).filter((word) => known.has(word))).size }
+      // Or they said yes to what Chief offered to tell its agent, in the words they had for it.
+      const isNamed = said.turn.isOffered === true || how(d) > 0 && decisions.open().every((one) => one.id === d.id || how(one) < how(d))
       // One that is on its way is not sent a second time: a slow agent took six seconds, and they had said it again.
       if (decisions.isAnswering(d.id)) return no(`${d.id} is being given to its agent now. It is not sent twice. Say that it is on its way.`)
       if (!asked && !isNamed) {
@@ -240,7 +241,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
         : optionOf(d.options, String(given)) ?? (/^\d$/.test(String(given)) && d.options[Number(given) - 1] !== undefined ? Number(given) - 1 : undefined))
       const back = 'In their language, say back the one they most likely mean as one short yes-or-no question.'
       if (picked === undefined) return no(`option is one of: ${d.options.map((option) => `"${option}"`).join(', ')}. Leave it out when they want something else. Nothing was sent.`)
-      if (exact === undefined && !isYesOrNo(words)) {
+      if (exact === undefined && !isYesOrNo(words) && !said.turn.isOffered) {
         // The owner said "Drop the music", it was heard as "Trouble music on block", and that went to the agent (2026-12-29).
         const other = misheard(d.options, words)
         const near = async (): Promise<string> => (await reader.read(d.agent, { before: d.message + 1, limit: 6 })).map((message) => message.text.slice(0, 2_000)).join(' ')
@@ -266,7 +267,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       const option = picked === null || isTurned ? undefined : d.options[picked]
       const heard = `${d.spoken} ${said.turn.before} ${said.turn.heard}`
       const isTold = option === undefined || within(option, heard)
-      const all = { heard: said.turn.heard, words, why: input.reason }
+      const all = { heard: said.turn.isOffered ? said.turn.earlier ?? said.turn.heard : said.turn.heard, words, why: input.reason }
       if (isTold && option !== undefined) return give(said.turn, d, picked, { first: option, ...all })
       if (!saysWhat(words) || (option !== undefined && onScreen(d.agent))) return no(`"${option ?? words}" is more than they were told, or tells the agent nothing. Nothing was sent. ${back}`)
       return give(said.turn, d, isTurned ? null : picked, { first: isTurned ? theirs_ : words, ...all })

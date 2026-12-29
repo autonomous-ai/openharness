@@ -21,7 +21,7 @@ import { alike, isOpen } from './check.js'
 import { LATER_MS, type Decisions } from './decisions.js'
 import type { Again, Delivery, Sent, Turn } from './deliver.js'
 import {
-  asksBackground, asksOptions, asksPicture, asksSent, asksStatus, asksView, content, doubts, chosenOf, forbidden, isAnswer, isForChief, isHum, isNo, isNoise, isOrder, isOwnAnswer, isQuestion, isRetry, isTold, isYes, isYesOrNo, meant, misheard, needsThought, optionOf, ordersIt, plain, readsAsAnswer, saysBye, saysThanks, shortOf, tongueOf, understood, viewOf, wantsAsked, wantsMore, within, wrongTongue,
+  asksBackground, asksElse, asksOptions, asksPicture, asksSent, asksStatus, asksView, asksViewOf, content, doubts, chosenOf, forbidden, isAnswer, isForChief, isHum, isNo, isNoise, isOrder, isOwnAnswer, isQuestion, isRetry, isTold, isYes, isYesOrNo, meant, misheard, needsThought, optionOf, ordersIt, plain, readsAsAnswer, saidOf, saysBye, saysThanks, saysWhat, shortOf, tongueOf, understood, viewOf, wantsAsked, wantsMore, within, wrongTongue,
   type Choice, type Put, type Tongue,
 } from './heard.js'
 import { openFeelings } from './feeling.js'
@@ -31,11 +31,11 @@ import { BUSY_MS, isBusy, openingSaid, openOpening, wantsIt, type Begun } from '
 import { holdLooks } from './reason.js'
 import { openSecond, type Reason } from './second.js'
 import { SessionFailed, type Run, type Session } from './session.js'
-import { aloud, arrivedSaid, askSaid, asksEither, backSaid, bareOption, behindSaid, bothSaid, countSaid, crowdSaid, doneSaid, few, glanceSaid, heardSaid, inTongue, nothingSaid, notPlain, offersLater, offersToAsk, optionsSaid, outcomeSaid, plainest, questionsIn, sayable, saysAgain, saysUnseen, sentences, takesYes, tellsNothingNew, whichSaid, wholeSoFar, withoutClaims, BYES, FEW, MOMENTS, MORE, MOST_LETTERS, SAID, type Behind } from './speech.js'
+import { aloud, arrivedSaid, askSaid, asksEither, backSaid, bareOption, behindSaid, bothSaid, countSaid, crowdSaid, doneSaid, few, glanceSaid, heardSaid, inTongue, nothingSaid, notPlain, offersLater, offersToAsk, optionsSaid, outcomeSaid, plainest, questionsIn, sayable, saysAgain, saysUnseen, sentences, takesYes, tellSaid, viewSaid, tellsNothingNew, whichSaid, wholeSoFar, withoutClaims, BYES, FEW, MOMENTS, MORE, MOST_LETTERS, SAID, type Behind } from './speech.js'
 import { untraced } from './steps.js'
 import { openVoice, type Clip } from './voice.js'
 import { loudness, setLoudness, type Loudness } from './volume.js'
-import { picked, putOffUntil, restSaid, wantsTopic, whatWaits, type Waits } from './waiting.js'
+import { moreWaits, picked, putOffUntil, restSaid, wantsTopic, whatWaits, type Waits } from './waiting.js'
 import { laterAt, timeIn, whenSaid } from './when.js'
 
 export interface Talk {
@@ -575,6 +575,15 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return found.length === 1 ? found[0] : undefined
   }
 
+  /** The one decision they name that was not just put to them, and what they say of it. Not a question, nor an order for an agent. */
+  const saidOfOne = (heard: string, asked: Decision | undefined, named: Mention[]): { d: Decision; words: string } | undefined => {
+    if (isQuestion(heard) || isForChief(heard) || isOrder(heard) || doubts(heard)) return undefined
+    const topic = wantsTopic(waits(), heard)
+    const found = decisions.open().filter((d) => d.id !== asked?.id && (d.id === topic || named.some((one) => one.agent.id === d.agent)))
+    const words = found.length === 1 ? saidOf(heard, [found[0].topic ?? '', nameOf(found[0].agent), ...named.map((one) => one.heard)]) : ''
+    return saysWhat(words) ? { d: found[0], words } : undefined
+  }
+
   /** What code can say of what they asked, when the model is late, fails, or wrote nothing to be heard: what the agent they ask
    *  about does, or did last. */
   const known = async (turn: Answering): Promise<string | undefined> => {
@@ -674,7 +683,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (offer && wantsAsked(heard)) {
       turn.earlier = offer.words
       turn.isOffered = true
-      if ((await delivery.tell(turn, { agents: [nameOf(offer.agent)], message: offer.words, words: heard })).ok) return did('they want it asked: their question goes to that agent, in their own words', () => finish(turn, ''))
+      const given = offer.decision ? await delivery.decide(turn, { decision: offer.decision, words: offer.words }) : await delivery.tell(turn, { agents: [nameOf(offer.agent)], message: offer.words, words: heard })
+      if (given.ok) return did('they want it asked, or told: it goes to that agent in their own words', () => finish(turn, ''))
     } else if (offer && isNo(heard)) return did('they do not want it asked', () => finish(turn, SAID.okay[tongue]))
     const elsewhere = (): Promise<true> => did('they have answered it at another computer: nothing is sent', () => finish(turn, SAID.elsewhere[tongue]))
     // A yes is no answer to "What would you like instead?": they are asked again, with what there is to choose from.
@@ -735,6 +745,22 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       const own = await delivery.decide(turn, { decision: theirs.d.id, option: theirs.d.options[theirs.option], words: heard })
       if (own.ok) return did(`they named that one, and chose "${theirs.d.options[theirs.option]}"`, () => finish(turn, ''))
       if (own.elsewhere) return elsewhere()
+    }
+    // "The docs one, use topics": none of its options, and an answer all the same.
+    const one = saidOfOne(heard, asked, named)
+    if (one && readsAsAnswer(one.words, '') === 'plain') {
+      const own = await delivery.decide(turn, { decision: one.d.id, words: heard })
+      if (own.ok) return did('they named that one, and say what they want of it: it goes in their own words', () => finish(turn, ''))
+      if (own.elsewhere) return elsewhere()
+    }
+    if (asked && asksViewOf(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.topic ?? ''} ${nameOf(asked.agent)}`)) {
+      const view = viewSaid(asked, tongue)
+      if (view) return did(`they ask what Chief would do: its pick and why, written as it was opened. A "do that" now means "${asked.options[asked.pick]}"`, () => finish(turn, view, { view: true, put: { option: asked.pick, how: 'view' }, asks: asked.id }))
+    }
+    if (asksElse(heard)) {
+      const others = waits().filter(({ id }) => id !== asked?.id && !queue.includes(id))
+      if (others.length > 1) return did('they ask what else waits: by topic', () => finish(turn, moreWaits(others, tongue), { picks: others.map(({ id }) => id), asks: asked?.id }))
+      if (others.length === 1) { turn.spoken = true; return did('they ask what else waits: that is one, and it is brought', () => bring(openOf([others[0].id]), '', { answers: turn.id, from: turn.step })) }
     }
     const loud = loudness(heard, asked, named.length > 0 || isOrder(heard))
     if (loud) return did('they speak of how loud Chief is: it is set, then said', () => turnUp(turn, loud))
@@ -907,6 +933,12 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       }
       // Nothing but a question is said to an answer or an order that nothing was done with.
       if (acting || maybe) reply.text = questionsIn(reply.text)
+      // They spoke of one that waits, and nothing went: no sentence that states anything is said. They are asked whether it goes.
+      const one = maybe && !reply.text ? saidOfOne(heard, asked, mentioned(reader.agents(), heard)) : undefined
+      if (one) {
+        code.push('it called no tool, so nothing went: they are asked whether that is for the agent')
+        return await finish(turn, tellSaid(nameOf(one.d.agent), one.words, tongue), { offer: { agent: one.d.agent, words: one.words, decision: one.d.id }, heardBySession: true })
+      }
       if (!reply.text) {
         log('talk: the model did nothing with an answer or an order, or said it had done what it had not')
         code.push('it called no tool, so nothing was done, and it is asked once more')
@@ -972,7 +1004,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const acting = (asked !== undefined && isAnswer(asked, heard) && !doubts(heard)) || isOrder(heard) || earlier !== undefined
     if (acting || isQuestion(heard) || isForChief(heard)) return { acting, maybe: false }
     const names = mentioned(reader.agents(), heard).map((one) => one.heard)
-    return { acting, maybe: (names.length > 0 || wantsTopic(waits(), heard) !== undefined) && ordersIt(heard, names) }
+    return { acting, maybe: ((names.length > 0 || wantsTopic(waits(), heard) !== undefined) && ordersIt(heard, names)) || saidOfOne(heard, asked, mentioned(reader.agents(), heard)) !== undefined }
   }
   /** Their order that Chief asked back about, when these words answer that. */
   const unfinished = (): string | undefined => {

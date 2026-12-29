@@ -196,8 +196,12 @@ describe('a decision', () => {
     mind = () => 'All 31 checks pass. Open it tonight?'
     await say('how many checks did it pass')
     expect(asked[0]).not.toMatch(/Euros are untested|own view/)
+    // Asked for that and nothing else, code says it as it was written.
+    expect((await say('what would you do')).text).toBe("I'd keep it closed. Euros are untested.")
+    expect(asked).toHaveLength(1)
+    // With more to it, the model is told what it is.
     mind = () => 'I would keep it closed: euros are untested.'
-    await say('what would you do')
+    await say('what would you do about the Friday launch')
     expect(asked[1]).toContain(`On ${beta.id} your own view is "Keep it closed": Euros are untested.`)
   })
 
@@ -206,7 +210,8 @@ describe('a decision', () => {
     await tap()
     mind = () => 'I would hold the four and merge the rest: they undo each other. Hold them, or merge all?'
     // Its view is the last thing said, with no question after it that a yes could be to.
-    expect(await say('what do you think?')).toMatchObject({ text: 'I would hold the four and merge the rest: they undo each other.' })
+    expect(await say('what do you think?')).toMatchObject({ text: "I'd hold the four and merge the rest. They undo each other." })
+    expect(await say('what do you think about the clash on Friday?')).toMatchObject({ text: 'I would hold the four and merge the rest: they undo each other.' })
     expect(await say('okay do that')).toMatchObject({ text: expect.stringMatching(WENT) })
     expect(asked).toHaveLength(1)
     expect(devices.sends).toEqual([{ agentId: site.id, text: 'Hold the four and merge the rest\n\nThat is my answer to "Four of the changes clash. Hold them, or merge all?" What I said aloud to Chief: "okay do that"' }])
@@ -1483,7 +1488,7 @@ describe('a second thought behind the answer', () => {
     const beta = open(site, 'Open the beta to everyone tonight?')
     await tap()
     mind = () => 'I would keep it closed: euros are untested.'
-    const quick = await say('what would you do')
+    const quick = await say('what would you do about the Friday launch')
     const { found: write, text } = await thought()
     expect(text).toContain('They asked for your view.')
     talk.line({ said: { id: quick.id, ok: true } })

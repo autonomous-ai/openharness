@@ -55,8 +55,8 @@ export interface Stands {
   put?: Put
   /** The decision its question is about. */
   asks?: string
-  /** The agent it offers to ask, and the question of theirs that nobody had answered. */
-  offer?: { agent: string; words: string }
+  /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */
+  offer?: { agent: string; words: string; decision?: string }
   /** It asked the decision's options back. */
   isBack?: boolean
   /** The decision it offered to put off. */
