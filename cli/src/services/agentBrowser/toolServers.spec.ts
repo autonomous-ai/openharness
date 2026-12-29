@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { MAX_WAITING, runLimitMs, TEXT_MS, ToolServers, WINDOW_MS, type ToolChild } from './toolServers.js'
@@ -566,6 +567,14 @@ describe('ToolServers', () => {
       await reply(child, child.lines[0]!.id, { result: 'typed' })
       expect(silent.value).toBe('unknown')
       expect(child.kill).not.toHaveBeenCalled()
+    })
+
+    // Its looks take at most 200 ms each (browser-tools-lib.mjs): its refusal reaches the shaper well inside its wait,
+    // so the keys go then, not after the shaper gave up and sent none.
+    it('the tool server bounds a text at 500 ms of its own, a third of the daemon\'s wait', () => {
+      const tools = readFileSync(new URL('../../../assets/browser/browser-tools.mjs', import.meta.url), 'utf8')
+      expect(/^const TEXT_MS = ([\d_]+)$/m.exec(tools)?.[1]).toBe('500')
+      expect(TEXT_MS).toBe(1_500)
     })
 
     // A tool server that stopped reading never gets more text than this to hold.
