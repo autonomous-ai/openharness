@@ -23,7 +23,8 @@ verbs (`agentClient/daemon.ts`), and a client of the devices' own listener (`ser
 down the light is dim, Live works, and every agent works as before.
 
 The devices process starts Chief once a Pro whose hello says `chief` is on the cable (`chief/host.ts`), keeps it running
-when the Pro is unplugged, and stops it as it stops. One runs per computer, for the account that is signed in.
+when the Pro is unplugged, and stops it as it stops. One runs per computer, for the account that is signed in, and they are
+one Chief to the person ([One Chief, every computer](#one-chief-every-computer)).
 
 ## What code decides, never the model
 
@@ -76,6 +77,9 @@ Devices to Chief, as lines of the stream `{"type":"chief"}`, one open at a time:
 | `{"heard":{"id":"<voice>","text":"…"}}` | What the person said. Empty text: nothing was made out, and the devices have ended it on the Pro (`missed`): a `chiefSay` for it is 409. |
 | `{"touch":"next","light":0}`, `{"touch":"later"}`, `{"touch":"stop"}` | The controls above. `next` has `agent` when it is about one. |
 | `{"said":{"id":7,"ok":true}}` | What came of a `chiefSay`. |
+| `{"thinks":true,"from":"<ISO>"}` | Whether this computer's Chief is the one that thinks, and from when on: what is older was thought about elsewhere. |
+| `{"shared":true}` | Another computer's lines were written in Chief's files. |
+| `{"taken":"d142-k3f"}` | It is being answered on another computer. |
 
 Chief to devices:
 
@@ -85,6 +89,8 @@ Chief to devices:
 | `{"type":"chiefSay","id":7,"text":"…","answers":"<voice>","listen":true}` | 200 taken, and one `said` line tells what came of it; 409 no Pro, asleep or already speaking. No `answers`: Chief speaks first, and 409 while quiet, unless it follows a `next`. With it, 409 once the person said something newer. `id` from 1 to 2147483647. |
 | `{"type":"chiefEnd","missed":true}` | `missed` when what was heard was only a sound ("uh"): passed on in `chief.end`. |
 | `{"type":"chiefKeys","ids":["…"]}` | Live's order, the agent the person wrote to last first, on any computer: 100 at most, as a Pro holds. One spoken to from the Pro goes first at once. |
+| `{"type":"chiefWrote","to":"<ISO>"}` | Chief wrote in its files, and has thought about everything until then. |
+| `{"type":"chiefTake","id":"d142-k3f"}` | `{"ok":true}`: the person's words for it may go. `{"ok":false}`: they answered it on another computer. |
 | `{"type":"chiefSend","agentId":"…","text":"…"}` | `{"ok":true,"held":false}` once the agent took it (the green light follows), `held` when it waits for the agent's turn to end; `{"ok":false,"reason":"…"}`. |
 
 ## Chief's process
@@ -149,6 +155,74 @@ What leaves the computer, where it goes and how long it is kept: [Behind the sig
 the person told so before Chief first reads.
 
 Limits: 1,000 agents, 49 open decisions, 8 reads at once, 60,000 tokens a batch, 16 s of speech.
+
+## One Chief, every computer
+
+The person has one Chief, whichever computer their Pro is plugged into (AGENTS.md, standard 14). What it remembers is on
+each of their own computers that is on. What agents wrote is not copied: every computer reads that itself.
+
+**What is copied, and who wins**
+
+| What | How two copies join |
+|---|---|
+| `decisions.jsonl` | Every line of every computer. Of one decision's lines, what the person said to Chief stands; with none, the newest. |
+| `talk.jsonl` | Every line, by its time. |
+| `rules.jsonl`: a line each time a rule is kept or dropped | Every line. The newest word on a rule stands. `rules.md` is written from it, and what the person changed there by hand is taken up. |
+| `page.md` | The newest. A Chief that thinks keeps its own. |
+| `harness chief forget` | It goes to every computer: what was written before it is deleted there, and taken from nobody again. |
+
+- **A line is known by where it was written:** `on`, eight letters made with the folder that name no computer; `n`, 1, 2, 3
+  there; `w`, when, never before the line it changes. A computer says how far it has each `on` and is given what comes after,
+  in order, so a line sent twice is one. A decision's id ends in its computer's letters, `d142-k3f`: no two share one.
+- **A message's number is each computer's own**, as each counts what it read. So a decision says which message it `saw` by
+  its time and a digest of its words, and every computer finds it in what it read itself. Until it has read that agent, the
+  decision waits there unseen.
+
+**How it travels.** From devices process to devices process, sealed end to end, in the request their notices already take
+between the account's computers (`notice_post`, here with `{"chief":…}`). The core routes that by its name and reads nothing
+of it, so nothing is new there. It is taken only from another computer of the account that is pinned here: never a shared
+one, a guest or a phone. The relay passes it on and keeps nothing.
+
+**When.** Within half a second of a line; as a Pro says hello, before Chief is up; as a computer comes back; and every ten
+minutes, for what was missed. Every computer that is on takes a copy, with a Pro or without: the one they sit down at next
+knows it all, also when the last one is closed by then. On one that has no device this starts the devices process, about
+30 MB.
+
+**One thinks.** Every Chief reads the agents. One looks and thinks: the one whose Pro came last. The others rest: they show
+its decisions, talk with the person and take their answers, and it hears of those as of its own. It says it is there every
+30 s; silent for 90 s, or out of reach, it is over, and the next one thinks, from where it had thought to.
+
+**Never twice.** Before words for a decision go to an agent, the other Chiefs at work are asked for it, 700 ms at most, and
+hold it from then on. Of two at the same moment the earlier goes, and the other tells the person that it is answered. A
+computer that does not answer in that time stops nothing.
+
+**Offline**
+
+- *Another computer is off:* it is given what it lacks when it is back, by any computer where Chief runs.
+- *The one they left is off, and this one never had a copy:* Chief starts from the agents' last day, and joins what they
+  decided when that computer is on.
+- *Two Pros on computers that cannot reach each other:* each Chief thinks and answers. Joined again, both logs are kept
+  whole. Of two open decisions on one message the older stays; if both were answered, the agent had both, and the later
+  stands.
+
+**The design check** ([rules](../../../docs/feature-design-rules.md)):
+
+1. Growth: a decision is about 5 KB over its life, so 50 a day are 90 MB a year, a tenth of that as it travels; kept, as
+   Chief learns from them. Talk 30 days; rules a few hundred lines; the page one copy. A purged agent's decisions stay.
+2. Concurrency: every file but the page only grows, and a line is written whole. A computer's own lines are written by its
+   Chief, the others' by its devices process. The one rewrite, of talk past 30 days, holds a lock both take.
+3. Read cost: what comes after what the other has, found by a mark each megabyte: a line is one small request and its
+   answer. A year for a new computer is about 40 requests of 256 KB.
+4. Scale: 16 computers, as notices have. A line of 16 KB, a frame of 256 KB. The log says how far behind a computer was.
+5. Compatibility: a Harness from before this refuses the request, and is asked again when it is next back. A line is kept
+   and passed on as it came, with what a newer Chief wrote in it.
+6. Migration and rollback: lines from before are given `on`, `n` and `w`, and ids their letters, once. A Chief from before
+   reads the file as it did, by the last line of an id.
+7. Audience: the account's own computers, asked at each request (`noticeSender`). `forget` reaches each copy.
+8. Identity: each computer's own, as its notices. Another account signed in has another folder.
+9. Failure: Chief works on alone, and the log says once that a computer could not be reached. Nothing waits for another
+   computer but words for an agent, for 700 ms.
+10. Platforms: macOS, Linux and Windows the same.
 
 ## Behind the sign-in
 
