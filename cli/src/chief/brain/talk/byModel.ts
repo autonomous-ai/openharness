@@ -7,6 +7,7 @@ import { mentioned, named } from '../names.js'
 import { nearTo } from '../near.js'
 import { inWords, wantsTopic } from '../picking.js'
 import { SessionFailed, type Run } from '../session.js'
+import { questionOf } from '../sound.js'
 import { aloud, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, MORE, MOST_LETTERS, notPlain, offersToAsk, once, optionsSaid, plainest, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, tellSaid, tellsNothingNew, whichSaid, wholeSoFar, withoutClaims } from '../speech.js'
 import { speaksOfIt } from '../could.js'
 import { undoneIn, undoneSaid } from '../undone.js'
@@ -321,6 +322,8 @@ export function openByModel(talk: Talking): ByModel {
     reply.text = few(whole, wantsMore(heard) ? MORE : background ? { sentences: 3, letters: 170 } : FEW, turn.words)
     if (reply.text.length + turn.words.length < whole.length - 1) code.push('shortened to what they listen to')
     if (turn.spoken && reply.text) code.push('what it wrote after that is not said')
+    // They know now what it is about: with the question behind it their "yes" is to that.
+    if (background && !turn.spoken && reply.text && !`${turn.words} ${reply.text}`.includes('?') && !wrongTongue(asked!.spoken, talk.tongue)) reply.text = `${reply.text} ${questionOf(asked!.spoken)}`.trim()
     // It meant nothing to be heard, and there was nothing to do: they spoke to somebody else. That gets no answer, and what is
     // left of the time to speak goes on.
     if (!whole && (reply.isMarked || turn.mayBeCall) && (!turn.clip || turn.clip.text === turn.held) && !turn.spoken && !did() && !acting && (!turn.isRefused || turn.mayBeCall)) {

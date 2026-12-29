@@ -187,6 +187,18 @@ describe('"what is that for?"', () => {
     // The model has it too, whatever they ask.
     expect(asked.at(-1)).toContain(`What it is: ${ABOUT}`)
   })
+  it('where the model only tells, its question comes after it, so that a yes is to that', async () => {
+    mind = () => '<say>[calm] Your shop takes real cards, and the tests must not.</say>'
+    const d = await put(ABOUT)
+    await say('what is that for')
+    expect(await say("I don't get it")).toBe('Your shop takes real cards, and the tests must not. Get it?')
+    await say('yes')
+    expect(decisions.get(d.id)!.call).toBe(0)
+    // Not in another language than theirs.
+    mind = () => '<say>[calm] Đó là chìa khoá để chạy thử cửa hàng.</say>'
+    await put(ABOUT)
+    expect(await say('cái này để làm gì vậy')).toBe('Đó là chìa khoá để chạy thử cửa hàng.')
+  })
   it('in their language alone', async () => {
     mind = () => '<say>[calm] Đó là chìa khoá để chạy thử cửa hàng. Lấy nhé?</say>'
     await put(ABOUT)
