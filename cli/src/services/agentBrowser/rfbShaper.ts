@@ -36,10 +36,10 @@ const MAX_MESSAGE = 8 + 256 * 1024
  * The viewer's committed input-method text (#6424), one message of a private type: u8 type, u8 padding, u16 length,
  * then that many bytes of UTF-8. Xvnc puts a keysym it lacks on a spare keycode and reuses the oldest once none is
  * left, and Chrome reads a reused keycode by its old symbol. ASCII and the keymap's letters (keymap.mjs, loaded into
- * Xvnc before Chrome starts) are on keycodes Xvnc never reuses, so they go as keys wherever the focus is. Any other text
- * (Chinese, Japanese, Korean, emoji, other scripts) goes to the tool server, which inserts it into the page when the
- * person's input says the focus is there, and else is sent as keys: Chinese, Japanese, Korean and emoji go to the
- * page, not to a window of the browser's own over it. No client message in rfbproto's registry uses 200
+ * Xvnc before Chrome starts) are on keycodes Xvnc never reuses, so they go as keys wherever the focus is. Any other
+ * text (Chinese, Japanese, Korean, emoji, other scripts) goes to the tool server, which inserts it when the person's
+ * input says the focus is in the page, else it is sent as keys: Chinese, Japanese, Korean and emoji go to the page,
+ * not to a window of the browser's own over it. No client message in rfbproto's registry uses 200
  * (github.com/rfbproto/rfbproto, "Client to Server Messages"). It never reaches Xvnc, which would close on a type it
  * does not know.
  */
@@ -58,9 +58,11 @@ const MODIFIERS = new Map([
   [0xffe1, 'shift'], [0xffe2, 'shift'], [0xffe3, 'ctrl'], [0xffe4, 'ctrl'],
   [0xffe7, 'alt'], [0xffe8, 'alt'], [0xffe9, 'alt'], [0xffea, 'alt'],
 ])
-/** Keys named in LEAVES_PAGE other than letters, digits and F-keys; Shift+Tab is ISO_Left_Tab. */
-/** The keys that open Chrome's find box, or keep it open; Escape closes it. */
+/** The keys that open Chrome's find box, or keep it open. Escape in the page does not close it; a key to another tab
+ *  takes it from view. */
 const FINDS = new Set(['ctrl+f', 'f3', 'shift+f3', 'ctrl+g', 'ctrl+shift+g'])
+const TAB_SWITCHES = new Set(['ctrl+tab', 'ctrl+shift+tab', 'ctrl+page_up', 'ctrl+page_down', ...'123456789'.split('').map(n => `ctrl+${n}`)])
+/** Keys named in LEAVES_PAGE other than letters, digits and F-keys; Shift+Tab is ISO_Left_Tab. */
 const KEY_NAMES = new Map([
   [0xff09, 'tab'], [0xfe20, 'tab'], [0xff1b, 'escape'], [0xff55, 'page_up'], [0xff56, 'page_down'], [0xffff, 'delete'],
   [0xff61, 'print'], [0x1008ff1b, 'search'], [0x1008ff56, 'close'], [0x1008ff68, 'new'],
@@ -300,7 +302,7 @@ export class RfbShaper {
       return
     }
     if (down && FINDS.has(chord(this.held, sym))) this.findOpen = true
-    else if (down && KEY_NAMES.get(sym) === 'escape') this.findOpen = false
+    else if (down && TAB_SWITCHES.has(chord(this.held, sym))) this.findOpen = false
     if (down && this.at) {
       if (LEAVES_PAGE.has(chord(this.held, sym))) this.at = undefined
       else if (KEY_NAMES.get(sym) === 'tab') this.at.tabbed = true

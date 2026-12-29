@@ -145,8 +145,9 @@ const LOOK_MS = 200
 /** Past this many tabs a text is refused rather than look at each (a session per tab, a window per page). */
 const TABS_MAX = 32
 /**
- * How far below the toolbars Chrome's find box reaches, in the right half of its window: the box (FindBarView, one
- * text field in a padded bar) is well under this at the default font; the margin covers its shadow and a larger font.
+ * How far below the toolbars Chrome's find box reaches, across the whole window: Chrome moves the box left for a
+ * sign-in button, a right-to-left language, a narrow window or a match under it. The box (FindBarView, one text field
+ * in a padded bar) measured about 48 px at the default font; the margin covers its shadow and a larger font.
  */
 const FIND_STRIP = 64
 
@@ -223,7 +224,7 @@ export function typeWithin({ targets, pages, open }, text, at, ms) {
       if (!seen) return 'refused'
       const { bounds: b, toolbars, field } = seen
       const inPage = at.x >= b.left && at.x < b.left + b.width && at.y >= b.top + toolbars && at.y < b.top + b.height
-      const inFind = at.findOpen && at.y < b.top + toolbars + FIND_STRIP && at.x >= b.left + b.width / 2
+      const inFind = at.findOpen && at.y < b.top + toolbars + FIND_STRIP
       if (!inPage || inFind || (at.tabbed && !field) || state !== 'looking') return 'refused'
       state = 'sent'
       await send(tab, 'Input.insertText', { text })
