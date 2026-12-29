@@ -121,7 +121,7 @@ bool audio_capture_init(void)
     return true;
 }
 
-// ES8311 speaker path for the notification beep (beep_tone.c), written 20 ms at a time. It shares the I2S and the I2C
+// ES8311 speaker path for the notification beep (beep_tone.c) and Chief's words, written 20 ms at a time. It shares the I2S and the I2C
 // bus with the microphone.
 #define TONE_BLOCK_SAMPLES (AUDIO_SAMPLE_RATE / 50)
 // Below full scale: board V3 lost all power ~175 ms into a beep at volume 100 (2026-12-07), as the amp's draw grows
@@ -152,43 +152,48 @@ static int16_t s_tone[TONE_BLOCK_SAMPLES];
 // Each step's crumb goes to RTC memory before the step runs (a few stores, no log line), so the next boot after a
 // hang names the step that never finished; "beep.done" afterwards keeps a later reset from being blamed on the beep.
 static const int16_t *s_clip;
-static atomic_uint s_samples, s_speech_level;
+static atomic_uint s_have, s_speech_level;   // the clip's samples so far
+static atomic_bool s_speaking, s_whole, s_silenced, s_played;
 unsigned audio_speech_level(void) { return atomic_load(&s_speech_level); }
-static atomic_bool s_silenced, s_played;
-
-bool audio_speaking(void) { return atomic_load(&s_samples) != 0; }
+bool audio_speaking(void) { return atomic_load(&s_speaking); }
 bool audio_played(void) { return !audio_speaking() && atomic_load(&s_played); }
 void audio_silence(void) { atomic_store(&s_silenced, true); }
 
-// Only the cable reader offers a clip. The last write releases the shared PSRAM buffer.
-bool audio_speak(const int16_t *samples, uint32_t count)
+// Only the cable reader offers a clip and adds to it. The end of the last write releases the shared PSRAM buffer.
+bool audio_speak(const int16_t *samples, uint32_t count, bool whole)
 {
     if (!s_beep_task || s_open || !samples || !count || audio_speaking() || audio_beep_active()) return false;
     s_clip = samples;
     atomic_store(&s_played, false);
     atomic_store(&s_silenced, false);
-    atomic_store(&s_samples, count);
+    audio_speak_more(count, whole);
+    atomic_store(&s_speaking, true);
     xTaskNotifyGive(s_beep_task);
     return true;
 }
 
-// A clip's highest sample and its rms, of 32768.
-static void loudness(const int16_t *pcm, unsigned count, unsigned *peak, unsigned *rms)
+void audio_speak_more(uint32_t count, bool whole)
 {
-    uint64_t sum = 0;
-    unsigned top = 0;
-    for (unsigned i = 0; i < count; i++) {
-        const int sample = pcm[i];
+    atomic_store(&s_have, count);   // first how many, then that they are all: whoever reads them turns it round
+    atomic_store(&s_whole, whole);
+}
+
+// What is known of a clip's sound so far: its highest sample and its rms, of 32768.
+typedef struct { uint64_t sum; unsigned seen, peak, rms; } sound_t;
+static void sound_heard(sound_t *sound, unsigned have)
+{
+    if (sound->seen == have) return;
+    for (; sound->seen < have; sound->seen++) {
+        const int sample = s_clip[sound->seen];
         const unsigned size = (unsigned)(sample < 0 ? -sample : sample);
-        if (size > top) top = size;
-        sum += (uint64_t)size * size;
+        if (size > sound->peak) sound->peak = size;
+        sound->sum += (uint64_t)size * size;
     }
-    const uint64_t mean = sum / count;
+    const uint64_t mean = sound->sum / have;
     unsigned root = 0;
     for (unsigned bit = 1u << 15; bit; bit >>= 1)
         if ((uint64_t)(root + bit) * (root + bit) <= mean) root += bit;
-    *peak = top;
-    *rms = root;
+    sound->rms = root;
 }
 
 // The supply while the amplifier draws, on the speaker's own task: read before the amplifier goes on and then every 20 ms
@@ -219,90 +224,133 @@ static bool supply_falls(supply_low_t *low, unsigned ms)
     return (limited && !low->limited_first) || vbus + VBUS_FALL_MV < low->vbus_first || vsys + VSYS_FALL_MV < low->vsys_first;
 }
 
-static bool play_tone(unsigned speech)
+// The codec open at this volume, then the amplifier on. False: the codec did not open and there is nothing to turn off; `ok`
+// false: it did, and must be. `low`: read where the supply stands before the amplifier draws.
+static bool speaker_on(unsigned volume, supply_low_t *low, bool *ok)
 {
     esp_codec_dev_sample_info_t fs = { .sample_rate = AUDIO_SAMPLE_RATE, .channel = 1, .bits_per_sample = 16 };
-    unsigned volume = speech ? speech_volume() : BEEP_VOLUME;
-    unsigned peak = 0, rms = 0, falling = 0;
-    supply_low_t low = {0};
-    char crumb[12] = "beep.write";
-    if (speech) {
-        // Said before a sample leaves, and the volume kept in the crumb: a power loss then names its cause.
-        loudness(s_clip, speech, &peak, &rms);
-        ESP_LOGI(TAG, "chief plays volume=%u peak=%u rms=%u ms=%u", volume, peak, rms, speech / (AUDIO_SAMPLE_RATE / 1000));
-        snprintf(crumb, sizeof crumb, "say.v%u", volume > 100 ? 100 : volume);
-    }
     last_words_phase(LW_VOICE, "beep.open");   // the I2S and ES8311 bring-up, and the volume
     if (esp_codec_dev_open(s_spk, &fs) != ESP_OK) {
         ESP_LOGW(TAG, "spk open failed");
         last_words_phase(LW_VOICE, "beep.done");
         return false;
     }
-    bool ok = esp_codec_dev_set_out_vol(s_spk, (int)volume) == ESP_CODEC_DEV_OK;
-    if (speech) (void)supply_falls(&low, 0);
+    *ok = esp_codec_dev_set_out_vol(s_spk, (int)volume) == ESP_CODEC_DEV_OK;
+    if (low) (void)supply_falls(low, 0);
     last_words_phase(LW_VOICE, "beep.pa_on");
-    if (ok) ok = gpio_set_level(BSP_PA_IO, 1) == ESP_OK;
+    if (*ok) *ok = gpio_set_level(BSP_PA_IO, 1) == ESP_OK;
+    if (!*ok) ESP_LOGW(TAG, "spk enable failed");
+    return true;
+}
+
+static bool speaker_write(size_t count)
+{
+    if (esp_codec_dev_write(s_spk, s_tone, (int)(count * sizeof s_tone[0])) == ESP_CODEC_DEV_OK) return true;
+    ESP_LOGW(TAG, "spk write failed");
+    return false;
+}
+
+static bool speaker_off(void)
+{
+    last_words_phase(LW_VOICE, "beep.pa_off");
+    bool ok = gpio_set_level(BSP_PA_IO, 0) == ESP_OK;
+    last_words_phase(LW_VOICE, "beep.close");
+    if (esp_codec_dev_close(s_spk) != ESP_CODEC_DEV_OK) ok = false;
+    last_words_phase(LW_VOICE, "beep.done");
+    return ok;
+}
+
+static void play_tone(void)
+{
+    bool ok;
+    if (!speaker_on(BEEP_VOLUME, NULL, &ok)) return;
+    last_words_phase(LW_VOICE, "beep.write");   // once for the whole tone, not per 20 ms block
+    const size_t total = beep_tone_samples();
+    for (size_t offset = 0, count; ok && !s_open && offset < total; offset += count) {   // a recording stops it within a block
+        count = total - offset < TONE_BLOCK_SAMPLES ? total - offset : TONE_BLOCK_SAMPLES;
+        beep_tone_render(s_tone, offset, count);
+        ok = speaker_write(count);
+    }
+    (void)speaker_off();
+    ESP_LOGI(TAG, "beep");
+}
+
+// The person cut Chief off, or a recording began.
+static bool words_cut(void) { return atomic_load(&s_silenced) || s_open; }
+
+// Chief's words, from the first of them on. True when all of them left the speaker.
+static bool play_words(void)
+{
+    unsigned volume = speech_volume(), falling = 0, dry_ms = 0;
+    supply_low_t low = {0};
+    sound_t sound = {0};
+    // Said before a sample leaves, and the volume kept in the crumb: a power loss then names its cause.
+    sound_heard(&sound, atomic_load(&s_have));
+    ESP_LOGI(TAG, "chief plays volume=%u peak=%u rms=%u ms=%u", volume, sound.peak, sound.rms, sound.seen / (AUDIO_SAMPLE_RATE / 1000));
+    bool ok;
+    if (!speaker_on(volume, &low, &ok)) return false;
+    char crumb[12];
+    snprintf(crumb, sizeof crumb, "say.v%u", volume > 100 ? 100 : volume);
+    last_words_phase(LW_VOICE, crumb);
     const int64_t on_us = esp_timer_get_time();
-    if (!ok) ESP_LOGW(TAG, "spk enable failed");
-    last_words_phase(LW_VOICE, crumb);   // once for the whole tone, not per 20 ms block
-    const size_t total = speech ? speech : beep_tone_samples();
-    // A successful write only queues PCM. Keep the amp on through one DMA ring of
-    // silence plus a block for the final partial descriptor and the I2S FIFO.
-    const size_t end = total + (speech ? DMA_FRAMES * DMA_DESCRIPTORS + TONE_BLOCK_SAMPLES : 0);
-    size_t offset = 0;
-    while (ok && offset < end) {
-        if (speech && atomic_load(&s_silenced)) break;
-        if (s_open) break;   // a recording started: stop within one 20 ms write
-        size_t count = (offset < total ? total : end) - offset;
-        if (count > TONE_BLOCK_SAMPLES) count = TONE_BLOCK_SAMPLES;
-        if (offset >= total) {
-            memset(s_tone, 0, sizeof s_tone);
-            atomic_store(&s_speech_level, 0);
-        } else if (speech) {
-            // The clip as it is, but for its first 10 ms.
-            unsigned energy = 0;
-            for (size_t i = 0; i < count; i++) {
-                int sample = s_clip[offset+i];
-                if (offset + i < FADE_SAMPLES) sample = sample * (int)(offset + i) / FADE_SAMPLES;
-                s_tone[i] = (int16_t)sample;
-                energy += (unsigned)(sample<0 ? -sample : sample);
-            }
-            // The light follows the words as they are played, however loud the voice was made: against the clip's own rms its
-            // middle is near 45, and it reaches the top only on the loudest. A clip of next to nothing moves nothing. Let peaks
-            // fall over several 20 ms blocks.
-            unsigned level = energy / (unsigned)count * 60 / (rms > 300 ? rms : 300);
-            const unsigned tail = audio_speech_level()*3/4;
-            atomic_store(&s_speech_level, level<tail ? tail : level>100 ? 100 : level);
-        } else beep_tone_render(s_tone, offset, count);
-        if (esp_codec_dev_write(s_spk, s_tone, (int)(count * sizeof s_tone[0])) != ESP_CODEC_DEV_OK) { ESP_LOGW(TAG, "spk write failed"); break; }
+    size_t offset = 0, faded = 0;   // the sound comes in over 10 ms, at the start and after each time it ran dry
+    int64_t dry_us = -1;   // since when it has been dry (-1: it is not)
+    bool all = false;
+    while (ok && !words_cut()) {
+        const bool whole = atomic_load(&s_whole);
+        const size_t have = atomic_load(&s_have);
+        if (whole && offset == have) { all = true; break; }
+        const size_t left = have - offset, count = left < TONE_BLOCK_SAMPLES ? left : TONE_BLOCK_SAMPLES;
+        const int64_t now_us = esp_timer_get_time();
+        if (!whole && left < TONE_BLOCK_SAMPLES) {   // dry: what is queued still plays, then the ring is silent by itself
+            if (dry_us < 0) dry_us = now_us;
+            if (now_us - dry_us >= SPEECH_DRY_MS * 1000LL) break;
+            atomic_store(&s_speech_level, audio_speech_level() * 7 / 8);
+            faded = offset;
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
+        if (dry_us >= 0) { dry_ms += (unsigned)((now_us - dry_us) / 1000); dry_us = -1; }
+        sound_heard(&sound, (unsigned)have);
+        unsigned energy = 0;
+        for (size_t i = 0; i < count; i++) {
+            int sample = s_clip[offset + i];
+            if (offset + i - faded < FADE_SAMPLES) sample = sample * (int)(offset + i - faded) / FADE_SAMPLES;
+            s_tone[i] = (int16_t)sample;
+            energy += (unsigned)(sample < 0 ? -sample : sample);
+        }
+        // The light follows the words as they are played, however loud the voice was made: against the clip's own rms its
+        // middle is near 45, and it reaches the top only on the loudest. A clip of next to nothing moves nothing. Let peaks
+        // fall over several 20 ms blocks.
+        const unsigned level = energy / (unsigned)count * 60 / (sound.rms > 300 ? sound.rms : 300), tail = audio_speech_level() * 3 / 4;
+        atomic_store(&s_speech_level, level < tail ? tail : level > 100 ? 100 : level);
+        if (!(ok = speaker_write(count))) break;
         offset += count;
-        if (!speech || offset >= total) continue;
         // The words give way before the supply does. The codec's volume acts at once, on what is queued too. If it falls all
         // the same, the clip ends.
-        if (!supply_falls(&low, (unsigned)((esp_timer_get_time() - on_us) / 1000))) {
+        if (!supply_falls(&low, (unsigned)((now_us - on_us) / 1000))) {
             falling = 0;
         } else if (volume > SPEECH_VOLUME_LOW) {
             volume = SPEECH_VOLUME_LOW;
             atomic_store(&s_speech_most, SPEECH_VOLUME_LOW);
-            if (esp_codec_dev_set_out_vol(s_spk, SPEECH_VOLUME_LOW) != ESP_CODEC_DEV_OK) break;
+            ok = esp_codec_dev_set_out_vol(s_spk, SPEECH_VOLUME_LOW) == ESP_CODEC_DEV_OK;
             ESP_LOGW(TAG, "chief turned down to %u until the next start: the supply fell", volume);
         } else if (++falling == 10) {   // 200 ms on: the chip has measured anew
             ESP_LOGW(TAG, "chief stopped: the supply still falls");
             break;
         }
     }
-    last_words_phase(LW_VOICE, "beep.pa_off");
-    if (gpio_set_level(BSP_PA_IO, 0) != ESP_OK) ok = false;
-    last_words_phase(LW_VOICE, "beep.close");
-    if (esp_codec_dev_close(s_spk) != ESP_CODEC_DEV_OK) ok = false;
-    last_words_phase(LW_VOICE, "beep.done");
-    ok = ok && offset == end && !s_open && (!speech || !atomic_load(&s_silenced));
-    if (speech)
-        ESP_LOGI(TAG, "chief played=%u total=%u ok=%d volume=%u peak=%u rms=%u vbus_mv=%u vbus_min_mv=%u vsys_mv=%u vsys_min_mv=%u "
-                 "limited=%u reads=%u lost=%d", (unsigned)(offset < total ? offset : total), speech, ok, volume, peak, rms,
-                 low.vbus_first, low.vbus_mv, low.vsys_first, low.vsys_mv, low.limited, low.reads, low.lost);
-    else ESP_LOGI(TAG, "beep");
-    return ok;
+    // A successful write only queues PCM. Keep the amp on through one DMA ring of silence plus a block for the final partial
+    // descriptor and the I2S FIFO.
+    memset(s_tone, 0, sizeof s_tone);
+    atomic_store(&s_speech_level, 0);
+    for (size_t quiet = 0; all && quiet < DMA_FRAMES * DMA_DESCRIPTORS + TONE_BLOCK_SAMPLES; quiet += TONE_BLOCK_SAMPLES)
+        all = !words_cut() && speaker_write(TONE_BLOCK_SAMPLES);
+    all = speaker_off() && all && !words_cut();
+    ESP_LOGI(TAG, "chief played=%u total=%u ok=%d volume=%u peak=%u rms=%u dry_ms=%u vbus_mv=%u vbus_min_mv=%u vsys_mv=%u vsys_min_mv=%u "
+             "limited=%u reads=%u lost=%d", (unsigned)offset, sound.seen, all, volume, sound.peak, sound.rms, dry_ms,
+             low.vbus_first, low.vbus_mv, low.vsys_first, low.vsys_mv, low.limited, low.reads, low.lost);
+    return all;
 }
 
 // Set from before the speaker opens until after it closes, on every path (#5474).
@@ -313,13 +361,14 @@ bool audio_beep_active(void) { return atomic_load(&s_beep_active); }
 static void play_beep(void)
 {
     atomic_store(&s_beep_active, true);
-    const unsigned speech = atomic_load(&s_samples);
-    const bool played = !s_open && (!speech || !atomic_load(&s_silenced)) && play_tone(speech);
-    if (speech) {
+    if (!audio_speaking()) {
+        if (!s_open) play_tone();
+    } else {
+        const bool played = !words_cut() && play_words();
         atomic_store(&s_speech_level, 0);
         // Publish the result before releasing the clip to the cable reader.
         atomic_store(&s_played, played);
-        atomic_store(&s_samples, 0);
+        atomic_store(&s_speaking, false);
     }
     atomic_store(&s_beep_active, false);
 }

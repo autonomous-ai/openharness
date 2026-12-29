@@ -107,7 +107,7 @@ sim = Sim("pro")
 answers = [sim.cmd({"at": 0, "host": True}), sim.cmd({"at": 260})]   # its next turn is at most 251 ms away: at 260
 hello = next((m for m in sim.sent if m.get("t") == "hello"), {})
 check(hello.get("board") == "pro", f"the hello names board pro: {hello}")
-check(hello.get("chief") == "v3" and "played" not in hello, f"the hello says chief v3: {hello}")
+check(hello.get("chief") == "v4" and "played" not in hello, f"the hello says chief v4: {hello}")
 caps = {"swarms": "members-v1", "recap": "long-v1", "activity": "steps-v1", "stats": "turn-v1", "player": "library-v1",
         "ota": "v1", "appFilter": "v1", "questionTier": "v1", "appCards": "v1", "needs": "v1"}
 check(all(hello.get(k) == v for k, v in caps.items()), f"the hello names its capabilities: {hello}")
@@ -302,7 +302,11 @@ def wait(t, until):   # nothing happens, but the computer's pings
     sim.cmd({"at": until})
 
 
-def pcm(t, ident, offset, total, n):   # one frame of a clip; what the Pro answers it
+def pcm(t, ident, offset, n, last=False):   # one frame of a clip, the total in its last alone; what the Pro answers it
+    return raw_pcm(t, ident, offset, offset + n if last else 0, n)
+
+
+def raw_pcm(t, ident, offset, total, n):
     data = struct.pack("<III", ident, offset, total) + bytes(n)
     body = bytes([1, 2]) + struct.pack("<H", len(data)) + data
     before = count("chief.ack")
@@ -312,15 +316,18 @@ def pcm(t, ident, offset, total, n):   # one frame of a clip; what the Pro answe
     return acks[-1]["offset"]
 
 
-def say(t, ident, answer=False, listen=False, ms=200):   # a whole clip, from its chief.say to its last byte
+def say(t, ident, answer=False, listen=False, ms=200):   # a clip, from its chief.say to its last byte
     sim.rx(t, [dict(t="chief.say", id=ident, answer=answer, listen=listen)])
-    total, at = ms * 32, 0
-    while at < total:
-        n = min(4096, total - at)
-        held = pcm(t, ident, at, total, n)
-        if held != at + n:
+    return add(t, ident, 0, ms)
+
+
+def add(t, ident, at, ms, last=True):   # that much more of it
+    end = at + ms * 32
+    while at < end:
+        n = min(4096, end - at)
+        if pcm(t, ident, at, n, last and at + n == end) != at + n:
             return False
-        at = held
+        at += n
     return True
 
 
@@ -544,16 +551,16 @@ check(count("voice.end") == 2 and light() == "thinks", "a later one does")
 sim.rx(6800, [dict(t="chief.end")])
 # A touch while the bytes are still coming.
 sim.rx(7000, [dict(t="chief.say", id=39, answer=False, listen=True)])
-check(pcm(7010, 39, 0, 8192, 4096) == 4096, "half a clip")
+check(pcm(7010, 39, 0, 4096) == 4096, "half a clip")
 press(7050)
-check(mic() and pcm(7200, 39, 4096, 8192, 4096) == -1 and played()[-1] == (38, True) and ops() == ["stop"],
+check(mic() and pcm(7200, 39, 4096, 4096, last=True) == -1 and played()[-1] == (38, True) and ops() == ["stop"],
       "a touch before it is whole: the rest is refused, and nothing was cut off")
 press(7500)
 heard(7600)
 sim.rx(7700, [dict(t="chief.say", id=40, answer=True, listen=False)])
-check(pcm(7710, 40, 0, 8192, 4096) == 4096, "half an answer")
+check(pcm(7710, 40, 0, 4096) == 4096, "half an answer")
 press(7750)
-check(light() == "thinks" and pcm(7900, 40, 4096, 8192, 4096) == 8192, "a touch does not turn away an answer")
+check(light() == "thinks" and pcm(7900, 40, 4096, 4096, last=True) == 8192, "a touch does not turn away an answer")
 sim.cmd({"at": 8300})
 check(played()[-1] == (40, True), "it is heard")
 wordless("speaking first")
@@ -568,8 +575,8 @@ sim.cmd({"at": 2100})
 check(mic() and count("voice.begin") == 2, "it listens")
 wait(2200, 9000)
 sim.rx(9000, [dict(t="chief.say", id=41, answer=False, listen=True)])
-check(pcm(9010, 41, 0, 8192, 4096) == 4096 and mic(), "one more thing is on its way, the microphone still theirs")
-check(pcm(9020, 41, 4096, 8192, 4096) == 8192, "it is whole")
+check(pcm(9010, 41, 0, 4096) == 4096 and mic(), "one more thing is on its way, the microphone still theirs")
+check(pcm(9020, 41, 4096, 4096, last=True) == 8192, "it is whole")
 sim.cmd({"at": 9150})
 check(light() == "speaks" and not mic() and count("voice.abort") == 1 and count("voice.end") == 1, "the empty recording is dropped, and it is said")
 sim.cmd({"at": 9800})
@@ -581,9 +588,9 @@ check(not mic() and count("voice.abort") == 2, "twenty seconds")
 check(say(30500, 42, listen=True), "Chief asks")
 sim.cmd({"at": 31100})
 sim.rx(31200, [dict(t="chief.say", id=43, answer=False, listen=True)])
-check(pcm(31210, 43, 0, 8192, 4096) == 4096, "and begins to add to it")
+check(pcm(31210, 43, 0, 4096) == 4096, "and begins to add to it")
 sound(31300, 31700, 4000)
-check(pcm(31710, 43, 4096, 8192, 4096) == -1 and mic() and count("voice.abort") == 2, "but the person speaks: the rest is refused, and they are not cut off")
+check(pcm(31710, 43, 4096, 4096, last=True) == -1 and mic() and count("voice.abort") == 2, "but the person speaks: the rest is refused, and they are not cut off")
 check(not say(31800, 44, listen=True) and mic(), "nor is another taken")
 sound(31900, 33100, 0)
 check(count("voice.end") == 2 and light() == "thinks", "their words go to Chief whole")
@@ -594,9 +601,9 @@ stroke_up(33900)
 check(say(34300, 46, listen=True), "Chief asks")
 sim.cmd({"at": 34900})
 sim.rx(35000, [dict(t="chief.say", id=47, answer=False, listen=True)])
-check(pcm(35010, 47, 0, 8192, 4096) == 4096, "adds")
+check(pcm(35010, 47, 0, 4096) == 4096, "adds")
 press(35600)
-check(pcm(35800, 47, 4096, 8192, 4096) == -1 and count("voice.end") == 3 and light() == "thinks", "and a tap ends the turn as ever")
+check(pcm(35800, 47, 4096, 4096, last=True) == -1 and count("voice.end") == 3 and light() == "thinks", "and a tap ends the turn as ever")
 sim.rx(35900, [dict(t="chief.end")])
 wordless("one more thing")
 ends("one more thing")
@@ -627,9 +634,9 @@ check(played()[-1] == (52, True), "they are heard")
 hold_light(6800)
 press(7800)
 sim.rx(8000, [dict(t="chief.say", id=53, answer=False, listen=True)])
-check(pcm(8010, 53, 0, 8192, 4096) == 4096 and light() == "thinks", "an answer on its way")
+check(pcm(8010, 53, 0, 4096) == 4096 and light() == "thinks", "an answer on its way")
 hold_light(8100)
-check(light() == "rests" and colour() == "silver" and pcm(9000, 53, 4096, 8192, 4096) == -1, "a hold while it thinks: quiet from that moment")
+check(light() == "rests" and colour() == "silver" and pcm(9000, 53, 4096, 4096, last=True) == -1, "a hold while it thinks: quiet from that moment")
 check(say(9100, 54) is False and played()[-1] == (52, True), "nothing more is said")
 hold_light(9300)
 check(say(10300, 55, ms=1000), "voice again")
@@ -753,27 +760,29 @@ ends("noise")
 # The bytes of a clip: every frame is answered with what is held, which is where the next one starts.
 boot("bytes")
 sim.rx(900, [dict(t="chief.say", id=80, answer=False, listen=False)])
-check(pcm(1000, 81, 0, 640, 320) == -1, "another clip's bytes")
-check(pcm(1010, 80, 0, 12288, 4096) == 4096, "the first frame")
-check(pcm(1020, 80, 0, 12288, 4096) == 4096, "sent twice")
-check(pcm(1030, 80, 8192, 12288, 4096) == 4096, "one was lost: go on from there")
+check(pcm(1000, 81, 0, 320) == -1, "another clip's bytes")
+check(pcm(1010, 80, 0, 4096) == 4096, "the first frame")
+check(pcm(1020, 80, 0, 4096) == 4096, "sent twice")
+check(pcm(1030, 80, 8192, 4096, last=True) == 4096, "one was lost: go on from there")
 sim.rx(1035, [dict(t="chief.say", id=80, answer=False, listen=False)])
-check(pcm(1040, 80, 4096, 12288, 4096) == 8192, "a chief.say told twice keeps what is held")
-check(pcm(1050, 80, 8192, 12290, 4096) == -1, "a clip does not change its length")
-check(pcm(1060, 80, 8192, 12288, 4096) == 12288, "the last frame")
-check(pcm(1070, 80, 8192, 12288, 4096) == 12288, "sent twice while it plays")
+check(pcm(1040, 80, 4096, 4096) == 8192, "a chief.say told twice keeps what is held")
+check(pcm(1060, 80, 8192, 4096, last=True) == 12288, "the last frame")
+check(pcm(1070, 80, 8192, 4096, last=True) == 12288, "sent twice while it plays")
 sim.cmd({"at": 1600})
-check(played() == [(80, True)] and pcm(1700, 80, 8192, 12288, 4096) == 12288, "and after it")
+check(played() == [(80, True)] and pcm(1700, 80, 8192, 4096, last=True) == 12288, "and after it")
 sim.cmd({"at": 1900})
 check(played() == [(80, True)], "told once")
-sim.rx(2000, [dict(t="chief.say", id=80, answer=False, listen=False)])
-check(pcm(2010, 80, 0, 640, 640) == 640, "a Chief that started again counts its clips again")
+sim.rx(1950, [dict(t="chief.say", id=80, answer=False, listen=False)])
+check(pcm(1960, 80, 0, 640, last=True) == 12288, "a clip that is over is not begun again")
+sim.rx(2000, [dict(t="chief.gone"), *READY, dict(t="chief.say", id=80, answer=False, listen=False)])
+check(pcm(2010, 80, 0, 640, last=True) == 640, "a Chief that started again counts its clips again")
 sim.cmd({"at": 2300})
 check(played() == [(80, True)] * 2, "and is heard")
-for what, args in (("no id", (0, 0, 640, 320)), ("an odd length", (83, 0, 641, 320)), ("an odd offset", (83, 1, 640, 320)),
-                   ("past its end", (83, 512, 640, 320)), ("more than 16 s", (83, 0, 512002, 320))):
+for what, args in (("no id", (0, 0, 320, 320)), ("an odd length", (83, 0, 0, 321)), ("an odd offset", (83, 1, 0, 320)), ("an odd total", (83, 0, 321, 321)),
+                   ("a total that is not its end", (83, 0, 640, 320)), ("one before it", (83, 640, 320, 320)), ("more than 16 s", (83, 512000, 0, 2)),
+                   ("far more", (83, 4294967294, 0, 2)), ("nothing, and no total", (83, 0, 0, 0))):
     sim.rx(2400, [dict(t="chief.say", id=83, answer=False, listen=False)])
-    check(pcm(2410, *args) == -1, "refused: " + what)
+    check(raw_pcm(2410, *args) == -1, "refused: " + what)
 for bad in (dict(id=0), dict(id=-4), dict(id="84"), dict(), dict(id=1.5)):
     sim.rx(2500, [dict(t="chief.say", answer=False, listen=False, **bad)])
 check(say(2600, 84, ms=16000), "16 s, the longest")
@@ -790,6 +799,100 @@ check(light() == "speaks", "then speaks")
 sim.cmd({"at": 20000})
 check(played()[-1] == (85, True), "whole")
 ends("bytes")
+
+# Chief begins with its first sentence: the rest comes while it speaks, and the last thing told is that this was all, and
+# whether the microphone opens after it.
+boot("pieces")
+press(1000)
+sound(1200, 1700, 4000)
+press(1800)
+heard(2000)
+sim.rx(2100, [dict(t="chief.say", id=90, answer=True, listen=False)])
+check(add(2110, 90, 0, 240, last=False), "the first of it")
+sim.cmd({"at": 2150})
+check(light() == "thinks", "too little in hand to begin")
+check(add(2200, 90, 7680, 10, last=False), "a quarter of a second")
+sim.cmd({"at": 2230})
+check(light() == "speaks" and not played(), "it speaks, its length not known")
+check(add(2400, 90, 8000, 1000, last=False), "more comes as it speaks")
+wait(2400, 3300)
+check(light() == "speaks" and count("voice.begin") == 1, "without a stop")
+sim.rx(3310, [dict(t="chief.say", id=90, answer=True, listen=True)])
+check(pcm(3320, 90, 40000, 0, last=True) == 40000 and pcm(3330, 90, 40000, 0, last=True) == 40000, "that was all, said with no sound, and once more")
+check(light() == "speaks" and not played(), "what is in hand is still spoken")
+sim.cmd({"at": 3620})
+check(played() == [(90, True)], "to its end, once")
+sim.cmd({"at": 3800})
+check(mic() and count("voice.begin") == 2, "and the microphone opens, as its last sentence asked")
+stroke_up(4000)
+check(say(5000, 91, ms=100), "a clip shorter than that")
+sim.cmd({"at": 5050})
+check(light() == "speaks", "begins with its last frame")
+sim.cmd({"at": 5200})
+check(played()[-1] == (91, True), "and is heard")
+wordless("in pieces")
+ends("in pieces")
+
+# The next sentence is late: Chief still speaks, for the light and for a touch. After three seconds the clip is over.
+boot("dry")
+sim.rx(1000, [dict(t="chief.say", id=92, answer=False, listen=True)])
+check(add(1010, 92, 0, 300, last=False), "one sentence")
+wait(1100, 3900)
+check(light() == "speaks" and not mic() and not played(), "nothing more comes: it still speaks")
+check(add(3900, 92, 9600, 300, last=False), "the next comes in time")
+wait(3950, 7100)
+check(light() == "speaks" and not played(), "it goes on, and waits again")
+wait(7100, 7400)
+check(light() == "rests" and played() == [(92, False)] and not mic(), "three seconds: over, not heard to its end, and no microphone")
+check(pcm(7500, 92, 19200, 640) == -1 and pcm(7510, 92, 19200, 0, last=True) == -1, "what still comes of it is refused")
+sim.rx(7600, [dict(t="chief.say", id=92, answer=False, listen=False)])
+check(pcm(7610, 92, 19200, 640) == -1 and light() == "rests", "also when it is announced again")
+sim.rx(8000, [dict(t="chief.say", id=93, answer=False, listen=True)])
+check(add(8010, 93, 0, 300, last=False), "another")
+wait(8100, 9000)
+press(9000)
+check(ops() == ["stop"] and mic() and pcm(9200, 93, 9600, 640) == -1, "a touch while it is dry cuts it off: the rest is refused, and the microphone is theirs")
+sim.cmd({"at": 9300})
+check(played()[-1] == (93, False), "and told so")
+stroke_up(9500)
+sim.rx(10000, [dict(t="chief.say", id=94, answer=False, listen=False)])
+check(add(10010, 94, 0, 300, last=False) and add(10100, 94, 9600, 1000, last=False), "a long one")
+hold_light(10500)
+check(ops()[-2:] == ["stop", "quiet"] and light() == "rests" and pcm(11200, 94, 41600, 640) == -1, "a hold in the middle of it: quiet, and the rest is refused")
+hold_light(11500)
+sim.rx(12600, [dict(t="chief.say", id=95, answer=False, listen=False)])
+check(add(12610, 95, 0, 100, last=False), "a tenth of a second, and then nothing")
+wait(12700, 15500)
+check(played()[-1] == (94, False), "is waited for")
+wait(15500, 15900)
+check(played()[-1] == (95, False) and light() == "rests", "three seconds")
+press(16000)
+sound(16200, 16700, 4000)
+press(16800)
+heard(17000)
+sim.rx(17100, [dict(t="chief.say", id=96, answer=True, listen=False)])
+check(add(17110, 96, 0, 100, last=False) and light() == "thinks", "an answer that never comes")
+wait(17200, 20400)
+check(played()[-1] == (96, False) and light() == "rests", "is not waited for either")
+wordless("dry")
+ends("dry")
+
+# One more thing, in pieces, while the microphone Chief's words opened has heard nothing.
+boot("more-in-pieces")
+check(say(1000, 97, listen=True), "Chief asks")
+sim.cmd({"at": 1600})
+check(mic(), "it listens")
+sim.rx(3000, [dict(t="chief.say", id=98, answer=False, listen=False)])
+check(add(3010, 98, 0, 200, last=False) and mic(), "the first of it comes, the microphone still theirs")
+check(add(3100, 98, 6400, 200, last=False), "enough to begin")
+sim.cmd({"at": 3250})
+check(light() == "speaks" and not mic() and count("voice.abort") == 1, "the empty recording is dropped, and it is said")
+sim.rx(3300, [dict(t="chief.say", id=98, answer=False, listen=True)])
+check(pcm(3310, 98, 12800, 3200, last=True) == 16000, "its last")
+sim.cmd({"at": 4000})
+check(played()[-1] == (98, True) and mic() and count("voice.begin") == 2, "then it listens again")
+wordless("more in pieces")
+ends("more in pieces")
 
 # What belongs to a session ends with it: a clip, a recording, a think, and what waited.
 for change in ("another computer", "a replug", "a restart"):
@@ -897,7 +1000,7 @@ shakes(1110, "a swipe to a Live that has nobody")
 sim.rx(1700, [*FIXTURE, dict(t="needs", total=0, items=[]), dict(t="chief.sent"), dict(t="chief.say", id=1, answer=False, listen=True)])
 sim.cmd({"at": 1800})
 off("a computer without Chief")
-check(pcm(1810, 1, 0, 640, 640) == -1, "a clip before chief.ready is not taken")
+check(pcm(1810, 1, 0, 640, last=True) == -1, "a clip before chief.ready is not taken")
 for i, touch in enumerate((lambda t: press(t), lambda t: hold_light(t - 670), lambda t: stroke_up(t - 110), lambda t: slide(t - 110, False))):
     touch(2700 + 1500 * i)
     shakes(2790 + 1500 * i + 30, ("a tap", "a hold", "a stroke up", "a swipe right")[i])

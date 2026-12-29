@@ -155,7 +155,8 @@ static char READ_AGENT[ID_MAX], READ_TOKEN[64];
 // needs.text return false.
 static bool UNSENT;
 bool pro_settings_muted(void) { return MUTED; }
-bool audio_speak(const int16_t *samples, uint32_t count) { return samples && count; }
+bool audio_speak(const int16_t *samples, uint32_t count, bool whole) { (void)whole; return samples && count; }
+void audio_speak_more(uint32_t count, bool whole) { (void)count; (void)whole; }
 void audio_silence(void) {}
 void audio_speech_volume(unsigned percent) { (void)percent; }
 bool audio_speaking(void) { return false; }

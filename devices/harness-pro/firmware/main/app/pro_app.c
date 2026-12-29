@@ -299,11 +299,13 @@ static void copy_cut(char *dst, size_t cap, const char *src)
 
 // ---- Chief (docs/chief.md) --------------------------------------------------------------------------------
 
-// Chief's one clip, from its chief.say to its end. The bytes are the cable reader's until the clip is whole, then the
-// speaker's until audio_speaking() clears. `at` is atomic for the reader's look at every tick; the rest is under the lock.
-enum { CLIP_NONE, CLIP_COMING, CLIP_WHOLE, CLIP_PLAYING, CLIP_ENDED, CLIP_OVER };   // OVER: the computer was told
+// Chief's one clip, from its chief.say to its end. The cable's reader adds bytes to it, also while the speaker plays it; the
+// buffer is the speaker's until audio_speaking() clears. READY: enough is in hand to begin. OVER: the computer was told.
+// `at` is atomic for the reader's look at every tick; the rest is under the lock. `total` is 0 until the last frame says it.
+enum { CLIP_NONE, CLIP_COMING, CLIP_READY, CLIP_PLAYING, CLIP_ENDED, CLIP_OVER };
+#define CLIP_START_BYTES 8000   // 250 ms
 static EXT_RAM_BSS_ATTR int16_t s_clip_pcm[16 * AUDIO_SAMPLE_RATE];
-static struct { uint32_t id, held, total; bool listen, cut, ok; } s_clip;
+static struct { uint32_t id, held, total, came_ms; bool listen, cut, ok; } s_clip;
 static atomic_int s_clip_at;
 static uint32_t s_invited_ms;   // when Chief's words opened the microphone: its silence is counted from here
 
@@ -325,7 +327,7 @@ static bool unheard(void)
 // The person is talking: to Chief, or to an agent on Live (a note on its way has left the microphone).
 static bool talking(void) { return s_pod.model.chief.recording && !s_pod.model.chief.sending && !unheard(); }
 
-// Nobody is to hear the clip any more. One still coming is refused from here on; a whole one ends as not played.
+// Nobody is to hear the clip any more: what is still to come of it is refused. One that began, or could, ends as not played.
 static void clip_drop(void)
 {
     audio_silence();
@@ -345,6 +347,7 @@ bool pro_app_chief_ready(void)
     pro_app_lock();
     struct pod_chief *c = &s_pod.model.chief;
     if (!c->ready && s_linked) {
+        if (atomic_load(&s_clip_at) == CLIP_OVER) clip_forget();   // this Chief counts its clips from the start again
         c->ready = true;
         change();
     }
@@ -419,47 +422,49 @@ void pro_app_chief_say(uint32_t id, bool answer, bool listen)
     pro_app_lock();
     struct pod_chief *c = &s_pod.model.chief;
     const int at = atomic_load(&s_clip_at);
-    const bool speaking = at == CLIP_WHOLE || at == CLIP_PLAYING;
+    const bool speaking = at == CLIP_READY || at == CLIP_PLAYING;
     // The words a thinking light waits for: the answer, or any after a touch. Else Chief speaks first, which never goes
     // over the person: not while they talk or touch.
     const bool wanted = c->thinking ? answer || c->asked : !answer && !c->quiet && !s_pod.down;
     const bool take = wanted && !speaking && !talking() && chief_awake();
-    if (id == s_clip.id && (at == CLIP_COMING || speaking)) {
-        // Told twice: it is on its way already.
+    const bool again = id == s_clip.id && at != CLIP_NONE;
+    if (again) {
+        s_clip.listen = listen;   // known with its last sentence. A clip that is over stays over.
     } else if (take) {
         s_clip.id = id;
         s_clip.held = s_clip.total = 0;
         s_clip.listen = listen;
-        s_clip.cut = false;
+        s_clip.cut = s_clip.ok = false;
         atomic_store(&s_clip_at, CLIP_COMING);
         if (c->thinking) c->started = ms();   // its bytes have a minute of their own
-    } else {
-        if (id == s_clip.id) atomic_store(&s_clip_at, CLIP_NONE);
-        if (c->thinking && wanted) {   // no other answer comes
-            c->thinking = false;
-            change();
-        }
+    } else if (c->thinking && wanted) {   // no other answer comes
+        c->thinking = false;
+        change();
     }
     pro_app_unlock();
-    if (!take) ESP_LOGI(TAG, "chief: clip %lu not taken", (unsigned long)id);
+    if (!take && !again) ESP_LOGI(TAG, "chief: clip %lu not taken", (unsigned long)id);
 }
 
 int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint8_t *pcm, unsigned bytes)
 {
-    if (!id || !bytes || ((bytes | total | offset) & 1) || total > sizeof s_clip_pcm ||
-        offset > total || bytes > total - offset) return -1;
+    // Only the last frame has the total, and it may have no sound with it.
+    if (!id || ((bytes | total | offset) & 1) || offset > sizeof s_clip_pcm || bytes > sizeof s_clip_pcm - offset ||
+        (total ? total != offset + bytes : !bytes)) return -1;
     pro_app_lock();
     int holds = -1;
     if (talking() && atomic_load(&s_clip_at) == CLIP_COMING) atomic_store(&s_clip_at, CLIP_NONE);   // they began meanwhile
     const int at = atomic_load(&s_clip_at);
-    if (id == s_clip.id && at != CLIP_NONE && (!s_clip.held || total == s_clip.total)) {
+    // Of a clip that is over, cut or run dry, nothing more is wanted.
+    if (id == s_clip.id && at != CLIP_NONE && !s_clip.cut && (at <= CLIP_PLAYING || s_clip.ok)) {
         // The next bytes are kept. For any others (sent twice, or after a lost frame) the answer says where to go on, as
         // it does while the clip before this one still leaves the speaker, whose buffer this is.
-        if (at == CLIP_COMING && offset == s_clip.held && !audio_speaking()) {
+        if (at <= CLIP_PLAYING && !s_clip.total && offset == s_clip.held && (at == CLIP_PLAYING || !audio_speaking())) {
             memcpy((uint8_t *)s_clip_pcm + offset, pcm, bytes);
-            s_clip.total = total;
             s_clip.held += bytes;
-            if (s_clip.held == total) atomic_store(&s_clip_at, CLIP_WHOLE);
+            s_clip.total = total;
+            s_clip.came_ms = ms();
+            if (at == CLIP_PLAYING) audio_speak_more(s_clip.held / 2, total != 0);
+            else if (total || s_clip.held >= CLIP_START_BYTES) atomic_store(&s_clip_at, CLIP_READY);
         }
         holds = (int)s_clip.held;
     }
@@ -482,24 +487,24 @@ static void clip_end(bool played)
 uint32_t pro_app_chief_played(bool *ok)
 {
     const int seen = atomic_load(&s_clip_at);
-    // A whole clip waits for a chime to end, and for the clip before it to leave the speaker.
-    if (seen != CLIP_ENDED && !(seen == CLIP_WHOLE && !audio_speaking() && !audio_beep_active())) return 0;
+    // A clip that could begin waits for a chime to end, and for the clip before it to leave the speaker.
+    if (seen != CLIP_ENDED && !(seen == CLIP_READY && !audio_speaking() && !audio_beep_active())) return 0;
     pro_app_lock();
     struct pod_chief *c = &s_pod.model.chief;
     uint32_t id = 0;
-    if (seen == CLIP_WHOLE && unheard()) {   // it comes before the person's words, and its own `listen` opens the microphone again
+    if (seen == CLIP_READY && unheard()) {   // it comes before the person's words, and its own `listen` opens the microphone again
         c->recording = false;
         change();
         pro_app_unlock();
         voice_abort();
         return 0;
     }
-    if (atomic_load(&s_clip_at) == CLIP_WHOLE && !talking() && pro_rec_recording()) {   // that microphone is still closing
+    if (atomic_load(&s_clip_at) == CLIP_READY && !talking() && pro_rec_recording()) {   // that microphone is still closing
         pro_app_unlock();
         return 0;
     }
-    if (atomic_load(&s_clip_at) == CLIP_WHOLE) {
-        if (!s_clip.cut && !talking() && audio_speak(s_clip_pcm, s_clip.total / 2)) {
+    if (atomic_load(&s_clip_at) == CLIP_READY) {
+        if (!s_clip.cut && !talking() && audio_speak(s_clip_pcm, s_clip.held / 2, s_clip.total != 0)) {
             c->thinking = false;
             c->speaking = true;
             atomic_store(&s_clip_at, CLIP_PLAYING);
@@ -1680,6 +1685,11 @@ void pro_app_tick(void)
     const bool voice_open = pro_voice_open(), voice_waiting = pro_voice_waiting();
     struct pod_chief *chief = &s_pod.model.chief;
     if (atomic_load(&s_clip_at) == CLIP_PLAYING && !audio_speaking()) clip_end(audio_played());
+    // The first of it came, too little to begin with, and then nothing: over, as a clip that runs dry while it plays.
+    if (atomic_load(&s_clip_at) == CLIP_COMING && s_clip.held && now - s_clip.came_ms >= SPEECH_DRY_MS) {
+        chief->thinking = false;
+        clip_end(false);
+    }
     const bool to_chief = chief->recording && !chief->direct[0];   // a Live note waits for its second tap
     // The meter's long fade is only visual. A fresh word starts the pause timer.
     if (chief->recording && !chief->sending && voice_open && !voice_waiting && !s_begin_pending && !s_result_arriving) {

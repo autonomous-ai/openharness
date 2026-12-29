@@ -193,7 +193,7 @@ void pro_app_chief_keys(const char *const ids[], int n)
 }
 int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint8_t *pcm, unsigned bytes)
 {
-    ev_t *e = chief("audio"); e->n1 = id; e->n2 = offset; e->n3 = total; e->n4 = bytes; e->n5 = pcm[0] << 8 | pcm[bytes - 1];
+    ev_t *e = chief("audio"); e->n1 = id; e->n2 = offset; e->n3 = total; e->n4 = bytes; e->n5 = bytes ? pcm[0] << 8 | pcm[bytes - 1] : 0;
     return chief_next;
 }
 uint32_t pro_app_chief_played(bool *ok) { const uint32_t id = chief_over.id; *ok = chief_over.ok; chief_over.id = 0; return id; }
@@ -3279,7 +3279,7 @@ static void hello_names_chief(void)
 {
     cJSON *hello = a_hello();
     const cJSON *chief_v = cJSON_GetObjectItemCaseSensitive(hello, "chief");
-    CHECK(PRO ? cJSON_IsString(chief_v) && !strcmp(chief_v->valuestring, "v3") : !chief_v);
+    CHECK(PRO ? cJSON_IsString(chief_v) && !strcmp(chief_v->valuestring, "v4") : !chief_v);
     CHECK(!cJSON_GetObjectItemCaseSensitive(hello, "played"));
     cJSON_Delete(hello);
     end_session();
@@ -3375,7 +3375,7 @@ static void chief_keys_in(void)
     }
 }
 
-// A clip's bytes: id, offset and total ahead of them, 1 to 4096 at a time, each answered by how many the Pro holds.
+// A clip's bytes: id, offset and total ahead of them, none to 4096 at a time, each answered by how many the Pro holds.
 static void chief_audio_in(void)
 {
     static uint8_t frame[12 + 4097];
@@ -3385,16 +3385,16 @@ static void chief_audio_in(void)
     for (int i = 0; i < 2; i++) {   // 0: in a session, 1: with none
         chief_session();
         if (i) end_session();
-        const size_t sizes[] = {12 + 4096, 12 + 2, 12, 11, 12 + 4097};
+        const size_t sizes[] = {12 + 4096, 12 + 2, 12, 11, 12 + 4097};   // the third: the total alone
         for (unsigned k = 0; k < sizeof sizes / sizeof sizes[0]; k++) {
-            frame[sizes[k] - 1] = 0x34;
+            if (sizes[k] > 12) frame[sizes[k] - 1] = 0x34;
             reset();
             chief_next = k ? -1 : 8192;
             pro_cable_on_frame(CABLE_FRAME_VERSION, CABLE_TYPE_PCM, frame, sizes[k], NULL);
-            const bool taken = PRO && !i && k < 2;
+            const bool taken = PRO && !i && k < 3;
             CHECK(nev == taken && nsent == taken);
             if (!taken) continue;
-            CHECK(is_chief(0, "audio") && evs[0].n1 == 7 && evs[0].n2 == 4096 && evs[0].n3 == 8194 && evs[0].n4 == (long)sizes[k] - 12 && evs[0].n5 == 0x1234);
+            CHECK(is_chief(0, "audio") && evs[0].n1 == 7 && evs[0].n2 == 4096 && evs[0].n3 == 8194 && evs[0].n4 == (long)sizes[k] - 12 && evs[0].n5 == (k == 2 ? 0 : 0x1234));
             CHECK(!strcmp(sent[0], k ? "{\"t\":\"chief.ack\",\"id\":7,\"offset\":-1}" : "{\"t\":\"chief.ack\",\"id\":7,\"offset\":8192}"));
         }
     }

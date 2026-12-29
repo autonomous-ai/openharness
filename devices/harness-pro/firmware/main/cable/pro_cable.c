@@ -296,7 +296,7 @@ static void send_hello(void)
     msg_string(&root, "clock", "v1");
     msg_string(&root, "wake", "v1");
 #ifdef PRO_CHIEF
-    msg_string(&root, "chief", "v3");
+    msg_string(&root, "chief", "v4");
 #endif
     msg_string(&root, "glass", "v1");   // dark only after `sleep`, the button's hold or the locked minute (#5553)
     send_json(root);
@@ -1436,7 +1436,7 @@ void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, s
         return;
     }
 #ifdef PRO_CHIEF
-    if (type == CABLE_TYPE_PCM && payload_len > 12 && payload_len <= 4108 && atomic_load(&s_session)) {
+    if (type == CABLE_TYPE_PCM && payload_len >= 12 && payload_len <= 4108 && atomic_load(&s_session)) {
         // The P4 is little-endian. Use memcpy because the frame payload may be unaligned.
         uint32_t head[3];
         memcpy(head, payload, sizeof head);

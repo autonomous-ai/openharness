@@ -96,7 +96,8 @@ bool config_save_columns(uint8_t n) { return n>=1 && n<=3; }
 uint8_t config_load_brightness(void) { return 220; }
 bool config_load_muted(void) { return true; }
 bool pro_settings_muted(void) { return true; }
-bool audio_speak(const int16_t *samples, uint32_t count) { return samples && count; }
+bool audio_speak(const int16_t *samples, uint32_t count, bool whole) { (void)whole; return samples && count; }
+void audio_speak_more(uint32_t count, bool whole) { (void)count; (void)whole; }
 void audio_silence(void) {}
 void audio_speech_volume(unsigned percent) { (void)percent; }
 bool audio_speaking(void) { return false; }

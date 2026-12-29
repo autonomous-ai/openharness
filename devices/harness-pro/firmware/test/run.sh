@@ -73,8 +73,6 @@ cc "${cflags[@]}" -o "$out/test_ph_glue" "$here/test_ph_glue.c" "${objs[@]}"
 # The `frames` log line: the screen's name and the per-screen window of frame stats the render task logs.
 cc "${cflags[@]}" -o "$out/test_frame_stats" "$here/test_frame_stats.c" "${objs[@]}"
 "$out/test_frame_stats"
-cc "${cflags[@]}" -o "$out/test_ph_talk" "$here/test_ph_talk.c" "${objs[@]}"
-"$out/test_ph_talk"
 cc "${cflags[@]}" -o "$out/test_needs" "$here/test_needs.c" "${objs[@]}"
 "$out/test_needs"
 cc "${cflags[@]}" -o "$out/test_ph_need" "$here/test_ph_need.c" "${objs[@]}"

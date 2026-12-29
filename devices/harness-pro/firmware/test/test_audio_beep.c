@@ -22,6 +22,12 @@ static int s_writes;          // blocks written since the log was cleared
 static int s_fail_write_at;   // the block whose write fails (1-based; 0: none)
 static int s_record_at;       // the block during whose write a recording opens (1-based; 0: none)
 static int s_silence_at, s_speech_bytes;
+// The speaker waits for more of the clip: what comes then, and when (ms into this wait).
+static struct { int after_ms; unsigned have; bool whole, silence, record; } s_then;
+static int s_waited_ms, s_level_dry;
+static int s_more_at;   // the block during whose write more of the clip comes (1-based; 0: none), and how much there is then
+static unsigned s_more_have;
+static bool s_more_whole;
 static bool s_fail_open, s_fail_close;
 static int s_turned_at;   // the block after which a clip was turned down (0: it was not)
 static int s_falls_to = -1;   // what it is turned down to
@@ -82,6 +88,8 @@ static void clear(void)
     s_silence_at = s_speech_bytes = 0;
     s_heard_n = 0;
     s_supply_reads = s_nlines = s_turned_at = 0;
+    s_waited_ms = s_more_at = 0;
+    memset(&s_then, 0, sizeof s_then);
     s_fail_open = s_fail_close = false;
     s_open = false;
     s_codec_calls = s_codec_calls_idle = 0;
@@ -174,19 +182,20 @@ int esp_codec_dev_write(esp_codec_dev_handle_t dev, void *data, int len)
     s_writes++;
     if (audio_speaking() && s_writes==1) {
         CHECK(!audio_played());
-        CHECK(atomic_load(&s_samples) != 700 || audio_speech_level() > 0);   // the light is with the words from their first block
+        CHECK(atomic_load(&s_have) != 700 || audio_speech_level() > 0);   // the light is with the words from their first block
         CHECK(s_nlines == 1 && !strncmp(s_lines[0], "chief plays volume=", 19));   // said before a sample leaves
     }
     if (audio_speaking()) {
         if (s_heard_n + (size_t)len / 2 <= sizeof s_heard / sizeof s_heard[0]) memcpy(s_heard + s_heard_n, data, (size_t)len);
         s_heard_n += (size_t)len / 2;
-        if (s_speech_bytes >= (int)atomic_load(&s_samples) * 2) {
+        if (s_speech_bytes >= (int)atomic_load(&s_have) * 2) {
             static const int16_t silence[TONE_BLOCK_SAMPLES];
             CHECK(!memcmp(data, silence, (size_t)len));
         }
         s_speech_bytes += len;
         if (s_levels && s_writes <= s_levels_n) s_levels[s_writes - 1] = audio_speech_level();
         if (s_writes == s_silence_at) audio_silence();
+        if (s_writes == s_more_at) audio_speak_more(s_more_have, s_more_whole);
     }
     codec_call();
     if (s_writes == s_record_at) s_open = true;   // audio_capture_start, on the recorder's task
@@ -220,7 +229,19 @@ BaseType_t xTaskCreate(TaskFunction_t fn, const char *name, uint32_t stack, void
 }
 uint32_t ulTaskNotifyTake(BaseType_t clear_on_exit, TickType_t wait) { (void)clear_on_exit; (void)wait; return 1; }
 BaseType_t xTaskNotifyGive(TaskHandle_t t) { (void)t; return pdPASS; }
-int64_t esp_timer_get_time(void) { return 0; }
+static int64_t s_now_us;   // moves only while the speaker waits
+int64_t esp_timer_get_time(void) { return s_now_us; }
+void vTaskDelay(TickType_t ticks)
+{
+    CHECK(audio_speaking() && audio_beep_active() && ticks == pdMS_TO_TICKS(10));
+    s_now_us += 10000;
+    s_waited_ms += 10;
+    s_level_dry = (int)audio_speech_level();
+    if (s_waited_ms != s_then.after_ms) return;
+    if (s_then.have) audio_speak_more(s_then.have, s_then.whole);
+    if (s_then.silence) audio_silence();
+    if (s_then.record) s_open = true;
+}
 const char *esp_err_to_name(esp_err_t code) { (void)code; return "err"; }
 
 // A whole beep: each crumb before its step, the amplifier on only between the open and the close, and off at the end.
@@ -243,7 +264,7 @@ static void words_have_their_own_volume(const int16_t *pcm, unsigned count)
         s_volume = v[i].plays;
         for (int again = 0; again < 2; again++) {   // kept until the next one
             clear();
-            CHECK(audio_speak(pcm, count));
+            CHECK(audio_speak(pcm, count, true));
             play_beep();
             CHECK(audio_played() && strstr(s_log, v[i].crumb));
             clear();
@@ -260,7 +281,7 @@ static void words_fade_in(void)
     static int16_t loud[1000];
     for (int i = 0; i < 1000; i++) loud[i] = i / 8 % 2 ? INT16_MAX : INT16_MIN;
     clear();
-    CHECK(audio_speak(loud, 1000));
+    CHECK(audio_speak(loud, 1000, true));
     play_beep();
     CHECK(audio_played() && s_heard_n > 1000 && s_heard[0] == 0);
     for (int i = 0; i < 160; i++) {
@@ -270,7 +291,7 @@ static void words_fade_in(void)
     CHECK(!memcmp(s_heard + 160, loud + 160, 840 * sizeof loud[0]));
     for (size_t i = 1000; i < s_heard_n; i++) CHECK(!s_heard[i]);
     clear();
-    CHECK(audio_speak(loud, 3));
+    CHECK(audio_speak(loud, 3, true));
     play_beep();
     CHECK(audio_played() && s_heard[0] == 0 && s_heard[1] == -204 && s_heard[2] == -409 && s_heard[3] == 0);
 }
@@ -279,13 +300,13 @@ static void supply(int n, unsigned vbus, unsigned vsys, bool limited)   // the n
 {
     while (n--) { s_supply[s_supply_n].vbus = vbus; s_supply[s_supply_n].vsys = vsys; s_supply[s_supply_n++].limited = limited; }
 }
-static int16_t s_half[AUDIO_SAMPLE_RATE / 2];   // half a second, 25 blocks: one read before the amplifier, then one a block but the last
+static int16_t s_half[AUDIO_SAMPLE_RATE / 2];   // half a second, 25 blocks: one read before the amplifier, then one a block
 static void say_half(int volume)
 {
     clear();
     audio_speech_volume((unsigned)volume);
     s_volume = volume;
-    CHECK(audio_speak(s_half, AUDIO_SAMPLE_RATE / 2));
+    CHECK(audio_speak(s_half, AUDIO_SAMPLE_RATE / 2, true));
 }
 
 // The line before the clip and the one after it: volume, peak and rms, where the supply stood and the lowest it was read at.
@@ -297,12 +318,12 @@ static void words_say_what_they_drew(void)
     supply(2, 5010, 4890, false); supply(1, 4990, 4880, false); supply(1, 4980, 4850, false); supply(3, 5010, 4900, false); supply(1, 4940, 4850, false);
     say_half(60);
     play_beep();
-    CHECK(audio_played() && s_supply_reads == 25 && s_nlines == 4);
+    CHECK(audio_played() && s_supply_reads == 26 && s_nlines == 4);
     CHECK(!strcmp(s_lines[0], "chief plays volume=60 peak=32768 rms=3554 ms=500"));
     CHECK(!strcmp(s_lines[1], "chief supply ms=0 vbus_mv=4980 vsys_mv=4850 limited=0"));   // each new low of 25 mV, at once
     CHECK(!strcmp(s_lines[2], "chief supply ms=0 vbus_mv=4940 vsys_mv=4850 limited=0"));
-    CHECK(!strcmp(s_lines[3], "chief played=8000 total=8000 ok=1 volume=60 peak=32768 rms=3554 vbus_mv=5010 vbus_min_mv=4940 vsys_mv=4890 "
-                              "vsys_min_mv=4850 limited=0 reads=25 lost=0"));
+    CHECK(!strcmp(s_lines[3], "chief played=8000 total=8000 ok=1 volume=60 peak=32768 rms=3554 dry_ms=0 vbus_mv=5010 vbus_min_mv=4940 vsys_mv=4890 "
+                              "vsys_min_mv=4850 limited=0 reads=26 lost=0"));
     // A chip that stops answering is left alone, and the clip plays on.
     say_half(60);
     s_supply_fails_at = 3;
@@ -317,12 +338,12 @@ static void words_say_what_they_drew(void)
     static int16_t flat[320];
     clear();
     audio_speech_volume(60); s_volume = 60;
-    CHECK(audio_speak(flat, 320));
+    CHECK(audio_speak(flat, 320, true));
     play_beep();
     CHECK(!strcmp(s_lines[0], "chief plays volume=60 peak=0 rms=0 ms=20"));
     for (int i = 0; i < 320; i++) flat[i] = INT16_MIN;
     clear();
-    CHECK(audio_speak(flat, 320));
+    CHECK(audio_speak(flat, 320, true));
     play_beep();
     CHECK(!strcmp(s_lines[0], "chief plays volume=60 peak=32768 rms=32768 ms=20"));
 }
@@ -347,7 +368,7 @@ static void a_falling_supply_turns_it_down(void)
             clear();
             audio_speech_volume((unsigned)told);
             s_volume = to[i].falls && told > 45 ? 45 : told > 60 ? 60 : told;
-            CHECK(audio_speak(s_half, AUDIO_SAMPLE_RATE / 2));
+            CHECK(audio_speak(s_half, AUDIO_SAMPLE_RATE / 2, true));
             s_supply_reads = 5;   // the supply stands again
             play_beep();
             CHECK(audio_played() && !s_turned_at);
@@ -374,6 +395,75 @@ static void a_falling_supply_turns_it_down(void)
     supply(1, 5000, 4900, false);
 }
 
+// Chief's words come as they are spoken. What is there in time plays without a gap. Where it runs dry the speaker waits, its
+// light going down, and goes on with what comes, faded in; the last thing it may learn is that this was all.
+static int16_t s_talk[8000];   // half a second
+static void talk(unsigned have)
+{
+    for (int i = 0; i < 8000; i++) s_talk[i] = (int16_t)(1000 + i);
+    clear();
+    audio_speech_volume(60); s_volume = 60;
+    CHECK(audio_speak(s_talk, have, false));
+}
+static bool heard_all(unsigned gap)   // every sample once, in order; `gap`: where it was faded in again (0: nowhere)
+{
+    for (unsigned i = 0; i < 8000; i++) {
+        const unsigned in = gap && i >= gap ? i - gap : i;
+        if (s_heard[i] != (in < 160 ? s_talk[i] * (int)in / 160 : s_talk[i])) return false;
+    }
+    for (size_t i = 8000; i < s_heard_n; i++) if (s_heard[i]) return false;
+    return s_heard_n >= 8000 + 12 * 160;
+}
+static void words_come_as_they_are_spoken(void)
+{
+    talk(4000);
+    s_more_at = 5; s_more_have = 8000; s_more_whole = true;
+    play_beep();
+    CHECK(audio_played() && heard_all(0) && !s_waited_ms && !strcmp(s_log, WORDS));
+    CHECK(strstr(s_lines[0], " ms=250") && strstr(s_lines[s_nlines - 1], "played=8000 total=8000 ok=1 ") && strstr(s_lines[s_nlines - 1], " dry_ms=0 "));
+    // 100 samples more than whole blocks: they wait for the rest too.
+    talk(3940);
+    s_then.after_ms = 500; s_then.have = 8000; s_then.whole = true;
+    play_beep();
+    CHECK(audio_played() && heard_all(3840) && s_waited_ms == 500 && s_level_dry == 0);
+    CHECK(strstr(s_lines[s_nlines - 1], "played=8000 total=8000 ok=1 ") && strstr(s_lines[s_nlines - 1], " dry_ms=500 "));
+    // That was all: said late, with nothing more to play.
+    talk(8000);
+    s_then.after_ms = 40; s_then.have = 8000; s_then.whole = true;
+    play_beep();
+    CHECK(audio_played() && heard_all(0) && s_waited_ms == 40);
+    talk(7900);   // and with a last part of a block still in hand
+    s_then.after_ms = 40; s_then.have = 7900; s_then.whole = true;
+    play_beep();
+    CHECK(audio_played() && s_speech_bytes >= (7900 + 12 * 160) * 2 && strstr(s_lines[s_nlines - 1], "played=7900 total=7900 ok=1 "));
+}
+
+// Nothing more comes: three seconds, and the clip is over, not played. A touch or a recording ends the wait at once.
+static void words_that_run_dry(void)
+{
+    talk(4000);
+    play_beep();
+    CHECK(!audio_speaking() && !audio_played() && s_waited_ms == 3000 && !audio_speech_level() && log_ends_with("crumb:beep.done"));
+    CHECK(strstr(s_log, "crumb:beep.pa_off pa=0 crumb:beep.close close") && strstr(s_lines[s_nlines - 1], "played=3840 total=4000 ok=0 "));
+    CHECK(s_supply_reads == 1 + 12);   // the chip is asked before and after each block, not while nothing plays
+    talk(4000);
+    s_then.after_ms = 2990; s_then.have = 8000; s_then.whole = false;   // more, in time: three seconds from there
+    play_beep();
+    CHECK(!audio_played() && s_waited_ms == 2990 + 3000 && s_writes == 25);
+    for (int how = 0; how <= 1; how++) {
+        talk(4000);
+        s_then.after_ms = 200; s_then.silence = !how; s_then.record = how;
+        play_beep();
+        CHECK(!audio_speaking() && !audio_played() && s_waited_ms == 200 && log_ends_with("crumb:beep.done"));
+        s_open = false;
+    }
+    talk(4000);
+    s_then.after_ms = 10; s_then.have = 8000; s_then.whole = true;
+    s_fail_write_at = 14;
+    play_beep();
+    CHECK(!audio_played() && s_writes == 14);
+}
+
 // The light's level over the same words, made four times quieter, as they are, and with no peak to spare: the same breath. It
 // moves between the soft and the loud ones, tops out only on the loudest, and a clip of next to nothing does not move it.
 static void the_light_breathes_at_any_loudness(void)
@@ -389,7 +479,7 @@ static void the_light_breathes_at_any_loudness(void)
             words[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
         }
         clear();
-        CHECK(audio_speak(words, 320 * 6));
+        CHECK(audio_speak(words, 320 * 6, true));
         s_levels = seen[how]; s_levels_n = 6;
         play_beep();
         s_levels = NULL;
@@ -400,7 +490,7 @@ static void the_light_breathes_at_any_loudness(void)
     for (int k = 0; k < 6; k++) CHECK(seen[0][k] + 1 >= seen[1][k] && seen[1][k] + 1 >= seen[0][k]);
     for (int i = 0; i < 320 * 6; i++) words[i] = i % 2 ? 9 : -9;
     clear();
-    CHECK(audio_speak(words, 320 * 6));
+    CHECK(audio_speak(words, 320 * 6, true));
     s_levels = seen[0]; s_levels_n = 6;
     play_beep();
     s_levels = NULL;
@@ -457,8 +547,8 @@ int main(void)
     static int16_t spoken[700];
     for (int i=0;i<320;i++) spoken[i]=i%2 ? 4500 : -4500;
     CHECK(audio_speech_level()==0);
-    CHECK(audio_speak(spoken, 700) && audio_speaking());
-    CHECK(!audio_speak(spoken, 700));
+    CHECK(audio_speak(spoken, 700, true) && audio_speaking());
+    CHECK(!audio_speak(spoken, 700, true));
     play_beep();
     CHECK(!audio_speaking() && audio_played() && !strcmp(s_log, WORDS));
     CHECK(s_speech_bytes >= (700 + 12 * 160) * 2);
@@ -468,34 +558,34 @@ int main(void)
     play_beep();
     CHECK(!audio_speaking() && audio_played());   // a chime cannot overwrite the speech outcome
     clear();
-    CHECK(audio_speak(spoken, 700) && !audio_played());
+    CHECK(audio_speak(spoken, 700, true) && !audio_played());
     s_fail_open = true;
     play_beep();
     CHECK(!audio_speaking() && !audio_played() && !s_writes);
     for (int i = 1; i <= last; i++) {
         clear();
-        CHECK(audio_speak(spoken, 700));
+        CHECK(audio_speak(spoken, 700, true));
         s_fail_write_at = i;
         play_beep();
         CHECK(!audio_speaking() && !audio_played() && s_writes == i);
         clear();
-        CHECK(audio_speak(spoken, 700));
+        CHECK(audio_speak(spoken, 700, true));
         s_silence_at = i;
         play_beep();
         CHECK(!audio_speaking() && !audio_played() && s_writes == i);
     }
     clear();
-    CHECK(audio_speak(spoken, 700));
+    CHECK(audio_speak(spoken, 700, true));
     s_record_at = last;
     play_beep();
     CHECK(!audio_speaking() && !audio_played());
     clear();
-    CHECK(audio_speak(spoken, 700));
+    CHECK(audio_speak(spoken, 700, true));
     s_fail_close = true;
     play_beep();
     CHECK(!audio_speaking() && !audio_played());
     clear();
-    CHECK(audio_speak(spoken, 700));
+    CHECK(audio_speak(spoken, 700, true));
     audio_silence();
     play_beep();
     CHECK(!audio_speaking() && !audio_played() && s_writes == 0);
@@ -503,6 +593,8 @@ int main(void)
     words_fade_in();
     words_say_what_they_drew();
     a_falling_supply_turns_it_down();
+    words_come_as_they_are_spoken();
+    words_that_run_dry();
     the_light_breathes_at_any_loudness();
     // A recording already open: nothing at all, not even a crumb.
     clear();

@@ -146,11 +146,12 @@ void pro_app_chief_gone(void);
 void pro_app_chief_light(int waiting);
 // chief.keys: Live's order, at most POD_FAMILIAR_MAX ids.
 void pro_app_chief_keys(const char *const ids[], int n);
-// chief.say: whether the clip is taken shows in what its first bytes are answered.
+// chief.say: whether the clip is taken shows in what its first bytes are answered. Once more under the same id: `listen`.
 void pro_app_chief_say(uint32_t id, bool answer, bool listen);
-// The clip's bytes. The count held of it, which is where the next ones start; -1: not taken.
+// The clip's bytes as they are made. `total` is 0 until the last, which may be none. The count held of it, which is where the
+// next ones start; -1: not taken, or over.
 int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint8_t *pcm, unsigned bytes);
-// At every tick of the cable's reader: starts a whole clip, and gives the id of one that ended, once (0 none). *ok:
+// At every tick of the cable's reader: starts a clip that has enough in hand, and gives the id of one that ended, once (0 none). *ok:
 // it reached its end.
 uint32_t pro_app_chief_played(bool *ok);
 // chief.end: nothing to say. missed: nothing was made out of what the person just said.

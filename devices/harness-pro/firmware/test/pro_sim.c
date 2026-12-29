@@ -323,18 +323,42 @@ bool pro_rec_mic_tried(void) { return g_rec.mic_tried; }
 bool pro_rec_speaking(void) { return g_rec.speaking; }
 unsigned pro_rec_level(void) { return g_rec.level; }
 bool audio_capture_init(void) { return true; }
-// Only the simulated clock advances the speaker. No PCM leaves the simulator.
-static int64_t g_speech_end, g_chime_end;
+// Only the simulated clock advances the speaker: how much of the clip there is, how far it is, and for how long it has been
+// dry. No PCM leaves the simulator.
+static int64_t g_chime_end;
 static bool g_speaker = true;
-bool audio_speaking(void) { return g_now_ms < g_speech_end; }
-bool audio_played(void) { return g_speech_end && !audio_speaking(); }
-bool audio_speak(const int16_t *samples, uint32_t count)
+static struct { bool on, whole, played; int64_t have, at, ms, dry; } g_say;
+static void say_run(void)   // up to now
+{
+    enum { PER_MS = AUDIO_SAMPLE_RATE / 1000 };
+    const int64_t passed = g_now_ms - g_say.ms, left = g_say.have - g_say.at;
+    g_say.ms = g_now_ms;
+    if (!g_say.on) return;
+    if (passed * PER_MS < left) { g_say.at += passed * PER_MS; return; }
+    g_say.at = g_say.have;
+    g_say.dry += passed - left / PER_MS;
+    g_say.played = g_say.whole;
+    g_say.on = !g_say.whole && g_say.dry < SPEECH_DRY_MS;
+}
+bool audio_speaking(void) { say_run(); return g_say.on; }
+bool audio_played(void) { return !audio_speaking() && g_say.played; }
+void audio_speak_more(uint32_t count, bool whole)
+{
+    say_run();
+    g_say.have = count;
+    g_say.whole = whole;
+    g_say.dry = 0;
+}
+bool audio_speak(const int16_t *samples, uint32_t count, bool whole)
 {
     if (!g_speaker || !samples || !count || audio_speaking() || audio_beep_active()) return false;
-    g_speech_end = g_now_ms + (count * 1000LL + AUDIO_SAMPLE_RATE - 1) / AUDIO_SAMPLE_RATE;
+    g_say.at = 0;
+    g_say.played = false;
+    audio_speak_more(count, whole);
+    g_say.on = true;
     return true;
 }
-void audio_silence(void) { if (audio_speaking()) g_speech_end = 0; }
+void audio_silence(void) { g_say.on = false; }
 unsigned audio_speech_level(void) { return 0; }
 static unsigned g_volume = 60;
 void audio_speech_volume(unsigned percent) { g_volume = percent > 60 ? 60 : percent; }   // audio_capture.c's most

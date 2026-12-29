@@ -29,8 +29,12 @@ void audio_beep_init(void);
 // The notification beep: three short ~2 kHz tones. Never blocks, safe from any task; silent while a recording is open.
 void audio_beep(void);
 
-// Caller retains this mono 16 kHz clip until audio_speaking() clears. A touch cuts it short.
-bool audio_speak(const int16_t *samples, uint32_t count);
+// Chief's words, mono at 16 kHz, in a buffer the caller keeps until audio_speaking() clears. They may still be coming as they
+// play: `count` samples are there, and are they all? Each call of audio_speak_more says how many there are now. Run dry, the
+// speaker waits in silence and goes on as more comes; after SPEECH_DRY_MS the clip is over, not played. A touch cuts it short.
+#define SPEECH_DRY_MS 3000
+bool audio_speak(const int16_t *samples, uint32_t count, bool whole);
+void audio_speak_more(uint32_t count, bool whole);
 // How loud the next clips play, 0 to 100 (60 until told, and over 60 is taken as 60: audio_capture.c says why): the computer
 // sets it, and the chime keeps its own.
 void audio_speech_volume(unsigned percent);

@@ -1,20 +1,21 @@
-// Stress replay of the 2026-10-11 03:28 freeze: tabs being created/switched fast in the desktop app. Feeds the real
-// pro_app_* callbacks (what pro_cable calls after parsing) with swarms of 1..24 tabs, tiles 0/2, a 1-agent roster,
-// focus to agents in / not in the tabs, library pages, touches, swipes, the side button, Needs you frames, whole texts,
-// Clarify answers, taps on what was drawn (the card's buttons while it is up, the pet's two asks while they are open), holds
-// on the pet that open them (#5643) and their answers, clock frames and the voice's results, over a
-// recorder that keeps a voice open across feeds; after every feed it runs the render task's body (tick, take_scene,
-// next_wake_ms) and rasters the whole scene. A SIGALRM per step catches a hang and prints what was on screen.
-// Build: test/stress_pro_app.sh.
+// The app under its real tasks: the cable's reader, the finger, the render task, the speaker and the recorder each on a
+// thread of its own, as on the board, for a few seconds of random days with Chief and Live. ThreadSanitizer watches the
+// locks; the clip's bytes are checked while they play; an alarm catches a hang. At the end the threads stop and one plain
+// talk must still work. Build and run: test/stress_pro_app.sh [seconds] [seed].
+#include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "app/pro_app.h"
 #include "app/pro_touch.h"
 #include "app/pro_voice.h"
+#include "audio/audio_capture.h"
+#include "audio/pro_recorder.h"
 #include "board/power.h"
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
@@ -23,399 +24,443 @@
 #include "pro_display.h"
 #include "pro_frame.h"
 #include "sys/config_store.h"
-#include "sys/ram_telemetry.h"
 #include "sys/cpu_load.h"
+#include "sys/last_words.h"
+#include "sys/ram_telemetry.h"
 
 #include "esp_heap_caps.h"
 #include "esp_task_wdt.h"
-#include "sys/last_words.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
-#define U (*pro_app_test_pod())
-static uint32_t now = 1000;
-static int LOCK_DEPTH;
+enum { SPEED = 20 };   // the board's seconds in one of ours
+static _Thread_local int t_depth;   // how often this thread holds the app's lock: nothing leaves the Pro under it
+static _Thread_local uint32_t t_rnd;
+static const char *_Atomic g_doing = "start";
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #c); abort(); } } while (0)
 
-SemaphoreHandle_t xSemaphoreCreateRecursiveMutex(void) { return calloc(1, 8); }
-BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t m, TickType_t w) { (void)m; (void)w; LOCK_DEPTH++; return pdTRUE; }
-BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t m) { (void)m; CHECK(LOCK_DEPTH > 0); LOCK_DEPTH--; return pdTRUE; }
-int64_t esp_timer_get_time(void) { return (int64_t)now * 1000; }
+static uint32_t rnd(void) { t_rnd = t_rnd * 1103515245u + 12345u; return t_rnd >> 8; }
+static void nap(unsigned us) { usleep(us); }
+
+int64_t esp_timer_get_time(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    static _Atomic int64_t zero;
+    const int64_t us = (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
+    int64_t none = 0;
+    atomic_compare_exchange_strong(&zero, &none, us - 1000);
+    return (us - atomic_load(&zero)) * SPEED;
+}
+
+// ---- the lock -------------------------------------------------------------------------------------------------------
+SemaphoreHandle_t xSemaphoreCreateRecursiveMutex(void)
+{
+    pthread_mutex_t *m = malloc(sizeof *m);
+    pthread_mutexattr_t a;
+    pthread_mutexattr_init(&a);
+    pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(m, &a);
+    return (SemaphoreHandle_t)m;
+}
+BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t m, TickType_t w) { (void)w; pthread_mutex_lock((pthread_mutex_t *)m); t_depth++; return pdTRUE; }
+BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t m) { CHECK(t_depth > 0); t_depth--; pthread_mutex_unlock((pthread_mutex_t *)m); return pdTRUE; }
+
+// ---- what the app needs of the device ----------------------------------------------------------------------------------
 BaseType_t xTaskCreatePinnedToCore(TaskFunction_t f, const char *n, uint32_t s, void *a, unsigned p, TaskHandle_t *o, int core) { (void)f; (void)n; (void)s; (void)a; (void)p; (void)o; (void)core; return pdPASS; }
 BaseType_t xTaskNotifyGive(TaskHandle_t t) { (void)t; return pdTRUE; }
 uint32_t ulTaskNotifyTake(BaseType_t c, TickType_t w) { (void)c; (void)w; return 0; }
-void vTaskDelay(TickType_t t) { (void)t; }
+void vTaskDelay(TickType_t t) { nap(t * 1000 / SPEED + 1); }
 uint32_t uxTaskGetStackHighWaterMark(TaskHandle_t t) { (void)t; return 0; }
 esp_err_t esp_task_wdt_add(void *t) { (void)t; return ESP_OK; }
 esp_err_t esp_task_wdt_reset(void) { return ESP_OK; }
 void last_words_phase(lw_task_t t, const char *p) { (void)t; (void)p; }
-void last_words_rx(uint32_t ms) { (void)ms; }
 size_t heap_caps_get_free_size(unsigned c) { (void)c; return 0; }
 size_t heap_caps_get_largest_free_block(unsigned c) { (void)c; return 0; }
 uint8_t config_load_columns(void) { return 3; }
-bool config_save_columns(uint8_t n) { return n>=1 && n<=3; }
+bool config_save_columns(uint8_t n) { return n >= 1 && n <= 3; }
 uint8_t config_load_brightness(void) { return 220; }
-bool config_load_muted(void) { return true; }
-void audio_beep(void) {}
-bool pro_cable_send_notif_read(const char *a, const char *t) { (void)a; (void)t; return true; }
-bool pro_settings_muted(void) { return true; }
+void config_load_voicelang(char *out, size_t cap) { snprintf(out, cap, "en"); }
+bool pro_settings_muted(void) { return false; }
 void ram_telemetry_periodic(const char *tag, const field_measures_t *m) { (void)tag; (void)m; }
 void cpu_load_sample(cpu_snapshot_t *out) { memset(out, 0, sizeof *out); }
 void power_read_supply(void) {}
 bool fw_was_updated(char *version, size_t cap) { (void)version; (void)cap; return false; }
 bool fw_update_unconfirmed(void) { return false; }
 void pro_frame_init(void) {}
-uint32_t pro_frame_present(const ht_scene_t *p, const ht_scene_t *n, uint32_t *px) { (void)p; (void)n; if (px) *px = 1; return 0; }
+static uint16_t g_px[720 * 24];
+uint32_t pro_frame_present(const ht_scene_t *p, const ht_scene_t *n, uint32_t *px)
+{
+    (void)p;
+    for (int y = 0; y < 720; y += 240) ht_raster(n, (ht_rect_t){0, (int16_t)y, 720, 24}, g_px);
+    if (px) *px = 1;
+    return 0;
+}
 void pro_display_set_brightness(uint8_t l) { (void)l; }
 void pro_display_power(bool on) { (void)on; }
 pro_touch_sample_t pro_touch_poll(int *x, int *y) { (void)x; (void)y; return PRO_TOUCH_NONE; }
 bool pro_touch_wait(uint32_t timeout_ms) { (void)timeout_ms; return false; }
-bool pro_cable_send_open(const char *id, const char *row, bool swipe) { CHECK(LOCK_DEPTH == 0); (void)id; (void)row; (void)swipe; return true; }
-static int g_picks;
-bool pro_cable_send_app_pick(const char *app) { CHECK(LOCK_DEPTH == 0); (void)app; g_picks++; return true; }
-bool pro_cable_send_scroll(pro_scroll_phase_t phase, int dy, int velocity) { (void)phase; (void)dy; (void)velocity; return true; }
-static int lib_req_offset = -1;
-static uint32_t lib_req_id;
-bool pro_cable_request_library(int offset, uint32_t request) { CHECK(LOCK_DEPTH == 0); lib_req_offset = offset; lib_req_id = request; return true; }
-bool pro_cable_library_supported(void) { return true; }
-bool pro_cable_needs_text(const char *id) { CHECK(LOCK_DEPTH == 0); (void)id; return true; }
-static uint32_t rnd(void);
-static char clarify_row[16], clarify_req[24];   // the last Clarify press sent, which a later step answers
-static int g_clarifies;
-bool pro_cable_clarify(const char *id, const char *request) {
-    CHECK(LOCK_DEPTH == 0);
-    snprintf(clarify_row, sizeof clarify_row, "%s", id);
-    snprintf(clarify_req, sizeof clarify_req, "%s", request);
-    g_clarifies++;
-    return rnd() % 8 != 0;   // now and then the send does not go
-}
-bool pro_cable_needs_ignore_supported(void) { return rnd() % 4 != 0; }   // now and then a welcome without needsIgnore
-static int g_ignores;   // the ✕'s needs.ignore sends, printed so the run shows that path ran
-bool pro_cable_needs_ignore(const char *id) { CHECK(LOCK_DEPTH == 0 && id && id[0]); g_ignores++; return rnd() % 8 != 0; }
-bool pro_cable_needs_pick(const char *id, const char *key) { CHECK(LOCK_DEPTH == 0 && id && id[0] && key); return rnd() % 8 != 0; }
-static char ask_agent[ID_MAX], ask_kind[8];   // the last ask sent, which a later step answers
-static int g_asks;
-bool pro_cable_ask(const char *agent, const char *ask) {
-    CHECK(LOCK_DEPTH == 0 && agent && agent[0] && ask);
-    snprintf(ask_agent, sizeof ask_agent, "%s", agent);
-    snprintf(ask_kind, sizeof ask_kind, "%s", ask);
-    g_asks++;
-    return rnd() % 8 != 0;   // now and then the send does not go
-}
-uint32_t esp_random(void) { static uint32_t n; return n++; }
+uint32_t esp_random(void) { static atomic_uint n; return atomic_fetch_add(&n, 1); }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 void cable_link_sender(cable_sender_t who) { (void)who; }
 void cable_link_sender_max_take(uint32_t max_us[CABLE_SENDERS]) { memset(max_us, 0, CABLE_SENDERS * sizeof max_us[0]); }
 uint32_t cable_link_send_max_take(void) { return 0; }
 uint32_t pro_cable_seq_gaps(void) { return 0; }
-void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown = 0; }
-// The recorder as a state (pro_voice.h), so a voice stays open across feeds: a start (refused now and then, or while one is in
-// flight) whose recorder starts by the next tick, a stop that sends or discards, the result that closes it, and the 600 s cap
-// now and then.
-static struct { bool open, pending, waiting; } V;
-void pro_voice_begin(const char *agent, const char *reply, const char *upload) {
-    (void)upload;
-    CHECK(LOCK_DEPTH == 0);
-    (void)agent; (void)reply;
-    if (V.open || rnd() % 8 == 0) return;
-    V.open = V.pending = true;
-    V.waiting = false;
-}
-void pro_voice_end(bool send) {
-    CHECK(LOCK_DEPTH == 0);
-    if (!V.open) return;
-    if (send && !V.pending) { V.waiting = true; return; }
-    V.open = V.pending = V.waiting = false;
-}
-bool pro_voice_open(void) { return V.open; }
-bool pro_rec_speaking(void) { return false; }
-unsigned pro_rec_level(void) { return 0; }
-bool pro_voice_start_pending(void) { return V.pending; }
-bool pro_voice_waiting(void) { return V.waiting; }
-void pro_voice_close(void) { CHECK(LOCK_DEPTH == 0); V.open = V.pending = V.waiting = false; }
-void pro_voice_link_lost(void) { CHECK(LOCK_DEPTH == 0); V.open = V.pending = V.waiting = false; }
-void pro_voice_tick(uint32_t t) {
-    (void)t;
-    CHECK(LOCK_DEPTH == 0);
-    if (!V.open) return;
-    V.pending = false;
-    if (!V.waiting && rnd() % 64 == 0) V.waiting = true;   // the cap: stopped and sent
-}
+void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = *unknown = 0; }
 
-static ht_scene_t scene;
-static uint16_t px[720 * 720];
-static volatile const char *g_phase = "init";
-static volatile int g_step;
-static volatile uint32_t g_wake_min = 0xffffffff, g_zero_wakes;
-static long g_views[16], g_maxtabs, g_card_frames;
-static long g_results;
+// ---- the cable: what leaves the Pro. Now and then the link takes nothing. ------------------------------------------------
+static bool leaves(void) { CHECK(t_depth == 0); return rnd() % 32 != 0; }
+static atomic_int g_next, g_library = -1;
+static atomic_uint g_library_id;
+bool pro_cable_chief(const char *op, uint32_t id, const char *agent) { (void)id; (void)agent; if (!strcmp(op, "next")) atomic_store(&g_next, 1); return leaves(); }
+bool pro_cable_connected(void) { return true; }
+bool pro_cable_send_open(const char *id, const char *row, bool swipe) { (void)id; (void)row; (void)swipe; return leaves(); }
+bool pro_cable_send_app_pick(const char *app) { (void)app; return leaves(); }
+bool pro_cable_send_scroll(pro_scroll_phase_t p, int dy, int v) { (void)p; (void)dy; (void)v; return leaves(); }
+bool pro_cable_send_notif_read(const char *a, const char *t) { (void)a; (void)t; return leaves(); }
+bool pro_cable_request_library(int offset, uint32_t request) { atomic_store(&g_library_id, request); atomic_store(&g_library, offset); return leaves(); }
+bool pro_cable_library_supported(void) { return true; }
+bool pro_cable_needs_text(const char *id) { (void)id; return leaves(); }
+bool pro_cable_needs_ignore_supported(void) { return true; }
+bool pro_cable_needs_ignore(const char *id) { (void)id; return leaves(); }
+bool pro_cable_needs_pick(const char *id, const char *key) { (void)id; (void)key; return leaves(); }
+bool pro_cable_clarify(const char *id, const char *request) { (void)id; (void)request; return leaves(); }
+bool pro_cable_ask(const char *agent, const char *ask) { (void)agent; (void)ask; return leaves(); }
 
-static void on_alarm(int sig)
+// ---- the recorder (pro_recorder.h) and the speaker, each with the task that does its work ----------------------------------
+static pthread_mutex_t g_rec_lock = PTHREAD_MUTEX_INITIALIZER;
+static char g_upload[24], g_agent[ID_MAX];
+static atomic_bool g_rec_active, g_recording, g_rec_stop, g_mic, g_mic_tried, g_speaking_now;
+static atomic_int g_replies;   // clips sent whole, waiting for the computer's word on them
+bool pro_rec_init(void) { return true; }
+bool pro_rec_start(const char *agent, const char *lang, const char *upload, const char *reply)
 {
-    (void)sig;
-    char buf[256];
-    int n = snprintf(buf, sizeof buf, "HANG: step %d in %s (view %d depth %d tabs %d)\n", g_step, g_phase,
-                     U.nav.depth ? (int)U.nav.stack[U.nav.depth - 1].view : -1, U.nav.depth, U.model.tab_count);
-    write(2, buf, (size_t)n);
-    abort();
+    (void)lang; (void)reply;
+    CHECK(t_depth == 0);
+    if (atomic_load(&g_rec_active)) return false;
+    pthread_mutex_lock(&g_rec_lock);
+    snprintf(g_upload, sizeof g_upload, "%s", upload);
+    snprintf(g_agent, sizeof g_agent, "%s", agent);
+    pthread_mutex_unlock(&g_rec_lock);
+    atomic_store(&g_mic_tried, false);
+    atomic_store(&g_rec_stop, false);
+    atomic_store(&g_recording, true);
+    atomic_store(&g_rec_active, true);
+    return true;
 }
+void pro_rec_stop(void) { atomic_fetch_add(&g_replies, 1); atomic_store(&g_rec_stop, true); }
+void pro_rec_abort(bool quiet) { (void)quiet; atomic_store(&g_rec_stop, true); }
+void pro_rec_cancel(const char *upload) { (void)upload; CHECK(t_depth == 0); atomic_store(&g_rec_stop, true); }
+bool pro_rec_active(void) { return atomic_load(&g_rec_active); }
+bool pro_rec_recording(void) { return atomic_load(&g_recording); }
+bool pro_rec_mic_tried(void) { return atomic_load(&g_mic_tried); }
+bool pro_rec_speaking(void) { return atomic_load(&g_speaking_now); }
+unsigned pro_rec_level(void) { return 2; }
+bool audio_capture_init(void) { return true; }
 
-static uint32_t rnd_state = 12345;
-static uint32_t rnd(void) { rnd_state = rnd_state * 1103515245u + 12345u; return rnd_state >> 8; }
-
-static char agent_id[400][ID_MAX];   // a pool of uuids
-static void mk_ids(void) { for (int i = 0; i < 400; i++) snprintf(agent_id[i], ID_MAX, "%08x-22d4-49d5-8fd6-%012x", 0xb4bf0000u + i, i * 7919); }
-
-// The render task's body once, then a full raster of the scene (pod_draw's cell_raster etc.).
-static void render_pass(void)
+static atomic_bool g_stop;
+static void *recorder(void *seed)
 {
-    g_phase = "tick"; pro_app_tick(); CHECK(LOCK_DEPTH == 0);
-    g_phase = "take_scene";
-    bool fresh = pro_app_take_scene(&scene); CHECK(LOCK_DEPTH == 0);
-    g_phase = "next_wake";
-    uint32_t w = pro_app_next_wake_ms(); CHECK(LOCK_DEPTH == 0);
-    if (w < g_wake_min) g_wake_min = w;
-    if (w == 0) g_zero_wakes++;
-    if (fresh && U.nav.depth) { g_views[U.nav.stack[U.nav.depth - 1].view & 15]++; if (U.model.tab_count > g_maxtabs) g_maxtabs = U.model.tab_count; }
-    if (fresh && pod_ui_card_up(&U)) g_card_frames++;
-    if (fresh) { g_phase = "raster"; ht_raster(&scene, (ht_rect_t){0, 0, 720, 720}, px); }
-    g_phase = "feed";
-}
-
-static cable_swarm_t sw[SWARMS_MAX];
-static cable_swarm_members_t mem;
-static cable_tile_t tiles[SWARM_TILES_MAX];
-static int ntabs = 1, roster_agent;
-
-static void send_swarms(int n, int sel, int tile_n, int base)
-{
-    memset(sw, 0, sizeof sw); memset(&mem, 0, sizeof mem); memset(tiles, 0, sizeof tiles);
-    for (int i = 0; i < n; i++) {
-        snprintf(sw[i].id, SWARM_ID_MAX, "%032x", 0x98fa245du + (unsigned)i);
-        snprintf(sw[i].name, CABLE_NAME_MAX, "Tab %d", i);
-        int c = (int)(rnd() % 3);   // new tabs: 0..2 agents
-        if (rnd() % 8 == 0) c = (int)(rnd() % (SWARM_MEMBERS_MAX + 1));
-        sw[i].agents = c; sw[i].panes = c + (int)(rnd() % 2);
-        mem.count[i] = (uint8_t)c;
-        for (int k = 0; k < c; k++) {
-            int a = (base + i * 3 + k) % 400;
-            snprintf(mem.id[i][k], ID_MAX, "%s", agent_id[a]);
-            mem.meta[i][k].has = rnd() % 2;
-            mem.meta[i][k].online = true;
-            snprintf(mem.meta[i][k].name, CABLE_NAME_MAX, "Agent %d", a);
-            snprintf(mem.meta[i][k].engine, 12, "claude");
-            snprintf(mem.meta[i][k].machine, CABLE_NAME_MAX, "Diego's Mac");
+    t_rnd = (uint32_t)(uintptr_t)seed;
+    while (!atomic_load(&g_stop)) {
+        if (!atomic_load(&g_rec_active)) { nap(200); continue; }
+        nap(300 + rnd() % 1500);   // the codec opens
+        atomic_store(&g_mic, true);
+        atomic_store(&g_mic_tried, true);
+        while (!atomic_load(&g_rec_stop) && !atomic_load(&g_stop)) {
+            atomic_store(&g_speaking_now, rnd() % 3 == 0);
+            nap(500 + rnd() % 4000);
         }
+        atomic_store(&g_speaking_now, false);
+        nap(rnd() % 1000);
+        atomic_store(&g_mic, false);
+        atomic_store(&g_recording, false);
+        atomic_store(&g_rec_active, false);
     }
-    for (int k = 0; k < tile_n; k++) {
-        tiles[k] = (cable_tile_t){(int16_t)(k * 1000 / tile_n), 0, (int16_t)((k + 1) * 1000 / tile_n), 1000, ""};
-        if (mem.count[sel] > k) snprintf(tiles[k].agent_id, ID_MAX, "%s", mem.id[sel][k]);
-        else if (rnd() % 2) snprintf(tiles[k].agent_id, ID_MAX, "%s", agent_id[rnd() % 400]);
+    return NULL;
+}
+
+static const int16_t *_Atomic g_clip;
+static atomic_uint g_have, g_heard, g_volume;
+static atomic_bool g_speaking, g_whole, g_silenced, g_played, g_chime, g_busy;
+bool audio_speaking(void) { return atomic_load(&g_speaking); }
+bool audio_played(void) { return !audio_speaking() && atomic_load(&g_played); }
+void audio_silence(void) { atomic_store(&g_silenced, true); }
+void audio_speech_volume(unsigned percent) { if (percent > 100) abort(); atomic_store(&g_volume, percent); }
+bool audio_beep_active(void) { return atomic_load(&g_busy); }
+void audio_beep(void) { if (!audio_speaking()) atomic_store(&g_chime, true); }
+unsigned audio_speech_level(void) { return 40; }
+void audio_speak_more(uint32_t count, bool whole) { atomic_store(&g_have, count); atomic_store(&g_whole, whole); }
+bool audio_speak(const int16_t *samples, uint32_t count, bool whole)
+{
+    if (atomic_load(&g_mic) || audio_speaking() || audio_beep_active()) return false;
+    atomic_store(&g_clip, samples);
+    atomic_store(&g_played, false);
+    atomic_store(&g_silenced, false);
+    audio_speak_more(count, whole);
+    atomic_store(&g_speaking, true);
+    return true;
+}
+// audio_capture.c's play_words, but for the sound: the clip may still be coming as it plays.
+static bool speak(void)
+{
+    const int16_t *clip = atomic_load(&g_clip);
+    unsigned at = 0, dry = 0;
+    while (!atomic_load(&g_silenced) && !atomic_load(&g_mic)) {
+        const bool whole = atomic_load(&g_whole);
+        const unsigned have = atomic_load(&g_have);
+        if (whole && at == have) return true;
+        if (!whole && have - at < 320) {
+            if (dry >= SPEECH_DRY_MS) return false;
+            dry += 10;
+            nap(10 * 1000 / SPEED);
+            continue;
+        }
+        dry = 0;
+        const unsigned to = have - at < 320 ? have : at + 320;
+        for (; at < to; at++) CHECK(clip[at] == clip[0]);   // one clip, whole: the next one waits for the buffer
+        nap(20 * 1000 / SPEED);
     }
-    pro_app_swarms(sw, n, &mem, n ? sw[sel].id : NULL, tiles, tile_n);
-    CHECK(LOCK_DEPTH == 0);
+    return false;
 }
-
-static void send_agents(int a)
+static void *speaker(void *seed)
 {
-    pro_agent_row_t r = {agent_id[a], "", "claude", "mid", "Diego's Mac"};
-    pro_app_agents(&r, 1, false, true);
-}
-
-// The welcome's apps.switch and the daemon's app list: Home lists the Harness card and the app cards, so random taps open
-// the tabs, choose Apps and pick cards while the other feeds run.
-static void send_apps(void)
-{
-    static const cable_app_t apps[3] = {{"harness", "Harness", 3, 0, 1}, {"codex", "ChatGPT", 2, 0, 1}, {"vscode", "VS Code", 1, 0, 0}};
-    pro_app_apps_switch(true);
-    pro_app_apps(apps, 3, "harness");
-}
-
-static void answer_library(void)
-{
-    if (lib_req_offset < 0) return;
-    pro_library_row_t rows[6];
-    char names[6][32];
-    int total = 39, count = 0;
-    for (int i = 0; i < 6 && lib_req_offset + i < total; i++) {
-        snprintf(names[i], sizeof names[i], "Lib %d", lib_req_offset + i);
-        static const char *st[] = {"idle", "working", "question", "finished", "failed", "offline"};
-        rows[i] = (pro_library_row_t){agent_id[(lib_req_offset + i) * 5 % 400], names[i], "claude", "Diego's Mac", st[rnd() % 6], (int32_t)(rnd() % 100000)};
-        count++;
+    t_rnd = (uint32_t)(uintptr_t)seed;
+    while (!atomic_load(&g_stop)) {
+        const bool words = audio_speaking();
+        if (!words && !atomic_exchange(&g_chime, false)) { nap(100); continue; }
+        atomic_store(&g_busy, true);
+        if (!words) {
+            nap(380 * 1000 / SPEED);
+        } else {
+            const bool played = speak();
+            atomic_fetch_add(&g_heard, played);
+            atomic_store(&g_played, played);
+            atomic_store(&g_speaking, false);
+        }
+        atomic_store(&g_busy, false);
     }
-    int off = lib_req_offset;
-    lib_req_offset = -1;
-    pro_app_library(rows, count, off, total);
+    return NULL;
 }
 
-// A needs frame: up to 8 rows of every kind and act, for agents held or not, some taking the screen or ringing. Their ids
-// recur across frames, as a row stays listed. Now and then the welcome switches needs or its texts.
-static ht_need_t need_rows[HT_NEEDS_MAX];
-static void send_needs(void)
+// ---- the render task ---------------------------------------------------------------------------------------------------
+static atomic_uint g_passes;
+static void *render(void *seed)
 {
-    if (rnd() % 30 == 0) pro_app_needs_on(rnd() % 4 != 0, rnd() % 2);
-    const int n = (int)(rnd() % (HT_NEEDS_MAX + 1));
-    const unsigned first = rnd() % 12;
+    t_rnd = (uint32_t)(uintptr_t)seed;
+    while (!atomic_load(&g_stop)) {
+        const uint32_t wake = pro_app_render_pass();
+        CHECK(t_depth == 0 && wake >= 1 && wake <= 1000);
+        atomic_fetch_add(&g_passes, 1);
+        nap((wake > 40 ? 40 : wake) * 1000 / SPEED);
+    }
+    return NULL;
+}
+
+// ---- the finger ----------------------------------------------------------------------------------------------------------
+static void contact(int x0, int y0, int x1, int y1, unsigned ms)
+{
+    enum { STEPS = 6 };
+    for (int i = 0; i < STEPS; i++) {
+        if (!pro_app_touch(true, x0 + (x1 - x0) * i / (STEPS - 1), y0 + (y1 - y0) * i / (STEPS - 1))) return;   // it only woke the glass
+        nap(ms * 1000 / SPEED / STEPS);
+    }
+    (void)pro_app_touch(false, x1, y1);
+}
+static void *finger(void *seed)
+{
+    t_rnd = (uint32_t)(uintptr_t)seed;
+    while (!atomic_load(&g_stop)) {
+        const int x = (int)(rnd() % 720), y = (int)(rnd() % 720);
+        if (pro_app_asleep()) pro_app_wake(PRO_WAKE_TOUCH);
+        switch (rnd() % 10) {
+        case 0: contact(610, 330, 110, 330, 160); break;            // to Live
+        case 1: contact(110, 330, 610, 330, 160); break;            // to the light
+        case 2: contact(360, 480, 366, 300, 180); break;            // a stroke up
+        case 3: contact(360, 350, 362, 352, 600); break;            // a hold
+        case 4: contact(330, 560, 330, 120, 160); break;            // a scroll
+        case 5: contact(630, 45, 120, 45, 160); break;              // the names above the grid
+        case 6: contact(x, y, x, y, 80); break;
+        case 7: contact(360, 330, 360, 330, 80); break;
+        case 8: contact(360, 630, 360, 630, 80); break;             // a small light
+        case 9: if (rnd() % 4 == 0) pro_app_button_press(); else if (rnd() % 8 == 0) pro_app_button_hold(); else pro_app_touch_cancel(); break;
+        }
+        CHECK(t_depth == 0);
+        nap(rnd() % 3 ? 1000 + rnd() % 20000 : rnd() % 300000);   // a burst of touches, then up to six seconds of the board's
+    }
+    return NULL;
+}
+
+// ---- the computer ----------------------------------------------------------------------------------------------------------
+static char g_ids[120][ID_MAX];
+static uint32_t g_clip_id;
+static uint8_t g_bytes[4096];
+// In pieces, as the voice makes them: late now and then, at times too late, and the end said with its last sound or alone.
+static void say(bool answer)
+{
+    const uint32_t id = ++g_clip_id, length = 2u * (1 + rnd() % 24000);
+    const bool alone = rnd() % 2;
+    pro_app_chief_say(id, answer, rnd() % 2);
+    const int16_t tone = (int16_t)(id % 30000);
+    for (int i = 0; i < 2048; i++) memcpy(g_bytes + i * 2, &tone, 2);
+    for (uint32_t at = 0; !atomic_load(&g_stop);) {
+        const unsigned n = length - at < sizeof g_bytes ? length - at : (unsigned)sizeof g_bytes;
+        const bool last = at + n == length && (!alone || !n);
+        if (last) pro_app_chief_say(id, answer, rnd() % 2);
+        const int held = pro_app_chief_audio(id, at, last ? length : 0, g_bytes, n);
+        CHECK(held == -1 || (held >= 0 && held <= (int)length && held % 2 == 0));
+        if (held < 0 || (last && held == (int)length)) return;
+        if ((uint32_t)held == at) nap(500);   // the clip before it still leaves the speaker: the same bytes again
+        at = (uint32_t)held;
+        if (rnd() % 4 == 0) nap(rnd() % 1500);
+        if (rnd() % 12 == 0) nap(rnd() % (4500 * 1000 / SPEED));
+    }
+}
+static void roster(void)
+{
+    static pro_agent_row_t rows[40];
+    const int n = 1 + (int)(rnd() % 40), first = (int)(rnd() % 80);
+    for (int i = 0; i < n; i++)
+        rows[i] = (pro_agent_row_t){g_ids[first + i], g_ids[first + i], i % 3 ? "codex" : "claude", "m", "Mac", "harness", rnd() % 9 ? 0 : POD_CAP_V};
+    pro_app_agents(rows, n, false, true);
+    static cable_swarm_t tabs[4];
+    static cable_swarm_members_t members;
+    memset(tabs, 0, sizeof tabs);
+    memset(&members, 0, sizeof members);
+    for (int t = 0; t < 4; t++) {
+        snprintf(tabs[t].id, SWARM_ID_MAX, "tab-%d", t);
+        snprintf(tabs[t].name, CABLE_NAME_MAX, "Team %d", t);
+        members.count[t] = (uint8_t)(rnd() % 12);
+        for (int k = 0; k < members.count[t]; k++) snprintf(members.id[t][k], ID_MAX, "%s", g_ids[(first + t * 9 + k) % 120]);
+        tabs[t].agents = tabs[t].panes = members.count[t];
+    }
+    pro_app_swarms(tabs, (int)(rnd() % 5), &members, "tab-1", NULL, 0);
+}
+static void questions(void)
+{
+    static ht_need_t rows[4];
+    memset(rows, 0, sizeof rows);
+    const int n = (int)(rnd() % 5);
     for (int i = 0; i < n; i++) {
-        ht_need_t *r = &need_rows[i];
-        memset(r, 0, sizeof *r);
-        snprintf(r->id, sizeof r->id, "n%u", (first + (unsigned)i) % 12);
-        snprintf(r->agent, sizeof r->agent, "%s", agent_id[rnd() % 2 ? roster_agent : rnd() % 400]);
-        snprintf(r->name, sizeof r->name, "Agent");
-        snprintf(r->engine, sizeof r->engine, "claude");
-        snprintf(r->text, sizeof r->text, "Ship it?");
-        static const uint8_t kinds[] = {HT_NEED_CARD, HT_NEED_CARD, HT_NEED_WAIT, HT_NEED_PANE};
-        r->kind = kinds[rnd() % 4];
-        r->act = (uint8_t)(rnd() % 4);   // none, Voice, Clarify, both
-        r->take = rnd() % 2;
-        r->ring = rnd() % 4 == 0;
+        snprintf(rows[i].id, sizeof rows[i].id, "n%d", i);
+        snprintf(rows[i].agent, sizeof rows[i].agent, "%s", g_ids[rnd() % 120]);
+        snprintf(rows[i].text, sizeof rows[i].text, "Ship it?");
+        rows[i].kind = rnd() % 2 ? HT_NEED_CARD : HT_NEED_PANE;
+        rows[i].act = HT_NEED_VOICE;
+        rows[i].ring = rnd() % 4 == 0;
     }
-    pro_app_needs(need_rows, n);
+    pro_app_needs(rows, n);
 }
-
-// A whole text, for the page on the glass or any row id; up to the daemon's 959 B.
-static char need_text[HT_NEEDS_TEXT_BYTES];
-static void send_needs_text(void)
+static void welcome(void)
 {
-    const ht_need_t *page = ht_needs_page(&U.model.needs);
-    char id[16];
-    if (page && rnd() % 4) snprintf(id, sizeof id, "%s", page->id);
-    else snprintf(id, sizeof id, "n%u", (unsigned)(rnd() % 12));
-    const size_t len = rnd() % 2 ? sizeof need_text - 1 : rnd() % sizeof need_text;
-    memset(need_text, 'w', len);
-    for (size_t i = 5; i < len; i += 6) need_text[i] = ' ';
-    need_text[len] = 0;
-    pro_app_needs_text(id, need_text);
+    pro_app_needs_on(true, false);
+    if (rnd() % 4) { (void)pro_app_chief_ready(); pro_app_chief_light((int)(rnd() % 8)); }
+    roster();
 }
-
-// The answer to the last Clarify press, ok or not, sometimes again or for a stale request.
-static void answer_clarify(void)
+static void *computer(void *seed)
 {
-    if (!clarify_req[0]) return;
-    const bool ok = rnd() % 2;
-    pro_app_clarify_result(clarify_row, rnd() % 8 ? clarify_req : "c-stale", ok, ok || rnd() % 2 ? NULL : "Codex is busy.");
-    if (rnd() % 2) clarify_req[0] = 0;
-}
-
-// The pet held still for its hold (#5643), sampled as the touch task reads a held finger, then lifted: the two open.
-static void hold_pet(void)
-{
-    for (int i = 0; i < U.frame.hit_count; i++) {
-        const pod_hit_t *h = &U.frame.hits[i];
-        if (h->action != POD_A_PET) continue;
-        const int x = h->x + h->w / 2, y = h->y + h->h / 2;
-        for (uint32_t held = 0; held <= POD_ASK_HOLD_MS; held += 20) { pro_app_touch(true, x, y); now += 20; }
-        pro_app_touch(false, x, y);
-        return;
+    t_rnd = (uint32_t)(uintptr_t)seed;
+    while (!atomic_load(&g_stop)) {
+        bool ok = false;
+        (void)pro_app_chief_played(&ok);   // every turn of the reader
+        const char *id = g_ids[rnd() % 120];
+        switch (rnd() % 24) {
+        case 0: pro_app_chief_light((int)(rnd() % 50)); break;
+        case 1: case 2: say(false); break;
+        case 3: case 4: case 5: say(true); break;
+        case 6: pro_app_chief_end(rnd() % 2); break;
+        case 7: pro_app_chief_sent(); pro_app_chief_volume((int)(rnd() % 101)); break;
+        case 8: { const char *order[] = {id, g_ids[3], g_ids[9]}; pro_app_chief_keys(order, 3); break; }
+        case 9: if (rnd() % 6 == 0) pro_app_chief_gone(); else (void)pro_app_chief_ready(); break;
+        case 10: case 11: case 12:
+            if (atomic_exchange(&g_replies, 0)) pro_app_voice_result(rnd() % 6 ? PRO_VOICE_OK : PRO_VOICE_ERROR, rnd() % 2 ? "" : id, NULL);
+            break;
+        case 13: roster(); break;
+        case 14: questions(); break;
+        case 15: { static const char *const kinds[] = {"started", "activity", "step", "done", "error"}; pro_app_turn(id, kinds[rnd() % 5], "Reading files", -1); break; }
+        case 16: pro_app_summary(id, "done", "All 41 tests pass.", NULL, rnd() % 2, (pod_tier_t)(rnd() % 3)); break;
+        case 17: pro_app_question(id, "r1", "Run the migration?", rnd() % 2); break;
+        case 18: pro_app_question_close(id, "r1"); break;
+        case 19: pro_app_focus(id); break;
+        case 20: {
+            const int at = atomic_exchange(&g_library, -1);
+            pro_library_row_t row = {id, "Lib", "claude", "Mac", "working", 30};
+            if (at >= 0) pro_app_library(&row, 1, at, at + 1);
+            break;
+        }
+        case 21: if (rnd() % 3 == 0) { pro_app_host_sleep(); nap(rnd() % 4000); pro_app_host_wake(); } break;
+        case 22: if (rnd() % 8 == 0) { pro_app_chief_disconnect(); nap(rnd() % 3000); if (rnd() % 2) pro_app_relink(); else { pro_app_link(false, NULL); pro_app_link(true, "Mac"); } welcome(); } break;
+        case 23: if (rnd() % 16 == 0 && pro_app_begin_update_gate()) { nap(rnd() % 3000); pro_app_end_update_gate(); } break;
+        }
+        CHECK(t_depth == 0);
+        nap(rnd() % 4000);
     }
+    return NULL;
 }
 
-// The daemon's answer to the last ask, ok or not, sometimes again or for another agent.
-static void answer_ask(void)
-{
-    if (!ask_agent[0]) return;
-    pro_app_ask_done(rnd() % 8 ? ask_agent : agent_id[rnd() % 400], ask_kind, rnd() % 2);
-    if (rnd() % 2) ask_agent[0] = 0;
-}
+static void on_alarm(int sig) { (void)sig; const char m[] = "stress_pro_app: HANG\n"; (void)!write(2, m, sizeof m - 1); abort(); }
 
-// A tap on the middle of something the last frame drew: Reply, Clarify, ✕ and the letter while the card is up.
-static void tap_drawn(void)
+// ---- one plain talk, after all that ---------------------------------------------------------------------------------------
+static bool until(bool (*met)(void), const char *what)
 {
-    if (!U.frame.hit_count) return;
-    const pod_hit_t *h = &U.frame.hits[rnd() % (unsigned)U.frame.hit_count];
-    const int x = h->x + h->w / 2, y = h->y + h->h / 2;
-    pro_app_touch(true, x, y); now += 40; pro_app_touch(false, x, y);
-}
-
-// A swipe in a few moves: up from the bottom zone (Home from a room), down from the top edge (Notices), or sideways (pages and
-// panes).
-static void swipe(void)
-{
-    static const int path[4][4] = {{360, 680, 360, 480}, {360, 20, 360, 200}, {560, 360, 200, 365}, {160, 360, 520, 355}};
-    const int *p = path[rnd() % 4];
-    for (int i = 0; i <= 4; i++) {
-        pro_app_touch(true, p[0] + (p[2] - p[0]) * i / 4, p[1] + (p[3] - p[1]) * i / 4);
-        now += 16;
+    for (int i = 0; i < 2000; i++) {
+        bool ok;
+        (void)pro_app_chief_played(&ok);
+        (void)pro_app_render_pass();
+        if (met()) return true;
+        nap(1000);
     }
-    pro_app_touch(false, p[2], p[3]);
+    fprintf(stderr, "stress_pro_app: after the storm: %s\n", what);
+    return false;
 }
-
-// The daemon's answer to the open voice: reached (once sent) or an error, the latter also while it records (a refused clip).
-static void answer_voice(void)
-{
-    if (!V.open) return;
-    const bool ok = V.waiting && rnd() % 3;
-    pro_app_voice_result(ok ? PRO_VOICE_OK : PRO_VOICE_ERROR, ok ? agent_id[roster_agent] : rnd() % 2 ? "Didn't catch that" : "Quota", NULL);
-    g_results++;
-}
+#define C (pro_app_test_pod()->model.chief)
+static bool rests(void) { return C.ready && !C.team && !C.recording && !C.thinking && !C.speaking && !pro_voice_open() && !atomic_load(&g_mic) && !audio_beep_active(); }
+static bool listens(void) { return C.recording && atomic_load(&g_mic); }
+static bool thinks(void) { return C.thinking && pro_voice_waiting(); }
+static bool speaks(void) { return C.speaking; }
 
 int main(int argc, char **argv)
 {
-    long iters = argc > 1 ? atol(argv[1]) : 20000;
-    if (argc > 2) rnd_state = (uint32_t)atol(argv[2]);
+    const unsigned seconds = argc > 1 ? (unsigned)atoi(argv[1]) : 4, seed = argc > 2 ? (unsigned)atoi(argv[2]) : 1;
     signal(SIGALRM, on_alarm);
-    mk_ids();
+    alarm(seconds + 40);
+    t_rnd = seed;
+    for (int i = 0; i < 120; i++) snprintf(g_ids[i], ID_MAX, "%08x-22d4-49d5-8fd6-%012x", 0xb4bf0000u + (unsigned)i, i * 7919);
+    CHECK(pro_voice_init());
     pro_app_start();
-    pro_app_link(true, "Diego's Mac");
-    send_apps();
-    pro_app_needs_on(true, true);
-    pro_app_asks_on(true);
-    render_pass();
-    for (long it = 0; it < iters; it++) {
-        g_step = (int)it;
-        alarm(2);
-        int base = (int)(it / 7);
-        switch (rnd() % 20) {
-        case 0: case 1: case 2: {   // the 03:28 burst: new tab, agents, focus, swarms 0 tiles then 2 tiles
-            if (ntabs < SWARMS_MAX && rnd() % 3 == 0) ntabs++;
-            if (rnd() % 40 == 0) ntabs = 1 + (int)(rnd() % SWARMS_MAX);
-            int sel = (int)(rnd() % (unsigned)ntabs);
-            roster_agent = (base + sel * 3) % 400;
-            send_swarms(ntabs, sel, 0, base);
-            send_agents(roster_agent);
-            pro_app_focus(agent_id[rnd() % 3 ? roster_agent : rnd() % 400]);
-            render_pass();
-            send_swarms(ntabs, sel, 2, base);
-            break;
-        }
-        case 3: send_swarms(ntabs, (int)(rnd() % (unsigned)ntabs), (int)(rnd() % 3) ? 2 : (int)(rnd() % (SWARM_TILES_MAX + 1)), base); break;
-        case 4: pro_app_focus(agent_id[rnd() % 400]); break;
-        case 5: answer_library(); break;
-        case 6: {   // a tap somewhere on the glass
-            int x = (int)(rnd() % 720), y = (int)(rnd() % 720);
-            pro_app_touch(true, x, y); now += 40; pro_app_touch(false, x, y);
-            break;
-        }
-        case 7: {
-            static const char *k[] = {"started", "activity", "step", "done", "verb"};
-            pro_app_turn(agent_id[roster_agent], k[rnd() % 5], "Reading files", -1);
-            break;
-        }
-        case 8: if (rnd() % 50 == 0) { pro_app_link(false, NULL); pro_app_link(true, "Diego's Mac"); send_apps(); pro_app_needs_on(true, true); pro_app_asks_on(rnd() % 8 != 0); } break;
-        case 9: send_needs(); break;
-        case 10: send_needs_text(); break;
-        case 11: answer_clarify(); break;
-        case 12: tap_drawn(); break;
-        case 13: pro_app_wall(1796812920u + rnd() % 86400, (int)(rnd() % 1561) - 720); break;
-        case 14: answer_voice(); break;
-        case 15: swipe(); break;
-        case 16: pro_app_button_press(); break;
-        case 17: hold_pet(); break;
-        case 18: answer_ask(); break;
-        case 19: if (rnd() % 8 == 0) pro_app_sleep(PRO_SLEEP_BUTTON); else pro_app_wake(PRO_WAKE_TOUCH); break;
-        }
-        CHECK(LOCK_DEPTH == 0);
-        render_pass();
-        now += 1 + rnd() % (rnd() % 10 ? 400 : 6000);
-        render_pass();
-    }
-    alarm(0);
-    printf("stress_pro_app: %ld steps, no hang; min wake %u ms, zero wakes %u, picks %d\n", iters, (unsigned)g_wake_min, (unsigned)g_zero_wakes, g_picks);
-    printf("frames per view:");
-    for (int v = 0; v < 16; v++) if (g_views[v]) printf(" v%d=%ld", v, g_views[v]);
-    printf("; most tabs %ld; card frames %ld, Clarify presses %d, needs.ignore sends %d, voice results %ld, asks %d\n", g_maxtabs,
-           g_card_frames, g_clarifies, g_ignores, g_results, g_asks);
+    pro_app_link(true, "Mac");
+    welcome();
+    void *(*const tasks[])(void *) = {computer, finger, render, speaker, recorder};
+    pthread_t t[5];
+    for (unsigned i = 0; i < 5; i++) CHECK(!pthread_create(&t[i], NULL, tasks[i], (void *)(uintptr_t)(seed * 31 + i + 1)));
+    sleep(seconds);
+    atomic_store(&g_stop, true);
+    for (int i = 0; i < 3; i++) pthread_join(t[i], NULL);
+    pthread_join(t[3], NULL);
+    pthread_join(t[4], NULL);
+    printf("stress_pro_app: %u s with 5 tasks, %u passes, %u clips heard whole\n", seconds, atomic_load(&g_passes), atomic_load(&g_heard));
+    CHECK(atomic_load(&g_passes) > 20 && atomic_load(&g_heard) > 0);
+
+    atomic_store(&g_stop, false);
+    for (int i = 3; i < 5; i++) CHECK(!pthread_create(&t[i], NULL, tasks[i], (void *)(uintptr_t)(seed + i)));
+    pro_app_link(false, NULL);
+    pro_app_link(true, "Mac");
+    if (pro_app_asleep()) pro_app_wake(PRO_WAKE_TOUCH);
+    (void)pro_app_chief_ready();
+    if (C.quiet) contact(360, 350, 360, 350, 700);
+    CHECK(until(rests, "the light does not rest"));
+    contact(360, 330, 360, 330, 80);
+    CHECK(until(listens, "a tap does not open the microphone"));
+    contact(360, 330, 360, 330, 80);
+    CHECK(until(thinks, "a second tap does not end the words"));
+    pro_app_voice_result(PRO_VOICE_OK, "", NULL);
+    g_clip_id = 900000;
+    say(true);
+    CHECK(until(speaks, "the answer is not spoken"));
+    atomic_store(&g_stop, true);
+    for (int i = 3; i < 5; i++) pthread_join(t[i], NULL);
+    puts("stress_pro_app: and a plain talk works after it");
     return 0;
 }
