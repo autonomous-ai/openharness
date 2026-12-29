@@ -12,7 +12,8 @@ import { until } from './harness/daemon.js'
 
 const WORDS = 'The beta is ready. Should I open it tonight?'
 const BETA = { question: 'Open the beta to everyone tonight?', options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
-const YES = 'Yes, but keep the old one too.'
+/** As the agent is given it: a last full stop is the transcriber's, and is left out. */
+const YES = 'Yes, but keep the old one too'
 
 /** False for one that is gone: a daemon's helpers come and go. */
 const signal = (pid: number, name: NodeJS.Signals): boolean => { try { return process.kill(pid, name) } catch { return false } }
