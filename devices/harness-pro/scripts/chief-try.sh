@@ -80,14 +80,14 @@ find_pro
 [ "$CLI_ONLY" -eq 1 ] || check_firmware
 stop_if_refused
 
-WORK="$(mktemp -d)"; SERVER=""; TAIL=""
+WORK="$(mktemp -d)"; SERVER=""; TAIL=""; MANIFEST_URL=""
 # However it ends, Harness is left running, on no address of this script's.
 finish() {
     local code=$?
     trap - EXIT
     [ -z "$SERVER$TAIL" ] || kill $SERVER $TAIL 2>/dev/null
     rm -rf "$FLAG" "$WORK"
-    [ -z "$SERVER" ] || env -u CABLE_FW_MANIFEST_URL "$LAUNCHER" start --restart >/dev/null 2>&1 || say "Harness did not start: harness start" >&2
+    [ -z "$SERVER" ] || "$LAUNCHER" start --restart >/dev/null 2>&1 || say "Harness did not start: harness start" >&2
     exit "$code"
 }
 trap finish EXIT
@@ -97,14 +97,13 @@ update=0
 [ "$CLI_ONLY" -eq 1 ] || [ "$PRO_VERSION" = "$IMAGE_VERSION" ] || update=1
 if [ "$update" -eq 1 ]; then
     serve_image || { say "The image could not be served on this Mac. Nothing was changed." >&2; exit 1; }
-    export CABLE_FW_MANIFEST_URL="$MANIFEST_URL"
     (umask 077; printf '%s\n' "$PRO_MAC" > "$TRIED")
     tail -n 0 -F "${ADAPTER_DATA_DIR:-$CLI_DIR/data}/harness.log" > "$WORK/log" 2>/dev/null &
     TAIL=$!
 fi
 [ "$update" -eq 0 ] || say ">> your Pro goes from $PRO_VERSION to $IMAGE_VERSION, and takes no 0.1 update after that: 0.2.0, the release with Chief, or chief-leave.sh."
 hold_daemon
-bash "$ROOT/cli/scripts/install-cli.sh" || { say "This Harness was not installed: the reason is above." >&2; exit 1; }
+env ${MANIFEST_URL:+CABLE_FW_MANIFEST_URL="$MANIFEST_URL"} bash "$ROOT/cli/scripts/install-cli.sh" || { say "This Harness was not installed: the reason is above." >&2; exit 1; }
 rm -f "$FLAG"
 
 if [ "$update" -eq 1 ]; then
