@@ -18,7 +18,7 @@ const voiceOf = (seconds = 1): VoiceAccess => ({ async *speak() { yield soundOf(
 /**
  * A Harness Pro's end of a clip, by its firmware's own rules (devices/harness-pro/docs/chief.md "On the cable"): the next
  * bytes are kept, any others answered with where to go on, and nothing is kept while the clip before still leaves the
- * speaker. It speaks from 250 ms in hand, or from the last frame, which alone has the length; 3 s dry, it is over.
+ * speaker. It speaks from 250 ms in hand, or from the last frame, which alone has the length; 25 s dry, it is over.
  */
 class FakePro {
   readonly frames: Array<{ t: string; [key: string]: unknown }> = []
@@ -98,7 +98,7 @@ class FakePro {
         if (this.plays) this.say({ t: 'chief.played', id, ok: true })
       } else if (this.began !== undefined && !clip.total) {
         const left = clip.bytes.length / 32 - (performance.now() - this.began)
-        this.dry = setTimeout(() => { this.clip = undefined; this.say({ t: 'chief.played', id, ok: false }) }, left + 3_000)
+        this.dry = setTimeout(() => { this.clip = undefined; this.say({ t: 'chief.played', id, ok: false }) }, left + 25_000)
       }
     },
   }
@@ -912,21 +912,35 @@ describe('a clip that comes in pieces', () => {
     expect(desk.say(clip({ text: 'The rest.' }))).toBe(false)
   })
 
-  it('whose next piece does not come in time ends: the Pro says so three seconds dry', async () => {
+  it('stays open while a slow model thinks: "One moment.", and 20 s later the answer, in the same clip', async () => {
+    const { desk, lines, noted, plug } = deskOf()
+    const pro = plug()
+    pro.note('Why is that?')
+    const answers = noted()
+    desk.say(clip({ text: 'One moment.', answers, more: true }))
+    await pass(20_000)
+    expect([speaks(pro), said(lines)]).toEqual([true, []])
+    expect(desk.say(clip({ text: 'It waits for the lamp.', answers }))).toBe(true)
+    await settled()
+    expect(said(lines)).toEqual([{ said: { id: 7, ok: true } }])
+    expect(pro.sentOf('chief.say')).toHaveLength(1)
+  })
+
+  it('whose next piece does not come at all ends where it is, 25 s on', async () => {
     const { desk, lines, plug } = deskOf()
     plug()
     desk.say(clip({ more: true }))
-    await pass(3_999)
+    await pass(24_999)
     expect(said(lines)).toEqual([])
     await pass(1)
-    expect(said(lines)).toEqual([{ said: { id: 7, ok: false } }])
+    expect(said(lines)).toEqual([{ said: { id: 7, ok: true } }])
   })
 
   it('too short to begin with, and never gone on with, is said for what it is', async () => {
     const { desk, lines, plug } = deskOf({ voice: async () => voiceOf(0.2) })
     const pro = plug()
     desk.say(clip({ text: 'Yes.', more: true }))
-    await pass(14_999)
+    await pass(24_999)
     expect([speaks(pro), said(lines)]).toEqual([false, []])
     await pass(1)
     expect(pro.spoken).toHaveLength(6_400)
