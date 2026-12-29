@@ -54,6 +54,7 @@ export function paneAgent(agents: Pick<CoreApi['agents'], 'byAgent'>, agentId: s
 /** What a press became, as its log line says it. */
 type End = 'reached' | 'queued' | 'refused' | 'unknown'
 export type PaneEnd = End
+type Activity = Awaited<ReturnType<CoreApi['agents']['activity']>>[string]
 
 interface Press {
   /** What it became, once. */
@@ -61,8 +62,8 @@ interface Press {
   /** Answered already (sendTold): held is not an end, so it takes no grace and waits for what the core makes of it. */
   told: boolean
   /** Of a delivery reached only once its engine took it (deliver), where typed into the pane is enough for a dial's own
-   *  press: whether that agent is in a turn, which alone holds it. */
-  isBusy?: () => Promise<boolean>
+   *  press: what that agent does now. Known to rest, it holds nothing. */
+  activity?: () => Promise<Activity | undefined>
   /** Its wait's timer, then its grace's once it is heard queued: each one's cancel. */
   timers: Array<() => void>
 }
@@ -143,12 +144,12 @@ export class PaneDelivery {
   }
 
   /** For Chief, which says "Sent" by it: reached once the engine took the words, never as they are typed, which an engine
-   *  that hangs has too; and held only where [isBusy], as Chief says "it gets them when it finishes" by it. With the core's
+   *  that hangs has too; and held unless its [activity] is at rest, as Chief says "it gets them when it finishes" by it. With the core's
    *  own reason: Chief's sentences are its own. */
-  deliver(agentId: string, text: string, isBusy: () => Promise<boolean>): Promise<{ end: End; reason?: string }> {
+  deliver(agentId: string, text: string, activity: () => Promise<Activity | undefined>): Promise<{ end: End; reason?: string }> {
     return new Promise((resolve, reject) => {
       try {
-        this.press(agentId, text, { isBusy }, (end, reason) => resolve({ end, reason }))
+        this.press(agentId, text, { activity }, (end, reason) => resolve({ end, reason }))
       } catch (error) {
         reject(error)
       }
@@ -169,10 +170,10 @@ export class PaneDelivery {
   }
 
   /** One delivery of [text] under a new id, [answer] told once what became of it. A deliver that throws is the caller's. */
-  private press(agentId: string, text: string, { told = false, isBusy }: Partial<Pick<Press, 'told' | 'isBusy'>>, answer: Press['answer']): void {
+  private press(agentId: string, text: string, { told = false, activity }: Partial<Pick<Press, 'told' | 'activity'>>, answer: Press['answer']): void {
     // `dial:`, never `team:` or `program:`: the core treats those as Agent Messages' and acknowledged input's.
     const id = `dial:${this.deps.uuid()}`
-    const press: Press = { answer, told, isBusy, timers: [] }
+    const press: Press = { answer, told, activity, timers: [] }
     press.timers = [this.deps.after(told ? PANE_TOLD_MS : PANE_WAIT_MS, () => this.end(id, press, 'unknown'))]
     // Known before it is delivered: a core in this process may say what became of it before `deliver` returns.
     this.presses.set(id, press)
@@ -217,7 +218,7 @@ export class PaneDelivery {
     if (!press) return
     if (event.state === 'queued') {
       if (!press.told && press.timers.length === 1) this.held(event.deliveryId, press)
-    } else if (event.state === 'delivered' && press.isBusy) {
+    } else if (event.state === 'delivered' && press.activity) {
       // Typed, so held no more: what is left is whether its engine takes it.
       for (const cancel of press.timers) cancel()
       press.timers = [this.deps.after(PANE_TAKEN_MS, () => this.end(event.deliveryId, press, 'unknown'))]
@@ -231,12 +232,12 @@ export class PaneDelivery {
    *  longer than that to type into it, so for one that has to be busy it is waited on. */
   private held(id: string, press: Press): void {
     press.timers.push(this.deps.after(PANE_QUEUED_MS, () => {
-      if (!press.isBusy) return this.end(id, press, 'queued')
-      void press.isBusy().catch(() => false).then((busy) => {
+      if (!press.activity) return this.end(id, press, 'queued')
+      void press.activity().catch(() => undefined).then((activity) => {
         // Heard of meanwhile.
         if (this.presses.get(id) !== press || press.timers.length === 1) return
-        if (busy) this.end(id, press, 'queued')
-        else this.held(id, press)
+        if (activity === 'idle') this.held(id, press)
+        else this.end(id, press, 'queued')
       })
     }))
   }

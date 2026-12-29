@@ -1198,7 +1198,7 @@ export interface ChiefActs {
   /** How loud Chief speaks, after [level] when there is one. Undefined: no Pro. */
   volume(level?: number): number | undefined
   /** [machine]: the computer that agent is on, where Chief knows it. */
-  send(words: { agentId: string; text: string; machine?: string }): Promise<{ ok: true; held: boolean } | { ok: false; reason: string }>
+  send(words: { agentId: string; text: string; machine?: string }): Promise<{ ok: true; held: boolean } | { ok: false; reason: string; unknown?: true }>
   /** Chief wrote in its files. [to]: it has thought about everything until then. */
   wrote(to?: string): void
   /** Whether the person's words for a decision may go from here, or they answered it at another computer. */

@@ -183,9 +183,9 @@ export function createChiefClient(dataDir: string, deps: {
     async chiefSend({ agentId, text, machine }) {
       let why: string | undefined
       const answer = await ask(dataDir, { type: 'chiefSend', agentId, text, ...(machine !== undefined && { machine }) }, { timeoutMs: SEND_WAIT_MS, why: (said) => { why = said } })
-      if (!object(answer)) return { ok: false, reason: unsent(answer, why) }
+      if (!object(answer)) return { ok: false, reason: unsent(answer, why), ...(why?.startsWith('timeout') && { unknown: true }) }
       if (answer.ok === true) return { ok: true, held: answer.held === true }
-      return { ok: false, reason: typeof answer.reason === 'string' && answer.reason ? answer.reason : unsent(null, why) }
+      return { ok: false, reason: typeof answer.reason === 'string' && answer.reason ? answer.reason : unsent(null, why), ...(answer.unknown === true && { unknown: true }) }
     },
   }
 }

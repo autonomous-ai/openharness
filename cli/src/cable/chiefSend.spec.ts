@@ -43,7 +43,7 @@ describe('what became of words Chief sends', () => {
   it.each<[string, Partial<ChiefSendDeps>, Sent]>([
     ['taken in a pane', { pane: async () => ({ end: 'reached' }) }, { ok: true, held: false }],
     ['held by the core', { pane: async () => ({ end: 'queued' }) }, { ok: true, held: true }],
-    ['never answered', { pane: async () => ({ end: 'unknown' }) }, { ok: false, reason: REASONS.unknown }],
+    ['never answered', { pane: async () => ({ end: 'unknown' }) }, { ok: false, reason: REASONS.unknown, unknown: true }],
     ['behind a question', { pane: async () => ({ end: 'refused', reason: 'question_open' }) }, { ok: false, reason: REASONS.question }],
     ['behind a question of a session it resumes', { pane: async () => ({ end: 'refused', reason: 'resume_open' }) }, { ok: false, reason: REASONS.question }],
     ['behind a permission', { pane: async () => ({ end: 'refused', reason: 'permission_open' }) }, { ok: false, reason: REASONS.permission }],
@@ -85,7 +85,7 @@ describe('a delivery that nobody answers', () => {
     await vi.advanceTimersByTimeAsync(SEND_MS - 1)
     expect(answer).toBeUndefined()
     await vi.advanceTimersByTimeAsync(1)
-    expect(answer).toEqual({ ok: false, reason: REASONS.unknown })
+    expect(answer).toEqual({ ok: false, reason: REASONS.unknown, unknown: true })
     expect(SEND_MS).toBeLessThanOrEqual(45_000)
     expect(deps.taken).not.toHaveBeenCalled()
     expect(logged).toEqual(['[chief] send · refused · unknown · ms'])

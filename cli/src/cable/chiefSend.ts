@@ -9,7 +9,8 @@ import type { SendOutcome } from './cableSession.js'
 import { answerTo, type OpenQuestion, type QuestionAnswer } from './chiefQuestion.js'
 import type { PaneEnd } from './paneDelivery.js'
 
-export type Sent = { ok: true; held: boolean } | { ok: false; reason: string }
+/** `unknown`: nobody knows whether they arrived. */
+export type Sent = { ok: true; held: boolean } | { ok: false; reason: string; unknown?: true }
 
 /** The longest Chief waits for an answer. The Pro's light thinks for a minute at most from the person's last word
  *  (chiefPro.ts THINK_MS), and what they said is heard and Chief's answer spoken in that same minute. */
@@ -103,6 +104,6 @@ export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords) => Pro
     const why = sent.ok ? undefined : Object.entries(REASONS).find(([, reason]) => reason === sent.reason)?.[0] ?? 'other'
     deps.log(`[chief] send · ${sent.ok ? (sent.held ? 'held' : 'taken') : `refused · ${why}`} · ${Math.round(performance.now() - began)}ms`)
     if (sent.ok && !sent.held) deps.taken(words.agentId)
-    return sent
+    return why === 'unknown' ? { ok: false, unknown: true, reason: REASONS.unknown } : sent
   }
 }
