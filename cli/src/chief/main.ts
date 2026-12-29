@@ -11,6 +11,7 @@ import { readAuthSession } from '../lib/authSession.js'
 import { ensureUtf8Locale } from '../lib/childLocale.js'
 import { exitOnFatal, ignoreLogWriteErrors, installTimestampedConsole } from '../lib/log.js'
 import type { ChiefAgent, ChiefLine, Devices, Log, ModelAccess, OpenBrain, OpenReader, Reader } from './types.js'
+import { openTrace } from './watch/store.js'
 
 /** How often it looks for what it waits on: a sign-in, the model's key, another account here. A small file's read each. */
 export const LOOK_MS = 60_000
@@ -74,8 +75,9 @@ export async function runChief(parts: ChiefParts, signal: AbortSignal, log: Log)
   chmodSync(folder, 0o700)
 
   const reader = await parts.openReader({ folder, log })
+  const trace = openTrace(folder, log)
   try {
-    const brain = await parts.openBrain({ folder, reader, devices: parts.devices, model, log })
+    const brain = await parts.openBrain({ folder, reader, devices: parts.devices, model, log, trace })
     const stream = parts.openChief((line) => brain.line(line))
     const unfollow = followOrder(reader, parts.keys)
     log(`ready · ${reader.agents().length} agents on ${reader.machines().filter((machine) => machine.reachable).length} computers`)
@@ -86,7 +88,10 @@ export async function runChief(parts: ChiefParts, signal: AbortSignal, log: Log)
       stream.close()
       await brain.close()
     }
-  } finally { await reader.close() }
+  } finally {
+    await trace.close()
+    await reader.close()
+  }
 }
 
 /** The process: its log lines go to the daemon's log, and it ends when the devices process that holds its stdin does. */
