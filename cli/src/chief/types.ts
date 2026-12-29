@@ -422,4 +422,4 @@ export interface Brain {
 }
 
 /** brain/brain.ts: `openBrain`. */
-export type OpenBrain = (options: { book: Book; reader: Reader; devices: Devices; model: ModelAccess; log: Log; trace?: Trace }) => Promise<Brain>
+export type OpenBrain = (options: { book: Book; reader: Reader; devices: Devices; model: ModelAccess; log: Log; trace?: Trace; version?: string }) => Promise<Brain>

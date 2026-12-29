@@ -21,7 +21,7 @@ export function openEarly(talk: Talking): Early {
   /** Only the model can answer it, and it asks something of what Chief follows. */
   const mayGuess = (heard: string): boolean => {
     const asked = talk.onTable(), names = talk.reader.agents(), named_ = mentioned(names, heard)
-    if (talk.current || stopsShort(heard) || isHum(heard) || isNoise(heard) || !(isQuestion(heard) || isForChief(heard) || asksStatus(heard) || asksPicture(heard) || wantsMore(heard) || asksBackground(heard))) return false
+    if (talk.current || talk.isOut() || stopsShort(heard) || isHum(heard) || isNoise(heard) || !(isQuestion(heard) || isForChief(heard) || asksStatus(heard) || asksPicture(heard) || wantsMore(heard) || asksBackground(heard))) return false
     const { acting, maybe, isOurs } = talk.looksLike(heard, asked, isQuestion(heard) ? undefined : talk.unfinished())
     if (acting || maybe || !isOurs || shortOf(heard) || saysBye(heard) || saysThanks(heard) || asksDecided(heard) || asksElse(heard) || asksLimits(heard) || order(heard, names) || asksDone(heard, names, [])) return false
     if (asksSent(heard, named_.map((one) => one.heard)) || loudness(heard, asked, named_.length > 0) || pick(heard, talk.waits(), { asked, queue: talk.queue }, talk.now())) return false

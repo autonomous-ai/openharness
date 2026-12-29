@@ -21,6 +21,7 @@ import type { ByCode } from './byCode.js'
 import type { ByModel } from './byModel.js'
 import type { Early } from './early.js'
 import type { Lost } from './lost.js'
+import type { Self } from './self.js'
 
 /** The clock of a turn, in ms from the end of their words. What measures whether an answer is right gives it more (talkScore.ts). */
 export interface Limits {
@@ -113,6 +114,10 @@ export interface TalkOptions {
   reason?: Reason
   /** The same for the sentence of what came of an order (report.ts). Left out, code has its own. */
   report?: Reason
+  /** The model refuses us, as another call has found already (reach.ts). */
+  isOut?: () => boolean
+  /** They touched: it is tried now. */
+  tryNow?: () => void
   log: Log
   now?: () => number
   limits?: Limits
@@ -226,4 +231,4 @@ export interface Turns {
 }
 
 /** One talk: what its parts share, and how each reaches the others. */
-export interface Talking extends Given, State, Turns, StandsOn, Says, AsksBack, ByList, ByCode, ByModel, Early, Lost {}
+export interface Talking extends Given, State, Turns, StandsOn, Says, AsksBack, ByList, ByCode, ByModel, Early, Lost, Self {}

@@ -67,6 +67,13 @@ let others = 0
 let isQuiet = false
 let quieting: NodeJS.Timeout | undefined
 
+/** Told of each call whether the model took our key (reach.ts). */
+const asked = new Set<(took: boolean) => void>()
+export function whenAsked(told: (took: boolean) => void): () => void {
+  asked.add(told)
+  return () => { asked.delete(told) }
+}
+
 /** One call. Rejects with LookFailed. */
 export function reason(asked: Reasoned): Promise<Reasoning> {
   return new Promise((resolve, reject) => {
@@ -190,8 +197,10 @@ async function once({ system, text, access, thinking, maxTokens, onWords }: Reas
     }
     if (!response.ok) {
       await response.body?.cancel()
+      if (response.status === 401 || response.status === 403) for (const told of asked) told(false)
       throw new LookFailed(response.status === 401 || response.status === 403 ? 'refused' : response.status === 429 ? 'used up' : 'model')
     }
+    for (const told of asked) told(true)
     const body: Body = onWords && response.body && /event-stream/.test(response.headers.get('content-type') ?? '') ? await inPieces(response.body, onWords) : await response.json() as Body
     const parts = body.content ?? []
     const thought = parts.filter((c) => c.type === 'thinking').map((c) => c.thinking ?? '').join('\n')

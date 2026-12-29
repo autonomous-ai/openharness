@@ -203,6 +203,15 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     expect(fresh).toBe(2)
   })
 
+  it('knows a refused key from Claude Code\'s first word about it, and goes on once the key is good', async () => {
+    const took: boolean[] = []
+    open({ took: (is) => took.push(is) })
+    expect((await failure(session.ask('refused', { timeoutMs: 20_000 }))).kind).toBe('refused')
+    expect(took).toEqual([false])
+    expect((await session.ask('say hi')).text).toBe('hi')
+    expect(took).toEqual([false, true])
+  })
+
   it('begins anew once its conversation is long', async () => {
     open({ holds: 5_000 })
     expect((await session.ask('holds 4000')).tokens).toBe(4_005)

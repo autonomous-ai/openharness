@@ -316,6 +316,15 @@ Chief to devices:
   (`read_agent`, `search`): asked for the token limit it once searched 45 times and never answered. At the twenty-fifth it is
   over: "I can't find that. Which one do you mean?" where it had looked, "I can't think right now." only for a model that gave
   nothing at all. An order still on its way then is told of once it is there.
+- **Without a model** (`brain/reach.ts`, `brain/talk/self.ts`). The first refusal of our key (401, 403), of whatever call, is known
+  to all of Chief: no look begins, Think waits, and nothing is asked for the person. Claude Code tells of one 2.3 s after the
+  ask, so whoever asked just then hears "I can't think right now. I'll tell you once I'm back.", and the talk is over. Once they
+  heard it the devices are told (`chiefModel`), and the Pro shows no Chief. One word is asked of the model after 5, 10 and 20 s,
+  then every 30 s, and at each touch. When all is there again Chief says so by itself, by the rules of every talk it begins:
+  "I'm back. You asked about the shop: …" with the answer, else "I'm back. Two things wait, the van colour first."; and nothing
+  where it was away for less than a minute and nobody had touched it. A model that is only slow is not out.
+- **A new version**, in a test build (`-dev`), says once that it runs, as soon as it can think and is heard: "The new version is
+  on. Ready when you are."
 - **What a pause cut in the middle** ("tell Docs to") is not answered: the microphone opens with its 20 s anew, and what comes
   within 12 s is heard as one with it.
 - **For whom the words are** (`brain/room.ts`). What is plainly somebody else's in the room gets no model, no answer and no 20 s

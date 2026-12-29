@@ -40,6 +40,8 @@ export interface SessionOptions {
   thinks?: number
   /** What a turn waits for before it is given: nothing, when undefined. */
   waits?: () => Promise<void> | undefined
+  /** Told of each turn whether the model took our key (reach.ts). */
+  took?: (is: boolean) => void
   trace?: Trace
 }
 
@@ -67,9 +69,10 @@ export interface Reply {
 
 /**
  * Why there is no reply. `model`: the model answered with an error, or could not be reached; `crashed`: Claude Code ended
- * in the middle of it, or ends each time it is started; `missing`: Claude Code is not on this computer.
+ * in the middle of it, or ends each time it is started; `missing`: Claude Code is not on this computer; `refused`: the model
+ * server does not take our key (401, 403).
  */
-export type SessionFailure = 'cancelled' | 'timeout' | 'model' | 'crashed' | 'missing' | 'closed'
+export type SessionFailure = 'cancelled' | 'timeout' | 'model' | 'refused' | 'crashed' | 'missing' | 'closed'
 
 export class SessionFailed extends Error {
   /** [given]: the conversation holds the question, though it has no answer. [run]: what there was of one. */
@@ -312,6 +315,12 @@ export function openSession(options: SessionOptions): Session {
     } else if (message.type === 'assistant' || message.type === 'user') {
       from.letters += JSON.stringify(message.message?.content ?? '').length
       if (turn && Array.isArray(message.message?.content)) for (const block of message.message.content) keepBlock(turn, block)
+    } else if (message.type === 'system' && message.subtype === 'api_retry' && (message.error_status === 401 || message.error_status === 403)) {
+      // Told 2.3 s after the ask, with as long again of tries to come (measured with Claude Code 2.1.358).
+      if (turn && !turn.settled) {
+        stop(turn, 'refused')
+        options.took?.(false)
+      }
     } else if (message.type === 'result') {
       over(from, message)
     }
@@ -347,6 +356,7 @@ export function openSession(options: SessionOptions): Session {
     if (!done.settled) {
       const failed = result.is_error === true || typeof result.result !== 'string'
       failures = failed ? failures + 1 : 0
+      if (!failed) options.took?.(true)
       log(failed ? `${name}: the model failed after ${took} ms (${String(result.terminal_reason ?? result.subtype).slice(0, 40)})`
         : `${name}: answered in ${took} ms, first word ${done.first ? done.first - done.since : took} ms, ${done.tools.length} tools, ${tokens} tokens held`)
       done.settle(failed ? 'model' : { text: result.result, tokens, run: runOf(done, { tokens }) })

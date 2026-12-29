@@ -1,7 +1,9 @@
 /** Chief's brain, put together: the decisions, the tools, and the two sessions that think and talk. */
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile } from '../../lib/secureState.js'
+import { VERSION } from '../../version.js'
 import type { ChiefList, OpenBrain, Trace } from '../types.js'
 import { openDecisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
@@ -10,9 +12,10 @@ import { asking } from './look.js'
 import { handles } from './names.js'
 import { openNotes } from './notes.js'
 import { openPast, type Past } from './past.js'
+import { openReach } from './reach.js'
 import { prompt } from './prompts.js'
 import { pickBeside } from './recall.js'
-import { holdLooks, reason, untilFree } from './reason.js'
+import { holdLooks, reason, untilFree, whenAsked } from './reason.js'
 import { REPORT_TOKENS, SENTENCE_MS } from './report.js'
 import { SECOND_MS, SECOND_TOKENS } from './second.js'
 import { bareOption } from './speech.js'
@@ -26,10 +29,14 @@ import { openTools } from './tools.js'
 const WROTE_MS = 100
 /** What makes one more pressing than another is time and what its agent does: the list is looked at again after this. */
 const LIST_MS = 30_000
+/** One word is there by then, or this try gave nothing. */
+const PROBE_MS = 10_000
 /** The devices say within ten seconds whether this Chief is the one that thinks. With no word from them it is. */
 const ALONE_MS = 30_000
 
-export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, trace: write = untraced }) => {
+const readText = (file: string): string | undefined => { try { return readFileSync(file, 'utf8') } catch { return undefined } }
+
+export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, trace: write = untraced, version = VERSION }) => {
   const { folder } = book
   // One chain for all of them: what became of a decision points at its last step, whoever took that.
   const { trace, last } = chained(write)
@@ -52,8 +59,22 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const inTalk: Trace = (step) => { const on = talk?.talking(); return trace({ ...(on && { talk: on }), ...step }) }
   const delivery = openDelivery({ reader, decisions, devices, trace: inTalk })
   let think: { think: Think; session: Session; past: Past } | undefined
+  const reach = openReach({
+    log, trace, changed: (isOut) => talk?.model(isOut),
+    probe: () => reason({ system: 'Answer in one word.', text: 'Are you there?', access: model, thinking: 0, maxTokens: 8, timeoutMs: PROBE_MS, theirs: true }),
+  })
+  // A test build says by itself that it runs, once: as soon as it can think. The owner had no other way to know (2026-12-29).
+  const saidIn = join(folder, 'version')
+  let isUnsaid = version.includes('-dev') && readText(saidIn) !== version
+  const took = (is: boolean): void => {
+    reach.took(is)
+    if (!is || !isUnsaid || !talk) return
+    isUnsaid = false
+    talk.isNew(() => { try { atomicWriteFile(saidIn, version, 'cache') } catch (error) { log(`the version was not kept (${errorKind(error)})`) } })
+  }
+  const untold = whenAsked(took)
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
-  const session = openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, trace })
+  const session = openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, trace, took: (is) => took(is) })
 
   /** Whether it thinks here: undefined until the devices have said. */
   let isMine: boolean | undefined
@@ -73,7 +94,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
         await Promise.all([was?.think.close(), was?.session.close(), was?.past.close()])
         return
       }
-      const own = openSession({ name: 'think', system: prompt('think'), tools: tools.access('think'), model, folder, log, onFresh: () => think?.think.fresh(), thinks: THINKS, waits: untilFree, trace })
+      const own = openSession({ name: 'think', system: prompt('think'), tools: tools.access('think'), model, folder, log, onFresh: () => think?.think.fresh(), thinks: THINKS, waits: untilFree, trace, took: (is) => took(is) })
       think = {
         session: own,
         think: openThink({
@@ -98,6 +119,8 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     behind: () => think?.think.behind() ?? { agents: 0, starting: isMine !== false },
     reason: (asked) => reason({ ...asked, ...SECOND_TOKENS, access: model, timeoutMs: SECOND_MS, theirs: true }),
     report: (asked) => reason({ ...asked, ...REPORT_TOKENS, access: model, timeoutMs: SENTENCE_MS, first: true }),
+    isOut: reach.isOut,
+    tryNow: () => { void reach.tryNow() },
   })
   let shown: string | undefined
   /** DECISIONS on the Pro, sent again when a row came, went or moved; and with why each stands there, for whoever watches. */
@@ -119,6 +142,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const unfollow = decisions.follow(() => { show(); talk!.changed() })
   const looking = setInterval(show, LIST_MS)
   show()
+  if (isUnsaid) void reach.tryNow()
 
   return {
     line(line) {
@@ -134,6 +158,8 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       thinks(false)
       giveWay(false)
       clearInterval(looking)
+      untold()
+      reach.close()
       decisions.stop()
       await Promise.all([talk!.close(), turning, session.close()])
       clearTimeout(telling)

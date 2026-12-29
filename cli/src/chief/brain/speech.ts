@@ -277,6 +277,18 @@ export function crowdSaid(n: number, order: string, tongue: Tongue): string {
   const short = what.length <= 80 ? what : ''
   return tongue === 'vi' ? `Cả ${count}, ${short || 'gửi luôn'} nhé?` : `${n === 2 ? 'Both' : `All ${count}`}, ${short || 'send it'}?`
 }
+/** Chief is back: with the answer to what they had asked meanwhile ([late], about [who]), else with what waits, in half a sentence. */
+export function backSaid_(late: { heard: string; said: string; who?: string } | undefined, topics: string[], tongue: Tongue): string {
+  const isVi = tongue === 'vi', [first] = topics, n = topics.length, count = COUNTS[tongue][n] ?? String(n)
+  const begun = isVi ? '[cheerful] Có lại rồi.' : "[cheerful] I'm back."
+  if (late) {
+    const asked = late.heard.trim().replace(/[.!?…]+$/, '').replace(INSIDE, (letter) => letter.toLowerCase()), isShort = asked.length <= 60
+    return `${begun} ${isVi ? (late.who ? `Lúc nãy hỏi về ${late.who}: ` : isShort ? `Lúc nãy hỏi: ${asked}? ` : '') : late.who ? `You asked about ${late.who}: ` : isShort ? `You asked: ${asked}? ` : ''}${late.said}`
+  }
+  if (!first) return begun
+  if (isVi) return `${begun} ${n === 1 ? `Còn ${first} đang chờ.` : `Có ${count} việc đang chờ, ${first} trước.`}`
+  return `${begun} ${n === 1 ? `${first.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase())} waits for you.` : `${count.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase())} things wait, ${first} first.`}`
+}
 /** The agent that may know, offered: a yes to this asks it. */
 export const askSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `Hỏi ${who} nhé?` : `Shall I ask ${who}?`
 /** Words of theirs that were held for a busy agent and never got there. [isAnswer]: to a question of its. */
@@ -363,5 +375,6 @@ export const SAID = {
   worksOn: { en: 'It works on meanwhile.', vi: 'Trong lúc đó nó vẫn làm tiếp.' },
   again: { en: '[curious] Send it again?', vi: '[curious] Gửi lại nhé?' },
   elsewhere: { en: '[calm] You have answered that at your other computer.', vi: '[calm] Cái này đã trả lời ở máy kia rồi.' },
+  isNew: { en: '[cheerful] The new version is on. Ready when you are.', vi: '[cheerful] Bản mới chạy rồi. Sẵn sàng nhé.' },
   missing: { en: '[concerned] I need Claude Code on this computer to answer.', vi: '[concerned] Máy này cần có Claude Code thì mới trả lời được.' },
 } as const satisfies Record<string, Record<Tongue, string>>

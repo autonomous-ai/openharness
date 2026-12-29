@@ -209,6 +209,33 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     expect(it.log).not.toContain('Pump_')
   })
 
+  story('the model server refuses us for a while: they are told once, the Pro shows no Chief, and it comes back by itself with what they had asked', async (it, mind) => {
+    const site = await it.agent('site')
+    await it.plug()
+    await it.says(site, 'Two new pages are live.')
+    await until('its words to be looked at', () => it.relay.looks.length > 0 || null, 60_000, 100)
+    await new Promise((done) => setTimeout(done, 3_000))
+    const good = it.relay.mind, since = it.pro.heard.length, frames = it.pro.dial.messages.length
+    it.relay.mind = () => ({ status: 401 })
+    it.tell('What is new on the site?')
+    expect((await it.pro.says(since, 25_000)).text).toContain("I can't think right now. I'll tell you once I'm back.")
+    await it.pro.dial.next((m) => m.t === 'chief.gone', 15_000, 'chief.gone', frames)
+    // The looks had asked 246 times in a quarter of an hour. Now one word is asked, after 5, 10 and 20 s, each with the key as it
+    // is then.
+    const asks = it.relay.looks.length
+    await it.says(site, 'A third page is live as well.')
+    await new Promise((done) => setTimeout(done, 30_000))
+    expect(it.relay.looks.length - asks).toBeLessThanOrEqual(6)
+    mind.hears.push({ when: /new on the site/i, answer: ['Three new pages are live.'] })
+    const later = it.pro.dial.messages.length
+    it.relay.mind = good
+    await it.pro.dial.next((m) => m.t === 'chief.ready', 45_000, 'chief.ready', later)
+    // Not within a minute of the talk that ended with it.
+    expect((await it.pro.says(since + 1, 100_000)).text).toMatch(/^I'm back\. You asked about .{2,30}: Three new pages are live\./)
+    await new Promise((done) => setTimeout(done, 5_000))
+    expect(it.pro.heard.slice(since + 1).filter(({ text }) => text.includes("I'm back"))).toHaveLength(1)
+  })
+
   story('Chief dies: it is back by itself, with what waited, and nothing is sent twice', async (it) => {
     const site = await brought(it)
     const [before] = it.chiefPids().chief
