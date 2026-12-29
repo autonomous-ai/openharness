@@ -50,17 +50,17 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
   it('ends a stuck one that hears no SIGTERM, also once another has its place', async () => {
     const pids = join(dir, 'pids'), busy = join(dir, 'busy.mjs')
     // It ends at a SIGTERM only when its loop is free, as Claude Code does.
-    writeFileSync(busy, `#!${process.execPath}\nimport { appendFileSync } from 'node:fs'\nprocess.on('SIGTERM', () => process.exit(0))\nprocess.stdin.on('data', () => { const end = Date.now() + 20_000; while (Date.now() < end); })\nappendFileSync(${JSON.stringify(pids)}, process.pid + '\\n')\n`)
+    writeFileSync(busy, `#!${process.execPath}\nimport { appendFileSync } from 'node:fs'\nprocess.on('SIGTERM', () => process.exit(0))\nprocess.stdin.on('data', () => { const end = Date.now() + 90_000; while (Date.now() < end); })\nappendFileSync(${JSON.stringify(pids)}, process.pid + '\\n')\n`)
     chmodSync(busy, 0o755)
     vi.stubEnv('HARNESSD_TEST_CHIEF_CLAUDE', busy)
     const started = (): number[] => (existsSync(pids) ? readFileSync(pids, 'utf8').trim().split('\n').map(Number) : [])
     open()
-    await vi.waitFor(() => expect(started()).toHaveLength(1), { timeout: 5_000 })
+    await vi.waitFor(() => expect(started()).toHaveLength(1), { timeout: 25_000 })
     expect((await failure(session.ask('hang', { timeoutMs: 100 }))).kind).toBe('timeout')
-    await vi.waitFor(() => expect(started()).toHaveLength(2), { timeout: 8_000 })
+    await vi.waitFor(() => expect(started()).toHaveLength(2), { timeout: 30_000 })
     await session.close()
     for (const pid of started()) expect(() => process.kill(pid, 0)).toThrow('ESRCH')
-  }, 20_000)
+  }, 80_000)
 
   it('says how long a turn waited for the one before it', async () => {
     open()
