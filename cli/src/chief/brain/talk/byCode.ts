@@ -132,6 +132,7 @@ export function openByCode(talk: Talking): ByCode {
   /** The question closes, whether or not its agent could be told: they want nothing of it any more. */
   const letGo = async (turn: Answering, id: string): Promise<void> => {
     const told = await talk.delivery.letGo(turn, id)
+    if (turn.asking) return await turn.asking
     if (!told.ok && told.elsewhere) return await talk.finish(turn, SAID.elsewhere[talk.tongue])
     // "Ignore it. No wait, put it up": they went on, and what they say next is the answer.
     if (turn.signal.aborted && !told.ok) return
@@ -166,6 +167,12 @@ export function openByCode(talk: Talking): ByCode {
       if (turn.isCall) talk.callAt = talk.now()
       talk.tongue = turn.tongueWas ?? talk.tongue
       return did(`${turn.forRoom}: nothing is said, and they are not listened to for longer`, () => talk.listenOn())
+    }
+    /** A second reader said something else than code: they are being asked, and that is the answer. */
+    const asks = async (): Promise<true> => {
+      talk.trace({ id: turn.step, code: [...turn.code, 'no model was asked for an answer'] })
+      await turn.asking
+      return true
     }
     // "Yes. You know what?", to what was just said back: the yes is to that, and what comes after it is heard by itself.
     const [, first, then] = turn.rest === undefined ? /^\s*([^.!?…]+)[.!?…]+\s+(\S[^]*)$/u.exec(heard) ?? [] : [], isBack = turn.stands.offer ?? turn.stands.crowd ?? turn.stands.again ?? turn.stands.leaves ?? (turn.put?.how === 'back' || undefined)
@@ -216,6 +223,7 @@ export function openByCode(talk: Talking): ByCode {
       if (why && isTwice(asked.agent, heard)) return false
       if (why) return did(`${why}: they are asked, and nothing is sent`, () => talk.finish(turn, tellSaid(talk.nameOf(asked.agent), heard, talk.tongue), { offer: { agent: asked.agent, words: heard, decision: asked.id }, asks: asked.id }))
       const went = await talk.delivery.handOver(turn, asked.id)
+      if (turn.asking) return await asks()
       if (went.ok) return did('they hand it to somebody: that is their answer, and the agent that asks settles it', () => talk.finish(turn, turn.sent.some((one) => one.ok) ? handedSaid(talk.nameOf(asked.agent), handed, talk.tongue) : '', { goesOn: true }))
       if (went.elsewhere) return did('they have answered it at another computer: nothing is sent', () => talk.finish(turn, SAID.elsewhere[talk.tongue]))
     }
@@ -375,6 +383,7 @@ export function openByCode(talk: Talking): ByCode {
         }
         // Sent before a model could have read it.
         const chosen = await talk.delivery.choose(turn, choice.option)
+        if (turn.asking) return await asks()
         if (chosen.ok) return sentThen(turn, 'sent at once', turn.rest || undefined, did)
         if (chosen.elsewhere) return elsewhere()
         turn.code.push('it is not open any more, so the model is asked')
@@ -383,6 +392,7 @@ export function openByCode(talk: Talking): ByCode {
       if (isTheirAnswer(turn, asked)) {
         if (shaky) return askFirst(asked.agent, heard, asked.id)
         const own = await talk.delivery.decide(turn, { decision: asked.id, words: heard })
+        if (turn.asking) return await asks()
         if (own.ok) return did('they say in their own words what they want: that goes as it is', () => talk.finish(turn, ''))
         if (own.elsewhere) return elsewhere()
       }
@@ -401,6 +411,7 @@ export function openByCode(talk: Talking): ByCode {
     if (theirs) {
       if (shaky) return askFirst(theirs.d.agent, bareOption(theirs.d.options[theirs.option]), theirs.d.id)
       const own = await talk.delivery.decide(turn, { decision: theirs.d.id, option: theirs.d.options[theirs.option], words: heard })
+      if (turn.asking) return await asks()
       if (own.ok) return did(`they named that one, and chose "${theirs.d.options[theirs.option]}"`, () => talk.finish(turn, ''))
       if (own.elsewhere) return elsewhere()
     }
@@ -410,6 +421,7 @@ export function openByCode(talk: Talking): ByCode {
     if (one && (one.isIt ? reads !== undefined : reads === 'plain')) {
       if (!shaky && one.isIt) {
         const own = await talk.delivery.decide(turn, { decision: one.d.id, words: heard })
+        if (turn.asking) return await asks()
         if (own.ok) return did('they named that one, and say what they want of it: it goes in their own words', () => talk.finish(turn, ''))
         if (own.elsewhere) return elsewhere()
       }

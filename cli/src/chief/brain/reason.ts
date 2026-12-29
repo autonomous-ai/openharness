@@ -207,9 +207,9 @@ async function send(access: LookAccess, path: string, body: object, signal: Abor
 const failed = (error: unknown, signal: AbortSignal): LookFailed => error instanceof LookFailed ? error
   : new LookFailed(!signal.aborted ? 'unreachable' : signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError' ? 'timeout' : 'cancelled')
 
-/** How sure the model is that the one word it is asked for is [of], and not [against]: the log of the odds. For what the person waits for: it
- *  takes no place in the line. Rejects with LookFailed. */
-export async function oddsOf({ system, text, access, of, against, timeoutMs, signal }: Pick<Reasoned, 'system' | 'text' | 'access' | 'timeoutMs'> & { of: string; against: string; signal: AbortSignal }): Promise<number> {
+/** How likely each of [words] is, of these alone, where the model is asked for one of them: 0 to 1, in their order. For what the person
+ *  waits for: it takes no place in the line. Rejects with LookFailed. */
+export async function chancesOf({ system, text, access, words, timeoutMs, signal }: Pick<Reasoned, 'system' | 'text' | 'access' | 'timeoutMs'> & { words: readonly string[]; signal: AbortSignal }): Promise<number[]> {
   const until = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
   try {
     const response = await send(access, '/v1/chat/completions', {
@@ -217,11 +217,16 @@ export async function oddsOf({ system, text, access, of, against, timeoutMs, sig
     }, until)
     const { choices } = await response.json() as { choices?: Array<{ logprobs?: { content?: Array<{ top_logprobs?: Array<{ token: string; logprob: number }> }> } }> }
     // A word may be written in pieces: its first is enough.
-    const first = choices?.[0]?.logprobs?.content?.[0]?.top_logprobs ?? [], is = (word: string) => first.filter(({ token }) => { const piece = token.trim().toLowerCase(); return piece.length > 1 && word.startsWith(piece) }).reduce((sum, { logprob }) => sum + Math.exp(logprob), 0)
-    const yes = is(of), no = is(against)
-    if (!yes && !no) throw new LookFailed('unreadable')
-    return Math.max(-ODDS_MAX, Math.min(ODDS_MAX, Math.log((yes || 1e-9) / (no || 1e-9))))
+    const first = choices?.[0]?.logprobs?.content?.[0]?.top_logprobs ?? []
+    const each = words.map((word) => first.filter(({ token }) => { const piece = token.trim().toLowerCase(); return piece === word || (piece.length > 1 && word.startsWith(piece)) }).reduce((sum, { logprob }) => sum + Math.exp(logprob), 0)), all = each.reduce((a, b) => a + b, 0)
+    if (!all) throw new LookFailed('unreadable')
+    return each.map((one) => one / all)
   } catch (error) { throw failed(error, until) }
+}
+/** How sure it is that the one word is [of], and not [against]: the log of the odds. */
+export async function oddsOf({ of, against, ...asked }: Omit<Parameters<typeof chancesOf>[0], 'words'> & { of: string; against: string }): Promise<number> {
+  const [yes, no] = await chancesOf({ ...asked, words: [of, against] })
+  return Math.max(-ODDS_MAX, Math.min(ODDS_MAX, Math.log((yes || 1e-9) / (no || 1e-9))))
 }
 /** Nothing it is asked is surer than this. */
 const ODDS_MAX = 6

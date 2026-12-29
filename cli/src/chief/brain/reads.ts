@@ -1,0 +1,54 @@
+/**
+ * What their words say to the question before them, by a second reader: one small question to the model beside the judge's (toWhom.ts), and
+ * one word back. Each wrong send of 2026-12-29 rested on one reader alone: code, for a word that an option has too ("Tell me more" was
+ * "Yes, tell them"), or the model, for what it had in mind. An answer goes to its agent only where both read the same, else they are asked
+ * (deliver.ts). The option's own words, and a plain yes or no right after the question, wait for nobody.
+ */
+import type { Decision } from '../types.js'
+import { prompt } from './prompts.js'
+import { chancesOf, type LookAccess } from './reason.js'
+
+/** What was put to them, what Chief said last, and what they said to it. */
+export interface Heard { d: Pick<Decision, 'question' | 'options' | 'spoken'>; before: string; heard: string }
+/** Beside the options, by their place: something of their own that they want done with it; time for it; not needed any more; for something
+ *  else of Chief's; none of these. */
+const WAYS = ['own', 'later', 'over', 'chief', 'else'] as const
+export type Way = (typeof WAYS)[number]
+/** How likely each is, of all that it could be, 0 to 1. */
+export interface Reading { options: number[]; ways: Record<Way, number> }
+
+/** They wait for no longer than this: then what goes is what one reader says, as before. */
+const READS_MS = 2_000
+export async function readsAs({ d, before, heard }: Heard, access: LookAccess, signal: AbortSignal): Promise<Reading | undefined> {
+  const text = [
+    `The question: ${d.question}`, `The ways to answer it:\n${d.options.map((one, i) => `${i + 1}: ${one}`).join('\n')}`, `They heard it as: "${d.spoken}"`,
+    ...(before && !before.includes(d.spoken) ? [`Chief said last: "${before}"`] : []), `They said: "${heard}"`,
+  ].join('\n')
+  const words = [...d.options.map((_, i) => String(i + 1)), ...WAYS]
+  const chances = await chancesOf({ system: prompt('reads'), text, access, words, timeoutMs: READS_MS, signal }).catch(() => undefined)
+  if (!chances) return undefined
+  const from = d.options.length
+  return { options: chances.slice(0, from), ways: Object.fromEntries(WAYS.map((way, i) => [way, chances[from + i]!])) as Record<Way, number> }
+}
+
+const sum = (all: number[]): number => all.reduce((a, b) => a + b, 0)
+/** What it most likely is: an option by its place, or one of the others. */
+export function mostly({ options, ways }: Reading): number | Way {
+  const all: Array<[number | Way, number]> = [...options.map((chance, i): [number, number] => [i, chance]), ...WAYS.map((way): [Way, number] => [way, ways[way]])]
+  return all.reduce((best, one) => (one[1] > best[1] ? one : best))[0]
+}
+/** From here on it says the same. */
+const SAME = 0.5
+/** Whether what is to go to the agent is what they meant by this reading: an option, their own words as they are, or that it is not needed. */
+export function isSame(reading: Reading, goes: number | 'own' | 'over'): boolean {
+  const { options, ways } = reading, most = mostly(reading)
+  // Their own words turn nothing round: whether they choose a way or say how, the agent reads it itself.
+  if (goes === 'own') return sum(options) + ways.own >= SAME
+  if (goes === 'over') return most === 'over' && ways.over >= SAME
+  return most === goes && options[goes]! >= SAME
+}
+/** For whoever watches: what it read, and how sure it was. */
+export const readingSaid = (reading: Reading, options: string[]): string => {
+  const most = mostly(reading), [what, chance] = typeof most === 'number' ? [`"${options[most]}"`, reading.options[most]!] : [{ own: 'something of their own that they want done', later: 'that they want time for it', over: 'that it is not needed any more', chief: 'an answer to something else of Chief\'s', else: 'none of the ways to answer it' }[most], reading.ways[most]]
+  return `${what}, ${Math.round(chance * 100)} in 100`
+}

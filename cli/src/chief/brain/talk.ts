@@ -21,7 +21,7 @@ import { isOpen } from './check.js'
 import type { Again, Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
 import { handsTo } from './hands.js'
-import { asksAgain, asksAPerson, asksBackground, asksDecided, asksPicture, asksStatus, asksView, doubts, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYesOrNo, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, stopsShort, tongueOf, wantsMore, wantsQuiet, type Tongue, usualTongue } from './heard.js'
+import { asksAgain, asksAPerson, asksBackground, asksDecided, asksPicture, asksStatus, asksView, doubts, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYesOrNo, optionOf, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, stopsShort, tongueOf, usualTongue, wantsMore, wantsQuiet, type Tongue } from './heard.js'
 import { letsGo } from './letgo.js'
 import { handles, mentioned, NAMED, named, namedIn } from './names.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
@@ -37,6 +37,7 @@ import { openVoice } from './voice.js'
 import { wantsTime } from './time.js'
 import { nearer, openRoom } from './toWhom.js'
 import { loudness } from './volume.js'
+import { mostly, readingSaid, type Reading } from './reads.js'
 import { asksLater } from './when.js'
 import { openStandsOn } from './talk/stands.js'
 import { openSays } from './talk/says.js'
@@ -95,9 +96,9 @@ const ORDER_MS = 2 * 60_000
 /** While it is put together. */
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
-export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), whom = async () => undefined, tryNow = () => {} }: TalkOptions): Talk {
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), whom = async () => undefined, reads, tryNow = () => {} }: TalkOptions): Talk {
   const talk = {
-    book, reader, decisions, notes, delivery, devices, session, report, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, whom, tryNow,
+    book, reader, decisions, notes, delivery, devices, session, report, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, whom, reads, tryNow,
     endedAt: 0,
     past: [],
     tongue: 'en',
@@ -342,6 +343,19 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       signal: abort.signal, abort, sent: [], done: new Map(), spoken: false, words: '', told: 0, code: [], runs: [], release: [isGuess ? undefined : spoke()].filter((one) => one !== undefined), ...(isGuess && { isGuess: talk.drop }),
       step: isGuess ? talk.listening?.step ?? '' : heardStep({ title: `They said: ${heard}`, in: heard, ...(last?.step && { from: [last.step] }), ...(asked && { decision: asked.id }) }, ms),
     }
+    // Their words, or the rest of them, to a decision: each is read once.
+    const read = new Map<string, Promise<Reading | undefined>>()
+    if (talk.reads) turn.reading = (d) => {
+      const key = `${d.id} ${turn.heard}`, known = read.get(key) ?? talk.reads!({ d, before: turn.before, heard: turn.heard }, turn.signal).catch(() => undefined)
+      read.set(key, known)
+      return known
+    }
+    turn.onUnread = (d, goes, reading) => {
+      if (turn.spoken || turn.asking) return
+      turn.code.push(`a second reader takes their words for ${readingSaid(reading, d.options)}: nothing is sent, and they are asked`)
+      turn.asking = talk.askUnread(turn, d, goes, mostly(reading))
+      turn.asking.catch(() => { /* told where it is waited for */ })
+    }
     talk.current = turn
     talk.letBe()
     return { turn, done: run(turn) }
@@ -350,6 +364,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const { step: first, heard } = turn
     talk.watch(turn)
     try {
+      // Beside the judge, and not after it: it is there before anything is to go.
+      if (turn.asked && !turn.isGuess && !talk.isOut() && !isQuestion(heard) && !isYesOrNo(heard) && optionOf(turn.asked.options, heard) === undefined) void turn.reading?.(turn.asked)
       if (!await isForUs(turn)) Object.assign(turn, { acting: false, maybe: false, isOurs: false, forRoom: 'somebody else in the room', mayBeCall: undefined, ...(turn.mayBeCall ? { isCall: true } : { isRooms: true }) })
       if (turn.signal.aborted) turn.code.push(WENT_ON)
       else if (turn.isGuess || !await talk.byCode(turn)) await (talk.isOut() ? talk.toldOut(turn) : talk.byModel(turn))

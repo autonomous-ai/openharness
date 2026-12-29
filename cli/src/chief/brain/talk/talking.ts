@@ -23,6 +23,7 @@ import type { ByModel } from './byModel.js'
 import type { Early } from './early.js'
 import type { Lost } from './lost.js'
 import type { Self } from './self.js'
+import type { Heard, Reading } from '../reads.js'
 import type { Overheard } from '../toWhom.js'
 
 /** The clock of a turn, in ms from the end of their words. What measures whether an answer is right gives it more (talkScore.ts). */
@@ -79,6 +80,8 @@ export interface Answering extends Turn {
   isWriting?: boolean
   /** What Chief had offered to tell an agent, and they said no to in the same breath as this. */
   refused?: Stands['offer']
+  /** They are being asked what a second reader was not sure of. */
+  asking?: Promise<void>
   /** These words are for Chief, as far as code can tell: an answer, an order, or about what it follows. */
   isOurs: boolean
   /** The words themselves make sure of that: they name Chief, an agent or what waits, or answer what was just asked. Else the model is asked. */
@@ -140,6 +143,8 @@ export interface TalkOptions {
   isOut?: () => boolean
   /** One call was refused: whether all are, known once a plain word was asked. */
   checkOut?: () => Promise<boolean>
+  /** What their words say to a decision, by a second reader (reads.ts). Left out, what code or the model reads goes alone. */
+  reads?: (asked: Heard, signal: AbortSignal) => Promise<Reading | undefined>
   /** The log of the odds that something heard was for Chief, and not somebody else's in the room (toWhom.ts). Left out, code alone tells. */
   whom?: (asked: Overheard, signal: AbortSignal) => Promise<number | undefined>
   /** They touched: it is tried now. */

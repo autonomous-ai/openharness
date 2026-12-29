@@ -8,6 +8,7 @@ import { content, doubts, isOrder, isQuestion, isYesOrNo, ordersIt, plain, saysN
 import { agrees_, leaving } from '../letgo.js'
 import { named } from '../names.js'
 import { inWords } from '../picking.js'
+import type { Way } from '../reads.js'
 import { SessionFailed } from '../session.js'
 import { askSaid, asksEither, backSaid, bareOption, bothSaid, heardSaid, offersToAsk, optionsSaid, questionsIn, SAID, sayable, tellSaid } from '../speech.js'
 import { BACK_LETTERS, heardFirst, inSay, type Talking, type Answering } from './talking.js'
@@ -33,6 +34,8 @@ export interface AsksBack {
   askOptions(turn: Answering, d: Decision): Promise<void>
   /** It sounds solved: whether it is still needed. A yes lets go of it. */
   askNeeded(turn: Answering, d: Decision): Promise<void>
+  /** A second reader takes their words for [is], and not for what was to go ([goes]): that is asked, as what would go out. */
+  askUnread(turn: Answering, d: Decision, goes: number | 'own' | 'over', is: number | Way): Promise<void>
   /** They answered, and named something else as well: is it to the one before them? A yes to that sends what they had said. */
   askWhether(turn: Answering, d: Decision): Promise<void>
   /** They were asked a moment ago whether that agent is to be told something, and [words] are neither yes nor no to it, nor an order of
@@ -103,6 +106,14 @@ export function openAsksBack(talk: Talking): AsksBack {
     const isIt = text !== undefined && d.options.every((other, index) => index === choice.option || near(other) < Math.max(1, near(option)))
     await talk.finish(turn, isIt ? text : say(bareOption(option).split(/[:;,]/)[0]), { put: { option: choice.option, how: choice.how ?? 'back' } })
   }
+  const askUnread = async (turn: Answering, d: Decision, goes: number | 'own' | 'over', is: number | Way): Promise<void> => {
+    if (is === 'over' || goes === 'over') return askNeeded(turn, d)
+    if (is === 'later') return talk.finish(turn, SAID.wait[talk.tongue], { later: d.id, asks: d.id, heardBySession: true })
+    // It is sure of none, and thinks of that one as well.
+    if (is === goes && typeof goes === 'number') return sayBack(turn, d, { option: goes, sure: false })
+    const isTheirs = d.options.every((one) => tongueOf(one) === talk.tongue), both = typeof is !== 'number' || !isTheirs ? undefined : d.options.length === 2 ? bothSaid(d.options, talk.tongue) : d.options.map(bareOption).join().length <= 2 * BACK_LETTERS ? optionsSaid(d.options, talk.tongue) : undefined
+    return both ? talk.finish(turn, both, { asks: d.id, isBack: true, heardBySession: true }) : askWhether(turn, d)
+  }
   const askNeeded = (turn: Answering, d: Decision): Promise<void> => talk.finish(turn, SAID.needless[talk.tongue], { leaves: d.id, asks: d.id, heardBySession: true })
   /** Asks them which. What the model meant, or the way of what they said, is said back; else all there is to choose from is put to
    *  them, and none of it put forward: of two the first one was, and it was the opposite (2026-12-29). */
@@ -152,5 +163,5 @@ export function openAsksBack(talk: Talking): AsksBack {
 
   const isTwice = ({ stands: { offer: now }, refused: offer = now }: Answering, agent: string, words: string): boolean => offer?.agent === agent && (plain(offer.words) === plain(words) || !(isOrder(words) || ordersIt(words, [talk.nameOf(agent)]) || ordersIt(words, [])))
 
-  return { isTwice, putIn, isItsQuestion, offerIn, unseen, sayBack, askEnding, askOptions, askNeeded, askWhether, inOwnWords }
+  return { isTwice, askUnread, putIn, isItsQuestion, offerIn, unseen, sayBack, askEnding, askOptions, askNeeded, askWhether, inOwnWords }
 }

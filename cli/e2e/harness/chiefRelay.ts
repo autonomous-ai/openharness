@@ -72,6 +72,9 @@ export class ChiefRelay {
   readonly looks: Look[] = []
   readonly spoken: string[] = []
   mind: Mind = () => undefined
+  /** What the second reader takes words for that answer a question (brain/reads.ts): an option by its number from 1, or one of its words. Left
+   *  out, or undefined: it says nothing, and what goes is what one reader says. */
+  reads?: (heard: string) => string | undefined
   /** Whom words are for, where Chief asks the model for that one word first (brain/toWhom.ts): how likely it is Chief, 0 to 1. Without it
    *  the server has no such question, as before. */
   whom?: (heard: string) => number | { status: number } | { hang: true }
@@ -124,7 +127,8 @@ export class ChiefRelay {
     if (this.isKeyRefused) { res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } })); return }
     if (path.includes('/text-to-speech/')) return this.speak(body, res)
     if (path.endsWith('/count_tokens')) { res.end('{"input_tokens":100}'); return }
-    if (path.endsWith('/chat/completions') && this.whom) return this.judge(body, res)
+    if (path.endsWith('/chat/completions') && this.whom && body.includes('Heard now: ')) return this.judge(body, res)
+    if (path.endsWith('/chat/completions') && this.reads && body.includes('The ways to answer it:')) return this.read(body, res)
     if (!path.endsWith('/messages')) { res.writeHead(404).end('{}'); return }
     const look = new Look(JSON.parse(body) as ModelRequest)
     this.looks.push(look)
@@ -141,6 +145,11 @@ export class ChiefRelay {
     }))
   }
 
+  private read(body: string, res: ServerResponse): void {
+    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, heard = /They said: "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? '', token = this.reads!(heard)
+    if (token === undefined) { res.writeHead(404).end('{}'); return }
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ logprobs: { content: [{ token, top_logprobs: [{ token, logprob: -0.02 }] }] } }] }))
+  }
   private judge(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, heard = /Heard now: "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? ''
     this.judged.push(heard)

@@ -10,9 +10,10 @@ import type { Decisions } from './decisions.js'
 import { endsUnasked } from './ending.js'
 import { against, agrees, answersIt, asksOfChief, chooses, clauses, content, doubts, forbidden, isAbout, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, optionOf, ordersIt, plain, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysTheRest, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, understood, wantsForMe, within, type Put } from './heard.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, SURE } from './names.js'
+import { isSame, readingSaid, type Reading } from './reads.js'
 import { agrees_, leaving, letsGo } from './letgo.js'
 import { answeredLately, namesOther } from './other.js'
-import { isUntold, questionsIn, takesYes } from './speech.js'
+import { bareOption, isUntold, questionsIn, takesYes } from './speech.js'
 import { untraced } from './steps.js'
 import { wantsTime } from './time.js'
 
@@ -90,6 +91,10 @@ export interface Turn {
   mayBeCall?: true
   /** What the model took their words for and may not send: that is asked back, and never another. */
   meant?: number
+  /** What a second reader makes of their words to a decision, asked once (reads.ts). Left out: there is none. */
+  reading?: (d: Decision) => Promise<Reading | undefined>
+  /** Told when that reader says something else than what was to go: nothing is sent, and they are asked. */
+  onUnread?: (decision: Decision, goes: number | 'own' | 'over', reading: Reading) => void
   /** Told when their words were no answer that anyone can follow, with the option they may have been. */
   onUnclear?: (decision: Decision, option?: number) => void
   /** Told when nobody can say whom they mean, with those it could be. */
@@ -208,9 +213,19 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
   }
 
   const onScreen = (agent: string): boolean => reader.agent(agent)?.state === 'asking'
+  /** Nobody else need read that: a yes to what was said back to them, the option's own words, or a plain yes or no right after the question. */
+  const isPlain = (turn: Turn, d: Decision, picked: number | null): boolean => turn.isOffered === true || (picked !== null && (optionOf(d.options, turn.heard) === picked || plain(bareOption(d.options[picked]!)) === plain(turn.heard)
+    || (isYesOrNo(turn.heard) && (turn.put?.option !== undefined || plain(turn.before).includes(plain(questionsIn(d.spoken) || d.spoken))))))
   /** Gives the answer to every agent that waits on it, once: [first] is the choice, in full or in their words; [words] the part of
    *  what they said that made it. */
-  const give = (turn: Turn, d: Decision, picked: number | null, { first, heard, words, why, same }: { first: string; heard: string; words: string; why?: string; /** What each was sent before, and did not get. */ same?: Again[] }): Promise<Delivered> => once(turn, `decide ${d.id}`, async () => {
+  const give = (turn: Turn, d: Decision, picked: number | null, { first, heard, words, why, same, isOver }: { first: string; heard: string; words: string; why?: string; /** What each was sent before, and did not get. */ same?: Again[]; /** It is not needed any more. */ isOver?: true }): Promise<Delivered> => once(turn, `decide ${d.id}`, async () => {
+    // Two readers, or none: each wrong send rested on one.
+    const goes = isOver ? 'over' : picked ?? 'own', read = same || isPlain(turn, d, picked) ? undefined : await turn.reading?.(d)
+    if (read && !isSame(read, goes)) {
+      turn.onUnread?.(d, goes, read)
+      return no(`Read once more, "${heard}" says something else to ${d.id}: ${readingSaid(read, d.options)}. Nothing was sent: they are asked.`)
+    }
+    if (turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
     let isSending = false
     // Until it is sent they may call it off: "yes", "no wait, keep it closed" had been met with "It is on its way", and nothing went.
     const release = decisions.answering(d.id, () => !isSending && turn.signal.aborted)
@@ -256,7 +271,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       if (turn.signal.aborted || !d || !isOpen(d)) return no('It is not open any more. Nothing was sent.')
       const off = leaving(d), isVi = tongueOf(d.spoken) === 'vi'
       // A question on its screen takes one of its own answers.
-      return give(turn, d, off ?? null, { first: off !== undefined && onScreen(d.agent) ? d.options[off]! : isVi ? 'Việc này không cần nữa.' : 'This is not needed any more.', heard: turn.heard, words: turn.heard })
+      return give(turn, d, off ?? null, { first: off !== undefined && onScreen(d.agent) ? d.options[off]! : isVi ? 'Việc này không cần nữa.' : 'This is not needed any more.', heard: turn.heard, words: turn.heard, isOver: true })
     },
     async decide(turn, input) {
       const said = theirs(turn, input.words)

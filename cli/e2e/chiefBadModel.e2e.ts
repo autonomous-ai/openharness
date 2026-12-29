@@ -249,6 +249,22 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
   }, 300_000)
 
   // Twice they said that they want to think, and twice Chief pressed them (2026-12-29).
+  // Each wrong send of a day rested on one reader alone: code, for a word that an option has too, or the model, for what it had in mind.
+  it.each([['else', /\?$/], ['2', /\?$/], ['over', /not needed any more\?$/], ['1', SAYS_SENT], [undefined, SAYS_SENT]] as const)('an answer goes only where a second reader says the same of it: %s', async (is, said_) => {
+    failure()
+    const bread = `Bread ${++betas}`
+    await hears(`${bread} is baked`, { question: `Deliver ${bread} tonight?`, options: ['Yes, deliver it', 'No, keep it here'], spoken: `${bread} is baked. Deliver it tonight?` })
+    const before = world.allGiven(ids[0]).length
+    world.relay.reads = () => is
+    try {
+      // Code takes that for the first option by itself.
+      expect(await say(`deliver ${bread} tonight`, () => ['-'])).toMatch(said_)
+      await new Promise((done) => setTimeout(done, 1_500))
+      expect(world.allGiven(ids[0]).length - before).toBe(said_ === SAYS_SENT ? 1 : 0)
+    } finally { delete world.relay.reads }
+    await ends()
+  })
+
   // It wrote what it thought before its answer, up to all it may write: "Let me look.", and sixteen seconds of nothing (2026-12-29).
   it('is not waited for while it thinks in writing: that is stopped, and it is told to answer', async () => {
     failure()

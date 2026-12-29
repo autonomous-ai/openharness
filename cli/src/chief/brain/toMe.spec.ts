@@ -168,3 +168,23 @@ describe('when they just talk', () => {
     expect(last()).toBe('A long one.')
   })
 })
+
+/** "Say that once more?" is a question of Chief's own, and an "okay" to it is no yes to the one that was asked before it. */
+describe.each([
+  // It wrote nothing to be heard, twice.
+  ['sorry', 'the thing by the wall', 'I cannot tell what they mean by that.'], ['the question itself', 'Which one is that again?', ''], ['a question of the model\'s own', 'the thing by the wall', '<say>[curious] Do you mean the big one?</say>'],
+])('after %s', (_, first, answer) => {
+  const takes = async (words: string): Promise<string> => { const d = decisions.open()[0]!, got = await delivery.decide(talk.turn(), { decision: d.id, option: 'Yes, give it to them', words, clear: true }); return got.ok ? '<say></say>' : answer || '<say></say>' }
+  it.each(['Okay.', 'Sure.', 'Yes.', 'yeah okay', 'No.', 'ừ'])('"%s" goes to no agent, whatever the model makes of it', async (words) => {
+    await ask(ASKS.give)
+    mind = () => answer || takes(first)
+    await say(first)
+    const isAsked = /key|give/i.test(last()), d = decisions.open()[0]!
+    mind = () => takes(words)
+    await say(words)
+    // Where the question itself was said once more, a yes is to that.
+    if (isAsked) return
+    expect(devices.sends).toEqual([])
+    expect(decisions.get(d.id)!.how).toBeUndefined()
+  })
+})
