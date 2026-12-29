@@ -390,6 +390,56 @@ describe('which of what waits', () => {
   })
 })
 
+describe('the model never puts a decision in its own words (a walk on the real one, 14:05)', () => {
+  const team = (): Decision[] => [
+    waits('Shop door key', { question: 'Add the key to the shop door tonight?', options: ['Add it tonight', 'Leave it for now'], spoken: 'The shop door needs its key. Add it tonight?' }),
+    waits('Welcome letter', { question: 'Send the welcome letter as written?', options: ['Send it as written', 'Wait'], spoken: 'The welcome letter is written. Send it as it is?' }),
+    waits('Guide start', { question: 'Add one page before the first lesson?', options: ['Add it', 'Leave it out'], spoken: 'The guide starts without a word. Add one page before the first lesson?' }),
+  ]
+  const begin = async (): Promise<Decision[]> => { await talk.close(); const all = team(); await start(); talk.line({ touch: 'talk' }); talk.line({ heard: { id: 'uh', text: 'uh' } }); return all }
+
+  it('what its answer comes near is put whole, by code, and a yes is to that', async () => {
+    const [key] = await begin()
+    mind = () => '<say>[cheerful] Mail is done with the letters. Can you add the key tonight?</say>'
+    expect(await say('how is Mail')).toBe(`Mail is done with the letters. ${key.spoken}`)
+    expect(await say('yes')).toMatch(WENT)
+    expect(devices.sends).toMatchObject([{ agentId: key.agent, text: expect.stringMatching(/^Yes|^Add it tonight/) }])
+  })
+
+  it('what would you do, and do that, with none before them: the first of what was named is put, never "say it once more"', async () => {
+    const [key, letter] = await begin()
+    expect(await say('what would you do')).toBe(key.spoken)
+    talk.line({ over: 'silence' })
+    talk.line({ touch: 'talk' })
+    mind = () => '<say>[calm] The letter first, and then the key.</say>'
+    await say('how is Mail')
+    talk.line({ over: 'silence' })
+    talk.line({ touch: 'talk' })
+    decisions.close(letter.id, 'moved_on')
+    mind = () => '<say>[calm] Two are ready.</say>'
+    expect(await say('how is Mail')).toBe('Two are ready.')
+    expect(devices.sends).toEqual([])
+  })
+
+  it('who says the one, or its topic, and then something, answers that question', async () => {
+    const [key, , guide] = await begin()
+    expect(await say('the guide one, use two pages')).toMatch(new RegExp(guide.agent ? '^(?:Sent|Done|It is with)' : ''))
+    expect(await say('the shop door key, tonight')).toMatch(/^(?:Sent|Done|It is with)/)
+    expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual(['the guide one, use two pages', 'the shop door key, tonight'])
+    expect([decisions.get(guide.id)!.how, decisions.get(key.id)!.how]).toEqual(['said', 'said'])
+    expect(asked).toEqual([])
+  })
+
+  it('by its agent\'s name alone they are asked, and a no with a reason is a no: "Okay.", and nothing is said after them', async () => {
+    await begin()
+    expect(await say('for Site, use the blue key')).toMatch(/^(?:Sent|Done|It is with|Shall I tell Site)/)
+    const sends = devices.sends.length
+    expect(await say('Docs, use the blue paper')).toBe('Shall I tell Docs: use the blue paper?')
+    expect(await say('no, Docs is fine')).toBe('Okay.')
+    expect(devices.sends).toHaveLength(sends)
+  })
+})
+
 describe('words that were held for a busy agent and never got there', () => {
   const heldFor = (id: string): void => { devices.taking = async () => ({ ok: true, held: true, id }) as never }
   it('are asked about once, as Chief begins, and go again word for word with a yes alone', async () => {

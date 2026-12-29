@@ -349,30 +349,25 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
     expect(decisions.all()[0].how).toBe('said')
   })
 
-  it('one that they name gets what they want of it in their own words, or they are asked; what is not so is never said (the lead, 13:10)', async () => {
+  it('one that they name gets what they want of it in their own words; what is not so is never said (the lead, 13:10 and 14:05)', async () => {
     const screen = decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Add the short screen?').n, question: 'Add the short screen to the guide?', options: ['Add it', 'Leave it out'], facts: [], spoken: 'The guide needs a start. Add the short screen?', pick: 0, why: 'x', topic: 'Guide structure' })
     claims = 'The docs guide will use topics instead of the short screen.'
-    expect(await say('the docs one, use topics')).toBe('Shall I tell Docs: use topics?')
-    expect(devices.sends).toEqual([])
-    expect(await say('yes')).toMatch(/Docs/)
-    expect(firsts()).toEqual(['Docs: use topics'])
+    // Who says the one answers that question.
+    expect(await say('the docs one, use topics')).toMatch(/Docs/)
+    expect(firsts()).toEqual(['Docs: the docs one, use topics'])
     expect([asked, decisions.get(screen.id)!.how]).toEqual([0, 'said'])
-    // With that very question before them it is the same (the lead, 13:25).
+    // By the agent's name alone it may be for the agent: they are asked, and their yes sends it.
     const guide = decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'One screen before the first command?').n, question: 'Add one screen before the first command?', options: ['Add it', 'Leave it out'], facts: [], spoken: 'One screen before the first command, add it?', pick: 0, why: 'x', topic: 'Guide start' })
     await tap()
     claims = 'Docs will add the one-screen overview before the first command.'
-    expect(await say('the docs one, use topics')).toBe('Shall I tell Docs: use topics?')
+    expect(await say('Docs, use topics')).toBe('Shall I tell Docs: use topics?')
+    expect(devices.sends).toHaveLength(1)
     expect(await say('yes')).toMatch(/^(?:Sent|Done|It is with|They have)/)
     expect(decisions.get(guide.id)!.how).toBe('said')
-    // About that very question it goes at once.
-    const more = decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'One screen before the second command?').n, question: 'Add one screen before the second command?', options: ['Add it', 'Leave it out'], facts: [], spoken: 'One screen before the second command, add it?', pick: 0, why: 'x' })
-    expect(await say('the docs one, only two screens before that command')).toMatch(/^(?:Sent|Done|It is with|They have)/)
-    expect([firsts().at(-1), decisions.get(more.id)!.how, asked]).toEqual(['Docs: the docs one, only two screens before that command', 'said', 0])
-    devices.sends.length = 1
-    // Not plainly an order: nothing is stated, and their yes sends it.
+    // How something is, is no answer, though they say the one: nothing is stated, and their yes sends it.
     const next = decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'And the video?').n, question: 'Record the video?', options: ['Record it', 'Leave it out'], facts: [], spoken: 'Record the video?', pick: 0, why: 'x', topic: 'Guide video' })
     expect(await say('the docs one, topics are better')).toBe('Shall I tell Docs: topics are better?')
-    expect(devices.sends).toHaveLength(1)
+    expect(devices.sends).toHaveLength(2)
     expect(await say('yes')).toMatch(/Docs/)
     expect(firsts().at(-1)).toBe('Docs: topics are better')
     expect(decisions.get(next.id)!.how).toBe('said')

@@ -6,7 +6,7 @@
 import type { ChiefAgent, Decision, Devices, Reader, Trace } from '../types.js'
 import { isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
-import { against, agrees, chooses, clauses, content, doubts, forbidden, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isYesOrNo, misheard, nearest, optionOf, ordersIt, plain, readsAsAnswer, restates, saysAll, saysEachOf, saysEveryone, saysTheRest, saysWhat, shares, takenBack, tellsWhat, theirWords, understood, within, type Put } from './heard.js'
+import { against, agrees, chooses, clauses, content, doubts, forbidden, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isYesOrNo, misheard, nearest, optionOf, ordersIt, plain, readsAsAnswer, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysTheRest, saysWhat, shares, takenBack, tellsWhat, theirWords, understood, within, type Put } from './heard.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, SURE } from './names.js'
 import { questionsIn, takesYes } from './speech.js'
 import { untraced } from './steps.js'
@@ -237,7 +237,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       // Of its own words, and not only its agent's name: "no, Docs is fine" and 26 like it went to Docs as the answer to what it
       // asked. Or they said yes to what Chief offered to tell its agent, in the words they had for it.
       const isAbout = shares(said.turn.heard, `${d.question} ${d.options.join(' ')}`)
-      const isNamed = said.turn.isOffered === true || isAbout && how(d) > 0 && decisions.open().every((one) => one.id === d.id || how(one) < how(d))
+      // Who says the one, or its topic, and then something, answers that question: "the docs one, use topics".
+      const names = handles(reader.agents()), isIt = (one: Decision): boolean => saidOfIt(said.turn.heard, { topic: one.topic ?? '', agent: names.get(one.agent) ?? '' })?.isIt === true
+      const isNamed = said.turn.isOffered === true || (isIt(d) && decisions.open().every((one) => one.id === d.id || !isIt(one))) || isAbout && how(d) > 0 && decisions.open().every((one) => one.id === d.id || how(one) < how(d))
       // One that is on its way is not sent a second time: a slow agent took six seconds, and they had said it again.
       if (decisions.isAnswering(d.id)) return no(`${d.id} is being given to its agent now. It is not sent twice. Say that it is on its way.`)
       if (!asked && !isNamed) {

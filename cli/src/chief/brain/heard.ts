@@ -450,6 +450,26 @@ export function saidOf(words: string, names: string[]): string {
   const said = words.normalize('NFC'), rest = first.test(said) ? said.replace(first, '') : last.test(said) ? said.replace(last, '') : ''
   return /\p{L}/u.test(rest) ? rest.trim() : ''
 }
+const AS_ONE = '(?:one|thing|question|decision|page|part|agent)', OF = '(?:for|on|about|with|as for|về|cho|còn|với)', A_THE = '(?:the|my|that|cái|con|vụ|bên|việc)'
+const IT_FIRST = new RegExp(`^\\s*(?:(?:and|ok|okay|so|then|now)[,\\s]+)*(${OF}\\s+)?((?:${A_THE}\\s+)?[^,:;.!?]{1,40}?)(?:(\\s+${AS_ONE})\\s*[,:;–-]?|\\s*[,:;–-])\\s+(\\S.*)$`, 'iu')
+const IT_LAST = new RegExp(`^(.*\\S)[,\\s]+(?:for|on|cho)\\s+((?:${A_THE}\\s+)?[^,:;.!?]{1,40}?)(\\s+${AS_ONE})?\\s*[.!]*$`, 'iu')
+/**
+ * What they want of one that waits, where they name it first or last and apart: "the docs one, use topics", "the lamp, tonight",
+ * "use dates for the guide". [isIt]: they said THE one, or its topic, so it answers that question; by its agent's name alone the
+ * words may be for the agent. Undefined: they do not name it so.
+ */
+export function saidOfIt(words: string, { topic, agent }: { topic: string; agent: string }): { words: string; isIt: boolean } | undefined {
+  const said = words.normalize('NFC'), topics = new Set(content(topic)), names = new Set(content(agent))
+  const of = (clause: string, isOne: boolean, rest: string): { words: string; isIt: boolean } | undefined => {
+    const own = content(clause), byTopic = own.length > 0 && own.every((word) => topics.has(word))
+    if (!own.length || !(byTopic || own.every((word) => names.has(word) || topics.has(word))) || !/\p{L}/u.test(rest)) return undefined
+    return { words: rest.trim(), isIt: byTopic || isOne }
+  }
+  const first = IT_FIRST.exec(said), last = IT_LAST.exec(said)
+  return (first && of(first[2]!, first[1] !== undefined || first[3] !== undefined, first[4]!)) ?? (last && of(last[2]!, last[3] !== undefined || /^\s*the\s/i.test(last[2]!), last[1]!)) ?? undefined
+}
+/** To "Shall I tell Docs: use topics?": no, with or without a reason. What else they want then is another thing. */
+export const beginsNo = (words: string): boolean => isNo(words) || (/^\s*(?:no|nope|nah|không|thôi)\s*[,.!–-]/iu.test(words) && !parted(words).slice(1).some((one) => isOrder(one) || readsAsAnswer(one, '') === 'plain'))
 const ASKING = has('what|how|why|which|who|whether|when|where|about|gì|sao|nào|thế nào|bao nhiêu|không biết')
 /** Every agent there is; those of a few just spoken of; and somebody who has to be known already. */
 const EVERYONE = /(?:^| )(?:everyone|everybody|every (?:single )?(?:one|agent|harness)|all (?:of )?(?:my |the |your |our )?(?:agents|harnesses|sessions|teams?|guys|bots)|the whole (?:team|lot)|all of (?:them|you)|tất cả|mọi (?:agent|người|đứa|con)|cả (?:đội|nhóm|team|đám)|toàn bộ|hết cả)(?= |$)/u
