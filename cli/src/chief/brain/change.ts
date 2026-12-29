@@ -7,7 +7,7 @@ import type { Decision } from '../types.js'
 import { clauses, doubts, isAbout, isForChief, isGlad, isNo, isOrder, isQuestion, isYes, isYesOrNo, optionOf, plain, shares, understood, type Tongue } from './heard.js'
 import { yesOrNoIn } from './other.js'
 import { bareOption } from './speech.js'
-import { led } from './words.js'
+import { holdsBack, led } from './words.js'
 
 /** What was sent last, and the question it answered where it was an answer. */
 export interface Gone { agents: string[]; decision?: Decision }
@@ -36,7 +36,10 @@ const asks = (d: Decision): string => `${d.question} ${d.spoken} ${d.options.joi
  *  breath or just after it, and this is the first they say since. */
 export function changeOf(heard: string, last: Gone | undefined, asked: Decision | undefined, isFirst: boolean, nameOf: (agent: string) => string, tongue: Tongue): Change | undefined {
   if (!last?.agents.length || /\?\s*$/.test(heard)) return undefined
-  const said = plain(heard), rest = said.replace(LED, ''), d = last.decision, isVi = tongue === 'vi', who = nameOf(last.agents[0]!)
+  const said = plain(heard)
+  // "Not yet", with a question before them, says whether to do that: a yes to "Shall I tell Site to wait with it?" stopped the one before it.
+  if (asked && holdsBack(said)) return undefined
+  const rest = said.replace(LED, ''), d = last.decision, isVi = tongue === 'vi', who = nameOf(last.agents[0]!)
   if (d && last.agents.length === 1 && typeof d.call === 'number' && rest && !(asked && (shares(rest, asks(asked)) || optionOf(asked.options, rest) !== undefined))) {
     const isTwo = d.options.length === 2, isNot = NOT.test(rest), named = understood(d, rest.replace(NOT, '')), option = typeof named === 'object' && !isYes(rest) && !isNo(rest) ? named.option : undefined
     // Not that one, of two, is the other.

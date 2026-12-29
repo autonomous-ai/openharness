@@ -22,6 +22,19 @@ export type Kind = keyof typeof KINDS
 /** Any number of these, each with the space behind it. [more]: what only that list lets pass. */
 export const led = (kinds: Kind[], more?: string): string => `(?:(?:${[...kinds.map((kind) => KINDS[kind]), ...(more ? [more] : [])].join('|')}) )*`
 
+const IT = '(?:it|that|this|them|those|these|that one|this one)', DAY = '(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|tonight|later|next (?:week|month)'
+/** They only hold it back, and name nothing: "not yet", "wait with that", "I'd wait until Monday", "don't do it yet", "khoan đã". "Wait" alone is none:
+ *  it may be only for Chief. Nor is what they take back with it ("wait, no", "actually, hold that"). */
+const HOLDS = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'no', 'thinks'], 'wait|sorry|khoan')}(?:${[
+  'not (?:just |quite |right )?(?:yet|now)', 'not (?:today|tonight|this (?:week|time))',
+  `(?:(?:i d|i would|we should|you should|let s|better|rather) )*(?:(?:wait|hold off|hold on|hold)(?: a (?:bit|moment|while))? (?:(?:with|on) )?${IT}|hold off)(?: (?:until|till) (?:${DAY}))?`,
+  `(?:(?:i d|i would|we should|you should|let s|better|rather) )+wait(?: (?:until|till) (?:${DAY}))?`, `wait (?:until|till) (?:${DAY})`,
+  `don t(?: (?:do ${IT}|\\p{L}+ ${IT} (?:(?:just|right) )?(?:yet|now)))?`,
+  'chưa(?: (?:đâu|vội|nên|phải lúc))?', 'khoan(?: (?:đã|làm|vội))?', 'từ từ(?: đã)?', '(?:đợi|chờ)(?: (?:đã|chút|tí|một chút))?', 'đừng(?: (?:làm(?: vội)?|vội))?', 'để đó(?: đã)?',
+].join('|')})(?: (?:for (?:now|the moment|a (?:bit|moment|while))|a (?:bit|moment|while)|yet|then|please|chief|thanks|nhé|nha|đi|đã|ạ))*$`, 'u')
+/** [said] as plain() has it (heard.ts). */
+export const holdsBack = (said: string): boolean => HOLDS.test(said)
+
 /** What people say all day. An agent may be called so: "Later", "fix", "1". */
 const EVERYDAY = new Set(('yes yeah yep yup no nope nah ok okay sure right good great fine cool perfect thanks hi hello hey now later soon today tonight tomorrow yesterday morning evening night week month next last first second third then again back more less '
   + 'stop go start wait hold pause resume restart open close fix test try run build make do done finish help please new old this that it all none both other another up down on off in out here there work call send show tell ask say talk look see read write check '

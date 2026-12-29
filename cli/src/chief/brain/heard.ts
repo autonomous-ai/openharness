@@ -4,7 +4,7 @@
  */
 import { soundsLike } from './names.js'
 import type { Decision } from '../types.js'
-import { led } from './words.js'
+import { holdsBack, led } from './words.js'
 
 export type Tongue = 'en' | 'vi'
 
@@ -556,7 +556,7 @@ export function answersIt(words: string, d: Pick<Decision, 'question' | 'spoken'
   // "Just leave the cups there" is said to somebody else. "But check the links first" says more of what was asked.
   if (!WITH_LIMIT.test(said) && all.some((word, at) => DOES_WITH.has(word) && ownThing(all, at, known))) return false
   // "Wait until Monday", and not "the meeting moved to Tuesday".
-  return typeof yes === 'object' && yes.sure && (LED_BY.test(said) || isNo(clauses(words)[0] ?? '') || ONLY.test(said) || saysWhen(words))
+  return typeof yes === 'object' && yes.sure && (LED_BY.test(said) || isNo(clauses(words)[0] ?? '') || ONLY.test(said) || saysWhen(words) || holdsBack(said))
 }
 /** Beside when, and that they are to be asked, [words] name something, and none of it is of [about]. */
 export function namesElse(words: string, about: string): boolean {

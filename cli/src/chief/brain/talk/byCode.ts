@@ -27,6 +27,7 @@ import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
 import { takenFor } from '../unlike.js'
 import { loudness, setLoudness, type Loudness } from '../volume.js'
+import { holdsBack } from '../words.js'
 import { asksLater, laterAt, putsOff, thenSaid, timeIn } from '../when.js'
 import { BACK_LETTERS, TABLE_MS, type Talking, type Answering } from './talking.js'
 
@@ -70,8 +71,10 @@ export function openByCode(talk: Talking): ByCode {
     return arrivedSaid({ how: worst, who: [...new Set(to.filter((one) => how(one) === worst).map((one) => talk.nameOf(one.agent)))] }, talk.tongue)
   }
 
+  /** "Wait with that", to what was asked just now. */
+  const holdsIt = (turn: Answering, asked: Decision): boolean => holdsBack(plain(turn.heard)) && readsAsAnswer(turn.heard, '') === 'plain' && isAt(turn, asked) === 'said'
   /** Their words say by themselves what they want of [asked], and speak of no other agent. */
-  const isTheirAnswer = (turn: Answering, asked: Decision): boolean => !turn.question && answersIt(turn.heard, asked) === true && !asksBeside(turn.heard) && isOwnAnswer(turn.heard, `${asked.question} ${asked.options.join(' ')} ${asked.spoken}`) && !isOrder(turn.heard) && !turnsAway(turn.heard, talk.nameOf(asked.agent)) && misheard(asked.options, turn.heard) === undefined
+  const isTheirAnswer = (turn: Answering, asked: Decision): boolean => !turn.question && answersIt(turn.heard, asked) === true && (holdsIt(turn, asked) || isOwnAnswer(turn.heard, `${asked.question} ${asked.options.join(' ')} ${asked.spoken}`)) && !asksBeside(turn.heard) && !isOrder(turn.heard) && !turnsAway(turn.heard, talk.nameOf(asked.agent)) && misheard(asked.options, turn.heard) === undefined
     && !loudness(turn.heard, asked) && mentioned(talk.reader.agents(), turn.heard).every((one) => one.agent.id === asked.agent)
 
   /** The decision they name, though another or none was put to them, and what they choose of it: "for the docs page, use the
@@ -419,7 +422,7 @@ export function openByCode(talk: Talking): ByCode {
         if (again.ok) return did('what they answered before is tried again', () => talk.finish(turn, ''))
         if (again.elsewhere) return elsewhere()
       }
-      if (isFirst && to.length === 1 && to[0] !== asked.agent && !named_ && !mentioned(talk.reader.agents(), heard).length && !isForNext(heard, asked)) {
+      if (isFirst && to.length === 1 && to[0] !== asked.agent && !named_ && !mentioned(talk.reader.agents(), heard).length && !isForNext(heard, asked) && !(holdsBack(plain(heard)) && isAt(turn, asked))) {
         if (isTwice(to[0], heard)) return false
         return did('it says nothing of what was put to them in the same breath as "sent": they are asked whether it is for the one before', () => talk.finish(turn, tellSaid(talk.nameOf(to[0]), heard, talk.tongue), { offer: { agent: to[0], words: heard, goesOn: true }, asks: asked.id }))
       }

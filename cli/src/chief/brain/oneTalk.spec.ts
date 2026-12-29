@@ -1322,6 +1322,62 @@ describe('later, and when', () => {
   })
 })
 
+// Two wait. They say yes to the first, and hear "Sent! …" and the second in one clip. "Not yet." asked whether to tell the first to wait, and a
+// yes to that went to the wrong agent, while the question they had said no to stayed open (chiefTalk.e2e.ts, 2026-12-29).
+describe('what only holds back, right after "Sent!" and the next question in one clip, is to that question', () => {
+  const next = async (): Promise<Decision> => {
+    // Chief begins, as after a plug: what waits is gone through one after another.
+    const all = [waits('Doors'), waits('Lamps')]
+    await pass(21_000)
+    await say('Yes.')
+    expect(last()).toMatch(/Shall we take them\?$/)
+    expect(await say('Yes.')).toMatch(/^(?:Okay\. )?(?:Sent!|Done, they have it\.|They have it now\.) .*Shall we take them\?$/)
+    expect(devices.sends.map((one) => reader.agent(one.agentId)!.name)).toEqual(['Site'])
+    return all[1]!
+  }
+  it.each(['Not yet.', 'No, not yet.', 'Oh, not yet.', "Don't.", "Don't do it.", 'Hold off.', 'Chưa.', 'No.'])('"%s" is its no', async (words) => {
+    const lamps = await next(), said = await say(words)
+    expect(said).not.toMatch(/Site/)
+    // At once, or once it is said back.
+    if (said.endsWith('?')) expect(said).toMatch(/Docs|leave it/i)
+    else expect(decisions.get(lamps.id)).toMatchObject({ call: 1, how: 'said' })
+    expect(devices.sends.filter((one) => one.agentId === agents[0]!.id)).toHaveLength(1)
+  })
+  it.each([
+    'Wait with that.', 'Wait with it.', 'Wait with that for now.', 'Hold that.', 'Hold it.', 'Hold off on that.', "I'd wait.", "I'd wait with that.", 'Wait until Monday.', 'Not just yet.', "Don't do that.", "Don't do it yet.", 'Wait, not yet.', "No, don't.", "No, please don't.",
+  ])('"%s" goes to its agent as they said it, and to no other', async (words) => {
+    const lamps = await next()
+    await say(words)
+    expect(devices.sends.slice(1).map((one) => [reader.agent(one.agentId)!.name, one.text.split('\n')[0]])).toEqual([['Docs', words]])
+    expect(decisions.get(lamps.id)).toMatchObject({ how: 'said' })
+    // Nor is that the option that does it.
+    expect(decisions.get(lamps.id)!.call).not.toBe(0)
+  })
+  it.each(['Not today.', 'Not right now.', 'Better wait.', "Don't take them yet.", 'Khoan.', 'Khoan đã.', 'Chưa đâu.', 'Chưa vội.', 'Từ từ đã.', 'Đợi đã.', 'Đừng làm vội.'])('"%s" is not asked of the one before, and nothing goes to that one', async (words) => {
+    await next()
+    expect(await say(words)).not.toMatch(/Site/)
+    // Nor does a yes to whatever Chief said to it.
+    await say('Yes.')
+    expect(devices.sends.filter((one) => one.agentId === agents[0]!.id)).toHaveLength(1)
+  })
+  it.each(['No wait.', 'Oh no.', 'Wait, no.', 'Cancel that.', 'Undo that.', 'I changed my mind.', 'Never mind.', "Don't send it.", 'Đổi ý rồi.'])('"%s" is still for what was just sent, and they are asked by its name', async (words) => {
+    await next()
+    expect(await say(words)).toMatch(/Site/)
+    expect(devices.sends).toHaveLength(1)
+  })
+  it.each(['Wait until Monday.', 'Not today.', 'Not right now.', 'Not yet.', 'Hold off until Monday.'])('but after an order of theirs that went in between, "%s" is for that', async (words) => {
+    const [d] = await there('Doors'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    await say('tell Mail to print the menus')
+    expect(devices.sends).toHaveLength(1)
+    expect(await say(words)).toMatch(/^Shall I tell Mail/)
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('and with nothing asked since, "not yet" is for what was just sent', async () => {
+    await there('Doors'); talk.line({ touch: 'next', decision: decisions.open()[0]!.id }); await pass(50); await say('Yes.')
+    expect(await say('Not yet.')).toBe('Shall I tell Site to wait with it?')
+  })
+})
+
 describe('Chief comes back with what waits, and is no nag', () => {
   /** A talk that Chief begins and nobody answers, minute by minute. */
   const unanswered = async (minutes: number): Promise<void> => { for (let i = 0; i < minutes; i++) { const from = devices.clips.length; await pass(60_000); if (devices.clips.length > from) talk.line({ over: 'silence' }) } }

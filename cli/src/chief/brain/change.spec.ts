@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest'
 import type { Decision } from '../types.js'
 import { changeOf, isForNext, lastOf } from './change.js'
+import { plain } from './heard.js'
+import { holdsBack } from './words.js'
 
 const van = { agent: 'van', question: 'Blue or white for the van?', spoken: 'The van is drawn in two colours. Blue, or white?', options: ['Blue', 'White'], topic: 'Van colour', call: 0 } as unknown as Decision
 const oak = { agent: 'shelf', question: 'Order the oak tonight?', spoken: 'The oak is in the shop. Order it tonight?', options: ['Yes, order it', 'No, wait for a price'], topic: 'Shelf order', facts: [], why: 'It is cheap today.' } as unknown as Decision
@@ -46,4 +48,13 @@ it('"never mind" takes back what was just sent, where nothing was asked since', 
   // It may be to what was asked since: that is let go of then.
   expect([said('never mind', van), said('never mind', van, true)]).toEqual([undefined, '[curious] Shall I tell Van to wait with it?'])
   for (const words of ['never mind the rain', 'I will never forget it', 'forget the old photo', 'do you mind']) expect(said(words), words).toBeUndefined()
+})
+
+it('what only holds back takes nothing back where something was asked since, and halts what was sent where nothing was', () => {
+  const said = (heard: string, asked?: Decision) => changeOf(heard, { agents: ['van'], decision: van }, asked, asked !== undefined, () => 'Van', 'en')?.said
+  for (const words of ['not yet', 'no, not yet', "don't do it", "don't do that", 'wait, not yet', 'khoan đã']) expect(said(words, oak), words).toBeUndefined()
+  for (const words of ['not yet', 'no, not yet', 'wait, not yet', "don't do that", 'khoan đã']) expect(said(words), words).toBe('[curious] Shall I tell Van to wait with it?')
+  for (const words of ['not yet', 'wait with that', 'hold it for now', "I'd wait", "I'd rather wait until Monday", "don't order it yet", "no, don't", 'chưa vội', 'khoan làm đã']) expect(holdsBack(plain(words)), words).toBe(true)
+  // It names something, says when to do it, goes ahead, or takes it back: that may be to the one before.
+  for (const words of ['hold the green one', 'wait for the paint', 'after lunch', 'actually, hold that', 'not the front', "don't paint the door yet", 'hold', 'wait', 'no wait', 'oh no', 'yes', 'why not', 'yes, not yet', "don't stop", "don't wait"]) expect(holdsBack(plain(words)), words).toBe(false)
 })
