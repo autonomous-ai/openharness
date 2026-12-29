@@ -412,6 +412,19 @@ describe('typeWithin', () => {
     }
   })
 
+  // What lies below the page in the window (DevTools docked low) is no page: it ends at the bars' bottom plus its own
+  // height, not at the window's bottom.
+  it('a press below the page\'s own height, still inside the window, refuses', async () => {
+    const low = (y: number) => {
+      const c = chrome(['a'])
+      Object.assign(c.view, { outerHeight: 760, innerHeight: 680 })
+      return type(c, { x: 500, y, tabbed: false })
+    }
+    await expect(low(780)).resolves.toBe('refused')
+    await expect(low(760)).resolves.toBe('refused')
+    await expect(low(759)).resolves.toBe('typed')
+  })
+
   it('a window or page whose size it cannot tell refuses', async () => {
     for (const view of [
       { outerWidth: 0 }, { outerHeight: 0 }, { innerWidth: 0 }, { innerHeight: 0 }, { devicePixelRatio: undefined },
