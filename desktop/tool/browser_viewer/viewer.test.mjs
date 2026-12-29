@@ -499,7 +499,11 @@ function deliver(p, type, props) {
   keyTarget(p).dispatchEvent(atArea);
   return atArea;
 }
-const compose = (p, type, data) => keyTarget(p).dispatchEvent(Object.assign(new Event(type), { data }));
+// The page's clock for the events below, in ms: only ever moved on, by later().
+let clock = 0;
+const later = (ms) => { clock += ms; };
+const stamped = (event) => Object.defineProperty(event, 'timeStamp', { value: clock });
+const compose = (p, type, data) => keyTarget(p).dispatchEvent(stamped(Object.assign(new Event(type), { data })));
 // The webview changes the textarea, then says so.
 function input(p, value, isComposing) {
   keyTarget(p).value = value;
@@ -732,7 +736,7 @@ test('a composition cut short by the textarea losing focus sends what the webvie
 // textarea, before the compositionend.
 function fromComposition(p, value, data) {
   keyTarget(p).value = value;
-  keyTarget(p).dispatchEvent(Object.assign(new Event('input'), { inputType: 'insertFromComposition', data, isComposing: false }));
+  keyTarget(p).dispatchEvent(stamped(Object.assign(new Event('input'), { inputType: 'insertFromComposition', data, isComposing: false })));
 }
 // `vieetj` typed with ibus-unikey or Fcitx5's unikey: the preedit grows in the textarea.
 function preeditViet(p) {
@@ -770,6 +774,8 @@ for (const [shape, repeat] of Object.entries(repeats)) {
       compose(p, 'compositionend', 'việt');
       if (blurFirst) p.win.dispatchEvent(new Event('blur'));
       deliver(p, 'keydown', { key: 'Process', code: '', keyCode: 229 });
+      // The slowest repeat measured.
+      later(26);
       repeat(p);
       if (!blurFirst) p.win.dispatchEvent(new Event('blur'));
       assert.deepEqual(p.rfb.log, typed(0x76, 0x69, 0x1001ec7, 0x74));
@@ -786,7 +792,37 @@ for (const [shape, repeat] of Object.entries(repeats)) {
       assert.deepEqual(p.rfb.log.slice(10), typed(0x6e, 0x61, 0x6d));
     });
   }
+  test(`a word typed again 400 ms after it, committed with no composition, arrives twice (${shape})`, () => {
+    const p = page({ mac: false });
+    preeditViet(p);
+    fromComposition(p, 'việt', 'việt');
+    compose(p, 'compositionend', 'việt');
+    deliver(p, 'keydown', { key: 'Process', code: '', keyCode: 229 });
+    later(400);
+    repeat(p);
+    assert.deepEqual(p.rfb.log, [...typed(0x76, 0x69, 0x1001ec7, 0x74), ...typed(0x76, 0x69, 0x1001ec7, 0x74)]);
+  });
 }
+
+test("'好好': a 好 committed with no composition 400 ms after the first arrives too", () => {
+  const p = page({ mac: false });
+  compose(p, 'compositionstart', '');
+  fromComposition(p, '好', '好');
+  compose(p, 'compositionend', '好');
+  later(400);
+  mark(p, '好好', '好');
+  assert.deepEqual(p.rfb.log, typed(0x100597d, 0x100597d));
+});
+
+test("'là là' as two compositions arrives twice", () => {
+  const p = page({ mac: false });
+  for (const value of ['là', 'làlà']) {
+    compose(p, 'compositionstart', '');
+    fromComposition(p, value, 'là');
+    compose(p, 'compositionend', 'là');
+  }
+  assert.deepEqual(p.rfb.log, [...typed(0x6c, 0xe0), ...typed(0x6c, 0xe0)]);
+});
 
 // Fcitx5 Pinyin commits a mark with no preedit, in the same shape as the
 // repeat above.
