@@ -536,6 +536,9 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     if (would(l).length) return void decisions.better(d.id, { brought: ask.by })
     if (decisions.busy(d.id) || l.answers.length < LOOKS) return
     const { why } = l.answers[0]!
+    // A second look may have been what brought it: the next one is taken, though its agent wrote nothing since, and may bring it again.
+    decisions.better(d.id, { brought: 'back' })
+    delete seen.lying[l.agent.id]
     decisions.close(d.id, 'moved_on', { outcome: flat(`Read anew, and not theirs to decide: ${why}`, 400) })
     trace({ kind: 'decision', title: `Taken back: ${d.question}`, agent: l.agent.id, decision: d.id, ...from(l.step), code: [`An earlier text of the looks brought it, and none of ${l.answers.length} by this one would: ${why}`] })
     log(`[chief] think: ${d.id} taken back, read anew`)

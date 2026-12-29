@@ -185,3 +185,12 @@ it('T7 one from before that was written down is read anew, in whatever tone it w
   decisions.close(id, 'moved_on'); decisions.add({ ...old, tone: 'concerned' } as never); expect(decisions.open()[0]!.brought).toBeUndefined()
   await readAnew(); expect(isOpen()).toBe(false)
 })
+it('T8 one from before that a second look had brought comes again by the next one, where that still would bring it', async () => {
+  looks = (text) => (text.includes('left alone') ? { ...yes, need: 'stands' } : no)
+  reader.write(lead, 'person', 'Draw a sign for the door.', { state: 'working' })
+  await pass(1); reader.write(lead, 'agent', 'The sign is drawn. It is printed once the paper is here.', { state: 'idle' })
+  await pass(45); expect(decisions.better(decisions.open()[0]!.id, { brought: undefined })!.brought).toBeUndefined()
+  await readAnew(); expect(isOpen()).toBe(false)
+  looks = (text) => (text.includes('left alone') ? { ...yes, need: 'stands' } : no); await pass(10)
+  expect(decisions.open()).toMatchObject([{ question: 'Print the sign for the door?', brought: 'again' }])
+})

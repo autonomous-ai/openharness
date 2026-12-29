@@ -257,7 +257,7 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   const sides = new Set([agent.id, ...also.map((a) => a.agent)])
   const replaces: string[] = []
   for (const d of world.decisions) {
-    if (d.agent === agent.id && d.message === message.n) return no(`#${message.n} was already brought to the person, as ${d.id}.`, 'own', [d.id])
+    if (d.agent === agent.id && d.message === message.n && !(d.how === 'moved_on' && d.brought === 'back')) return no(`#${message.n} was already brought to the person, as ${d.id}.`, 'own', [d.id])
     const itsOwn = sides.has(d.agent) || !!d.also?.some((a) => sides.has(a.agent))
     if (isOpen(d) && itsOwn) {
       if (input.beside?.includes(d.id)) continue

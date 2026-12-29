@@ -308,7 +308,8 @@ export interface Decision {
   /** Which model picked. */
   by: string
   /** Which text of the looks brought it (brain/look.ts): another one reads it anew at a start. 'think' for what Think opened itself, 'again' and
-   *  'circle' for what a second look or one at circles brought, 'them' for what they put off and want asked again: those are not read anew. */
+   *  'circle' for what a second look or one at circles brought, 'them' for what they put off and want asked again: those are not read anew.
+   *  'back': read anew it was not theirs, and it was taken back; another look may bring it again. */
   brought?: string
   /** How many of their own past calls were beside the question when [pick] was made (brain/recall.ts). None: the look's pick. */
   beside?: number
