@@ -56,12 +56,13 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   /** Whether it thinks here: undefined until the devices have said. */
   let isMine: boolean | undefined
   let turning: Promise<void> = Promise.resolve()
+  let isOver = false
   /** Of the person's computers with Chief at work one thinks. The others show what it finds, and talk with the person. */
   const thinks = (on: boolean, from?: string): void => {
     clearTimeout(alone)
     if (isMine === on) return
     isMine = on
-    log(`think: ${on ? 'the Chief of this computer thinks' : 'another computer\'s Chief thinks'}`)
+    if (!isOver) log(`think: ${on ? 'the Chief of this computer thinks' : 'another computer\'s Chief thinks'}`)
     decisions.thinks(on)
     turning = turning.then(async () => {
       if (!on) {
@@ -125,6 +126,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     },
     async close() {
       unfollow()
+      isOver = true
       thinks(false)
       giveWay(false)
       clearInterval(looking)
