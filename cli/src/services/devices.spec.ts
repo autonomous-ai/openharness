@@ -118,7 +118,7 @@ import { random } from '../testing/seeded.js'
 import type { Fleet, FleetDeps, LaneEvent } from './fleet.js'
 import type { DevicesDeps } from './devices.js'
 import {
-  ATTACH_MAX_BYTES, ATTACH_PER_SECOND, FRONT_MAX_BYTES, FRONT_PER_SECOND, NOTICE_CARDS_MAX_BYTES, NOTICE_CARDS_PER_SECOND, NOTICE_MAX_BYTES, NOTICE_PER_SECOND, NOTIFY_MAX_BYTES, NOTIFY_PER_SECOND, NUDGE_MAX_BYTES, NUDGE_PER_SECOND, QUOTA_MAX_BYTES, QUOTA_PER_SECOND, REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, TABS_MAX_BYTES, TABS_PER_SECOND, THREAD_MAX_BYTES, THREAD_PER_SECOND, UNLOCK_MAX_BYTES, UNLOCK_PER_SECOND, LOCK_MAX_BYTES, LOCK_PER_SECOND,
+  ATTACH_MAX_BYTES, ATTACH_PER_SECOND, FRONT_MAX_BYTES, FRONT_PER_SECOND, NOTICE_CARDS_MAX_BYTES, NOTICE_CARDS_PER_SECOND, NOTICE_MAX_BYTES, NOTICE_PER_SECOND, NOTIFY_MAX_BYTES, NOTIFY_PER_SECOND, NUDGE_MAX_BYTES, NUDGE_PER_SECOND, QUOTA_MAX_BYTES, QUOTA_PER_SECOND, NOT_NOW, REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, TABS_MAX_BYTES, TABS_PER_SECOND, THREAD_MAX_BYTES, THREAD_PER_SECOND, UNLOCK_MAX_BYTES, UNLOCK_PER_SECOND, LOCK_MAX_BYTES, LOCK_PER_SECOND,
   WROTE_MAX_BYTES, WROTE_PER_SECOND, type DevicesListener, type ListenerHandler, type ListenerStreamHandler,
 } from './devicesListener.js'
 import { toastText } from '../cable/toastLine.js'
@@ -1379,7 +1379,7 @@ describe('Chief at the devices', () => {
         activity: vi.fn(async () => ({ a1: over.activity ?? 'working' as const })) },
       turns: { onDelivery: vi.fn((hear: Told) => { heard.add(hear); return () => { heard.delete(hear) } }) },
     })
-    const { port } = start({ core, listen: listener.listen, faults: over.faults, peers: { get: (machineId) => ({ machineId, pub: 'pub', label: machineId, linkedAt: 1 }) }, ...(!over.faults && { chief: { start: began, voice: async () => null, ...(over.line && { line: over.line }) } }) })
+    const { port, requests } = start({ core, listen: listener.listen, faults: over.faults, peers: { get: (machineId) => ({ machineId, pub: 'pub', label: machineId, linkedAt: 1 }) }, ...(!over.faults && { chief: { start: began, voice: async () => null, ...(over.line && { line: over.line }) } }) })
     const [{ handlers }] = listener.given
     const desk = seen.host.chief!, frames: Array<Record<string, unknown>> = [], lines: unknown[] = []
     const pro = desk.connect({ mac: 'pro-1', send: async (frame) => { frames.push(frame); return true }, sound: async () => {}, talking: () => undefined, words: () => undefined, asleep: false, log: () => {} })
@@ -1391,7 +1391,7 @@ describe('Chief at the devices', () => {
       })
     }
     return {
-      core, port, desk, pro, frames, lines, began, stopped, open, end: () => ended.abort(),
+      core, port, requests, desk, pro, frames, lines, began, stopped, open, end: () => ended.abort(),
       tell: (type: string, message: Record<string, unknown> = {}) => (handlers[type] as ListenerHandler).handle({ type, ...message }, never),
       /** What the core makes of the words last handed to it. */
       became: (state: string, reason?: string) => {
@@ -1539,6 +1539,46 @@ describe('Chief at the devices', () => {
     // With no stand-in it is this computer's own voice, which has a way in or has said why not.
     await desk.voice()
     await port.stop()
+  })
+
+  it('tells their other computers where they are and that a talk is on, and ends one that they took over there', async () => {
+    const { core, frames, lines, open, port, pro, requests, tell } = begin()
+    vi.mocked(core.account.machines).mockResolvedValue({ status: 200, body: { success: true, data: { machines: ['machine-1', 'm2'].map((machineId) => ({ machineId, computerId: machineId, name: machineId, status: 'running' })) } } })
+    await seen.fleet!.deps.machines.refresh()
+    const at = (n: number, more: object = {}) => ({ n, w: new Date(Date.now() + n).toISOString(), pro: true, ...more })
+    const moves: Array<{ move: { n: number; talk?: true; pro?: true }; seen?: true }> = []
+    seen.fleet!.answers.laneAsk = (async (_machineId: string, _type: string, { chief }: { chief: Record<string, unknown> }) => {
+      if (!chief.move) return { ok: true, answer: { chief: { me: 'bbbbbbbb', have: {}, base: {}, since: '2026-12-29T03:00:00.000Z', at: at(0) } } }
+      moves.push(chief as never)
+      return { ok: true, answer: { ok: true } }
+    }) as never
+    const there: Asker = { local: false, owner: true, accountOwner: true, connection: 'remote', machine: { machineId: 'm2', label: null } }
+    const says = (chief: Record<string, unknown>) => requests.notice_post({ chief }, there, never)
+    open()
+    await eventually(() => expect(lines).toContainEqual({ talks: false }))
+    pro.frame({ t: 'chief.control', op: 'talk' })
+    await eventually(() => expect(moves).toContainEqual({ move: expect.objectContaining({ n: 1, pro: true, talk: true }), seen: true }))
+
+    expect(await says({ move: at(2, { talk: true }), seen: true })).toEqual({ ok: true })
+    await eventually(() => expect(frames.map(({ t }) => t)).toContain('chief.over'))
+    expect(lines).toEqual(expect.arrayContaining([{ seen: true }, { over: 'elsewhere' }, { talks: true }]))
+    // Chief begins none here while it is on there, nor where they are not.
+    expect(tell('chiefSay', { id: 7, text: 'Got a minute?' })).toBe(NOT_NOW)
+    await says({ move: at(2) })
+    expect(tell('chiefSay', { id: 8, text: 'Got a minute?' })).toBe(NOT_NOW)
+
+    // Unlocking this computer, or going to another agent in its window, is being here again.
+    tell('unlock')
+    await eventually(() => expect(moves.at(-1)).toMatchObject({ move: { n: 3 }, seen: true }))
+    await says({ move: at(4) })
+    const focus = (agentId: string) => port.windowFocus({ voice: { machineId: 'machine-1', agentId, connId: 'w1' }, form: null })
+    focus('a1'); focus('a1')
+    expect(moves.at(-1)!.move.n).toBe(3)
+    focus('a2')
+    await eventually(() => expect(moves.at(-1)).toMatchObject({ move: { n: 5 }, seen: true }))
+    expect(tell('chiefSay', { id: 9, text: 'Got a minute?' })).toEqual({ ok: true })
+    pro.close()
+    await eventually(() => expect(moves.at(-1)!.move).not.toHaveProperty('pro'))
   })
 })
 
