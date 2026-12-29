@@ -163,3 +163,8 @@ describe('a time today', () => {
   it.each(['Friday 17:00', 'tomorrow at 9:00', 'next week', 'thứ sáu 17h', 'soon', '14 prices', 'version 2'])('is none in "%s"', (said) => expect(dueToday(said, at(13, 40), NOW)).toBeUndefined())
   it('is none that was written yesterday', () => expect(dueToday('tonight', new Date(2026, 11, 28, 13).toISOString(), NOW)).toBeUndefined())
 })
+
+it('a question is put so that a yes makes the thing happen', () => {
+  for (const spoken of ['One lamp is missing. Hold it?', 'The banner is old. Leave it?', 'The test is slow. Should we skip it?', 'Còn thiếu một cái. Khoan gửi nhé?']) expect(stiff(spoken), spoken).toMatch(/yes to it/)
+  for (const spoken of ['One lamp is missing. Ship it tonight?', 'Hold it, or ship it tonight?', 'The label is old. Keep it in?', 'Two leave requests came in. Approve them?']) expect(stiff(spoken) ?? '', spoken).not.toMatch(/yes to it/)
+})

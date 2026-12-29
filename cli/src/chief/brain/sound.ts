@@ -77,6 +77,8 @@ export interface Heard {
 /** The language of what they wrote last, past an "ok" that is of any. Undefined when they wrote nothing that tells. */
 export const theirTongue = (said: string[]): Tongue | undefined => said.filter((one) => wordsOf(one).length > 1).reduce<Tongue | undefined>((before, one) => tongueOf(one, before), undefined)
 
+/** It asks whether not to do it: "Hold it?" got "Why not? Move forward with it.", and nobody knew which way that was (2026-12-29). */
+const STAYS = /^(?:(?:so|and|then),? )?(?:(?:should|shall|can|may) (?:i|we|it|they) )?(?:hold|leave|skip|postpone|delay)\b|^(?:khoan|bỏ qua|để đó|hoãn)(?=\s)/iu
 /** Why nobody would say it so, or undefined when a person would. */
 export function stiff(spoken: string, { options = [], theirs = '', tongue, topic }: Heard = {}): string | undefined {
   const most = MOST[tongue ?? tongueOf(spoken)]
@@ -89,6 +91,7 @@ export function stiff(spoken: string, { options = [], theirs = '', tongue, topic
   if (asks > most.asks) return `its question has ${asks} words, ${most.asks} at most`
   if (options.filter((o) => figures(o) > 0).length < 2 && sentences(spoken).some((one) => figures(one) > 1)) return 'two figures are in one sentence'
   if (TESTS.test(spoken)) return 'it tells of tests'
+  if (!namesTwoWays(spoken) && STAYS.test(questionOf(spoken))) return 'a yes to it would leave things as they are: ask whether to do it'
   const [built] = [spoken, spoken.toLowerCase()].flatMap((text) => buildersWords(text, theirs))
   return built && `"${built}" is a word for those who build it`
 }
