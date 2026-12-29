@@ -249,21 +249,29 @@ terminal,tmux,ssh,claude,codex,cursor,coding,agent,developer,remote,shell,devops
 
 ## App Privacy
 
-Answer these from what the code actually does, not from habit. Swarm remote notifications have
-been removed: the app no longer registers APNs or FCM tokens and Android no longer bundles the
-Firebase Messaging SDK. The app posts no notifications of its own either (#6195). Analytics go to Autonomous's own
-`event_tracking` endpoint (`lib/analytics/`), and crash records are written to a local `errors.log`
-and never leave the device (`lib/core/crash_log.dart`).
+Answer these from what the code actually does, not from habit. The table is what App Store Connect says. A change that
+makes the app or its backend collect something new changes both.
 
 | Data type | Collected | Linked to the user | Purpose |
 | --- | --- | --- | --- |
-| Contact Info ▸ Email Address | Yes | Yes | App Functionality, Analytics |
-| Identifiers ▸ User ID | Yes | Yes | App Functionality, Analytics |
-| Identifiers ▸ Device ID | Yes | Yes | App Functionality: the device public key identifies an authorized app in the account device log (`lib/viewer/device_log_sync.dart`) |
-| User Content ▸ Audio Data | Yes | Yes | App Functionality: what is said into the mic is turned into the message for the agent |
-| Usage Data ▸ Other Usage Data | Yes | Yes | App Functionality: seconds of voice used each day, by account, for the daily voice limit, kept 35 days |
+| Contact Info ▸ Name | Yes | Yes | App Functionality: from the Google or Apple sign-in |
+| Contact Info ▸ Email Address | Yes | Yes | App Functionality |
+| Location ▸ Coarse Location | Yes | Yes | Analytics: the country, from the network (`backend/src/lib/clientGeo.ts`) |
+| User Content ▸ Audio Data | Yes | Yes | App Functionality: what is said into the mic is turned into the message for the agent; no sound is kept |
+| User Content ▸ Other User Content | Yes | Yes | App Functionality: the names of tabs, agents and computers |
+| Identifiers ▸ User ID | Yes | Yes | App Functionality |
+| Identifiers ▸ Device ID | Yes | Yes | App Functionality: the phone's public key and name identify an authorized app in the account device log (`lib/viewer/device_log_sync.dart`) |
 | Usage Data ▸ Product Interaction | Yes | Yes | Analytics |
-| Diagnostics | No | — | crash log stays on device |
+| Usage Data ▸ Other Usage Data | Yes | Yes | App Functionality: seconds of voice used each day, by account, for the daily voice limit, kept 35 days |
+| Diagnostics ▸ Other Diagnostic Data | Yes | No | Analytics: counts of failures, totals only |
+
+**Not collected:** Precise Location, Photos or Videos, Emails or Text Messages, Contacts, Purchases, Browsing or Search
+History, Crash Data, Advertising Data. Crash records stay on the phone, in `errors.log` and the app's log
+(`lib/core/crash_log.dart`); they leave it only in a file the person shares with Settings ▸ About ▸ Export logs.
+
+**Usage counts.** The phone sends fixed counters to Autonomous's backend (`lib/measurement/`, `/api/product-usage/`),
+under Settings ▸ Privacy ▸ Share product usage data, which a person can turn off. See what's shared, there, lists them
+(`lib/phone/privacy_shared_fields.dart`). The app registers no push token and posts no notifications of its own.
 
 **Voice.** Only a take the person records with the mic is sent, as audio, over TLS with the account's sign-in, to
 Autonomous's backend, which passes it to a speech service and hands back the words. There are two: Deepgram, and
@@ -280,9 +288,9 @@ words then go to the person's own computer as any message does. The phone sends 
 **Tracking: No.** Nothing here follows a person across other companies' apps or goes to a data
 broker, so the app needs no App Tracking Transparency prompt.
 
-Terminal contents are deliberately outside all of this: `Analytics.track`'s contract forbids message
-text, prompts, terminal output, file contents and absolute paths, and the session bytes themselves
-are end-to-end encrypted.
+Terminal contents are deliberately outside all of this. `ProductMeasurement` takes fixed counters only, never message
+text, prompts, terminal output, file contents or paths. Terminal text, messages to agents, pictures and files go end to
+end encrypted to the person's own computer.
 
 ## App Review notes — the part that gets 1.0 rejected
 
@@ -457,10 +465,11 @@ team's password manager.**
      machine paired to it online, for the same reason as [App Review notes](#app-review-notes--the-part-that-gets-10-rejected).
    - *Ads*: no. *Content rating*: fill the questionnaire (a utility, no user-generated content shown
      to others). *Target audience*: 18+.
-   - *Data safety*: the [App Privacy](#app-privacy) table above, restated — email address and user ID
-     (app functionality, analytics), app interactions (analytics), device or other IDs (the device
-     public key: app functionality); all encrypted in transit; no data shared with third parties;
-     crash logs stay on the device.
+   - *Data safety*: the [App Privacy](#app-privacy) table above, restated — name, email address and user ID (app
+     functionality), approximate location (the country: analytics), app interactions (analytics), other user-generated
+     content (the names of tabs, agents and computers: app functionality), device or other IDs (the phone's public key
+     and name: app functionality), diagnostics (counts of failures: analytics); all encrypted in transit; no data shared
+     with third parties; crash records stay on the phone.
      Plus Audio ▸ Voice or sound recordings (app functionality), processed ephemerally: the backend
      stores neither the audio nor its words (**Voice**, under the table). Pictures and files sent to an
      agent are not collected: they go end to end to the user's own machine, where we cannot read them.
