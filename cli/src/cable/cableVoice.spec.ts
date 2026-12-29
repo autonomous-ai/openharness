@@ -525,6 +525,55 @@ describe('each voice turn reports one end', () => {
     expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'cancelled', agentId: 'a1' }]])
   })
 
+  // #6430: a dial that crashed while recording comes back on the same open port. It asks for the machines at each new
+  // session, after a boot of 2.5 s in which it sends no audio.
+  const laterBy = () => {
+    let later = 0
+    const real = performance.now.bind(performance)
+    const spy = vi.spyOn(performance, 'now').mockImplementation(() => real() + later)
+    onTestFinished(() => { spy.mockRestore() })
+    return (ms: number) => { later += ms }
+  }
+  const HELLO = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.18' }
+  const toasts = (port: LoopbackPort) => port.sent.filter((m) => m.t === 'toast').map((m) => m.text)
+
+  it('each voice turn reports one end: failed at once when the dial restarts while recording, and the person is told', async () => {
+    const wait = laterBy()
+    const { port, host, voiceEnded, speak } = await talk()
+    port.say(HELLO)
+    port.say({ t: 'voice.begin', uploadId: 'old', agentId: 'a1' })
+    for (const frame of heardClip()) port.pcm(frame)
+    wait(4_000)
+    port.say(HELLO)
+    port.say({ t: 'machines.list' })
+    expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'unlisted', agentId: 'a1' }]])
+    await vi.waitFor(() => expect(toasts(port)).toEqual(['Voice not sent. Say it again.']))
+    expect(host.sendTurn).not.toHaveBeenCalled()
+    // Said once: the next recording ends its own turn alone.
+    speak({ agentId: 'a2' })
+    await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledTimes(1))
+    expect(voiceEnded.mock.calls.map(([end]) => end.outcome)).toEqual(['failed', 'sent'])
+    expect(toasts(port)).toHaveLength(1)
+  })
+
+  // The dial greets every 15 s while its session is up, and starts a new session after a short loss of the cable, which
+  // its buffer rides through: neither is a restart.
+  it.each(['a keepalive hello', 'a new session with its audio still coming'])('a recording goes on through %s', async (what) => {
+    const wait = laterBy()
+    const { port, host, voiceEnded, answered } = await talk()
+    port.say(HELLO)
+    port.say({ t: 'voice.begin', uploadId: 'u1', agentId: 'a1' })
+    if (what === 'a keepalive hello') wait(16_000)
+    for (const frame of heardClip()) port.pcm(frame)
+    if (what === 'a keepalive hello') wait(4_000)
+    port.say(HELLO)
+    if (what !== 'a keepalive hello') port.say({ t: 'machines.list' })
+    port.say({ t: 'voice.end' }); await answered()
+    expect(voiceEnded.mock.calls.map(([end]) => end.outcome)).toEqual(['sent'])
+    expect(host.sendTurn).toHaveBeenCalledTimes(1)
+    expect(toasts(port)).toEqual([])
+  })
+
   it('each voice turn reports one end: cancelled, its carried text dropped while recording', async () => {
     const { port, voiceEnded } = await talk()
     port.say({ t: 'voice.begin', uploadId: 'u1', agentId: 'a1', carryId: 'c1' })

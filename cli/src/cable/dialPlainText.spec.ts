@@ -3,7 +3,7 @@
  * lines, redacted and bounded; a broken frame's bytes, where a person's words can be, never are.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { DialPlainText, HEAD_PORTS, PLAIN_EVERY_MS, PLAIN_LINES, PLAIN_PER_HOUR, plainHead } from './dialPlainText.js'
+import { CRASH_BYTES, CRASH_LINES, DialPlainText, HEAD_PORTS, PLAIN_BYTES, PLAIN_EVERY_MS, PLAIN_LINES, PLAIN_PER_HOUR, plainHead } from './dialPlainText.js'
 
 // Each test its own dial: the cap is per dial, across sessions.
 let dials = 0
@@ -90,6 +90,63 @@ describe('a dial\'s plain text (#5469)', () => {
     expect(lines.length).toBeLessThanOrEqual(PLAIN_LINES)
     expect(lines.join('\n').length).toBeLessThanOrEqual(4096)
     expect(lines[lines.length - 1]).toContain('line 499')
+  })
+
+  // A round dial's panic as its console prints it (Xtensa), then the boot text that follows it (#6430).
+  const PANIC = [
+    "Guru Meditation Error: Core  0 panic'ed (LoadProhibited). Exception was unhandled.",
+    'Core  0 register dump:',
+    'PC      : 0x42012345  PS      : 0x00060e30  A0      : 0x82067890  A1      : 0x3fcabcd0',
+    'EXCVADDR: 0x00000004  LBEG    : 0x400570e8  LEND    : 0x400570f3  LCOUNT  : 0x00000000',
+    `Backtrace: ${Array.from({ length: 30 }, (_, i) => `0x420123${i + 10}:0x3fcabc${i + 10}`).join(' ')}`,
+    'ELF file SHA256: 5d3f9c2a1',
+    'Rebooting...',
+  ]
+  const boot = (lines: number) => ['ESP-ROM:esp32s3-20210327', 'rst:0xc (RTC_SW_CPU_RST),boot:0x8 (SPI_FAST_FLASH_BOOT)',
+    ...Array.from({ length: lines }, (_, i) => `I (${i}) heap_init: boot line ${i}`)].join('\r\n') + '\r\n'
+
+  it('keeps a panic whole, its registers and long backtrace too, when a full boot text follows (#6430)', () => {
+    const plain = fresh()
+    feed(plain, 'I (9) app: before\r\n' + PANIC.join('\r\n') + '\r\n' + boot(120))
+    const { lines } = plain.take(0)!
+    expect(lines.slice(0, PANIC.length)).toEqual(PANIC)
+    expect(lines).toHaveLength(PANIC.length + PLAIN_LINES)
+    expect(lines[lines.length - 1]).toBe('I (119) heap_init: boot line 119')
+  })
+
+  it('holds one panic, the newest, within its own bounds (#6430)', () => {
+    const plain = fresh()
+    feed(plain, PANIC.join('\n').replace('LoadProhibited', 'StoreProhibited') + '\n' + boot(120))
+    feed(plain, PANIC.join('\n') + '\n' + boot(120))
+    const twice = plain.take(0)!.lines
+    expect(twice.filter((l) => l.startsWith('Guru'))).toEqual([PANIC[0]])
+    // One that never ends: its start stays, and no more than its bounds.
+    feed(plain, PANIC[0] + '\n' + `${PANIC[2]}\n`.repeat(500))
+    const endless = plain.take(PLAIN_EVERY_MS)!.lines
+    expect(endless[0]).toBe(PANIC[0])
+    expect(endless.length).toBeLessThanOrEqual(CRASH_LINES + PLAIN_LINES)
+    expect(endless.join('\n').length).toBeLessThanOrEqual(CRASH_BYTES + PLAIN_BYTES)
+  })
+
+  it('takes only registers for a panic\'s other lines, and none outside one (#6430)', () => {
+    const plain = fresh()
+    feed(plain, PANIC[2] + '\n')
+    expect(plain.take(0)).toBeNull()
+    feed(plain, PANIC[0] + '\nPC      : meet me at noon\nsome words\n{"text":"PC : 0x42012345"}\n' + PANIC[2] + '\n')
+    expect(plain.take(0)!.lines).toEqual([PANIC[0], PANIC[2]])
+  })
+
+  it('gives a panic without waiting out the 10 minutes, never more than 6 tails an hour (#6430)', () => {
+    const plain = fresh()
+    feed(plain, 'I (1) app: plugged in\n')
+    expect(plain.take(0)).not.toBeNull()
+    let given = 1
+    for (let t = 60_000; t < 60 * 60_000; t += 60_000) {
+      feed(plain, PANIC.join('\n') + '\n')
+      if (plain.take(t)) given++
+      if (t === 60_000) expect(given).toBe(2)
+    }
+    expect(given).toBe(PLAIN_PER_HOUR)
   })
 
   it('gives a tail at most once in 10 minutes and 6 times an hour, and counts the ones held back', () => {
