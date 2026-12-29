@@ -13,7 +13,8 @@ import { until } from './harness/daemon.js'
  *  6 dB lower, no loudness tells a "Yes." from Noa's own: what tells is that Kim's Chief had just asked something. */
 const APART: Array<[string, number, string]> = [['a few metres apart', 0.25, 'Yes, print it.'], ['at the next desk', 0.5, 'Yes.']]
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
-interface Side { name: string; world: ChiefWorld; agent: string; own: Set<string>; open: Brings['open']; asks: string }
+/** [passed]: so much of what its Chief has said went across to the other desk already. */
+interface Side { name: string; world: ChiefWorld; agent: string; own: Set<string>; open: Brings['open']; asks: string; passed: number }
 
 const POSTER = { asks: 'The poster is ready. Should I print it?', open: { kind: 'ship' as const, topic: 'Poster', question: 'Print the poster?', options: ['Yes, print it', 'Not yet'], spoken: 'The poster is ready. Print it?' } }
 const LABEL = { asks: 'The label is done. Should I send it?', open: { kind: 'ship' as const, topic: 'Label', question: 'Send the label?', options: ['Yes, send it', 'Not yet'], spoken: 'The label is done. Send it to the shop?' } }
@@ -30,7 +31,7 @@ describe.skipIf(!REAL_CLAUDE)('Two Chiefs in one office', () => {
       world.relay.whom = (heard) => { const is = own.has(heard) ? 0.95 : 0.15; note(`  ${name}'s model is asked whose “${heard}” is: ${is}`); return is }
       const id = await world.agent(agent)
       await world.plug()
-      return { name, world, agent: id, own, open, asks }
+      return { name, world, agent: id, own, open, asks, passed: 0 }
     }))
     let isOver = false, isAlone = false
     /** What is said there: by a Chief of [from], or by its person, it is in the other's microphone where that is open. */
@@ -47,8 +48,8 @@ describe.skipIf(!REAL_CLAUDE)('Two Chiefs in one office', () => {
       beside(side, words)
     }
     const table = sides.map(async (side) => {
-      for (let n = 0; !isOver;) {
-        if (side.world.pro.heard.length > n) { const { text } = side.world.pro.heard[n++]!; note(`${side.name}'s Chief: “${text}”`); beside(side, text) }
+      while (!isOver) {
+        if (side.world.pro.heard.length > side.passed) { const { text } = side.world.pro.heard[side.passed]!; note(`${side.name}'s Chief: “${text}”`); beside(side, text); side.passed++ }
         await sleep(20)
       }
     })
@@ -60,7 +61,8 @@ describe.skipIf(!REAL_CLAUDE)('Two Chiefs in one office', () => {
       const isAsked = async (side: Side): Promise<void> => {
         const since = side.world.pro.heard.length
         side.world.pro.tap()
-        await until(`${side.name}'s question`, () => side.world.pro.heard.slice(since).some(({ text }) => text.includes(side.open.spoken)) || null, 20_000, 20)
+        // Who taps after it has not heard it: it would be taken for their own first words.
+        await until(`${side.name}'s question`, () => side.world.pro.heard.slice(since, side.passed).some(({ text }) => text.includes(side.open.spoken)) || null, 20_000, 20)
         await listens(side)
       }
       // Each has spoken with their own Chief before, with the other out of the room: how loud they are is known.

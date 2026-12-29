@@ -360,8 +360,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (turn.isSure && !(isAcross && (turn.isHome || turn.isFresh) && !turn.isNamed)) { doubtsWhose(); return true }
     const wasPassed = passed && talk.now() - passed.at < AGAIN_MS && isSame(turn.heard, passed.heard)
     passed = undefined
-    // They say again what had got silence, and nobody else is there: it was theirs the first time too.
-    if (wasPassed && room.lean() > 0) {
+    // They say again what had got silence, and nobody else is there: it was theirs the first time too. Another Chief says its question again as well.
+    if (wasPassed && room.lean() > 0 && !isAcross) {
       room.forget()
       if (turn.isDoubt) turn.forRoom = turn.isDoubt = undefined
       turn.isMine = true
@@ -482,6 +482,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const open = talk.decisions.open(), intro = talk.intro()
     if (!open.length && !intro) return false
     if (turn) turn.spoken = true
+    // Once: each sentence from the next desk had the same question put to them again (2026-12-30). What they say now is to that, or to somebody else.
+    if (talk.talking) talk.talking.isFresh = false
     await talk.bring(open, intro ?? '', { ...(turn && { answers: turn.id }), from: talk.trace({ kind: 'touch', title: `They began, and said nothing: ${intro ? 'who has never spoken with Chief hears who it is' : 'the first that waits is brought'}` }), ...(intro && { began: [FIRST], ...(open.length && { first: intro }) }) })
     return true
   }

@@ -278,6 +278,21 @@ describe('a judge that is wrong as it can be', () => {
     expect(await say(yes, -26)).toMatch(/\?$/); expect(whose()).toEqual([])
     expect(await say('Yes, open it.', -20)).toMatch(/Sent|Done|have your/); expect(whose()).toEqual(['Site: Yes, open it'])
   })
+  // They tapped, said nothing, and heard what waits. Then the other Chief spoke, again and again: each time the same question came once more.
+  it('N10 what waits is brought once in a talk, however often somebody else speaks before their first words', async () => {
+    await known(false); odds = -4; await puts(); talk.line({ over: 'tap' }); talk.line({ touch: 'talk' })
+    const from = devices.clips.length
+    talk.line({ nothing: true }); await devices.until(() => devices.clips.length > from)
+    for (const words of ['The poster is ready. Print it?', "I'm passing that on. Sent!", 'the soup was too hot']) expect(await say(words, -34)).toBe('')
+    expect(devices.clips.slice(from).map(({ text }) => text)).toEqual([expect.stringContaining('Open it to everyone tonight?')])
+    // Their own words are heard as ever.
+    odds = 1; expect(await say('what does it cost', -21)).toBe('I see.'); expect(await say('yes', -21)).toMatch(/Sent|Done|have your/)
+  })
+  it('N11 said again it is heard, but not from much farther away', async () => {
+    await known(false); odds = -4
+    for (const loud of [-34, -34]) expect(await say('it should be blue all over', loud)).toBe('')
+    expect(await say('it should be blue all over', -22)).toBe('I see.')
+  })
   it('N4 and where nobody else was heard their first yes goes at once', async () => {
     await puts(); expect(await say('yes', -45)).toMatch(/^Sent/)
   })
