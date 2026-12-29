@@ -492,6 +492,28 @@ describe('RfbShaper', () => {
         expect(r.texts.map(({ at }) => at)).toEqual([{ x: 500, y: 400, tabbed: false }])
       })
 
+      // Chrome's find box stands over the page: the tool server tells a press in it from one in the page (#6424).
+      it('a find key says the find box is open with each press after it, until Escape', () => {
+        const ctrl = 0xffe3
+        const shift = 0xffe1
+        const finds: number[][][] = [
+          [keyEvent(1, ctrl), ...keysOf([0x66]), keyEvent(0, ctrl)], // Ctrl+F
+          keysOf([0xffc0]), // F3
+          [keyEvent(1, shift), ...keysOf([0xffc0]), keyEvent(0, shift)], // Shift+F3
+          [keyEvent(1, ctrl), ...keysOf([0x67]), keyEvent(0, ctrl)], // Ctrl+G
+          [keyEvent(1, ctrl), keyEvent(1, shift), ...keysOf([0x47]), keyEvent(0, shift), keyEvent(0, ctrl)], // Ctrl+Shift+G
+        ]
+        for (const find of finds) {
+          const r = pressed()
+          r.push(...find, press(800, 100), lift(800, 100), textMessage('ạ'))
+          r.texts[0]!.answer('refused')
+          expect(r.texts.map(({ at }) => at), JSON.stringify(find)).toEqual([{ x: 800, y: 100, tabbed: false, findOpen: true }])
+        }
+        const closed = pressed()
+        closed.push(...finds[0]!, ...keysOf([0xff1b]), press(800, 100), lift(800, 100), textMessage('ạ'))
+        expect(closed.texts.map(({ at }) => at.findOpen)).toEqual([undefined])
+      })
+
       it('the wheel is no press, nor is a move with a button held', () => {
         const wheel = opened()
         wheel.push([5, 8, 1, 244, 1, 144], [5, 0, 1, 244, 1, 144], textMessage('ạ'))

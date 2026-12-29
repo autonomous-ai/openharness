@@ -345,6 +345,18 @@ describe('typeWithin', () => {
     await expect(type(chrome(['a']), { x: 0, y: 80, tabbed: false })).resolves.toBe('typed')
   })
 
+  // The find box stands over the page's top right, under the toolbars (#6424): a press there is in the box, not the page.
+  it('with the find box open, a press in its strip refuses; lower or in the left half it types', async () => {
+    const open = { tabbed: false, findOpen: true as const }
+    for (const at of [{ x: 800, y: 80 }, { x: 500, y: 143 }]) {
+      await expect(type(chrome(['a']), { ...at, ...open }), JSON.stringify(at)).resolves.toBe('refused')
+    }
+    for (const at of [{ x: 800, y: 144 }, { x: 499, y: 100 }]) {
+      await expect(type(chrome(['a']), { ...at, ...open }), JSON.stringify(at)).resolves.toBe('typed')
+    }
+    await expect(type(chrome(['a']), { x: 800, y: 100, tabbed: false })).resolves.toBe('typed')
+  })
+
   // A Tab past a page's last field hands the focus to Chrome's own bar, and the document's focus goes with it.
   it('after a Tab, only a field takes the text: a form\'s three fields do, a Tab out of the last one does not', async () => {
     const tabbed = { ...IN_PAGE, tabbed: true }
