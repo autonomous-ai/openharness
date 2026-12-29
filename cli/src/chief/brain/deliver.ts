@@ -57,6 +57,8 @@ export interface Turn {
   /** What was looked up for the answer, and that it has taken long enough: nothing more is looked up then (tools.ts). */
   looks?: string[]
   isLate?: boolean
+  /** One of those looks found something: then it is never said that nothing was seen. */
+  hasFound?: boolean
   /** Told as a delivery is over, with the words of theirs it was for. */
   onSent?: (words: string) => void
   /** Told when their words were no answer that anyone can follow, with the option they may have been. */

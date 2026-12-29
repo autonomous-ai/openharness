@@ -255,11 +255,15 @@ describe('Talk', () => {
   it('puts a decision off until they said, and to no time that has passed', async () => {
     const d = open()
     saying('ask me tomorrow at nine', { table: d.id })
-    expect(await use('talk', 'later', { until: '2020-01-01T09:00' })).toMatchObject({ refused: true })
-    expect(await use('talk', 'later', { until: 'soon' })).toMatchObject({ refused: true })
+    // A time that has passed is not taken: theirs is.
+    expect(await use('talk', 'later', { until: '2020-01-01T09:00' })).toMatchObject({ refused: false })
+    expect(Date.parse(decisions.get(d.id)!.until!)).toBeGreaterThan(Date.now())
+    decisions.close(d.id, 'moved_on')
+    const e = open()
+    saying('ask me tomorrow at nine', { table: e.id })
     const at = new Date(Date.now() + 20 * 3_600_000)
     expect(await use('talk', 'later', { until: at.toISOString() })).toMatchObject({ refused: false })
-    expect(decisions.get(d.id)).toMatchObject({ how: 'later', until: at.toISOString() })
+    expect(Math.abs(Date.parse(decisions.get(e.id)!.until!) - at.getTime())).toBeLessThan(1_000)
   })
 
   it('remembers a rule in their words alone, and drops one they take back', async () => {
@@ -271,6 +275,17 @@ describe('Talk', () => {
     expect(await use('talk', 'remember', { words: 'forget the Friday rule', drop: 1 })).toMatchObject({ refused: false })
     expect(notes.rules()).toEqual([])
     expect(await use('talk', 'remember', { drop: 7 })).toMatchObject({ refused: true })
+  })
+
+  it('puts off until a time in their words, also when the model writes it down wrong, or names no decision that waits', async () => {
+    for (const [until, decision] of [['tomorrow at nine', undefined], ['9am tomorrow', undefined], ['soon', 'd12'], [undefined, 'd12-nope'], ['2026-13-45', undefined]] as const) {
+      const d = open()
+      saying('ask me again tomorrow at nine', { table: d.id })
+      expect((await use('talk', 'later', { ...(until && { until }), ...(decision && { decision }) })).refused).toBe(false)
+      const at = new Date(decisions.get(d.id)!.until!)
+      expect([at.getHours(), at.getDate() !== new Date().getDate()]).toEqual([9, true])
+      decisions.close(d.id, 'moved_on')
+    }
   })
 
   it('says what is missing, and does nothing', async () => {

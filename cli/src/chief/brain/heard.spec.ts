@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { against, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, doubts, isHum, leavesIt, misheard, nearest, readsAsAnswer, optionOf, saysWhat, shortOf, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isFinal, type Put } from './heard.js'
+import { against, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, doubts, isHum, leavesIt, misheard, nearest, readsAsAnswer, optionOf, saysWhat, shortOf, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isFinal, type Put } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -145,11 +145,10 @@ describe('a yes, as code understands it', () => {
     expect(understood(beta, 'mhm')).toEqual({ option: 0, sure: true })
     expect(understood(beta, 'nope')).toEqual({ option: 1, sure: true, not: true })
   })
-  it('is to neither where that is not known, or an "or" was in the question: the two are asked back', () => {
+  it('could be to either where that is not known, or an "or" was in the question: one is said back, for sure of neither', () => {
     for (const d of [{ options: ['Open it', 'Keep it closed'], spoken: 'Open it tonight?' }, { ...merge, yes: 0, no: 1 }, { options: ['Bản xanh', 'Bản trắng'], spoken: 'Logo xong rồi. Dùng bản xanh hay bản trắng?', yes: 0, no: 1 }]) {
-      for (const words of ['yes', 'mhmm', 'ừ', 'agreed', 'no', 'không']) expect(understood(d, words), `${d.spoken} ${words}`).toBe('both')
-      // Asked back, and yes again: one of them is said. No again: neither.
-      expect(understood(d, 'yes', undefined, '', true)).toEqual({ option: 0, sure: false })
+      for (const words of ['yes', 'mhmm', 'ừ', 'agreed']) expect(understood(d, words), `${d.spoken} ${words}`).toEqual({ option: 0, sure: false })
+      for (const words of ['no', 'không']) expect(understood(d, words), `${d.spoken} ${words}`).toMatchObject({ sure: false })
       expect(understood(d, 'no', undefined, '', true)).toBe('neither')
     }
     // Of three, one is said back.
@@ -158,7 +157,7 @@ describe('a yes, as code understands it', () => {
   it('that says to do it, to "do this, or not?", is to do it (the owner, this morning)', () => {
     for (const words of ['okay do that', 'do it', 'go ahead', 'ừ làm đi', 'làm vậy đi', 'ok làm luôn đi']) {
       expect(understood(primer, words), words).toEqual({ option: 0, sure: true })
-      expect(understood(merge, words), words).toBe('both')
+      expect(understood(merge, words), words).toEqual({ option: 0, sure: false })
     }
   })
   it('a no to one of two leaves the other, and a second no leaves none', () => {
@@ -196,6 +195,10 @@ it('what cannot be taken back is known by its kind and by its words, and not doi
   expect(isFinal(of('design', ['Blue', 'No, delete both']), { option: 1, sure: true, not: true })).toBe(true)
   expect(isFinal(of('design', ['Blue', 'White']), { option: 0, sure: true })).toBe(false)
 })
+
+it('they say in their own words what they want of it', () => all(isOwnAnswer,
+  ['only for the US, Europe next week', 'only for the US', 'wait until Monday', 'hold it until the euros are tested', 'keep the old one for a week', 'use the blue one but darker', 'except Europe', 'chỉ mở cho Mỹ thôi', 'đợi thứ hai đi'],
+  ['yes', 'no', 'yes, but not in Europe', 'only if you tell me why', 'show me first', 'hold on', 'wait', 'not sure', 'not now', 'what about the euros', 'how is Site', 'tell Docs to wait', 'the page looks broken', 'only me']))
 
 it('they are in doubt, or need a moment', () => all(doubts,
   ["hmm I don't know", 'not sure yet', 'maybe', 'let me think', 'hold on', 'wait', 'wait a second', 'I guess so', 'it depends', 'hard to say', 'what do you think', 'chưa biết', 'để coi', 'không chắc', 'khoan đã', 'đợi chút', 'có lẽ', 'chắc vậy'],

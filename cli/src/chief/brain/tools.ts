@@ -18,6 +18,7 @@ import { findAgent, handles } from './names.js'
 import type { Notes } from './notes.js'
 import { stamp, writeSection } from './page.js'
 import { untraced } from './steps.js'
+import { timeIn } from './when.js'
 
 export interface ToolAccess { url: string; token: string }
 
@@ -266,11 +267,11 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       required: [],
       async run(input) {
         const turn = spokenTurn()
-        const id = text(input.decision) || turn.table || ''
-        const d = decisions.get(id)
+        // The one it names, else the one they were just asked: a model once refused itself with an id that was none.
+        const named = decisions.get(text(input.decision)), d = named && isOpen(named) ? named : decisions.get(turn.table ?? '')
         if (!d || !isOpen(d)) throw new Refused('That is not a waiting decision. Give the id of one that is.')
-        const until = text(input.until) ? new Date(text(input.until)).getTime() : now() + LATER_MS
-        if (!(until > now()) || until > now() + 60 * 24 * 3_600_000) throw new Refused(`until is a time to come, such as ${new Date(now() + LATER_MS).toISOString().slice(0, 16)}. It is ${stamp(now())} now.`)
+        const ahead = (time: number | undefined): time is number => time !== undefined && time > now() && time < now() + 60 * 24 * 3_600_000
+        const until = [timeIn(text(input.until), now()), timeIn(turn.heard, now())].find(ahead) ?? now() + LATER_MS
         decisions.close(d.id, 'later', { until: new Date(until).toISOString() })
         turn.did = true
         return `Put off until ${stamp(until)}. Say so in a few words.`
@@ -316,7 +317,9 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       looks.push(look)
       const end = looks.length >= MOST_LOOKS ? `\n\n${ANSWER_NOW}` : ''
       try {
-        return `${await tool.run(input)}${end}`
+        const found = await tool.run(input)
+        if (!/^No message has all of|Nothing was written/.test(found)) turn.hasFound = true
+        return `${found}${end}`
       } catch (error) { throw error instanceof Refused ? new Refused(`${error.message}${end}`) : error }
     },
   })

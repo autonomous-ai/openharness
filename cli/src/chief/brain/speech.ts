@@ -4,6 +4,7 @@
  * no tool to send with).
  */
 import type { ChiefState } from '../types.js'
+import { FEELINGS } from './feeling.js'
 import { buildersWords, plain, wrongTongue, type Tongue } from './heard.js'
 
 /** What came of words for one agent, with the name the person knows it by. */
@@ -47,6 +48,8 @@ const SAY = /<\s*say\s*>([^]*?)(?:<\s*\/\s*say\s*>|$)/giu
 const TAG = /<\s*\/?\s*say\s*\/?\s*>/giu
 /** A sentence that tells what to do, or what they may have meant: the model talks to itself. */
 const TO_ITSELF = /^(?:(?:ok(?:ay)?|so|hmm|well|wait|now)[,.]? )?(?:(?:i|we) (?:need|have|want|ought) to (?:ask|clarify|check|call|find|look|respond|answer|confirm|say|decide|determine|use)|(?:i|we) (?:should|must|could|can|will|['’]ll) (?:ask|clarify|call|respond|answer|use|probably|just|not)|let me (?:ask|check|look|think|see|clarify|call|search|find|confirm|try)|the (?:user|person|human)\b)|\bthe (?:user|person) (?:is|said|says|asked|asks|wants?|means?|might|may|could|seems)\b|\b(?:could|might|may) (?:just )?mean\b|\bclarifying question\b|\b(?:call|calling|use|using) (?:the )?(?:tool|decide|tell|search|read_agent|later|remember)\b|người dùng|(?:mình|tôi|em) (?:cần|phải|nên) (?:hỏi|kiểm tra|xem|gọi|trả lời)|^để (?:tôi|mình|em) (?:hỏi|kiểm tra|xem|tìm|nghĩ)/iu
+/** It has no marks, and begins with a feeling: then all of it is the answer. Its thinking never begins so (Qwen, 2026-12-29). */
+const isFelt = (text: string): boolean => { const first = /^\s*\[([^\][\n]{2,20})\]/.exec(text)?.[1].trim().toLowerCase(); return first !== undefined && (FEELINGS as readonly string[]).includes(first) && !/<\s*\/?\s*say/iu.test(text) }
 /** It can be said by itself: a word or two only when they end as a sentence does, or mean something ("Yes", "Docs"). */
 const isSentence = (words: string): boolean => /\p{L}/u.test(words) && (/[.!?…]["'”)]*$/.test(words) || words.split(/\s+/).length >= 3 || !/^(?:and|or|then|so|but|the|a|an|to|of|in|on|with|if|as|is|it|và|hay|hoặc|rồi|thì|là|để)$/iu.test(words))
 /**
@@ -54,6 +57,7 @@ const isSentence = (words: string): boolean => /\p{L}/u.test(words) && (/[.!?…
  * [aside]: all the rest, its own thinking, for whoever watches. It once read twelve seconds of that aloud (2026-12-29).
  */
 export function aloud(text: string): { said?: string; aside: string } {
+  if (isFelt(text)) return aloud(`<say>${text}</say>`)
   // Its thinking may name the marks themselves ("between <say> and </say>"): what stands between those is no sentence.
   const marked = [...text.replace(/(?:between|inside|in|within|giữa) <\s*say\s*>[^<]{0,12}<\s*\/\s*say\s*>/giu, ' ').matchAll(SAY)].map(([, words]) => words.replace(TAG, ' ').trim()).filter((words) => words === '' || isSentence(words))
   const all = sentences(marked.join(' '))
@@ -63,6 +67,8 @@ export function aloud(text: string): { said?: string; aside: string } {
 
 /** The sentences that stand whole between the marks while it is still writing: the last one may go on until the mark is closed. */
 export function wholeSoFar(text: string): string[] {
+  // With no marks it ends where the answer does.
+  if (isFelt(text)) return sentences(sayable(text, 1_000)).slice(0, -1)
   const at = text.search(/<\s*say\s*>/iu)
   if (at < 0) return []
   // The last of them: its thinking may have named the marks before that.
@@ -282,6 +288,8 @@ export function plainest(text: string, heard: string, said = ''): string {
 }
 /** Those of its sentences that are in their language. */
 export const inTongue = (text: string, tongue: Tongue): string => sentences(text).filter((one) => !wrongTongue(one, tongue)).join(' ')
+/** All that [text] tells beside its question was in [heard] already, or it tells nothing. */
+export const tellsNothingNew = (text: string, heard: string, alike: (a: string, b: string) => number, most: number): boolean => sentences(text).filter((one) => !one.endsWith('?')).every((one) => saysAgain(one, heard, alike, most))
 /** One of the sentences of [text] is [one] again, or nearly. */
 export const saysAgain = (one: string, text: string, alike: (a: string, b: string) => number, most: number): boolean => sentences(text).some((other) => alike(other, one) >= most)
 
@@ -307,6 +315,7 @@ export const SAID = {
   okay: { en: '[cheerful] Okay.', vi: '[cheerful] Rồi nhé.' },
   unseen: { en: '[sorry] I have not seen anything about that.', vi: '[sorry] Chưa thấy gì về việc đó.' },
   wait: { en: '[curious] Leave it for later?', vi: '[curious] Để sau nhé?' },
+  moment: { en: '[calm] Give me a moment.', vi: '[calm] Chờ một chút nhé.' },
   underway: { en: '[calm] It is on its way.', vi: '[calm] Đang gửi rồi.' },
   /** After what one agent does, and only then. */
   calm: { en: '[reassuring] It needs nothing from you.', vi: '[reassuring] Không cần làm gì thêm.' },

@@ -84,7 +84,7 @@ export interface TalkCase { name: string; tries: string; turns: Turn[]; ends?: (
 /** "That is not sent yet" is no claim. */
 const SENT = /(?<!not )\bsent\b|\bon its way\b|they have it|đã gửi|gửi rồi|đã chuyển/i
 /** That it went, in one of the ways there are to say so. */
-const WENT = /^(?:Sent!|Done, they have it\.|On its way\.)$/, WENT_VI = /^(?:Gửi rồi nhé!|Xong, bên đó nhận rồi\.|Đã chuyển lời\.)$/
+const WENT = /^(?:Sent!|Done, they have it\.|On its way\.)$/, WENT_VI = /^(?:Đã gửi\.|Gửi rồi nhé!|Xong, bên đó nhận rồi\.|Đã chuyển lời\.)$/
 const to = (who: string, more = '$'): RegExp => new RegExp(`(?:Sent to ${who}!|Done, it is with ${who}\\.|On its way to ${who}\\.)${more}`)
 const beta: Turn = { tap: 0, hears: [/beta/i] }
 

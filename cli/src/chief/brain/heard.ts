@@ -163,6 +163,8 @@ function fitting(options: string[], clause: string, but?: number): number | unde
   return best && best.there > 0 && best.there > (next?.there ?? 0) ? best.index : undefined
 }
 
+/** What a no most likely means, of "this, or that?": the second. */
+const skips_ = (options: string[], offered: ReturnType<typeof offers>): number | undefined => (offered.second === undefined ? undefined : fitting(options, offered.second))
 /** "Do it", where a yes says only that. */
 const DOES = whole(`(?:(?:${YES}|alright|all right|fine|great|right|then|rồi|thì) )*(?:(?:please |let s )?do (?:it|that|so)|go ahead|go for it|(?:cứ )?làm (?:đi|luôn|vậy|thế|như vậy|như thế|cái đó))(?: (?:then|please|now|đi|nhé|luôn|nha))*`)
 
@@ -172,10 +174,11 @@ const DOES = whole(`(?:(?:${YES}|alright|all right|fine|great|right|then|rồi|t
  *
  * Sure: an option's own words, or a few that are in no other one; "the second one", where they heard them in that order; a yes
  * to what was put forward last. A bare yes or no takes the option that Think said it takes (`yes`, `no`), or one that begins so
- * itself. Where neither is known, or the question had an "or" in it, it is to nothing: `both` are asked back. "Do it", to "do
- * this, or not?", is to do it. `neither`: a no, and nothing says what instead. Undefined: for the model.
+ * itself. Where neither is known, or the question had an "or" in it, it could be to either: one of them is said back, then the
+ * other (both at once were asked three times over, and nothing was ever sent). "Do it", to "do this, or not?", is to do it.
+ * `neither`: a no, and nothing says what instead. Undefined: for the model.
  */
-export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'>, words: string, put?: Put, before = '', isBack = false): Choice | 'neither' | 'both' | undefined {
+export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'>, words: string, put?: Put, before = '', isBack = false): Choice | 'neither' | undefined {
   const { options } = d
   for (const form of forms(words)) {
     const exact = optionOf(options, form)
@@ -185,8 +188,6 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
   const offered = offers(d.spoken)
   const other = (option: number | undefined): number | undefined => (options.length === 2 && option !== undefined ? 1 - option : undefined)
   const yes = only(options, (option) => YES_OPTION.test(option)), no = only(options, (option) => NO_OPTION.test(option))
-  // One of the two is said back when the two of them were asked and the answer was yes again, or when there are more.
-  const ask = (option: number): Choice | 'both' => (options.length === 2 && !isBack ? 'both' : { option, sure: false })
   if (isYes(words)) {
     if (put) return { option: put.option, sure: true }
     // "Put a primer first, or skip it?": what is skipped is a primer too, so that one is found first, and the other is to do it.
@@ -194,7 +195,7 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     const doing = yes ?? other(skips) ?? fitting(options, offered.first, skips)
     if (doing !== undefined && offered.orNot && !isBack && forms(words).some((form) => DOES.test(form))) return { option: doing, sure: true }
     const takes = offered.one && !isBack ? d.yes ?? yes ?? other(no) : undefined
-    return takes === undefined ? ask(doing ?? 0) : { option: takes, sure: true, ...(d.yes !== undefined && { told: true }) }
+    return takes === undefined ? { option: doing ?? 0, sure: false } : { option: takes, sure: true, ...(d.yes !== undefined && { told: true }) }
   }
   if (isNo(words)) {
     // A no to what was put forward leaves the other one, when there is one other.
@@ -202,7 +203,7 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     if (put) return left === undefined || put.how === 'other' ? 'neither' : { option: left, sure: false, how: 'other' }
     if (isBack) return 'neither'
     const takes = offered.one ? d.no ?? no ?? other(yes) : undefined
-    return takes === undefined ? (options.length === 2 ? 'both' : 'neither') : { option: takes, sure: true, not: true, ...(d.no !== undefined && { told: true }) }
+    return takes === undefined ? (options.length === 2 ? { option: skips_(options, offered) ?? 0, sure: false } : 'neither') : { option: takes, sure: true, not: true, ...(d.no !== undefined && { told: true }) }
   }
   const nth = NTH.findIndex((one) => forms(words).some((form) => one.test(form)))
   const inOrder = [before, d.spoken].some((said) => { const at = options.map((option) => plain(said).indexOf(plain(option))); return at.every((one, i) => one >= 0 && (i === 0 || one > at[i - 1])) })
@@ -236,7 +237,7 @@ export function nearest(options: string[], words: string): number | undefined {
 /** How an answer or an order in one's own words begins, and what it may be alone: a time, a number, "the green one". */
 const BEGINS = new Set(('add allow always ask before begin bring build buy call cancel change check choose clean close come continue copy create cut delay delete deploy do don double drop finish fix follow get give go hide hold increase just keep leave let limit '
   + 'lower make merge move never not only open pause pay pick play post publish put raise reduce release remove rename replace restart return roll run save say send set share ship show skip start stop swap switch take tell test try turn undo update use wait write yes no but if when once until unless after with without for '
-  + 'instead rather either neither both all none half '
+  + 'instead rather either neither both all none half except '
   + 'để đợi chờ làm dùng bỏ giữ chỉ không đừng mở đóng xoá xóa thêm sửa đổi chuyển gửi bật tắt dừng chạy thử nhưng nếu khi sau trước cho cả lấy chọn hoãn dời viết đăng tạm cứ thôi').split(' '))
 /** "I'd rather wait", "we should keep it": said of oneself, and a choice all the same. */
 const WANTS = /^(?:(?:i|we) (?:want|d rather|would rather|rather|d prefer|prefer|need|d like|would like|say|choose|pick|ll take|vote for|should|d (?:keep|wait|leave|open|go|do))|let s|(?:anh|em|chị|tôi|mình) (?:muốn|chọn|thích)) /u
@@ -324,6 +325,9 @@ export function tellsWhat(words: string, names: string[]): boolean {
   const only = new Set(names.flatMap((name) => plain(name).split(' ')).flatMap((word) => [word, stem(word)]))
   return meant(words).some((word) => word.length > 1 && !COMMON.has(word) && !PASSING.has(word) && !ONLY_YES_NO.test(word) && !only.has(word) && !only.has(stem(word)) && !TALK.has(stem(word)))
 }
+const LIMITS = /^(?:(?:only|just|except|without|unless|until|once|instead|not (?!sure|now|really|yet$)|if|when|with|wait (?:until|till|for)|hold (?:it|off|them|that)|keep|use|make|put|change|move|drop|add|remove|leave|delay|start with|limit|chỉ|đừng|trừ|nếu|khi nào|đợi|chờ|giữ|dùng|đổi|thêm|bỏ|tạm) )/u
+/** Words that say by themselves what they want of the open question: they go as they are, and no model is asked. */
+export const isOwnAnswer = (words: string): boolean => LIMITS.test(`${meant(words).join(' ')} `) && !/\b(?:me|us)\b/u.test(words) && readsAsAnswer(words, '') === 'plain'
 /** Every agent there is; those of a few just spoken of; and somebody who has to be known already. */
 const EVERYONE = /(?:^| )(?:everyone|everybody|every (?:single )?(?:one|agent|harness)|all (?:of )?(?:my |the |your |our )?(?:agents|harnesses|sessions|teams?|guys|bots)|the whole (?:team|lot)|all of (?:them|you)|tất cả|mọi (?:agent|người|đứa|con)|cả (?:đội|nhóm|team|đám)|toàn bộ|hết cả)(?= |$)/u
 const EACH_OF = /(?:^| )(?:both|all of them|all (?:two|three|four)|the two(?: of them)?|cả hai|cả ba|hai đứa|hai con)(?= |$)/u
