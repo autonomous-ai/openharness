@@ -279,7 +279,11 @@ class MachineDevices extends ChangeNotifier {
     _changed();
     String? failure;
     try {
-      failure = await app.removeDevice(d.pub, machineId: d.machineId);
+      // Not as its computer's when that has another one: the computer stays.
+      failure = await app.removeDevice(
+        d.pub,
+        machineId: d.otherKey ? '' : d.machineId,
+      );
     } catch (_) {
       failure = 'UNREACHABLE';
     }
