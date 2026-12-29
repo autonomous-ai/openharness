@@ -105,7 +105,11 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
       context,
       title: _isMachine ? removeKeyTitle : 'Remove $_nameInLine?',
       message: _isMachine
-          ? removeKeyMessage(widget.row.member.label)
+          ? removeKeyMessage(
+              widget.row.member.label,
+              listed:
+                  widget.notifier.stateOf(widget.row.member.machineId) != null,
+            )
           : 'It stops reaching your machines on every device, and is signed out. '
                 'Signing in on it again adds it back as a new device.',
       confirmLabel: 'Remove',

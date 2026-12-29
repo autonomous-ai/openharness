@@ -750,7 +750,8 @@ void main() {
         await tester.pumpAndSettle();
         for (final line in [
           'Remove this key?',
-          'Only this key goes. If Studio still uses it, Studio is signed out.',
+          'Only this key goes. If Studio still uses it, Studio is signed out. '
+              'The whole computer is removed in Settings ▸ Computers.',
         ]) {
           expect(find.text(line), findsOneWidget);
         }

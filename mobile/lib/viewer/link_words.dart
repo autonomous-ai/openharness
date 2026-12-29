@@ -68,11 +68,13 @@ String removeComputerMessage(String name) =>
     'It leaves your tabs and shares. To use it again, sign in to Harness on ${_inside(name)} itself. '
     'When it’s back, compare its code.';
 
-/// The question before a computer's key goes alone, from its page in Your devices.
+/// The question before a computer's key goes alone, from its page in Your devices. [listed]: the computer is
+/// in Settings too, where it is removed whole.
 const removeKeyTitle = 'Remove this key?';
 
-String removeKeyMessage(String name) =>
-    'Only this key goes. If ${_inside(name)} still uses it, ${_inside(name)} is signed out.';
+String removeKeyMessage(String name, {required bool listed}) =>
+    'Only this key goes. If ${_inside(name)} still uses it, ${_inside(name)} is signed out.'
+    '${listed ? ' The whole computer is removed in Settings ▸ Computers.' : ''}';
 
 /// A removal nobody answered for: it may be done yet, so it is never told as failed. Of an app too.
 String removalAskedLine(String name) =>
