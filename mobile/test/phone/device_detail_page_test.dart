@@ -106,7 +106,7 @@ void main() {
           'Check your devices, then remove mbp and sign in on it again.';
       expect(
         find.text('mbp needs a new sign-in'),
-        waits ? findsOneWidget : findsNothing,
+        waits && !otherKey ? findsOneWidget : findsNothing,
       );
       expect(
         find.text(
@@ -115,7 +115,11 @@ void main() {
         waits && !otherKey ? findsOneWidget : findsNothing,
       );
       expect(
-        find.text('Another key holds mbp’s place on your account. $check'),
+        find.text('mbp is linked here with another key.'),
+        otherKey ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.text('If this one is its old key, remove it.'),
         otherKey ? findsOneWidget : findsNothing,
       );
       expect(

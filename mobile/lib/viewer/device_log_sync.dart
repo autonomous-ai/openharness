@@ -2786,7 +2786,9 @@ class ViewerDeviceLog {
   /// before anyone looked. One known here then is never named, gone since or not, nor is a name such a
   /// one has too.
   ///
-  /// `known`: each device its removal names is on the list, looked at and not suspended.
+  /// `known`: that removal, and any since of a key named for the computer, names only devices on the list that are
+  /// known here ([_knownHere]). Of one the first read brought in, only what was trusted before is, until the
+  /// person has seen that list.
   Future<Map<String, ({String? name, bool known})>> _heldBy(
     _File file,
     String selfPub,
@@ -2802,15 +2804,25 @@ class ViewerDeviceLog {
     final removals = devLogHistory(
       file.recent,
       selfPub: selfPub,
+      joinedSeq: file.joinedSeq,
       pending: file.pending,
       active: state.active,
       loose: file.looseRemoved,
     ).where((r) => r.op == 'removed').toList();
-    bool knownNow(String pub) =>
-        pub == selfPub ||
-        state.active.containsKey(pub) &&
-            !fresh.contains(pub) &&
-            !file.suspended.contains(pub);
+    final marks = _marksOf(file), removedHere = await _removedHere(machines);
+    bool byKnown(DevLogHistoryRow r) {
+      final known = _knownHere(
+        selfPub: selfPub,
+        marks: marks,
+        removedHere: removedHere,
+        first: !file.baselineSeen && !r.afterJoin,
+      );
+      return [
+        r.by?.pub,
+        if (r.toldBy case final told?) told.pub,
+      ].every((pub) => state.active.containsKey(pub) && known(pub!));
+    }
+
     final takers = <String, ({String? name, bool known})>{};
     for (final pub in file.waiting) {
       final machineId = state.active[pub]!.machineId;
@@ -2821,15 +2833,16 @@ class ViewerDeviceLog {
         if (gone?.toldBy case final by?) (pub: by.pub, label: by.label),
       ].where((by) => fresh.contains(by.pub)).firstOrNull;
       final name = seenName(by?.label ?? '');
-      final signer = gone?.by?.pub, told = gone?.toldBy?.pub;
       takers[machineId] = (
         name: name.isNotEmpty && !known.contains(name.toLowerCase())
             ? name
             : null,
         known:
-            signer != null &&
-            knownNow(signer) &&
-            (told == null || told == last || knownNow(told)),
+            gone != null &&
+            byKnown(gone) &&
+            removals
+                .where((r) => r.machineId == machineId && r.seq > gone.seq)
+                .every(byKnown),
       );
     }
     return takers;

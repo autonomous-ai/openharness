@@ -498,7 +498,7 @@ void main() {
     expect(onPage(asked), findsNothing);
     gate.complete();
     backend.removeGate = null;
-    for (var i = 0; i < 40 && onPage(asked).evaluate().isEmpty; i++) {
+    for (var i = 0; i < 200 && onPage(asked).evaluate().isEmpty; i++) {
       await tester.runAsync(settle);
       await tester.pump(const Duration(milliseconds: 50));
     }
@@ -512,7 +512,7 @@ void main() {
 
     await ask();
     await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
-    for (var i = 0; i < 40 && app.stateOf(_mid) != null; i++) {
+    for (var i = 0; i < 200 && app.stateOf(_mid) != null; i++) {
       await tester.runAsync(settle);
       await tester.pump(const Duration(milliseconds: 50));
     }

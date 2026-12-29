@@ -141,7 +141,7 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
             context,
             title: anotherKey ? removeKeyTitle : 'Remove $name?',
             message: anotherKey
-                ? removeKeyMessage(name)
+                ? removeKeyMessage(_row.member.label)
                 : 'It stops reaching your machines on every device, and is signed out. '
                       'Signing in on it again adds it back as a new device.',
             confirmLabel: 'Remove',
@@ -283,12 +283,16 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                   if (_row.waits) ...[
                     const SizedBox(height: 12),
                     Text(
-                      needsNewSignIn(_nameInLine),
+                      _row.otherKey
+                          ? linkedWithAnotherKey(_nameInLine)
+                          : needsNewSignIn(_nameInLine),
                       style: tty.style(color: tty.yellow),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      heldBackReason(_nameInLine, _row),
+                      _row.otherKey
+                          ? removeOldKey
+                          : heldBackReason(_nameInLine, _row),
                       style: tty.style(color: tty.dim),
                     ),
                   ],

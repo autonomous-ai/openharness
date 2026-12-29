@@ -15,6 +15,12 @@ String _inside(String name) => _named(name, 'this computer');
 String needsNewSignIn(String name) =>
     '${computerName(name)} needs a new sign-in';
 
+/// On the page of a key of a computer that this phone opens by another one.
+String linkedWithAnotherKey(String name) =>
+    '${computerName(name)} is linked here with another key.';
+
+const removeOldKey = 'If this one is its old key, remove it.';
+
 /// Why it is held back, and what to do: to scan its code only where that is offered ([scan]). [row] is
 /// its row on the list: null where it could not be read.
 String heldBackReason(String name, DeviceLogRow? row, {bool scan = false}) {
