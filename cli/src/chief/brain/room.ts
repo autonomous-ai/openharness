@@ -7,7 +7,7 @@
  */
 import type { ChiefAgent, Decision } from '../types.js'
 import { asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, isForChief, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
-import { mentioned, NAMED, SURE } from './names.js'
+import { EXACT, mentioned, NAMED, SURE } from './names.js'
 import { pick, type Waits } from './picking.js'
 import { order } from './plain.js'
 
@@ -23,7 +23,7 @@ export interface Stood {
   /** An agent works on something that they speak of (brief.ts `near`). */
   isNear?: boolean
 }
-export interface Whom { to: 'chief' | 'room' | 'unsure'; why: string; /** It speaks of something of theirs. */ isTheirs?: boolean; /** It reads as an answer to Chief, and says more: a colleague may say the same. */ isLoose?: true }
+export interface Whom { to: 'chief' | 'room' | 'unsure'; why: string; /** It speaks of something of theirs. */ isTheirs?: boolean; /** It reads as an answer to Chief and says more, or sounds like a name: a colleague may say the same. */ isLoose?: true }
 
 const has = (words: string): RegExp => new RegExp(`(?:^| )(?:${words})(?= |$)`, 'u')
 const whole = (words: string): RegExp => new RegExp(`^(?:${words})$`, 'u')
@@ -102,7 +102,7 @@ export function forWhom(heard: string, { agents, waits, asked, before = '', isNe
   // "The kettle" may be a kettle.
   const isNamed = named.some(({ heard: name, score }) => score >= SURE && (name.includes(' ') || !new RegExp(`(?:^| )(?:the|a|my|your|our) ${name}(?= |$)`, 'u').test(said)))
   if (against < 2 && picked) return chief('it is about what waits for them')
-  if (against < 2 && isNamed) return chief('it names an agent of theirs')
+  if (against < 2 && isNamed) return { ...chief('it names an agent of theirs'), ...(!named.some(({ score }) => score >= EXACT) && { isLoose: true }) }
 
   const isOurs = picked !== null || named.length > 0 || isNear || waits.some(({ topic }) => shares(heard, topic)) || (asked !== undefined && shares(heard, `${asked.question} ${isToSomebody ? '' : asked.spoken} ${asked.options.join(' ')}`))
     || WORK.test(said) || LOUD.test(said) || TO_DO.test(said) || isForChief(heard) || [asksPicture, asksStatus, asksView, wantsMore, asksBackground, asksDecided, saysBye, saysThanks].some((asks) => asks(heard)) || shortOf(heard) !== undefined || (asksBeside(heard) && !isToSomebody)

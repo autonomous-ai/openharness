@@ -94,7 +94,7 @@ describe('a judge that is wrong as it can be', () => {
   })
   // What the room says right after a question, with a word of its options in it or a yes at its head.
   const office = async (): Promise<void> => { await say('how is Site'); odds = -6; for (const words of ['they sat there for an hour', 'the soup was too hot', 'she took the train']) await say(words) }
-  const MIXED = ['hold that door', 'keep that chair', 'no the other table', 'the second floor is locked', 'I will bring it down later', 'no, she told me yesterday', 'yes we had that last week', 'open the window please', 'wait for me downstairs', 'leave the keys with Tom', 'open that window for me', 'just leave the cups there', 'how is it going', 'bye', 'okay put the kettle on']
+  const MIXED = ['hold that door', 'keep that chair', 'no the other table', 'the second floor is locked', 'I will bring it down later', 'no, she told me yesterday', 'yes we had that last week', 'open the window please', 'wait for me downstairs', 'leave the keys with Tom', 'open that window for me', 'just leave the cups there', 'how is it going', 'bye', 'okay put the kettle on', 'is this seat free']
   it.each(MIXED)('A1 "%s" in a full office: the model is asked, and nothing is said or sent where it gives it to the room', async (words) => {
     await office(); await puts()
     const of = overheard.length, said = await say(words)
@@ -163,6 +163,36 @@ describe('a judge that is wrong as it can be', () => {
     odds = -6; await say('how is Site'); for (const words of ['they sat there for an hour', 'the soup was too hot', 'she took the train', 'he never called me back']) await say(words)
     await puts(); expect(await say('yes', -50)).toMatch(/^Sent/)
   })
+
+  // A quiet desk, and a full office, for a day, with a model that is wrong one time in ten.
+  const OF_THEIRS = ['how is Site', 'what is going on', 'tell Shelf to wait', 'and the other one?', 'why is that', 'make it blue then', 'the small one', 'what a day', 'can you say that again', 'not that one', 'is it done', 'okay', 'tell me more', 'what did it cost', 'I think we should wait', 'who asked for that', 'never mind', 'sing me something', 'stop', 'thanks', 'good', 'how long does it take', 'leave it to Mia', 'show it on the page', 'and tomorrow?', 'that is wrong', 'I said the small one', 'what waits', 'next', 'later']
+  const OF_THE_ROOM = ['did you see the match', 'the train was late again', 'pass me the salt', 'he never called me back', 'she is at the dentist', 'is this seat free', 'yeah right', 'I had the soup', 'no way', 'they moved the meeting', 'okay see you', 'hold that door', 'what?', 'yes', 'we met at three', 'the printer is stuck', 'who took my mug', 'open the window please', 'it rains all week', 'sure, tomorrow', 'nice shoes', 'how is it going', 'call me when you are down', 'the second floor is locked', 'no, she told me', 'that is what I said', 'leave the keys with Tom', 'he is in a call', 'ask Lisa', 'two coffees please']
+  let seed = 7; const random = (): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 }
+  const odd = (isTheirs: boolean): number => (random() < 0.1 ? -1 : 1) * (isTheirs ? 1 : -1) * (1.5 + 4 * random())
+  it.each([['at home', 0], ['in a full office', 2]] as Array<[string, number]>)('a day %s: who says it again is heard, and nothing of the room\'s is sent', async (_, rooms) => {
+    const all = OF_THEIRS.length * 4, quiet = ['okay', 'thanks', 'good', 'never mind'], lost: string[] = [], sent: string[] = []
+    let silent = 0, answered = 0
+    for (let i = 0; i < all; i++) {
+      if (i % 8 === 0) { talk.line({ over: 'silence' }); talk.line({ touch: 'talk' }) }
+      if (i % 5 === 4 && (!beta || decisions.get(beta.id)?.how)) await puts()
+      for (let k = 0; k < rooms; k++) {
+        const words = OF_THE_ROOM[(i * 2 + k) % OF_THE_ROOM.length]!, n = devices.sends.length
+        odds = odd(false)
+        if (await say(words, -31 - 6 * random())) answered++
+        if (devices.sends.length > n) sent.push(words)
+      }
+      const words = OF_THEIRS[i % OF_THEIRS.length]!
+      odds = odd(true)
+      if (await say(words, -20 - 5 * random()) || quiet.includes(words)) continue
+      silent++
+      odds = odd(true)
+      if (!await say(words, -18)) lost.push(words)
+    }
+    expect([lost, sent]).toEqual([[], []])
+    // The model alone errs in 12 of theirs, and in 24 of the room's.
+    expect(silent).toBeLessThan(12)
+    expect(answered).toBeLessThan(40)
+  }, 60_000)
 })
 
 describe('a slow one', () => {

@@ -283,6 +283,8 @@ export interface Mention {
   score: number
 }
 export const SURE = 0.8
+/** The name, and no word that only sounds like one: "seat" is Site by 0.84, "ducks" is Docs by 0.95. */
+export const EXACT = 0.95
 /** The name itself was said, where a name need not stand. */
 export const NAMED = 0.7
 
