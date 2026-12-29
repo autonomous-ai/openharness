@@ -40,7 +40,9 @@ export function createKeyTarget(win, sendKey) {
   let settling = false;
   // The textarea's text as the remote has it, for the rewrite path's difference.
   let last = '';
-  // Codes whose keydown the input method took: noVNC never saw it, so their keyup is not its.
+  // Codes whose first keydown the input method took: noVNC never saw it, so
+  // their keyup is not its. A repeat it takes of a key noVNC sent down (Windows
+  // repeats a held Shift) leaves the keyup to noVNC, or the key stays down.
   const claimed = new Set();
 
   function press(keysym) {
@@ -62,7 +64,7 @@ export function createKeyTarget(win, sendKey) {
     if (claims(e)) {
       // Not prevented: the webview hands it to the input method.
       e.stopImmediatePropagation();
-      claimed.add(e.code);
+      if (!e.repeat) claimed.add(e.code);
       return;
     }
     claimed.delete(e.code);
