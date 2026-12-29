@@ -215,8 +215,9 @@ async function say(line: Line, agentId: string, words: string, { typing, waits, 
 
   const sent = performance.now()
   typing()
-  // As any window sends a person's words. Nothing answers it, and its own wait is this line's.
-  line.ask('message', { agentId, content: words, mode: 'auto', resumeLatest: true }, TAKEN_MS + ASK_MS).catch(() => {})
+  // As any window sends a person's words. Nothing answers it, and its own wait is this line's. `marksPuts`: what stands in the
+  // agent's box is nobody's of this line's, so they wait until it is empty (core/input.ts).
+  line.ask('message', { agentId, content: words, mode: 'auto', resumeLatest: true, marksPuts: true }, TAKEN_MS + ASK_MS).catch(() => {})
   const told = (what: string): void => log(`[chief] line · ${what} · looked ${Math.round(sent - began)}ms, then ${Math.round(performance.now() - sent)}ms`)
   if (shows !== 'working') {
     const mine = flat(words), was = JSON.stringify(before)

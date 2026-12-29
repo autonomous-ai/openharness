@@ -29,7 +29,12 @@ function there(over: { agents?: Array<Record<string, unknown>>; stopped?: Array<
     // As lib/commander.ts keeps them: three, flat, the newest first.
     agent_recent: ({ n }) => ({ asks: state.asks.slice(0, Number(n)), events: [] }),
     // Nothing answers a message.
-    message: ({ content }) => { state.sent.push(String(content)); return new Promise(() => {}) },
+    message: ({ content, marksPuts }) => {
+      // Without it the core types into whatever stands in the box: half a thought of the person's went with the words, as one prompt.
+      expect(marksPuts).toBe(true)
+      state.sent.push(String(content))
+      return new Promise(() => {})
+    },
     ...over.answers,
   }
   const line: Daemon = {
