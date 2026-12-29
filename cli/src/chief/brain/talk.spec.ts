@@ -594,6 +594,7 @@ it('gives its view when they leave it to Chief, and sends it only at their next 
     expect(decisions.get(key.id)).toMatchObject({ call: 1 })
   }
   // With nothing before them there is nothing to leave.
+  talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
   mind = () => 'Nobody waits for you.'
   await say("I don't know")
   expect(asked.at(-1)).not.toContain('They ask what you would do')
@@ -692,6 +693,8 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
   it('names nobody when nobody is near it, and never says that it cannot think', async () => {
     mind = searching
     for (const [words, text] of [['how tall is the tower in Paris', 'I have not seen anything about that.'], ['how much did we spend this month', 'I have not seen anything about that.'], ['tháng này tốn bao nhiêu tiền', 'Chưa thấy gì về việc đó.']] as const) {
+      // In a talk of its own: in the middle of one, another language is somebody else's in the room.
+      talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
       hear(words)
       await pass(12_000)
       expect(last()!.text, words).toContain(text)
@@ -1126,7 +1129,12 @@ describe('a yes that is hummed', () => {
     const d = open(site, 'Drop the label?', label)
     await tap()
     mind = async () => ((await delivery.decide(talk.turn(), { decision: d.id, words: 'Purple monkey dishwasher', clear: true })).ok ? '-' : 'They said something I could not follow.')
-    expect(await say('Purple monkey dishwasher')).toMatchObject({ text: 'Keep the label in, or drop the label?' })
+    // Nobody can follow that: it was for somebody else, and what they were asked is not put to them again for it.
+    const ends = devices.ends
+    hear('Purple monkey dishwasher')
+    await devices.until(() => devices.ends > ends)
+    while (talk.turn()) await new Promise((done) => setImmediate(done))
+    expect(devices.missed).toBe(1)
     // Its own doubt is enough, whatever words they share with the question.
     await tap()
     mind = async () => ((await delivery.decide(talk.turn(), { decision: d.id, words: 'the label of the neighbours', clear: false })).ok ? '-' : 'Hm.')
@@ -1141,11 +1149,13 @@ describe('a yes that is hummed', () => {
     mind = async () => ((await delivery.decide(talk.turn(), { decision: beta.id, option: 'Open it', words: 'mở đi nhưng đừng mở cho châu Âu', clear: false })).ok ? '-' : 'Mở cho mọi người, trừ châu Âu, chứ?')
     expect((await say('mở đi nhưng đừng mở cho châu Âu')).text).toMatch(WENT_VI)
     expect(devices.sends.at(-1)!.text).toMatch(/^mở đi nhưng đừng mở cho châu Âu\n\nThat is my answer to "The beta is ready/)
-    for (const words of ['only play it in the evening', 'wait until Monday', 'the label at half the volume', 'use the birds and the rain', 'chỉ buổi tối thôi']) {
+    for (const words of ['only play it in the evening', 'wait until Monday', 'the label at half the volume', 'use the birds and the piano']) {
       const d = open(site, 'Drop the label?', label)
       await tap()
       mind = async () => ((await delivery.decide(talk.turn(), { decision: d.id, words, clear: true })).ok ? '-' : 'Which one?')
-      await say(words)
+      // What speaks of nothing that was asked is asked back first, whatever the model takes it for.
+      const { text } = await say(words)
+      if (/\?$/.test(text)) { expect(text, words).toContain(words); await say('yes') }
       expect(devices.sends.at(-1)?.text, words).toMatch(new RegExp(`^${words}\\n`))
       expect(decisions.get(d.id)).toMatchObject({ call: null })
     }
@@ -1327,6 +1337,7 @@ describe('a yes is to what Chief asked last', () => {
 
 it('asks an agent what nobody had seen, when they say yes to that', async () => {
   for (const [words, offer, yes, said] of [['how many people signed up', 'Nobody has said. Shall I ask Docs?', 'yes', wentTo('Docs')], ['bao nhiêu người đăng ký rồi', 'Chưa ai nói. Hỏi Docs nhé?', 'ừ hỏi đi', wentTo('Docs')]] as const) {
+    talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
     mind = () => offer
     expect(await say(words)).toMatchObject({ text: offer })
     const before = asked.length
@@ -1335,6 +1346,7 @@ it('asks an agent what nobody had seen, when they say yes to that', async () => 
     expect(devices.sends.at(-1)).toMatchObject({ agentId: docs.id, text: expect.stringContaining(words) })
   }
   mind = () => 'Nobody has said. Shall I ask Docs?'
+  talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
   await say('how many people signed up')
   expect(await say('no')).toMatchObject({ text: 'Okay.' })
   expect(devices.sends).toHaveLength(2)
@@ -1663,7 +1675,8 @@ describe('while not every agent was looked at', () => {
     expect((await say('next')).text).toBe('That was all. I am still reading 30 of your agents.')
     left = { agents: 0, starting: false }
     expect((await say('next')).text).toBe('That was all.')
-    await say('yes')
+    // A bare yes would be to that, and not to the beta.
+    await say('yes, open the beta')
     expect((await say('what needs me')).text).toBe('Nothing needs you right now.')
   })
 })

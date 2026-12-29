@@ -76,8 +76,14 @@ export interface Answering extends Turn {
   isOurs: boolean
   /** Why these words are for somebody else in the room: nothing is said to them, and no model is asked. */
   forRoom?: string
+  /** That is a doubt alone: nothing says whom they are for. */
+  isDoubt?: boolean
+  /** The language of the talk before it. */
+  tongueWas?: Tongue
   /** The first they say after a tap: for Chief, whatever they are about. */
   isFresh?: boolean
+  /** What they said after a yes that had a full stop behind it: that is heard after it. */
+  rest?: string
   /** All they said, where a part of it is done already and [heard] is the rest. */
   whole?: string
   /** It failed once, and was asked again. */
@@ -187,6 +193,8 @@ export interface State {
   bareUntil: number
   /** What they said is solved, or not wanted, in this talk: no question of Chief's offers it again. */
   readonly lean: Set<string>
+  /** Whose question was put to them a second time in this talk: that is once more at most. */
+  readonly put: Set<string>
   /** What they had begun to say when a pause cut it. */
   short?: { text: string; at: number; unsure?: string[] }
   /** What was finished while they were away, until they were told. */
@@ -224,7 +232,7 @@ export interface Turns {
   namesIn(words: string): string[]
   /** `acting`: these words answer what they were asked, or are an order. `maybe`: they begin as one does, and name an agent or
    *  what waits. */
-  looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'forRoom'>
+  looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'forRoom' | 'isDoubt'>
   /** Their order that Chief asked back about, when these words answer that. */
   unfinished(): string | undefined
   /** Begins to answer [heard]. */

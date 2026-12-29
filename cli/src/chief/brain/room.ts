@@ -23,7 +23,7 @@ export interface Stood {
   /** An agent works on something that they speak of (brief.ts `near`). */
   isNear?: boolean
 }
-export interface Whom { to: 'chief' | 'room' | 'unsure'; why: string }
+export interface Whom { to: 'chief' | 'room' | 'unsure'; why: string; /** It speaks of something of theirs. */ isTheirs?: boolean }
 
 const has = (words: string): RegExp => new RegExp(`(?:^| )(?:${words})(?= |$)`, 'u')
 const whole = (words: string): RegExp => new RegExp(`^(?:${words})$`, 'u')
@@ -109,5 +109,5 @@ export function forWhom(heard: string, { agents, waits, asked, before = '', isNe
   const isAnswer = (words: string): boolean => words !== heard && !isQuestion(words) && (doubts(words) || leavesIt(words) || understood({ options: [], ...asked, spoken: asked?.spoken ?? before }, words) !== undefined)
   const mayAnswer = before.trim().endsWith('?') && signs.every(({ weight, is }) => weight < 2 || THEIR_DAY.has(is) || (is === BY_NAME && isAnswer(heard.replace(/^[^,]*,\s*/u, ''))))
   if (against >= 2 && !isOurs && !mayAnswer) return { to: 'room', why: `it ${signs.map(({ is }) => is).join(' and ')}, and names nothing of theirs` }
-  return { to: 'unsure', why: against && isOurs ? `it ${signs[0].is}, and may be about something of theirs` : isOurs ? 'it may be about something of theirs' : 'nothing in it tells' }
+  return { to: 'unsure', isTheirs: isOurs, why: against && isOurs ? `it ${signs[0].is}, and may be about something of theirs` : isOurs ? 'it may be about something of theirs' : 'nothing in it tells' }
 }

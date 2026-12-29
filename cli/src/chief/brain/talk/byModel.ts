@@ -2,17 +2,18 @@
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Talked } from '../brief.js'
 import { alike } from '../check.js'
-import { asksBackground, asksPicture, asksStatus, isForChief, isOrder, isQuestion, ordersIt, readsAsAnswer, saysNot, shares, tongueOf, viewOf, wantsMore, wrongTongue, type Put } from '../heard.js'
+import { answersIt, asksBackground, asksPicture, asksStatus, doubts, isForChief, isOrder, isQuestion, leavesIt, ordersIt, readsAsAnswer, saysNot, shares, tongueOf, viewOf, wantsMore, within, wrongTongue, type Put } from '../heard.js'
 import { mentioned, named } from '../names.js'
 import { nearTo } from '../near.js'
 import { inWords } from '../picking.js'
 import { SessionFailed, type Run } from '../session.js'
-import { aloud, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, MORE, MOST_LETTERS, notPlain, offersToAsk, optionsSaid, plainest, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, tellSaid, tellsNothingNew, whichSaid, wholeSoFar, withoutClaims } from '../speech.js'
+import { aloud, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, MORE, MOST_LETTERS, notPlain, offersToAsk, once, optionsSaid, plainest, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, tellSaid, tellsNothingNew, whichSaid, wholeSoFar, withoutClaims } from '../speech.js'
 import { loudness } from '../volume.js'
 import { BACK_LETTERS, inSay, STILL_MS, type Talking, type Answering } from './talking.js'
 
 /** Past the devices' own bound on a delivery: an agent that is slow to take it is waited for. */
 const DELIVERY_MS = 130_000
+const STILL = /^(?:(?:so|and|well|but|okay|ok)[ ,]+)*(?:the|my) (?:open )?question (?:is )?(?:still )?(?:is )?(?:whether )?:?|^câu hỏi (?:vẫn )?(?:là|còn)(?: là)?:?/iu
 /** From here on an answer is what they had just heard. */
 const SAME_AGAIN = 0.7
 
@@ -179,7 +180,7 @@ export function openByModel(talk: Talking): ByModel {
       }
     } else if (!did() && (reply.claimed || acting || maybe) && !turn.spoken) {
       // Their own words for the open question are sent, though the model made nothing of them.
-      if (asked && !turn.question && !isOrder(heard) && !turn.isRefused && readsAsAnswer(heard, '') === 'plain' && !loudness(heard, asked) && (await talk.delivery.decide(turn, { decision: asked.id, words: heard })).ok) {
+      if (asked && !turn.question && !isOrder(heard) && !turn.isRefused && readsAsAnswer(heard, '') === 'plain' && answersIt(heard, asked) === true && !loudness(heard, asked) && (await talk.delivery.decide(turn, { decision: asked.id, words: heard })).ok) {
         code.push('the model did nothing with their answer: it goes in their own words')
         return await talk.finish(turn, '', { heardBySession: true })
       }
@@ -250,7 +251,19 @@ export function openByModel(talk: Talking): ByModel {
         }
       }
     }
-    const whole = reply.text
+    // The question before them is put again once in a talk, and never for words that were no answer to it: people spoke to each other
+    // beside the Pro, and heard three times what the question still was (2026-12-29).
+    if (asked && reply.text && !did() && !turn.spoken && !told.view) {
+      const isAsking = isQuestion(heard) || isForChief(heard) || doubts(heard) || leavesIt(heard) || turn.isRefused === true || answersIt(heard, asked) === true, wordsOf = `${asked.spoken} ${asked.question} ${asked.options.join(' ')}`
+      const isIts = (one: string): boolean => (one.endsWith('?') && within(one.replace(STILL, ''), wordsOf)) || (STILL.test(one) && nearTo([asked], one, 2).length > 0)
+      const all = sentences(reply.text), rest = all.filter((one) => !isIts(one)).join(' ')
+      if (rest.length < reply.text.length && (talk.put.has(asked.id) || !isAsking)) {
+        code.push(isAsking ? 'the question was put to them again already: it is left out' : 'they gave no answer to it, so the question is not put again')
+        reply.text = rest
+        if (!rest && !turn.words) { turn.spoken = true; return await talk.devices.end(isAsking || undefined) }
+      } else if (rest.length < reply.text.length) talk.put.add(asked.id)
+    }
+    const whole = once(reply.text)
     reply.text = few(whole, wantsMore(heard) ? MORE : background ? { sentences: 3, letters: 170 } : FEW, turn.words)
     if (reply.text.length + turn.words.length < whole.length - 1) code.push('shortened to what they listen to')
     if (turn.spoken && reply.text) code.push('what it wrote after that is not said')

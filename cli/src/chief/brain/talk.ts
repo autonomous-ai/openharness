@@ -19,8 +19,9 @@ import { EXCHANGES, openBrief, took, type Exchange, type Stands } from './brief.
 import { isOpen } from './check.js'
 import type { Again, Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
-import { asksAPerson, asksBackground, asksDecided, asksPicture, asksStatus, asksView, doubts, isAnswer, isForChief, isHum, isNoise, isOrder, isQuestion, isYesOrNo, ordersIt, plain, shares, shortOf, stopsShort, tongueOf, wantsMore, type Tongue } from './heard.js'
+import { asksAPerson, asksBackground, asksDecided, asksPicture, asksStatus, asksView, doubts, isAnswer, isForChief, isHum, isNoise, isOrder, isQuestion, isYesOrNo, ordersIt, plain, readsAsAnswer, shares, shortOf, stopsShort, tongueOf, wantsMore, type Tongue } from './heard.js'
 import { handles, mentioned, named, namedIn } from './names.js'
+import { yesOrNoIn } from './other.js'
 import { isNear, newsAndSaid, openingSaid, openOpening, restMs, wantsIt } from './opening.js'
 import { wantsTopic } from './picking.js'
 import { holdLooks } from './reason.js'
@@ -75,6 +76,8 @@ const SPEAKING_MS = 60_000
 const BARE_MS = 10 * 60_000
 /** The rest of a sentence comes within this. */
 const JOIN_MS = 12_000
+/** More words than this, about nothing of theirs, are told to somebody else. */
+const LONG_TALE = 8
 /** An order Chief asked back about is still meant for this long. */
 const ORDER_MS = 2 * 60_000
 
@@ -97,6 +100,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     isLocked: false,
     bareUntil: 0,
     lean: new Set<string>(),
+    put: new Set<string>(),
     finished: [],
     byes: 0,
     closed: false,
@@ -146,6 +150,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (talk.talking) talk.write({ id: talk.talking.step, ended: talk.talking.isLater && how === 'goodbye' ? 'later' : how, ms: talk.now() - talk.talking.at, ...(code.length && { code }) })
     talk.talking = undefined
     talk.lean.clear()
+    talk.put.clear()
     letGo()
     talk.endedAt = talk.now()
     if (!goesOn) talk.queue = []
@@ -162,7 +167,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
 
   /** `acting`: these words answer what they were asked, or are an order. `maybe`: they begin as one does, and name an agent or
    *  what waits. */
-  const looksLike = (heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'forRoom'> => {
+  const looksLike = (heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'forRoom' | 'isDoubt'> => {
     const does = doesWhat(heard, asked, earlier)
     // "Got a minute?" is no question that the weather could be the answer to.
     const whom = forWhom(heard, { agents: talk.reader.agents(), waits: talk.waits(), asked, before: talk.before?.opens ? undefined : talk.before?.text, isNear: talk.brief.near(heard) !== undefined })
@@ -171,8 +176,16 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isOurs = whom.to !== 'room' && (whom.to === 'chief' || (isQuestion(heard) && !asksAPerson(heard)) || does.acting || does.maybe || isForChief(heard) || /(?:^| )chief(?= |$)/.test(plain(heard)) || asksPicture(heard) || asksStatus(heard) || asksView(heard) || wantsMore(heard) || asksBackground(heard) || asksDecided(heard) || shortOf(heard) !== undefined
       || mentioned(talk.reader.agents(), heard).length > 0 || wantsTopic(talk.waits(), heard) !== undefined || talk.brief.near(heard) !== undefined || (asked !== undefined && shares(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.facts.join(' ')}`)))
     // A question is the model's to tell: "Will it rain?" is asked of Chief as well, and it says that it does not know.
-    return { ...does, isOurs, ...(whom.to === 'room' && !does.acting && !does.maybe && !(isQuestion(heard) && !asksAPerson(heard)) && { forRoom: whom.why }) }
+    const isAsked = isQuestion(heard) && !asksAPerson(heard)
+    // In a loud office nothing but the words tells who speaks. In doubt silence is the better mistake: for another language than the talk's,
+    // and for a long tale, where neither speaks of anything of theirs nor begins as an answer to what was just asked.
+    const answers = talk.before?.text.endsWith('?') === true && (yesOrNoIn(heard) !== undefined || doubts(heard) || readsAsAnswer(heard, '') === 'plain')
+    const isDoubt = whom.to === 'unsure' && !whom.isTheirs && !isForChief(heard) && !answers && (tongueOf(heard, talk.tongue) !== talk.tongue || (!isAsked && plain(heard).split(' ').length > LONG_TALE))
+    const forRoom = does.acting || does.maybe ? undefined : whom.to === 'room' && !isAsked ? whom.why : isDoubt ? 'nothing in it says that it is for Chief' : undefined
+    return { ...does, isOurs, ...(forRoom && { forRoom, ...(whom.to !== 'room' && { isDoubt }) }) }
   }
+  /** Something in it says that it is somebody else's in the room. */
+  const isRooms = (heard: string): boolean => { const looks = looksLike(heard, talk.onTable(), undefined); return looks.forRoom !== undefined && !looks.isDoubt }
   const doesWhat = (heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe'> => {
     const acting = (asked !== undefined && isAnswer(asked, heard) && !doubts(heard)) || isOrder(heard) || earlier !== undefined
     if (acting || isQuestion(heard) || isForChief(heard)) return { acting, maybe: false }
@@ -242,7 +255,6 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const last = talk.recent(), asked = talk.onTable()
     // A new order, or a question, leaves the one before it.
     const earlier = isOrder(heard) || isQuestion(heard) ? undefined : unfinished()
-    talk.tongue = tongueOf(heard, talk.tongue)
     const own = last?.text.endsWith('?') && last.asks !== asked?.id ? questionsIn(last.text) : undefined
     // A Chief that started in the middle of a talk goes on with it.
     if (!isGuess) {
@@ -250,9 +262,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       stayOn()
     }
     const isFresh = talk.talking?.isFresh === true, looks = looksLike(heard, asked, earlier)
+    const tongueWas = talk.tongue
+    talk.tongue = tongueOf(heard, talk.tongue)
     if (talk.talking && !isGuess) talk.talking.isFresh = false
     const turn: Answering = {
-      id, heard, ...(unsure?.length && { unsure }), since: talk.now(), from: talk.now() - (ms ?? 0), over: new AbortController(), ...looks, isOurs: looks.isOurs || isFresh, ...(isFresh && { isFresh }), before: last?.text ?? '', ...(own && { question: own }), ...(asked && last?.isBack && { isBack: true }), stands: last ? standsOf(last) : {}, ...(own && talk.past.at(-1)?.heard && { wish: talk.past.at(-1)!.heard }), about: spokenOf(last, asked), ...(earlier && { earlier }), ...(asked && { asked, table: asked.id, tableAt: talk.table!.at }), ...(asked && last?.put && { put: last.put }),
+      id, heard, ...(unsure?.length && { unsure }), since: talk.now(), from: talk.now() - (ms ?? 0), over: new AbortController(), tongueWas, ...looks, isOurs: looks.isOurs || isFresh, ...(isFresh && { isFresh }), before: last?.text ?? '', ...(own && { question: own }), ...(asked && last?.isBack && { isBack: true }), stands: last ? standsOf(last) : {}, ...(own && talk.past.at(-1)?.heard && { wish: talk.past.at(-1)!.heard }), about: spokenOf(last, asked), ...(earlier && { earlier }), ...(asked && { asked, table: asked.id, tableAt: talk.table!.at }), ...(asked && last?.put && { put: last.put }),
       signal: abort.signal, abort, sent: [], done: new Map(), spoken: false, words: '', told: 0, code: [], runs: [], release: [isGuess ? undefined : spoke()].filter((one) => one !== undefined), ...(isGuess && { isGuess: talk.drop }),
       step: isGuess ? talk.listening?.step ?? '' : heardStep({ title: `They said: ${heard}`, in: heard, ...(last?.step && { from: [last.step] }), ...(asked && { decision: asked.id }) }, ms),
     }
@@ -452,10 +466,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         cut()
         // A pause cut it in the middle: what comes next belongs to it, and is heard as one with it. What stands by itself does not:
         // "tell Docs to", "tell Shop to stop" was an order for Docs.
-        const isWhole = isYesOrNo(heard) || isOrder(heard) || isQuestion(heard) || isForChief(heard) || shortOf(heard) === 'nothing' || looksLike(heard, talk.onTable(), undefined).forRoom !== undefined
+        const isWhole = isYesOrNo(heard) || isOrder(heard) || isQuestion(heard) || isForChief(heard) || shortOf(heard) === 'nothing' || isRooms(heard)
         const cutOff = talk.short && talk.now() - talk.short.at < JOIN_MS && !isWhole ? talk.short : undefined, whole = cutOff ? `${cutOff.text} ${heard}` : heard
         talk.short = undefined
-        if (!isHum(heard) && !isNoise(heard) && stopsShort(whole, talk.before?.text.endsWith('?') ? [] : namesIn(whole)) && looksLike(whole, talk.onTable(), undefined).forRoom === undefined) {
+        if (!isHum(heard) && !isNoise(heard) && stopsShort(whole, talk.before?.text.endsWith('?') ? [] : namesIn(whole)) && !isRooms(whole)) {
           talk.short = { text: whole, at: talk.now(), ...(line.heard.unsure && { unsure: line.heard.unsure }) }
           spoke()?.()
           heardStep({ title: `They said: ${whole}`, in: whole, code: ['it stops in the middle: nothing is answered, and what they say next belongs to it'] }, line.heard.ms)

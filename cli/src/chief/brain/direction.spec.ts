@@ -85,9 +85,9 @@ it('what the model may not send is asked back as it meant it, never the other wa
 it('and where nobody understood anything, both ways are put to them and none is put forward', async () => {
   mind = async (heard) => { await decide(undefined, heard); return '<say>[cheerful] Done.</say>' }
   const back = await say('hm, well, right, the other thing')
+  // Or nothing is said, as nobody can follow it.
   if (back) { expect(back).toMatch(/\?$/); expect(back).toMatch(/leave it|about it\?/i) }
-  await say('sure')
-  expect(devices.sends.filter(({ text }) => /^I'll paste it/.test(text))).toEqual([])
+  expect(devices.sends).toEqual([])
 })
 
 it.each([

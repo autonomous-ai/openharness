@@ -435,6 +435,24 @@ export const takesBack = (words: string, rule: string, all: number): boolean => 
 const LIMITS = /^(?:(?:only|just|except|without|unless|until|once|instead|not (?!sure|now|really|yet$)|if|when|with|wait (?:until|till|for)|hold (?:it|off|them|that)|keep|use|make|put|change|move|drop|add|remove|leave|delay|start with|limit|chỉ|đừng|trừ|nếu|khi nào|đợi|chờ|giữ|dùng|đổi|thêm|bỏ|tạm) )/u
 /** "Open it, but not in Europe", "mở cho mọi người, trừ châu Âu". */
 const LIMITED = has('only|but|except|without|unless|until|just|first|instead|after|before|chỉ|trừ|nhưng|ngoại trừ|cho đến khi|đến khi|sau khi|trước khi|thay vì')
+/** A yes or a no at its head. "Go back to the other tab" has none. */
+const LED_BY = /^(?:yes|yeah|yep|yup|sure|ok|okay|no|nope|nah|có|không|ừ|vâng|dạ|được) /u
+const AROUND_TIME = /(?<=^| )(?:yes|yeah|ok|okay|no|well|but|and|then|just|do|it|this|that|next|the|on|at|in|by|to|from|of|until|till|after|before|not|only|around|about|wait|please|maybe|better|first|đi|nhé|nha|thôi|để|đến|tới|vào|lúc|chờ|đợi|hãy|làm|nó|đã)(?= |$)/gu
+const ONLY = /^(?:(?:yes|yeah|ok|okay|no|well|but|and|then|just) )*(?:only|just|except|but not|not (?:in|on|for|at|before|until)|wait (?:until|till|for)|chỉ|trừ|đợi|chờ (?:đến|tới))(?= )/u
+/**
+ * Own words answer a question only where they speak of it, or, to one that takes a yes or a no, where they say when, or only what.
+ * "Let me ask my wife first" and 131 more of the 1,882 that the review tries went to an agent as its answer, for their first word alone.
+ * Undefined: they are in another language than the question, and only a model can tell.
+ */
+export function answersIt(words: string, d: Pick<Decision, 'question' | 'spoken' | 'options' | 'topic' | 'facts' | 'yes' | 'no'>): boolean | undefined {
+  if (isAbout(words, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''} ${d.facts.join(' ')}`)) return true
+  if (tongueOf(words) !== tongueOf(d.spoken)) return undefined
+  const yes = understood(d, 'yes'), said = plain(words)
+  // "Wait until Monday", and not "the meeting moved to Tuesday".
+  return typeof yes === 'object' && yes.sure && (LED_BY.test(said) || ONLY.test(said) || (TIME.test(said) && said.replace(new RegExp(TIME, 'gu'), ' ').replace(AROUND_TIME, ' ').trim() === ''))
+}
+/** They begin as what somebody wants does, whatever it is about. */
+export const readsAsWish = (words: string): boolean => readsAsAnswer(words, '') === 'plain' || ONLY.test(plain(words))
 /** Words that say by themselves what they want of the open question ([about] it): they go as they are, and no model is asked. */
 export function isOwnAnswer(words: string, about: string): boolean {
   const said = meant(words)

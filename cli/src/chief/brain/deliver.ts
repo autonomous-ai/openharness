@@ -7,7 +7,7 @@ import type { ChiefAgent, Decision, Devices, Reader, Trace } from '../types.js'
 import { isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
 import { endsUnasked } from './ending.js'
-import { against, agrees, chooses, clauses, content, isAbout, doubts, forbidden, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, optionOf, ordersIt, plain, readsAsAnswer, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysTheRest, saysWhat, shares, takenBack, tellsWhat, theirWords, tongueOf, understood, within, type Put } from './heard.js'
+import { against, agrees, answersIt, chooses, clauses, content, doubts, forbidden, isAbout, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, optionOf, ordersIt, plain, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysTheRest, saysWhat, shares, takenBack, tellsWhat, theirWords, tongueOf, understood, within, type Put } from './heard.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, SURE } from './names.js'
 import { agrees_, leaving, letsGo } from './letgo.js'
 import { answeredLately, namesOther } from './other.js'
@@ -82,6 +82,8 @@ export interface Turn {
   hasFound?: boolean
   /** Told as a delivery is over, with the words of theirs it was for. */
   onSent?: (words: string) => void
+  /** Their words say nothing of what was asked: with nothing else to say, Chief says nothing. */
+  isAside?: boolean
   /** What the model took their words for and may not send: that is asked back, and never another. */
   meant?: number
   /** Told when their words were no answer that anyone can follow, with the option they may have been. */
@@ -226,6 +228,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
     } finally { release() }
   })
 
+  /** What its agent has written of it. */
+  const near = async (d: Decision): Promise<string> => (await reader.read(d.agent, { before: d.message + 1, limit: 6 })).map((message) => message.text.slice(0, 2_000)).join(' ')
+
   const delivery: Omit<Delivery, 'again'> = {
     async choose(turn, option) {
       const d = turn.table === undefined ? undefined : decisions.get(turn.table)
@@ -307,12 +312,18 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
         return no(`One of these words may have been heard wrong: "${said.turn.heard}". Nothing was sent. ${back}`)
       }
       if (picked === undefined) return no(`option is one of: ${d.options.map((option) => `"${option}"`).join(', ')}. Leave it out when they want something else. Nothing was sent.`)
+      // Their own words, and they say nothing of what was asked: they were for somebody else, or nobody can follow them.
+      if (asked && picked === null && !said.turn.isOffered && !isYesOrNo(words) && answersIt(said.turn.heard, d) === false && !shares(words, await near(d))) {
+        // "Use the birds instead" may be what they want: that is asked. What does not even begin as an answer gets nothing.
+        if (readsAsWish(words)) said.turn.onOther?.(d)
+        else said.turn.isAside = true
+        return no(`"${said.turn.heard}" says nothing of what ${d.id} asks. Nothing was sent. If it was for somebody else, say nothing.`)
+      }
       if (exact === undefined && !isYesOrNo(words) && !said.turn.isOffered) {
         // The owner said "Drop the label", it was heard as "Trouble label on rock", and that went to the agent (2026-12-29).
         const other = misheard(d.options, words)
-        const near = async (): Promise<string> => (await reader.read(d.agent, { before: d.message + 1, limit: 6 })).map((message) => message.text.slice(0, 2_000)).join(' ')
         // A clear choice with a limit of theirs is clear, whatever the model doubts: "open it, but not in Europe".
-        const reads = readsAsAnswer(words, `${about} ${d.facts.join(' ')}`) ?? (shares(words, await near()) ? 'maybe' : undefined)
+        const reads = readsAsAnswer(words, `${about} ${d.facts.join(' ')}`) ?? (shares(words, await near(d)) ? 'maybe' : undefined)
         if (other !== undefined || reads === undefined || (reads === 'maybe' && input.clear === false)) {
           // What the model took it for, or what it sounds like: never one that only code thinks of.
           const option = picked ?? other

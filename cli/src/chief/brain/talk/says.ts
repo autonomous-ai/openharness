@@ -9,7 +9,7 @@ import { isOpen } from '../check.js'
 import type { Again, Sent } from '../deliver.js'
 import { needsThought, plain, tongueOf } from '../heard.js'
 import { handles, namedIn } from '../names.js'
-import { behindSaid, few, MOST_LETTERS, nothingSaid, offersLater, outcomeSaid, questionsIn, SAID, sayable, sentences } from '../speech.js'
+import { behindSaid, few, MOST_LETTERS, nothingSaid, offersLater, once, outcomeSaid, questionsIn, SAID, sayable, sentences } from '../speech.js'
 import { MOMENTS } from '../../standby.js'
 import type { Clip } from '../voice.js'
 import { standsOf, STILL_MS, type Talking, type Answering, type Words } from './talking.js'
@@ -96,7 +96,7 @@ export function openSays(talk: Talking): Says {
     const mine = up && [saidIn(turn), became, said_, words(up)].join(' ').length > MOST_LETTERS ? few(said_, { sentences: 1, letters: Math.max(40, MOST_LETTERS - words(up).length - became.length - saidIn(turn).length) }) : said_
     // Asked whether to send it again, their yes is to that: a yes to the question itself could be the other answer.
     const again = up || said_.includes('?') ? [] : missed(turn)
-    const all = talk.feelings.words([became, mine, up && words(up), again.length ? SAID.again[talk.tongue] : ''].filter(Boolean).join(' '))
+    const all = once(talk.feelings.words([became, mine, up && words(up), again.length ? SAID.again[talk.tongue] : ''].filter(Boolean).join(' ')), saidIn(turn))
     const rest = sayable(all, Math.max(60, MOST_LETTERS - (on?.text.length ?? 0)))
     if (rest.length < all.length - 40) turn.code.push('cut to the sentences that fit in one clip')
     const text = [saidIn(turn), rest].filter(Boolean).join(' ')

@@ -1,0 +1,140 @@
+/**
+ * A talk in a loud office. Chief cannot tell their voice from another's, so the words have to: where it is in doubt whether something was
+ * for it in the middle of a talk, silence is the better mistake. Right after its question a short answer in the language of the talk
+ * counts (the lead, 2026-12-29).
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Book } from '../shared/book.js'
+import type { ChiefAgent, Decision } from '../types.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery, type Delivery } from './deliver.js'
+import { openNotes } from './notes.js'
+import type { Session } from './session.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, van: ChiefAgent, note: Decision
+/** What the model does with their words, and says. */
+let mind: (heard: string) => string | Promise<string>
+let asked: string[], voices: number
+
+beforeEach(async () => {
+  const book = new Book(folder())
+  reader = new FakeReader()
+  devices = new FakeDevices()
+  ;[van] = ['Van', 'Shelf'].map((name) => reader.add(name))
+  decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
+  delivery = openDelivery({ reader, decisions, devices })
+  asked = []
+  voices = 0
+  mind = () => '<say>[calm] I see.</say>'
+  const session: Session = { ask: async (text) => { const heard = /They said: "([^]*?)"\s*$/m.exec(text)?.[1] ?? text; asked.push(heard); return { text: await mind(heard), tokens: 1 } }, close: async () => {} }
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {} })
+  note = decisions.add({
+    kind: 'other', agent: van.id, message: reader.write(van, 'agent', 'The gate is stuck, and the painters come at nine. I can paste them a note. Should I?').n, question: 'Paste the painters a note about the gate?', options: ["I'll paste it to the painters", 'No, leave it'],
+    facts: ['They come at nine'], spoken: 'The gate is stuck, and the painters come at nine. Paste them a note about it?', pick: 0, why: 'They would stand outside.', topic: 'Gate note', yes: 0, no: 1,
+  })
+  talk.line({ touch: 'next', decision: note.id })
+  await devices.until(() => devices.clips.length === 1)
+})
+afterEach(async () => { await talk.close(); decisions.stop() })
+
+const say = async (text: string): Promise<string> => {
+  const from = devices.clips.length, ends = devices.ends
+  talk.line({ heard: { id: `v${++voices}`, text } })
+  await devices.until(() => devices.clips.length > from || devices.ends > ends)
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  return devices.clips.slice(from).map((clip) => clip.text).join(' ')
+}
+const decide = (option: string | undefined, words: string) => delivery.decide(talk.turn(), { decision: note.id, ...(option && { option }), words, clear: true })
+
+it.each([
+  'let me ask my wife first', 'let me finish this first', "don't tell me", 'go back to the other tab', 'keep the change', 'hold the door for me', 'the meeting moved to Tuesday', 'make mine a small one',
+])('what says nothing of the question is not its answer, by code or with a model that takes it for one: "%s"', async (words) => {
+  mind = async (heard) => { await decide(undefined, heard); return '<say>[cheerful] Done.</say>' }
+  await say(words)
+  expect(devices.sends).toEqual([])
+  expect(decisions.get(note.id)!.how).toBeUndefined()
+})
+
+it.each(['chờ anh xem đã', 'không rảnh', 'để anh hỏi vợ đã'])('nor by code in the other language, where only a model can tell: "%s"', async (words) => {
+  await say(words)
+  expect(devices.sends).toEqual([])
+})
+
+it.each(['only the painters, not the plumber', 'wait until Monday', 'paste it but leave out the time', 'just tell them to ring', 'not before nine', 'đợi đến thứ hai'])('and what does goes in their own words: "%s"', async (words) => {
+  mind = async (heard) => { await decide(undefined, heard); return '<say>[cheerful] Done.</say>' }
+  await say(words)
+  if (devices.sends.length) expect(devices.sends).toMatchObject([{ agentId: van.id, text: expect.stringContaining(words) }])
+  else expect(devices.clips.at(-1)!.text).toMatch(/\?$|^Okay/)
+})
+
+it('people who speak to each other get nothing, in either language, and the talk stays in its own', async () => {
+  mind = () => '<say>[curious] The question is still: paste them a note?</say>'
+  await say('what is Shelf doing')
+  const clips = devices.clips.length
+  for (const words of ['cái đó để trên bàn đi', 'anh gửi cho chị Lan chưa', 'mấy giờ họp vậy', 'so I told him it was on the second floor and he went up', 'yeah the blue ones came in yesterday, they are really nice']) expect(await say(words), words).toBe('')
+  expect(devices.clips).toHaveLength(clips)
+  // And they are not listened to for longer: "yeah …" may have been an answer.
+  expect(devices.missed).toBeGreaterThanOrEqual(4)
+  mind = () => '<say>[cheerful] Shelf waits for the oak.</say>'
+  expect(await say('what does Shelf wait for')).toBe('Shelf waits for the oak.')
+})
+
+it('the question is put again once in a talk at most, and never for words that were no answer to it', async () => {
+  mind = () => '<say>[curious] They come at nine. Paste them a note about it?</say>'
+  expect(await say('when do the painters come')).toBe('They come at nine. Paste them a note about it?')
+  expect(await say('and who are they')).toBe('They come at nine.')
+  mind = () => '<say>[curious] The question is still whether to paste the painters a note.</say>'
+  expect(await say('the painters, hm, right')).toBe('')
+  // It is still before them.
+  await say('yes')
+  expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^I'll paste it to the painters\n/) }])
+})
+
+it('says no sentence twice in one clip, whoever wrote it', async () => {
+  mind = () => '<say>[calm] They come at nine. They come at nine. The gate is stuck.</say>'
+  expect(await say('when do the painters come')).toBe('They come at nine. The gate is stuck.')
+})
+
+it('a yes before a full stop is the yes to what was said back, and what comes after it is heard on', async () => {
+  decisions.close(note.id, 'later', {}, 'x')
+  talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
+  expect(await say('I want Shelf to stop')).toMatch(/Shelf: stop\?$/)
+  expect(await say('Yes. You know what?')).toBe('Sent to Shelf!')
+  expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^Stop\./) }])
+  // What is something by itself is done as well.
+  expect(await say('I want Van to stop')).toMatch(/Van: stop\?$/)
+  mind = () => '<say>[cheerful] Shelf has stopped.</say>'
+  expect(await say('Yes. And what is Shelf doing?')).toMatch(/Van.*Shelf has stopped\.$/)
+  expect(devices.sends).toHaveLength(2)
+})
+
+describe('a bare yes or no answers a question only where that was the last thing Chief said', () => {
+  it.each(['Okay.', 'Yes.', 'Good.', 'Right.', 'Sure.', 'Alright.'])('"%s" after "Sent" takes note of that, and nothing is said', async (words) => {
+    expect(await say('Tell Shelf to use the oak.')).toMatch(/Shelf/)
+    expect(await say(words)).toBe('')
+    expect(devices.sends).toHaveLength(1)
+    // It is still before them, and what names it answers it.
+    expect(await say('paste them the note')).not.toBe('')
+  })
+  it.each([['Do it.', /gate note/i], ['Correct.', /gate note/i], ['No.', /Shelf|gate note/i]])('"%s" is asked back by name', async (words, name) => {
+    await say('Tell Shelf to use the oak.')
+    const back = await say(words)
+    expect(back).toMatch(name)
+    expect(back).toMatch(/\?$/)
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('and after an answer to what they asked about it, it is still that question', async () => {
+    mind = () => '<say>[calm] They come at nine.</say>'
+    await say('when do the painters come')
+    await say('yes, do it')
+    expect(devices.sends).toMatchObject([{ agentId: van.id, text: expect.stringMatching(/^I'll paste it to the painters\n/) }])
+  })
+  it('but not after an answer about something else', async () => {
+    mind = () => '<say>[calm] Shelf waits for the oak.</say>'
+    await say('what does Shelf wait for')
+    await say('okay')
+    expect(devices.sends).toEqual([])
+  })
+})

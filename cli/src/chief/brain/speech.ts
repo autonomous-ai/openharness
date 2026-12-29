@@ -289,6 +289,11 @@ export function backSaid_(late: { heard: string; said: string; who?: string } | 
   if (isVi) return `${begun} ${n === 1 ? `Còn ${first} đang chờ.` : `Có ${count} việc đang chờ, ${first} trước.`}`
   return `${begun} ${n === 1 ? `${first.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase())} waits for you.` : `${count.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase())} things wait, ${first} first.`}`
 }
+/** [text] with no sentence twice in it, nor one that [said] has: a model wrote its question twice, and both were heard. */
+export function once(text: string, said = ''): string {
+  const known = new Set(sentences(said).map(plain))
+  return sentences(text).filter((one) => { const words = plain(one); if (words !== '' && known.has(words)) return false; known.add(words); return true }).join(' ')
+}
 /** The agent that may know, offered: a yes to this asks it. */
 export const askSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `Hỏi ${who} nhé?` : `Shall I ask ${who}?`
 /** Words of theirs that were held for a busy agent and never got there. [isAnswer]: to a question of its. */
