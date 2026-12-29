@@ -197,8 +197,15 @@ interface Looked {
 /** What came of that. No [taken]: it looks like none of theirs. No [is]: nothing that can be used was said. */
 interface Told { taken?: Taken; is?: Unlike; step?: string; code: string[] }
 
-/** How far each agent was told, so a restart brings nothing twice. */
-interface Read { read: Record<string, number>; lying: Record<string, number> }
+/** How far each agent was told and looked at, so a restart brings nothing twice. [told]: of one that worked on, how far the page has it: what it
+ *  leaves open is looked at once it stops, after a restart as well. */
+interface Read { read: Record<string, number>; lying: Record<string, number>; told: Record<string, number> }
+
+/** The newest of them. Its words stay longer than its steps: of one that had taken a hundred since, there was nothing left to tell. */
+const newest = (all: ChiefMessage[]): ChiefMessage[] => {
+  let over = all.length - KEEP
+  return over > 0 ? all.filter((m) => m.from !== 'tool' || over-- <= 0).slice(-KEEP) : all
+}
 
 /** The call made most among these, and how often. */
 export function most(calls: string[]): { times: number; call: string } {
@@ -268,11 +275,11 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   /** Since when no look got an answer. */
   let mute: string | undefined
   const kept = readState(file, 'cache', (text): Read => {
-    const { read, lying } = jsonObject(text)
+    const { read, lying, told } = jsonObject(text)
     const map = (v: unknown) => Object.fromEntries(Object.entries(v && typeof v === 'object' ? v : {}).filter((e): e is [string, number] => Number.isInteger(e[1])))
-    return { read: map(read), lying: map(lying) }
+    return { read: map(read), lying: map(lying), told: map(told) }
   })
-  const seen: Read = kept.state === 'ok' ? kept.value : { read: {}, lying: {} }
+  const seen: Read = kept.state === 'ok' ? kept.value : { read: {}, lying: {}, told: {} }
   const stop = new AbortController()
   const desk = { reader, decisions, now }
   /** What is said of each project in passing. The replay has no use for it. */
@@ -289,7 +296,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   let lastNews = -Infinity
 
   const hold = (id: string): News => {
-    const had = news.get(id) ?? { messages: [], due: false }
+    const had: News = news.get(id) ?? { messages: [], due: false, ...(seen.told[id] !== undefined && { told: seen.told[id] }) }
     news.set(id, had)
     return had
   }
@@ -399,7 +406,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     met.add(id)
     if ((!messages.length && !isNew) || isOld(agent) || (isFirst && isElsewhere(agent))) return
     const had = hold(id)
-    had.messages = [...had.messages, ...messages].slice(-KEEP)
+    had.messages = newest([...had.messages, ...messages])
     const isOver = ended || agent.state !== 'working'
     const isTold = messages.some((m) => m.from === 'person' || m.from === 'other')
     for (const l of looksAt(id)) {
@@ -869,7 +876,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       const messages = since === undefined || agent.state === 'working' ? unread : unread.filter((m, i) => m.at > since || i === unread.length - 1)
       const had = hold(agent.id)
       const first = had.messages[0]?.n ?? Infinity
-      had.messages = [...messages.filter((m) => m.n < first), ...had.messages].slice(-KEEP)
+      had.messages = newest([...messages.filter((m) => m.n < first), ...had.messages])
       const asked = had.messages.filter((m) => m.from === 'agent' && asks(m.text) && now() - Date.parse(m.at) < ASKED_MS)
       if (agent.state === 'working' || looksAt(agent.id).length) {
         for (const m of asked.slice(-ASKED_MOST)) askedIn(agent, m)
@@ -1009,12 +1016,13 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       const upTo = messages.at(-1)?.n ?? before
       const all = news.get(agent.id)?.messages ?? [], later = all.filter((m) => m.n > upTo)
       for (const l of told) if (looks.get(keyOf(agent.id, l.message)) === l) looks.delete(keyOf(agent.id, l.message))
-      // One that stopped again meanwhile has its own looks by now.
-      const newer = looksAt(agent.id).length > 0
-      if (agent.state === 'working') news.set(agent.id, { messages: all, due: newer, told: upTo })
-      else if (later.length) news.set(agent.id, { messages: later, due: newer })
+      // One that stopped again meanwhile has its own looks by now, or none, and is told of all the same.
+      const newer = looksAt(agent.id).length > 0, live = reader.agent(agent.id) ?? agent, due = newer || (live.state !== 'working' && (later.length > 0 || agent.state === 'working'))
+      if (live.state === 'gone') news.delete(agent.id)
+      else if (agent.state === 'working') news.set(agent.id, { messages: all, due, told: upTo })
+      else if (later.length) news.set(agent.id, { messages: later, due })
       else news.delete(agent.id)
-      if (!newer) marks.set(agent.id, mark(agent))
+      if (!due) marks.set(agent.id, mark(agent))
     }
     const wasFresh = isFresh
     isFresh = false
@@ -1030,7 +1038,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       isFresh ||= wasFresh
       for (const { agent, messages, before, looks: told } of made.taken) {
         const since = news.get(agent.id)
-        news.set(agent.id, since?.told !== undefined ? { ...since, due: true, told: before } : { messages: [...messages, ...(since?.messages ?? [])].slice(-KEEP), due: true })
+        news.set(agent.id, since?.told !== undefined ? { ...since, due: true, told: before } : { messages: newest([...messages, ...(since?.messages ?? [])]), due: true })
         for (const l of told) if (!looks.has(keyOf(agent.id, l.message))) looks.set(keyOf(agent.id, l.message), l)
       }
     }
@@ -1044,8 +1052,13 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       trace({ id: step, title: `Thought about ${names}`, ms: took, runs: [run ?? { out: text, ms: took, tokens: held }], code })
       did(run, step)
       const here = new Set(reader.agents().map((a) => a.id))
-      for (const { agent, messages } of made.taken) seen.read[agent.id] = Math.max(messages.at(-1)?.n ?? 0, seen.read[agent.id] ?? 0)
-      for (const map of [seen.read, seen.lying]) for (const id of Object.keys(map)) if (!here.has(id)) delete map[id]
+      for (const { agent, messages, before } of made.taken) {
+        const until = messages.at(-1)?.n ?? before
+        if (agent.state === 'working') { seen.told[agent.id] = until; continue }
+        seen.read[agent.id] = Math.max(until, seen.read[agent.id] ?? 0)
+        delete seen.told[agent.id]
+      }
+      for (const map of [seen.read, seen.lying, seen.told]) for (const id of Object.keys(map)) if (!here.has(id)) delete map[id]
       save()
       reached?.(upTo())
       log(`[chief] think: ${made.taken.length} agents told, in ${(took / SECOND).toFixed(1)} s, ${tokens(made.batch)} tokens at most, ${held} held`)
