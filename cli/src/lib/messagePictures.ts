@@ -5,8 +5,9 @@ import type { BOX_NOT_EMPTY as WaitsForBox } from './sessionInput.js'
 import { TMUX_KEYS } from './terminalKeys.js'
 import { enterWithheldReason, terminalActionNotStarted, terminalEnterWithheld, type SubmitStep, type TerminalActionResult } from './terminalTypes.js'
 
-/** [literal]: the box's text is the quoted path asked about, shown as text, whole or the part a Ctrl+U left of it. */
-export interface PictureLook { hold: MessageHold | null; box: BoxPictures | null; literal?: boolean }
+/** [literal]: the box's text is the quoted path asked about, shown as text, whole or the part a Ctrl+U left of it. [own]: the box
+ *  holds exactly what it was looked against. */
+export interface PictureLook { hold: MessageHold | null; box: BoxPictures | null; literal?: boolean; own?: boolean }
 export interface PictureHands {
   look(quoted?: string): Promise<PictureLook>
   quote(path: string): string
@@ -183,7 +184,7 @@ export function pictureHands(writer: PictureWriter, ends: number): PictureHands 
     look: async (quoted) => {
       const { hold, reading } = await writer.look(quoted ?? '')
       const literal = quoted !== undefined && (reading?.box === 'own' || reading?.box === 'maybe')
-      return { hold: hold === 'popup_open' ? null : hold, box: reading?.pictures ?? null, literal }
+      return { hold: hold === 'popup_open' ? null : hold, box: reading?.pictures ?? null, literal, own: quoted !== undefined && reading?.box === 'own' }
     },
   }
   return hands
@@ -223,6 +224,16 @@ export async function writePictured({ files, words }: { files: readonly string[]
     for (let tries = 1; end.end === 'untouched' && !end.draft && (!end.hold || tries === 1) && wait(); tries++) {
       await hands.pause()
       if (!hands.goes()) return { end: 'stopped', left: false }
+      // Behind a command, none read yet: the box holding exactly its words, nothing over it, is the one it began from. One
+      // letter more is a person's. A dialog over it is one as at any try's first look.
+      if (!start && !first) {
+        const seen = await look(words)
+        if (seen.hold) {
+          end = { end: 'untouched', reason: seen.hold, hold: seen.hold }
+          continue
+        }
+        if (seen.own && seen.box && !seen.box.marks.length) start = seen.box
+      }
       end = await putPictures(files, hands, start ?? EMPTY)
     }
     return end
