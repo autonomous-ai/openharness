@@ -153,8 +153,10 @@ static int16_t s_tone[TONE_BLOCK_SAMPLES];
 // hang names the step that never finished; "beep.done" afterwards keeps a later reset from being blamed on the beep.
 static const int16_t *s_clip;
 static atomic_uint s_have, s_speech_level;   // the clip's samples so far
+static atomic_bool s_waits;                  // … and it waits for more
 static atomic_bool s_speaking, s_whole, s_silenced, s_played;
 unsigned audio_speech_level(void) { return atomic_load(&s_speech_level); }
+bool audio_speech_waits(void) { return atomic_load(&s_waits); }
 bool audio_speaking(void) { return atomic_load(&s_speaking); }
 bool audio_played(void) { return !audio_speaking() && atomic_load(&s_played); }
 void audio_silence(void) { atomic_store(&s_silenced, true); }
@@ -305,12 +307,14 @@ static bool play_words(void)
         if (!whole && left < TONE_BLOCK_SAMPLES) {   // dry: what is queued still plays, then the ring is silent by itself
             if (dry_us < 0) dry_us = now_us;
             if (now_us - dry_us >= SPEECH_DRY_MS * 1000LL) break;
+            if (now_us - dry_us >= SPEECH_GAP_MS * 1000LL) atomic_store(&s_waits, true);
             atomic_store(&s_speech_level, audio_speech_level() * 7 / 8);
             faded = offset;
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
         if (dry_us >= 0) { dry_ms += (unsigned)((now_us - dry_us) / 1000); dry_us = -1; }
+        atomic_store(&s_waits, false);
         sound_heard(&sound, (unsigned)have);
         unsigned energy = 0;
         for (size_t i = 0; i < count; i++) {
@@ -344,6 +348,7 @@ static bool play_words(void)
     // descriptor and the I2S FIFO.
     memset(s_tone, 0, sizeof s_tone);
     atomic_store(&s_speech_level, 0);
+    atomic_store(&s_waits, false);
     for (size_t quiet = 0; all && quiet < DMA_FRAMES * DMA_DESCRIPTORS + TONE_BLOCK_SAMPLES; quiet += TONE_BLOCK_SAMPLES)
         all = !words_cut() && speaker_write(TONE_BLOCK_SAMPLES);
     all = speaker_off() && all && !words_cut();

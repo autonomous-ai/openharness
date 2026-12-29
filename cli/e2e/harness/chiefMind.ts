@@ -22,8 +22,8 @@ const isEcho = (text: string): boolean => /^answer \d+: /.test(text)
 /** A decision the model sees in the first message of an agent's that holds [when]. */
 export interface Brings { when: string; open: Partial<Omit<OpenInput, 'agent' | 'message'>> & Pick<OpenInput, 'question' | 'options' | 'spoken'> }
 /** Words that settle what waits, by what they hold: the person's to the agent, or for `moot` the agent's own. Beside these, a
- *  plain "yes" or "no" of the person's does; nothing else. */
-export interface Settles { when: string; is: 'answered' | 'moot'; option?: number }
+ *  plain "yes" or "no" of the person's does; nothing else. [question]: the one they are about, where an agent asks two. */
+export interface Settles { when: string; is: 'answered' | 'moot'; option?: number; question?: string }
 /** [goesOn]: it is asked again with what its tools answered, where a model is done with that otherwise. */
 export type Hears = { when: RegExp; answer: Answer | ((look: Look) => Answer); goesOn?: true }
 
@@ -61,20 +61,21 @@ export class StoryMind {
     const last = onScreen ?? quoted(look.asked).findLast(({ who }) => who === 'the agent')?.text ?? ''
     const it = isEcho(last) ? undefined : this.brings.find(({ when }) => last.includes(when))
     if (!it) return [JSON.stringify({ asks: '', if_silent: 'Nothing.', bring: false, why: 'A report.' })]
-    const { question, options, spoken, facts = [], pick = 0, why = 'It is ready.' } = it.open
-    return [JSON.stringify({ asks: question, if_silent: 'It waits.', bring: true, why, question, options, pick, spoken, facts })]
+    const { question, options, spoken, topic, facts = [], pick = 0, why = 'It is ready.' } = it.open
+    return [JSON.stringify({ asks: question, if_silent: 'It waits.', bring: true, why, question, options, pick, spoken, topic, facts })]
   }
 
   /** Whether what waits was settled by what was said since (brain/still.ts, brain/prompts/think-still.md). */
   private still(look: Look): Answer {
     const since = messagesIn(look.asked.slice(look.asked.indexOf('What was said since')))
     const by = (whose: string, is: (text: string) => boolean) => since.findLast(({ who, text }) => who === whose && is(text))
-    for (const { when, is, option = null } of this.settles) {
+    const open = [JSON.stringify({ is: 'open', message: null, option: null, why: 'They wrote about something else.' })]
+    for (const { when, is, option = null, question } of this.settles) {
       const message = by(is === 'moot' ? 'the agent' : 'THE PERSON', (text) => text.includes(when))
-      if (message) return [JSON.stringify({ is, message: message.n, option, why: 'It is said here.' })]
+      if (message) return question && !look.asked.includes(question) ? open : [JSON.stringify({ is, message: message.n, option, why: 'It is said here.' })]
     }
     const plain = by('THE PERSON', (text) => /^(?:yes|no)\b/i.test(text))
-    return [JSON.stringify(plain ? { is: 'answered', message: plain.n, option: null, why: 'They said so.' } : { is: 'open', message: null, option: null, why: 'They wrote about something else.' })]
+    return plain ? [JSON.stringify({ is: 'answered', message: plain.n, option: null, why: 'They said so.' })] : open
   }
 
   private think(look: Look): Answer {

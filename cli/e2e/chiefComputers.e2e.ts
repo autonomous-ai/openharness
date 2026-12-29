@@ -27,7 +27,11 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
       { when: GUIDE, open: { question: 'Publish the guide now?', options: ['Yes', 'Not yet'], spoken: 'The guide is written. Publish it now?' } },
     ], [{ when: /from now on/i, answer: (look) => [{ use: 'remember', input: { words: said(look) } }, 'Got it.'] }])
     world.relay.mind = mind.mind
-    try { await tell(world, world.second!, mind) } finally { await world.close() }
+    try { await tell(world, world.second!, mind) } catch (error) {
+      // Its files go with the world.
+      console.log(`---- what Chief did on the first\n${world.why(20)}\n---- and on the second\n${world.why(20, world.second!)}`)
+      throw error
+    } finally { await world.close() }
     expect(world.pro.broken, 'the contract on the cable').toEqual([])
   }, ms)
 
@@ -37,7 +41,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     world.tell(words, pro)
     return (await pro.says(since)).text
   }
-  /** The person touches the light, and hears what waits. */
+  /** The person touches the light and says nothing, and hears what waits. */
   const tapped = async (pro: ChiefPro): Promise<string> => {
     const since = pro.heard.length
     pro.tap()
@@ -99,33 +103,66 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     expect([pro.waiting, times(world, site, desk, 'Yes'), times(world, docs, second, 'Yes')]).toEqual([0, 1, 1])
   })
 
-  story('two Pros at once: both show what waits, an answer given to both in the same moment goes once, and both know it', async (world, second) => {
+  story('two Pros, one list and one talk: a tap on the other takes the talk over where it stood, and what is decided or put off at one is off both at once', async (world, second) => {
+    const { desk, pro } = world, other = await world.anotherPro()
+    const [site, docs] = [await world.agent('site', desk), await world.agent('docs', second)]
+    await Promise.all([world.plug(), world.plug({ desk: second, pro: other })])
+    const rows = (one: ChiefPro) => one.rows.map(({ topic, agent }) => `${topic} · ${agent}`)
+    await world.says(site, BETA, desk)
+    await pro.light(1, 90_000)
+    await other.light(1, 1_000)
+    await world.says(docs, GUIDE, second)
+    await pro.light(2, 90_000)
+    await other.light(2, 1_000)
+    expect(rows(other)).toEqual(rows(pro))
+    expect(rows(pro)).toHaveLength(2)
+
+    // It is asked at the first. They walk over to the other, and say yes there.
+    expect(await tapped(pro)).toBe('The beta is ready. Open it to everyone tonight?')
+    const walked = Date.now()
+    other.touch()
+    await until('the first to let the talk go', () => pro.talk ? null : pro.talks.at(-1)!.over, 5_000, 5)
+    const freed = Date.now() - walked
+    // Before they can say a word, that Chief has what was said at the first.
+    await until('what the talk stood on to be there', () => world.files(second).some(({ path, text }) => path.endsWith('/talk.jsonl') && text.includes('Open it to everyone tonight?')) || null, 5_000, 5)
+    console.log(`the first Pro let the talk go ${freed} ms after a tap on the other, and what it stood on was there after ${Date.now() - walked} ms`)
+    expect([pro.talks.at(-1)!.over, pro.isListening, other.isListening]).toEqual(['elsewhere', false, true])
+    expect(await heard(world, 'Yes', other)).not.toMatch(/\?$/)
+    await world.given(site, 'Yes', desk)
+    await Promise.all([pro.light(1, 2_000), other.light(1, 2_000)])
+    expect([pro.greens, other.greens]).toEqual([0, 1])
+
+    // The one that is left is picked at the first, and put off.
+    const since = pro.heard.length
+    pro.pick(pro.rows[0]!.id)
+    expect((await pro.says(since)).text).toBe('The guide is written. Publish it now?')
+    await until('the other to let the talk go', () => other.talk ? null : other.talks.at(-1)!.over, 5_000, 5)
+    await heard(world, 'Later')
+    await Promise.all([pro.light(0, 2_000), other.light(0, 2_000)])
+    expect(stand(world, desk)).toEqual(stand(world, second))
+    expect(stand(world, desk).map((line) => line.split(' ')[1])).toEqual(['said', 'later'])
+    await new Promise((done) => setTimeout(done, 3_000))
+    expect([times(world, site, desk, 'Yes'), world.allGiven(docs, second).length]).toEqual([1, 0])
+    expect(other.broken).toEqual([])
+  })
+
+  story('two Pros: Chief begins a talk on the one they touched last and on no other, wherever it thinks', async (world, second) => {
     const { desk, pro } = world, other = await world.anotherPro()
     const site = await world.agent('site', desk)
-    await Promise.all([world.plug(), world.plug({ desk: second, pro: other })])
+    // The Chief that thinks is the one whose Pro came last.
+    await world.plug({ desk: second, pro: other })
+    await other.light(0, 60_000)
+    await world.plug()
+    await pro.light(0, 60_000)
+    other.swipe('live')
+    const since = other.heard.length
     await world.says(site, BETA, desk)
-    await Promise.all([pro.light(1, 90_000), other.light(1, 90_000)])
-    expect(await Promise.all([tapped(pro), tapped(other)])).toEqual(Array(2).fill('The beta is ready. Open it to everyone tonight?'))
-    const since = [pro.heard.length, other.heard.length]
-    world.tell('Yes')
-    other.speak()
-    const answers = (await Promise.all([pro.says(since[0]), other.says(since[1])])).map(({ text }) => text)
-    // One of the two says that it went, or goes as the agent finishes.
-    expect(answers.map((text) => /other computer/i.test(text)).sort()).toEqual([false, true])
-    await Promise.all([pro.light(0), other.light(0)])
-    expect(pro.greens + other.greens).toBe(1)
-    // One at a time from here: what is answered at one is off the other within a second.
-    await world.says(site, GUIDE, desk)
-    await Promise.all([pro.light(1, 90_000), other.light(1, 90_000)])
-    expect(await tapped(other)).toBe('The guide is written. Publish it now?')
-    world.tell('Not yet', other)
-    await world.given(site, 'Not yet', desk)
-    const at = Date.now()
-    await Promise.all([pro.light(0, 10_000), other.light(0, 10_000)])
-    console.log(`the first Pro's light followed ${Date.now() - at} ms after the agent had it`)
-    await new Promise((done) => setTimeout(done, 5_000))
-    expect([times(world, site, desk, 'Yes'), times(world, site, desk, 'Not yet')]).toEqual([1, 1])
-    expect(stand(world, desk)).toEqual(stand(world, second))
+    expect((await other.says(since, 90_000, 'Chief to begin a talk')).answer).toBe(false)
+    expect([pro.waiting, other.waiting]).toEqual([1, 1])
+    // They say nothing, so it is over by itself, and what it was about stays in both lists.
+    await until('the talk to be over', () => other.talk ? null : other.talks.at(-1)!.over, 60_000, 100)
+    expect([pro.waiting, other.waiting, pro.talks.length, other.talks.length]).toEqual([1, 1, 0, 1])
+    expect(other.broken).toEqual([])
   })
 
   story('a computer that was off is given all of it when it is back, and serves the Pro alone once the first is off', async (world, second) => {
@@ -152,7 +189,7 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await world.says(docs, GUIDE, second)
     await pro.light(1, 90_000)
     expect(await tapped(pro)).toBe('The guide is written. Publish it now?')
-    expect(world.relay.of('look').at(-1)!.text).toContain(RULE)
+    expect(world.relay.of('look').filter(({ text }) => text.includes(GUIDE)).some(({ text }) => text.includes(RULE)), 'a look here that knows their rule').toBe(true)
     expect(times(world, site, desk, 'Yes')).toBe(1)
   })
 

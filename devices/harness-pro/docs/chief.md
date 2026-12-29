@@ -91,7 +91,7 @@ Computer to Pro:
 | `chief.light {waiting}` | 0 is blue. From 1 (at most 49) amber. The count of `chief.list`. |
 | `chief.list {total, at, items:[{id, topic, agent, urgent}]}` | DECISIONS, the most pressing first, whole each time it changes: 12 rows a frame at most, `at` the place of the first of them, `total` all there are; with none one frame, `total` 0. Drawn once the last has come, and never under a finger. `id` (24 bytes at most) is the same in every list. `topic` and `agent` are cut to what a row holds, 48 bytes each at most. `urgent` only when it is. |
 | `chief.say {id, answer, about, ends}` | A clip follows, spoken on whichever screen they are. `answer`: the reply to what was just said, or to a row they tapped; taken only while the light thinks. Not an answer: Chief begins a talk, refused while the person talks or touches, or has set it quiet; or it goes on in one (the next decision, or the first after `nothing`), taken while the open microphone has heard nothing yet: that recording is dropped (`voice.abort`) once the clip can begin, so the person who begins to speak before that is heard and the clip is not. `about`: the decision it is about, whose row is lit from this clip on, until a clip about another or about none, or the talk's end. The microphone opens after it, for 20 s, but for one that `ends` the talk: a goodbye. The same `id` once more, before the last frame of its sound: only `ends` is new, as that may be known with its last sentence. |
-| speech bytes, type `CABLE_TYPE_PCM` | `u32 id, u32 offset, u32 total` little-endian, then at most 4,096 bytes of 16 kHz mono PCM16, sent as the voice makes them. `total` is 0 while the length is not known; the last frame has it, and may have no sound with it. The Pro plays from 8,000 bytes (250 ms) in hand, or from the last frame if that comes first. Run dry, it still speaks, for the light and for a touch, and goes on as more comes; after 3 s dry the clip is over, `chief.played` with `ok` false. At most 16 s a clip: a sentence that would pass them is not begun. |
+| speech bytes, type `CABLE_TYPE_PCM` | `u32 id, u32 offset, u32 total` little-endian, then at most 4,096 bytes of 16 kHz mono PCM16, sent as the voice makes them. `total` is 0 while the length is not known; the last frame has it, and may have no sound with it. The Pro plays from 8,000 bytes (250 ms) in hand, or from the last frame if that comes first. Run dry, the clip is still on: the light thinks, a tap stops it as while it speaks, no microphone opens, and it goes on as more comes (a slow model has Chief say "One moment." first); after 25 s dry it is over, `chief.played` with `ok` false. At most 16 s a clip: a sentence that would pass them is not begun. |
 | `chief.end {renews}` | Nothing is said to what was just heard: the light stops thinking, and the microphone opens again. `renews`: it was for Chief, and the 20 s begin anew. Without it (noise, words that were not for Chief, nothing made out) what is left of them goes on. |
 | `chief.over {}` | The talk goes on at another Pro: it is over here at once, and nothing is said back. What Chief was saying ends (`chief.played` with `ok` false), the microphone closes and what it recorded is dropped (`voice.abort`), and the row that was lit is not. With no talk on it does nothing. |
 | `chief.sent {id}` | An agent took the person's words: the green light. `id`: the decision they answered, whose row turns green and goes. Any other row that is decided, put off or settled goes with the next `chief.list`. |
@@ -173,7 +173,8 @@ Chief to devices:
   session and the week is used on each, when that resets, and which are at their limit. Read from each computer at the
   start, every 5 minutes, and once an agent stops at a limit. An account several computers are signed in to is one.
 - **Look.** The model reasons about each agent the moment it finishes, asks, fails or goes in circles: three calls side by
-  side, each agent on its own, at most 24 calls at once. Each says what is left open, whether the person has answered it
+  side, each agent on its own, at most 24 calls at once. They are over once two agree, and the third is stopped then, or with
+  three answers. No answer is no no: a look that ran out of its 150 s is asked again with half as long again, until then. Each says what is left open, whether the person has answered it
   already, and what it needs them for: a choice, their hands (a code, a login, a tap), something it did that they forbade,
   the same failing call again and again, a loss that is still there, or, at a second look, work that nothing will start
   again. One that names none of these brings nothing, and
@@ -188,8 +189,8 @@ Chief to devices:
   since, what they made of it holds, and none is taken again: Chief knows in seconds what waits. Those of an earlier prompt
   count until new ones have landed.
 - **Opening a decision** (`brain/think.ts`, `brain/bring.ts`). Two of the three would bring it: it is the person's, and
-  opens within seconds of the agent's stop. With all three it opens at once. With two it opens once it is checked, or after
-  10 s, and the check begins at the second yes. Code opens it in the best of the looks' words, held to `brain/check.ts`: the agent's own
+  opens within seconds of the agent's stop. The check begins at the second yes, and it opens once that is done, or after 10 s.
+  One opens at a time, held against all that is open by then. Code opens it in the best of the looks' words, held to `brain/check.ts`: the agent's own
   message, unanswered; no number that is in no message; nothing that cannot be said aloud; the screen's own options where
   a question is open there. No session stands in the way.
 - **How a decision sounds** (`brain/sound.ts`), in five seconds: at most 110 letters and 20 words, who or what, the one thing
@@ -212,9 +213,9 @@ Chief to devices:
 - **A question stays open until it is answered or moot** (`brain/waits.ts`, `brain/still.ts`), whatever else is said to its agent and whether
   that works on. Words to the agent, the person's or another agent's, close nothing by themselves. What can mean nothing else
   does, with no model: one of the options, a yes or no to it, the agent saying that it took one of its own options or needs
-  no answer. The rest is asked of the model in one call, 25 messages at a time and none left out, and no answer from it means
+  no answer. A bare yes at the keyboard is for what the agent asked last, and its older question waits on. The rest is asked of the model in one call, 25 messages at a time and none left out, and no answer from it means
   that it stays. What was read and answers nothing is marked (`still`), so it is asked once. Right before Chief says a
-  decision, this is asked once more when anything was written since.
+  decision, this is asked once more when anything was written since, beside the talk that all else gives way to.
 - **Behind.** Think knows how many agents stopped and are not looked at yet, and since when no look gets an answer. "Nothing
   needs you" is said only when none is behind. At a start those that ask are looked at first, then those the person wrote
   to last.
@@ -244,8 +245,9 @@ Chief to devices:
 - **A tap on an agent** is a question about that agent alone: its decision, else in one sentence what it does or did last,
   and that it needs nothing only where that is known. The session has 2.5 s for that sentence; then code says it from the
   agent's own last words.
-- **They come first** (`brain/reason.ts`). From their first word until they are answered no look begins, one that runs is
-  stopped and begins again later, and Think waits: the first word took 4.7 s with looks on the same model, 0.5 s without.
+- **They come first** (`brain/reason.ts`). While they talk with Chief no look begins, one that runs is stopped and begins again
+  later, and Think's session does the same: the turn it is in is stopped, and it is told the same again once the talk is over.
+  The first word took 4.7 s with looks on the same model, 0.5 s without.
 - **Names** (`brain/names.ts`). Each agent has one name to say, made in code: its title with no path, host, date or id, four
   words at most, and two of one name told apart by their computer or project. What the person said is matched to it by
   letters and by sound, as a transcriber knows no names. Between two that fit alike, Chief asks.

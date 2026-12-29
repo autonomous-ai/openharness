@@ -10,6 +10,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import { errorKind } from '../../lib/log.js'
 import type { ChiefAgent, ChiefMessage, Log, Reader, Trace } from '../types.js'
+import { oneByOne } from './bring.js'
 import { checkClose, checkOpen, isOpen, type CloseInput, type OpenInput } from './check.js'
 import { LATER_MS, type Decisions } from './decisions.js'
 import type { Delivery, Turn } from './deliver.js'
@@ -178,17 +179,19 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       required: ['agent', 'message', 'kind', 'question', 'options', 'facts', 'spoken', 'pick', 'why'],
       wanted: ['also'],
       async run(input) {
-        const checked = await checkOpen(input as unknown as OpenInput, { ...world(), between: true })
-        if (!checked.ok) throw new Refused(checked.why)
-        const { decision, replaces } = checked
-        // The answer may have come while the messages were read.
-        for (const side of [decision, ...decision.also ?? []]) {
-          const agent = reader.agent(side.agent)
-          if (!agent || agent.answered > side.message) throw new Refused(`${agent ? nameOf(agent) : 'It'} has had an answer since. Nothing is left to decide there.`)
-        }
-        if (replaces.some((id) => talk?.turn()?.table === id)) throw new Refused('The person is answering it now. Try again at the next look.')
-        for (const id of replaces) decisions.close(id, 'moved_on')
-        return `Opened as ${decisions.add(decision).id}.`
+        return oneByOne(decisions, async () => {
+          const checked = await checkOpen(input as unknown as OpenInput, { ...world(), between: true })
+          if (!checked.ok) throw new Refused(checked.why)
+          const { decision, replaces } = checked
+          // The answer may have come while the messages were read.
+          for (const side of [decision, ...decision.also ?? []]) {
+            const agent = reader.agent(side.agent)
+            if (!agent || agent.answered > side.message) throw new Refused(`${agent ? nameOf(agent) : 'It'} has had an answer since. Nothing is left to decide there.`)
+          }
+          if (replaces.some((id) => talk?.turn()?.table === id)) throw new Refused('The person is answering it now. Try again at the next look.')
+          for (const id of replaces) decisions.close(id, 'moved_on')
+          return `Opened as ${decisions.add(decision).id}.`
+        })
       },
     },
     {

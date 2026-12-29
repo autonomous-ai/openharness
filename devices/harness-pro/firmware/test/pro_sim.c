@@ -360,6 +360,7 @@ bool audio_speak(const int16_t *samples, uint32_t count, bool whole)
 }
 void audio_silence(void) { g_say.on = false; }
 unsigned audio_speech_level(void) { return 0; }
+bool audio_speech_waits(void) { say_run(); return g_say.on && g_say.dry >= SPEECH_GAP_MS; }
 static unsigned g_volume = 60;
 void audio_speech_volume(unsigned percent) { g_volume = percent > 60 ? 60 : percent; }   // audio_capture.c's most
 bool audio_beep_active(void) { return audio_speaking() || g_now_ms < g_chime_end; }
@@ -670,7 +671,7 @@ static void put_screen(void)
     // What Chief's light does, the large one or the small one, and the screen. `note` and `look` are Live's.
     fprintf(g_out, "{\"dark\":%s,\"mic\":%s,\"light\":\"%s\",\"page\":\"%s\",\"talk\":%s,\"volume\":%u,\"note\":",
             pro_app_asleep() ? "true" : "false", mic ? "true" : "false",
-            c->recording && !c->direct[0] ? "listens" : c->thinking ? "thinks" : c->speaking ? "speaks" : "rests",
+            c->recording && !c->direct[0] ? "listens" : c->thinking || c->gap ? "thinks" : c->speaking ? "speaks" : "rests",
             pod_ui_screen_name(u), c->talk ? "true" : "false", g_volume);
     put_str(c->recording ? c->direct : "", sizeof c->direct);
     fputs(",\"look\":", g_out);

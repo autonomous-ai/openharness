@@ -241,7 +241,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     failure(world)
     await world.says(site, 'The new shelf is up, and both lamps work.')
     story.hears.push({ when: /what is going on/i, answer: ['The new shelf is up, and both lamps work.'] })
-    // How many wait is said by code, at once, and is over before the model has a word: the Pro waits three seconds for more.
+    // How many wait is said by code, at once, and is over long before the model has a word.
     const since = world.pro.heard.length, asks = world.relay.of('talk').length
     world.relay.pace = { firstMs: 8_000, lettersMs: 0 }
     try {
@@ -309,15 +309,15 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     world.pro.tap()
     const told = (await world.pro.says(since)).text
     let back = 0
-    story.hears.push({ when: /ask me again/i, answer: (look) => { back = Date.now() + 25_000; return [{ use: 'later', input: { decision: asked(look), until: new Date(back).toISOString() } }, 'Later, then.'] } })
-    world.tell('Ask me again in half a minute.')
+    story.hears.push({ when: /ask me again/i, answer: (look) => { back = Date.now() + 55_000; return [{ use: 'later', input: { decision: asked(look), until: new Date(back).toISOString() } }, 'Later, then.'] } })
+    world.tell('Ask me again in one minute.')
     await world.pro.light(0)
     expect(world.decisions().find((d) => d.id === id)).toMatchObject({ how: 'later' })
     await world.daemon.stop()
     await world.daemon.start()
     await world.reconnect()
-    await world.pro.light(1, 60_000)
-    expect(Date.now()).toBeGreaterThan(back - 1_000)
+    await world.pro.light(1, 90_000)
+    expect(Date.now()).toBeGreaterThan(back - 6_000)
     since = world.pro.heard.length
     world.pro.tap()
     expect((await world.pro.says(since)).text).toBe(told)

@@ -75,6 +75,8 @@ cable/hosts/scannedApp.spec.ts
 cable/hosts/vscodeTerminals.spec.ts
 cable/hosts/zellij.spec.ts
 cable/paneDelivery.spec.ts
+chief/listen/roster.spec.ts
+chief/model.spec.ts
 cliCommand.spec.ts
 cliSecretDelete.spec.ts
 cloud/bridge.socket.spec.ts
@@ -265,6 +267,7 @@ deviceClaude/codexAsked.spec.ts
 deviceClaude/command.spec.ts
 deviceClaude/inbox.spec.ts
 deviceClaude/inbox.windows.real.spec.ts
+devices/chiefClient.spec.ts
 devices/claudePlugin.spec.ts
 devices/claudePlugin.windows.real.spec.ts
 devices/client.spec.ts

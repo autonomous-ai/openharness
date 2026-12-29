@@ -117,6 +117,8 @@ export class ChiefWorld {
         desks = [{ daemon, machineId: MACHINE.machineId }]
       }
       const [desk, second] = await Promise.all(desks.map(async ({ daemon, machineId }, i) => ({ daemon, machineId, dials: dials[i], window: await LocalClient.connect(daemon, { machineId }) })))
+      // As the owner's Pro is heard: while they speak, and not once all of it was uploaded.
+      backend.speechStream = { wordMs: 20, finalMs: 20 }
       pro = await ChiefPro.open()
       return new ChiefWorld(backend, relay, pro, desk, second ?? null, folder, fleet)
     } catch (error) {
@@ -151,7 +153,7 @@ export class ChiefWorld {
     for (const { window } of from) {
       await until('the computer to let the Pro go', async () => {
         const status = await window.request<{ status?: { attached?: boolean } }>('harness_devices_list', {}, 10_000).catch(() => null)
-        return status?.status?.attached !== true || null
+        return status?.status?.attached === false || null
       }, 15_000, 50)
     }
   }
@@ -198,17 +200,23 @@ export class ChiefWorld {
     return created.agent.id
   }
 
-  /** The agent's turn ends with exactly [text]. Whoever is at its keyboard started it, with [ask]. */
+  /** The agent's turn ends with exactly [text]. Whoever is at its keyboard started it. */
   async says(agentId: string, text: string, desk: Desk = this.desk): Promise<void> {
+    await (await this.works(agentId, desk))(text)
+  }
+  /** The person has the agent work, now, until it ends its turn with what the function is given: long after they left, it may be. */
+  async works(agentId: string, desk: Desk = this.desk): Promise<(text: string) => Promise<void>> {
     const gate = `says-${++this.words}`
     const since = desk.window.frames.length
     desk.window.send('message', { agentId, content: `!until ${gate}` })
     await desk.window.waitFor(isTurn('turn_started', agentId), 45_000, `${agentId}'s turn`, since)
-    // Whole or not at all: the engine looks for it many times a second, and takes an empty one for no words.
-    const release = join(desk.daemon.root, `${gate}.release`)
-    writeFileSync(`${release}.new`, text)
-    renameSync(`${release}.new`, release)
-    await desk.window.waitFor(isTurn('turn_ended', agentId), 45_000, `${agentId} to say it`, since)
+    return async (text) => {
+      // Whole or not at all: the engine looks for it many times a second, and takes an empty one for no words.
+      const release = join(desk.daemon.root, `${gate}.release`)
+      writeFileSync(`${release}.new`, text)
+      renameSync(`${release}.new`, release)
+      await desk.window.waitFor(isTurn('turn_ended', agentId), 45_000, `${agentId} to say it`, since)
+    }
   }
 
   /** Waits for a turn of the agent's that was started by words holding [words]: what it was really given. */
@@ -257,16 +265,16 @@ export class ChiefWorld {
     return [...stands.values()]
   }
   /** Every file Chief keeps on [desk], and its mode: name, permissions, text. */
-  files(desk = this.desk): Array<{ path: string; mode: number; text: string }> {
-    const all: Array<{ path: string; mode: number; text: string }> = []
+  files(desk = this.desk): Array<{ path: string; mode: number; text: string; born: number }> {
+    const all: ReturnType<ChiefWorld['files']> = []
     const walk = (path: string) => {
       const stat = statSync(path, { throwIfNoEntry: false })
       // A file on its way to its own name is there one moment and gone the next.
       if (!stat || path.endsWith('.tmp')) return
       if (stat.isDirectory()) {
-        all.push({ path, mode: stat.mode & 0o777, text: '' })
+        all.push({ path, mode: stat.mode & 0o777, text: '', born: stat.birthtimeMs })
         for (const name of readdirSync(path)) walk(join(path, name))
-      } else if (stat.isFile()) all.push({ path, mode: stat.mode & 0o777, text: readFileSync(path, 'utf8') })
+      } else if (stat.isFile()) all.push({ path, mode: stat.mode & 0o777, text: readFileSync(path, 'utf8'), born: stat.birthtimeMs })
     }
     walk(join(desk.daemon.dataDir, 'chief'))
     return all

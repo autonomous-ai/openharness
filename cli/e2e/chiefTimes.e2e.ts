@@ -12,9 +12,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } fr
 import { asked, lastWords, said, StoryMind } from './harness/chiefMind.js'
 import type { Answer, Look } from './harness/chiefRelay.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
+import { until } from './harness/daemon.js'
 
-/** Talk's first word is as measured (brain/talk.ts TALK_HOLDS); the rest are the examples of devices/harness-pro/docs/chief.md. */
-const PACE = { speechMs: 640, firstMs: 1_200, lettersMs: 60, voiceMs: 700 }
+/** Talk's first word is as measured (brain/talk.ts TALK_HOLDS), the voice as in devices/harness-pro/docs/chief.md, speech to text as
+ *  its design has it (docs/plans/2026-12-18-pro-voice-stream-design.md): a word 300 ms after it, all of them 500 ms after the end. */
+const PACE = { speech: { wordMs: 300, finalMs: 500 }, firstMs: 1_200, lettersMs: 60, voiceMs: 700 }
 
 const seconds = (ms: number): string => `${(ms / 1_000).toFixed(1)} s`
 interface Wait { words: string; after: number }
@@ -40,7 +42,7 @@ describe.skipIf(!REAL_CLAUDE)('How long Chief is waited for', () => {
     await world.says(site, 'The new sign-in page is live. Two checks still fail on phones.')
     await world.says(shop, 'The sale page is up, and the first four orders came in.')
     await world.says(docs, 'The guide is written, and the pictures are in.')
-    world.backend.speechMs = PACE.speechMs
+    world.backend.speechStream = PACE.speech
     world.relay.pace = { firstMs: PACE.firstMs, lettersMs: PACE.lettersMs }
     world.relay.voice.delayMs = PACE.voiceMs
   }, 180_000)
@@ -121,6 +123,7 @@ describe.skipIf(!REAL_CLAUDE)('How long Chief is waited for', () => {
     // Each says that nobody has said it, in the language they asked in, and no more than an offer to ask.
     for (const { words, text } of waits) expect(text, words).toMatch(words.startsWith('Khi') ? /chưa|không/i : /nobody|not seen|no one/i)
     expect([site, shop, docs].map((agent) => world.allGiven(agent).length), 'words sent to an agent').toEqual(given)
-    expect(world.chiefPids().sessions, 'its two sessions, still there').toHaveLength(2)
+    // Its two sessions, and nothing left of those that were cut short. One that takes the place of another has a moment for it.
+    await until('two sessions', () => world.chiefPids().sessions.length === 2 || null, 20_000, 200)
   }, 400_000)
 })

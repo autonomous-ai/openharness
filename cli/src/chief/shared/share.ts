@@ -704,10 +704,12 @@ export class Share {
 
   /** What the others say of where they are is known: a talk that they took over there is over here. */
   private placed(): void {
-    const talks = this.others().filter(({ at }) => at?.talk)
-    if (this.here.talk && talks.some((peer) => this.isAfterHere(peer))) {
+    const talks = this.others().filter(({ at }) => at?.talk), taker = this.here.talk && talks.find((peer) => this.isAfterHere(peer))
+    if (taker) {
       this.talks(false)
       this.deps.over?.()
+      // Their next words are to what was said here: it is given now, and waits for no other line.
+      void this.exchange(taker)
     }
     if (this.isElsewhere === talks.length > 0) return
     this.isElsewhere = talks.length > 0

@@ -83,7 +83,8 @@ void ph_chief_sleep(ht_scene_t *s)
 // What Chief does, as the light shows it.
 static ph_motion_t motion(const struct pod_chief *c)
 {
-    return c->recording && !c->direct[0] ? PH_LIGHT_LISTEN : c->speaking ? PH_LIGHT_SPEAK : c->thinking ? PH_LIGHT_THINK : PH_LIGHT_IDLE;
+    return c->recording && !c->direct[0] ? PH_LIGHT_LISTEN : c->speaking && !c->gap ? PH_LIGHT_SPEAK :
+           c->speaking || c->thinking ? PH_LIGHT_THINK : PH_LIGHT_IDLE;
 }
 
 void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)

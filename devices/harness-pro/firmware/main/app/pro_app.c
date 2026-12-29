@@ -1578,6 +1578,11 @@ void pro_app_tick(void)
     const bool voice_open = pro_voice_open(), voice_waiting = pro_voice_waiting();
     struct pod_chief *chief = &s_pod.model.chief;
     if (atomic_load(&s_clip_at) == CLIP_PLAYING && !audio_speaking()) clip_end(audio_played());
+    const bool gap = atomic_load(&s_clip_at) == CLIP_PLAYING && audio_speech_waits();
+    if (gap != chief->gap) {
+        chief->gap = gap;
+        change();
+    }
     // The first of it came, too little to begin with, and then nothing: over, as a clip that runs dry while it plays.
     if (atomic_load(&s_clip_at) == CLIP_COMING && s_clip.held && now - s_clip.came_ms >= SPEECH_DRY_MS) clip_end(false);
     const char *tell = NULL;   // after the lock

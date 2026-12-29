@@ -192,6 +192,7 @@ void audio_speech_volume(unsigned percent) { if (percent > 100) abort(); atomic_
 bool audio_beep_active(void) { return atomic_load(&g_busy); }
 void audio_beep(void) { if (!audio_speaking()) atomic_store(&g_chime, true); }
 unsigned audio_speech_level(void) { return 40; }
+bool audio_speech_waits(void) { return rnd() % 8 == 0; }
 void audio_speak_more(uint32_t count, bool whole) { atomic_store(&g_have, count); atomic_store(&g_whole, whole); }
 bool audio_speak(const int16_t *samples, uint32_t count, bool whole)
 {
@@ -318,6 +319,7 @@ static void say(bool answer)
         at = (uint32_t)held;
         if (rnd() % 4 == 0) nap(rnd() % 1500);
         if (rnd() % 12 == 0) nap(rnd() % (4500 * 1000 / SPEED));
+        if (rnd() % 60 == 0) nap(26000 * 1000 / SPEED);   // too late
     }
 }
 static void roster(void)

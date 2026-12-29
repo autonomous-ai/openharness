@@ -20,13 +20,15 @@ import { prompt } from './prompts.js'
 import { openSession, type Session, type SessionOptions } from './session.js'
 import { reason } from './reason.js'
 import { SECOND_MS, SECOND_TOKENS } from './second.js'
-import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
+import { LIMITS, openTalk, TALK_HOLDS, type Limits, type Talk } from './talk.js'
 import { AGENTS, DECISIONS, PAGE, TALK_CASES, type TalkCase, type Turn } from './talkCases.js'
 import { openTools } from './tools.js'
 
 const MINUTE = 60_000
 /** A turn that has said nothing by then says nothing. */
-const TURN_MS = 60_000
+/** The model gets so many times as long as on the Pro: whether an answer is right is one thing, and how fast it came another. */
+const PATIENCE = 4
+const TURN_MS = LIMITS.answer * PATIENCE + 10_000
 
 interface World { reader: Reader; write(agent: string, text: string): void }
 
@@ -138,7 +140,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log })
   const session = open({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS })
   talk = openTalk({
-    book, reader, decisions, notes, delivery, devices, session, log,
+    book, reader, decisions, notes, delivery, devices, session, log, limits: Object.fromEntries(Object.entries(LIMITS).map(([what, ms]) => [what, ms * PATIENCE])) as unknown as Limits,
     reason: (asked) => reason({ ...asked, ...SECOND_TOKENS, access: model, timeoutMs: SECOND_MS, theirs: true }),
   })
   const told: Told = { lines: [], wrong: 0, ms: [] }
@@ -192,7 +194,9 @@ async function main(): Promise<void> {
     }
   }))
   all.sort((a, b) => a - b)
+  const slower = (ms: number): number => all.filter((one) => one > ms).length
   console.log(`\n${right} of ${count} conversations right. An answer took ${(all[Math.floor(all.length / 2)] / 1000).toFixed(1)} s in the middle, ${(all.at(-1)! / 1000).toFixed(1)} s at most.`)
+  console.log(`Of ${all.length} answers ${slower(LIMITS.word)} would have begun with a few words by code (past ${LIMITS.word / 1000} s), and ${slower(LIMITS.answer)} would not have come (past ${LIMITS.answer / 1000} s).`)
 }
 
 if (process.argv[1] && /[\\/]talkScore\.ts$/.test(process.argv[1])) await (await import('./rehearse.js')).command(main)

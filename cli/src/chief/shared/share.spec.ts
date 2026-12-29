@@ -601,6 +601,14 @@ describe('a talk', () => {
     expect([desk.talks, laptop.talks, mini.talks]).toEqual([false, false, false])
   })
 
+  it('is there with all it stands on as soon as it is taken over: what was just said here has not waited for more', async () => {
+    await desk.touch(true)
+    desk.write('open it tonight?')
+    await laptop.touch(true)
+    expect(laptop.talk).toEqual(['open it tonight?'])
+    expect(laptop.told.findLastIndex((line) => 'shared' in line)).toBeGreaterThan(laptop.told.findLastIndex((line) => 'talks' in line && line.talks))
+  })
+
   it('begun on two in the same moment goes on at one', async () => {
     desk.share.acted(); desk.share.talks(true)
     laptop.share.acted(); laptop.share.talks(true)

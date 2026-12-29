@@ -238,7 +238,7 @@ describe.skipIf(!path)('the page', () => {
   it('puts the three columns under one another in a narrow window', async () => {
     await page.size(400, 800)
     await page.until(`(() => { const [a, b, c] = [...document.querySelectorAll('.event.loud > .row')][0].querySelectorAll('.cell'); return b.getBoundingClientRect().top > a.getBoundingClientRect().top && c.getBoundingClientRect().top > b.getBoundingClientRect().top })()`)
-    expect(await page.run('document.documentElement.scrollWidth <= innerWidth')).toBe(true)
+    await page.until('document.documentElement.scrollWidth <= innerWidth')
     await page.size(1440, 900)
     expect(page.errors).toEqual([])
   })

@@ -9,7 +9,6 @@ import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
-import { untilFree } from './reason.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
@@ -45,7 +44,7 @@ const say = async (text: string): Promise<string> => {
   const from = devices.clips.length, ends = devices.ends
   talk.line({ heard: { id: `v${++voices}`, text } })
   await devices.until(() => devices.clips.length > from || devices.ends > ends)
-  await untilFree()
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
   return devices.clips.length > from ? devices.clips.at(-1)!.text : ''
 }
 const tap = async (): Promise<void> => { const from = devices.clips.length; talk.line({ touch: 'next', decision: decisions.open()[0].id }); await devices.until(() => devices.clips.length > from) }

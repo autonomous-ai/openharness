@@ -27,13 +27,17 @@ export function stopTitle(agent: ChiefAgent, name: string, news: ChiefMessage[],
 export const wrote = (news: ChiefMessage[]): string => news.map((m) => `#${m.n} ${m.from}: ${m.text}`).join('\n\n')
 
 export const FAILED: Record<LookFailed['kind'], string> = {
-  cancelled: 'was given up', timeout: 'took longer than a minute', refused: 'was refused: the key is not good', 'used up': 'was refused: today\'s share of the model is used up',
+  cancelled: 'was stopped', timeout: 'ran out of time', refused: 'was refused: the key is not good', 'used up': 'was refused: today\'s share of the model is used up',
   model: 'failed: the model answered with an error', unreachable: 'failed: the model could not be reached', unreadable: 'wrote something else than the answer it was asked for',
 }
 
 export function lookTitle(name: string, would: number, of: number): string {
   return `Looked at ${name}: ${of === 0 ? 'no answer' : would === 0 ? 'nothing for them' : `${would} of ${of} would bring it`}`
 }
+
+/** While too few have answered: what comes of it is not known, and the others are asked again. */
+export const lookedTitle = (name: string, answered: number, all: number): string =>
+  `Looked at ${name}: ${answered ? `${answered} of ${all} ${answered === 1 ? 'has' : 'have'} answered, ${all - answered === 1 ? 'the last is' : 'the others are'} asked again` : 'no answer'}`
 
 /** What code makes of three looks. [again]: the second time, half an hour after it stopped. */
 export function lookRules({ would, of, failed, again, need }: { would: number; of: number; failed: LookFailed['kind'][]; again: boolean; need: number }): string[] {

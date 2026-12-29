@@ -33,8 +33,9 @@ const LISTEN_MS = 20_000
 const TALK_STILL_MS = 90_000
 /** The Pro tells a pause after this long without a word. */
 const PAUSE_MS = 450
-/** How long the next piece of a clip may take to come. Chief makes a sentence in a second or two. */
-const NEXT_MS = 15_000
+/** How long the next piece of a clip may take to come, as on the Pro. Chief makes a sentence in a second or two; when its
+ *  model is slow it says "One moment." first, and the answer goes on in the same clip. */
+const NEXT_MS = 25_000
 /** A Pro set quiet says so after each `chief.ready`, at once. One that has not by then is not: it started again. */
 const QUIET_SAID_MS = 2_000
 /** The most decisions a Pro holds, and how many go in a frame, which takes 8 KB. */
@@ -57,7 +58,7 @@ export interface ChiefPort {
   send(frame: Frame): Promise<boolean>
   /** One frame of sound. Rejects when it did not go. */
   sound(packet: Buffer): Promise<void>
-  /** Whom the person's open microphone is for. */
+  /** Whom the person's open microphone is for. An agent's note counts until its words are in and answered, as on the Pro. */
   talking(): 'chief' | 'agent' | undefined
   /** What they have said so far of a note to Chief, how much of its sound that does not reach yet, and whether it can still
    *  change; `ChiefPro.listened` is told as there is more. None where the words come at its end alone. */

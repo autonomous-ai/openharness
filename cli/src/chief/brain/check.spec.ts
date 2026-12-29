@@ -232,6 +232,8 @@ describe('likeness', () => {
     expect(alike('Open the beta to everyone tonight?', 'Should the beta open to everyone this evening?')).toBeGreaterThanOrEqual(0.6)
     expect(alike('Merge build 41 of the app?', 'Merge build 42 of the app?')).toBe(0)
     expect(alike('Delete the old backups?', 'Open the beta to everyone?')).toBeLessThan(0.6)
+    // One word that tells is too little to go by, unless all of it is the same.
+    expect([alike('Which logo?', 'which logo'), alike('Which logo?', 'The logo?'), alike('Which logo?', 'Which photo?')]).toEqual([1, 0, 0])
   })
   it('holds a fact to one message, its time included', () => {
     const at = new Date(2026, 11, 29, 14, 5).toISOString()

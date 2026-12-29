@@ -254,7 +254,12 @@ export function arrivedSaid(last: { who: string[]; how: 'has' | 'held' | 'not' }
 }
 
 /** Up to twelve in words. */
-export const COUNTS = { en: ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'], vi: ['', 'một', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy', 'tám', 'chín', 'mười', 'mười một', 'mười hai'] }
+const SMALL = { en: ' one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' '), vi: ' một hai ba bốn năm sáu bảy tám chín'.split(' ') }
+/** Numbers in words, up to as many as wait at most: a figure before a full stop reads as the number of a list, and is dropped. */
+export const COUNTS: Record<Tongue, string[]> = {
+  en: Array.from({ length: 50 }, (_, n) => (n < 20 ? SMALL.en[n]! : [['twenty', 'thirty', 'forty'][Math.floor(n / 10) - 2], SMALL.en[n % 10]].filter(Boolean).join('-'))),
+  vi: Array.from({ length: 50 }, (_, n) => (n < 10 ? SMALL.vi[n]! : [n < 20 ? 'mười' : `${SMALL.vi[Math.floor(n / 10)]} mươi`, n % 10 === 5 ? 'lăm' : n > 20 && n % 10 === 1 ? 'mốt' : SMALL.vi[n % 10]].filter(Boolean).join(' '))),
+}
 /** Which of a few they mean; with none to name, only that. */
 export function whichSaid(names: string[], tongue: Tongue): string {
   if (names.length < 2 || names.length > 3) return tongue === 'vi' ? 'Agent nào?' : 'Which one?'
@@ -309,6 +314,11 @@ export function glanceSaid({ name, state, at, words }: { name: string; state: Ch
   return told ? `${is} It last said: ${told}` : is
 }
 
+/** Said when the answer takes long, the first of the same clip that it comes in. Never the same twice in a row. */
+export const MOMENTS: Record<Tongue, { asked: string[]; told: string[] }> = {
+  en: { asked: ['[calm] Let me look.', '[calm] One moment.', '[calm] Let me see.', '[calm] Just a second.'], told: ['[calm] One moment.', '[calm] Just a second.'] },
+  vi: { asked: ['[calm] Để xem đã.', '[calm] Chờ chút nhé.', '[calm] Để xem nào.'], told: ['[calm] Chờ chút nhé.', '[calm] Chờ tí nhé.'] },
+}
 /** The ways to say goodbye: another each time. */
 export const BYES: Record<Tongue, string[]> = { en: ['[cheerful] Bye!', '[happy] Talk soon.', '[cheerful] Okay, bye!'], vi: ['[cheerful] Chào nhé!', '[happy] Hẹn gặp sau.', '[cheerful] Ừ, chào nhé!'] }
 /** What was finished while they were away, of what they had asked for themselves. */
@@ -325,8 +335,6 @@ export const SAID = {
   okay: { en: '[cheerful] Okay.', vi: '[cheerful] Rồi nhé.' },
   unseen: { en: '[sorry] I have not seen anything about that.', vi: '[sorry] Chưa thấy gì về việc đó.' },
   wait: { en: '[curious] Leave it for later?', vi: '[curious] Để sau nhé?' },
-  moment: { en: '[calm] Give me a moment.', vi: '[calm] Chờ một chút nhé.' },
-  oneMoment: { en: '[calm] One moment.', vi: '[calm] Chờ chút nhé.' },
   underway: { en: '[calm] It is on its way.', vi: '[calm] Đang gửi rồi.' },
   settled: { en: '[happy] That one is settled.', vi: '[happy] Việc đó xong rồi.' },
   busy: { en: '[calm] Okay, later.', vi: '[calm] Ừ, để sau nhé.' },
@@ -337,6 +345,6 @@ export const SAID = {
   unsent: { en: '[sorry] That is not sent yet. Say it once more?', vi: '[sorry] Chưa gửi được gì. Nói lại giúp nhé?' },
   again: { en: '[curious] Send it again?', vi: '[curious] Gửi lại nhé?' },
   elsewhere: { en: '[calm] You have answered that at your other computer.', vi: '[calm] Cái này đã trả lời ở máy kia rồi.' },
-  down: { en: '[sorry] I cannot think right now. Try again in a minute.', vi: '[sorry] Giờ chưa trả lời được. Thử lại sau một phút nhé.' },
+  down: { en: "[sorry] I can't think right now. Ask me again in a minute.", vi: '[sorry] Giờ chưa trả lời được. Một phút nữa hỏi lại nhé.' },
   missing: { en: '[concerned] I need Claude Code on this computer to answer.', vi: '[concerned] Máy này cần có Claude Code thì mới trả lời được.' },
 } as const satisfies Record<string, Record<Tongue, string>>

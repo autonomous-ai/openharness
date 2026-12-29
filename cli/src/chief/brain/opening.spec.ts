@@ -22,7 +22,7 @@ const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
   open = []
-  around = { pro: true, quiet: false, locked: false, isTalking: false, endedAt: 0 }
+  around = { pro: true, quiet: false, locked: false, there: true, isTalking: false, endedAt: 0 }
   begun = { asked: new Set(), at: 0, busyUntil: 0, times: 0 }
   urgent = new Set()
   said = []
@@ -60,14 +60,14 @@ describe('Chief begins a talk', () => {
   })
 
   it.each([
-    ['no Pro is there', { pro: false }], ['the Pro is set quiet', { quiet: true }], ['the computer is locked', { locked: true }], ['they are talking', { isTalking: true }],
+    ['no Pro is there', { pro: false }], ['the Pro is set quiet', { quiet: true }], ['the computer is locked', { locked: true }], ['they are away', { there: false }], ['they are talking', { isTalking: true }],
   ] as const)('not while %s, and once that is over', async (why, is) => {
     around = { ...around, ...is }
     opens('a')
     await pass(20_100)
     expect(said).toEqual([])
     expect(held).toEqual([`a: ${why}`])
-    around = { pro: true, quiet: false, locked: false, isTalking: false, endedAt: 0 }
+    around = { pro: true, quiet: false, locked: false, there: true, isTalking: false, endedAt: 0 }
     opening.poke()
     // A moment, for it to be known that they came back.
     await pass(1_900)
