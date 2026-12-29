@@ -134,7 +134,8 @@ What reasoning is worth, on 99 real moments labelled by hand (2026-12-29):
 | `decide` (records the call and sends it), `tell`, `later`, `remember` | | yes |
 
 Both sessions run on a configuration folder of Chief's own, so the person's Claude Code settings, plugins and history are
-neither read nor changed. A session is replaced by a fresh one after 300,000 tokens; the page carries over.
+neither read nor changed. A session is replaced by a fresh one once it holds
+150,000 tokens, Talk's at 10,000; the page carries over.
 
 ## Watching it
 
