@@ -64,7 +64,7 @@ describe.skipIf(!REAL_CLAUDE)('The words between them', () => {
 
   // "Come back in a few minutes" became two hours once, and an order that was "not sent" the other time (2026-12-29).
   it.each([
-    ['At eight.', 'answers'], ['Tomorrow at nine.', 'answers'], ['Yes, in five minutes.', 'answers'],
+    ['At eight.', 'answers'], ['Tomorrow at nine.', 'answers'], ['On Friday, after lunch.', 'answers'], ['Yes, in five minutes.', 'answers'],
     ['Ask me again in five minutes.', 'later'], ['Come back in five minutes.', 'later'], ['In five minutes, please.', 'later'],
   ])('knows a time that answers from a time to come back: %s', async (words, what) => {
     tellIfFailed()
@@ -89,7 +89,7 @@ describe.skipIf(!REAL_CLAUDE)('The words between them', () => {
     }
     // It goes, with its time in it, or is asked back. It is not put off.
     expect(d().how, `it said “${text}”`).not.toBe('later')
-    if (!text.trim().endsWith('?')) expect(await world.given(site, words.replace(/^Yes, |\.$/g, ''))).toMatch(/eight|nine|five/i)
+    if (!text.trim().endsWith('?')) expect(await world.given(site, words.replace(/^Yes, |\.$/g, ''))).toMatch(/eight|nine|friday|five/i)
   })
 
   it('tells how it stands once in a breath, and asks after it in few words, in the language of the talk or not at all', async () => {
