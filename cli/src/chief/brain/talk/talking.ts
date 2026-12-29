@@ -64,8 +64,9 @@ export interface Answering extends Turn {
   asked?: Decision
   /** Its answer was given, or there is none to give. */
   spoken: boolean
-  /** The clip its answer has begun in, while more of it comes, and what of that the model wrote. */
+  /** The clip its answer has begun in, while more of it comes, and what of that the model wrote. [taken]: whether the Pro has the first of it. */
   clip?: Clip
+  taken?: Promise<boolean>
   words: string
   /** How many of [sent] they were told of. */
   told: number
@@ -138,8 +139,8 @@ export interface Answering extends Turn {
   /** The model is theirs until they are answered: called at the end. */
   release: Array<() => void>
 }
-/** What Chief said last. */
-export interface Before extends Stands { text: string; at: number; step: string }
+/** What Chief said last. [was]: what it had said before that, while nobody knows yet whether the Pro takes this. */
+export interface Before extends Stands { text: string; at: number; step: string; was?: Before }
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
 export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; keeps?: Before }
 /** What of a line stands for their next words. */

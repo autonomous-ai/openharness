@@ -668,7 +668,7 @@ export function theirWords(heard: string, words: string): string | undefined {
 }
 
 const VIEW = [
-  /\bwhat (?:would you|should (?:i|we)|(?:do|did) you (?:think|recommend|suggest|prefer|advise|say|reckon|make of))\b/i, /\b(?:which|how) (?:one |option )?(?:would|do|should) (?:you|i|we)\b/i,
+  /\bwhat (?:would you|should (?:i|we)|do you say|(?:do|did) you (?:think|recommend|suggest|prefer|advise|reckon|make of))\b/i, /\b(?:which|how) (?:one |option )?(?:would|do|should) (?:you|i|we)\b/i,
   /\byour (?:own )?(?:pick|choice|call|view|opinion|advice|take|recommendation|suggestion|thoughts?|gut|preference)\b/i,
   /\byou(?:['’]d| would)? (?:think|recommend|suggest|prefer|advise|pick|choose|go with)\b/i, /\b(?:any|a) (?:advice|recommendation|suggestion|thoughts)\b/i,
   /\bshould (?:i|we)\b/i, /\bif you were (?:me|i)\b/i, /\bhelp me (?:decide|choose|pick)\b/i, /\bwhat(?:['’]s| is) (?:best|better|the best|the right)\b/i,

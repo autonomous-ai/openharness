@@ -1854,23 +1854,56 @@ describe('an answer that comes while Chief still says the one before it', () => 
     await pass(2_000)
     expect(devices.clips).toHaveLength(from)
     talk.line({ said: { id, ok: true } })
-    await pass(50)
+    await pass(400)
     expect(devices.clips.slice(from).map(({ text, answers }) => [text, answers])).toEqual([['Four came in this morning.', undefined]])
+  })
+  it('also where the model says it piece by piece, and the first of it was refused', async () => {
+    await talk.close()
+    const book = new Book(dir), said = '<say>[calm] Four came in this morning. Two are for tomorrow.</say>'
+    const session: Session = { ask: async (_, { onText } = { timeoutMs: 1 }) => { onText?.('<say>[calm] Four came in this morning. Tw', false); await new Promise((go) => { setTimeout(go, 40) }); return { text: said, tokens: 1, run: { out: said, ms: 1 } } }, close: async () => {} }
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, trace })
+    talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
+    devices.takes = (clip) => clip.answers === undefined
+    await say('How many orders came in?'); await pass(1_000)
+    expect(devices.clips.map(({ text }) => text)).toEqual(['Four came in this morning. Two are for tomorrow.'])
+  })
+  it('and one that is never taken leaves what they had heard before it', async () => {
+    waits('Doors'); waits('Lamps'); waits('Signs')
+    talk.line({ touch: 'talk' })
+    expect(await say('what needs me?')).toMatch(/Which one/)
+    devices.takes = () => false
+    expect(await say('how is Site')).toBe('')
+    devices.takes = () => true
+    asked = []
+    expect(await say('All of them.')).toMatch(/are ready\. Shall we take them\?$/)
+    expect(asked).toEqual([])
   })
   it('also where that is over by then, and the Pro waits for no answer any more', async () => {
     await there('Beta')
     talk.line({ touch: 'talk' })
     mind = () => '<say>[calm] Four came in this morning.</say>'
     devices.takes = (clip) => clip.answers === undefined
-    expect(await say('How many orders came in?')).toBe('Four came in this morning.')
+    await say('How many orders came in?'); await pass(400)
+    expect(last()).toBe('Four came in this morning.')
     expect(devices.clips.at(-1)!.answers).toBeUndefined()
+  })
+  it('and not where they speak on, as is told a moment after the no: the light would think about their next words no more', async () => {
+    await there('Beta')
+    talk.line({ touch: 'talk' })
+    mind = () => '<say>[calm] Four came in this morning.</say>'
+    devices.takes = (clip) => clip.answers === undefined
+    const from = devices.clips.length
+    await say('How many orders came in?')
+    talk.line({ speaking: true })
+    await pass(5_000)
+    expect(devices.clips).toHaveLength(from)
   })
   it('and not where they have said something else by then, nor once the talk is over', async () => {
     const id = await both(), from = devices.clips.length
     mind = () => '<say>[calm] It is fine.</say>'
     await say('and how is Site')
     talk.line({ said: { id, ok: true } })
-    await pass(50)
+    await pass(400)
     expect(devices.clips.slice(from).map(({ text }) => text)).toEqual(['It is fine.'])
   })
   it('nor where the Pro takes nothing for another reason: once, and no more', async () => {
@@ -1892,4 +1925,15 @@ it('what they were asked is theirs to hear and answer for as long as the talk is
   talk.line({ touch: 'next', decision: d!.id }); await pass(50)
   talk.line({ over: 'silence' })
   expect(decisions.busy(d!.id)).toBe(false)
+})
+
+it.each(['What did you say?', 'What did you just say?', 'Sorry, what did you say?', 'What did you ask?'])('"%s" asks for it once more, and not for what Chief would do', async (words) => {
+  const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+  const said = last()
+  expect(await say(words)).toBe(said)
+  expect(asked).toEqual([])
+})
+it('and "What do you say?" is that', async () => {
+  const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+  expect(await say('What do you say?')).toMatch(/^I'd /)
 })
