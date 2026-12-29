@@ -385,7 +385,8 @@ describe('typeWithin', () => {
       { innerWidth: 680 }, // a side panel, or DevTools docked at the side
       { innerWidth: 983 },
       { innerHeight: 400 }, // DevTools docked below
-      { innerHeight: 800 - 145 },
+      { innerHeight: 800 - 91 - 72 }, // DevTools docked below at Chrome's least, 72 px, under the 91 px bars
+      { innerHeight: 800 - 133 },
     ]) {
       const c = chrome(['a'])
       Object.assign(c.view, view)
@@ -395,7 +396,7 @@ describe('typeWithin', () => {
     }
     for (const view of [
       { innerWidth: 984 }, // a frame's border on each side
-      { innerHeight: 800 - 144 }, // the tab strip, the toolbar and the bookmarks bar
+      { innerHeight: 800 - 132 }, // the tab strip, the toolbar and the bookmarks bar: 125 px measured
       { innerWidth: 500, innerHeight: 360, devicePixelRatio: 2 }, // the page zoomed to 200 %
       { innerHeight: 800 }, // full screen: no bars
     ]) {
