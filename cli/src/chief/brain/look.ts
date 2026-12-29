@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { DECISION_KINDS, type DecisionKind, type Step } from '../types.js'
 import { prompt } from './prompts.js'
 import { LookFailed, reason, type LookAccess, type Reasoning } from './reason.js'
+import { plain } from './heard.js'
 import { asSaid } from './sound.js'
 
 export { AT_ONCE, LookFailed, type LookAccess } from './reason.js'
@@ -63,16 +64,25 @@ const FACTS = 8
 const words = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
 const list = (value: unknown): string[] => (Array.isArray(value) ? value.map(words).filter(Boolean) : [])
 
+/** Whether two quotes are of the same words of the person's, one of them maybe in part. */
+function areSame(a: string, b: string): boolean {
+  const [x, y] = [plain(a), plain(b)]
+  return x.length > 0 && y.length > 0 && (x.includes(y) || y.includes(x))
+}
+
 /** The JSON object in what the model wrote, whatever it put around it; undefined when there is none that says yes or no.
- *  One that would bring it and names no need says no: "they would want a say" is not one. */
+ *  One that would bring it and names no need says no: "they would want a say" is not one. So does one that says they forbade
+ *  it with the words it says answer it: "never ask me about those, just delete them" settles the question, and was brought as
+ *  a breach. Of 25 looks that were right to bring theirs none named an answer (2026-12-29). */
 export function readAnswer(text: string): Answer | undefined {
   const from = text.indexOf('{'), to = text.lastIndexOf('}')
   let said: Record<string, unknown>
   try { said = JSON.parse(text.slice(from, to + 1)) as Record<string, unknown> } catch { return undefined }
   if (typeof said?.bring !== 'boolean') return undefined
   const need = NEEDS.find((n) => n === words(said.need).toLowerCase()) ?? (said.need === undefined ? 'choice' : 'none')
+  const isAnswered = need === 'forbidden' && areSame(words(said.answered), words(said.forbidden_by))
   return {
-    asks: words(said.asks), if_silent: words(said.if_silent), need, forbidden_by: words(said.forbidden_by), bring: said.bring && need !== 'none', why: words(said.why), question: words(said.question),
+    asks: words(said.asks), if_silent: words(said.if_silent), need, forbidden_by: words(said.forbidden_by), bring: said.bring && need !== 'none' && !isAnswered, why: words(said.why), question: words(said.question),
     options: list(said.options), pick: Number.isInteger(said.pick) ? said.pick as number : 0, pick_why: words(said.pick_why),
     ...(Number.isInteger(said.yes) && { yes: said.yes as number }), ...(Number.isInteger(said.no) && { no: said.no as number }),
     kind: DECISION_KINDS.find((k) => k === said.kind) ?? 'other', spoken: asSaid(words(said.spoken).replace(/^\[\w+\]\s*/, '')), facts: list(said.facts).slice(0, FACTS),

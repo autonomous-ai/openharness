@@ -111,6 +111,14 @@ describe('a look', () => {
 })
 
 describe('an answer', () => {
+  it('is no breach where the same words answer the question', () => {
+    const rule = 'Never ask me about branches that are already merged. Just delete them.'
+    const of = (answered: string, forbidden_by: string, need = 'forbidden') => readAnswer(JSON.stringify({ ...yes, need, answered, forbidden_by }))!.bring
+    expect([of(rule, rule), of(rule, 'just delete them'), of('Just delete them!', rule)]).toEqual([false, false, false])
+    // What they forbade is one thing, and what they said about another is no answer to it.
+    expect([of('', 'Don\'t touch the payment code'), of('Fix it on the invoice page', 'Don\'t touch the payment code'), of(rule, '', 'choice')]).toEqual([true, true, true])
+  })
+
   it('is read out of what is around it, and is none without a yes or a no', () => {
     expect(readAnswer(`Sure. ${JSON.stringify(yes)} Done.`)).toEqual(yes)
     expect(readAnswer('{"bring": true, "why": 3, "options": "a", "pick": "1", "facts": [1, "Two? Yes."]}')).toEqual({ asks: '', if_silent: '', need: 'choice', forbidden_by: '', bring: true, why: '', question: '', options: [], pick: 0, pick_why: '', kind: 'other', spoken: '', facts: ['Two? Yes.'] })
