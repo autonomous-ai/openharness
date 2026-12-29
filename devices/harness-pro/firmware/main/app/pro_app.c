@@ -129,11 +129,10 @@ static atomic_bool s_asleep, s_force_frame;
 static atomic_bool s_updating, s_painted;   // a firmware image is being written (mirrors pod_ui_updating, readable without the lock); the first frame is out
 static char s_ota_from[24], s_ota_to[24];   // the update screen's versions, set at its begin
 static char s_updated[24];                  // "Updated to X": set by pro_app_note_update, shown (3 s) once the cable is up
-// The glass's two clocks (pod_wake.h). s_last_activity: the last touch, press or wake (pro_app_wake, the glass lit or
-// not), or a recording or the update under way; the locked minute counts from it. s_change_ms: the last change
-// (noticed()); the 10 minutes to the rest screen count from it. s_locked: the computer locked, its `sleep` come and no
-// `wake`, session end or new session since (#5553).
-static atomic_uint s_last_activity, s_change_ms;
+// s_last_activity: the last touch, press or wake (pro_app_wake, the glass lit or not), or a recording or the update under way; the
+// locked minute (pod_wake.h) counts from it. s_locked: the computer locked, its `sleep` come and no `wake`, session end or new
+// session since (#5553).
+static atomic_uint s_last_activity;
 static atomic_bool s_locked;
 // The `frames` line (frame_stats.h). s_touch_us, under the lock: the first touch that changed the scene since it was last
 // drawn (0 none). The render task's own: the screen and that touch of the scene it drew last, and the window.
@@ -211,18 +210,12 @@ static void voice_end_effect(void);
 static void voice_abort(void);
 static void voice_reached(void);
 static void send_library(uint32_t request, int offset);
-// Activity time for power management. A new row never takes over the display.
-static void noticed(void)
-{
-    atomic_store(&s_change_ms, ms());
-}
 
 // An alert (the caller holds the lock): wake the glass, and beep unless one was queued in the last POD_BEEP_COALESCE_MS.
 // Quiet over the update.
 static void alert_locked(void)
 {
     if (pod_ui_updating(&s_pod)) return;
-    noticed();
     s_wakeq = true;
     const uint32_t now = ms();
     if (!s_beep_set || (int32_t)(now - s_beep_ms) >= POD_BEEP_COALESCE_MS) {
@@ -930,7 +923,6 @@ static bool turn_locked(const char *id, const char *kind, const char *text, int 
         // its request, as it always has (needs on keeps its rules, 2026-12-06).
         if (s_pod.model.needs_on) pod_id_set_remove(s_quest, id);
         if (new_turn) {
-            noticed();
             pod_ui_turn(&s_pod, id, "started", "", 0, now);
             settle();
         }
@@ -957,7 +949,6 @@ static bool turn_locked(const char *id, const char *kind, const char *text, int 
             settle();
         }
     } else if (!strcmp(kind, "done") || !strcmp(kind, "error")) {
-        noticed();
         pod_id_set_remove(s_busy, id);
         pod_ui_turn(&s_pod, id, kind, "", 0, now);
         settle();
@@ -994,7 +985,6 @@ void pro_app_summary(const char *id, const char *text, const char *recap, const 
     if (pod_model_holds(&s_pod.model, id)) {
         const uint32_t now = ms();
         if (!restore) {   // R5: a live summary ends the turn
-            noticed();
             pod_id_set_remove(s_busy, id);
             pod_ui_turn(&s_pod, id, "done", "", 0, now);
             settle();
@@ -1099,24 +1089,8 @@ void pro_app_needs_on(bool needs, bool text)
     leave();
 }
 
-typedef char need_id_t[sizeof s_need_rows[0].id];
-
-// A new Needs you row (a change, noticed()): one in the list the frame left that the list did not hold before it. A
-// frame with needs off leaves the list as it was: nothing new.
-static bool needs_new_row(const ht_needs_t *list, const need_id_t *held, int held_n)
-{
-    for (int i = 0; i < list->count; i++) {
-        bool was = false;
-        for (int j = 0; j < held_n && !was; j++) was = !strcmp(list->row[i].id, held[j]);
-        if (!was) return true;
-    }
-    return false;
-}
-
 // The rows, their lines cleaned as the round's ui_needs_replace cleans them. A ring is an alert (mute, the update and the
-// beep's coalescing as for any other); a page that takes the screen lights a dark glass. With the clock up, any row that
-// waits on the person takes it too, in the clock's place (#5553): a new one, or one held there that comes to wait (a
-// button given: no new row). So the take runs before the ring or the new row, a change, ends the clock.
+// beep's coalescing as for any other).
 void pro_app_needs(const ht_need_t *rows, int count)
 {
     if (count > HT_NEEDS_MAX) count = HT_NEEDS_MAX;
@@ -1126,12 +1100,7 @@ void pro_app_needs(const ht_need_t *rows, int count)
         s_need_rows[i] = rows[i];
         pod_recap_preview(s_need_rows[i].text, sizeof s_need_rows[i].text, rows[i].text, false);
     }
-    const ht_needs_t *list = &s_pod.model.needs;
-    need_id_t held[HT_NEEDS_MAX];
-    const int held_n = list->count;
-    for (int i = 0; i < held_n; i++) memcpy(held[i], list->row[i].id, sizeof held[i]);
     if (pod_ui_needs(&s_pod, s_need_rows, count, now)) alert_locked();
-    if (needs_new_row(list, held, held_n)) noticed();
     settle();
     leave();
 }
@@ -1393,7 +1362,6 @@ bool pro_app_touch(bool down, int x, int y)
     const int previous_cols = s_pod.nav.live_cols;
     pod_ui_touch(&s_pod, down, x, y, now, &redraw);
     const int cols = s_pod.nav.live_cols;
-    noticed();
     if (redraw) change();
     settle();
     if (!s_touch_us && (redraw || (s_dirty && !was_dirty))) s_touch_us = now_us;   // touch to glass: from a touch that changed the scene
@@ -1418,10 +1386,10 @@ void pro_app_bump_activity(void) { atomic_store(&s_last_activity, ms()); }
 // Awake and asleep since boot, and the wakes by kind (#5478): the totals of the spans before the one under way, in
 // 64-bit ms from the 64-bit clock, so a Pro asleep for months still adds up. All under the lock, the flag's flip with
 // its span: a wake from the touch task cannot land between a sleep's flip and its accounting. The sleeps by kind, the
-// computer's locks a voice held off and the rest screens shown (#5553) likewise.
+// computer's locks a voice held off (#5553) likewise.
 static uint64_t s_awake_ms, s_asleep_ms;
 static int64_t s_span_since_ms;
-static uint32_t s_wakes[PRO_WAKE_KINDS], s_sleeps[PRO_SLEEP_KINDS], s_deferred, s_rests;
+static uint32_t s_wakes[PRO_WAKE_KINDS], s_sleeps[PRO_SLEEP_KINDS], s_deferred;
 
 static int64_t clock_ms(void) { return esp_timer_get_time() / 1000; }
 
@@ -1487,9 +1455,6 @@ static void wake_lit(void)
 void pro_app_wake(pro_wake_t why)
 {
     pro_app_lock();
-    // A wake by a person, the update or the unlock, the glass already lit or not, is a change. An alert's was noticed
-    // under the lock that brought it (alert_locked): once per change.
-    if (why != PRO_WAKE_ALERT) noticed();
     // The locked minute counts from here, the glass already lit or not: an alert's gets its minute.
     // Under the lock that lights it, never from the touch before it went dark.
     pro_app_bump_activity();
@@ -1520,7 +1485,7 @@ void pro_app_field_measures(field_measures_t *out)
     uint32_t wakes[PRO_WAKE_KINDS], sleeps[PRO_SLEEP_KINDS];
     memcpy(wakes, s_wakes, sizeof wakes);
     memcpy(sleeps, s_sleeps, sizeof sleeps);
-    const uint32_t deferred = s_deferred, rests = s_rests;
+    const uint32_t deferred = s_deferred;
     pro_app_unlock();
     *out = (field_measures_t){
         .lock_wait_max_us = meter_take(&s_lock_wait),
@@ -1538,7 +1503,6 @@ void pro_app_field_measures(field_measures_t *out)
         .sleeps_button = sleeps[PRO_SLEEP_BUTTON],
         .sleeps_locked = sleeps[PRO_SLEEP_LOCKED],
         .sleeps_deferred = deferred,
-        .rests = rests,
     };
 }
 
@@ -1596,7 +1560,6 @@ void pro_app_button_press(void)
         pro_app_wake(PRO_WAKE_BUTTON);
     } else {
         pro_app_bump_activity();
-        noticed();
     }
     if (!s_button_woke && !pod_ui_updating(&s_pod)) pod_ui_back(&s_pod, ms());   // the update screen ignores it, as touches
     settle();
@@ -1790,26 +1753,23 @@ static void frames_log(const frame_stats_t *w)
     ESP_LOGI(TAG, "%s", line);
 }
 
-// What the lit glass does now (pod_wake.h); a dark one waits for a touch, the button, an alert, the update or the
-// unlock.
-static pod_wake_do_t glass_due(void)
+// Whether the lit glass goes dark now (pod_wake.h); a dark one waits for a touch, the button, an alert, the update or the unlock.
+static bool dark_due(void)
 {
-    if (pro_app_asleep()) return POD_WAKE_STAY;
-    // The stamps before the clock: the touch task stamps the activity without the lock, and a stamp read after the
-    // clock could be the newer.
+    if (pro_app_asleep()) return false;
+    // The stamp before the clock: the touch task stamps the activity without the lock, and a stamp read after the clock could
+    // be the newer.
     const bool locked = atomic_load(&s_locked);
-    const uint32_t changed = atomic_load(&s_change_ms), activity = atomic_load(&s_last_activity);
-    return pod_wake_due(locked, ms(), changed, activity);
+    const uint32_t activity = atomic_load(&s_last_activity);
+    return pod_wake_dark(locked, ms(), activity);
 }
 
 void pro_app_glass_tick(void)
 {
-    if (glass_due() == POD_WAKE_STAY) return;   // read without the lock on every pass, decided under it
+    if (!dark_due()) return;   // read without the lock on every pass, decided under it
     pro_app_lock();
     // A touch, a press or a frame that took the lock first has had its say: judge again.
-    const pod_wake_do_t due = glass_due();
-    const bool dark = due == POD_WAKE_SLEEP && pro_app_sleep(PRO_SLEEP_LOCKED);
-    if (due == POD_WAKE_REST) noticed();
+    const bool dark = dark_due() && pro_app_sleep(PRO_SLEEP_LOCKED);
     pro_app_unlock();
     if (dark) ESP_LOGI(TAG, "glass: locked sleep (untouched 1 min)");
 }
@@ -1985,7 +1945,6 @@ void pro_app_start(void)
     pro_frame_init();
     pro_display_set_brightness(config_load_brightness());
     pro_app_bump_activity();
-    atomic_store(&s_change_ms, ms());
     (void)fw_update_unconfirmed();   // the image's state, read here at boot rather than by the first beep's task
     BaseType_t ok = xTaskCreatePinnedToCore(render_task, "pro_render", STACK_RENDER, NULL, 3, &s_renderer, 1);   // after every task of sound, touch and cable
     assert(ok == pdPASS);
@@ -2122,13 +2081,12 @@ void pro_app_test_reset(void)
     atomic_store(&s_asleep, false);
     atomic_store(&s_locked, false);
     pro_app_bump_activity();
-    atomic_store(&s_change_ms, ms());
     s_next_display_request = 0;
     s_awake_ms = s_asleep_ms = 0;
     s_span_since_ms = clock_ms();
     memset(s_wakes, 0, sizeof s_wakes);
     memset(s_sleeps, 0, sizeof s_sleeps);
-    s_deferred = s_rests = 0;
+    s_deferred = 0;
     meter_take(&s_lock_wait);
     meter_take(&s_lock_hold);
     meter_take(&s_scene_build);

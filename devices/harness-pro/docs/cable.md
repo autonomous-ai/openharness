@@ -40,13 +40,13 @@ Full key list, in the order the Pro sends it:
 | `needsPick` | `"v1"` | capability, beside `needs`: the dial picks a row of Claude Code's usage-limit menu (#5326, section 2) |
 | `needsAge` | `"v1"` | capability, beside `needs`: a row's `ageS` may pass a day (below); the Pro shows how long ago each row asked (#5735, section 2); the Max takes the longer ages and shows none |
 | `needsRows` | `"v1"` | capability, beside `needs`: the dial keeps 20 rows and takes a list in several frames (#5826, section 2). A dial without it is sent 8, in one frame |
-| `clock` | `"v1"` | capability: the Pro, for its rest screen (#5465); the Max takes it and ignores it; a round dial says it only on firmware from before #6330 |
+| `clock` | `"v1"` | capability: the Pro alone, by which a row of DECISIONS says how long ago it opened; a round dial says it only on firmware from before #6330 |
 | `wake` | `"v1"` | capability: the Pro lights a dark glass quietly (#5553); the Max takes it and ignores it |
 | `glass` | `"v1"` | capability: the Pro takes `sleep`, and goes dark only after the computer's `sleep`, the button's hold or the locked minute (#5553); the Max takes it and ignores it |
 
 Dropped from the branch's hello: `speech` (`pcm16-v1`). The Pro does not take speech output.
 
-A Harness Max builds the same hello, with `board: "max"`: it has `clock`, `wake` and `glass` as the Pro does.
+A Harness Max builds the same hello, with `board: "max"`: it has `wake` and `glass` as the Pro does.
 
 Gone: `voiceStream` (`"v1"`, #5666). The daemon streams every cable dial's Talk turn and card Reply, with no board or
 hello condition (#5916), and reads the field no more. Pro firmware from before #5916 still sends it.
@@ -267,14 +267,13 @@ What the daemon does with it on:
   subagent's start, a further Stop, a failure or a yes says that the turn went on. A notice sent while it waits on a
   prompt rings as that closes. Another agent, and a session a Harness pane holds, ring as ever.
 
-**`ask` and `ask.done`: the pet's two asks** (#5643). Two questions the person asks an agent every day, a hold on its
-pet away on the Pro: **Status** (a checklist: where its tasks stand) and **Needs me** (a raised hand: what waits on the
-person). The Pro sends only which one; the words the agent gets are the daemon's, so they change with no firmware
-update.
+**`ask` and `ask.done`: the pet's two asks** (#5643). Two questions the person asked an agent by a hold on its pet, on a Pro
+with firmware from before Chief: **Status** (where its tasks stand) and **Needs me** (what waits on the person). No firmware
+of today sends them. The Pro sent only which one; the words the agent gets are the daemon's.
 
 | | |
 |---|---|
-| Feature | `ask` in `welcome.features`, beside `resync`, to a Pro or a Max (`board: "pro"` or `"max"`); 15 names at most to a Pro. A welcome without it (an older daemon) turns the hold off: a hold on the pet is then a press like any other |
+| Feature | `ask` in `welcome.features`, beside `resync`, to a Pro or a Max (`board: "pro"` or `"max"`); 15 names at most to a Pro |
 | Message | `ask` (dial to daemon): `{t:"ask", agentId, ask}`, no other field. `agentId` an agent of the list the daemon last sent that dial, `ask` `"status"` or `"needs"` |
 | Answer | `ask.done` (daemon to dial): `{t:"ask.done", agentId, ask, ok}`, `agentId` and `ask` as asked, `ok` a bool: `true`, the agent was sent its words |
 
@@ -282,57 +281,17 @@ The daemon answers every ask it takes, with `ok: false` for an agent not in the 
 ask for the same agent within 5 s, or a send the host refused or that threw. It answers nothing for an ask before the
 welcome, from a dial whose welcome did not name `ask`, or for a malformed frame, such as an `agentId` over 64 B.
 
-On the Pro (`app/pod_glue.c`, `pod_ui_asks_on`):
-
-- **The hold.** A finger that comes down on the pet and stays within 24 px of where it came down for 1 s
-  (`POD_ASK_HOLD_MS`) opens the two: on the agent's room, resting or working, fanned above the pet as its thought; on
-  its Recap, beside the small pet in its name's place. That contact records nothing and does nothing more. A quick tap
-  on the pet talks, as a tap anywhere in the room; a press anywhere else records as ever; a swipe or a drag that starts
-  on the pet swipes or scrolls as ever. No hold where a tap would record nothing: on an agent that asks (its question
-  waits on the person), whose machine is offline or whose app takes no voice (its tap says where to see it), nor on one
-  the voice gate refuses (a terminal pane, a computer to link). None while the update, a Needs you card, Talk or the
-  rest screen is up, nor with the link down, nor while the last ask waits for its answer (one at a time), nor while a
-  voice is out, recording or sent and waiting for its result, its screen gone or not.
-- **Open.** They stay open after the lift. A tap on one sends its `ask` for the agent on the glass, the button pressed
-  while the finger is on it; a finger that slides off it before the lift sends nothing, and they stay open. A tap
-  anywhere else closes them and does nothing more, as does one that lands as they close; so do 5 s with no finger on
-  the glass (`POD_ASK_IDLE_MS`), another screen or agent, that agent coming to ask, its machine going offline, its app
-  taking no voice or the voice gate refusing it, a card, the update, the rest screen, the link going down, the glass
-  going dark and a welcome without `ask`.
-- **Sent.** Talk's sending screen shows at once (the pet posting a letter), as a voice's send, until the agent's turn
-  begins or 30 s pass. `ok: true`: the agent shows Working until its turn speaks, as a voice the daemon took.
-  `ok: false`, no answer within 10 s (`POD_ASK_ANSWER_MS`), or an `ask` the link could not take: the ask's own sending
-  screen goes back to the screen it came from, and `Not sent` shows; when the person has moved on to a voice (Talk or
-  a card's Reply, recording or sending), nothing shows over it, only the count and the log say so: a bare `Not sent`
-  would read as the voice's. No voice is out while the ask's sending screen is up, so no voice's result or notice is
-  over it. The link going down forgets the ask: Home, and no `Not sent`, counted as failed. An answer to another
-  agent or ask, or a second one, changes nothing; one that is not whole (an `agentId` empty or of 48 B or more, another
-  `ask`, an `ok` that is not a bool) is dropped as malformed.
-- **Counted** on the glass line, since boot, with no id: `asks=status:N,needs:N,failed:N,closed:N`, the asks the cable
-  took by kind, those that failed and the times the two closed with none sent. `failed` counts every ask that did not
-  reach the agent, a send the link refused too, which is in neither `status` nor `needs`: `ok: false`, the link refusing
-  the send, no answer within 10 s, the link going down while it waits. Each failure also logs one warning, with no id:
-  `ask: failed (refused)`, `(not sent)`, `(no answer)` or `(link)`.
-
-The Max takes the feature and sends no `ask`: it draws no pet to hold.
-
 **`clock: "v1"`: the computer's wall clock** (#4962). The daemon sends it to a device whose hello says `clock`: at
-session up, every 600 s, and when the offset changes. The Pro's rest screen shows it (#5465): no time or date before
-the first frame. The Max takes it and ignores it. A round dial from before #6330 asks for it too and is still sent it.
+session up, every 600 s, and when the offset changes. The Pro reads `epochS`, and says by it how long ago a decision opened
+(chief.md); a frame whose `epochS` is no whole number in its range changes nothing. A round dial's firmware from before #6330
+asks for it too.
 
 | Field | Type | Limit | Meaning |
 |---|---|---|---|
 | `t` | `"clock"` | | |
 | `epochS` | int | 0..4294967295 | UTC seconds |
 | `offsetMin` | int | -720..840 | minutes east of UTC, `-new Date().getTimezoneOffset()`; local time is `epochS + offsetMin × 60` |
-| `h24` | bool | | the computer shows 24-hour time; the Pro checks it and keeps none, as its rest screen always shows 24-hour time |
-
-The Pro takes the frame whole or not at all: a field missing, of another type, not whole or out of its range drops it,
-and the last clock stays. The info line names the first field that failed: `clock dropped: <epochS|offsetMin|h24>`.
-
-A `clock` frame the guard or the parser refuses keeps the last clock too; the warning says
-`frame refused by the guard: <clock|other>, <reason>, <n> B` or `frame did not parse: <clock|other>, <n> B`, with no
-name, id or text. A link loss keeps the clock; a reboot clears it.
+| `h24` | bool | | the computer shows 24-hour time |
 
 **`wake: "v1"` and `glass: "v1"`: the computer unlocked and locked** (#5553). The daemon sends `{t:"wake"}` and
 `{t:"sleep"}` only to a device whose hello says both `wake: "v1"` and `glass: "v1"`: `wake` when the person is back at
@@ -342,39 +301,25 @@ session start (a greeting, or a session started again with its port open) the da
 last word, `sleep` or `wake`; the 5 s repeat filter does not apply to that replay. In a session only: before the welcome
 either is counted as an unknown frame. Neither beeps.
 
-- `wake`: a dark glass lights, to the Needs you card that is up, else the first that waits, else the rest screen; a lit
-  glass stays as it is, with no count.
+- `wake`: a dark glass lights, on the screen it had; a lit one stays as it is, with no count.
 - `sleep`: a lit glass goes dark, as the button's hold darkens it; a dark one stays dark. An update being written keeps
-  the glass lit. So does a voice under way (Talk or a card's Reply opening its recording, recording, or its send
-  awaiting the reply): dark with the mic on, the next tap would be swallowed as the wake tap. That `sleep` is counted as
+  the glass lit. So does a voice under way (opening its recording, recording, or its send awaiting the reply): dark with the mic on, the next tap would be swallowed as the wake tap. That `sleep` is counted as
   deferred and the lock stands: the glass goes dark 1 min after the voice ends.
 
 The glass (Diego, 2026-12-16): a Pro that says `glass` goes dark only after the computer's `sleep`, the button's hold or
 the locked minute, never because nobody touched it.
 
-- Lit with nothing new for 10 min, it shows the rest screen (the clock). Something new is a new Needs you row, a card
-  taking the screen, an alert, a turn starting or ending, a touch or the button: each starts the 10 min again and ends
-  the rest screen. An activity line, a step or a verb inside a running turn is not.
-- A Needs you that waits shows instead of the clock (Diego, 2026-12-17): a card that is up stays up, and with none up
-  the first that waits, in Notices or set aside by the swipe up or the button, comes up where the clock would, as a
-  card taking the screen does: once 2 s have passed since the last touch or press, and taking no touch or press in its
-  first 0.7 s. So does a row that comes to wait on the person under the clock: a new one, ringing or not, one a resync
-  sends again while the clock is still up included, or one the Pro holds there that the daemon gives a button; a dark glass stays dark for it. A
-  tap on the clock, or the button pressed on it, shows the first Needs you card that waits, which takes a touch at
-  once, else the screen under the clock.
 - From a `sleep` until the next `wake`, the session's end or the next session's start, a glass lit by a touch, the
-  button or an alert goes dark again after 1 min with no touch, press, alert or card taking the screen (the locked
-  minute); an open voice or update holds it lit. The welcome that starts a session (after an unplug, a daemon restart
+  button or an alert goes dark again after 1 min with no touch, press or alert (the locked minute); an open voice or update holds it lit. The welcome that starts a session (after an unplug, a daemon restart
   the Pro notices, or from another computer) forgets the lock; the daemon's replay of its last word says `sleep` again
   when it has heard the computer lock since it started.
 - The Desktop on macOS and Windows tells the devices each lock and unlock (`desktop/lib/devices/devices_lock.dart`),
   and the state again when a devices process starts listening; on Linux it tells neither. With no Desktop running, or
-  on Linux, nothing sends `sleep`, so the glass stays lit (the rest screen after 10 min). A Pro whose hello has no
+  on Linux, nothing sends `sleep`, so the glass stays lit. A Pro whose hello has no
   `glass` keeps its own idle sleep.
 
-The Pro counts its wakes on the RAM line as `wakes=…,unlock:N`, and on the glass line after it what darkened the glass,
-the `sleep`s a voice held off and the rest screens shown: `glass sleeps=lock:N,button:N,locked:N deferred=N rests=N`,
-then the pet's asks (above): `asks=status:N,needs:N,failed:N,closed:N`.
+The Pro counts its wakes on the RAM line as `wakes=…,unlock:N`, and on the glass line after it what darkened the glass and
+the `sleep`s a voice held off: `glass sleeps=lock:N,button:N,locked:N deferred=N`.
 The Max takes both frames and ignores them.
 
 **A Talk turn or a card's Reply streams** (#5666, #5916, docs/plans/2026-12-18-pro-voice-stream-design.md section 5.2).
@@ -471,10 +416,10 @@ separately), every `speech.*` and the speech PCM frame (`0x05`), `models`, `noti
 `machine.error`, `voice.partial` (an older daemon's, above), and the notification fields of `summary` (`silent`, `quiet`, `name`, `machine`), though it reads `tier` (below).
 The Pro does use: `welcome`, `ping`, `agents.*`, `agent.updated`, `machines.*`, `swarms`, `apps` (item B), `focus`,
 `turn.started/activity/done/error`, `summary`, `question`, `question.close`, `player.library`, `voice.transcript`,
-`voice.error`, `needs`, `needs.text`, `clarify.result`, `ask.done`, `toast` (its `text` in the notice pill for 3 s; while a Needs
+`voice.error`, `needs`, `needs.text`, `clarify.result`, `toast` (its `text` in the notice pill for 3 s; while a Needs
 you card or Talk is up it waits for them, the newest one only, and one older than 10 s is dropped; one shown ends when a
 card or Talk comes up); and sends `hello`, `machines.list`, `agents.list`,
-`player.library.get`, `agent.open` (with a row `id` on a tap, `reason: "swipe"` on a swipe), `scroll`, `app.pick` (item B), `needs.text`, `needs.ignore`, `clarify`, `ask`,
+`player.library.get`, `agent.open` (with a row `id` on a tap, `reason: "swipe"` on a swipe), `app.pick` (item B), `needs.text`, `needs.ignore`, `clarify`,
 `pong`, the voice stream (`replyId` on a Reply's) and `voice.abort` (why "discarded").
 
 ## 6. Open points

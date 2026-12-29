@@ -155,10 +155,8 @@ const ht_need_t *ht_needs_due(const ht_needs_t *n, const ht_needs_guard_t *g, bo
 {
     if (showing || !g->connected || g->updating || g->voice || g->finger || now - g->last_touch < HT_NEEDS_QUIET_MS)
         return NULL;
-    // Over the rest screen any row that waits comes, not only one ahead: a waiting Needs you is never left behind the
-    // clock (Diego, 2026-12-17).
     for (int i = 0; i < n->count; i++)
-        if (n->row[i].state == HT_NEED_AHEAD || (g->rest && ht_need_waiting(&n->row[i]))) return &n->row[i];
+        if (n->row[i].state == HT_NEED_AHEAD) return &n->row[i];
     return NULL;
 }
 bool ht_needs_open(ht_needs_t *n, const char *id, bool by_itself, uint32_t now)

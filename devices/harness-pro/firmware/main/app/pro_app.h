@@ -36,13 +36,12 @@ bool pro_app_sleep(pro_sleep_t why);
 // unlocked (the daemon's `wake`, #5553).
 typedef enum { PRO_WAKE_TOUCH, PRO_WAKE_BUTTON, PRO_WAKE_ALERT, PRO_WAKE_UPDATE, PRO_WAKE_UNLOCK, PRO_WAKE_KINDS } pro_wake_t;
 void pro_app_wake(pro_wake_t why);
-// The lit glass's own steps (pod_wake.h), on the render loop (at least once a second): nothing new for 10 min and it
-// shows the rest screen, or the Needs you card that waits in its place, with no beep; while the computer stays locked,
-// a glass lit again goes dark after 1 min with no touch.
+// On the render loop, at least once a second: while the computer stays locked, a glass lit again goes dark after 1 min with no
+// touch (pod_wake.h).
 void pro_app_glass_tick(void);
 // The field measures for the RAM line (#5478): the minute's longest lock wait and hold, scene build and cable send,
 // each then started again from 0; awake and asleep seconds and the wakes by kind, since boot; and for the glass line
-// (#5553) the sleeps by kind, the computer's locks a voice held off and the rest screens shown, since boot.
+// (#5553) the sleeps by kind and the computer's locks a voice held off, since boot.
 void pro_app_field_measures(field_measures_t *out);
 void pro_app_bump_activity(void);
 

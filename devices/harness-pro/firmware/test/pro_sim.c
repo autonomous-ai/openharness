@@ -28,6 +28,7 @@
 #include "board/power.h"
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
+#include "pod/pod_apps.h"
 #include "pro_display.h"
 #include "pro_frame.h"
 #include "sys/config_store.h"

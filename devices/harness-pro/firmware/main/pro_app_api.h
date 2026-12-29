@@ -164,8 +164,7 @@ void pro_app_chief_volume(int percent);
 void pro_app_chief_disconnect(void);
 
 // ---- the computer locked and unlocked (`wake` and `glass` in the hello, #5553) ----
-// A `wake` frame lights a dark screen quietly. Live and open questions stay visible. Other views can rest.
-// A lit screen stays as it is, with no count. Only inside a session.
+// A `wake` frame lights a dark screen quietly, on what it showed. A lit one stays as it is, with no count. Only inside a session.
 void pro_app_host_wake(void);
 // A `sleep` frame: the computer locked, so a lit glass goes dark, with no beep, as the button's hold darkens it; a dark
 // one stays dark; a voice under way (a recording, or its start or send) keeps it lit, and it goes dark 1 min after the

@@ -7,6 +7,7 @@
 
 #include "max_app_icons.h"
 #include "max_fonts.h"
+#include "pod/pod_apps.h"   // POD_APP_HARNESS
 #include "pod_mem.h"   // EXT_RAM_BSS_ATTR: the stage's light lives in PSRAM
 #include "pod_pet.h"
 #include "pod_view_shared.h"   // pod_wrap; through pod_view.h, pod_agent_secs, pod_agent_timer_ms and pod_fmt_age
