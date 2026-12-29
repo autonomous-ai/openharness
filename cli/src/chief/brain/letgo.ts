@@ -34,8 +34,8 @@ const BY_SELF = /^(?:(?:no|oh|well|yes|yeah|ok|okay|actually|but|à|ừ) )*(?:(?
 const OF_OTHERS = /(?:^| )(?:him|her|before|again)(?= |$)/u
 /** `over`: the trouble is gone, so what was asked for is not needed. `done`: what was asked for is done, or decided. */
 const WAYS: Array<[kind: 'lets' | 'need' | 'over' | 'done' | 'sounds', ways: RegExp[]]> = [
-  // "Skip that one", with more that wait, is for the next: it stays in the list (heard.ts, letsItBe).
-  ['lets', [`(?:ignore|forget|disregard|skip(?! (?:this|that) one))(?: about)? ${IT}`, `(?:ignore|forget|disregard)(?: about)? ${a('thing')}`, 'never ?mind(?: (?:it|that|this|about it|about that))?', 'don t bother(?: (?:about|with) (?:it|that|this))?', '(?:bỏ qua|kệ|mặc kệ|quên)(?: (?:nó|chuyện đó|vụ đó))?'].map(whole)],
+  // "Skip it" is "not needed" to one and "the next one, please" to another: it stays in the list (heard.ts, letsItBe), and its agent is told nothing.
+  ['lets', [`(?:ignore|forget|disregard)(?: about)? ${IT}`, `(?:ignore|forget|disregard)(?: about)? ${a('thing')}`, 'never ?mind(?: (?:it|that|this|about it|about that))?', 'don t bother(?: (?:about|with) (?:it|that|this))?', '(?:kệ|mặc kệ|quên)(?: (?:nó|chuyện đó|vụ đó))?'].map(whole)],
   ['need', [`no need(?: for ${IT}| to(?: do (?:${IT}|anything))?)?`, `no need (?:for|to) ${ACT}`, `no ${a('thing')} (?:is )?${NEEDED}`, `(?:not|no longer) ${NEEDED}`, `(?:${IT}|${a('thing')}) (?:is|s|are|re) (?:not|no longer) (?:${NEEDED}|relevant|an issue|a problem)`,
     `${WHO} ${NOT} need (?:${IT}|to)`, `${WHO} ${NOT} need to ${ACT}`, `${WHO} ${NOT} need ${a('thing')}`, '(?:khỏi|không|chẳng|đâu)(?: có)? cần(?: (?:nó|cái đó|việc đó|làm))?', `(?:khỏi|không|chẳng|đâu)(?: có)? cần ${ACT}`, 'khỏi'].map(whole)],
   ['over', [`(?:${IT}|${a('trouble')}) ${BE} ${OVER}${AGO}*`, `(?:(?:${IT}|${a('trouble')}) )?(?:sửa|giải quyết|xử lý)(?: xong)?${AGO_VI}* rồi`].map(whole)],

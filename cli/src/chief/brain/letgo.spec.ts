@@ -4,7 +4,7 @@ import { leaving, letsGo, saysDone } from './letgo.js'
 const sign = { question: 'Put the warning sign up?', options: ['Yes, put it up', 'No, leave it off'], spoken: 'The door sticks. Put the warning sign up?', yes: 0, no: 1, topic: 'Warning sign' }
 
 it.each([
-  'ignore it', 'you can ignore it', 'never mind', 'forget it', 'skip it', 'no need', 'not needed', 'it is not needed any more', "we don't need that", 'that is not necessary', "don't bother", "it's fixed already", "that's solved", 'the door is fixed', 'somebody did it already', "I've sent it already", 'forget the sign, the door is fine',
+  'ignore it', 'you can ignore it', 'never mind', 'forget it', 'no need', 'not needed', 'it is not needed any more', "we don't need that", 'that is not necessary', "don't bother", "it's fixed already", "that's solved", 'the door is fixed', 'somebody did it already', "I've sent it already", 'forget the sign, the door is fine',
   'no sign needed', 'I think the door opens again, so you can ignore it', 'Yeah no, not needed, Docs has one', 'I said it is not needed', 'không cần nữa', 'khỏi cần', 'thôi khỏi', 'kệ nó đi', 'cửa sửa rồi, khỏi cần',
 ])('"%s" lets go of it', (words) => { expect(letsGo(words, sign)).toBe('now') })
 
@@ -56,7 +56,7 @@ it.each([
 ])('"%s" is done, and lets go of it', (words) => { expect([letsGo(words, key), saysDone(words)]).toEqual(['now', true]) })
 it.each(['ignore it', 'not needed', 'the window is fixed', "it's fixed already", 'paste it', 'did you do that already?', 'I want it done', 'I did not do that', 'I never settled that'])('"%s" is not that', (words) => { expect(saysDone(words)).toBe(false) })
 // With more that wait it is for the next one. "This is not needed any more." had gone to its agent (2026-12-29).
-it.each(['skip that one', 'Skip this one.', 'okay, skip that one', 'let us skip that one'])('"%s" lets go of nothing: it stays in the list', (words) => { for (const d of [sign, letter, key]) expect(letsGo(words, d)).toBeUndefined() })
+it.each(['skip that one', 'Skip this one.', 'okay, skip that one', 'let us skip that one', 'skip it', 'skip that', 'bỏ qua', 'bỏ qua cái này'])('"%s" lets go of nothing: it stays in the list', (words) => { for (const d of [sign, letter, key]) expect(letsGo(words, d)).toBeUndefined() })
 it.each(['I settled the rent hours ago', 'I washed it already', 'I will settle that in an hour', 'I settled that with Dana, she pastes it', 'I never settled that', 'I have not done that yet', 'chưa làm nữa'])('"%s" closes nothing', (words) => { expect(letsGo(words, key)).toBeUndefined() })
 
 it('knows the one of two options that leaves it', () => {
