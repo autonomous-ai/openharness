@@ -118,6 +118,11 @@ export async function openDecisions({ folder, reader, model, log, now = Date.now
     return kept
   }
 
+  /** One question has two ids: it is read from the conversation, and a second later from the screen. With nothing written since
+   *  the message it is in, what stands there is still that one. */
+  const isSame = (agent: ChiefAgent, message: number, screen: string): boolean =>
+    agent.state === 'asking' && agent.question !== undefined && (agent.question.id === screen || agent.last <= message)
+
   type Standing = 'waits' | 'away' | 'typed' | 'moved_on' | 'left'
   /** Whether the agent still waits for an answer to its message. `left`: its question went from the screen and no answer has been read. */
   const standing = (agent: ChiefAgent | undefined, message: number, screen?: string): Standing => {
@@ -125,7 +130,7 @@ export async function openDecisions({ folder, reader, model, log, now = Date.now
     if (agent.state === 'gone') return 'moved_on'
     if (agent.person > message) return 'typed'
     if (agent.answered > message) return 'moved_on'
-    if (screen !== undefined && (agent.state !== 'asking' || agent.question?.id !== screen)) return 'left'
+    if (screen !== undefined && !isSame(agent, message, screen)) return 'left'
     return 'waits'
   }
   const waits = (d: Decision): boolean => d.how === undefined
@@ -227,6 +232,9 @@ export async function openDecisions({ folder, reader, model, log, now = Date.now
   const queue = (id: string, landed?: boolean): Promise<void> => work = work.then(() => settle(id, landed)).catch((error) => log(`decisions: one could not be settled: ${errorKind(error)}`))
 
   const unfollow = reader.follow(({ agent }) => {
+    for (const d of decisions.values()) {
+      if (d.agent === agent.id && isOpen(d) && d.screen !== undefined && isSame(agent, d.message, d.screen) && agent.question!.id !== d.screen) save({ ...d, screen: agent.question!.id })
+    }
     // The light first: what became of it is read and written after.
     tell()
     for (const d of decisions.values()) if (isOpen(d) && (d.agent === agent.id || d.also?.some((side) => side.agent === agent.id))) void queue(d.id)

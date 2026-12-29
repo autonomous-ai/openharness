@@ -115,6 +115,27 @@ describe('what no longer waits, with no model', () => {
     expect(decisions.get(d.id)).toMatchObject({ how: 'typed', call: 0 })
   })
 
+  it('stays when its question is read from the screen too, under another id, and goes with the next question', async () => {
+    const question = { text: 'Which drink?', options: ['Tea', 'Coffee'] }
+    const { n } = reader.write(site, 'agent', 'Which drink?\n- Tea\n- Coffee', { state: 'asking', question: { id: 'toolu_1', ...question } })
+    const d = decisions.add({ kind: 'other', agent: site.id, message: n, question: 'Which drink?', options: ['Tea', 'Coffee'], facts: [], spoken: 'Tea or coffee?', pick: 0, why: 'x' })
+    // A second after it was read from the conversation (2026-12-29: amber for one second, and never again).
+    reader.change(site, { question: { id: 'q_1', ...question } })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(lights.at(-1)).toBe(1)
+    expect(decisions.get(d.id)).toMatchObject({ screen: 'q_1' })
+    expect(decisions.get(d.id)!.how).toBeUndefined()
+    // It keeps that through a restart, and through the agent's next line.
+    decisions.stop()
+    decisions = await reopen()
+    reader.write(site, 'tool', 'Bash: ls')
+    expect(decisions.open().map((one) => one.id)).toEqual([d.id])
+    reader.write(site, 'agent', 'Which cup?\n- Big\n- Small', { question: { id: 'q_2', text: 'Which cup?', options: ['Big', 'Small'] } })
+    expect(decisions.open()).toEqual([])
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(decisions.get(d.id)!.how).toBe('moved_on')
+  })
+
   it('is moved on when the question went and nobody answered', async () => {
     const { n } = reader.write(site, 'agent', 'Allow it?', { state: 'asking', question: { id: 'q1', text: 'Allow it?', options: ['Yes', 'No'] } })
     const d = decisions.add({ kind: 'access', agent: site.id, message: n, question: 'Allow it?', options: ['Yes', 'No'], facts: [], spoken: 'Allow it?', pick: 0, why: 'x' })
