@@ -9,7 +9,7 @@
 import { LATER_MS } from './decisions.js'
 import { asksBackground, asksDecided, asksOptions, asksPicture, asksStatus, content, doubts, isNo, isPlainYes, misheard, plain, shortOf, understood, tongueOf, type Tongue } from './heard.js'
 import { soundsNear } from './names.js'
-import { timeIn, whenSaid } from './when.js'
+import { thenSaid, timeIn, whenSaid } from './when.js'
 import type { Decision } from '../types.js'
 
 /** One that waits, as DECISIONS has it, in its order. */
@@ -468,8 +468,7 @@ export function laterSaid(later: readonly string[], until: number, rows: readonl
 }
 /** That it is done, by name, so that one heard wrong is heard. Of none: the time alone. */
 export function offSaid(later: readonly string[], until: number, rows: readonly Waits[], now: number, tongue: Tongue): string {
-  const when = whenSaid(until, now, tongue), these = theseSaid(later, rows, tongue)
-  return tongue === 'vi' ? `[cheerful] Ừ, ${when} sẽ hỏi lại${these && ` về ${these}`}.` : `[cheerful] Okay, I will ask you ${these && `about ${these} `}${when}.`
+  return thenSaid(until, now, tongue, theseSaid(later, rows, tongue))
 }
 /** Of those that their words fit alike: "The button edge, or the button voice?" */
 export function whichTopicSaid(topics: readonly string[], tongue: Tongue): string {

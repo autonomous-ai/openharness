@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { choiceOf } from './choice.js'
 import { against, agrees, answersIt, asksAgain, asksAPerson, asksBackground, asksDecided, asksMore, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, passesOn, type Put, readsAsAnswer, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, usualTongue, viewOf, wantsForMe, within, wrongTongue } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
@@ -276,6 +277,11 @@ it('they take it back in the same breath', () => {
 it('one that is named and was not asked just now is chosen of by its own words alone', () => {
   const video = { question: 'Keep the old video on the start page, or use pictures only?', options: ['Keep the old video', 'Use pictures only'], spoken: 'The new docs page is written. Keep the old video, or use pictures only?' }
   for (const words of ['for the docs page, use the pictures', 'use pictures only for Docs', 'Docs: use the pictures']) expect(chosenOf(video, words, 'Old video Docs'), words).toBe(1)
+  // How it stands chooses nothing, though it has the option's own verb in it: "No, wait" was sent for "that one still waits".
+  const wait = { question: 'Open it to everyone tonight?', spoken: 'It is ready. Open it to everyone tonight?', options: ['Yes, open it', 'No, wait'] }
+  for (const words of ['that one still waits', 'it waits for you', 'it opens at nine', 'Site waits with it', 'nothing waits', 'it still waits']) expect([chosenOf(wait, words, 'Site'), understood(wait, words), choiceOf(wait, words)], words).toEqual([undefined, undefined, undefined])
+  expect([understood(wait, 'no, wait'), choiceOf(wait, 'wait'), understood({ ...wait, options: ['It opens', 'It waits'] }, 'it waits')]).toMatchObject([{ option: 1, sure: true }, { option: 1, sure: true }, { option: 1, sure: true }])
+  for (const words of ['wait with it', 'that one can wait']) expect(chosenOf(wait, words, 'Site'), words).toBe(1)
   expect(chosenOf(video, 'keep the video in Docs', 'Docs')).toBe(0)
   for (const words of ['for the docs page, what about the video', 'how are the pictures in Docs', "don't use the pictures in Docs", 'use the pictures in Docs and publish it', 'the Docs video is old', 'not sure about the pictures']) expect(chosenOf(video, words, 'Old video Docs'), words).toBeUndefined()
 })

@@ -306,7 +306,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
 
   it('"don\'t tell Docs to deploy" tells nobody, and "don\'t open it tonight" is what the agent reads', async () => {
     tries = everyWay(undefined, "don't tell Docs to deploy")
-    expect(await say("don't tell Docs to deploy")).toBe('Okay, that is not sent.')
+    expect(await say("don't tell Docs to deploy")).toBe('That is not sent.')
     expect(devices.sends).toEqual([])
     beta()
     await tap()
@@ -384,7 +384,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
     expect([asked, devices.sends.length]).toEqual([1, 2])
     // Whether it has it, and did it, is what was sent and what it wrote since.
     expect(await say('did Mail stop')).toMatch(/Mail/)
-    expect(await say('did Pumps get it')).toBe('Yes, Pumps has it.')
+    expect(await say('did Pumps get it')).toBe('Pumps has it.')
     expect(await say('did Pumps wait')).toBe("Not that I know. Pumps has your word, and hasn't written since.")
     // Of two or more at once they are asked first.
     expect(await say('tell Site and Docs to stop until tomorrow')).toBe('Both, stop until tomorrow?')
@@ -517,7 +517,7 @@ describe('what ends a whole project, and is none of the options', () => {
     const d = photos()
     await tap()
     await say("let's scrap this project")
-    expect(await say('no')).toBe('Okay. Remove the old photos, or keep them for now?')
+    expect(await say('no')).toBe('Remove the old photos, or keep them for now?')
     expect(devices.sends).toEqual([])
     await say('keep them')
     expect([devices.sends.length, decisions.get(d.id)!.call]).toEqual([1, 1])
@@ -589,7 +589,7 @@ describe('a change of mind just after it was sent, with the next question before
   it('is not sent with their no, and the question is before them again', async () => {
     const { next } = await both()
     await say('no, I meant white')
-    expect(await say('no')).toBe('Okay. Open it to everyone tonight?')
+    expect(await say('no')).toBe('Open it to everyone tonight?')
     expect([devices.sends.length, decisions.get(next.id)!.how]).toEqual([1, undefined])
   })
 

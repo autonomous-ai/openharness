@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aloud, behindSaid, countSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, withoutClaims, type Behind, takesYes } from './speech.js'
+import { aloud, type Behind, behindSaid, countSaid, isAnswerAlone, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, withoutAnswer, withoutClaims } from './speech.js'
 
 it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
   for (const question of ['For the US only?', 'Drop the label?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhãn đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
@@ -110,4 +110,21 @@ describe('what is said aloud', () => {
     expect(questionsIn('Opening it now. For everyone, or only the US?')).toBe('For everyone, or only the US?')
     expect(questionsIn('Opening it now.')).toBe('')
   })
+})
+
+// Two Pros in one office: one Chief hears the other's loudspeaker as its own person. "Not yet. It waits for the price from you." was sent as their no.
+describe('what another Chief in the room would take for an answer is not said in front of anything', () => {
+  it.each([
+    ['No, that one still waits.', 'That one still waits.'], ['Yes, it is live.', 'It is live.'], ['Not yet. It waits for the price from you.', 'It waits for the price from you.'], ['Not yet: Site is busy, and gets it when it finishes.', 'Site is busy, and gets it when it finishes.'],
+    ['Okay, Site knows.', 'Site knows.'], ['Sure. I can wait.', 'I can wait.'], ['All right, at three.', 'At three.'], ['Okay. Sent! Button edge. Order the longer one?', 'Sent! Button edge. Order the longer one?'], ['Site is done. Yes, all of it.', 'Site is done. All of it.'],
+    ['Okay, yes, it is live.', 'It is live.'], ['Exactly! The blue one.', 'The blue one.'], ['Later, then. Two more wait.', 'Two more wait.'], ['Go ahead, I am listening.', 'I am listening.'],
+    ['Ừ, ba giờ nhé.', 'Ba giờ nhé.'], ['Chưa: Site đang bận.', 'Site đang bận.'], ['Rồi, chưa gửi đâu.', 'Chưa gửi đâu.'], ['Dạ, xong rồi ạ, Site chạy tốt.', 'Site chạy tốt.'], ['Được rồi. Còn hai việc.', 'Còn hai việc.'], ['Không cần đâu, nó tự chạy.', 'Nó tự chạy.'], ['Đúng rồi, cái xanh.', 'Cái xanh.'],
+    ['[calm] No, that one still waits.', '[calm] That one still waits.'], ['[cheerful] Okay, at three. [curious] Yes, open it now?', '[cheerful] At three. [curious] Open it now?'],
+  ])('%s', (said, is) => { expect(withoutAnswer(said)).toBe(is); expect(withoutAnswer(is)).toBe(is) })
+  it('and it knows what is nothing else', () => {
+    for (const said of ['Okay.', 'Not yet.', 'Later, then.', 'Yes. No.', 'Ừ.', 'Được rồi.', 'Go ahead!']) expect(isAnswerAlone(said), said).toBe(true)
+    for (const said of ['Sent!', 'It is live.', 'No, it waits.', 'Okay, at three.', '', '…', 'Not yet live.']) expect(isAnswerAlone(said), said).toBe(false)
+  })
+  // What is nothing else is another sentence altogether, and no part of one is taken for it.
+  it.each(['Okay.', 'Yes.', 'Not yet.', 'Later, then.', 'Được, vậy nhé.', 'Ừ.', 'Yes?', 'No problem.', 'Sure thing, Site has it.', 'Nobody needs you.', 'Notes are in.', 'Okay then', 'Not yet live, and Site knows.', 'Later today Site goes on.', 'No. 5 is ready.', 'Có hai việc.', 'Không có gì cần tới.', 'Rồi nhé.', 'Đúng giờ thì nó chạy.', 'It said yes, and then no.', 'Shall I tell Site: yes, open it?', ''])('"%s" stays as it is', (said) => { expect(withoutAnswer(said)).toBe(said) })
 })

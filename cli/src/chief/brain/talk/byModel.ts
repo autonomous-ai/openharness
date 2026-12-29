@@ -10,7 +10,7 @@ import { isGreeting } from '../opening.js'
 import { inWords, wantsTopic } from '../picking.js'
 import { SessionFailed, type Run } from '../session.js'
 import { questionOf } from '../sound.js'
-import { aloud, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, MORE, MOST_LETTERS, notPlain, offersToAsk, once, optionsSaid, plainest, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, tellSaid, tellsNothingNew, whichSaid, wholeSoFar, withoutClaims } from '../speech.js'
+import { aloud, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, MORE, MOST_LETTERS, notPlain, offersToAsk, once, optionsSaid, plainest, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, tellSaid, tellsNothingNew, whichSaid, wholeSoFar, withoutAnswer, withoutClaims } from '../speech.js'
 import { speaksOfIt } from '../could.js'
 import { undoneIn, undoneSaid } from '../undone.js'
 import { loudness } from '../volume.js'
@@ -141,7 +141,7 @@ export function openByModel(talk: Talking): ByModel {
     const early = (soFar: string, besideTool: boolean): void => {
       // Beside a tool, or with a decision before them, it may say what its tool then refuses: those are heard whole first.
       if (turn.spoken || turn.words || besideTool || ((asked || acting || maybe || turn.isRefused) && !did()) || (turn.sent.length > 0 && !turn.left)) return
-      const first = wholeSoFar(soFar).map((one) => withoutClaims(talk.feelings.words(one), { acting: strict || turn.sent.length > 0, ordered: isStated && !turn.sent.length, sentBefore }).text).find((one) => /\p{L}/u.test(one))
+      const first = wholeSoFar(soFar).map((one) => withoutAnswer(withoutClaims(talk.feelings.words(one), { acting: strict || turn.sent.length > 0, ordered: isStated && !turn.sent.length, sentBefore }).text)).find((one) => /\p{L}/u.test(one) && !isAnswerAlone(one))
       if (!first || !mayBegin(first)) return
       turn.words = first
       talk.begin(turn, first, { put: itsView(first) })
@@ -154,7 +154,7 @@ export function openByModel(talk: Talking): ByModel {
       try {
         const reply = await talk.session.ask(words, { begins, timeoutMs: DELIVERY_MS, signal: AbortSignal.any([signal, turn.over.signal]), onText: (soFar, besideTool) => { turn.isWriting ||= soFar.trim() !== ''; early(soFar, besideTool) }, onWords: talk.trace.words?.(turn.step) })
         const heardOf = reply.run ? hearRun(turn, reply.run).said : aloud(reply.text).said
-        const said = withoutClaims(sayable(talk.feelings.words(heardOf ?? ''), 1_000), { acting: strict || turn.sent.length > 0, ordered: isStated && !turn.sent.length, sentBefore })
+        const said = withoutClaims(sayable(withoutAnswer(talk.feelings.words(heardOf ?? '')), 1_000), { acting: strict || turn.sent.length > 0, ordered: isStated && !turn.sent.length, sentBefore })
         for (const claim of said.out) code.push(`took out "${claim}": ${turn.sent.length ? 'what became of it is said by code' : 'nothing was sent or done'}`)
         const text = /^[\s.–—-]*$/.test(said.text) ? '' : said.text
         // Only an empty mark says that it means to be silent: a path, a link or a thought of its own that is left out is an answer that failed.

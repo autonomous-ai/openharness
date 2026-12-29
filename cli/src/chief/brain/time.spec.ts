@@ -30,7 +30,7 @@ describe('when it comes again', () => {
     expect(againAt({ due: at(15) }, undefined, now)).toEqual({ until: now + 3_600_000 })
   })
   it('and that is told in one sentence', () => {
-    expect(dueSaid(Date.parse(at(21)), now, 'en')).toBe("[calm] Sure. It has to be settled tonight at 9, so I'll ask you before that.")
-    expect(dueSaid(Date.parse(at(16, 30)), now, 'en')).toBe("[calm] Sure. It has to be settled in 30 minutes, so I'll ask you before that.")
+    expect(dueSaid(Date.parse(at(21)), now, 'en')).toBe("[calm] It has to be settled tonight at 9, so I'll ask you before that.")
+    expect(dueSaid(Date.parse(at(16, 30)), now, 'en')).toBe("[calm] It has to be settled in 30 minutes, so I'll ask you before that.")
   })
 })

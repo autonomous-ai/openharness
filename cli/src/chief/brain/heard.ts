@@ -220,7 +220,7 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     const exact = optionOf(options, form)
     if (exact !== undefined) return { option: exact, sure: true }
   }
-  if (isQuestion(words) || doubts(words) || wantsForMe(words, options) || (!put && forms(words).some((form) => TO_WHAT.test(form)))) return undefined
+  if (isQuestion(words) || doubts(words) || wantsForMe(words, options) || saysHowItStands(words, options) || (!put && forms(words).some((form) => TO_WHAT.test(form)))) return undefined
   const offered = offers(d.spoken)
   const other = (option: number | undefined): number | undefined => (options.length === 2 && option !== undefined ? 1 - option : undefined)
   const yes = only(options, (option) => YES_OPTION.test(option)), no = only(options, (option) => NO_OPTION.test(option))
@@ -572,12 +572,17 @@ export function isOwnAnswer(words: string, about: string): boolean {
   if (/\b(?:me|us)\b/u.test(words) || readsAsAnswer(words, '') !== 'plain') return false
   return LIMITS.test(`${said.join(' ')} `) || (BEGINS.has(said[0]) && !isForChief(words) && !isOrder(words) && !/^(?:skip|play|send|give|say)$/.test(said[0]) && (LIMITED.test(said.join(' ')) || (saysNot(words) && shares(words, about))))
 }
+/** "That one still waits": the verb of an option, of the thing itself. It tells how it stands, and chooses nothing. */
+export const saysHowItStands = (words: string, options: string[]): boolean => {
+  const said = plain(words).split(' ')
+  return options.some((option) => { const verb = meant(option).find((word) => content(word).length > 0); return verb !== undefined && !said.includes(verb) && (said.includes(`${verb}s`) || said.includes(`${verb}es`)) })
+}
 /**
  * The option these words choose of a decision that was not just asked, but named: "for the docs page, use the pictures". They
  * say nothing that is not its own or in [names], do what one option does, and nothing that is in another alone.
  */
 export function chosenOf(d: Pick<Decision, 'question' | 'options' | 'spoken'>, words: string, names: string): number | undefined {
-  if (isQuestion(words) || doubts(words) || ASKING.test(plain(words)) || wantsForMe(words, d.options)) return undefined
+  if (isQuestion(words) || doubts(words) || ASKING.test(plain(words)) || wantsForMe(words, d.options) || saysHowItStands(words, d.options)) return undefined
   const named = new Set(content(names)), said = content(words).filter((word) => !named.has(word)), about = new Set(content(`${d.question} ${d.spoken}`))
   const own = d.options.map((option) => content(option)), of = own.map((all) => new Set(all))
   if (!said.every((word) => about.has(word) || of.some((one) => one.has(word)))) return undefined

@@ -44,4 +44,4 @@ export function againAt(d: Pick<Decision, 'due'>, theirs: number | undefined, no
   return { until: Math.max(now + 2 * MINUTE, due - Math.min(15 * MINUTE, (due - now) / 3)), due }
 }
 /** Its own time, in one sentence, where that is sooner than they want it. */
-export const dueSaid = (due: number, now: number, tongue: Tongue): string => tongue === 'vi' ? `[calm] Ừ. Việc này phải xong ${whenSaid(due, now, tongue)}, nên trước đó sẽ hỏi lại nhé.` : `[calm] Sure. It has to be settled ${whenSaid(due, now, tongue)}, so I'll ask you before that.`
+export const dueSaid = (due: number, now: number, tongue: Tongue): string => tongue === 'vi' ? `[calm] Việc này phải xong ${whenSaid(due, now, tongue)}, nên trước đó sẽ hỏi lại nhé.` : `[calm] It has to be settled ${whenSaid(due, now, tongue)}, so I'll ask you before that.`

@@ -6,6 +6,7 @@
 import { randomInt } from 'node:crypto'
 import type { ChiefLine, Devices, Trace } from '../types.js'
 import type { Feeling, Feelings } from './feeling.js'
+import { withoutAnswer } from './speech.js'
 
 export interface Clip {
   readonly id: number
@@ -51,7 +52,7 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
       const lines = [...code, ...(ends ? ['the talk is over with it'] : [])]
       let one = on && going.get(on.id)
       if (on && !one) return { clip: on, taken: Promise.resolve(false) }
-      const words = feelings.words(text), felt = feelings.aloud(words, one?.feeling)
+      const words = feelings.words(withoutAnswer(text)), felt = feelings.aloud(words, one?.feeling)
       if (!one) {
         number = (number % 2_147_483_647) + 1
         const step = trace({ kind: 'said', title: `Said: ${felt.text}`, in: felt.text, from, ...(decision && { decision }), ...(lines.length && { code: lines }) })

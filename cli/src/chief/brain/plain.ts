@@ -352,7 +352,7 @@ export function sinceSaid(all: readonly Since[], tongue: Tongue, isDid = false):
     if (state === 'asking') return isVi ? `${has}, và đang hỏi lại.` : `${has}, and ${isOne ? 'asks' : 'ask'} you something now.`
     if (isDid) {
       const isAtIt = state === 'working', your = isVi ? '' : `${who} ${isOne ? 'has' : 'have'} your word`
-      return isVi ? `${isAtIt ? 'Chưa' : 'Chưa thấy'}. ${has}, ${isAtIt ? 'vẫn đang làm' : 'chưa viết gì thêm'}.` : isAtIt ? `Not yet. ${your}, and ${isOne ? 'is' : 'are'} still at work.` : `Not that I know. ${your}, and ${isOne ? 'hasn\'t' : 'haven\'t'} written since.`
+      return isVi ? `${isAtIt ? '' : 'Chưa thấy. '}${has}, ${isAtIt ? 'vẫn đang làm' : 'chưa viết gì thêm'}.` : isAtIt ? `${your}, and ${isOne ? 'is' : 'are'} still at work.` : `Not that I know. ${your}, and ${isOne ? 'hasn\'t' : 'haven\'t'} written since.`
     }
     if (state === 'working') return isVi ? `${has}, đang làm.` : `${has}, and ${isOne ? 'is' : 'are'} at work.`
     return isVi ? `${has}, chưa viết gì thêm.` : `${has}, and ${isOne ? 'hasn\'t' : 'haven\'t'} written since.`

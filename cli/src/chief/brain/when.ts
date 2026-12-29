@@ -99,8 +99,8 @@ const PUTS_OFF = /(?:^| )(?:later|not (?:now|today|yet|tonight|right now)|anothe
 /** They said something of putting it off, or when. Without that no model puts anything off. */
 export const putsOff = (text: string, now: number): boolean => PUTS_OFF.test(plain(text)) || timeIn(text, now) !== undefined
 
-/** What is said to one who wants it brought back at [time]: when, as it was understood. */
-export const thenSaid = (time: number, now: number, tongue: Tongue): string => (tongue === 'vi' ? `[cheerful] Ừ, ${whenSaid(time, now, 'vi')} nhé.` : `[cheerful] Okay, ${whenSaid(time, now, 'en')}.`)
+/** What is said to one who wants it brought back at [time]: when, as it was understood, and [what] by name, so that one heard wrong is heard. */
+export const thenSaid = (time: number, now: number, tongue: Tongue, what = ''): string => { const when = whenSaid(time, now, tongue); return tongue === 'vi' ? `[cheerful] ${when.charAt(0).toUpperCase()}${when.slice(1)} sẽ hỏi lại${what && ` về ${what}`} nhé.` : `[cheerful] I will ask you ${what && `about ${what} `}${when}.` }
 
 /** "Tomorrow at 9", "tonight at 8", "in an hour": as a person says when. */
 export function whenSaid(time: number, now: number, tongue: Tongue): string {

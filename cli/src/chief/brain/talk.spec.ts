@@ -22,8 +22,8 @@ let voices = 0
 
 const RAW = 'just as it is: '
 /** That an agent took it, in one of the ways there are to say so. */
-const WENT = /^(?:Sent!|Done, they have it\.|They have it now\.)$/, WENT_VI = /^(?:Gửi rồi nhé!|Xong, bên đó nhận rồi\.|Bên đó có rồi nhé\.)$/
-const wentTo = (who: string): RegExp => new RegExp(`^(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.|Gửi cho ${who} rồi nhé!|Xong, ${who} nhận rồi\\.|${who} có rồi nhé\\.)$`)
+const WENT = /^(?:Sent!|Done, they have it\.|They have it now\.)$/, WENT_VI = /^(?:Gửi rồi nhé!|Bên đó nhận rồi\.|Bên đó có rồi nhé\.)$/
+const wentTo = (who: string): RegExp => new RegExp(`^(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.|Gửi cho ${who} rồi nhé!|${who} nhận được rồi\\.|${who} có rồi nhé\\.)$`)
 const session: Session = {
   ask: async (text, options = {}) => {
     asked.push(text)
@@ -417,7 +417,7 @@ describe('what the person says', () => {
     took()
     while (decisions.get(beta.id)!.how !== 'said') await new Promise((done) => setImmediate(done))
     await new Promise((done) => setImmediate(done))
-    expect((await say('did Site get my answer')).text).toBe('Yes, Site has it.')
+    expect((await say('did Site get my answer')).text).toBe('Site has it.')
     mind = () => 'Fine.'
     await say('how is Docs')
     expect(asked[0]).toContain('They: "Yes" You: "Sent!"')
@@ -542,20 +542,20 @@ describe('the questions a chief of staff is asked', () => {
     open(site, 'Open the beta to everyone tonight?')
     await tap()
     await say('yes')
-    for (const words of ['did you send it?', 'did you send it yet', 'did it get it', 'has it been sent', 'did Site get it', 'was it delivered']) expect((await say(words)).text, words).toBe('Yes, Site has it.')
-    for (const words of ['đã gửi chưa', 'gửi chưa', 'Site nhận được chưa']) expect((await say(words)).text, words).toBe('Rồi, Site nhận được rồi.')
+    for (const words of ['did you send it?', 'did you send it yet', 'did it get it', 'has it been sent', 'did Site get it', 'was it delivered']) expect((await say(words)).text, words).toBe('Site has it.')
+    for (const words of ['đã gửi chưa', 'gửi chưa', 'Site nhận được chưa']) expect((await say(words)).text, words).toBe('Site nhận được rồi.')
     expect((await say('did Docs get it')).text).toBe('Nothing was sent lately.')
     // Held, it has it only once it is in its conversation.
     devices.taking = async () => ({ ok: true, held: true })
     mind = async () => { await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Wait.', words: 'tell Docs to wait' }); return '-' }
     await say('tell Docs to wait')
-    expect((await say('did you send it')).text).toBe('Not yet: Docs is busy, and gets it when it finishes.')
+    expect((await say('did you send it')).text).toBe('Docs is busy, and gets it when it finishes.')
     await new Promise((done) => setTimeout(done, 2))
     reader.write(docs, 'person', 'Wait.')
-    expect((await say('did you send it')).text).toBe('Yes, Docs has it.')
+    expect((await say('did you send it')).text).toBe('Docs has it.')
     devices.taking = async () => ({ ok: false, reason: 'It has stopped.' })
     await say('tell Docs to wait')
-    expect((await say('did you send it')).text).toBe('No, it did not reach Docs.')
+    expect((await say('did you send it')).text).toBe('It did not reach Docs.')
     expect((await say('what did I decide')).text).toBe('On Site\'s question, you said "yes".')
     // With more to it, it is still the model's.
     mind = () => 'You told Site to open the beta.'
@@ -813,6 +813,16 @@ describe('it begins to speak with its first sentence', () => {
   }
   const said = () => devices.pieces.map(({ text, more }) => [text, more === true])
 
+  // Heard at the next desk "Not yet." is an answer to what that Chief had just asked. So it waits for what comes after it, and is not said.
+  it.each([['Not yet. It', ' waits for the price from you. The rest is done.', 'It waits for the price from you. The rest is done.'], ['No, the price is missing. The r', 'est is done.', 'The price is missing. The rest is done.']])('but never with "%s" alone', async (first, rest, whole) => {
+    const goOn = slow(first, rest)
+    hear('how is Site')
+    await new Promise((done) => setTimeout(done, 30))
+    expect(devices.pieces.map(({ text }) => text)).toEqual(first.startsWith('No,') ? ['The price is missing.'] : [])
+    goOn()
+    await devices.until(() => devices.clips.length > 0)
+    expect(devices.clips.at(-1)!.text).toBe(whole)
+  })
   it('while the rest is still being written (the owner waited 3 to 7 s for the first sound)', async () => {
     const goOn = slow('Site is live since ten. The f', 'irst orders came in.')
     const voice = hear('how is Site')
@@ -1210,7 +1220,7 @@ describe('what the real model did well, and code must not catch (the lead, on Qw
   })
 
   it('a time of theirs puts it off until then, with no model', async () => {
-    for (const [words, said] of [['ask me again tomorrow at nine', 'Okay, tomorrow at 9.'], ['hỏi lại mai 9 giờ', 'Ừ, 9 giờ sáng mai nhé.'], ['remind me in an hour', 'Okay, in an hour.'], ['not now', 'Later, then.']] as const) {
+    for (const [words, said] of [['ask me again tomorrow at nine', 'I will ask you tomorrow at 9.'], ['hỏi lại mai 9 giờ', '9 giờ sáng mai sẽ hỏi lại nhé.'], ['remind me in an hour', 'I will ask you in an hour.'], ['not now', 'Later, then.']] as const) {
       const d = open(docs, 'Keep the old video?', video)
       await tap()
       expect((await say(words)).text).toBe(said)
@@ -1666,7 +1676,7 @@ describe('the name of an agent', () => {
     expect((await say('chip cable should wait')).text).toMatch(wentTo('chief cable'))
     expect(asked[1]).toContain('By "chip cable" they mean chief cable: do not ask whether they do.')
     expect(devices.sends.at(-1)!.agentId).toBe(cable.id)
-    expect((await say('did chip cable get it')).text).toBe('Yes, chief cable has it.')
+    expect((await say('did chip cable get it')).text).toBe('chief cable has it.')
   })
 })
 
@@ -1701,6 +1711,6 @@ describe('what is kept', () => {
     expect(asked[1]).toContain('They: "open the beta"')
     expect(asked[1]).not.toContain('good morning')
     // What was sent from there is known here.
-    expect((await say('did it get there?')).text).toMatch(/^Yes, Site has it\.$/)
+    expect((await say('did it get there?')).text).toMatch(/^Site has it\.$/)
   })
 })

@@ -261,7 +261,7 @@ const ITSELF = OF_ITSELF.map(([what, ways]): [OfItself, RegExp] => [what, new Re
 /** They ask what Chief is, how to use it, how to have it quiet, or when it listens. */
 export const asksOfItself = (words: string): OfItself | undefined => { const said = plain(words); return ITSELF.find(([, way]) => way.test(said))?.[0] }
 const ITS_OWN: Record<OfItself, Record<Tongue, string>> = {
-  there: { en: '[cheerful] Yes, loud and clear.', vi: '[cheerful] Nghe rõ nhé.' },
+  there: { en: '[cheerful] Loud and clear.', vi: '[cheerful] Nghe rõ nhé.' },
   who: { en: "[cheerful] I'm Chief. I read along with your agents, and tell you when one needs you. Ask me how things stand, or say what to tell one of them.", vi: '[cheerful] Chief đây. Các agent làm gì đều đọc cả, cái nào cần quyết là báo ngay. Cứ hỏi tình hình, hoặc nhờ nhắn cho một agent.' },
   how: { en: '[cheerful] Tap the light and just talk. Swipe for what waits on you, or for your agents. Hold the light to keep me quiet.', vi: '[cheerful] Chạm vào đèn rồi cứ nói. Vuốt sang để xem việc đang chờ, hoặc các agent. Giữ đèn là Chief im.' },
   off: { en: '[calm] Hold the light, and I stay quiet until you hold it again. Or say "be quiet", and you have ten minutes.', vi: '[calm] Giữ đèn là im, giữ lần nữa thì nói lại. Hoặc nói "im lặng" để yên mười phút.' },

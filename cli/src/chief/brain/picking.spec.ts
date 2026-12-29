@@ -205,7 +205,7 @@ describe('what is said', () => {
     expect([laterSaid(['d1'], at(1, 9), EN, NOW, 'en'), laterSaid(EN.map(({ id }) => id), at(1, 9), EN, NOW, 'en'), laterSaid(['d0', 'd1'], at(1, 9), VI, NOW, 'vi')]).toEqual(['Ask you about the button edge tomorrow at 9?', 'Ask you about all seven tomorrow at 9?', 'Giá điện thoại và Viền nút, 9 giờ sáng mai hỏi lại nhé?'])
   })
   it('is what was put off, by name, or its time alone', () => {
-    expect([offSaid(['d1'], at(1, 9), EN, NOW, 'en'), offSaid(['d0', 'd1'], at(0, 20), VI, NOW, 'vi'), offSaid([], at(1, 9), EN, NOW, 'en'), offSaid([], at(1, 9), VI, NOW, 'vi')]).toEqual(['[cheerful] Okay, I will ask you about the button edge tomorrow at 9.', '[cheerful] Ừ, 8 giờ tối nay sẽ hỏi lại về Giá điện thoại và Viền nút.', '[cheerful] Okay, I will ask you tomorrow at 9.', '[cheerful] Ừ, 9 giờ sáng mai sẽ hỏi lại.'])
+    expect([offSaid(['d1'], at(1, 9), EN, NOW, 'en'), offSaid(['d0', 'd1'], at(0, 20), VI, NOW, 'vi'), offSaid([], at(1, 9), EN, NOW, 'en'), offSaid([], at(1, 9), VI, NOW, 'vi')]).toEqual(['[cheerful] I will ask you about the button edge tomorrow at 9.', '[cheerful] 8 giờ tối nay sẽ hỏi lại về Giá điện thoại và Viền nút nhé.', '[cheerful] I will ask you tomorrow at 9.', '[cheerful] 9 giờ sáng mai sẽ hỏi lại nhé.'])
   })
   it('is which of two', () => {
     expect([whichTopicSaid(['Button edge', 'Button voice'], 'en'), whichTopicSaid(['Viền nút', 'Giọng nút'], 'vi')]).toEqual(['The button edge, or the button voice?', 'Viền nút, hay Giọng nút?'])

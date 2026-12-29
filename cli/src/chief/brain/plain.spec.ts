@@ -287,14 +287,14 @@ describe('what became of it', () => {
     ['wrote since', [one({ wrote: '**Stopped.** I go on tomorrow at nine.\n\n- the tests are green' })], 'Site has it, and wrote: Stopped.', 'Site nhận rồi, và viết: Stopped.'],
     ['was not told', [one({ sent: undefined, state: 'working' })], "Site wasn't told. It is at work.", 'Chưa nhắn gì cho Site. Nó đang làm.'],
     ['was not told, and failed', [one({ sent: undefined, state: 'failed' })], "Site wasn't told. It stopped on a failure.", 'Chưa nhắn gì cho Site. Nó dừng vì lỗi.'],
-    ['did not get it', [one({ sent: { ok: false } })], 'No, it did not reach Site.', 'Chưa, chưa gửi được cho Site.'],
-    ['gets it later', [one({ sent: { ok: true, held: true }, state: 'working' })], 'Not yet: Site is busy, and gets it when it finishes.', 'Chưa: Site đang bận, làm xong sẽ nhận được.'],
+    ['did not get it', [one({ sent: { ok: false } })], 'It did not reach Site.', 'Chưa gửi được cho Site.'],
+    ['gets it later', [one({ sent: { ok: true, held: true }, state: 'working' })], 'Site is busy, and gets it when it finishes.', 'Site đang bận, làm xong sẽ nhận được.'],
     ['asks', [one({ state: 'asking' })], 'Site has it, and asks you something now.', 'Site nhận rồi, và đang hỏi lại.'],
     ['two alike', [one(), one({ who: 'Docs' })], "Site and Docs have it, and haven't written since.", 'Site và Docs nhận rồi, chưa viết gì thêm.'],
     ['two apart', [one(), one({ who: 'Docs', wrote: 'Held.' })], "Site has it, and hasn't written since. Docs has it, and wrote: Held.", 'Site nhận rồi, chưa viết gì thêm. Docs nhận rồi, và viết: Held.'],
   ])('%s', (_, all, en, vi) => { expect([sinceSaid(all, 'en'), sinceSaid(all, 'vi')]).toEqual([en, vi]) })
-  it('and begins with whether it did it where that is what they ask', () => {
-    expect([sinceSaid([one({ state: 'working' })], 'en', true), sinceSaid([one({ state: 'working' })], 'vi', true)]).toEqual([expect.stringMatching(/^Not yet\. .+ has your word, and is still at work\.$/), expect.stringMatching(/^Chưa\. .+ nhận rồi, vẫn đang làm\.$/)])
+  it('and says whether it did it where that is what they ask', () => {
+    expect([sinceSaid([one({ state: 'working' })], 'en', true), sinceSaid([one({ state: 'working' })], 'vi', true)]).toEqual([expect.stringMatching(/^\S+ has your word, and is still at work\.$/), expect.stringMatching(/^\S+ nhận rồi, vẫn đang làm\.$/)])
     expect(sinceSaid([one({ state: 'idle' })], 'en', true)).toMatch(/^Not that I know\. .+ has your word, and hasn't written since\.$/)
     // What it wrote tells more.
     expect(sinceSaid([one({ state: 'idle', wrote: 'I stopped the cleaning.' })], 'en', true)).toMatch(/I stopped the cleaning/)

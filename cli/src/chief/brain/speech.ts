@@ -18,6 +18,16 @@ export const MOST_LETTERS = 14 * 15
 
 export const sentences = (text: string): string[] => text.match(/[^.!?…]+(?:[.!?…]+(?=\s|$)|[.!?…]+(?=\S)[^.!?…]*)*[.!?…]*/gu)?.map((one) => one.trim()).filter(Boolean) ?? []
 
+/** What another Chief in the room takes for the answer of its own person, right after a question of its own. Two Pros in one office, 2026-12-29. */
+const ANSWERS = 'yes|yep|yeah|no|nope|okay|ok|sure|all right|alright|exactly|correct|absolutely|definitely|indeed|agreed|go ahead|mhm|not yet|not now|later'
+  + '|có|không|ừ|ừm|ờ|được|dạ|vâng|rồi|oke|đúng|chuẩn|chính xác|chưa|xong|đồng ý|để sau|không (?:cần|sao|phải)'
+const IN_FRONT = new RegExp(`(^|[.!?…]\\s+)((?:\\[\\w+\\]\\s*)?)(?:(?:${ANSWERS})(?:,? (?:then|chief|rồi|vậy|thế|đâu|nhé|nha|ạ))*(?:\\s*[,;:–—]\\s*|[.!…]+\\s+))+(?!(?:(?:then|chief|rồi|vậy|thế|đâu|nhé|nha|ạ)[\\s,.!…]*)+$)(?![\\s\\d])(\\p{L})`, 'giu')
+/** [said] with none of these in front of a sentence of it: "No, that one still waits.", "Not yet. It waits for you." Nothing is lost by it, and no other
+ *  Chief sends it as an answer. What is nothing but such a word stays: there is a sentence to be found for that (standby.ts). */
+export const withoutAnswer = (said: string): string => said.replace(IN_FRONT, (_, before: string, mark: string, first: string) => before + mark + first.toUpperCase())
+/** It is nothing but such words. */
+export const isAnswerAlone = (said: string): boolean => /\p{L}/u.test(said) && withoutAnswer(`${said.replace(/[\s.!…]+$/u, '')}. a`) === 'A'
+
 /** What only a computer calls a thing: groups of letters and digits held together (pump-7b2d, SN-2024-0012, e2:e0:00:0c), a
  *  long number, a hash. A model or a version (claude-opus-5-6, UTF-8) is not one. */
 const ID = /\b(?:(?:[\p{L}\p{N}]+[-_:])+(?:[\p{L}\p{N}]*\d[\p{L}\p{N}]*\p{L}[\p{L}\p{N}]*|\p{L}[\p{L}\p{N}]*\d[\p{L}\p{N}]{2,}|\d{3,})(?:[-_:][\p{L}\p{N}]+)*|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}|\d{7,})\b/giu
@@ -185,7 +195,7 @@ const some = (names: string[], and: string, others: (n: number) => string): stri
 /** A few ways to say that an agent has it: the same word every time is dull. "On its way" is said of what nobody has yet. */
 const WENT_TO: Record<Tongue, Array<(who: string) => string>> = {
   en: [(who) => `Sent to ${who}!`, (who) => `Done, it is with ${who}.`, (who) => `It is with ${who} now.`],
-  vi: [(who) => `Gửi cho ${who} rồi nhé!`, (who) => `Xong, ${who} nhận rồi.`, (who) => `${who} có rồi nhé.`],
+  vi: [(who) => `Gửi cho ${who} rồi nhé!`, (who) => `${who} nhận được rồi.`, (who) => `${who} có rồi nhé.`],
 }
 /** What became of what the person decided or ordered in this turn. "Sent" is said of what an agent took, and of nothing else.
  *  [way]: which way to say it, another each time. */
@@ -246,7 +256,7 @@ export function countSaid(topics: string[], b: Behind, tongue: Tongue): string {
   return `${waits}${n <= 3 ? `: ${which}` : `, ${topics[0]} first`}.${more ? ` ${more}` : ''}`
 }
 /** Its agent was told that it is settled already. */
-export const knowsSaid = (name: string, tongue: Tongue): string => (tongue === 'vi' ? `[cheerful] Ừ, ${name} biết rồi nhé.` : `[cheerful] Okay, ${name} knows.`)
+export const knowsSaid = (name: string, tongue: Tongue): string => (tongue === 'vi' ? `[cheerful] ${name} biết rồi nhé.` : `[cheerful] ${name} knows.`)
 /** They take it for one like it that they settled: what this one is, and its question, without what that one was. Undefined where its words
  *  tell of no other. */
 export function anotherSaid(spoken: string, tongue: Tongue): string | undefined {
@@ -289,8 +299,8 @@ export const optionsSaid = (options: string[], tongue: Tongue): string => {
 export function arrivedSaid(last: { who: string[]; how: 'has' | 'held' | 'not' } | undefined, tongue: Tongue): string {
   if (!last) return tongue === 'vi' ? 'Gần đây chưa gửi gì.' : 'Nothing was sent lately.'
   const who = some(last.who, tongue === 'vi' ? 'và' : 'and', (n) => tongue === 'vi' ? `${n} agent khác` : `${n} others`), one = last.who.length === 1
-  if (tongue === 'vi') return last.how === 'has' ? `Rồi, ${who} nhận được rồi.` : last.how === 'held' ? `Chưa: ${who} đang bận, làm xong sẽ nhận được.` : `Chưa, chưa gửi được cho ${who}.`
-  return last.how === 'has' ? `Yes, ${who} ${one ? 'has' : 'have'} it.` : last.how === 'held' ? `Not yet: ${who} ${one ? 'is' : 'are'} busy, and ${one ? 'gets' : 'get'} it when ${one ? 'it finishes' : 'they finish'}.` : `No, it did not reach ${who}.`
+  if (tongue === 'vi') return last.how === 'has' ? `${who} nhận được rồi.` : last.how === 'held' ? `${who} đang bận, làm xong sẽ nhận được.` : `Chưa gửi được cho ${who}.`
+  return last.how === 'has' ? `${who} ${one ? 'has' : 'have'} it.` : last.how === 'held' ? `${who} ${one ? 'is' : 'are'} busy, and ${one ? 'gets' : 'get'} it when ${one ? 'it finishes' : 'they finish'}.` : `It did not reach ${who}.`
 }
 
 /** Up to twelve in words. */
