@@ -14,7 +14,7 @@ import { join as path } from 'node:path'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteJson, jsonObject, readState } from '../../lib/secureState.js'
 import { sawOf } from '../shared/saw.js'
-import type { ChiefAgent, ChiefChange, ChiefMessage, ChiefState, Decision, Log, Reader, Saw, Trace } from '../types.js'
+import type { ChiefAgent, ChiefChange, ChiefMessage, ChiefState, Decision, Log, Reader, Trace } from '../types.js'
 import { bring, join, openFor, settles, type Seen } from './bring.js'
 import { openBetter, type Recall } from './better.js'
 import { alike, isOpen } from './check.js'
@@ -31,7 +31,7 @@ import { checkText, hadToCheck, openMemory, readCover, type Cover } from './unse
 import type { Tongue } from './heard.js'
 import { theirTongue } from './sound.js'
 import { asks, writtenSince } from './still.js'
-import { askedAgain, canBeGiven, sameOption, wasAnswered } from './too.js'
+import { askedToo, isNoMore, sameOption, wasAnswered } from './too.js'
 import { openWaits } from './waits.js'
 import { gist, listed, lookedTitle, lookRules, lookTitle, stopTitle, wrote } from './watched.js'
 
@@ -42,7 +42,8 @@ const AGREE = 2
 /** News is told at most once in this time. */
 export const NEWS_MS = 30 * SECOND
 const LONGEST_WAIT_MS = 5 * MINUTE
-const ASK_MS = 4 * MINUTE
+/** At 25 tokens a second what it may think takes three minutes, and its tools as long again. A talk stops it at any moment. */
+const ASK_MS = 15 * MINUTE
 /** Tokens the session may think in before it answers. */
 export const THINKS = 4_000
 export const BATCH_TOKENS = 60_000
@@ -115,8 +116,6 @@ export interface ThinkOptions {
   /** Chief's pick for a decision that is open, with the person's own past calls beside it (recall.ts). Without one the look's
    *  pick stands. */
   recall?: Recall
-  /** Gives one more agent the answer they gave to [d] (deliver.ts `too`), as [option] of its own. False: it did not take it. */
-  give?: (d: Decision, to: { agent: string; message: number; saw?: Saw }, option: string, from: string) => Promise<boolean>
   /** Every step, whole, for whoever watches. It takes no time of Chief's. */
   trace?: Trace
   now?: () => number
@@ -230,7 +229,7 @@ const rank = (a: ChiefAgent) => (a.state === 'asking' ? 0 : a.state === 'failed'
 /** At a start: those that ask, then those the person wrote to last, then what is newest. */
 const firstAtStart = (a: ChiefAgent, b: ChiefAgent) => Number(b.state === 'asking') - Number(a.state === 'asking') || (Date.parse(b.personAt) || 0) - (Date.parse(a.personAt) || 0) || Date.parse(b.at) - Date.parse(a.at)
 
-export function openThink({ folder, reader, decisions, notes, session, ask, recall, give, log, trace = () => '', now = Date.now, timed = true, checkWaitMs = CHECK_WAIT_MS, from: since, reached }: ThinkOptions): Think {
+export function openThink({ folder, reader, decisions, notes, session, ask, recall, log, trace = () => '', now = Date.now, timed = true, checkWaitMs = CHECK_WAIT_MS, from: since, reached }: ThinkOptions): Think {
   const file = path(folder, READ_FILE)
   const news = new Map<string, News>()
   const looks = new Map<string, Looked>()
@@ -524,17 +523,22 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     if (had?.by === ask.by) return takeOver(l, had, signal)
     l.isKnown = had !== undefined
     let opening: Promise<void> | undefined
-    for (let tries = 0; ; tries++) {
+    /** How often some gave no answer. */
+    let tries = 0
+    for (let isStart = true; ; isStart = false) {
       const { text, theirs: said } = await lookText(l)
       if (signal.aborted) return
       const doubts: string[] = []
       /** Nothing that is still to come changes anything: what runs on is stopped. */
       const enough = new AbortController()
       l.step = trace({ kind: 'look', title: `Looking at ${name}${why === 'again' ? ' a second time' : ''}`, agent: agent.id, ...from(l.cause ?? stops.get(agent.id), l.step), in: text, prompt: LOOK_PROMPT })
-      const since = Date.now()
+      const since = Date.now(), answered = l.answers.length
       const isFirst = agent.state === 'asking' || now() - (Date.parse(agent.personAt) || 0) < THEIRS_MS
+      // Of a second look nearly all say no, and one no is enough. For an agent they wait for all three are asked at once, as the
+      // two that land first tell; for any other a third only where two differ, which is a fifth of the load.
+      const most = !isStart ? LOOKS : why === 'again' ? 1 : isFirst ? LOOKS : AGREE
       const { failed, runs } = await ask.look(text, {
-        first: isFirst, only: NUMBERS.filter((n) => !l.numbers.includes(n)), tries, signal: AbortSignal.any([signal, enough.signal]), words: (run) => trace.words?.(l.step!, run),
+        first: isFirst && why !== 'again', last: why === 'again', only: NUMBERS.filter((n) => !l.numbers.includes(n)).slice(0, most), tries, signal: AbortSignal.any([signal, enough.signal]), words: (run) => trace.words?.(l.step!, run),
         onAnswer(answer, number) {
           if (isSettled(l)) return
           // "It did what they forbade" counts with their own words for it, and with no others.
@@ -559,7 +563,17 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       const yes = would(l).length, count = answers.length
       l.code = [...(text.includes(LEFT_OUT) ? ['Something in its text gives Chief orders. That was left out: no agent gives any.'] : []), ...doubts]
       const isKnown = isSettled(l)
-      if (isKnown && count < LOOKS) l.code.push(why === 'again' ? 'One says no, and all would have to agree: the rest was stopped.' : 'Two agree, so the third was stopped.')
+      if (isKnown && count < LOOKS) {
+        const isCut = failed.includes('cancelled')
+        l.code.push(why === 'again' ? `One says no, and all would have to agree, so ${isCut ? 'the rest was stopped' : 'no other is asked'}.` : `Two agree, so ${isCut ? 'the third was stopped' : 'no third is asked'}.`)
+      }
+      // One round that brings nothing at all is no step on: it counts as one that failed, or it would go on without end.
+      if (!isKnown && !lost.length && count > answered) {
+        const isNext = why === 'again' ? 'One would bring it, so the other two are asked' : 'The two differ, so a third is asked'
+        l.code.push(`${isNext}.`)
+        trace({ ...took, title: `Looked at ${name}: ${isNext.charAt(0).toLowerCase()}${isNext.slice(1)}`, code: l.code })
+        continue
+      }
       // The replay has no time of its own to wait in: it asks three times.
       const isDone = isKnown || (!timed && tries >= 2)
       if (isDone) {
@@ -569,13 +583,14 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       }
       // One that is only slow is asked again at once. One that cannot answer now is left alone for a while, and so is one that
       // still writes something else: an agent's words can make it do so each time, and it was asked without end or pause.
-      const isSlow = lost.every((kind) => kind === 'timeout' || (kind === 'unreadable' && tries < 2))
+      const isSlow = lost.length > 0 && lost.every((kind) => kind === 'timeout' || (kind === 'unreadable' && tries < 2))
       const wait = isSlow ? 0 : Math.min(5 * SECOND * 2 ** tries, LONGEST_WAIT_MS)
       if (!count) mute ??= new Date(now()).toISOString()
       const soFar = [yes && 'one yes', count - yes && 'one no'].filter(Boolean).join(' and ')
       const again = `asked again ${wait ? `in ${wait / SECOND} seconds` : 'at once'}, with more time`
       l.code.push(...lookRules({ would: 0, of: 0, failed: lost, again: false, need: AGREE }), count ? `No answer is no no: with ${soFar} so far, ${LOOKS - count === 1 ? 'the last is' : 'the others are'} ${again}.` : `No look gave an answer: they are ${again}.`)
       trace({ ...took, title: lookedTitle(name, count, LOOKS), code: l.code })
+      tries++
       if (timed && wait) await rest(wait, signal)
       if (signal.aborted) return
     }
@@ -683,23 +698,18 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     }
   }
 
-  /** They answered it a moment ago, for [d]: it has that answer too, or is asked in a few words where that may not be. */
-  const sameAgain = async (it: Seen, d: Decision, own?: string): Promise<{ title?: string; id?: string; code: string[]; asks?: Seen['asks']; by?: Answer }> => {
-    const best = it.answers.find((a) => a.bring && sameOption(d, a) !== undefined)
-    const at = best && sameOption(d, best)
-    if (!best || at === undefined) return { code: [`The check says it is the same choice as ${d.id}, which they answered a moment ago, but code does not find the two alike enough to go by that, so it stands by itself.`] }
-    const names = handles(reader.agents()), option = best.options[at]!, words = flat(d.words || d.options[d.call!]!, 200)
-    if (canBeGiven(d, option) && give) {
-      const [message] = (await reader.read(it.agent.id, { before: it.message + 1, limit: 1 })).filter((m) => m.n === it.message)
-      if (await give(d, { agent: it.agent.id, message: it.message, ...(message && { saw: sawOf(message) }) }, option, '')) {
-        if (own) decisions.close(own, 'moved_on', { outcome: `The same question as ${d.id}, and it has that answer.` })
-        return { title: `${it.name} has the answer to ${d.id} too: ${d.question}`, id: d.id, code: [`They answered the same a moment ago, "${words}", and nothing is lost or let out with it. So it has that answer, as "${option}", and they are not asked twice.`] }
-      }
-      return { code: [`They answered the same in ${d.id} a moment ago, "${words}", but ${it.name} did not take it, so it is asked for by itself.`] }
-    }
+  /** They answered it a moment ago, for [d]: they are asked in one breath whether it goes for this one too. */
+  const sameAgain = async (it: Seen, d: Decision): Promise<{ code: string[]; asks?: Seen['asks']; by?: Answer }> => {
+    const by = it.answers.find((a) => a.bring && sameOption(d, a) !== undefined)
+    const yes = by && sameOption(d, by)
+    if (!by || yes === undefined) return { code: [`The check says it is the same choice as ${d.id}, which they answered a moment ago, but code does not find the two alike enough to go by that, so it stands by itself.`] }
+    const words = flat(d.words || d.options[d.call!]!, 200), other = handles(reader.agents()).get(d.agent) ?? 'the other agent'
+    const textOf = async (agent: string, n: number) => (await reader.read(agent, { before: n + 1, limit: 1 })).find((m) => m.n === n)?.text
+    const [message, first] = [await textOf(it.agent.id, it.message), await textOf(d.agent, d.message)]
+    if (message === undefined || first === undefined || !isNoMore(d, { ...by, message }, by.options[yes]!, first)) return { code: [`They answered the same for ${other} a moment ago, in ${d.id}: "${words}". But more hangs on it here, so it is asked in its own words.`] }
     return {
-      code: [`They answered the same in ${d.id} a moment ago, "${words}". It is a permission, or cannot be taken back, so it is not given to a second agent without their word: they are asked in a few words.`],
-      by: best, asks: { spoken: askedAgain(it.name, names.get(d.agent) ?? 'another agent', best.spoken), yes: at, fact: `What did they say to ${names.get(d.agent) ?? 'the other agent'}? "${words}"` },
+      code: [`They answered the same for ${other} a moment ago, in ${d.id}: "${words}". So they are asked in one breath whether that goes for ${it.name} too.`],
+      by, asks: { spoken: askedToo(it.name, by.options[yes]!, by.spoken), yes, fact: `What did they say to ${other}? "${words}"` },
     }
   }
 
@@ -716,7 +726,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     let d = decisions.get(found.as)
     // They are being asked it, or answer it now: what they say goes for both.
     for (const since = now(); timed && d && isOpen(d) && d.id !== own && decisions.busy(d.id) && now() - since < ANSWERING_MS && !stop.signal.aborted; d = decisions.get(found.as)) await rest(SECOND, stop.signal)
-    if (d && d.id !== own && wasAnswered(d, now())) return sameAgain(it, d, own)
+    if (d && d.id !== own && wasAnswered(d, now())) return sameAgain(it, d)
     if (d && d.id !== own && openFor(d, it.agent.id)) {
       if (own) decisions.close(own, 'moved_on', { outcome: `The same question as ${d.id}.` })
       return { title: `${it.name} asks again what the person has as ${d.id}: ${d.question}`, id: d.id, code: [`The check says it is the same question as ${d.id}, which the person has already.`] }

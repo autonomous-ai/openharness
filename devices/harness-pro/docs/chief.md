@@ -29,11 +29,7 @@ one Chief to the person ([One Chief, every computer](#one-chief-every-computer))
 ## What code decides, never the model
 
 1. "Sent" is said, and the light turns green, only when the delivery answered that the agent took the words.
-2. Chief sends nothing the person did not decide in that same turn of talk. One exception (`brain/too.ts`): an agent that asks
-   the very thing they answered in the last ten minutes gets that answer, as one of its own options, and is told whose
-   question it was. The check says that it is the same, code finds the two alike, and it names a way or a value ("nine
-   dollars"). A permission is for the one agent they gave it to, and so is what deletes, pays for or lets out anything: then
-   they are asked in a few words: "Docs asks the same as Site just did. The same answer there?"
+2. Chief sends nothing the person did not decide in that same turn of talk.
 3. A decision is opened only on a message that is there, from an agent that has had no answer since. It is closed when the
    person answers the agent themselves or the agent moves on.
 4. Chief reads the person's own agents only: never another account's in a shared tab, and never its own two sessions.
@@ -178,7 +174,9 @@ Chief to devices:
   start, every 5 minutes, and once an agent stops at a limit. An account several computers are signed in to is one.
 - **Look.** The model reasons about each agent the moment it finishes, asks, fails or goes in circles: three calls side by
   side, each agent on its own, at most 24 calls at once. They are over once two agree, and the third is stopped then, or with
-  three answers. No answer is no no: a look that ran out of its 150 s is asked again with half as long again, until then. Each says what is left open, whether the person has answered it
+  three answers. For an agent they did not write to in two hours two are asked first, and a third where those differ; at the
+  second look one, and the others only when that would bring it: it is nearly always a no. Those come after all others in the
+  line, and so do Chief's own picks. No answer is no no: a look that ran out of its 150 s is asked again with half as long again, until then. Each says what is left open, whether the person has answered it
   already, and what it needs them for: a choice, their hands (a code, a login, a tap), something it did that they forbade,
   the same failing call again and again, a loss that is still there, or, at a second look, work that nothing will start
   again. One that names none of these brings nothing, and
@@ -211,7 +209,9 @@ Chief to devices:
 - **Chief's own pick** is made once more when a decision is open, with the person's past calls beside the question
   ([Learning](#learning)), and written down before they answer. No look ever sees a past call.
 - **The check** (`brain/unseen.ts`). What no look at one agent can see: the same choice is open for another, or was answered
-  in the last ten minutes, or a message elsewhere settles it. One that they are being asked, or answer now, is waited for. Code finds what could, in the last day's words, which it holds in memory; only then is the model
+  in the last ten minutes, or a message elsewhere settles it. One that they are being asked, or answer now, is waited for.
+  What they have just answered for one agent goes to no other by itself: it is asked in one breath, "Shop asks the same: green
+  too?", and in its own words where more hangs on it there (`brain/too.ts`). Code finds what could, in the last day's words, which it holds in memory; only then is the model
   asked, in one reasoned call, and once more when that gives no answer. What it says is held to the messages, and no answer
   counts as nothing found. What is found after a decision opened takes it back, joined or settled, unless the person is
   hearing it. Of two that open in the same seconds the later one is checked against the earlier.

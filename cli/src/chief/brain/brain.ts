@@ -77,7 +77,6 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
         think: openThink({
           folder, reader, decisions, notes, session: own, ask: asking(model), log, trace, from,
           recall: (d, all, signal) => pickBeside(d, [...decisions.past(), ...all], model, { signal }),
-          give: (d, to, option, from) => delivery.too(d, to, option, from),
           reached(until) {
             to = until
             book.wrote?.()

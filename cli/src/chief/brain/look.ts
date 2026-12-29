@@ -81,10 +81,10 @@ export function readAnswer(text: string): Answer | undefined {
 }
 
 /** One look: one call, one answer, and all that the model made of it, also when that is no answer. */
-export async function lookOnce(text: string, access: LookAccess, { first, signal, system = prompt(LOOK_PROMPT), tries = 0, onWords }: Pick<LookOptions, 'first' | 'signal' | 'system' | 'tries'> & { onWords?: (soFar: string) => void } = {}): Promise<{ answer?: Answer; run: Run; failed?: LookFailed['kind'] }> {
+export async function lookOnce(text: string, access: LookAccess, { first, last, signal, system = prompt(LOOK_PROMPT), tries = 0, onWords }: Pick<LookOptions, 'first' | 'last' | 'signal' | 'system' | 'tries'> & { onWords?: (soFar: string) => void } = {}): Promise<{ answer?: Answer; run: Run; failed?: LookFailed['kind'] }> {
   const from = Date.now()
   try {
-    const { text: out, ...run } = await reason({ system, text, access, thinking: THINKING, maxTokens: MAX_TOKENS, timeoutMs: lookTime(tries), signal, first, onWords })
+    const { text: out, ...run } = await reason({ system, text, access, thinking: THINKING, maxTokens: MAX_TOKENS, timeoutMs: lookTime(tries), signal, first, last, onWords })
     const answer = readAnswer(out)
     return answer ? { answer, run: { ...run, out } } : { run: { ...run, out, failed: 'unreadable' }, failed: 'unreadable' }
   } catch (error) {
@@ -99,6 +99,8 @@ export interface Looks { answers: Answer[]; failed: LookFailed['kind'][]; runs: 
 export interface LookOptions {
   /** Before the looks at others that wait. */
   first?: boolean
+  /** After the looks at all others. */
+  last?: boolean
   signal?: AbortSignal
   /** Which of the three are asked, from 1: those that gave no answer before. All of them when left out. */
   only?: number[]

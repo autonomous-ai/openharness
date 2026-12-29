@@ -7,8 +7,8 @@
  * --since: only the last so many hours or days of it (24h unless said). --every: how often Think takes a turn, by the
  * events' own clock; longer is faster. --all: also what each look said, and what Think wrote.
  */
-import { homedir } from 'node:os'
 import { parseArgs } from 'node:util'
+import { accountHome } from '../../lib/accountHome.js'
 import type { ChiefMessage, Decision } from '../types.js'
 import { clock, readKept, type Kept } from './kept.js'
 import { handles } from './names.js'
@@ -64,7 +64,7 @@ export function summed({ moments, decisions }: Pick<Rehearsal, 'moments' | 'deci
 
 async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: { since: { type: 'string', default: '24h' }, every: { type: 'string', default: '30s' }, all: { type: 'boolean', default: false } } })
-  const folder = positionals[0]?.replace(/^~(?=\/)/, homedir())
+  const folder = positionals[0]?.replace(/^~(?=\/)/, accountHome())
   if (!folder) throw new Error('Name the folder of kept events.')
   const kept = readKept(folder)
   if (!kept.agents.length) throw new Error('No events are kept there.')

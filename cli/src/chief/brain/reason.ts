@@ -35,6 +35,8 @@ export interface Reasoned {
   signal?: AbortSignal
   /** Before those that wait and are not. */
   first?: boolean
+  /** After all the others: nobody waits for it. */
+  last?: boolean
   /** The person waits for it: it begins at once, whoever is in the line. */
   theirs?: boolean
   /** Behind all else that Chief asks of the model: it begins once nothing of that was under way, or waited, for so many ms. */
@@ -78,7 +80,7 @@ export function reason(asked: Reasoned): Promise<Reasoning> {
     const over = (): void => asked.signal?.removeEventListener('abort', cancel)
     const call: Call = { ...asked, resolve: (found) => { over(); resolve(found) }, reject: (error) => { over(); reject(error) } }
     asked.signal?.addEventListener('abort', cancel, { once: true })
-    line(call, asked.first ?? false)
+    line(call)
     begin()
   })
 }
@@ -124,8 +126,10 @@ export function underWay(): () => void {
   }
 }
 
-function line(call: Call, first: boolean): void {
-  const at = first ? waiting.findIndex((one) => !one.first) : -1
+const place = (call: Call): number => (call.isBack ? -1 : 0) + (call.first ? 0 : call.behind !== undefined ? 6 : call.last ? 4 : 2)
+/** By its place, and of one place in the order they came. One that gave way comes before those of its own. */
+function line(call: Call): void {
+  const at = waiting.findIndex((one) => place(one) > place(call))
   waiting.splice(at < 0 ? waiting.length : at, 0, call)
 }
 
@@ -152,7 +156,7 @@ async function run(call: Call): Promise<void> {
   try {
     call.resolve(await once(call, AbortSignal.any([stop.signal, AbortSignal.timeout(call.timeoutMs), ...(call.signal ? [call.signal] : [])])))
   } catch (error) {
-    if (call.isBack && !call.signal?.aborted) line(call, true)
+    if (call.isBack && !call.signal?.aborted) line(call)
     else call.reject(error as Error)
   } finally {
     running.delete(call)

@@ -121,7 +121,7 @@ export async function pickBeside(decision: Decision, all: readonly Decision[], a
   if (!past.length) return undefined
   const ask = async (name: string, text: string, thinking: number): Promise<string> => {
     try {
-      return (await reason({ system: prompt(name), text, access, thinking, maxTokens: thinking + 1_000, timeoutMs: PICK_MS, signal })).text
+      return (await reason({ system: prompt(name), text, access, thinking, maxTokens: thinking + 1_000, timeoutMs: PICK_MS, signal, last: true })).text
     } catch (error) {
       if (error instanceof LookFailed) return ''
       throw error
