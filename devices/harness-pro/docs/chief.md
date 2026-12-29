@@ -154,8 +154,9 @@ terminal to see.
 
 The Pro's hello says `"chief":"v5"`. A computer without Chief never sends `chief.ready`: the light is dim and
 still, a touch on it gets the small "no" movement, DECISIONS is its title alone, and Live works in full. One tap on it
-from before the first `chief.ready` after the Pro or its cable was plugged in waits 3 s for that, and the talk begins with it
-(`talk`, after the `quiet` of a Pro that is set so; from firmware 0.1.6423).
+from before the first `chief.ready` after the Pro or its cable was plugged in waits 10 s for that, and the talk begins with it
+(`talk`, after the `quiet` of a Pro that is set so; from firmware 0.1.6424, 3 s in 0.1.6423): the first time ever Chief takes up
+to 9 s to be there. Where Chief says why it is not there, that was the answer.
 
 Computer to Pro:
 
