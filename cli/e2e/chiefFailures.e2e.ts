@@ -60,7 +60,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
   }
   /** Whether their words went all the same, by code. What is on its way is waited for. */
   const wasSent = async (it: ChiefWorld): Promise<boolean> => {
-    await until('what became of it', () => it.pro.greens > 0 || !/on its way/i.test(it.pro.heard.at(-1)?.text ?? '') || null, 60_000, 50)
+    await until('what became of it', () => it.pro.greens > 0 || (!it.pro.speaking && !/on its way/i.test(it.pro.heard.at(-1)?.text ?? '')) || null, 60_000, 50)
     return it.pro.greens > 0
   }
   /** The light thinks no more: it spoke, or was told there is nothing to say. */
