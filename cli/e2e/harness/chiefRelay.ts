@@ -81,6 +81,9 @@ export class ChiefRelay {
   /** Whether the notes of a project bear out what is to be said of it, where Chief asks the model for that one word (brain/passing.ts): how
    *  likely it is a yes, 0 to 1. Without it the server has no such question, as before. */
   bears?: (sentence: string) => number | { status: number }
+  /** Which option the agent itself proposes, by its letter, where Chief asks the model for that one word (brain/proposes.ts). Without it the
+   *  server has no such question, as before. */
+  proposes?: (question: string) => string
   /** The words it was asked that of. */
   readonly judged: string[] = []
   /** Every request is refused, as with a key that is good no more. */
@@ -133,6 +136,7 @@ export class ChiefRelay {
     if (path.endsWith('/chat/completions') && this.whom && body.includes('Heard now: ')) return this.judge(body, res)
     if (path.endsWith('/chat/completions') && this.reads && body.includes('The ways to answer it:')) return this.read(body, res)
     if (path.endsWith('/chat/completions') && this.bears && body.includes('The sentence: ')) return this.bear(body, res)
+    if (path.endsWith('/chat/completions') && this.proposes && body.includes('The end of what the agent wrote:')) return this.propose(body, res)
     if (!path.endsWith('/messages')) { res.writeHead(404).end('{}'); return }
     const look = new Look(JSON.parse(body) as ModelRequest)
     this.looks.push(look)
@@ -164,6 +168,10 @@ export class ChiefRelay {
   private bear(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }
     this.word(['yes', 'no'], this.bears!(/The sentence: "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? ''), res)
+  }
+  private propose(body: string, res: ServerResponse): void {
+    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }
+    this.word([this.proposes!(/^The question: (.*)$/m.exec(messages.at(-1)!.content)?.[1] ?? ''), '0'], 0.95, res)
   }
   /** One word of the model's, the first of [either] with the likelihood [is]. */
   private word(either: readonly [string, string], is: number | { status: number }, res: ServerResponse): void {
