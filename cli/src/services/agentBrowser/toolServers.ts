@@ -53,6 +53,9 @@ export const TEXT_MS = 1_500
 const TEXT_BACKLOG_BYTES = 1024 * 1024
 /** JSON-RPC's method not found, which an image from before `text` answers before doing anything (browser-tools.mjs). */
 const METHOD_NOT_FOUND = -32601
+/** A method no tool server knows, so every image answers it at once with METHOD_NOT_FOUND and does nothing
+ *  (browser-tools-lib.mjs `answer`): its answer tells only that the tool server reads its lines. */
+const PROBE = 'ping'
 /** How long texts are refused after a tool server exited without ever answering, rather than each starting another. */
 const TEXT_REST_MS = 5_000
 const OWN_MS: Record<string, number> = { browser_navigate: 60_000, browser_wait: 30_000 }
@@ -68,6 +71,8 @@ interface Child {
   process: ToolChild
   /** It answered a line. One that exits after that ended; one that never answered could not start. */
   answered: boolean
+  /** It was asked PROBE. */
+  probed: boolean
   /** It exited, or was ended or killed here: what it says or does after that is nobody's. */
   gone: boolean
   /** The lines written and not answered yet, by id. Each hears its reply, or null when the child goes first. */
@@ -148,15 +153,19 @@ export class ToolServers {
    * method, or another text of the agent still awaited. Any other error, a tool server that goes first, or one that
    * says nothing in time may have inserted it: `unknown`.
    *
-   * A tool server that has not answered a line yet, just started or started again after it went, is started and told
-   * nothing: it may read the text seconds later, after the keys the person typed next (an Enter before it), so the
-   * text goes as keys at once.
+   * A tool server that has not answered a line yet, just started or started again after it went, may read the text
+   * seconds later, after the keys the person typed next (an Enter before it): the text goes as keys at once, and the
+   * tool server is asked PROBE once, so it has answered by the next text without waiting for a window or a command.
    */
   typeText(agentId: string, text: string, at: TextAt): Promise<TextOutcome> {
     return new Promise((resolve) => {
       const server = this.serverOf(agentId)
       if (server.texting) return resolve('refused')
       const child = server.child ?? (Date.now() < server.restUntil ? null : this.childOf(agentId, server))
+      if (child && !child.answered && !child.probed) {
+        child.probed = true
+        this.write(child, PROBE, {}, () => {})
+      }
       if (!child?.answered || child.process.stdin.writableLength > TEXT_BACKLOG_BYTES) return resolve('refused')
       server.texting = true
       const done = (outcome: TextOutcome) => {
@@ -223,7 +232,7 @@ export class ToolServers {
       this.deps.log(`agent browser ${agentId}: its tool server did not start · ${errorKind(error)}`)
       return null
     }
-    const child: Child = { process, answered: false, gone: false, pending: new Map() }
+    const child: Child = { process, answered: false, probed: false, gone: false, pending: new Map() }
     server.child = child
     // A write after the child died fails here; its exit answers what waits.
     process.stdin.on('error', () => {})
