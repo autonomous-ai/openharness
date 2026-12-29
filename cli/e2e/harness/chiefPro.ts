@@ -64,7 +64,7 @@ export interface Heard {
   still: number
 }
 /** A row of DECISIONS. */
-export interface Row { id: string; topic: string; agent: string; /** When it opened, in seconds since 1970. */ since: number; urgent?: boolean }
+export interface Row { id: string; topic: string; agent: string; /** When it opened, in seconds since 1970. */ since?: number; urgent?: boolean }
 export type Over = 'silence' | 'tap' | 'end'
 /** A talk, from its first moment: who began it, and what ended it, when. */
 export interface Talk { by: 'tap' | 'row' | 'chief'; at: number; over?: Over | 'lost' | 'elsewhere'; overAt?: number }
@@ -105,8 +105,9 @@ export class ChiefPro {
   rows: Row[] = []
   lit: string | null = null
   readonly decided: string[] = []
-  /** The screen it shows: the person's own swipes and the side button move it, and nothing else does. */
+  /** The screen it shows. A talk brings the light, and once it is over the glass is back where it was; else only they move it. */
   screen: 'decisions' | 'light' | 'live' = 'light'
+  private cameFrom: ChiefPro['screen'] | null = null
   /** The talk that is on waits for a word until then, and the microphone that is open in it. */
   private until = 0
   private silence?: NodeJS.Timeout
@@ -211,12 +212,14 @@ export class ChiefPro {
   }
   later(): void { this.dial.send({ t: 'chief.control', op: 'later', id: 0 }) }
 
-  /** A tap on a light, the big one or the small one at the top of another screen: what it does goes by what is on. */
+  /** A tap on the light, which they go to first where they are elsewhere: what it does goes by what is on. */
   touch(): void {
+    if (this.screen !== 'light') this.swipe('light')
     if (this.wishes()) return
     this.seen()
     if (this.clip?.began) this.cut()
-    else if (this.mic?.isHeard || (this.thinking && Date.now() - this.paused < LATE_TAP_MS)) this.last('tap')
+    else if (this.mic) this.shutsIt()
+    else if (this.thinking && Date.now() - this.paused < LATE_TAP_MS) this.last('tap')
     else if (this.talk) this.ends('tap')
     else {
       this.begins('tap')
@@ -228,6 +231,7 @@ export class ChiefPro {
       }, LEAD_MS)
     }
   }
+  private shutsIt(): void { if (this.mic?.isHeard) this.last('tap'); else this.ends('tap') }
   /** The microphone is shut for good: what they said is answered, only that opens it again, and with no answer the talk is over. */
   private last(by: Over): void {
     this.dial.send({ t: 'chief.control', op: 'last', id: 0 })
@@ -284,8 +288,12 @@ export class ChiefPro {
   }
   /** Their swipe, or the side button. */
   swipe(screen: ChiefPro['screen']): void {
+    const isLeft = this.screen === 'light' && screen !== 'light'
     this.screen = screen
     this.seen()
+    if (isLeft) this.cameFrom = null
+    // Chief hears them on the light alone. What they said until then is answered.
+    if (isLeft && this.mic) this.shutsIt()
   }
   private get isThere(): boolean { return this.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' }
   private wish = 0
@@ -305,7 +313,11 @@ export class ChiefPro {
     this.dial.send({ t: 'chief.control', op: 'seen', id: 0 })
   }
 
-  private begins(by: Talk['by']): void { this.talks.push({ by, at: Date.now() }) }
+  private begins(by: Talk['by']): void {
+    this.talks.push({ by, at: Date.now() })
+    this.cameFrom = by === 'tap' ? null : by === 'row' ? 'decisions' : this.screen
+    this.screen = 'light'
+  }
   /** The talk is over; [by] is told, but for one that is lost or went on at another Pro, as the computer knows of that itself. */
   private ends(by: Over | 'lost' | 'elsewhere'): void {
     const { talk } = this
@@ -315,6 +327,8 @@ export class ChiefPro {
     this.thinking = this.lit = this.shutBy = null
     this.drop()
     if (!talk) return
+    if (this.cameFrom && this.screen === 'light') this.screen = this.cameFrom
+    this.cameFrom = null
     talk.over = by
     talk.overAt = Date.now()
     if (by !== 'lost' && by !== 'elsewhere') this.dial.send({ t: 'chief.control', op: 'over', id: 0, by })
@@ -399,8 +413,8 @@ export class ChiefPro {
     return uploadId
   }
   /** The microphone opens, and what it hears goes out. In a talk it is open already, and where Chief is speaking or none is on they
-   *  touch the light first. */
-  press(): string {
+   *  touch the light first. [isLoud]: the room goes on after their words, and this Pro hears no pause in it. */
+  press(isLoud = false): string {
     if (this.isTalker) {
       if (!this.mic) this.touch()
       const { mic } = this
@@ -412,6 +426,7 @@ export class ChiefPro {
       // Chief was about to speak: the person comes first.
       if (this.clip && !this.clip.began) this.drop()
       for (const frame of heardClip()) this.dial.audio(frame)
+      if (isLoud) mic.room = setInterval(() => this.dial.audio(Buffer.alloc(200 * 32)), 200)
       return mic.uploadId
     }
     const uploadId = `chief-${++this.uploads}`
@@ -559,7 +574,7 @@ export class ChiefPro {
     const rows = items as Row[], fits = (text: unknown, most: number) => typeof text === 'string' && text !== '' && Buffer.byteLength(text) <= most
     if (at === 0) this.pages = []
     if (!Array.isArray(rows) || rows.length > ROWS.page || (total as number) > ROWS.most || at !== this.pages.length || this.pages.length + rows.length > (total as number)
-      || !rows.every((row) => fits(row.id, ROWS.id) && fits(row.topic, ROWS.words) && fits(row.agent, ROWS.words) && Number.isInteger(row.since))) {
+      || !rows.every((row) => fits(row.id, ROWS.id) && fits(row.topic, ROWS.words) && fits(row.agent, ROWS.words) && (row.since === undefined || Number.isInteger(row.since)))) {
       this.broken.push(`chief.list ${JSON.stringify({ total, at, items })}`)
       return
     }
@@ -572,7 +587,9 @@ export class ChiefPro {
   }
   /** Chief has said it, or has nothing to say: the microphone opens, for [ms] with nobody speaking. */
   private goesOn(ms: number): void {
-    if (ms <= 0) this.ends('silence')
+    // Who went elsewhere has heard it out.
+    if (this.screen !== 'light') this.ends('tap')
+    else if (ms <= 0) this.ends('silence')
     else this.open(ms)
   }
 

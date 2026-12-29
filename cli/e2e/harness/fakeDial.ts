@@ -12,7 +12,7 @@
  */
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -150,25 +150,23 @@ export class FakeDial {
       if (!process.env.CI) TestRunner.getCurrentTest()?.context.skip(SCREEN_IS_ANOTHERS)
       throw new Error(SCREEN_IS_ANOTHERS)
     }
-    const bridge = spawn('python3', [join(here, 'ptyBridge.py')], { stdio: ['pipe', 'pipe', 'pipe'] })
-    const terminal = await new Promise<string>((resolve, reject) => {
+    const path = join(tmpdir(), `e2e-dial-${randomUUID()}`)
+    const bridge = spawn('python3', [join(here, 'ptyBridge.py'), path], { stdio: ['pipe', 'pipe', 'pipe'] })
+    await new Promise<void>((resolve, reject) => {
       let said = ''
       const timer = setTimeout(() => reject(new Error(`the pseudo-terminal did not open: ${said}`)), 10_000)
       bridge.stderr!.on('data', (chunk: Buffer) => {
         said += chunk.toString('utf8')
         const line = said.split('\n')[0]
-        if (said.includes('\n') && line.startsWith('/dev/')) { clearTimeout(timer); resolve(line) }
+        if (said.includes('\n') && line === path) { clearTimeout(timer); resolve() }
       })
       bridge.once('exit', (code) => { clearTimeout(timer); reject(new Error(`the pseudo-terminal bridge exited (${code}): ${said}`)) })
     })
-    // A name that is this dial's alone. The terminal's own is free once it closes, and goes to the next one made on this
-    // computer: a daemon that still looked for this dial would open that one, whatever test it is in, and greet it too.
-    const path = join(tmpdir(), `e2e-dial-${randomUUID()}`)
-    symlinkSync(terminal, path)
     const dial = new FakeDial({
       // A frame heard while close() lets the bridge go is still answered (a ping's pong); its ended input takes nothing.
       write: (bytes) => { if (bridge.stdin!.writable) bridge.stdin!.write(bytes) },
       close: async () => {
+        // First its name, so that nobody opens it as it goes.
         rmSync(path, { force: true })
         if (bridge.exitCode !== null) return
         const exited = new Promise<void>((done) => bridge.once('exit', () => done()))

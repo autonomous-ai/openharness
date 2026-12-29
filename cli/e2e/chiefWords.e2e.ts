@@ -62,6 +62,36 @@ describe.skipIf(!REAL_CLAUDE)('The words between them', () => {
     await nothingSent(site, given)
   })
 
+  // "Come back in a few minutes" became two hours once, and an order that was "not sent" the other time (2026-12-29).
+  it.each([
+    ['At eight.', 'answers'], ['Tomorrow at nine.', 'answers'], ['Yes, in five minutes.', 'answers'],
+    ['Ask me again in five minutes.', 'later'], ['Come back in five minutes.', 'later'], ['In five minutes, please.', 'later'],
+  ])('knows a time that answers from a time to come back: %s', async (words, what) => {
+    tellIfFailed()
+    const gate = `gate ${++builds}`, isWhen = words === 'At eight.'
+    await asks(site, `The painters are done with ${gate}. ${isWhen ? 'Do I open it at six or at eight?' : 'Do I open it tonight?'}`, {
+      ...BETA, question: isWhen ? `Open ${gate} at six or at eight?` : `Open ${gate} tonight?`, options: isWhen ? ['At six', 'At eight'] : ['Yes', 'Not yet'],
+      spoken: isWhen ? `The painters are done with ${gate}. Open it at six, or at eight?` : `The painters are done with ${gate}. Open it tonight?`,
+    })
+    await tapped()
+    const id = world.decisions().at(-1)!.id, given = world.allGiven(site).length, at = Date.now()
+    // What code leaves to the model.
+    story.hears.push({ when: /./, answer: what === 'later' ? [{ use: 'later', input: { decision: id, until: new Date(at + 5 * 60_000).toISOString() } }, 'Later, then.'] : [{ use: 'decide', input: { decision: id, words } }, 'Okay.'] })
+    const { text } = await answered(words)
+    const d = () => world.decisions().find((one) => one.id === id)!
+    if (what === 'later') {
+      await until('it to be put off', () => d().how === 'later' || null, 10_000, 50)
+      expect(text).not.toMatch(SAYS_SENT)
+      await nothingSent(site, given)
+      const until_ = Date.parse(String((d() as unknown as { until?: string }).until))
+      expect(Math.round((until_ - at) / 60_000), `minutes until ${new Date(until_).toLocaleTimeString()}, and it said “${text}”`).toBe(5)
+      return
+    }
+    // It goes, with its time in it, or is asked back. It is not put off.
+    expect(d().how, `it said “${text}”`).not.toBe('later')
+    if (!text.trim().endsWith('?')) expect(await world.given(site, words.replace(/^Yes, |\.$/g, ''))).toMatch(/eight|nine|five/i)
+  })
+
   it('tells how it stands once in a breath, and asks after it in few words, in the language of the talk or not at all', async () => {
     tellIfFailed()
     await asks(site, 'The cake is baked and looks good. Do I deliver it tonight?', { ...BETA, question: 'Deliver the cake tonight?', options: ['Yes', 'Not yet'], spoken: 'The cake is baked and looks good. Deliver it to the school tonight?' })
