@@ -5,7 +5,8 @@
  * and the keys only their prefix gives away. Ordinary words and code stay as they are: `token: string`,
  * `max_tokens=4096` and `password = getPassword()` say nothing secret.
  *
- * Every pattern starts at a word it looks for and is bounded, so a long text costs its length.
+ * Every pattern starts at a word it looks for and is bounded, so a long text costs its length. What comes out is in one
+ * spelling (NFC): Vietnamese has two, and a word is only found in the one it is looked for in.
  */
 import { maskSecrets } from '../../lib/secretMask.js'
 
@@ -31,18 +32,35 @@ const SHAPES = new RegExp([
 const AWS_SECRET = /(?<=[([<,;|])[A-Za-z\d+][A-Za-z\d/+]{39}(?=[)\]>,;|])/g
 const SLACK_HOOK = /(hooks\.slack\.com\/(?:services|workflows|triggers)\/)[\w/-]{20,}/g
 
+/** A signed token whose three parts were wrapped onto lines of their own. */
+const JWT_APART = /(?<![\w-])eyJ[\w-]{8,2000}\s{0,3}\.\s{0,3}eyJ[\w-]{6,4000}(?:\s{0,3}\.\s{0,3}[\w-]{10,1000})?/g
+/** In an address: a token in the place of its user, and a password with a `/` or a `#` in it. A port is none. */
+const URL_USER = /(\b[a-z][\w+.-]{1,20}:\/\/)([\w.~-]{20,400})(?=(?::[^\s/@"'<>]{0,100})?@[\w[])/gi
+const URL_PASSWORD = /(\b[a-z][\w+.-]{1,20}:\/\/[^\s/:@"'<>]{0,100}:)(?!\d{1,5}(?:[/?#]|$)|\[secret\])([^\s"'<>`]{3,200})(?=@[\w[][\w.:[\]-]*(?:[/?#\s"'<>`),]|$))/gi
+/** "Basic" and a user with a password, as base64. */
+const BASIC = /(\bbasic\s{1,3})([A-Za-z\d+/]{6,}={0,2})(?![\w+/=])/gi
+
 const QUOTED = String.raw`"(?:[^"\\\n]|\\.){3,400}"|'(?:[^'\\\n]|\\.){3,400}'|${'`[^`\\n]{3,400}`'}`
 const PASSWORD = 'pass(?:word|wd|phrase|code)|pwd'
 const KEY = 'secret|token(?!i[sz])|credential|signature|(?:api|access|private|account|encryption|signing|master|auth|license|service|webhook|client|shared)[ _-]?(?:access[ _-]?)?key'
 /** `<name> = <value>`, `"<name>": "<value>"`, `<name> => <value>`; the name may go on (`token_v2`, `PASSWORD_PROD`). */
 const NAMED = new RegExp(String.raw`((?:${PASSWORD}|${KEY}|\bsig\b)\w{0,40})(["'${'`'}]?\]?\s{0,3}(?:=>|:=|[:=])\s{0,3})(${QUOTED}|[^\s"'${'`'},;<>{}()[\]]{3,400})`, 'gi')
+/** `OPENAI_KEY=…`, `DB_PASS=…`, as a shell or an .env file sets it. */
+const SET = new RegExp(String.raw`((?<![A-Za-z0-9_])[A-Z][A-Z0-9_]{0,60}_(KEY|PASS|PW|PSW)=)(${QUOTED}|[^\s"'${'`'};|&<>()]{3,400})`, 'g')
+/** `\"password\":\"…\"`: JSON inside a string, as a call's input holds it. */
+const ESCAPED = new RegExp(String.raw`((?:${PASSWORD}|${KEY})\w{0,40})(\\{1,3}"\s{0,3}:\s{0,3}\\{1,3}")((?:[^"\\\n]|\\\\[^"]){3,400})(?=\\{1,3}")`, 'gi')
+/** `password: |` and the lines under it; `<password>…</password>`; `| password | … |`; a line of a .netrc. */
+const BLOCK = new RegExp(String.raw`((?:${PASSWORD}|${KEY})\w{0,40}["']?\s{0,3}:\s{0,3}[|>][+-]?\d?[^\S\n]{0,8}\n)((?:[^\S\n]{1,40}\S[^\n]{0,2000}(?:\n|$)){1,60})`, 'gi')
+const TAG = new RegExp(String.raw`(<(?:[\w-]{1,30}:)?((?:${PASSWORD}|${KEY})\w{0,40})(?:\s[^<>]{0,200})?>)([^<>\s]{3,400})(?=</)`, 'gi')
+const CELL = new RegExp(String.raw`(\|[^\S\n]{0,40}[*${'`'}]{0,2}((?:${PASSWORD}|${KEY})\w{0,40})[*${'`'}]{0,2}[^\S\n]{0,40}\|[^\S\n]{0,40}${'`'}?)([^|\s${'`'}]{3,400})(?=${'`'}?[^\S\n]{0,40}\|)`, 'gi')
+const NETRC = /(\bmachine\s{1,3}\S{1,200}\s{1,3}login\s{1,3}\S{1,200}\s{1,3}password\s{1,3})(\S{3,200})/gi
 /** `--password <value>`, `-token=<value>`. */
 const FLAG = new RegExp(String.raw`((?<![\w-])--?[\w-]{0,30}(?:${PASSWORD}|token|secret|api-?key|access-?key)(?:\s{1,3}|=))(?!-)(${QUOTED}|[^\s"'|;&]{3,400})`, 'gi')
 /** `IDENTIFIED BY '…'`, `PASSWORD '…'`; and what a person says: `the password is hunter2`, `mật khẩu là …`. */
 const SQL = /(\b(?:identified\s{1,3}by|password)\s{1,3})('[^'\n]{3,200}'|"[^"\n]{3,200}")/gi
-const SPOKEN = /((?:\b(?:password|passcode|passphrase)|mật khẩu)\s{1,3}(?:is|was|là)\s{1,3})(["'`]?[^\s"'`]*\d[^\s"'`]*)/gi
-/** A user and a password on a command line: `curl -u name:…`, `mysql -p…`, `sshpass -p …`. */
-const COMMANDS = /(\bcurl\b[^\n]{0,300}?\s(?:-u|--user)[ =]?["']?[^\s:"']{1,100}:|\bmysql\w{0,8}\b[^\n]{0,200}?\s-p(?=\S)|\bsshpass\s{1,3}-p\s{0,3})("[^"\n]+"|'[^'\n]+'|[^\s"']{3,200})/g
+const SPOKEN = /((?:(?:\b(?:password|passcode|passphrase)|mật khẩu)\s{1,3}(?:is|was|là)(?:\s{0,3}:)?|mật khẩu\s{0,3}:)\s{1,3})(["'`]?[^\s"'`]*\d[^\s"'`]*)/gi
+/** A user and a password on a command line: `curl -u name:…`, `mysql -p…`, `sshpass -p …`, `docker login -p …`, `redis-cli -a …`. */
+const COMMANDS = /(\bdocker\b[^\n]{0,200}?\slogin\b[^\n]{0,200}?\s-p[ =]?|\bredis-cli\b[^\n]{0,200}?\s-a\s{0,3}|\bcurl\b[^\n]{0,300}?\s(?:-u|--user)[ =]?["']?[^\s:"']{1,100}:|\bmysql\w{0,8}\b[^\n]{0,200}?\s-p(?=\S)|\bsshpass\s{1,3}-p\s{0,3})("[^"\n]+"|'[^'\n]+'|[^\s"']{3,200})/g
 const COOKIE = /(\bcookie["']?\s{0,3}:\s{0,3}["']?)([^\n"']{8,4000})/gi
 const SHORT_BEARER = /(\bbearer\s{1,3})([\w.~+/=-]{8,15})(?![\w.~+/=-])/gi
 
@@ -87,10 +105,29 @@ function isSecret(name: string, sign: string, given: string, before: string, aft
   return isMade(value, isQuoted ? 0.1 : 0.2)
 }
 
+/** A value that stands under the name of a password: no word that says what goes there. */
+const isPassword = (value: string): boolean => !WORD.test(value) && !REFERENCE.test(value) && !/^[\p{L}'’-]+$/u.test(value)
+/** One under [name], where nothing else tells it from a word: a password's, or what a machine made. */
+const isUnder = (name: string, value: string): boolean => (/^pass|^pwd/i.test(name) ? isPassword(value) : !WORD.test(value) && !REFERENCE.test(value) && isMade(value, 0.1))
+/** Whether base64 [value] is a user and a password. */
+const isPair = (value: string): boolean => /^[\x20-\x7e]{1,200}:[\x20-\x7e]{1,200}$/.test(Buffer.from(value, 'base64').toString('latin1'))
+const masked = (given: string): string => `${quote(given)}${MASK}${quote(given)}`
+
 /** [text] with each key, token and password in it replaced by `[secret]`. */
 export function redact(text: string): string {
-  return maskSecrets(text).text
+  return maskSecrets(text.normalize('NFC').replace(JWT_APART, MASK).replace(URL_PASSWORD, `$1${MASK}`)).text
     .replace(SHAPES, MASK)
+    .replace(URL_USER, (all, head: string, user: string) => (isMade(user, 0.1) ? head + MASK : all))
+    .replace(BASIC, (all, head: string, value: string) => (isPair(value) ? head + MASK : all))
+    .replace(BLOCK, (all, head: string, lines: string) => (/^\s*\[secret\]\s*$/.test(lines) ? all : `${head}${/^\s*/.exec(lines)![0]}${MASK}${lines.endsWith('\n') ? '\n' : ''}`))
+    .replace(ESCAPED, (all, name: string, sign: string, value: string) => (isUnder(name, value) ? `${name}${sign}${MASK}` : all))
+    .replace(TAG, (all, head: string, name: string, value: string) => (isUnder(name, value) ? head + MASK : all))
+    .replace(CELL, (all, head: string, name: string, value: string) => (isUnder(name, value) ? head + MASK : all))
+    .replace(NETRC, `$1${MASK}`)
+    .replace(SET, (all, head: string, kind: string, given: string) => {
+      const value = unquoted(given), isFree = !WORD.test(value) && !REFERENCE.test(value)
+      return isFree && (kind === 'KEY' ? value.length >= 16 && isMade(value, 0.1) : !/^\d{1,4}$/.test(value)) ? head + masked(given) : all
+    })
     .replace(AWS_SECRET, (key) => (isMade(key, 0.2) ? MASK : key))
     .replace(SLACK_HOOK, `$1${MASK}`)
     .replace(COOKIE, (_all, head: string, cookies: string) => head + cookies.replace(/=([^;\s=]{8,})/g, (whole, value: string) => value.length >= 20 || isMade(value, 0.1) ? `=${MASK}` : whole))

@@ -85,6 +85,37 @@ describe('a value under a name that says what it is', () => {
   ])('%s', (text, clean) => { expect(redact(text)).toBe(clean) })
 })
 
+/** The rest of each stays as it was, but for what [clean] says. */
+describe('wherever it stands', () => {
+  const basic = Buffer.from('me:abc12').toString('base64'), jwt = [fake('eyJhbGciOiJ', 'IUzI1NiJ9'), fake('eyJzdWIiOi', 'JmYWtlIn0'), fake('ZmFrZS1zaW', 'duYXR1cmVhYmM')]
+  it.each([
+    [`https://${HEX}@git.example/x.git`, 'https://[secret]@git.example/x.git'],
+    [`https://${HEX}:x-oauth-basic@git.example/x`, 'https://[secret]:[secret]@git.example/x'],
+    ['postgres://app:pa/hunter22x@db/x', 'postgres://app:[secret]@db/x'],
+    ['postgres://app:pa#hunter22x@db/x', 'postgres://app:[secret]@db/x'],
+    [`OPENAI_KEY=${HEX}`, 'OPENAI_KEY=[secret]'],
+    ['MONGO_PASS=hunter22x', 'MONGO_PASS=[secret]'],
+    ['export DB_PW="hunter22x"', 'export DB_PW="[secret]"'],
+    [String.raw`{\"user\":\"me\",\"password\":\"hunter22x\",\"n\":1}`, String.raw`{\"user\":\"me\",\"password\":\"[secret]\",\"n\":1}`],
+    [String.raw`{\"apiKey\": \"${HEX}\"}`, String.raw`{\"apiKey\": \"[secret]\"}`],
+    ['password: |\n  hunter22x\n  and more\nuser: me', 'password: |\n  [secret]\nuser: me'],
+    ['<password>hunter22x</password>', '<password>[secret]</password>'],
+    ['| password | hunter22x |', '| password | [secret] |'],
+    ['machine h login me password hunter22x', 'machine h login me password [secret]'],
+    ['docker login -u me -p hunter22x', 'docker login -u me -p [secret]'],
+    ['redis-cli -a hunter22x ping', 'redis-cli -a [secret] ping'],
+    [`Authorization: Basic ${basic}`, 'Authorization: Basic [secret]'],
+    [`${jwt[0]}\n.${jwt[1]}.\n${jwt[2]}`, '[secret]'],
+    ['my password is: hunter22x', 'my password is: [secret]'],
+    ['mật khẩu: hunter22x', 'mật khẩu: [secret]'],
+    ['mật khẩu: hunter22x'.normalize('NFD'), 'mật khẩu: [secret]'],
+  ])('%s', (text, clean) => { expect(redact(text)).toBe(clean) })
+})
+
+it('is one spelling, whatever way its accents were written', () => {
+  expect(redact('mở bản thử'.normalize('NFD'))).toBe('mở bản thử'.normalize('NFC'))
+})
+
 it.each([
   'token: string', 'password?: string', 'apiKey: process.env.API_KEY', 'const password = getPassword()', 'password: hashedPassword',
   'const token = await getToken()', 'max_tokens=4096', 'tokens: 300,000', 'TOKEN_LIMIT=300000', 'token_expires: 2026-12-29T09:22:00Z',
@@ -92,7 +123,9 @@ it.each([
   'harness remote-password status', 'const TOKEN_FLAG = \'--token-file\'', 'sig: Uint8Array): boolean', 'password=$DB_PASSWORD', 'password: ${{ secrets.DB }}',
   'if (user.password == null) return', 'tokenize=\'unicode61\'', 'signature: (a: string) => void', 'x.password = record', 'password: same ? old : next',
   'commit 28f23a7ce4e1b0c55aa1f0e4c3a9d1b2c3d4e5f6 is on the branch', 'id 0b9c1f7e-2f64-4c1e-9a3b-0d5c7e8f9a10', '/var/folders/7x/abcdefgh/T/run.log',
-  '31 of 31 checks pass: ship it tonight?', 'const { data, error } = await fetch(`/api/keys/${id}`)', 'Merge gate: 31/31 xanh, em đẩy bản mới lên nhé anh.',
+  '31 of 31 checks pass: ship it tonight?', 'https://user@host.example/x', 'http://localhost:8080/path/@scope/pkg', 'https://registry.example:443/@types/node', 'git@github.com:me/x.git', 'ssh://git@host/x',
+  'SORT_KEY=name', 'CACHE_KEY=users:list', 'TESTS_PASS=31', 'PRIMARY_KEY=id', 'FIRST_PASS=true', 'password: >-', '<password>required</password>', '| password | string |', '| Password | Reset flow |', '| token | what it is |', 'Basic information', 'basic knowledge of it',
+  'docker login -u me --password-stdin', 'redis-cli -h host ping', 'mật khẩu: để trống', 'the password is: whatever you like', 'machine learning login page', String.raw`{\"password\":\"\"}`, 'const { data, error } = await fetch(`/api/keys/${id}`)', 'Merge gate: 31/31 xanh, em đẩy bản mới lên nhé anh.',
 ])('leaves ordinary words and code as they are: %s', (text) => { expect(redact(text)).toBe(text) })
 
 it('says the same of a text it has been through', () => {
