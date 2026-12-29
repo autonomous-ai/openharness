@@ -321,7 +321,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       }
       if (picked === undefined) return no(`option is one of: ${d.options.map((option) => `"${option}"`).join(', ')}. Leave it out when they want something else. Nothing was sent.`)
       // "They want it open" went as "Yes, open it", by the model, after 7 s (2026-12-29).
-      if (asked && !said.turn.isOffered && exact === undefined && tellsOfOthers(said.turn.heard)) return no(`"${said.turn.heard}" tells how it is, or what others want, and not what they want themselves. Nothing was sent. Ask them, in one short question, whether they want that too.`)
+      if (asked && !said.turn.isOffered && exact === undefined && tellsOfOthers(said.turn.heard, typeof understood(d, 'yes') === 'object')) return no(`"${said.turn.heard}" tells how it is, or what others want, and not what they want themselves. Nothing was sent. Ask them, in one short question, whether they want that too.`)
       // Their own words, and they say nothing of what was asked: they were for somebody else, or nobody can follow them.
       if (asked && picked === null && !said.turn.isOffered && !isYesOrNo(words) && answersIt(said.turn.heard, d) === false && !shares(words, await near(d))) {
         // "Use the birds instead" may be what they want: that is asked. What does not even begin as an answer gets nothing.

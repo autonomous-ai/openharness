@@ -113,3 +113,13 @@ it.each(["that's fine with me", 'it is fine, open it', 'they want it, so open it
   const text = await say(words); if (!OUT().length && /\?$/.test(text)) await say('yes')
   expect(OUT()).toHaveLength(1)
 })
+const greens = (): Promise<Decision> => asks_('Dark green or light green for the box?', ['Dark green', 'Light green'], undefined, undefined, 'The box needs a colour. Dark green, or light green?')
+it.each(['dark green is nicer', "it's the dark green one", 'the dark green was my first thought', 'dark green is what I had in mind', 'mine is the dark green'])('W8 of two things "%s" is their choice', async (words) => {
+  await greens(); takesIt('Dark green')
+  const text = await say(words); if (!OUT().length && /\?$/.test(text)) { expect(text).toMatch(/dark green/i); await say('yes') }
+  expect(OUT().join()).toMatch(/Dark green/i)
+})
+it.each(['they want dark green', 'everybody likes the dark green', 'Docs said dark green', 'she thinks dark green is nicer'])('W9 and "%s" is that of others', async (words) => {
+  await greens(); takesIt('Dark green')
+  expect(await say(words)).toMatch(/\?$/); expect(OUT()).toEqual([])
+})
