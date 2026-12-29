@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -61,6 +61,22 @@ describe('the steps', () => {
     expect(told).toHaveLength(count)
   })
 
+  it('goes on by itself when the folder was away for a while, with every day that is in it', async () => {
+    write({ id: 'a', at: '2026-12-26T10:00:00.000Z', kind: 'said', title: '' }, { id: 'b', at: '2026-12-27T10:00:00.000Z', kind: 'said', title: '' }, { id: 'c', at: '2026-12-28T10:00:00.000Z', kind: 'said', title: '' }, { id: 'd', at: '2026-12-29T10:00:00.000Z', kind: 'said', title: '' })
+    state(agent())
+    const one = await watcher()
+    const told: News[] = []
+    one.follow((news) => told.push(news))
+    renameSync(folder, `${folder}.away`)
+    await vi.waitFor(() => expect(told.at(-1)).toMatchObject({ again: true, now: { steps: 0, agents: [] } }), { timeout: 5_000 })
+    const before = told.length
+    renameSync(`${folder}.away`, folder)
+    await vi.waitFor(() => expect(told.slice(before).some((news) => news.again && news.now?.steps === 4 && news.now.agents.length === 1)).toBe(true), { timeout: 5_000 })
+    // And what comes then is told as before.
+    write({ id: 'e', at: '2026-12-29T10:01:00.000Z', kind: 'said', title: '' })
+    await vi.waitFor(() => expect(told.at(-1)?.steps?.map((step) => step.id)).toEqual(['e']), { timeout: 5_000 })
+  })
+
   it('begins before Chief ever ran, and lets all of it go when Chief forgets', async () => {
     const none = join(folder, 'none')
     const one = await watcher(none)
@@ -87,6 +103,25 @@ describe('how it stands', () => {
     expect(stands).toMatchObject({ chief: 'ready', looking: 1, model: { middle: 9_000, slowest: 9_000, calls: 2, failed: 1 }, computers: [{ name: 'Studio', reachable: true }] })
     expect(stands.waiting.map((one) => one.id)).toEqual(['d1'])
     expect(stands.agents.map((one) => [one.name, one.why.is])).toEqual([['site', 'waits']])
+  })
+
+  it('says what is under way, and what was said last with the time it took', async () => {
+    const at = (back: number) => new Date(Date.now() - back).toISOString()
+    tellRunning(folder, { since: at(100_000), doing: 'ready' })
+    write({ id: 'old', at: at(200_000), kind: 'look', title: 'Looking', agent: 'a9' },
+      { id: 'h', at: at(60_000), kind: 'heard', title: 'They said: how is it', in: 'how is it', ms: 3_000, spent: [{ what: 'They spoke', ms: 2_000 }, { what: 'Their words made out', ms: 1_000 }] },
+      { id: 't', at: at(57_000), kind: 'talk', title: 'Answered', from: ['h'], ms: 2_000, runs: [{ out: 'Fine.', ms: 2_000, first: 1_500 }] },
+      { id: 's', at: at(55_000), kind: 'said', title: 'Said: Fine.', in: 'Fine.', from: ['t'], ms: 3_000, spent: [{ what: 'Its voice made', ms: 800 }, { what: 'Sent to the Pro', ms: 200 }] },
+      { id: 'n', at: at(50_000), kind: 'said', title: 'Not said: One more', in: 'One more', from: ['t'] },
+      { id: 'l', at: at(2_000), kind: 'look', title: 'Looking', agent: 'a1' }, { id: 'm', at: at(1_000), kind: 'heard', title: 'Listening' })
+    const one = await watcher()
+    const stands = await ask<'now'>(one, { get: 'now' })
+    expect(stands.doing.map((step) => step.id)).toEqual(['l', 'm'])
+    expect(stands.exchange).toMatchObject({ heard: { words: 'how is it' }, said: { words: 'Fine.' }, took: { ms: 4_000 } })
+    for (const id of ['h', 't', 's']) expect((await ask<'step'>(one, { get: 'step', id })).took?.ms).toBe(4_000)
+    // They go on: the words are there, and no answer yet.
+    write({ id: 'm', title: 'They said: and now', in: 'and now', ms: 900 })
+    expect((await ask<'now'>(one, { get: 'now' })).exchange).toEqual({ heard: expect.objectContaining({ id: 'm', words: 'and now' }) })
   })
 
   it('knows that a Chief that was killed runs no more', async () => {

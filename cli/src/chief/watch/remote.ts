@@ -144,7 +144,7 @@ export function watchElsewhere(there: Elsewhere, log: Log = () => {}): Watched {
         if (over.signal.aborted) return
         if (!isAway) log(`${there.name} does not answer: ${errorKind(error)}`)
         isAway = true
-        last = { computers: [], agents: [], looking: 0, waiting: [], today: { looks: 0, opened: 0, faults: 0 }, page: '', steps: 0, ...last, chief: 'away', on: there.name }
+        last = { computers: [], agents: [], looking: 0, thoughts: [], waiting: [], today: { looks: 0, opened: 0, faults: 0 }, page: '', steps: 0, ...last, doing: [], chief: 'away', on: there.name }
         tell({ now: last })
         await new Promise<void>((done) => { const timer = setTimeout(done, wait); over.signal.addEventListener('abort', () => { clearTimeout(timer); done() }, { once: true }) })
         wait = Math.min(wait * 2, AGAIN_MAX_MS)

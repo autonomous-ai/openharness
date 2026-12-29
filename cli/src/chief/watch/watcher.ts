@@ -9,7 +9,8 @@ import { join } from 'node:path'
 import type { ChiefAgent, ChiefMessage, Decision, Log, Mark, Step } from '../types.js'
 import { isOpen } from '../brain/check.js'
 import { readAnswer } from '../brain/look.js'
-import type { Answer, Answers, Ask, Brief, Filter, MarkedCase, MarkedStep, News, Now, Watched, WatchedAgent, Why } from './protocol.js'
+import type { Answer, Answers, Ask, Brief, Exchange, Filter, MarkedCase, MarkedStep, News, Now, Took, Watched, WatchedAgent, Why } from './protocol.js'
+import { tookOf } from './time.js'
 import { readRunning, stepsFiles, stepsFolder } from './store.js'
 
 /** Two of a look's three make it the person's (brain/think.ts). */
@@ -19,9 +20,15 @@ const HOUR = 3_600_000
 const LOOK_OVER_MS = 5 * 60_000
 export const PAGE_STEPS = 500
 const STORY_STEPS = 200
+/** What asks the model. */
+const ASKS = new Set<string>(['look', 'check', 'think', 'talk'])
 /** Steps read side by side while words are looked for. */
 const SEARCH_AT_ONCE = 64
 const WHY_CHARS = 200
+const WORDS_CHARS = 1_000
+/** How far back the last exchange is looked for. */
+const EXCHANGE_STEPS = 3_000
+const THOUGHTS = 3
 const NOTE_CHARS = 2_000
 const READ_BLOCK = 8 * 1024 * 1024
 /**
@@ -42,12 +49,14 @@ const jsonl = async <T>(path: string): Promise<T[]> =>
 
 /** What the stream needs of a step, or of a line that adds to one. */
 export function briefOf(step: Partial<Step> & { id: string }): Partial<Brief> & { id: string } {
-  const { id, at, ms, kind, title, from, agent, decision, runs, code } = step
-  const brief: Partial<Brief> & { id: string } = { id, at, ms, kind, title, from, agent, decision }
+  const { id, at, ms, kind, title, from, agent, decision, runs, code, spent } = step
+  const brief: Partial<Brief> & { id: string } = { id, at, ms, kind, title, from, agent, decision, spent }
+  if (kind === 'heard' || kind === 'said' || step.in !== undefined && kind === undefined) brief.words = step.in?.slice(0, WORDS_CHARS)
   if (runs) {
     brief.runs = runs.map((run) => {
       const answer = run.failed === undefined ? readAnswer(run.out ?? '') : undefined
-      return { ms: run.ms, tokens: run.tokens, failed: run.failed, bring: answer?.bring, why: answer?.why.slice(0, WHY_CHARS) || undefined }
+      const tools = run.tools?.reduce((all, one) => all + one.ms, 0)
+      return { ms: run.ms, waited: run.waited, first: run.first, tools: tools || undefined, tokens: run.tokens, failed: run.failed, bring: answer?.bring, why: answer?.why.slice(0, WHY_CHARS) || undefined }
     })
   }
   if (code?.length) brief.code = code.at(-1)!.slice(0, 300)
@@ -81,9 +90,9 @@ export function whyOf(agent: ChiefAgent, look: Brief | undefined, waits: Decisio
   const said = current.runs!.filter((run) => run.bring !== undefined).length
   if (!heardBack(current)) return { is: 'fault', text: `No look came through: ${current.runs![0]?.failed ?? 'no answer'}.`, step }
   const yes = bringing(current)
-  if (yes >= AGREE) return { is: 'held', text: `${yes} of ${said} looks would bring it. ${became && became.at >= current.at ? became.title : current.code ?? 'It is not open now.'}`, step }
+  if (yes >= AGREE) return { is: 'held', text: `${yes} of ${said} ${said === 1 ? 'look' : 'looks'} would bring it. ${became && became.at >= current.at ? became.title : current.code ?? 'It is not open now.'}`, step }
   const because = current.runs!.find((run) => run.bring === false)?.why
-  return { is: 'left', text: `${yes ? `Only ${yes}` : 'None'} of ${said} looks would bring it.`, ...(because ? { because } : {}), step }
+  return { is: 'left', text: `${yes ? `Only ${yes}` : 'None'} of ${said} ${said === 1 ? 'look' : 'looks'} would bring it.`, ...(because ? { because } : {}), step }
 }
 
 export interface Watcher extends Watched {
@@ -227,6 +236,12 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
   async function sweep(list: boolean): Promise<void> {
     // Its folder stays, with nothing of what was in it (`harness chief forget`).
     if (order.length && !existsSync(dir)) { forgotten(); return }
+    // The first ever, or all of them back after the folder was away or emptied.
+    if (!order.length && (await stepsFiles(dir)).length) {
+      for (const one of Object.values(readers)) await one()
+      await readAll()
+      if (order.length) { const news: News = { now: now(), again: true }; for (const one of followers) one(news) }
+    }
     if (list || !stepFiles.length) stepFiles = (await stepsFiles(dir)).slice(-2)
     let changed = false
     const look = async (path: string, name: string, take: () => Promise<void>): Promise<void> => {
@@ -271,8 +286,9 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     for (const one of followers) one({ now: now(), again: true })
   }
 
-  const ready = (async () => {
-    for (const one of Object.values(readers)) await one()
+  /** Every file of steps, the newest first, so that today is there at once. */
+  async function readAll(): Promise<void> {
+    loading = true
     for (const [i, file] of (await stepsFiles(dir)).reverse().entries()) {
       if (closed) return
       await grow(file, i > 0)
@@ -280,6 +296,11 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     }
     loading = false
     fresh.clear()
+  }
+
+  const ready = (async () => {
+    for (const one of Object.values(readers)) await one()
+    await readAll()
     tell()
   })()
   ready.catch((error: NodeJS.ErrnoException) => log(`Chief's steps could not be read: ${error.code ?? error.name}`))
@@ -294,13 +315,75 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     why: whyOf(agent, lastLook.get(agent.id), waitsFor(agent.id), running, lastDecision.get(agent.id)),
   })
 
+  /** Steps that have begun and not landed, since Chief started. */
+  function underWay(since: string, at: number): Brief[] {
+    const from = Math.max(Date.parse(since), at - LOOK_OVER_MS), found: Brief[] = []
+    for (let i = order.length - 1; i >= 0 && Date.parse(order[i]!.brief.at) >= from; i -= 1) {
+      const { brief } = order[i]!
+      if (brief.ms !== undefined || brief.runs) continue
+      if (brief.kind === 'said' ? !brief.title.startsWith('Not said') : brief.kind === 'heard' ? brief.words === undefined : ASKS.has(brief.kind) && !brief.code) found.unshift(brief)
+    }
+    return found
+  }
+  function thoughts(): Brief[] {
+    const found: Brief[] = []
+    for (let i = order.length - 1; i >= Math.max(0, order.length - PAGE_STEPS) && found.length < THOUGHTS; i -= 1) {
+      const { brief } = order[i]!
+      if (brief.kind === 'look' && brief.runs?.some((run) => run.bring !== undefined)) found.push(brief)
+    }
+    return found
+  }
+
+  /** What the person said that [step] answers, and each time the model was asked on the way. */
+  function answerOf(step: Brief): { heard?: Brief; talks: Brief[] } {
+    const talks: Brief[] = []
+    let at: Brief | undefined = step
+    for (let hops = 0; at && at.kind !== 'heard' && hops < 10; hops += 1) {
+      const from: Brief[] = (at.from ?? []).flatMap((id) => entries.get(id)?.brief ?? [])
+      at = from.find((one) => one.kind === 'talk') ?? from.find((one) => one.kind === 'heard')
+      if (at?.kind === 'talk') talks.unshift(at)
+    }
+    return { ...(at?.words !== undefined ? { heard: at } : {}), talks }
+  }
+  const tookFor = (said: Brief): { took?: Took } => {
+    const { heard, talks } = answerOf(said)
+    const took = heard && tookOf(heard, talks, said)
+    return took ? { took } : {}
+  }
+  /** Of any step of an exchange: the time until what was said on it. */
+  const tookIn = (brief: Brief): { took?: Took } => {
+    if (brief.kind === 'said') return tookFor(brief)
+    if (brief.kind !== 'heard' && brief.kind !== 'talk') return {}
+    const ids = new Set([brief.id])
+    for (const { brief: next } of order.slice(Math.max(0, place(order, brief.at) - 1)).slice(0, STORY_STEPS)) {
+      if (!next.from?.some((id) => ids.has(id))) continue
+      if (next.kind === 'said') return tookFor(next)
+      if (next.kind === 'talk') ids.add(next.id)
+    }
+    return {}
+  }
+  function exchangeOf(): { exchange?: Exchange } {
+    let talk: Brief | undefined
+    for (let i = order.length - 1; i >= Math.max(0, order.length - EXCHANGE_STEPS); i -= 1) {
+      const { brief } = order[i]!
+      if (brief.kind === 'talk') talk ??= brief
+      if (brief.kind === 'said' && !brief.title.startsWith('Not said')) {
+        const { heard } = answerOf(brief)
+        return { exchange: { ...(heard ? { heard } : {}), said: brief, ...tookFor(brief) } }
+      }
+      if (brief.kind === 'heard' && brief.words !== undefined) return { exchange: { heard: brief, ...(talk ? { talk } : {}) } }
+    }
+    return {}
+  }
+
   function now(): Now {
     const running = readRunning(folder)
     const at = Date.now()
     const midnight = new Date(new Date(at).setHours(0, 0, 0, 0)).toISOString()
     const hourAgo = new Date(at - HOUR).toISOString()
     const calls: number[] = []
-    let failed = 0, looking = 0
+    let failed = 0
+    const doing = running ? underWay(running.since, at) : []
     const today = { looks: 0, opened: 0, faults: 0 }
     for (let i = order.length - 1; i >= 0; i -= 1) {
       const { brief } = order[i]!
@@ -310,14 +393,13 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
         if (brief.kind === 'fault') today.faults += 1
       }
       if (brief.at >= hourAgo) for (const run of brief.runs ?? []) if (run.failed === undefined) calls.push(run.ms); else failed += 1
-      if (running && brief.kind === 'look' && !brief.runs && !brief.code && brief.at >= running.since && at - Date.parse(brief.at) < LOOK_OVER_MS) looking += 1
     }
     for (const d of decisions.values()) if (d.t >= midnight && !d.imported) today.opened += 1
     calls.sort((a, b) => a - b)
     return {
       chief: running?.doing ?? 'off', ...(running ? { since: running.since } : {}), computers,
       agents: agents.filter((agent) => agent.state !== 'gone').map((agent) => watchedAgent(agent, !!running)),
-      looking, ...(calls.length || failed ? { model: { middle: calls.length ? middle(calls) : 0, slowest: calls.at(-1) ?? 0, calls: calls.length, failed } } : {}),
+      looking: doing.filter((brief) => brief.kind === 'look').length, doing, thoughts: thoughts(), ...exchangeOf(), ...(calls.length || failed ? { model: { middle: calls.length ? middle(calls) : 0, slowest: calls.at(-1) ?? 0, calls: calls.length, failed } } : {}),
       waiting: [...decisions.values()].filter(isOpen).sort((a, b) => a.t.localeCompare(b.t))
         .map(({ id, question, agent, t, until }) => ({ id, question, agent: nameOf(agent), t, ...(until ? { until } : {}) })),
       today, page, steps: order.length, ...(loading ? { loading } : {}),
@@ -427,7 +509,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
 
   const stepAnswer = async (id: string): Promise<Answers['step'] | undefined> => {
     const entry = entries.get(id)
-    if (entry) return { ...await whole(entry), ...(entry.brief.mark ? { mark: entry.brief.mark } : {}) }
+    if (entry) return { ...await whole(entry), ...(entry.brief.mark ? { mark: entry.brief.mark } : {}), ...tookIn(entry.brief) }
     // Gone after seven days, but for what was marked.
     const mark = marks.get(id)
     return mark?.of ? { ...mark.of, mark: { right: mark.right, note: mark.note } } : undefined

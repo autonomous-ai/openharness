@@ -82,10 +82,10 @@ const agentOf = (id) => now?.agents.find((agent) => agent.id === id)
 const nameOf = (id) => agentOf(id)?.name ?? 'an agent that is gone'
 const filtered = () => !!(filter.agent || filter.kinds.length || filter.decision || filter.words)
 const bringing = (step) => step.runs?.filter((run) => run.bring).length ?? 0
-const underWay = (step) => (step.kind === 'look' || step.kind === 'think' || step.kind === 'check' || step.kind === 'talk') && !step.runs && !step.code && step.ms === undefined
+const underWay = (step) => (((step.kind === 'look' || step.kind === 'think' || step.kind === 'check' || step.kind === 'talk') && !step.runs && !step.code) || (step.kind === 'heard' && step.words === undefined)) && step.ms === undefined
   && (now?.chief === 'ready' || now?.chief === 'starting') && Date.now() - Date.parse(step.at) < 5 * 60_000
 /** What leaves the person alone: there is a lot of it, and it is told in one line. */
-const leaves = (step) => (step.kind === 'message' || step.kind === 'page' || (step.kind === 'look' && bringing(step) < 2) || (step.kind === 'think' && !step.decision)) && !step.mark && !underWay(step)
+const leaves = (step) => (step.kind === 'message' || (step.kind === 'heard' && step.words === undefined) || step.kind === 'page' || (step.kind === 'look' && bringing(step) < 2) || (step.kind === 'think' && !step.decision)) && !step.mark && !underWay(step)
 
 const passes = (step) => (!filter.agent || step.agent === filter.agent) && (!filter.kinds.length || filter.kinds.includes(step.kind)) && (!filter.decision || step.decision === filter.decision)
 
@@ -157,6 +157,7 @@ function toldNow(was) {
 // --- Now ---
 
 function drawNow() {
+  drawMind()
   const top = $('now')
   if (!now) { top.replaceChildren(h('.state', h('.light.off'), h('div', h('h1', link === 'over' ? 'The monitor has ended' : 'Opening Chief')))); return }
   const waits = now.waiting.filter((one) => !isPutOff(one)), put = now.waiting.length - waits.length
@@ -181,6 +182,46 @@ function drawNow() {
       now.today.faults > 0 && figure(number(now.today.faults), now.today.faults === 1 ? 'fault today' : 'faults today', undefined, true)),
     h('nav', h('button.button', { onclick: () => go('all'), 'aria-pressed': shown.view === 'all' }, 'Agents'), h('button.button', { onclick: () => go('marks'), 'aria-pressed': shown.view === 'marks' }, 'Marks')),
   )
+}
+
+// --- What it does this moment ---
+
+const ago = (iso) => { const span = h('span.ticks', { 'data-since': iso }); tick(span); return span }
+const tick = (span) => { span.textContent = `${Math.max(0, (Date.now() - Date.parse(span.dataset.since)) / 1000).toFixed(1)} s` }
+setInterval(() => { for (const one of document.querySelectorAll('#mind [data-since]')) tick(one) }, 200)
+const and = (names, most = 4) => { const all = [...new Set(names)], shown = all.slice(0, most), left = all.length - shown.length; return left ? `${shown.join(', ')} and ${left} more` : shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0] }
+
+/** How the time to its first word went, the longest first. */
+function tookSaid(took) {
+  const most = took.parts.filter((one) => one.ms >= 100).sort((a, b) => b.ms - a.ms).slice(0, 3)
+  return h('p.took', h('b', took.without ? `It began to say it after ${took.ms < 1000 ? 'less than a second' : took1(took.ms)}` : `You heard it after ${took1(took.ms)}`), most.length > 0 && `: ${most.map((one) => `${one.what[0].toLowerCase()}${one.what.slice(1)} ${took1(one.ms)}`).join(', ')}`)
+}
+const took1 = (ms) => `${(ms / 1000).toFixed(1)} s`
+
+function drawMind() {
+  const mind = $('mind')
+  mind.hidden = !now || link === 'over' || (now.chief !== 'ready' && now.chief !== 'starting')
+  if (mind.hidden) return
+  const { doing, thoughts, exchange } = now
+  const looks = doing.filter((step) => step.kind === 'look'), others = doing.filter((step) => step.kind === 'check' || step.kind === 'think')
+  const listens = doing.find((step) => step.kind === 'heard'), says = doing.find((step) => step.kind === 'said')
+  // Its answer is on the other side. A thought that goes on behind one is not.
+  const heard = exchange?.heard, answers = !exchange?.said && heard && Date.now() - Date.parse(heard.at) < 90_000
+  const behind = doing.filter((step) => step.kind === 'talk' && !answers)
+  const line = (said, step) => h('li', h('span.beat'), h('span', said), ago(step.at))
+  const last = thoughts[0]
+  const left = h('div', h('h2', looks.length ? `Looking at ${count(looks.length, 'agent')}, three times each` : 'Thinking about'),
+    h('ul.doing', looks.length > 0 && line(and(looks.map((step) => nameOf(step.agent))), looks[0]), [...others, ...behind].map((step) => line(step.title, step)),
+      !looks.length && !others.length && !behind.length && h('li.idle', now.chief === 'starting' ? 'Reading your agents' : last ? `Nothing this moment. The last look was at ${when(last.at)}.` : 'Nothing yet. It looks when an agent stops.')),
+    thoughts.length > 0 && h('ul.made', { 'aria-label': 'What it last made of an agent' }, thoughts.map((step) => h('li', h('button', { onclick: () => go('step', step.id), title: step.title }, pips(step.runs), h('span.name', nameOf(step.agent)), h('span.why', (step.runs.find((run) => run.bring === (bringing(step) >= 2) && run.why) ?? step.runs.find((run) => run.why))?.why ?? step.title))))))
+  const words = (step) => h('button.link', { onclick: () => go('step', step.id), style: { color: 'inherit' } }, `“${step.words ?? step.title}”`)
+  const right = h('div', h('h2', listens || answers || says ? 'Talking' : exchange ? `Last said, ${when((exchange.said ?? heard).at)}` : 'Talk'),
+    listens || exchange ? h('dl.last',
+      listens ? [h('dt', 'You'), h('dd.live', h('span.beat.speech'), 'Listening', ' ', ago(listens.at))] : heard && [h('dt', 'You'), h('dd', words(heard))],
+      !listens && [h('dt', 'Chief'), exchange.said ? h('dd.chief', words(exchange.said)) : answers ? h('dd.live', h('span.beat'), 'Thinking of an answer', ' ', ago(new Date(Date.parse(heard.at) + (heard.ms ?? 0)).toISOString())) : h('dd.live', 'It said nothing.')])
+      : h('p.soft', 'Nothing was said yet. Touch the light, or speak to it.'),
+    !listens && says && says.id === exchange?.said?.id ? h('p.took', says.spent ? 'It says it now.' : 'Its voice is being made.') : !listens && exchange?.took && tookSaid(exchange.took))
+  mind.replaceChildren(left, right)
 }
 
 // --- The stream ---
@@ -413,6 +454,10 @@ function parts(step) {
     out.push(part('What it wrote', runs.length === 1 ? runAbout(runs[0]) : null, h('.card', looks ? compare(runs) : runs.map((run, i) => [run.failed !== undefined && h('p', verdict(run)), run.out ? whole(run.out, `${key} out ${i}`) : run.failed === undefined && h('span.faint', 'Nothing')])),
       looks && h('.more', h('button.link', { onclick: (event) => { const box = h('.columns', { style: { '--of': runs.length } }, runs.map((run) => h('.card.raw', run.out || '(nothing)'))); event.target.parentElement.replaceWith(box) } }, 'As written'))))
   } else if (underWay(step)) out.push(part('What it thought', 'It is at it now.'))
+  if (step.took) {
+    const most = Math.max(...step.took.parts.map((one) => one.ms))
+    out.push(part('Where the time went', step.took.without ? 'from your last word until its words went to the voice' : `${took1(step.took.ms)} from your last word to its first`, h('.card', h('.times', step.took.parts.map((one) => [h('span', one.what), h('span.bar', h('i', { style: { width: `${100 * one.ms / most}%` } })), h('span.ms', took1(one.ms))])))))
+  }
   if (step.code?.length) out.push(part('What code did with it', null, h('.card', codeLines(step.code))))
   return out
 }

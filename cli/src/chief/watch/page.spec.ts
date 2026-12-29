@@ -44,6 +44,28 @@ describe.skipIf(!path)('the page', () => {
     await page.until(`document.querySelectorAll('#rows .row').length === ${folded}`)
   })
 
+  it('is alive at the top: what it looks at, that it listens, its answer, and the last thing said with the time it took', async () => {
+    expect(await text('#mind')).toMatch(/Thinking about[\s\S]*Last said[\s\S]*You\n“[\s\S]*Chief\n“[\s\S]*You heard it after \d+\.\d s: /)
+    const soon = (ms = 0): string => new Date(Date.now() - ms).toISOString()
+    append({ id: 'l1', at: soon(), kind: 'look', title: 'Looking at checkout', agent: 'agent-0' })
+    append({ id: 'l2', at: soon(), kind: 'look', title: 'Looking at banner', agent: 'agent-19' })
+    append({ id: 'mic', at: soon(), kind: 'heard', title: 'Listening' })
+    await page.until("/checkout and banner/.test(document.querySelector('.doing').innerText) && /Listening \\d/.test(document.querySelector('.last').innerText)")
+    append({ id: 'mic', title: 'They said: are you online', in: 'are you online', ms: 1_500, spent: [{ what: 'They spoke', ms: 1_000 }, { what: 'Their words made out', ms: 500 }] })
+    await page.until("/are you online[\\s\\S]*Thinking of an answer/.test(document.querySelector('.last').innerText)")
+    append({ id: 'said', at: soon(-1_500), kind: 'said', title: 'Said: Yes, all of it runs.', in: 'Yes, all of it runs.', from: ['mic'] })
+    await page.until("/its voice is being made/i.test(document.querySelector('#mind').innerText)")
+    append({ id: 'said', spent: [{ what: 'Its voice made', ms: 700 }, { what: 'Sent to the Pro', ms: 100 }] })
+    await page.until("/It says it now/.test(document.querySelector('#mind').innerText)")
+    append({ id: 'said', ms: 2_000 })
+    for (const id of ['l1', 'l2']) append({ id, title: 'Looked', ms: 900, runs: [{ out: '{"bring":false,"why":"It is done."}', ms: 900 }] })
+    await page.until("/Nothing this moment/.test(document.querySelector('.doing').innerText) && /You heard it after/.test(document.querySelector('.took').innerText)")
+    await page.click('.last .chief .link')
+    await page.until("[...document.querySelectorAll('#detail h3')].some((one) => one.textContent.startsWith('Where the time went'))")
+    expect(await text('.times')).toMatch(/Your words made out\n+0\.5 s[\s\S]*Its voice made\n+0\.7 s/)
+    await home()
+  })
+
   it('opens a decision, its story, a look in it with the three answers side by side, and goes back', async () => {
     await page.click('#rows .row.decision')
     await page.click('.acts button', 'Story of')
@@ -62,7 +84,7 @@ describe.skipIf(!path)('the page', () => {
     await home()
     await page.click('.agents button.left')
     await page.until("document.querySelector('.big-why')")
-    expect(await text('.big-why')).toMatch(/of 3 looks would bring it/)
+    expect(await text('.big-why')).toMatch(/of \d looks? would bring it/)
     expect(await text('#detail')).toContain('Its last words')
   })
 

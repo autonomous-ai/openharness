@@ -16,8 +16,12 @@ export interface Brief {
   from?: string[]
   agent?: string
   decision?: string
-  /** What each time the model was asked came to: for a look, whether it would bring it, and why. */
-  runs?: Array<{ ms: number; tokens?: number; failed?: string; bring?: boolean; why?: string }>
+  /** What each time the model was asked came to: for a look, whether it would bring it, and why. [tools]: how long they
+   *  took of it. */
+  runs?: Array<{ ms: number; waited?: number; first?: number; tokens?: number; failed?: string; bring?: boolean; why?: string; tools?: number }>
+  /** What the person or Chief said, of a step that is that. */
+  words?: string
+  spent?: Step['spent']
   /** The last line of what code did with it. */
   code?: string
   /** What the person said of it. */
@@ -41,6 +45,25 @@ export interface Why {
 
 export interface WatchedAgent { id: string; name: string; engine: string; machine: string; state: ChiefState; at: string; why: Why }
 
+/** From the end of the person's words to Chief's first, in order. */
+export interface Took {
+  ms: number
+  parts: Array<{ what: string; ms: number }>
+  /** How long its voice took is not written down: a step from before it was. */
+  without?: 'voice'
+}
+
+/** The last thing said between the two. */
+export interface Exchange {
+  /** Left out when Chief spoke first. */
+  heard?: Brief
+  /** The model's last turn on it. */
+  talk?: Brief
+  /** Left out until Chief says it. */
+  said?: Brief
+  took?: Took
+}
+
 export interface Now {
   /** `off`: no Chief runs there. `no-model`: it waits for the key or the server. `starting`: it reads the agents.
    *  `away`: the computer it runs on does not answer. */
@@ -51,6 +74,11 @@ export interface Now {
   computers: Array<{ name: string; reachable: boolean }>
   agents: WatchedAgent[]
   looking: number
+  /** The steps under way this moment, the oldest first. */
+  doing: Brief[]
+  /** What it last made of an agent, the newest first. */
+  thoughts: Brief[]
+  exchange?: Exchange
   /** The middle and the slowest of the last hour's model calls, in ms. */
   model?: { middle: number; slowest: number; calls: number; failed: number }
   /** What Chief knows of each decision that waits, the oldest first. */
@@ -100,7 +128,7 @@ export type Ask =
 export interface Answers {
   now: Now
   steps: { steps: Brief[]; more: boolean }
-  step: Step & { mark?: Brief['mark'] }
+  step: Step & { mark?: Brief['mark']; took?: Took }
   story: { decision?: Decision; steps: Brief[] }
   why: { agent: WatchedAgent; message?: { at: string; text: string }; look?: Answers['step'] }
   marks: MarkedStep[]
