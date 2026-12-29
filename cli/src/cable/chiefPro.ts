@@ -292,7 +292,8 @@ export class ChiefPro {
   private thinking: { note?: string; timer: NodeJS.Timeout } | undefined
   private clip: Clip | undefined
   private talk: Talk | undefined
-  /** The Pro's own ear heard a voice in the recording under way: it tells a pause only after one. */
+  /** The Pro's own ear heard a voice in the recording under way. It says so with its end; one from before 0.1.6414 only tells
+   *  a pause after a voice. */
   hasVoice = false
   /** The note whose words came once the microphone was open again. */
   private late: string | undefined

@@ -443,15 +443,19 @@ describe('a note to Chief that is only the room', () => {
       expect(performance.now() - at).toBeLessThan(500)
     })
 
-  // Loud enough for the computer's gate, or heard by the Pro's own ear, which tells a pause only after a voice.
-  it.each([['loud', Buffer.concat(heardClip()), false], ['low', unspoken(1_500, 110), true]] as const)('is asked of the second transcriber where somebody was heard, %s, and what that makes of it is theirs', async (_name, clip, pauses) => {
-    const { port, sound, over, say, notes, transcribe } = await streamed()
+  // Loud enough for the computer's gate, or heard by the Pro's own ear: it says so at the end, and one from before that tells a
+  // pause only after a voice.
+  it.each<[string, Buffer, { pauses?: true; heard?: boolean }, string]>([
+    ['loud', Buffer.concat(heardClip()), {}, WORDS], ['low, before a pause', unspoken(1_500, 110), { pauses: true }, WORDS],
+    ['low, as the Pro says', unspoken(1_500, 110), { heard: true }, WORDS], ['and not where the Pro says nobody was', unspoken(1_500, 110), { pauses: true, heard: false }, ''],
+  ])('is asked of the second transcriber where somebody was heard: %s', async (_name, clip, { pauses, heard }, made) => {
+    const { port, sound, say, notes, transcribe } = await streamed()
     await sound(clip)
     if (pauses) port.say({ t: 'chief.control', op: 'pause' })
-    over()
+    port.say({ t: 'voice.end', uploadId: 'u1', ...(heard !== undefined && { heard }) })
     say({ type: 'done', text: '' })
-    await vi.waitFor(() => expect(notes()).toEqual([WORDS]))
-    expect(transcribe.mock.calls.map(([, , , , options]) => options)).toEqual([{ fallback: true }])
+    await vi.waitFor(() => expect(notes()).toEqual([made]))
+    expect(transcribe.mock.calls.map(([, , , , options]) => options)).toEqual(made ? [{ fallback: true }] : [])
   })
 
   it('is no letter, not in a pause either; one that somebody said is, and a hum, which Chief knows what to make of', async () => {

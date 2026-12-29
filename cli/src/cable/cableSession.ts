@@ -2900,6 +2900,7 @@ export class CableSession {
         return
       case 'voice.end':
         if (str('uploadId') && str('uploadId') !== this.voiceUploadId) return
+        if (this.voice?.chief && typeof msg.heard === 'boolean') this.chief!.hasVoice = msg.heard
         await this.finishVoice(msg.review === true)
         return
       case 'voice.confirm':
