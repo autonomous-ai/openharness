@@ -24,6 +24,7 @@ import type { Early } from './early.js'
 import type { Lost } from './lost.js'
 import type { Self } from './self.js'
 import type { Heard, Reading } from '../reads.js'
+import type { Stated } from '../borne.js'
 import type { Overheard } from '../toWhom.js'
 
 /** The clock of a turn, in ms from the end of their words. What measures whether an answer is right gives it more (talkScore.ts). */
@@ -168,6 +169,8 @@ export interface TalkOptions {
   reads?: (asked: Heard, signal: AbortSignal) => Promise<Reading | undefined>
   /** The log of the odds that something heard was for Chief, and not somebody else's in the room (toWhom.ts). Left out, code alone tells. */
   whom?: (asked: Overheard, signal: AbortSignal) => Promise<number | undefined>
+  /** Those of its sentences that are so by what it was told (borne.ts). Left out, none is taken for so. */
+  bears?: (asked: Stated, signal: AbortSignal) => Promise<string[]>
   /** They touched: it is tried now. */
   tryNow?: () => void
   log: Log

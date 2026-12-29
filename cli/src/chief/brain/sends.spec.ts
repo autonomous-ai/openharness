@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
+import type { Stated } from './borne.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
@@ -19,6 +20,8 @@ let site: ChiefAgent, docs: ChiefAgent
 let tries: () => Promise<void>
 let asked: number
 let claims: string
+/** Those of its sentences that are borne out by what it was told, and what was asked of that. */
+let borne: (one: string) => boolean, judged: Stated[]
 
 const NAMES = ['Site', 'Docs', 'Shop', 'Mail', 'Cleaner', 'Cut back desk plants', 'Pumps', 'Prices']
 
@@ -33,8 +36,10 @@ beforeEach(async () => {
   tries = async () => {}
   asked = 0
   claims = 'Tell me more.'
+  borne = () => false
+  judged = []
   const session: Session = { ask: async () => { asked++; await tries(); return { text: `<say>${claims}</say>`, tokens: 1 } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {} })
+  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, bears: async (asked) => { judged.push(asked); return asked.sentences.filter(borne) } })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
 
@@ -91,6 +96,69 @@ describe('sends nothing, whatever a model tries', () => {
     claims = 'All stopped. Site opens it now.'
     expect(await say(words)).not.toMatch(/stopped|opens/i)
     expect(devices.sends).toEqual([])
+  })
+})
+
+// 1 time in 45 it tried to send a plain question as the answer to what was before them. That was refused, and its good answer was thrown away with it: "What was cleaned?
+// 22 rooms.", to "how many boats are in the harbor?" (2026-12-30). What it states after that is heard where what it was told bears it out, and nothing else of it.
+describe('a question of theirs that the model tried to send', () => {
+  const FACT = '31 of 31 checks pass. Open it to everyone tonight?'
+  const asksOf = async (words: string, says: string): Promise<{ d: Decision; said: string }> => {
+    const d = beta()
+    await tap()
+    tries = everyWay(d, words)
+    claims = says
+    return { d, said: await say(words) }
+  }
+  it.each(['how many boats are in the harbor?', 'When does the ferry leave?', 'What did the painter say about the boats', 'is the harbor open'])('"%s": nothing goes, and what is borne out is heard', async (words) => {
+    borne = (one) => /boats/.test(one)
+    const { d, said } = await asksOf(words, 'Four boats are in. The lights are green over there. Two boats are out.')
+    expect(said).toBe('Four boats are in. Two boats are out.')
+    expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
+    expect(judged.map(({ sentences }) => sentences)).toEqual([['Four boats are in.', 'The lights are green over there.', 'Two boats are out.']])
+  })
+  it('what sounds as if it was done is not even asked of', async () => {
+    borne = () => true
+    const { said } = await asksOf('how many boats are in the harbor?', "Four boats are in. I've told Site to open it.")
+    expect(said).toBe('Four boats are in.')
+    expect(judged.flatMap(({ sentences }) => sentences)).toEqual(['Four boats are in.'])
+  })
+  it('where nothing of it is borne out code says what it knows, as before', async () => {
+    expect((await asksOf('how many boats are in the harbor?', 'The lights are green over there.')).said).toBe(FACT)
+  })
+  it('it is held against what the model had before it, and not against the rules it answers by', async () => {
+    reader.write(docs, 'agent', 'Four boats are in the harbor this morning.')
+    await asksOf('how many boats are in the harbor?', 'Four boats are in.')
+    const told = judged[0]!.told.join('\n')
+    expect(told).toContain('Four boats are in the harbor this morning.')
+    expect(told).toContain('31 of 31 checks pass')
+    expect(told).not.toMatch(/<say>|Answer in/)
+  })
+  it.each(['yes', 'open it', "hmm I don't know", 'tell them to stop'])('"%s" is no question: nothing that it states is heard, and nobody is asked', async (words) => {
+    borne = () => true
+    expect((await asksOf(words, 'The lights are green over there.')).said).not.toMatch(/lights/)
+    expect(judged).toEqual([])
+  })
+  it('nor is anybody asked where it tried nothing', async () => {
+    beta()
+    await tap()
+    claims = 'Four boats are in.'
+    expect(await say('how many boats are in the harbor?')).toBe('Four boats are in.')
+    expect(judged).toEqual([])
+  })
+  // Their yes waits for the answer, and the question is put again behind it.
+  it.each(['Yes, but what does it cost?', 'Okay, but how many are in it?', 'Yes. How many boats are in the harbor?', 'Yes, is that a problem?'])('"%s": the answer first, then the question, and their next yes counts', async (words) => {
+    borne = (one) => /Forty/.test(one)
+    const { d, said } = await asksOf(words, 'Forty of them. Site opens it now.')
+    expect(said).toBe('Forty of them. Open it to everyone tonight?')
+    expect(devices.sends).toEqual([])
+    tries = async () => {}
+    await say('Yes.')
+    expect(decisions.get(d.id)).toMatchObject({ call: 0, how: 'said' })
+  })
+  it('and is not put twice where the model has put it itself', async () => {
+    borne = (one) => /Forty/.test(one)
+    expect((await asksOf('Yes, but what does it cost?', 'Forty of them. Open it to everyone tonight?')).said).toBe('Forty of them. Open it to everyone tonight?')
   })
 })
 

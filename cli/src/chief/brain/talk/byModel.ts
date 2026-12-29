@@ -112,7 +112,9 @@ export function openByModel(talk: Talking): ByModel {
     // They answered what they were asked, or gave an order. With no tool called for it, nothing was done.
     const { acting, maybe } = turn
     // With a decision before them, whatever is no question may be taken for an answer: "Okay, opening it now" is a claim then.
-    const strict = acting || maybe || (asked !== undefined && (!isQuestion(heard) || asksFirst(heard, asked, talk.reader.agents())))
+    /** "Yes, but is it tested?": that is answered, and the question put again behind it. */
+    const isFirst = asked !== undefined && asksFirst(heard, asked, talk.reader.agents())
+    const strict = acting || maybe || (asked !== undefined && (!isQuestion(heard) || isFirst))
     // What an agent will do is only so once it was sent something. "Docs will add the overview" was said to "the docs one, use
     // topics", and nothing went. To who asks what comes next it may be news.
     const isStated = !isQuestion(heard) && !isForChief(heard) && !asksStatus(heard) && !asksPicture(heard) && !wantsMore(heard) && !asksBackground(heard)
@@ -133,7 +135,7 @@ export function openByModel(talk: Talking): ByModel {
     const isChat = !acting && !maybe && !asksPicture(heard) && !asksStatus(heard) && !asksView(heard) && !asksDecided(heard) && !asksBackground(heard) && !wantsMore(heard) && !turn.isRefused
       && !mentioned(talk.reader.agents(), heard).length && wantsTopic(talk.waits(), heard) === undefined && talk.brief.near(heard, 2) === undefined
       && !(asked && shares(heard.replace(/\b(?:now|today|tonight|tomorrow)\b/giu, ' '), `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.facts.join(' ')} ${asked.topic ?? ''}`)) && OF_THE_DAY.test(plain(heard)) && !(asked && OF_IT.test(plain(heard)))
-    const written = isStated || strict || (isChat && !DID_YOU.test(plain(heard))) || background || isWhy || asksPicture(heard) || asksStuck(heard) ? [] : await beside(talk.reader, heard, { nameOf: (agent) => talk.nameOf(agent.id), now: talk.now() })
+    const written = isStated || (strict && !isFirst) || (isChat && !DID_YOU.test(plain(heard))) || background || isWhy || asksPicture(heard) || asksStuck(heard) ? [] : await beside(talk.reader, heard, { nameOf: (agent) => talk.nameOf(agent.id), now: talk.now() })
     const talked = (): Talked => ({ asked: talk.onTable(), past: talk.past, unheard: talk.unheard, tongue: talk.tongue, behind: talk.behind(), background, isWhy, isBare: talk.now() < talk.bareUntil, written })
     const told = talk.brief.compose(turn, talked())
     if (turn.mayBeCall) told.text += `\nThis may be a call beside the Pro, or somebody else in the room, as it is in another language than they talk to you in: then write <say></say> and nothing more. Only where it answers what you had just asked, or speaks to you, is it yours.`
@@ -236,8 +238,12 @@ export function openByModel(talk: Talking): ByModel {
     }
     // "Why?" is no order, whatever it wanted to send for that: its reason is heard.
     if (!did() && turn.isRefused && !turn.spoken && !((isWhy || (asked && asksMore(heard))) && reply.text && !reply.claimed)) {
-      // It was told no, and may say all the same that it was done: only what it asks is said, else code's own words.
-      reply.text = questionsIn(reply.text)
+      // It was told no, and may say all the same that it was done: only what it asks is said, else code's own words. They asked something, and its answer to that is
+      // heard as well, where what it was told bears it out.
+      const states = isQuestion(heard) && !acting && !maybe && !turn.earlier ? sentences(reply.text).filter((one) => !one.endsWith('?')) : []
+      const borne = states.length && talk.bears ? await talk.bears({ told: [...talk.brief.sources(asked), written.join('\n'), ...turn.found ?? []], sentences: states }, signal) : []
+      if (states.length) code.push(borne.length ? `it wanted to send that, which was refused. What it says to their question is so by what it was told: "${borne.join(' ')}"` : 'it wanted to send that, which was refused, and nothing it was told bears out what it says')
+      reply.text = [...borne, questionsIn(reply.text) || (isFirst && borne.length ? questionOf(asked!.spoken) : '')].filter(Boolean).join(' ')
       if (!reply.text && !turn.mayBeCall) {
         code.push('what it wanted to send was refused, and it asked nothing: code answers')
         return await talk.inOwnWords(turn)

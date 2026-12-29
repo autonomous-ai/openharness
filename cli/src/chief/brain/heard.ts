@@ -807,6 +807,12 @@ export function asksOfIt(words: string, d: Pick<Decision, 'question' | 'spoken' 
 export const maybeOfIt = (words: string, d: Parameters<typeof asksOfIt>[1]): boolean => asksOfIt(words, d) || OF_IT.test(plain(words)) || shares(words, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''}`)
 const ASKS_A_FACT = /^(?:how|what|why|when|who|whom|where|which|whose|is|are|was|were|does|did|do|has|have|will (?:it|that|this|they)|tại sao|vì sao|sao|bao nhiêu|mấy|ai|khi nào|bao giờ|ở đâu)(?= |$)/u
 const PUTS_FORWARD = /^(?:how about|what about|what if|why (?:not|don t|can t|shouldn t)|sao không)(?= |$)/u
+/** A long sentence that ends in "đâu" may be an answer. */
+const SHORT_ASKS = 8
+const ASKS_WHAT = /^(?:how|what|why|when|who|whom|where|which|whose|tại sao|vì sao|sao|bao nhiêu|mấy|ai|khi nào|bao giờ|ở đâu)(?= |$)/u
+/** All of it is a question of how something is: "when does the ferry leave?". "How about Friday?" and "can we open it tomorrow?" put something forward, and "isn't it
+ *  too early?" doubts. */
+export const asksAFact = (words: string): boolean => { const said = plain(words); return isQuestion(words) && !PUTS_FORWARD.test(said) && (ASKS_WHAT.test(said) || (!proposes(said) && (ASKS_A_FACT.test(said) || (said.split(' ').length <= SHORT_ASKS && ENDS_ASKING.test(` ${said}`))))) }
 /** The question behind a yes, that wants an answer before it: "is it tested?" of "yes, but is it tested?". "Yes, and can you change the title?" is more of what
  *  they want, and "yes, how about Friday?" another way to have it. */
 export function askedBehindYes(words: string): string | undefined {

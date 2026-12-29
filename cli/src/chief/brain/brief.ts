@@ -123,6 +123,8 @@ export interface Talked {
 export interface Brief {
   /** What the model reads this turn, and whether its own view is in it. */
   compose(turn: Turn, talked: Talked): { text: string; view: boolean }
+  /** All that an answer can be from, whole, and nothing of what the model is to do with it: what it states is held against that (borne.ts). */
+  sources(asked?: Decision): string[]
   /** Who cannot go on: those that wait for the person, by id, and those that ask or have failed without a word of it to them yet. */
   cannot(): { theirs: string[]; asking: ChiefAgent[]; failed: ChiefAgent[] }
   /** One agent's line, as the model reads it. */
@@ -323,6 +325,13 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       ]
       if (meant.length) text += `${meant.join(' ')}\n`
       return { text: `${text}They said: "${asSaid(turn)}"\nAnswer in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, ${wantsMore(turn.heard) ? 'in up to four short sentences' : background ? 'in three short sentences' : isStatus ? 'in two short sentences' : 'in one short sentence'}, as <say>[feeling] …</say>.`, view: viewed.length > 0 }
+    },
+    sources(asked) {
+      const names = namesOf(reader.agents())
+      return [
+        notes.page(), within(ROOM.agents, listed().map((agent) => [agent.id, agentLine(agent, names.get(agent.id)!)]), () => '').map(([, line]) => line).filter(Boolean).join('\n'),
+        asked ? [asked.spoken, asked.about, asked.facts.join('; ')].filter(Boolean).join('\n') : '',
+      ].filter(Boolean)
     },
     fresh() { told.clear() },
     isFresh: () => told.isEmpty,

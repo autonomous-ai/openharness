@@ -24,6 +24,7 @@ import { openSession, type Session } from './session.js'
 import { chained, decisionStep, untraced } from './steps.js'
 import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { readsAs } from './reads.js'
+import { bears } from './borne.js'
 import { toWhom } from './toWhom.js'
 import { openThink, THINKS, type Think } from './think.js'
 import { openTools } from './tools.js'
@@ -128,6 +129,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     checkOut: reach.check,
     whom: (asked, signal) => toWhom(asked, model, signal),
     reads: (asked, signal) => readsAs(asked, model, signal),
+    bears: (asked, signal) => bears(asked, model, signal),
     tryNow: () => { void reach.tryNow() },
   })
   talk.meets()
