@@ -19,7 +19,7 @@ function desk(said: Record<string, string>): Desk & { made: Decision[] } {
   }
   const made: Decision[] = []
   const decisions = {
-    all: () => made, get: (id: string) => made.find((d) => d.id === id),
+    all: () => [...made], get: (id: string) => made.find((d) => d.id === id),
     add: (d: NewDecision) => { made.push({ ...d, id: `d${made.length + 1}`, t: new Date(NOW).toISOString(), machine: 'm', by: 'x' }); return made.at(-1)! },
     close: (id: string, how: Decision['how']) => Object.assign(made.find((d) => d.id === id)!, { how }),
     stands: (id: string, still: string) => Object.assign(made.find((d) => d.id === id)!, { still }),

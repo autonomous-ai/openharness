@@ -11,7 +11,7 @@ import type { ChiefAgent, Decision, Log, Reader, Saw } from '../types.js'
 import { isOpen } from './check.js'
 import { plain, understood } from './heard.js'
 import { inOrder } from './list.js'
-import { asks, writtenSince } from './still.js'
+import { asks, asksSame, writtenSince } from './still.js'
 
 /** What opens one: the rest is the store's. */
 export type NewDecision = Omit<Decision, 'id' | 't' | 'by' | 'machine' | 'screen' | 'still' | 'until' | 'call' | 'words' | 'reason' | 'how' | 'called' | 'sent' | 'outcome'>
@@ -275,18 +275,22 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
   }
 
   /**
-   * The person's answer to what a side asked, when their words can be nothing else: the first they wrote to its agent since,
-   * with no other question of its in between, and one of the options, or a yes or no to it. On a screen the question held the
-   * agent, so there the first words are the answer whatever they say. All other words are for Think to read.
+   * The person's answer to what a side asked, when their words can be nothing else: the first they wrote to its agent after it
+   * asked this, and nothing else since, and one of the options, or a yes or no to it. A yes at the keyboard is for what was
+   * asked last. On a screen the question held the agent, so there the first words are the answer whatever they say. All other
+   * words are for Think to read.
    */
   const answerIn = async (d: Decision, { agent, message }: Side, wasOnScreen: boolean): Promise<Pick<Decision, 'words' | 'call'> | undefined> => {
-    const since = (await writtenSince(reader, agent, message)).filter((m) => !d.still || m.at > d.still)
-    const words = since.find((m) => m.from === 'person')
-    if (!words || sentByUs(agent, words.text)) return undefined
-    const choice = understood(d, words.text)
-    const call = typeof choice === 'object' && choice.sure ? choice.option : undefined
-    if (!wasOnScreen && (call === undefined || since.some((m) => m.n < words.n && m.from === 'agent' && asks(m.text)))) return undefined
-    return { words: words.text, ...(call !== undefined && { call }) }
+    const since = await writtenSince(reader, agent, message)
+    for (const words of since.filter((m) => m.from === 'person' && (!d.still || m.at > d.still))) {
+      const last = since.findLast((m) => m.n < words.n && m.from === 'agent' && asks(m.text))
+      if (!wasOnScreen && last && !asksSame(d.question, last.text)) continue
+      if (sentByUs(agent, words.text)) return undefined
+      const choice = understood(d, words.text)
+      const call = typeof choice === 'object' && choice.sure ? choice.option : undefined
+      return wasOnScreen || call !== undefined ? { words: words.text, ...(call !== undefined && { call }) } : undefined
+    }
+    return undefined
   }
 
   /** Some of [d]'s agents have their answer. [others] still wait for theirs, on the same question. */

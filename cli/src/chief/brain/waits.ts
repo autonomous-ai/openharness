@@ -8,6 +8,7 @@ import type { ChiefAgent, ChiefMessage, Decision, Log, Reader, Trace } from '../
 import { isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
 import { flat } from './describe.js'
+import { isBare, isYesOrNo, optionOf } from './heard.js'
 import { STILL_PROMPT, type Asking } from './look.js'
 import { PART, readStill, settledItself, stillText, writtenSince } from './still.js'
 
@@ -28,11 +29,13 @@ export interface Waits {
   close(): Promise<unknown>
 }
 
-export function openWaits({ reader, decisions, ask, nameOf, trace, log, now, timed, signal }: {
+export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, log, now, timed, signal }: {
   reader: Reader
   decisions: Decisions
   ask: Asking
   nameOf: (agent: ChiefAgent) => string
+  /** Whether a message of [agent]'s between these two numbers is being looked at: it may be a question of its own. */
+  isLooking: (agent: string, after: number, before: number) => boolean
   trace: Trace
   log: Log
   now: () => number
@@ -94,6 +97,14 @@ export function openWaits({ reader, decisions, ask, nameOf, trace, log, now, tim
     }
   }
 
+  /** The newer question of the same agent that [words] are for, by its message: brought by itself, and they fit it as well. A bare
+   *  yes at the keyboard is for what was asked last, and the older one still waits. */
+  const askedAfter = (d: Decision, agent: string, message: number, words: ChiefMessage): number | undefined => {
+    const at = (o: Decision) => (o.agent === agent ? o.message : o.also?.find((side) => side.agent === agent)?.message) ?? 0
+    const newer = decisions.all().filter((o) => o.id !== d.id && at(o) > message && at(o) < words.n).sort((a, b) => at(b) - at(a))[0]
+    return newer && ((isYesOrNo(words.text) && isBare(words.text)) || optionOf(newer.options, words.text) !== undefined) ? at(newer) : undefined
+  }
+
   /** The same, with one [part] of what was said since; [near] has a few before it that are known to answer nothing, after
    *  [left] others. `unknown`: no answer. */
   const stillOpen = async (d: Decision, agent: string, message: number, near: ChiefMessage[], part: ChiefMessage[], left: number): Promise<'open' | 'over' | 'unknown'> => {
@@ -116,9 +127,16 @@ export function openWaits({ reader, decisions, ask, nameOf, trace, log, now, tim
     try {
       const { text: out, ...ran } = await ask.still(text, signal, trace.words?.(step))
       const read = readStill(out, near, d.options)
+      const said = read?.still.is === 'answered' && read.still.by.from === 'person' ? read.still.by : undefined
+      const newer = said && askedAfter(d, agent, message, said)
+      if (said && newer === undefined && isBare(said.text) && isLooking(agent, message, said.n)) {
+        trace({ id: step, title: `${id} still waits: ${d.question}`, ms: Date.now() - began, runs: [{ ...ran, out }], code: [`${name} asked something after it that is being looked at, and "${flat(said.text, 100)}" may be for that. It is asked again once that is known.`] })
+        return 'unknown'
+      }
+      if (read && newer !== undefined) Object.assign(read, { still: { is: 'open' }, why: `"${flat(said!.text, 100)}" in #${said!.n} is for what ${name} asked after it, in #${newer}, so it stays on the light.` })
       const still = read?.still ?? { is: 'open' as const }
       const title = !read ? `Whether ${id} still waits: no answer that can be read` : still.is === 'open' ? `${id} still waits: ${d.question}` : still.is === 'moot' ? `${id} no longer matters` : `${id} is answered`
-      trace({ id: step, title, ms: Date.now() - began, runs: [{ ...ran, out, ...(!read && { failed: 'unreadable' }) }], code: [read ? (still.is === 'open' ? `It stays on the light. ${read.why}` : read.why) : 'It stays on the light, and is asked again.'] })
+      trace({ id: step, title, ms: Date.now() - began, runs: [{ ...ran, out, ...(!read && { failed: 'unreadable' }) }], code: [read ? (newer !== undefined ? read.why : still.is === 'open' ? `It stays on the light. ${read.why}` : read.why) : 'It stays on the light, and is asked again.'] })
       if (!read) return 'unknown'
       if (!isOpen(decisions.get(id) ?? d)) return 'over'
       // They hear it or answer it at this moment: asked again once they are done.

@@ -123,6 +123,26 @@ describe('what no longer waits, with no model', () => {
     expect(decisions.get(beta.id)).toMatchObject({ how: 'typed', words: 'yes', call: 0 })
   })
 
+  // One "Yes" at the keyboard closed both questions of an agent, and the older was never asked again (chief-check, 2026-12-29).
+  it('takes a bare yes at the keyboard for the newest question of its agent alone', async () => {
+    const price = ask(site, 'Raise the lamp price by five?', { yes: 0, no: 1 })
+    vi.advanceTimersByTime(1_000)
+    const photo = ask(site, 'Use the blue lamp photo?', { yes: 0, no: 1 })
+    // What it asked since was read, and answers nothing.
+    decisions.stands(price.id, reader.agent(site.id)!.at)
+    vi.advanceTimersByTime(1_000)
+    reader.write(site, 'person', 'Yes')
+    await settled()
+    expect([decisions.get(price.id)!.how, decisions.get(photo.id)!.how]).toEqual([undefined, 'typed'])
+    expect(decisions.open().map((d) => d.id)).toEqual([price.id])
+    // The same question in other words is no other one.
+    vi.advanceTimersByTime(1_000)
+    reader.write(site, 'agent', 'The photo is in. So, raise the lamp price by five?')
+    reader.write(site, 'person', 'yes')
+    await settled()
+    expect(decisions.get(price.id)).toMatchObject({ how: 'typed', call: 0 })
+  })
+
   it('is said and picked better while it is open, its words never while they hear them', async () => {
     const beta = ask(site, 'Open the beta?', { spoken: 'Long words. Open the beta?', yes: 0, no: 1 })
     expect(decisions.better(beta.id, { spoken: 'Open it?' })).toMatchObject({ spoken: 'Open it?', pick: beta.pick })

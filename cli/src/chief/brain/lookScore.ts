@@ -8,7 +8,7 @@
  * worse prompt from a better one, not a good one from one a little better. --all does: three looks at every agent of all 46
  * moments, of which two must agree, with what code makes of them. --prompt: another file in place of prompts/think-look.md.
  *
- * --still: the other call, whether a question still waits after more was said, on its 12 moments (stillCases.ts).
+ * --still: the other call, whether a question still waits after more was said, on its 14 moments (stillCases.ts).
  *
  * CHIEF_SCORE_CALLS: at most so many calls at once, 4 unless it says another number.
  */

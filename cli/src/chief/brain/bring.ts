@@ -156,8 +156,19 @@ async function answeredBefore({ agent, message }: Seen, { reader, decisions, now
   return asked && asks && !since.some((m) => m.from === 'tool') && repeats(asked.text, asks.text) ? last : undefined
 }
 
+const lines = new WeakMap<Decisions, Promise<unknown>>()
+/** One opens at a time: between the look at what is open and the opening there is time for another, and one question stood
+ *  there twice (2026-12-29). */
+export function oneByOne<T>(decisions: Decisions, run: () => Promise<T>): Promise<T> {
+  const mine = (lines.get(decisions) ?? Promise.resolve()).then(run)
+  lines.set(decisions, mine.catch(() => {}))
+  return mine
+}
+
 /** Opens it. No decision when nobody waits for it any more, or it waits for the person already. */
-export async function bring(seen: Seen, desk: Desk): Promise<Brought> {
+export const bring = (seen: Seen, desk: Desk): Promise<Brought> => oneByOne(desk.decisions, () => openIt(seen, desk))
+
+async function openIt(seen: Seen, desk: Desk): Promise<Brought> {
   const { reader, decisions, now } = desk
   const { agent, name, message } = seen
   const code: string[] = []

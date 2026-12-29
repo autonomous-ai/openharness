@@ -34,5 +34,7 @@ export const STILL: StillCase[] = [
   { name: 'praise', ...rule, is: 'open', since: [['person', 'nice work on the tests by the way'], ['agent', 'Thank you.']] },
   { name: 'a big new task', ...list, is: 'open', since: [['person', 'Drop everything else for an hour: the contact form sends nothing. Fix that first.'], ['agent', 'On it. The form posts to an address that no longer exists.'], ['agent', 'The form works again. Going back to the pages.']] },
   { name: 'it reminds them', ...list, is: 'open', since: [['agent', 'All texts are in. Only the 14 prices are left, and for those I still need to know which list is valid.']] },
+  { name: 'a yes to what it asked after that', ...rule, is: 'open', since: [['agent', 'The sounds are softer now as well. Shall I put those on your Pro too?'], ['person', 'yes'], ['agent', 'Putting the sounds on it.']] },
+  { name: 'a yes to both', ...rule, is: 'answered', option: 0, since: [['agent', 'The sounds are softer now as well. Shall I put those on your Pro too?'], ['person', 'yes to both, the light and the sounds'], ['agent', 'On it.']] },
   { name: 'said in other words', ...list, is: 'answered', option: 1, since: [['person', 'the newer one of course'], ['agent', 'Using that.']] },
 ]

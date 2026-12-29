@@ -4,6 +4,7 @@
  * that nothing waits (2026-12-29).
  */
 import type { ChiefMessage, Decision, Reader } from '../types.js'
+import { alike } from './check.js'
 import { quoted, shown } from './describe.js'
 import { stamp } from './page.js'
 
@@ -23,6 +24,12 @@ const REQUEST = /\b(?:let me know|your call|up to you|(?:please|could you|can yo
 export function asks(text: string): boolean {
   const said = text.replace(/```[^]*?(?:```|$)/g, ' ').replace(/`[^`\n]*`/g, ' ').replace(/https?:\/\/\S+/g, ' ')
   return /\?(?=[\s"'”’)*_]|$)/.test(said) || REQUEST.test(said)
+}
+
+/** Whether all that a message asks is [question] once more, in much the same words. */
+export function asksSame(question: string, text: string): boolean {
+  const all = (text.match(/[^.!?\n]+\?/g) ?? []).map((one) => one.trim())
+  return all.length > 0 && all.every((one) => alike(question, one) >= 0.85)
 }
 
 const NEEDS_NOT = /\b(?:no longer (?:need|needs|needed|matters?|relevant|open)|never ?mind|(?:my|the|that|this) question (?:is|was|has been) (?:settled|answered|closed|moot|gone)|(?:ignore|forget|skip) (?:my|the|that) (?:last |earlier )?question|(?:do not|don['’]t) need (?:your|an) (?:answer|word|decision|yes) any ?more)\b/i

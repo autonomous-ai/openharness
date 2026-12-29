@@ -5,6 +5,7 @@
 import { sawOf } from '../shared/saw.js'
 import { DECISION_KINDS, type ChiefAgent, type ChiefMessage, type Decision, type DecisionKind, type Reader } from '../types.js'
 import type { NewDecision } from './decisions.js'
+import { plain } from './heard.js'
 import { findAgent, handles } from './names.js'
 import { stamp } from './page.js'
 import { amounts, asSaid, dueToday, namesTwoWays, ownTopic, toneOf, topicFor } from './sound.js'
@@ -102,7 +103,8 @@ export function alike(a: string, b: string): number {
   if (m.size && n.size && ![...m].some((x) => n.has(x))) return 0
   const x = words(a), y = words(b)
   const least = Math.min(x.size, y.size)
-  if (least < 2) return 0
+  // "Which logo?" has one word that tells, and is itself all the same.
+  if (least < 2) return plain(a) === plain(b) ? 1 : 0
   return [...x].filter((w) => y.has(w)).length / least
 }
 

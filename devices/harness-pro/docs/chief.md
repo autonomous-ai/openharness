@@ -173,7 +173,8 @@ Chief to devices:
   session and the week is used on each, when that resets, and which are at their limit. Read from each computer at the
   start, every 5 minutes, and once an agent stops at a limit. An account several computers are signed in to is one.
 - **Look.** The model reasons about each agent the moment it finishes, asks, fails or goes in circles: three calls side by
-  side, each agent on its own, at most 24 calls at once. Each says what is left open, whether the person has answered it
+  side, each agent on its own, at most 24 calls at once. They are over once two agree, and the third is stopped then, or with
+  three answers. No answer is no no: a look that ran out of its 150 s is asked again with half as long again, until then. Each says what is left open, whether the person has answered it
   already, and what it needs them for: a choice, their hands (a code, a login, a tap), something it did that they forbade,
   the same failing call again and again, a loss that is still there, or, at a second look, work that nothing will start
   again. One that names none of these brings nothing, and
@@ -188,8 +189,8 @@ Chief to devices:
   since, what they made of it holds, and none is taken again: Chief knows in seconds what waits. Those of an earlier prompt
   count until new ones have landed.
 - **Opening a decision** (`brain/think.ts`, `brain/bring.ts`). Two of the three would bring it: it is the person's, and
-  opens within seconds of the agent's stop. With all three it opens at once. With two it opens once it is checked, or after
-  10 s, and the check begins at the second yes. Code opens it in the best of the looks' words, held to `brain/check.ts`: the agent's own
+  opens within seconds of the agent's stop. The check begins at the second yes, and it opens once that is done, or after 10 s.
+  One opens at a time, held against all that is open by then. Code opens it in the best of the looks' words, held to `brain/check.ts`: the agent's own
   message, unanswered; no number that is in no message; nothing that cannot be said aloud; the screen's own options where
   a question is open there. No session stands in the way.
 - **How a decision sounds** (`brain/sound.ts`), in five seconds: at most 110 letters and 20 words, who or what, the one thing
@@ -212,7 +213,7 @@ Chief to devices:
 - **A question stays open until it is answered or moot** (`brain/waits.ts`, `brain/still.ts`), whatever else is said to its agent and whether
   that works on. Words to the agent, the person's or another agent's, close nothing by themselves. What can mean nothing else
   does, with no model: one of the options, a yes or no to it, the agent saying that it took one of its own options or needs
-  no answer. The rest is asked of the model in one call, 25 messages at a time and none left out, and no answer from it means
+  no answer. A bare yes at the keyboard is for what the agent asked last, and its older question waits on. The rest is asked of the model in one call, 25 messages at a time and none left out, and no answer from it means
   that it stays. What was read and answers nothing is marked (`still`), so it is asked once. Right before Chief says a
   decision, this is asked once more when anything was written since.
 - **Behind.** Think knows how many agents stopped and are not looked at yet, and since when no look gets an answer. "Nothing

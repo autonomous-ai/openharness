@@ -50,7 +50,12 @@ export type Run = NonNullable<Step['runs']>[number]
 export const LOOKS = 3
 /** Its standing prompt, `prompts/think-look.md`. */
 export const LOOK_PROMPT = 'think-look'
-const LOOK_MS = 60_000
+/** What a look may take once its turn has come. The model's server has been as slow as 25 tokens a second, where all that a look
+ *  may think takes 100 s: of three that had 60 s two gave no answer (2026-12-29). Each time it is asked again it has half as long
+ *  again. */
+const LOOK_MS = 150_000
+const MOST_MS = 10 * 60_000
+export const lookTime = (tries: number): number => Math.min(LOOK_MS * 1.5 ** tries, MOST_MS)
 const THINKING = 2_500
 const MAX_TOKENS = 3_500
 const FACTS = 8
@@ -76,10 +81,10 @@ export function readAnswer(text: string): Answer | undefined {
 }
 
 /** One look: one call, one answer, and all that the model made of it, also when that is no answer. */
-export async function lookOnce(text: string, access: LookAccess, { first, signal, system = prompt(LOOK_PROMPT), onWords }: Pick<LookOptions, 'first' | 'signal' | 'system'> & { onWords?: (soFar: string) => void } = {}): Promise<{ answer?: Answer; run: Run; failed?: LookFailed['kind'] }> {
+export async function lookOnce(text: string, access: LookAccess, { first, signal, system = prompt(LOOK_PROMPT), tries = 0, onWords }: Pick<LookOptions, 'first' | 'signal' | 'system' | 'tries'> & { onWords?: (soFar: string) => void } = {}): Promise<{ answer?: Answer; run: Run; failed?: LookFailed['kind'] }> {
   const from = Date.now()
   try {
-    const { text: out, ...run } = await reason({ system, text, access, thinking: THINKING, maxTokens: MAX_TOKENS, timeoutMs: LOOK_MS, signal, first, onWords })
+    const { text: out, ...run } = await reason({ system, text, access, thinking: THINKING, maxTokens: MAX_TOKENS, timeoutMs: lookTime(tries), signal, first, onWords })
     const answer = readAnswer(out)
     return answer ? { answer, run: { ...run, out } } : { run: { ...run, out, failed: 'unreadable' }, failed: 'unreadable' }
   } catch (error) {
@@ -88,26 +93,33 @@ export async function lookOnce(text: string, access: LookAccess, { first, signal
   }
 }
 
-/** [answers] are those that came, 0 to 3, in the order of [runs], and [failed] why the others did not. */
+/** [answers] are those that came, in the order of [runs], and [failed] why the others did not. */
 export interface Looks { answers: Answer[]; failed: LookFailed['kind'][]; runs: Run[] }
 
 export interface LookOptions {
   /** Before the looks at others that wait. */
   first?: boolean
   signal?: AbortSignal
+  /** Which of the three are asked, from 1: those that gave no answer before. All of them when left out. */
+  only?: number[]
+  /** How often they were asked before: each time they have longer. */
+  tries?: number
   /** Another standing prompt than its own, for a score. */
   system?: string
   /** Told of each answer as it comes, with which of the three it is, from 1. */
   onAnswer?: (answer: Answer, number: number) => void
-  /** For each of the three, from 0: whom its words are told to as they come. */
+  /** For each that is asked, from 0: whom its words are told to as they come. */
   words?: (run: number) => ((soFar: string) => void) | undefined
 }
 
+/** The three, by the number each is known by. */
+export const NUMBERS: readonly number[] = Array.from({ length: LOOKS }, (_, i) => i + 1)
+
 /** Three looks at one agent, [text] being all they are told. */
-export async function lookAt(text: string, access: LookAccess, { onAnswer, words: told, ...options }: LookOptions = {}): Promise<Looks> {
-  const looks = await Promise.all(Array.from({ length: LOOKS }, async (_, i) => {
+export async function lookAt(text: string, access: LookAccess, { only = [...NUMBERS], onAnswer, words: told, ...options }: LookOptions = {}): Promise<Looks> {
+  const looks = await Promise.all(only.map(async (number, i) => {
     const look = await lookOnce(text, access, { ...options, onWords: told?.(i) })
-    if (look.answer) onAnswer?.(look.answer, i + 1)
+    if (look.answer) onAnswer?.(look.answer, number)
     return look
   }))
   return { answers: looks.flatMap((l) => l.answer ?? []), failed: looks.flatMap((l) => l.failed ?? []), runs: looks.map((l) => l.run) }
