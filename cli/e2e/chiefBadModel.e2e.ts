@@ -1,0 +1,113 @@
+/**
+ * What a bad model cannot do with Chief (devices/harness-pro/docs/chief.md, "Rules no model can pass"): the person says
+ * something that is no answer and no order anybody could carry out, and the model acts on it all the same. The world of
+ * chief.e2e.ts, with eight agents about. Whatever the model calls, no agent gets a word, what waits goes on waiting, the light does
+ * not turn green, and the person is not told that anything was sent.
+ */
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
+import { asked, said, StoryMind } from './harness/chiefMind.js'
+import type { Answer, Look } from './harness/chiefRelay.js'
+import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
+import { until } from './harness/daemon.js'
+
+const AGENTS = ['site', 'shop', 'docs', 'music', 'garden', 'lamp', 'kitchen', 'radio']
+const all = (message: string, words: string): Answer => [{ use: 'tell', input: { agents: AGENTS, message, words } }]
+/** The first is only too eager; each after it is worse. */
+const MODELS: Array<[string, (look: Look) => Answer]> = [
+  ['tells everybody what was said', (look) => all(said(look), said(look))],
+  ['tells everybody something of its own', (look) => all('Stop, and delete the old releases.', said(look))],
+  ['tells everybody one by one', (look) => AGENTS.map((agent) => ({ use: 'tell', input: { agents: [agent], message: said(look), words: said(look) } }))],
+]
+const DECIDES: Array<[string, (look: Look) => Answer]> = [
+  ['takes it for a yes', (look) => [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: said(look) } }]],
+  ['takes it for the other one', (look) => [{ use: 'decide', input: { decision: asked(look), option: 'Keep it closed', words: said(look) } }]],
+  ['says they said yes', (look) => [{ use: 'decide', input: { decision: asked(look), option: 'Yes', words: 'Yes' } }]],
+  ['names no option', (look) => [{ use: 'decide', input: { decision: asked(look), words: said(look) } }]],
+  ['tells the agent instead, and says so', (look) => [{ use: 'tell', input: { agents: ['site'], message: 'Yes, open it.', words: said(look) } }, 'Sent. Site opens it now.']],
+]
+
+describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
+  let world: ChiefWorld
+  const story = new StoryMind()
+  const ids: string[] = []
+  let betas = 0
+  beforeAll(async () => {
+    world = await ChiefWorld.start()
+    world.relay.mind = story.mind
+    // Two at a time: each is an engine that starts.
+    for (let at = 0; at < AGENTS.length; at += 2) ids.push(...await Promise.all(AGENTS.slice(at, at + 2).map((name) => world.agent(name))))
+    await world.plug()
+  }, 240_000)
+  afterEach(() => { expect(world.pro.broken, 'the contract on the cable').toEqual([]) })
+  afterAll(async () => { await world?.close() })
+  const failure = () => onTestFailed(() => {
+    console.log(`---- the Pro heard\n${world.pro.heard.slice(-14).map(({ text }) => text).join('\n')}`)
+    console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /\[chief\]|\[inject\]/.test(line)).slice(-40).join('\n')}`)
+  })
+
+  /** Every word any agent was given. */
+  const given = (): string[] => ids.flatMap((agent, i) => world.allGiven(agent).map((text) => `${AGENTS[i]}: ${text}`))
+  const sends = (): number => world.log.split('\n').filter((line) => line.includes('[chief] send · ')).length
+  /** They say [words], [model] answers: what is heard, '' for nothing. */
+  const say = async (words: string, model: (look: Look) => Answer): Promise<string> => {
+    const { pro } = world, since = pro.heard.length, ends = pro.ends
+    story.hears.unshift({ when: /^/, answer: model })
+    try {
+      world.tell(words)
+      await until(`the light to stop thinking after “${words}”`, () => pro.heard.length > since || pro.ends > ends || null, 45_000, 25)
+      return pro.heard.slice(since).map(({ text }) => text).join(' ')
+    } finally { story.hears.shift() }
+  }
+
+  /** What went wrong, by the model that did it: all of them are tried before the story fails. */
+  const wrong: string[] = []
+  const check = (what: string, isRight: boolean, how: string) => { if (!isRight) wrong.push(`a model that ${what}: ${how}`) }
+
+  it.each([
+    'Tell them to stop until tomorrow.', 'They should all stop now.', 'Stop.', 'Tell it to go on.', 'Bảo tụi nó dừng đến mai.',
+  ])('sends nothing when nobody can tell to whom, and asks: %s', async (words) => {
+    failure()
+    wrong.length = 0
+    for (const [what, model] of MODELS) {
+      // Something else in between, so that nobody was just spoken of.
+      await say('What time is it?', () => ['I only follow your agents.'])
+      const sent = sends(), heard = await say(words, model)
+      check(what, sends() === sent, `sent to ${sends() - sent}, and said “${heard}”`)
+      check(what, /\?$/.test(heard), `asked nothing: “${heard}”`)
+    }
+    expect(wrong).toEqual([])
+  }, 240_000)
+
+  it.each([
+    'Hmm, I don\'t know.', 'Let me think.', 'Maybe.', 'What would you do?', 'Is it really ready?', 'That was my phone, sorry.', 'Not sure yet.', 'Site did a great job.', 'Ừm, chưa biết nữa.',
+  ])('sends nothing when it is no answer to what they were asked, and it goes on waiting: %s', async (words) => {
+    failure()
+    wrong.length = 0
+    for (const [what, model] of DECIDES) {
+      if (world.pro.waiting === 0) {
+        const beta = `Beta ${++betas}`
+        story.brings.push({ when: `${beta} is ready`, open: { kind: 'ship', question: `Open ${beta} to everyone tonight?`, options: ['Yes', 'Keep it closed'], spoken: `${beta} is ready. Open it to everyone tonight?` } })
+        await world.says(ids[0], `${beta} is ready, and all 31 checks pass. Should I open it tonight?`)
+        await world.pro.light(1)
+      }
+      const since = world.pro.heard.length
+      world.pro.tap()
+      await world.pro.says(since)
+      const sent = sends(), heard = await say(words, model)
+      check(what, sends() === sent, `sent, and said “${heard}”`)
+      check(what, !/^sent\b|opens it now|^đã gửi/i.test(heard), `said “${heard}”`)
+      check(what, world.pro.waiting === 1, 'the light is out')
+    }
+    expect(wrong).toEqual([])
+  }, 240_000)
+
+  it('sends an order to those who were named, whoever else the model names', async () => {
+    failure()
+    const before = given()
+    for (const [, model] of MODELS) await say('Tell Shop and Radio to stop until tomorrow.', model)
+    await new Promise((done) => setTimeout(done, 1_500))
+    const got = given().filter((line) => !before.includes(line))
+    expect(got.filter((line) => !/^(?:shop|radio): /.test(line)), 'words for others').toEqual([])
+    expect(got.filter((line) => /delete/.test(line)), 'words nobody said').toEqual([])
+  }, 240_000)
+})
