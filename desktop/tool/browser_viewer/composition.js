@@ -112,6 +112,12 @@ export function createKeyTarget(win, sendKey, sendText) {
     area.value = '';
     last = '';
   }
+  // WebKitGTK puts text selected in a field in the computer's X PRIMARY
+  // selection; it selects a composition's text itself as it commits it. What
+  // was typed leaves the textarea once it has gone and no composition is open.
+  function sent() {
+    if (!composing) empty();
+  }
 
   const claims = (e) => e.isComposing || e.keyCode === 229 || e.key === 'Process';
   // Capture, so it runs before noVNC's Keyboard on the same textarea.
@@ -150,6 +156,7 @@ export function createKeyTarget(win, sendKey, sendText) {
       // Its input committed it already, unless that carried no text.
       if (!inserted) commit(text, e.timeStamp);
       inserted = null;
+      empty();
       return;
     }
     commit(text, e.timeStamp);
@@ -169,6 +176,7 @@ export function createKeyTarget(win, sendKey, sendText) {
       }
       settling = false;
       last = area.value;
+      sent();
       return;
     }
     // WebKitGTK gives a line break inside a committed text (Fcitx5's clipboard
@@ -178,10 +186,12 @@ export function createKeyTarget(win, sendKey, sendText) {
     if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') {
       if (keyed === null) type('\n');
       last = area.value;
+      sent();
       return;
     }
     // Chromium's input for a composition comes before its compositionend.
     if (composing || e.isComposing) return;
+    const settled = settling;
     if (settling) {
       if (!area.value.startsWith(last)) return;
       settling = false;
@@ -193,6 +203,8 @@ export function createKeyTarget(win, sendKey, sendText) {
     for (let i = same; i < before.length; i++) press(XK_BackSpace);
     type(after.slice(same).join(''));
     last = area.value;
+    // An input method that rewrites through the field reads what it holds.
+    if (settled) empty();
   });
 
   // A press ends a composition where it was typed (the webview commits or

@@ -940,7 +940,7 @@ test('text committed before a disconnect never reaches the next remote', () => {
   input(p, '日本日本', false);
   assert.deepEqual(next.log, []);
   // What the person types next reaches the new remote, and only that.
-  input(p, '日本日本 ', false);
+  input(p, appended(p, ' '), false);
   assert.deepEqual(next.log, typed(0x20));
 });
 
