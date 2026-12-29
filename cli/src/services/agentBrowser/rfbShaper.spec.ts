@@ -650,6 +650,18 @@ describe('RfbShaper', () => {
         const pressedFirst = pressed()
         pressedFirst.push(...finds[0]!, press(800, 100), lift(800, 100), ...keysOf([0xff1b]), press(800, 100), lift(800, 100), textMessage('你'))
         expect(pressedFirst.texts.map(({ at }) => at.findOpen)).toEqual([true])
+        // A key that takes the focus out of the box, Tab or a lone Alt let go, is as a press: Escape is then not the box's.
+        for (const away of [
+          [keyEvent(1, ctrl), ...keysOf([0x6c]), keyEvent(0, ctrl)], // Ctrl+L
+          keysOf([0xffc3]), // F6
+          keysOf([0xff09]), // Tab
+          [keyEvent(1, shift), ...keysOf([0xfe20]), keyEvent(0, shift)], // Shift+Tab
+          [keyEvent(1, 0xffe9), keyEvent(0, 0xffe9)], // Alt alone, the menu
+        ]) {
+          const left = pressed()
+          left.push(...finds[0]!, ...away, ...keysOf([0xff1b]), press(800, 100), lift(800, 100), textMessage('你'))
+          expect(left.texts.map(({ at }) => at.findOpen), JSON.stringify(away)).toEqual([true])
+        }
         // Escape closed it; a find key opens it again.
         const again = pressed()
         again.push(...finds[0]!, ...keysOf([0xff1b]), ...finds[1]!, press(800, 100), lift(800, 100), textMessage('你'))
