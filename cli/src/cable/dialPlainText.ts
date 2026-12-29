@@ -12,7 +12,8 @@
  * Bounded: the last PLAIN_LINES lines in PLAIN_BYTES, each cut at PLAIN_LINE_MAX; a tail is given at most once in
  * PLAIN_EVERY_MS and PLAIN_PER_HOUR times an hour per dial, across its sessions (the fleet makes a new one at each
  * replug), the ones held back counted on the next. The newest panic has bounds of its own, CRASH_LINES in CRASH_BYTES from
- * its first line, so the boot text after it does not push it out (#6430), and it does not wait out PLAIN_EVERY_MS.
+ * its first line, so the boot text after it does not push it out (#6430), and it does not wait out PLAIN_EVERY_MS. Its
+ * registers and backtrace are not cut at PLAIN_LINE_MAX.
  */
 
 export const PLAIN_LINES = 40
@@ -23,7 +24,7 @@ export const CRASH_BYTES = 4096
 /** A backtrace is one line, about 22 letters a frame: this much of it, its innermost frames first. */
 const BACKTRACE_MAX = 1024
 /** Its addresses, and the panic's own word on where they stop. Whatever else follows is not the device's and is cut. */
-const BACKTRACE = /^Backtrace:(?: *0x[0-9a-f]{8}:0x[0-9a-f]{8})+(?: *\|<-[A-Z]+)?/
+const BACKTRACE = /^Backtrace:(?: *0x[0-9a-f]{8}:0x[0-9a-f]{8})+(?: *\|<-(?:CORRUPTED|CONTINUES))?/
 export const PLAIN_EVERY_MS = 10 * 60_000
 export const PLAIN_PER_HOUR = 6
 /** A line longer than this as it arrives is no line of the device's: it is dropped whole. */

@@ -3505,7 +3505,9 @@ export class CableSession {
     if (performance.now() - Math.max(this.voiceOpenedAt, heard) >= VOICE_LOST_MS) return this.loseRecording()
     // Its last audio may have come with the new session: the next second tells.
     setTimeout(() => {
-      if (this.voice && generation === this.voiceGeneration && heard === this.voiceHeardAt) this.loseRecording()
+      if (!this.voice || generation !== this.voiceGeneration || heard !== this.voiceHeardAt) return
+      // A throw out of a timer would end the whole devices process.
+      try { this.loseRecording() } catch (error) { this.fault(error) }
     }, VOICE_LOST_MS).unref()
   }
 
