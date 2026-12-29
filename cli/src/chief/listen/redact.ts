@@ -27,15 +27,17 @@ const SHAPES = new RegExp([
   /(?<![A-Za-z0-9])[MNO][\w-]{23,25}\.[\w-]{6}\.[\w-]{27,}/,
 ].map((shape) => shape.source).join('|'), 'g')
 
+/** An AWS secret key in brackets or a list, which the CLI's mask takes only between spaces and quotes. */
+const AWS_SECRET = /(?<=[([<,;|])[A-Za-z\d+][A-Za-z\d/+]{39}(?=[)\]>,;|])/g
 const SLACK_HOOK = /(hooks\.slack\.com\/(?:services|workflows|triggers)\/)[\w/-]{20,}/g
 
 const QUOTED = String.raw`"(?:[^"\\\n]|\\.){3,400}"|'(?:[^'\\\n]|\\.){3,400}'|${'`[^`\\n]{3,400}`'}`
 const PASSWORD = 'pass(?:word|wd|phrase|code)|pwd'
-const KEY = 'secret|token|credential|signature|(?:api|access|private|account|encryption|signing|master|auth|license|service|webhook|client|shared)[ _-]?(?:access[ _-]?)?key'
+const KEY = 'secret|token(?!i[sz])|credential|signature|(?:api|access|private|account|encryption|signing|master|auth|license|service|webhook|client|shared)[ _-]?(?:access[ _-]?)?key'
 /** `<name> = <value>`, `"<name>": "<value>"`, `<name> => <value>`; the name may go on (`token_v2`, `PASSWORD_PROD`). */
-const NAMED = new RegExp(String.raw`((?:${PASSWORD}|${KEY}|\bsig)\w{0,40})(["'${'`'}]?\]?\s{0,3}(?:=>|:=|[:=])\s{0,3})(${QUOTED}|[^\s"'${'`'},;<>{}()[\]]{3,400})`, 'gi')
+const NAMED = new RegExp(String.raw`((?:${PASSWORD}|${KEY}|\bsig\b)\w{0,40})(["'${'`'}]?\]?\s{0,3}(?:=>|:=|[:=])\s{0,3})(${QUOTED}|[^\s"'${'`'},;<>{}()[\]]{3,400})`, 'gi')
 /** `--password <value>`, `-token=<value>`. */
-const FLAG = new RegExp(String.raw`(--?[\w-]{0,30}(?:${PASSWORD}|token|secret|api-?key|access-?key)(?:\s{1,3}|=))(?!-)(${QUOTED}|[^\s"'|;&]{3,400})`, 'gi')
+const FLAG = new RegExp(String.raw`((?<![\w-])--?[\w-]{0,30}(?:${PASSWORD}|token|secret|api-?key|access-?key)(?:\s{1,3}|=))(?!-)(${QUOTED}|[^\s"'|;&]{3,400})`, 'gi')
 /** `IDENTIFIED BY '…'`, `PASSWORD '…'`; and what a person says: `the password is hunter2`, `mật khẩu là …`. */
 const SQL = /(\b(?:identified\s{1,3}by|password)\s{1,3})('[^'\n]{3,200}'|"[^"\n]{3,200}")/gi
 const SPOKEN = /((?:\b(?:password|passcode|passphrase)|mật khẩu)\s{1,3}(?:is|was|là)\s{1,3})(["'`]?[^\s"'`]*\d[^\s"'`]*)/gi
@@ -45,12 +47,12 @@ const COOKIE = /(\bcookie["']?\s{0,3}:\s{0,3}["']?)([^\n"']{8,4000})/gi
 const SHORT_BEARER = /(\bbearer\s{1,3})([\w.~+/=-]{8,15})(?![\w.~+/=-])/gi
 
 /** A word a value is named by, not a value: a type, a state, a placeholder. */
-const WORD = /^(?:true|false|null|none|nil|undefined|str(?:ing)?|text|number|int(?:eger)?|bool(?:ean)?|any|unknown|object|bytes?|buffer|char|varchar|required|optional|hidden|redacted|masked|missing|invalid|empty|unset|input|field|prompt|reset|changed?|expired|wrong|[*x•.…]+|\[secret\].*)$/i
+const WORD = /^(?:true|false|null|none|nil|undefined|str(?:ing)?|text|number|int(?:eger)?|bool(?:ean)?|any|unknown|object|bytes?|\w*(?:array|buffer|string|token|key|secret|password)|char|varchar|\w*(?:base|sha|hmac|aes|rsa|utf|int|25519)-?\d*\w{0,8}|required|optional|hidden|redacted|masked|missing|invalid|empty|unset|input|field|prompt|reset|changed?|expired|wrong|[*x•.…]+|\[secret\].*)$/i
 /** Where a value is kept, not the value: a variable, an environment, a placeholder. */
-const REFERENCE = /^(?:[$%<{@/~]|\.{1,2}\/|[A-Za-z]:\\|https?:|process\.|import\.|os\.|env\b|getenv|secrets?\.|vars\.|config|settings\.|options\.|opts\.|props\.|this\.|self\.|req\.|ctx\.|await\b|new\b|async\b|function\b)/i
+const REFERENCE = /^(?:[$%<{@/~?]|![A-Za-z_]+$|\.{1,2}\/|[A-Za-z]:\\|https?:|process\.|import\.|os\.|env\b|getenv|secrets?\.|vars\.|config|settings\.|options\.|opts\.|props\.|this\.|self\.|req\.|ctx\.|await\b|new\b|async\b|function\b)/i
 const IDENTIFIER = /^[A-Za-z_$][\w$]*(?:(?:\.|\?\.|::|->)[A-Za-z_$][\w$]*)*$/
 /** A name that says how a key is used and not what it is. */
-const ABOUT = /(?:name|id|ids|url|uri|path|file|dir|type|kind|count|limit|len|length|size|max|min|ttl|age|expir\w*|header|prefix|suffix|field|param|usage|format|version|hint|label|s)$/i
+const ABOUT = /(?:name|id|ids|url|uri|path|file|dir|type|kind|count|limit|len|length|size|max|min|ttl|age|expir\w*|header|prefix|suffix|field|param|flag|env|var|ms|timeout|seconds|minutes|hours|days?|usage|format|version|hint|label|text|title|message|error|status|state|s)$/i
 
 const unquoted = (value: string): string => /^["'`]/.test(value) ? value.slice(1, -1) : value
 const quote = (value: string): string => /^["'`]/.test(value) ? value[0] : ''
@@ -62,18 +64,24 @@ function isMade(value: string, share: number): boolean {
   return (value.match(/[a-z](?=[A-Z\d])|[A-Z](?=\d)|\d(?=[A-Za-z])/g)?.length ?? 0) / value.length >= share
 }
 
-/** Whether what stands beside a secret's name is the secret itself. [next] is the character after it, [rest] its line's. */
-function isSecret(name: string, sign: string, given: string, next: string, rest: string): boolean {
+/** A line of code up to a name it sets: a declaration, or a part of something. */
+const SETS = /(?:\b(?:const|let|var|final|val|auto|export|readonly|static|private|public|String)\b[^=\n]*|[\w)\]]\.)\w*$/
+
+/** Whether what stands beside a secret's name is the secret itself. [before] and [after] are the rest of its line. */
+function isSecret(name: string, sign: string, given: string, before: string, after: string): boolean {
   const value = unquoted(given), isQuoted = value !== given
   if (WORD.test(value) || REFERENCE.test(value)) return false
-  if (!isQuoted && IDENTIFIER.test(value) && (next === '(' || next === '[' || value.includes('.') || value.includes('::') || value.includes('->'))) return false
-  // The name again (`password: hashedPassword`) is a variable's.
+  // `"password": …` is a key where its quote opens it, and else a string's end (`'Clear password' : 'Unlink'`).
+  if (/^["'`]/.test(sign) && !new RegExp(`${sign[0]}[\\w.-]*$`).test(before)) return false
+  if (!isQuoted && IDENTIFIER.test(value) && (/^\s?[([?]/.test(after) || /\.|::|->/.test(value) || value.startsWith('_') || !/\d/.test(value) && SETS.test(before))) return false
+  // The name again (`password: hashedPassword`) is a variable's, and words with spaces are a label's or a sentence.
   if (IDENTIFIER.test(value) && !/\d/.test(value) && /pass|secret|token|key|cred/i.test(value)) return false
+  if (/^-/.test(value) || isQuoted && !/^["'`]/.test(sign) && /^[\p{L}'’,.!?:…-]+(?:\s[\p{L}'’,.!?:…-]+)+$/u.test(value) && !/phrase/i.test(name)) return false
+  if (/^[\d_.,]+$/.test(value) && (ABOUT.test(name) || !/^pass|^pwd/i.test(name))) return false
   if (/^pass|^pwd/i.test(name)) {
     // In a sentence (`password: the field is empty`) only a value no word looks like is one.
-    return isQuoted || sign.includes('=') || !/^[^\S\n]+[\p{L}(]/u.test(rest) || /[\d!@#$%^&*_+]/.test(value)
+    return isQuoted || sign.includes('=') || !/^[^\S\n]+[\p{L}(]/u.test(after) || /[\d!@#$%^&*_+]/.test(value)
   }
-  if (/^\d+(?:[.,]\d+)*$/.test(value)) return false
   // `API_TOKEN=abcdefgh`, as a shell or an .env file sets it: whatever it looks like, it is set there.
   if (/^[A-Z][A-Z\d_ -]*$/.test(name) && sign.includes('=') && !ABOUT.test(name)) return value.length >= 6
   return isMade(value, isQuoted ? 0.1 : 0.2)
@@ -83,6 +91,7 @@ function isSecret(name: string, sign: string, given: string, next: string, rest:
 export function redact(text: string): string {
   return maskSecrets(text).text
     .replace(SHAPES, MASK)
+    .replace(AWS_SECRET, (key) => (isMade(key, 0.2) ? MASK : key))
     .replace(SLACK_HOOK, `$1${MASK}`)
     .replace(COOKIE, (_all, head: string, cookies: string) => head + cookies.replace(/=([^;\s=]{8,})/g, (whole, value: string) => value.length >= 20 || isMade(value, 0.1) ? `=${MASK}` : whole))
     .replace(COMMANDS, (_all, head: string, value: string) => `${head}${quote(value)}${MASK}${quote(value)}`)
@@ -93,11 +102,13 @@ export function redact(text: string): string {
       const secret = !WORD.test(plain) && !REFERENCE.test(plain) && (/pass|pwd/i.test(head) || isMade(plain, 0.1))
       return secret ? `${head}${quote(value)}${MASK}${quote(value)}` : all
     })
-    .replace(NAMED, (all, name: string, sign: string, value: string, at: number, whole: string) => {
-      const end = at + all.length
-      const line = whole.indexOf('\n', end)
-      return isSecret(name, sign, value, whole[end] ?? '', whole.slice(end, line < 0 ? end + 80 : Math.min(line, end + 80)))
-        ? `${name}${sign}${quote(value)}${MASK}${quote(value)}` : all
+    .replace(NAMED, (all, name: string, sign: string, given: string, at: number, whole: string) => {
+      const before = whole.slice(Math.max(0, at - 80), at)
+      // In an address the next part begins at `&`.
+      const value = /[?&][\w.-]*$/.test(before) ? given.split('&', 1)[0] : given, rest = given.slice(value.length)
+      const end = at + all.length, after = rest + whole.slice(end, end + 80)
+      return isSecret(name, sign, value, before.slice(before.lastIndexOf('\n') + 1), after.split('\n', 1)[0])
+        ? `${name}${sign}${quote(value)}${MASK}${quote(value)}${rest}` : all
     })
     .replace(SHORT_BEARER, (all, head: string, value: string) => /\d/.test(value) && /[A-Za-z]/.test(value) ? head + MASK : all)
 }

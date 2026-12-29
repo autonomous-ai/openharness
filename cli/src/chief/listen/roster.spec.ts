@@ -1,0 +1,71 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { ProgramRecords } from '../../agentClient/program.js'
+import { atomicWriteFile } from '../../lib/secureState.js'
+import { watchRoster, type Roster } from './roster.js'
+import { Slots } from './slots.js'
+
+let dataDir: string
+let roster: Roster | null
+beforeEach(() => { dataDir = mkdtempSync(join(tmpdir(), 'chief-roster-')); roster = null })
+afterEach(() => { roster?.close(); rmSync(dataDir, { recursive: true, force: true }) })
+const write = (rows: unknown): boolean => atomicWriteFile(join(dataDir, 'registry.json'), JSON.stringify(rows), 'cache')
+
+it('says when an agent comes or begins a conversation, and not at the registry\'s other writes', async () => {
+  write([{ agentId: 'a', sessionId: 's1', touchedAt: 1 }])
+  const changed = vi.fn()
+  roster = watchRoster(dataDir, changed)
+  write([{ agentId: 'a', sessionId: 's1', touchedAt: 2 }])
+  await new Promise((done) => { setTimeout(done, 1_300) })
+  expect(changed).not.toHaveBeenCalled()
+  write([{ agentId: 'a', sessionId: 's1' }, { agentId: 'b', sessionId: '' }])
+  await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1), { timeout: 5_000 })
+  write([{ agentId: 'a', sessionId: 's1' }, { agentId: 'b', sessionId: 's2' }])
+  await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2), { timeout: 5_000 })
+})
+
+it('hears each change of a registry that is written all the time', async () => {
+  write([])
+  let heard = 0
+  roster = watchRoster(dataDir, () => { heard++ })
+  // As hooks write it, at every moment of the watch being made again; an agent comes now and then.
+  const rows: Array<{ agentId: string; sessionId: string }> = [], ends = Date.now() + 4_500
+  for (let i = 0; Date.now() < ends; i++) {
+    if (i % 150 === 0) rows.push({ agentId: `a${i}`, sessionId: 's' })
+    write([...rows, { agentId: 'busy', sessionId: 's', at: i }])
+    await new Promise((done) => { setImmediate(done) })
+  }
+  const before = heard
+  write([...rows, { agentId: 'the last', sessionId: 's' }])
+  await vi.waitFor(() => expect(heard).toBeGreaterThan(before), { timeout: 5_000 })
+})
+
+it('knows a guest\'s agent and a program\'s', () => {
+  write([{ agentId: 'mine', sessionId: 's' }, { agentId: 'theirs', sessionId: 's', guest: 'bob@example.com' }, null])
+  new ProgramRecords(dataDir).put({ agentId: 'lamp', tokenHash: 'a'.repeat(64), name: 'lamp', engine: 'claude', createdAt: 1, startedAt: 1, inputs: [] })
+  roster = watchRoster(dataDir, () => {})
+  expect(['mine', 'theirs', 'lamp'].map((id) => [roster!.isGuest(id), roster!.isProgram(id)])).toEqual([[false, false], [true, false], [false, true]])
+})
+
+it('makes do with no registry, or one it cannot read', () => {
+  roster = watchRoster(dataDir, () => {})
+  expect(roster.isGuest('a')).toBe(false)
+  roster.close()
+  writeFileSync(join(dataDir, 'registry.json'), '{"not":"a list"')
+  roster = watchRoster(dataDir, () => {})
+  expect(roster.isGuest('a')).toBe(false)
+})
+
+it('runs so many at once, and of those that wait the highest first', async () => {
+  const slots = new Slots(2), order: number[] = [], ends: Array<() => void> = []
+  const run = (rank: number): Promise<void> => slots.run(rank, () => { order.push(rank); return new Promise((done) => { ends.push(done) }) })
+  const all = [1, 2, 3, 9, 5].map(run)
+  await vi.waitFor(() => expect(order).toEqual([1, 2]))
+  for (let i = 0; i < 5; i++) { await vi.waitFor(() => expect(ends.length).toBeGreaterThan(i)); ends[i]() }
+  await Promise.all(all)
+  expect(order).toEqual([1, 2, 9, 5, 3])
+  await expect(slots.run(1, async () => { throw new TypeError('no') })).rejects.toThrow('no')
+  await expect(slots.run(1, async () => 'after')).resolves.toBe('after')
+})
