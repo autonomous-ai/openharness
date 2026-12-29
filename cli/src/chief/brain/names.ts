@@ -21,12 +21,12 @@ const VERBS = new Set(('add ask audit build bump change check clean create cut d
 /** Words that say what kind of thing it is, not which. */
 const GENERIC = new Set('agent agents one ones harness session chat claude codex guy thing project team worker bot con thằng đứa cái'.split(' '))
 /** What an engine or a shell calls a conversation nobody named. */
-const UNNAMED = /^(?:claude(?: code)?|codex|opencode|open code|cursor(?: agent)?|gemini|copilot|amp|grok|hermes|terminal|shell|zsh|bash|sh|fish|node|python3?|vim|ssh|tmux|untitled|new (?:session|chat|agent|conversation|harness|thread)|session|agent|chat|harness)(?: \d+)?$/i
+const UNNAMED = /^(?:claude(?: code)?|codex|opencode|open code|cursor(?: agent)?|gemini|copilot|amp|grok|hermes|terminal|shell|zsh|bash|sh|fish|cmd|pwsh|(?:administrator )?(?:windows )?powershell|node|python3?|vim|ssh|tmux|untitled|new (?:session|chat|agent|conversation|harness|thread)|session|agent|chat|harness)(?: \d+)?$/i
 const PLAIN_FOLDERS = new Set(['src', 'app', 'main', 'repo', 'code', 'work', 'home', 'project', 'projects', 'harnesses', 'worktrees', 'workspace', 'tmp', 'desktop', 'documents', 'downloads'])
 
 /** The last folder of a path that says something: the project of a worktree, not the worktree's own made-up name. */
 function lastFolder(path: string): string {
-  const parts = path.split(/[\\/]+/).filter((part) => part && part !== '~' && part !== '.' && part !== '..')
+  const parts = path.split(/[\\/]+/).filter((part) => part && !/^(?:~|\.{1,2}|[a-z]:)$/i.test(part))
   const tree = parts.findIndex((part) => /^\.?worktrees?$/i.test(part))
   if (tree >= 0 && parts[tree + 1]) return parts[tree + 1]
   return parts.toReversed().find((part) => !PLAIN_FOLDERS.has(part.toLowerCase())) ?? ''
@@ -36,12 +36,12 @@ export const tidy = kept((title: string): string => {
   let text = title.normalize('NFC').trim()
   // A shell's title is who and where it is; only the folder says what for.
   text = /^[\w.-]+@[\w.-]+(?:\s*:\s*|\s+)(\S.*)$/.exec(text)?.[1] ?? text
-  if (/^(?:~|\/|[a-z]:\\|\.{1,2}\/)/i.test(text)) text = lastFolder(text)
+  if (/^(?:~|\/|[a-z]:[\\/]|\.{1,2}[\\/])/i.test(text)) text = lastFolder(text).replace(/\.exe$/i, '')
   text = text
     .replace(/https?:\/\/\S+/g, ' ')
     .replace(/\b(?:feat|feature|fix|bugfix|hotfix|chore|refactor|docs|test|ci|build|perf|release|wip)\/(?=\S)/gi, '')
     // A path among other words is called by its file.
-    .replace(/(?:^|(?<=\s))(?:~|\.{0,2})?(?:[\w.-]*\/)+([\w.-]+)/g, (_, file: string) => file.replace(/\.\w{1,5}$/, ''))
+    .replace(/(?:^|(?<=\s))(?:~|\.{0,2}|[a-z]:)?(?:[\w.-]*[\\/])+([\w.-]+)/gi, (_, file: string) => file.replace(/\.\w{1,5}$/, ''))
     // "( 13)", "[2]", "(⌘3)": a place in a list, a shortcut.
     .replace(/[([{][^\p{L})\]}]*[)\]}]/gu, ' ')
     .replace(/\b(?:19|20)\d\d[-_.]\d{1,2}(?:[-_.]\d{1,2}(?:[-_. T]\d{1,2}(?:[-_.:h]\d{2}){0,2})?)?(?![\p{L}\d])/gu, ' ')
@@ -75,7 +75,12 @@ export const shorten = kept((name: string): string => {
 
 /** A text by its letters alone: "atlas OS" is "atlasOS". */
 export const letters = kept((text) => text.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, ''))
-const computer = (agent: ChiefAgent): string => agent.machineName.replace(/\.local$/i, '').replace(/[-_]+/g, ' ').trim() || 'another computer'
+/** What Windows calls a computer by itself, DESKTOP-0TFH0OJ, nobody can say. */
+const WINDOWS_OWN = /^(?:(DESKTOP|LAPTOP)-[A-Z\d]{7,8}|WIN-[A-Z\d]{11})$/
+function computer({ machineName }: ChiefAgent): string {
+  const own = WINDOWS_OWN.exec(machineName)
+  return own ? `the ${own[1]?.toLowerCase() ?? 'Windows computer'}` : machineName.replace(/\.local$/i, '').replace(/[-_]+/g, ' ').trim() || 'another computer'
+}
 const project = (agent: ChiefAgent): string => tidy(lastFolder(agent.folder))
 const runs = (agent: ChiefAgent): boolean => agent.state !== 'stopped' && agent.state !== 'gone'
 const ORDER = ['', 'the other ', 'the third ', 'the fourth ', 'the fifth ']

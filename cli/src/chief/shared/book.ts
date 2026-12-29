@@ -19,6 +19,7 @@ import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { isLevel } from '../../cable/chiefVolume.js'
+import { lockOwnerReused } from '../../lib/engineRuns.js'
 import { FileLockBusy, withFileLock, withFileLockSync } from '../../lib/fileLock.js'
 import { atomicWriteFile, jsonObject, readState, secureStateDirectory } from '../../lib/secureState.js'
 
@@ -180,10 +181,11 @@ export interface Page { w: string; text: string }
 
 const isForgotten = (forgot: Forgot | undefined, kind: Kind, { on, n, w }: Stamp): boolean => forgot !== undefined && (n <= (forgot.have[kind][on] ?? 0) || w <= forgot.w)
 
-/** Runs [body] with [folder] to itself, waiting [waitMs] for the one that has it: rejects with FileLockBusy past that. */
+/** Runs [body] with [folder] to itself, waiting [waitMs] for the one that has it: rejects with FileLockBusy past that. Windows
+ *  ends Chief with the process that started it, so it leaves its lock there, and soon gives its pid to another program. */
 export function holding<T>(folder: string, body: () => Promise<T> | T, waitMs: number): Promise<T> {
   secureStateDirectory(folder)
-  return withFileLock(join(folder, 'run.lock'), body, { waitMs })
+  return withFileLock(join(folder, 'run.lock'), body, { waitMs, reused: (owner) => lockOwnerReused(owner, Date.now()) })
 }
 
 export class Book {

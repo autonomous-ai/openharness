@@ -82,11 +82,13 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
 
   it('has nothing of the person\'s own Claude Code', async () => {
     for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CONFIG_DIR', 'NODE_OPTIONS']) vi.stubEnv(name, name === 'NODE_OPTIONS' ? '--no-warnings' : 'theirs')
+    // Windows reads a name in any case, and Claude Code there this one as its own.
+    vi.stubEnv('Anthropic_Api_Key', 'theirs')
     vi.stubEnv('HARNESS_SOMETHING', 'ours')
     vi.stubEnv('NO_PROXY', 'example.com')
     open()
     const env = async (name: string): Promise<string> => (await session.ask(`env ${name}`)).text
-    for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'NODE_OPTIONS']) expect(await env(name), name).toBe('(none)')
+    for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'NODE_OPTIONS', 'Anthropic_Api_Key']) expect(await env(name), name).toBe('(none)')
     expect(await env('CLAUDE_CONFIG_DIR')).toBe(join(dir, 'claude', 'talk'))
     expect(await env('ANTHROPIC_BASE_URL')).toBe(model.baseUrl)
     expect(await env('NO_PROXY')).toBe('example.com,127.0.0.1,localhost')
@@ -101,6 +103,13 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     expect(JSON.parse(after('--settings'))).toEqual({ apiKeyHelper: 'print-key' })
     expect(after('--model')).toBe('qwen/qwen4')
     expect(readFileSync(after('--system-prompt-file'), 'utf8')).toBe('You are Chief.')
+  })
+
+  it('that cannot be started is told of and takes nothing else with it: Windows says so as it is asked for, when it blocks a program', async () => {
+    // Thrown by spawn, as there: nowhere may an argument hold this letter.
+    open({ model: { ...model, model: 'qwen\0' } })
+    expect((await failure(session.ask('say hi'))).kind).toBe('crashed')
+    expect(logged[0]).toBe('talk: Claude Code could not be started: TypeError ERR_INVALID_ARG_VALUE')
   })
 
   it('keeps the tools\' token out of its arguments, which every account of the computer can list', async () => {

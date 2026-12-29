@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefChange, ChiefLine, Presence, Reader } from '../types.js'
 import { PACE, type Pace } from './computer.js'
 import { FakeComputer, type FakeAgent } from './fakeHarness.js'
+import { Kept } from './kept.js'
 import { createReader, ownComputers, type Listed, type ReaderDeps } from './reader.js'
 
 const FAST: Pace = { ...PACE, look: 15, list: 40, soon: 1, settle: 10, retry: 5, most: 40, gone: 30, answer: 60, rest: 40 }
@@ -94,6 +95,19 @@ describe('this computer', () => {
     const numbers = (await reader!.read(agent.id)).map(({ n }) => n)
     expect(numbers).toEqual([...numbers].sort((a, b) => a - b))
     expect(reader!.agent(agent.id)).toMatchObject({ last: numbers[3], person: numbers[2], answered: numbers[2] })
+  })
+
+  it('has its last day at the next look when its file could not be written anew, as on Windows while another program reads it', async () => {
+    const agent = here.agent('api')
+    here.turn(agent, 'fix the login', 'Fixed.')
+    here.turn(agent, 'and the logout', 'Done too.')
+    const refused = vi.spyOn(Kept.prototype, 'prepend').mockImplementationOnce(() => { throw Object.assign(new Error('held'), { code: 'EPERM' }) })
+    try {
+      await open()
+      await until(() => expect(logs).toContain('[chief] listen: the day before was not read · EPERM'))
+      here.push(agent, 'turn_ended')
+      await until(async () => expect(await kept(agent.id)).toEqual(['person: fix the login', 'agent: Fixed.', 'person: and the logout', 'agent: Done too.']))
+    } finally { refused.mockRestore() }
   })
 
   it('has the whole day, though the index lacks some prompts and has the same words further back', async () => {

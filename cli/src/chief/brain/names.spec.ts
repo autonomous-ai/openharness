@@ -11,6 +11,8 @@ const said = (...agents: ChiefAgent[]): string[] => [...handles(agents).values()
 describe('the name of an agent', () => {
   it.each([
     ['someone@their-mac:~/harnesses/shop-planner-2026-08-14-09-32', 'shop planner'], ['~/work/price-page', 'price page'], ['C:\\Users\\someone\\work\\price-page', 'price page'],
+    // Windows': either stroke, a program's own path, and what its shells call themselves.
+    ['C:/Users/someone/work/price-page', 'price page'], ['Fix src\\pages\\login.ts', 'Fix login'], ['C:\\Windows\\system32\\cmd.exe', 'shop'], ['Administrator: Windows PowerShell', 'shop'],
     ['( 13) Compare garden quotes', 'Compare garden quotes'], ['Docs [2]', 'Docs'], ['✳ Price page', 'Price page'], ['chief-cable', 'chief cable'], ['Grid 2', 'Grid 2'], ['atlasOS', 'atlasOS'],
     ['feat/one-page-checkout', 'one page checkout'], ['Fix src/pages/login.ts', 'Fix login'], ['pump-7b2d firmware', 'pump firmware'], ['Review #1284', 'Review'], ['Budget 2026', 'Budget 2026'],
     ['Export 3f9ab21c', 'Export'], ['Trang giá mới', 'Trang giá mới'], ['b7644466-5e22-49ff-8d98-1b4905b4b490', 'shop'], ['Claude Code', 'shop'], ['zsh', 'shop'], ['', 'shop'],
@@ -28,11 +30,14 @@ describe('the name of an agent', () => {
   it('is the project when nobody named it, and never a worktree\'s own', () => {
     expect(said(agent('codex', { folder: '/Users/someone/harnesses/worktrees/atlas/steady-delta' }))).toEqual(['atlas'])
     expect(said(agent('Untitled', { folder: '/', engine: 'Codex' }))).toEqual(['the Codex one'])
+    expect(said(agent('Untitled', { folder: 'C:\\', engine: 'Codex' }))).toEqual(['the Codex one'])
   })
 
   it('tells two of one name apart as a person would, never by an id', () => {
     const twins = (...more: Array<Partial<ChiefAgent>>): string[] => said(...more.map((one) => agent('Site', one)))
     expect(twins({}, { machineName: 'Mac 2' })).toEqual(['Site on Mac 1', 'Site on Mac 2'])
+    // The names Windows gives a computer by itself.
+    expect(twins({ machineName: 'DESKTOP-0TFH0OJ' }, { machineName: 'LAPTOP-9QK2M1VB' })).toEqual(['Site on the desktop', 'Site on the laptop'])
     expect(twins({ folder: '/w/shop' }, { folder: '/w/blog' })).toEqual(['Site in shop', 'Site in blog'])
     expect(twins({}, { engine: 'Codex' })).toEqual(['Site, the Claude Code one', 'Site, the Codex one'])
     expect(twins({}, {})).toEqual(['Site on Mac 1', 'the other Site on Mac 1'])

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FileLockBusy } from '../../lib/fileLock.js'
+import { setProcessTableSource } from '../../lib/processTable.js'
 import { Book, empty, holding, KINDS, none, TALK_DAYS, writtenAt, type Have, type Line } from './book.js'
 
 const root = mkdtempSync(join(tmpdir(), 'chief-book-'))
@@ -359,6 +360,30 @@ describe('forget', () => {
     end()
     await Promise.all([running, deleting])
     expect(did).toEqual(['Chief ended', 'deleted'])
+  })
+})
+
+describe('a Chief that was killed, as each is on Windows when Harness ends', () => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  /** Windows' own mark of when a process began. */
+  const began = (ms: number) => `w:${BigInt(Math.round(ms) + 11_644_473_600_000) * 10_000n}`
+  afterEach(() => { Object.defineProperty(process, 'platform', platform); setProcessTableSource(null); vi.unstubAllEnvs() })
+  /** A folder whose lock names this very process, which is alive, and was made a minute ago. */
+  function left(at: number): string {
+    const made = folder(), since = Date.now() - 60_000
+    mkdirSync(made, { recursive: true, mode: 0o700 })
+    writeFileSync(join(made, 'run.lock'), JSON.stringify({ pid: process.pid, since }))
+    setProcessTableSource(async () => [{ pid: process.pid, parentPid: 1, executable: 'node.exe', args: '', startMarker: began(since + at) }])
+    vi.stubEnv('ADAPTER_DATA_DIR', root)
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+    return made
+  }
+
+  it('holds the folder no longer once its pid is another program\'s', async () => {
+    expect(await holding(left(30_000), () => 'ran', 0)).toBe('ran')
+  })
+  it('holds it for as long as it is alive', async () => {
+    await expect(holding(left(-5_000), () => 'ran', 0)).rejects.toBeInstanceOf(FileLockBusy)
   })
 })
 

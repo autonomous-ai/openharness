@@ -152,6 +152,7 @@ describe('what is said aloud', () => {
     ['The checkout is ready.', 'question'],
     [`${'The checkout is ready and works. '.repeat(6)}Go?`, 'letters'],
     ['Merge feat/checkout-v2 now?', 'path'],
+    ['Delete C:\\Shop\\old now?', 'path'],
     ['Merge the change in cart_total now?', 'path'],
     ['Merge the change to checkout.ts now?', 'path'],
     ['Merge #412 now?', 'number'],

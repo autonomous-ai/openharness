@@ -92,6 +92,11 @@ describe('with a key file', () => {
     expect(lines).toEqual([])
   })
 
+  it('takes one that a program on Windows wrote, with a mark of its encoding before it', async () => {
+    keyFile(`\ufeff${JSON.stringify({ key: 'Lamp_abc', url: relay.url })}\r\n`)
+    expect(await printed()).toEqual({ code: 0, out: 'Lamp_abc\n', err: '' })
+  })
+
   it.each<[string, () => void]>([
     ['no JSON', () => keyFile('Pump_abc')],
     ['no address', () => keyFile('{"key":"Pump_abc"}')],

@@ -213,7 +213,7 @@ async function processRuns(pid: number, start: string, exists: EngineRunsDeps['e
 
 /** Whether the live [pid] is another process than the one that made the lock, which says only when it did. On Windows it
  *  is when it started after that and before [now]: a start later than now says only that the clock was set back. */
-async function reused({ pid, since }: { pid: number; since: number }, now: number): Promise<boolean> {
+export async function lockOwnerReused({ pid, since }: { pid: number; since: number }, now: number): Promise<boolean> {
   if (process.platform !== 'win32') return false
   const started = startMarkerMs(startIn(await table(), pid))
   return started !== null && started > since + START_SLACK_MS && started <= now
@@ -275,7 +275,7 @@ export function engineRuns(dataDir: string, log: (line: string) => void = () => 
   }
 
   const locked = <T>(body: () => Promise<T>): Promise<T> =>
-    withFileLock(lock, body, { waitMs: LOCK_WAIT_MS, reused: (owner) => reused(owner, now()) })
+    withFileLock(lock, body, { waitMs: LOCK_WAIT_MS, reused: (owner) => lockOwnerReused(owner, now()) })
 
   const past = ({ began, until }: Entry): boolean => now() >= until || now() < began - CLOCK_SLACK_MS
 

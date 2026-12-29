@@ -890,18 +890,18 @@ export class Computer {
     }
     const start = Math.min(...day.dates.keys(), day.said.length), rows: Turn[] = []
     // The conversations it had that day before this one.
-    if (isBegun) for (const other of await this.conversations(id, dayAgo, session)) {
-      rows.push(...await new Turns({ request: this.ask }, other).since(dayAgo))
-      f.marksBefore.push({ session: other, cursor: '(index)', taken: 0 })
-    }
+    const others = isBegun ? await this.conversations(id, dayAgo, session) : []
+    for (const other of others) rows.push(...await new Turns({ request: this.ask }, other).since(dayAgo))
     const earlier = inRows(rows), said = [...earlier.said, ...day.said.slice(start)], dates = new Map([...earlier.dates, ...[...day.dates].map(([i, at]) => [i - start + earlier.said.length, at] as const)])
     const byClock = await this.settleAuthors(f, said, dates), times = spread(said, dates, { before: until })
     const timed = said.map((one, i) => lineOf(one, times[i]))
     const lines = inPlace(timed, (await this.handed(f, times[0] ?? until, until)).lines.filter(({ at }) => at < iso(until)))
     if (this.isClosed || this.agents.get(id) !== f) return
-    f.older = f.day = null
     // What came first may be a schedule's, which only what was before it tells.
     const older = this.deps.kept.prepend(this.id, id, lines, after, (line) => (line.from === 'person' && (this.isScheduled(line, said) || byClock.has(oneLine(line.text))) ? { ...line, from: 'other', program: true } : line))
+    // Only now: Windows lets no file be written anew while another program has it open, and then the next look tries again.
+    f.older = f.day = null
+    f.marksBefore.push(...others.map((other) => ({ session: other, cursor: '(index)', taken: 0 })))
     this.recount(f)
     if (older.length) this.deps.changed({ agent: structuredClone(f.agent), messages: older.map(shared), ended: false, older: true })
     this.deps.moved()

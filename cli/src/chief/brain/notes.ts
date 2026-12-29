@@ -5,6 +5,7 @@
  * it is written again, and `rules.was` is how it was written last.
  */
 import { join } from 'node:path'
+import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, readState } from '../../lib/secureState.js'
 import { redact } from '../listen/redact.js'
 import type { Book } from '../shared/book.js'
@@ -72,8 +73,11 @@ export async function openNotes({ book, log }: { book: Book; log: Log }): Promis
   const write = (): void => {
     const text = textOf(rules())
     if (text === read('rules.md') && text === read('rules.was')) return
-    atomicWriteFile(join(book.folder, 'rules.md'), text, 'cache')
-    atomicWriteFile(join(book.folder, 'rules.was'), text, 'cache')
+    // What was said is in `rules.jsonl`. An editor may have the file open, which on Windows none is put in the place of: it is
+    // written with the next word on a rule.
+    try {
+      for (const file of ['rules.md', 'rules.was']) atomicWriteFile(join(book.folder, file), text, 'cache')
+    } catch (error) { log(`notes: the rules could not be written in the person's own file (${errorKind(error)})`) }
   }
   const hearAll = (): void => {
     takeUp()

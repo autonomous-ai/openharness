@@ -157,7 +157,8 @@ function keyFile(): { key: string; url: string } | null {
     throw new NoKey(KEY_FILE_WRONG)
   }
   try {
-    const { key, url } = JSON.parse(text) as { key: unknown; url: unknown }
+    // Windows PowerShell begins a UTF-8 file with a mark that no JSON has.
+    const { key, url } = JSON.parse(text.replace(/^\ufeff/, '')) as { key: unknown; url: unknown }
     const { protocol, hostname } = new URL(url as string)
     // A test's relay is on this computer.
     if (typeof key === 'string' && /^[\x21-\x7e]+$/.test(key) && (protocol === 'https:' || (protocol === 'http:' && hostname === '127.0.0.1'))) {

@@ -100,8 +100,8 @@ const KEEP_MS = 7 * 24 * 60 * 60_000
 const TOOL_MS = 130_000
 
 /** What of this process's environment Claude Code is not given: the person's own account and settings for it. Their key
- *  would win over the helper's, and be sent to our relay. */
-const THEIRS = /^(?:ANTHROPIC_|CLAUDE|MCP_|OTEL_|DISABLE_|ENABLE_|MAX_|API_TIMEOUT|NODE_OPTIONS$|(?:NO_PROXY|no_proxy)$)/
+ *  would win over the helper's, and be sent to our relay. In any case, as Windows reads a name in any. */
+const THEIRS = /^(?:ANTHROPIC_|CLAUDE|MCP_|OTEL_|DISABLE_|ENABLE_|MAX_|API_TIMEOUT|NODE_OPTIONS$|NO_PROXY$)/i
 
 function environment({ model, tools, thinks = 0 }: SessionOptions, home: string): NodeJS.ProcessEnv {
   const kept = Object.fromEntries(Object.entries(process.env).filter(([key]) => !THEIRS.test(key)))
@@ -226,22 +226,23 @@ export function openSession(options: SessionOptions): Session {
   const start = (): boolean => {
     deaths = deaths.filter((at) => Date.now() - at < DEATHS_MS)
     if (closed || deaths.length >= DEATHS) return false
-    let program: Program | null
+    let child: ChildProcess
     try {
-      program = launch(options, home)
+      const program = launch(options, home)
+      if (!program) {
+        if (!missing) log(`${name}: Claude Code is not on this computer, and Chief cannot think without it`)
+        missing = true
+        return false
+      }
+      missing = false
+      forgetOld(home)
+      // One that Windows blocks is thrown here, and is no `error` of the child's.
+      child = spawnTied(program.file, program.args, { cwd: home, env: program.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     } catch (error) {
       log(`${name}: Claude Code could not be started: ${errorKind(error)}`)
       deaths.push(Date.now())
       return false
     }
-    if (!program) {
-      if (!missing) log(`${name}: Claude Code is not on this computer, and Chief cannot think without it`)
-      missing = true
-      return false
-    }
-    missing = false
-    forgetOld(home)
-    const child = spawnTied(program.file, program.args, { cwd: home, env: program.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     const started: Claude = { child, tokens: 0, letters: options.system.length }
     claude = started
     let gone = false

@@ -1,5 +1,5 @@
 // How the person wants things done: their words, whichever computer they said them at, and whatever they wrote in the file.
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
@@ -30,6 +30,22 @@ describe('the rules', () => {
     hand('')
     notes.shared()
     expect(notes.rules()).toEqual([])
+  })
+
+  it('are kept and hold where the file cannot be written, as on Windows while an editor has it open, and are written in it after', async () => {
+    notes.addRule('One.')
+    // Nothing can be put in the place of a folder, on any computer.
+    rmSync(join(at, 'rules.md'))
+    mkdirSync(join(at, 'rules.md'))
+    expect(notes.addRule('Two.')).toBe(true)
+    notes = await open()
+    expect(notes.rules()).toEqual(['One.', 'Two.'])
+    rmSync(join(at, 'rules.md'), { recursive: true })
+    // An editor there saves what it had, its way: with a mark of its encoding, and lines that end in two letters.
+    hand('\ufeff- One.\r\n- Mine.\r\n')
+    notes.shared()
+    expect(notes.rules()).toEqual(['One.', 'Two.', 'Mine.'])
+    expect(file()).toBe('- One.\n- Two.\n- Mine.\n')
   })
 
   it('are kept in their words, once each, and are there after a restart; one is dropped by its number', async () => {

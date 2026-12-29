@@ -100,7 +100,7 @@ describe('why it is theirs, and why Chief would choose as it does', () => {
 
   it('is one short sentence with nothing that only a computer calls so, from the first look that has one', () => {
     expect(reasonOf(['The person holds the only code', 'x'], 'hands')).toBe('You hold the only code.')
-    expect(reasonOf([undefined, 'a release', 'PR 412 waits for the person', 'See src/shop/cart.ts for it.', 'Only you can pay in that shop.'], 'choice')).toBe('Only you can pay in that shop.')
+    expect(reasonOf([undefined, 'a release', 'PR 412 waits for the person', 'See src/shop/cart.ts for it.', 'Only you know of C:\\Shop\\old.', 'Only you can pay in that shop.'], 'choice')).toBe('Only you can pay in that shop.')
     // A long one loses its last thought, but not what comes after a "but".
     expect(reasonOf(['Only you can decide if those recordings matter; deleting them is permanent, and moving them takes three hours.'], 'choice')).toBe('Only you can decide if those recordings matter; deleting them is permanent.')
     expect(reasonOf(['You said everything must keep working, but refunds after 90 days now break—this is yours to fix or accept.'], 'loss')).toBe('You said everything must keep working, but refunds after 90 days now break.')
@@ -131,7 +131,7 @@ describe('why it is theirs, and why Chief would choose as it does', () => {
 describe('what a decision is called', () => {
   it.each([
     ['Phone prices', 'Phone prices'], ['  "the button edge." ', 'Button edge'], ['decision about the menu name', 'Menu name'], ['Giá điện thoại', 'Giá điện thoại'], ['tên cho cái menu mới', 'Tên cho cái menu mới'], ['Thư mời - gửi khi nào', 'Thư mời'], ['Phone prices: which list', 'Phone prices'], ['Double charge, December 27', 'Double charge, December 27'],
-    ['Prices', undefined], ['Whether to put the new page up', undefined], ['Which colour?', undefined], ['feat/checkout v2', undefined], ['d12 prices', undefined], ['', undefined], [undefined, undefined],
+    ['Prices', undefined], ['Whether to put the new page up', undefined], ['Which colour?', undefined], ['feat/checkout v2', undefined], ['Old C:\\Shop files', undefined], ['d12 prices', undefined], ['', undefined], [undefined, undefined],
   ])('takes %s as %s', (said, is) => expect(topicOf(said)).toBe(is))
 
   it.each([
