@@ -234,7 +234,8 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       const stuck: Array<[string, string]> = [
         ...(waiting.length ? [['those that wait for them', `Wait for the person: ${waiting.slice(0, NEWS).map((d) => `${who(d)} (${d.id})`).join(', ')}.`] as [string, string]] : []),
         ...unbrought('asking').map((agent): [string, string] => [`${nameOf(agent.id)}'s question`, `${nameOf(agent.id)} waits with a question on its screen: "${oneLine(agent.question?.text ?? '', 160)}"`]),
-        ...unbrought('failed').map((agent): [string, string] => [`${nameOf(agent.id)}'s failure`, `${nameOf(agent.id)} stopped on a failure at ${stamp(agent.at)}: "${lastWords.get(agent.id)?.text ?? 'it did not say why'}"`]),
+        // Not read yet is not "it did not say why": the person heard that of one that had said it.
+        ...unbrought('failed').map((agent): [string, string] => { const words = lastWords.get(agent.id); return [`${nameOf(agent.id)}'s failure`, `${nameOf(agent.id)} stopped on a failure at ${stamp(agent.at)}${words ? `: "${words.text}"` : '.'}`] }),
       ]
 
       let text = `It is ${new Date(at).toLocaleDateString('en-GB', { weekday: 'long' })}, ${stamp(at)}.\n\n`

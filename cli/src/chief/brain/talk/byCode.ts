@@ -12,7 +12,7 @@ import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { everything, project } from '../going.js'
 import { answersIt, asksAgain, asksBeside, asksDecided, asksElse, asksOptions, asksPicture, asksSent, asksViewOf, asksWhichOne, asksWhy, beginsNo, chosenOf, content, doubts, forbidden, isAnswer, isBareHum, isForChief, isGlad, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, misheard, namesElse, optionOf, ordersIt, plain, readsAsAnswer, saidOfIt, saysBye, saysNot, saysThanks, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, understood, wantsAsked, wantsQuiet } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
-import { agrees_, agreesTo, leaving, letsGo } from '../letgo.js'
+import { agrees_, agreesTo, leaving, letsGo, saysDone } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
 import { mentioned, NAMED, named, namedIn, type Mention } from '../names.js'
 import { nearTo } from '../near.js'
@@ -21,9 +21,10 @@ import { couldDo } from '../could.js'
 import { answeredLately, CHANGE_MS, namesOther, yesOrNoIn } from '../other.js'
 import { inWords, moreWaits, offSaid, wantsTopic } from '../picking.js'
 import { order, sinceSaid, whetherDone } from '../plain.js'
-import { arrivedSaid, asksThemAgain, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, whySaid } from '../speech.js'
+import { anotherSaid, arrivedSaid, asksThemAgain, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, thatOneSaid, viewSaid, whySaid } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
+import { takenFor } from '../unlike.js'
 import { loudness, setLoudness, type Loudness } from '../volume.js'
 import { asksLater, laterAt, putsOff, thenSaid, timeIn } from '../when.js'
 import { BACK_LETTERS, TABLE_MS, type Talking, type Answering } from './talking.js'
@@ -142,7 +143,7 @@ export function openByCode(talk: Talking): ByCode {
     turn.told = turn.sent.length
     talk.lean.delete(id)
     talk.table = undefined
-    await talk.finish(turn, SAID.leave[talk.tongue], { goesOn: true })
+    await talk.finish(turn, saysDone(turn.heard) && turn.sent.length ? knowsSaid(talk.nameOf(turn.sent[0]!.agent), talk.tongue) : SAID.leave[talk.tongue], { goesOn: true })
   }
 
   /** It is put off, for as long as they said or an hour, and stays before them: they may have it in a moment. */
@@ -243,8 +244,10 @@ export function openByCode(talk: Talking): ByCode {
     const isAgreed = left !== undefined && ((turn.put?.option !== undefined && turn.put.option === leaving(left)) || (turn.question !== undefined && saysNot(turn.question)))
     const goes = left && optionOf(left.options, heard) === undefined && (!isFirst || shares(heard, left.topic ?? '')) ? letsGo(heard, left, isAgreed) : undefined
     if (left && goes) {
-      if (goes === 'now' || talk.lean.has(left.id)) return did('they let go of it: it closes, and its agent is told that it is not needed', () => letGo(turn, left.id))
+      const isTold = talk.lean.has(left.id), another = !isTold && saysDone(heard) && takenFor({ ...left, topic: left.topic ?? left.question }, left.agent, talk.decisions.all(), talk.now()) ? anotherSaid(left.spoken, talk.tongue) : undefined
+      if (!another && (goes === 'now' || isTold)) return did('they let go of it: it closes, and its agent is told that it is not needed, or settled already', () => letGo(turn, left.id))
       talk.lean.add(left.id)
+      if (another) return did('they take it for the one like it that they settled: what this one is comes once more', () => talk.finish(turn, another, { asks: left.id }))
       return did('it sounds solved: they are asked once whether it is still needed', () => talk.askNeeded(turn, left))
     }
     // "Okay", "great", with nothing asked: they heard it.

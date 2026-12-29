@@ -271,15 +271,17 @@ const WANTS = /^(?:(?:i|we) (?:want|d rather|would rather|rather|d prefer|prefer
 /** It says how something is, and not what should be done with it. */
 const TELLS_HOW = /(?:^| )(?:is|are|was|were|am|s|looks?|seems?|sounds?|feels?|has|have|had|does|did|works?|broke|came|went|love|like|hate|think|là|đang|đã|bị|trông|nhìn|có vẻ|hình như|thấy|thích|nghĩ)(?= |$)/u
 const NUMBER = /(?:^| )(?:\d+|two|three|four|five|six|seven|eight|nine|ten|twenty|half|hundred|thousand|percent|euros?|dollars?)(?= |$)/u
+/** A reason, and what comes of it: "the launch moved to spring, so no". */
+const SO = /(?:^| )(?:so|therefore|nên|vậy nên|thế nên|vậy thì) (?:(?:it|that) (?:s|is) )?(?:a )?(?:yes|yeah|yep|no|nope|có|ừ|không|thôi)$/u
 /**
  * Whether these words can be an answer to the question in one's own words. `plain`: they begin as an answer or an order does
- * ("open it, but not in Europe"). `maybe`: they have a word in common with [about] (the question, its options, its facts, what its
+ * ("open it, but not in Europe"), or end as one. `maybe`: they have a word in common with [about] (the question, its options, its facts, what its
  * agent works on), or are a time or a number. Else they were heard wrong, or meant for another.
  */
 export function readsAsAnswer(words: string, about: string): 'plain' | 'maybe' | undefined {
   const said = meant(words)
   if (!said.length || doubts(words) || isQuestion(words) || !saysWhat(words)) return undefined
-  if (BEGINS.has(said[0]) || WANTS.test(`${said.join(' ')} `)) return 'plain'
+  if (BEGINS.has(said[0]) || WANTS.test(`${said.join(' ')} `) || SO.test(plain(words))) return 'plain'
   return !TELLS_HOW.test(said.join(' ')) && (shares(words, about) || TIME.test(said.join(' ')) || NUMBER.test(said.join(' '))) ? 'maybe' : undefined
 }
 const FINAL = /(?<=^| )(?:delete|drop|remove|erase|wipe|purge|clear|destroy|discard|overwrite|reset|revert|cancel|terminate|disable|uninstall|pay|buy|spend|order|charge|refund|transfer|publish|ship|release|deploy|launch|merge|push|send|post|email|invite|announce|grant|revoke|share|sign|xoá|xóa|huỷ|hủy|mua|trả|chuyển tiền|thanh toán|phát hành|triển khai|công bố|gửi|đăng|cấp)(?= |$)/gu

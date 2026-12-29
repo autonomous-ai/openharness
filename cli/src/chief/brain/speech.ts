@@ -242,6 +242,14 @@ export function countSaid(topics: string[], b: Behind, tongue: Tongue): string {
   const waits = `${n === 1 ? 'One thing waits' : `${count.replace(/^./, (first) => first.toUpperCase())} wait`} ${more ? 'so far' : 'for you'}`
   return `${waits}${n <= 3 ? `: ${which}` : `, ${topics[0]} first`}.${more ? ` ${more}` : ''}`
 }
+/** Its agent was told that it is settled already. */
+export const knowsSaid = (name: string, tongue: Tongue): string => (tongue === 'vi' ? `[cheerful] Ừ, ${name} biết rồi nhé.` : `[cheerful] Okay, ${name} knows.`)
+/** They take it for one like it that they settled: what this one is, and its question, without what that one was. Undefined where its words
+ *  tell of no other. */
+export function anotherSaid(spoken: string, tongue: Tongue): string | undefined {
+  const all = sentences(spoken)
+  return all.length < 3 ? undefined : [tongue === 'vi' ? '[calm] Đó là việc khác.' : '[calm] That was another one.', ...all.slice(1)].join(' ')
+}
 /** Their own last call. [topic]: as a person says it. */
 export const decidedSaid = (topic: string, words: string, tongue: Tongue): string => { const said = few(words, { sentences: 1, letters: 80 }).replace(/[.!?…]+$/, ''); return tongue === 'vi' ? `[calm] Về ${topic}: đã trả lời "${said}".` : `[calm] On ${topic}, you said "${said}".` }
 /** An option without the yes or no it begins with, as it is said back. */

@@ -11,7 +11,7 @@ import { endsUnasked } from './ending.js'
 import { against, agrees, answersIt, asksOfChief, chooses, clauses, content, doubts, forbidden, isAbout, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, optionOf, ordersIt, plain, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysTheRest, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, understood, wantsForMe, within, type Put } from './heard.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, SURE } from './names.js'
 import { isSame, readingSaid, type Reading } from './reads.js'
-import { agrees_, leaving, letsGo } from './letgo.js'
+import { agrees_, leaving, letsGo, saysDone } from './letgo.js'
 import { answeredLately, namesOther } from './other.js'
 import { bareOption, isUntold, questionsIn, takesYes } from './speech.js'
 import { untraced } from './steps.js'
@@ -225,7 +225,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
    *  what they said that made it. */
   const give = (turn: Turn, d: Decision, picked: number | null, { first, heard, words, why, same, isOver }: { first: string; heard: string; words: string; why?: string; /** What each was sent before, and did not get. */ same?: Again[]; /** It is not needed any more. */ isOver?: true }): Promise<Delivered> => once(turn, `decide ${d.id}`, async () => {
     // Two readers, or none: each wrong send rested on one.
-    const goes = isOver ? 'over' : picked ?? 'own', read = same || isPlain(turn, d, picked) ? undefined : await turn.reading?.(d)
+    const goes = isOver ? 'over' : picked ?? 'own', read = same || isPlain(turn, d, picked) || (isOver && saysDone(turn.heard)) ? undefined : await turn.reading?.(d)
     if (read && !isSame(read, goes)) {
       turn.onUnread?.(d, goes, read)
       return no(`Read once more, "${heard}" says something else to ${d.id}: ${readingSaid(read, d.options)}. Nothing was sent: they are asked.`)
@@ -276,7 +276,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       if (turn.signal.aborted || !d || !isOpen(d)) return no('It is not open any more. Nothing was sent.')
       const off = leaving(d), isVi = tongueOf(d.spoken) === 'vi'
       // A question on its screen takes one of its own answers.
-      return give(turn, d, off ?? null, { first: off !== undefined && onScreen(d.agent) ? d.options[off]! : isVi ? 'Việc này không cần nữa.' : 'This is not needed any more.', heard: turn.heard, words: turn.heard, isOver: true })
+      return give(turn, d, off ?? null, { first: off !== undefined && onScreen(d.agent) ? d.options[off]! : saysDone(turn.heard) ? (isVi ? 'Việc này giải quyết xong rồi.' : 'This is settled already.') : isVi ? 'Việc này không cần nữa.' : 'This is not needed any more.', heard: turn.heard, words: turn.heard, isOver: true })
     },
     async decide(turn, input) {
       const said = theirs(turn, input.words)

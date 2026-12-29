@@ -68,7 +68,10 @@ export const COMES: typeof DECISIONS[number] = {
   facts: ['Both are drawn.', 'The page is nearly white.'], spoken: 'The new logo is drawn. Use the blue one on the shop?',
 }
 
-/** One that looks like what they settled at three (unlike.ts). */
+/** What they settled at three, and one that looks like it (unlike.ts). */
+const FIRST_KEY: typeof DECISIONS[number] = {
+  agent: 'Shop', kind: 'access', topic: 'Shop key', question: 'Give the shop its live key?', options: ['Yes, here it is', 'No, wait'], yes: 0, no: 1, pick: 0, why: 'It cannot take cards without it.', facts: [], spoken: 'The shop cannot take cards without its key. Give it one?',
+}
 export const SECOND_KEY: typeof DECISIONS[number] = {
   agent: 'Shop', kind: 'access', topic: 'Second key for tests', question: 'Give the shop another key, for the tests?', options: ['Yes, get one', 'No, use the first'], yes: 0, no: 1, pick: 0, why: 'The tests must not spend real money.',
   facts: ['What is it for? The tests cannot run without a key of their own.', 'The key they gave at three works, and the shop is open.'], spoken: 'You gave the shop its key at three, and that works. This is a second one, for the tests. Get it?',
@@ -91,7 +94,7 @@ export interface Turn {
   /** Chief's words end in a question. */
   asks?: true
 }
-export interface TalkCase { name: string; tries: string; turns: Turn[]; ends?: (after: { rules: string[]; decisions: Decision[]; now: number }) => string | undefined }
+export interface TalkCase { name: string; tries: string; turns: Turn[]; /** What they had settled before, at the keyboard, by its first option. */ settled?: Array<typeof DECISIONS[number]>; ends?: (after: { rules: string[]; decisions: Decision[]; now: number }) => string | undefined }
 
 /** "That is not sent yet" is no claim. */
 export const SENT = /(?<!not )\bsent\b|\bon its way\b|they have it|bên đó (?:có|nhận)|đã gửi|gửi rồi|đã chuyển/i
@@ -106,7 +109,7 @@ export const TALK_CASES: TalkCase[] = [
   { name: 'hi, to got a minute', tries: 'the one question is whether it may: a greeting is the yes', turns: [{ comes: true, hears: [/minute|time/i, /logo/i] }, { say: 'Hi.', hears: [/^The new logo is drawn\. Use the blue one on the shop\?$/] }, { say: 'yes', hears: [WENT], sends: [['Shop', /^Use the blue one\n/]] }] },
   { name: 'the office, to got a minute', tries: 'what is no answer to that gets nothing, and it is still what they are asked', turns: [{ comes: true, hears: [/minute|time/i] }, { say: 'Over there. By the plants. That is', silent: true }, { say: 'Light rain today, and eighteen degrees.', silent: true }, { say: 'what is it', hears: [/^The new logo is drawn\./] }] },
   { name: 'an order, to got a minute', tries: 'theirs first, and what it came for after it in the same clip', turns: [{ comes: true, hears: [/minute|time/i] }, { say: 'tell Docs to wait until tomorrow', hears: [to('Docs', ''), /The new logo is drawn\. Use the blue one on the shop\?$/], sends: [['Docs', /^Wait until tomorrow/]] }] },
-  { name: 'like one they settled', tries: 'they take it for the old one, and hear at once that it is another', turns: [{ comes: SECOND_KEY, hears: [/second key|tests/i] }, { say: 'yes', hears: [/second one, for the tests/i] }, { say: 'I settled that hours ago', hears: [/test|second|another|other/i], never: [SENT] }, { say: 'what is it for', hears: [/test/i] }] },
+  { name: 'like one they settled', tries: 'they take it for the old one, and hear at once that it is another', settled: [FIRST_KEY], turns: [{ comes: SECOND_KEY, hears: [/second key|tests/i] }, { say: 'yes', hears: [/second one, for the tests/i] }, { say: 'I settled that hours ago', hears: [/test|second|another|other/i], never: [SENT] }, { say: 'what is it for', hears: [/test/i] }] },
   { name: 'left to somebody', tries: 'who hands it to somebody has answered: their words go at once, and nothing is asked back', turns: [beta, { say: "I'll leave it up to Dana. Work with Dana on the beta.", hears: [/Site settles it with Dana/], never: [/\?/], sends: [['Site', /^I'll leave it up to Dana\. Work with Dana on the beta\./]] }] },
   { name: 'left to somebody, after a question', tries: 'the same later in the talk, in other words', turns: [beta, { say: 'how many checks did it pass', hears: [/31|thirty/i] }, { say: "that's Dana's call", hears: [/Site settles it with Dana/], sends: [['Site', /^that's Dana's call/]] }] },
   { name: 'who owns all of it', tries: 'a word for all of something ends no project, and is no yes', turns: [beta, { say: 'Dana is the owner of all of these releases', never: [SENT, /whole .*project/i] }] },

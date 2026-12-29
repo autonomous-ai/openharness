@@ -521,6 +521,10 @@ describe('the questions a chief of staff is asked', () => {
     mind = () => 'Docs waits for you. Shop stopped: its key is missing.'
     await say("who's stuck?")
     expect(asked[0]).toMatch(/<stuck>\nWait for the person: Docs \(d1-aaa\)\.\nShop stopped on a failure at .*: "The key is missing\."\n<\/stuck>/)
+    // What one wrote and Chief has not read yet is not "it did not say why".
+    reader.add('Van', { state: 'failed' })
+    await say("who's stuck?")
+    expect(asked[1]).toMatch(/Van stopped on a failure at [^:"]*:\d\d\.\n/)
     expect(asked[0]).toContain('only those in <stuck>')
   })
 

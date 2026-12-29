@@ -15,19 +15,28 @@ export type LetGo = 'now' | 'soon'
 
 const LED = '(?:(?:so|then|and|but|well|ok|okay|oh|ah|no|yes|yeah|just|please|actually|anyway|i think|i guess|i said|i told you|like i said|as i said|you can|you may|we can|let s|that|whoever asked(?: that| this| it)?|thì|thôi|vậy|ừ|cứ|mà|à|nên|rồi) )*'
 const END = '(?: (?:any ?more|any longer|now|then|please|already|again|really|for good|thanks|thank you|at all|nữa|đâu|đi|nhé|nha|rồi|luôn))*'
-const IT = '(?:it|this|that|these|those|them|everything|nó|cái đó|cái này|việc đó|việc này|vụ đó|vụ này)', WHO = '(?:i|we|you|they|he|she)'
+const IT = '(?:(?:this|that) one|it|this|that|these|those|them|everything|nó|cái đó|cái này|việc đó|việc này|vụ đó|vụ này)', WHO = '(?:i|we|you|they|he|she)'
 /** What stands where a name may. `thing`: what is not wanted. `trouble`: what is over. `works`: what does again. `act`: what is not to be done. */
 const a = (name: 'thing' | 'trouble' | 'works'): string => `(?:(?:the|a|any|that|this|your|my|our) )?(?<${name}>\\S+(?: \\S+){0,2}?)`
-const ACT = '(?:(?:the|a|any|that|this|your|my|our) )?(?<act>.+)', BE = '(?:is|s|are|re|was|were|has been|have been|got|has|have|seems|looks)(?: (?:just|all|now|already))*', NOT = '(?:do not|don t|does not|doesn t|no longer)', NEEDED = '(?:needed|necessary|required)'
+const ACT = '(?:(?:the|a|any|that|this|your|my|our) )?(?<act>.+)', BE = '(?:is|s|are|re|was|were|has been|have been|got|has|have|seems|looks)(?: (?:just|all|now|already|been))*', NOT = '(?:do not|don t|does not|doesn t|no longer)', NEEDED = '(?:needed|necessary|required)'
 const OVER = '(?:fixed|solved|resolved|sorted(?: out)?|settled|handled|taken care of|over)', RUNS = '(?:works?|runs?|opens?|closes?|loads?|starts?|goes)(?: (?:fine|well))?'
+/** When: "hours ago", "this morning". Of what is done alone: "not needed today" is for later. */
+const AGO = '(?: (?:(?:(?:an?|one|two|three|four|five|few|some|many|couple|half|of|like|about|over|\\d+) )*(?:minutes?|hours?|days?|weeks?|while|moment|time|ages) ago|long ago|earlier|before|yesterday|last (?:night|week)|this (?:morning|afternoon|evening|week)|today|at \\S+(?: o clock)?|too|as well))'
+const AGO_VI = '(?: (?:lâu|(?:từ |hồi )?(?:nãy|sáng nay|sáng|trưa nay|trưa|chiều nay|chiều|hôm qua|tối qua|lâu)|\\S+ (?:phút|tiếng|ngày) trước))'
+/** What somebody did with it. They themselves say more ways that they did, and any past that the question asks for: "I pasted the key". */
+const DID = '(?:fixed|solved|resolved|settled|handled|sorted(?: out)?|did|done|sent|told|answered|took care of|taken care of|dealt with'
+const SELF = '(?:i|we)(?: (?:ve|have|had|just|already))*', THING = '(?:(?:my|the) (?:answer|decision|word|okay|approval)|(?:the|an?|that|this|my|your|our) (?<did>\\S+(?: \\S+){0,2}?))'
 const whole = (pattern: string): RegExp => new RegExp(`^${LED}(?:${pattern})${END}$`, 'u')
 const NOTHING_MORE = new RegExp(`^${LED}$`, 'u')
-const WAYS: Array<[kind: 'lets' | 'need' | 'done' | 'sounds', ways: RegExp[]]> = [
+/** `over`: the trouble is gone, so what was asked for is not needed. `done`: what was asked for is done, or decided. */
+const WAYS: Array<[kind: 'lets' | 'need' | 'over' | 'done' | 'sounds', ways: RegExp[]]> = [
   ['lets', [`(?:ignore|forget|disregard|skip)(?: about)? ${IT}`, `(?:ignore|forget|disregard)(?: about)? ${a('thing')}`, 'never ?mind(?: (?:it|that|this|about it|about that))?', 'don t bother(?: (?:about|with) (?:it|that|this))?', '(?:bỏ qua|kệ|mặc kệ|quên)(?: (?:nó|chuyện đó|vụ đó))?'].map(whole)],
   ['need', [`no need(?: for ${IT}| to(?: do (?:${IT}|anything))?)?`, `no need (?:for|to) ${ACT}`, `no ${a('thing')} (?:is )?${NEEDED}`, `(?:not|no longer) ${NEEDED}`, `(?:${IT}|${a('thing')}) (?:is|s|are|re) (?:not|no longer) (?:${NEEDED}|relevant|an issue|a problem)`,
     `${WHO} ${NOT} need (?:${IT}|to)`, `${WHO} ${NOT} need to ${ACT}`, `${WHO} ${NOT} need ${a('thing')}`, '(?:khỏi|không|chẳng|đâu)(?: có)? cần(?: (?:nó|cái đó|việc đó|làm))?', `(?:khỏi|không|chẳng|đâu)(?: có)? cần ${ACT}`, 'khỏi'].map(whole)],
-  ['done', [`(?:${IT}|${a('trouble')}) ${BE} ${OVER}`, `${IT} ${BE} (?:done|gone) already`, `${IT} ${BE.replace('|already', '')} already (?:done|gone)`, `\\S+(?: (?:ve|have|has|just|already))* (?:fixed|solved|handled|sorted|did|sent|told|answered|took care of) (?:${IT}|him|her)`,
-    `(?:(?:${IT}|${a('trouble')}) )?(?:sửa|giải quyết|xử lý)(?: xong)? rồi`, '(?:nó |việc đó )?xong rồi'].map(whole)],
+  ['over', [`(?:${IT}|${a('trouble')}) ${BE} ${OVER}${AGO}*`, `(?:(?:${IT}|${a('trouble')}) )?(?:sửa|giải quyết|xử lý)(?: xong)?${AGO_VI}* rồi`].map(whole)],
+  ['done', [`${IT} ${BE} (?:settled|resolved|decided)${AGO}*`, `${IT} ${BE} (?:done|gone)(?: already|${AGO})`, `${IT} ${BE.replace('|already', '')} already (?:done|gone)`,
+    `\\S+(?: (?:ve|have|has|had|just|already))* ${DID}) (?:${IT}|him|her)${AGO}*`, `${SELF} ${DID}|decided|approved|closed|finished|gave|given|(?<verb>\\S+ed)) (?:${IT}|him|her|${THING})${AGO}*`,
+    `(?:${IT} )?(?:(?:tôi|mình|anh|em|chị|tớ) )?(?:đã )?(?:giải quyết|xử lý|làm|trả lời|quyết)(?: xong)?(?: ${IT})?${AGO_VI}* rồi`, '(?:nó |việc đó )?xong rồi'].map(whole)],
   ['sounds', [`(?:${IT}|${a('works')}) ${BE} (?:back|normal)(?: (?:to normal|up|online|again|now|already))*`, `(?:${IT}|${a('works')}) ${BE} (?:fine|ok|okay|good|working|running|up) again`, `${IT} ${BE} (?:working|running|up) now`, `${a('trouble')} ${BE} (?:fine|ok|okay|good|working|running|up) now`,
     `(?:${IT}|${a('works')}) ${RUNS} again`, `(?:${IT}|${a('trouble')}) ${RUNS} now`, '(?:nó )?(?:ổn|bình thường|hết lỗi|chạy(?: được)?) rồi', '(?:\\S+ ){0,3}(?:ổn|bình thường|chạy|hết lỗi|được)(?: (?:lại|trở lại))+ rồi'].map(whole)],
 ]
@@ -56,13 +65,15 @@ export function letsGo(words: string, d: Asked, isAgreed = false): LetGo | undef
       const found = way.exec(said)
       if (!found) continue
       isSaid = true
-      const { thing, trouble, works, act } = found.groups ?? {}, own = trouble === undefined ? [] : content(trouble)
+      const { thing, trouble, works, act, verb, did } = found.groups ?? {}, own = trouble === undefined ? [] : content(trouble)
       if (thing !== undefined && !(isName(thing) && isWhole(thing))) continue
       if (works !== undefined && !isName(works)) continue
       // The trouble is what was told before the question. What is asked for may be fixed too, and is wanted then: "the letter is fixed".
       if (trouble !== undefined && !(isName(trouble) && (!own.some((word) => asked.has(word)) || content(said).some((word) => !own.includes(word) && asked.has(word))))) continue
+      if (verb !== undefined && ![...asked].some((word) => word.slice(0, 4) === verb.slice(0, 4))) continue
+      if (did !== undefined && !isName(did)) continue
       if (act !== undefined && !(content(act.split(' ')[0]!).length > 0 && content(act).every((word) => all.has(word)) && isWhole(act))) continue
-      if (kind === 'done' && asksFact(d.question)) continue
+      if ((kind === 'over' || kind === 'done') && asksFact(d.question)) continue
       return kind === 'sounds' || (kind === 'need' && off === undefined) ? 'soon' : 'now'
     }
     return isYes(one) ? 'yes' : isSaid ? 'says' : 'other'
@@ -73,6 +84,8 @@ export function letsGo(words: string, d: Asked, isAgreed = false): LetGo | undef
   if (parts.some((one, index) => kinds[index] === 'other' && isMore(one))) return undefined
   return kinds.includes('now') && (isAgreed || !kinds.includes('yes')) ? 'now' : 'soon'
 }
+/** They say that it is done: they settled it, or somebody did. Its agent is told just that, and not that it is not needed. */
+export const saysDone = (words: string): boolean => words.split(/(?<=[.;!?…])\s+|\s*[,–—]\s+/u).some((one) => !isQuestion(one) && WAYS.some(([kind, ways]) => kind === 'done' && ways.some((way) => way.test(plain(one)))))
 /** The one of two options that leaves it: the question's no, or the one that says not. */
 export function leaving(d: Pick<Decision, 'options' | 'no'>): number | undefined {
   if (d.options.length !== 2) return undefined

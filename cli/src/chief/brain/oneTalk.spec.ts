@@ -126,6 +126,41 @@ describe('an agent takes two or three seconds to take their word', () => {
   })
 })
 
+describe('"I settled that hours ago"', () => {
+  const settled = (): Decision => {
+    const d = waits('Shop key', { question: 'Give the shop its payment key?', options: ['Yes, here it is', 'No, wait'], spoken: 'The shop cannot take cards without its key. Give it one?' })
+    decisions.close(d.id, 'typed', { call: 0, words: 'here it is' })
+    return d
+  }
+  const SECOND = { question: 'Give the shop a payment key for the tests?', options: ['Yes, here it is', 'No, use the first'], spoken: 'You gave the shop its key at three. This is a second one, for the tests. Give it one?' }
+  it('of one that is another: what this one is comes once more, and said again it closes', async () => {
+    settled()
+    const d = waits('Second key', { ...SECOND, agent: agents[0]!.id })
+    talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    const from = asked.length
+    expect(await say('I settled that hours ago')).toBe('That was another one. This is a second one, for the tests. Give it one?')
+    expect([devices.sends, asked.length, decisions.get(d.id)!.how]).toEqual([[], from, undefined])
+    expect(await say('no, I settled this one too')).toMatch(/^Okay, \S+ knows\.$/)
+    expect(devices.sends).toEqual([expect.objectContaining({ text: expect.stringMatching(/^This is settled already\./) })])
+    expect(decisions.get(d.id)!.how).toBe('said')
+  })
+  it('and a yes is to that one', async () => {
+    settled()
+    const d = waits('Second key', { ...SECOND, agent: agents[0]!.id })
+    talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    await say('I did that already')
+    expect(await say('oh, okay, yes')).toMatch(WENT)
+    expect(devices.sends).toEqual([expect.objectContaining({ text: expect.stringMatching(/^Yes, here it is/) })])
+  })
+  it('of one that is like no other it closes, and its agent hears that it is settled, never that it is not needed', async () => {
+    const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    const from = asked.length
+    expect(await say('I settled that hours ago')).toMatch(/^Okay, \S+ knows\.$/)
+    expect(devices.sends).toEqual([expect.objectContaining({ text: expect.stringMatching(/^This is settled already\.[^]*I settled that hours ago/) })])
+    expect([asked.length, decisions.get(d!.id)!.how]).toEqual([from, 'said'])
+  })
+})
+
 it('"Thôi." to a question is a no, and is said back; with nothing asked they want nothing', async () => {
   const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
   expect(await say('Thôi.')).toMatch(/\?$/)

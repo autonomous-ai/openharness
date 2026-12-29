@@ -53,6 +53,8 @@ describe('words that a transcriber got wrong', () => {
   })
   it('are plain when they begin as an answer does, whatever limit comes with it', () => {
     for (const words of ['open it but not in Europe', 'mở đi nhưng đừng mở cho châu Âu', 'yes but only for the US', "don't, wait for the euros"]) expect(readsAsAnswer(words, ''), words).toBe('plain')
+    for (const words of ['the launch moved to spring, so no', 'Dana is sick, so no', 'they are away until Monday, so yes', 'the van is full so that is a no', 'bên kia nghỉ rồi nên thôi']) expect(readsAsAnswer(words, ''), words).toBe('plain')
+    for (const words of ['the van is full', 'is that so', 'I told them no', 'so no idea']) expect(readsAsAnswer(words, ''), words).toBeUndefined()
     expect(readsAsAnswer('the label of the neighbours', 'Drop the label?')).toBe('maybe')
   })
   it('read as no answer when they share nothing with the question and do not begin as one', () => {

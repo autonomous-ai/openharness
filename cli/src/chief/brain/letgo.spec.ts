@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { leaving, letsGo } from './letgo.js'
+import { leaving, letsGo, saysDone } from './letgo.js'
 
 const sign = { question: 'Put the warning sign up?', options: ['Yes, put it up', 'No, leave it off'], spoken: 'The door sticks. Put the warning sign up?', yes: 0, no: 1, topic: 'Warning sign' }
 
@@ -47,6 +47,15 @@ it('and a question of fact is answered by it', () => {
   for (const words of ['it is done already', 'that is settled', 'I did it already', 'somebody did it']) expect(letsGo(words, signed), words).toBeUndefined()
   expect(letsGo('ignore it', signed)).toBe('now')
 })
+
+const key = { question: 'Paste the new key into both windows?', options: ['Yes, I paste it', 'No, wait'], spoken: 'Two windows wait for the new key. Paste it into both?', yes: 0, no: 1, topic: 'New key' }
+it.each([
+  'I settled that hours ago', 'I resolved this hours ago', 'I already resolved that', "I've settled this one already", 'we settled that this morning', 'I did that an hour ago', 'I did this two hours ago', 'I answered that already', 'I decided that yesterday',
+  'that was settled this morning', "it's been resolved", 'that one was done hours ago', 'I pasted it already', 'I pasted the key at three', 'I already gave my answer', 'no, I settled that hours ago', 'we dealt with that earlier', 'I have already done that',
+  'giải quyết lâu rồi', 'mình làm rồi', 'cái này anh trả lời hồi nãy rồi', 'việc này xử lý từ sáng rồi',
+])('"%s" is done, and lets go of it', (words) => { expect([letsGo(words, key), saysDone(words)]).toEqual(['now', true]) })
+it.each(['ignore it', 'not needed', 'the window is fixed', "it's fixed already", 'paste it', 'did you do that already?', 'I want it done', 'I did not do that', 'I never settled that'])('"%s" is not that', (words) => { expect(saysDone(words)).toBe(false) })
+it.each(['I settled the rent hours ago', 'I washed it already', 'I will settle that in an hour', 'I settled that with Dana, she pastes it', 'I never settled that', 'I have not done that yet', 'chưa làm nữa'])('"%s" closes nothing', (words) => { expect(letsGo(words, key)).toBeUndefined() })
 
 it('knows the one of two options that leaves it', () => {
   expect(leaving(sign)).toBe(1)

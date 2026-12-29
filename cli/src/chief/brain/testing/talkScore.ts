@@ -3,7 +3,8 @@
  *
  *   npx tsx src/chief/brain/testing/talkScore.ts [words of a case…] [--at-once 3] [--all]
  *
- * --all prints every conversation, not only those that went wrong. Nothing is sent to an agent, and nothing is kept.
+ * --all prints every conversation, not only those that went wrong, each with why Chief did what it did. Nothing is sent to an agent, and
+ * nothing is kept.
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -17,6 +18,7 @@ import { wrongTongue } from '../heard.js'
 import { openNotes } from '../notes.js'
 import { stamp, writeSection } from '../page.js'
 import { prompt } from '../prompts.js'
+import { readsAs } from '../reads.js'
 import { openSession, type Session, type SessionOptions } from '../session.js'
 import { reason } from '../reason.js'
 import { LIMITS, openTalk, TALK_HOLDS, type Limits, type Talk } from '../talk.js'
@@ -26,9 +28,9 @@ import { openTools } from '../tools.js'
 import { toWhom } from '../toWhom.js'
 
 const MINUTE = 60_000
-/** A turn that has said nothing by then says nothing. */
 /** The model gets so many times as long as on the Pro: whether an answer is right is one thing, and how fast it came another. */
 const PATIENCE = 4
+/** A turn that has said nothing by then says nothing. */
 const TURN_MS = LIMITS.answer * PATIENCE + 10_000
 
 interface World { reader: Reader; write(agent: string, text: string): void }
@@ -110,6 +112,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
     const page = writeSection(notes.page(), project, lines.map(([text, ago]) => `${text} (${stamp(now - ago * MINUTE)})`).join('\n'), now)
     if (page.ok) notes.writePage(page.page)
   }
+  for (const { agent, ...d } of one.settled ?? []) decisions.close(decisions.add({ ...d, agent: idOf(agent), message: reader.agent(idOf(agent))!.last }).id, 'typed', { call: 0, words: d.options[0] })
   for (const { agent, ...d } of DECISIONS) decisions.add({ ...d, agent: idOf(agent), message: reader.agent(idOf(agent))!.last })
   // They have heard of these a while ago: Chief begins a talk only with the one that comes.
   new Book(folder).write('talk', { t: new Date(now - 15 * MINUTE).toISOString(), heard: '', said: '', over: true, began: decisions.all().map(({ id }) => id) })
@@ -121,6 +124,9 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   let said: ChiefClip | undefined
   /** What the judge said of whom the words were for, where it was asked (toWhom.ts). */
   let whose: string | undefined
+  /** What code did in this turn, as the steps tell it. */
+  let why: string[] = []
+  let steps = 0
   const devices: Devices = {
     list: async () => {}, model: () => {},
     say: async (piece) => {
@@ -143,15 +149,19 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log })
   const session = open({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS })
   talk = openTalk({
-    book, reader, decisions, notes, delivery, devices, session, log, whom: async (asked, signal) => { const odds = await toWhom(asked, model, signal); whose = odds === undefined ? 'no word' : odds.toFixed(1); return odds }, limits: Object.fromEntries(Object.entries(LIMITS).map(([what, ms]) => [what, ms * PATIENCE])) as unknown as Limits,
+    book, reader, decisions, notes, delivery, devices, session, log, whom: async (asked, signal) => { const odds = await toWhom(asked, model, signal); whose = odds === undefined ? 'no word' : odds.toFixed(1); return odds }, reads: (asked, signal) => readsAs(asked, model, signal),
+    trace: ({ id, code }) => { why.push(...(code ?? [])); return id ?? String(++steps) }, limits: Object.fromEntries(Object.entries(LIMITS).map(([what, ms]) => [what, ms * PATIENCE])) as unknown as Limits,
   })
   decisions.follow(() => talk!.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
+  // Chief runs for a while before anyone speaks: it has read what its agents said last.
+  await new Promise((done) => setTimeout(done, 50))
   const told: Told = { lines: [], wrong: 0, ms: [] }
   try {
     for (const [index, turn] of one.turns.entries()) {
       sent = []
+      why = []
       whose = undefined
       // As on the Pro, where a talk of theirs begins with a tap.
       if (index === 0 && turn.say !== undefined) talk.line({ touch: 'talk' })
@@ -167,13 +177,13 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
         talk!.line(turn.tap !== undefined ? { touch: 'next', decision: decisions.open()[turn.tap]?.id ?? 'none' } : { heard: { id: `v${index}`, text: turn.say! } })
       })
       const ms = Date.now() - since
-      // Nobody answers before a clip is there.
-      await new Promise((done) => setTimeout(done, 20))
+      // Nobody answers before a clip is there, and why it was said is written as the turn ends.
+      for (let waited = 0; waited < 3_000 && (waited === 0 || talk!.turn()); waited += 20) await new Promise((done) => setTimeout(done, 20))
       const wrong = faults(turn, said, sent)
       told.wrong += wrong.length
       if (turn.say !== undefined) told.ms.push(ms)
       told.lines.push(`they   ${whose === undefined ? '' : `(for Chief: ${whose}) `}${turn.say ?? (turn.comes ? '(a decision comes)' : `(tap ${turn.tap})`)}`, `chief  ${typeof said === 'object' ? said.text : `(${said ?? 'nothing'})`}  ${(ms / 1000).toFixed(1)} s`,
-        ...sent.map((one) => `sent   ${one.name}: ${one.text.replace(/\n+/g, ' / ')}`), ...wrong.map((what) => `WRONG  ${what}`))
+        ...sent.map((one) => `sent   ${one.name}: ${one.text.replace(/\n+/g, ' / ')}`), ...[...new Set(why)].map((line) => `why    ${line}`), ...wrong.map((what) => `WRONG  ${what}`))
     }
     const left = one.ends?.({ rules: notes.rules(), decisions: decisions.all(), now })
     if (left) { told.wrong++; told.lines.push(`WRONG  ${left}`) }
