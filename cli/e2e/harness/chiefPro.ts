@@ -24,7 +24,7 @@ import { wordsIn } from './chiefRelay.js'
 /** What a Pro with Chief greets with (devices/harness-pro/docs/cable.md section 1), and Chief's own key. */
 const PRO = {
   board: 'pro', swarms: 'members-v1', recap: 'long-v1', activity: 'steps-v1', stats: 'turn-v1', player: 'library-v1', appFilter: 'v1',
-  questionTier: 'v1', appCards: 'v1', needs: 'v1', clock: 'v1', wake: 'v1', glass: 'v1', chief: 'v4',
+  questionTier: 'v1', appCards: 'v1', needs: 'v1', clock: 'v1', wake: 'v1', glass: 'v1', chief: 'v5',
 }
 /** The longest clip the board has room for: 16 s of 16 kHz mono PCM16. */
 const MAX_CLIP = 16 * 32_000

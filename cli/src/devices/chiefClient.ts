@@ -1,10 +1,10 @@
 /**
  * Chief's end of the devices' listener (devices/harness-pro/docs/chief.md, "At the devices' listener"): the stream
  * `chief`, on which the devices say what the person said to their Pro and touched on it, and what Chief sends them, its
- * light, a clip, nothing to say, Live's order, and words for an agent. Chief's process alone uses it, and nothing here
+ * decisions, a clip, nothing to say, Live's order, and words for an agent. Chief's process alone uses it, and nothing here
  * throws: with no devices there is no Pro, a clip is not taken, and words are not sent.
  */
-import type { ChiefClip, ChiefLine, Devices } from '../chief/types.js'
+import type { ChiefClip, ChiefLine, ChiefRow, Devices } from '../chief/types.js'
 import { env } from '../config/env.js'
 import { REPLACED_LINE } from '../cable/hosts/tabs.js'
 import { askDevices, streamDevices, tellDevices } from './listenerClient.js'
@@ -22,29 +22,31 @@ export const SEND_WAIT_MS = 50_000
 export const TAKE_WAIT_MS = 1_000
 /** The agents a Pro holds (services/devicesListener.ts CHIEF_KEYS_MAX): the devices refuse a longer list. */
 export const KEYS_MAX = 100
+/** The decisions a Pro holds (services/devicesListener.ts CHIEF_ROWS_MAX): the same. */
+export const ROWS_MAX = 49
 
 export interface ChiefClient {
   /** Hands on each line of the stream until `close`, and opens it again when it ends. While it is not open there is no Pro:
    *  its end is told as the clips on their way, not played, and `{"pro":false}`. */
   openChief(onLine: (line: ChiefLine) => void): { close(): void }
-  /** What waits for the person, said again each time the stream opens. */
-  chiefLight(waiting: number): ReturnType<Devices['light']>
+  /** The decisions that wait, whole, the most pressing first: the first ROWS_MAX, said again each time the stream opens. */
+  chiefList(rows: readonly ChiefRow[]): ReturnType<Devices['list']>
   /** True once the devices took it: one `said` line tells what came of it. */
   chiefSay(clip: ChiefClip): ReturnType<Devices['say']>
-  /** Nothing to say. [missed]: what was heard was a sound and no words, so a microphone Chief had opened opens again. */
-  chiefEnd(missed?: boolean): ReturnType<Devices['end']>
-  /** Live's order: the agents the person wrote to, the last first. The first KEYS_MAX, said again as the light is. */
+  /** Nothing is said to what was heard, and Chief listens on. [renews]: it was for Chief, so for 20 s anew. */
+  chiefEnd(renews?: true): ReturnType<Devices['end']>
+  /** Live's order: the agents the person wrote to, the last first. The first KEYS_MAX, said again as the list is. */
   chiefKeys(ids: readonly string[]): Promise<void>
   /** How loud Chief speaks on the Pro the person spoke to, from 1 to 10. With [level] it is that from the next clip on, over
    *  restarts too. Undefined: no Pro. */
   chiefVolume(level?: number): Promise<number | undefined>
   /** What really happened, a refusal in plain words. An agent with a question of its own open on its screen is answered:
    *  with one of its choices when [text] is just that, else with all of [text]. A permission never is. [machine]: the
-   *  computer that agent is on, where it is known. */
-  chiefSend(to: { agentId: string; text: string; machine?: string }): ReturnType<Devices['send']>
+   *  computer that agent is on, where it is known. [decision]: the one they answered: its row turns green with the light. */
+  chiefSend(to: { agentId: string; text: string; machine?: string; decision?: string }): ReturnType<Devices['send']>
   /** Whether the person's words for a decision may go from here. An answer that does not come stops nothing. */
   chiefTake(id: string): ReturnType<Devices['take']>
-  /** Chief wrote in its files, and how far it has thought: said again as the light is. */
+  /** Chief wrote in its files, and how far it has thought: said again as the list is. */
   chiefWrote(to?: string): void
 }
 
@@ -55,18 +57,23 @@ function lineOf(text: string): ChiefLine | null {
   let value: unknown
   try { value = JSON.parse(text) } catch { return null }
   if (!object(value)) return null
-  const { pro, quiet, speaking, perhaps, heard, speaks, touch, light, agent, said, thinks, from, shared, taken } = value
+  const { pro, quiet, seen, locked, speaking, perhaps, heard, speaks, touch, decision, nothing, over, said, thinks, from, shared, taken, talks } = value
   if (typeof pro === 'boolean' && typeof quiet === 'boolean') return { pro, quiet }
   if (typeof speaking === 'boolean') return { speaking }
   if (object(perhaps) && typeof perhaps.id === 'string' && typeof perhaps.text === 'string') return { perhaps: { id: perhaps.id, text: perhaps.text } }
   if (object(heard) && typeof heard.id === 'string' && typeof heard.text === 'string') return { heard: { id: heard.id, text: heard.text, ...(typeof heard.ms === 'number' && { ms: heard.ms }) } }
   if (object(speaks) && typeof speaks.id === 'number' && typeof speaks.voice === 'number' && typeof speaks.began === 'number') return { speaks: { id: speaks.id, voice: speaks.voice, began: speaks.began } }
-  if (touch === 'next' && typeof light === 'number' && Number.isInteger(light)) return { touch, light, ...(typeof agent === 'string' && { agent }) }
-  if (touch === 'later' || touch === 'stop') return { touch }
+  if (seen === true) return { seen }
+  if (typeof locked === 'boolean') return { locked }
+  if (touch === 'talk' || touch === 'stop') return { touch }
+  if (touch === 'next' && typeof decision === 'string') return { touch, decision }
+  if (nothing === true) return { nothing }
+  if (over === 'silence' || over === 'tap' || over === 'end' || over === 'lost' || over === 'elsewhere') return { over }
   if (object(said) && typeof said.id === 'number' && typeof said.ok === 'boolean') return { said: { id: said.id, ok: said.ok } }
   if (typeof thinks === 'boolean') return { thinks, ...(typeof from === 'string' && { from }) }
   if (shared === true) return { shared }
   if (typeof taken === 'string') return { taken }
+  if (typeof talks === 'boolean') return { talks }
   return null
 }
 
@@ -94,7 +101,7 @@ export function createChiefClient(dataDir: string, deps: {
     const again = (): Promise<void> => line = line.then(async () => { if (now) await tell(dataDir, message(now.value)) })
     return { again, say: (value: T): Promise<void> => { now = { value }; return again() } }
   }
-  const light = shown((waiting: number) => ({ type: 'chiefLight', waiting }))
+  const list = shown((rows: readonly ChiefRow[]) => ({ type: 'chiefList', rows }))
   const keys = shown((ids: readonly string[]) => ({ type: 'chiefKeys', ids }))
   const wrote = shown((to: string | undefined) => ({ type: 'chiefWrote', ...(to !== undefined && { to }) }))
   /** Clips the devices have, whose `said` has not come. */
@@ -130,7 +137,7 @@ export function createChiefClient(dataDir: string, deps: {
             const line = lineOf(text)
             if (!line) continue
             if (!told) {
-              void light.again()
+              void list.again()
               void keys.again()
               void wrote.again()
             }
@@ -157,32 +164,32 @@ export function createChiefClient(dataDir: string, deps: {
         },
       }
     },
-    chiefLight: light.say,
+    chiefList: (rows) => list.say(rows.slice(0, ROWS_MAX)),
     chiefKeys: (ids) => keys.say(ids.slice(0, KEYS_MAX)),
     chiefWrote: (to) => { void wrote.say(to) },
     async chiefTake(id) {
       const answer = await ask(dataDir, { type: 'chiefTake', id }, { timeoutMs: TAKE_WAIT_MS })
       return !(object(answer) && answer.ok === false)
     },
-    async chiefSay({ id, text, answers, listen, more }) {
+    async chiefSay({ id, text, answers, about, ends, more }) {
       const adds = saying.has(id)
       // Before it is asked: a clip that fails at once is told on the stream before this answer is read.
       saying.add(id)
-      const taken = await tell(dataDir, { type: 'chiefSay', id, text, ...(answers !== undefined && { answers }), listen, ...(more && { more }) })
+      const taken = await tell(dataDir, { type: 'chiefSay', id, text, ...(answers !== undefined && { answers }), ...(about !== undefined && { about }), ...(ends && { ends }), ...(more && { more }) })
       // What came of one that was taken is told, whatever becomes of what adds to it.
       if (!taken && !adds) saying.delete(id)
       return taken
     },
-    async chiefEnd(missed) {
-      await tell(dataDir, { type: 'chiefEnd', ...(missed && { missed }) })
+    async chiefEnd(renews) {
+      await tell(dataDir, { type: 'chiefEnd', ...(renews && { renews }) })
     },
     async chiefVolume(level) {
       const answer = await ask(dataDir, { type: 'chiefVolume', ...(level !== undefined && { level }) })
       return object(answer) && typeof answer.level === 'number' ? answer.level : undefined
     },
-    async chiefSend({ agentId, text, machine }) {
+    async chiefSend({ agentId, text, machine, decision }) {
       let why: string | undefined
-      const answer = await ask(dataDir, { type: 'chiefSend', agentId, text, ...(machine !== undefined && { machine }) }, { timeoutMs: SEND_WAIT_MS, why: (said) => { why = said } })
+      const answer = await ask(dataDir, { type: 'chiefSend', agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }) }, { timeoutMs: SEND_WAIT_MS, why: (said) => { why = said } })
       if (!object(answer)) return { ok: false, reason: unsent(answer, why), ...(why?.startsWith('timeout') && { unknown: true }) }
       if (answer.ok === true) return { ok: true, held: answer.held === true }
       return { ok: false, reason: typeof answer.reason === 'string' && answer.reason ? answer.reason : unsent(null, why), ...(answer.unknown === true && { unknown: true }) }
@@ -195,9 +202,9 @@ let own: ChiefClient | undefined
 const client = (): ChiefClient => own ??= createChiefClient(env.ADAPTER_DATA_DIR)
 
 export const openChief: ChiefClient['openChief'] = (onLine) => client().openChief(onLine)
-export const chiefLight: ChiefClient['chiefLight'] = (waiting) => client().chiefLight(waiting)
+export const chiefList: ChiefClient['chiefList'] = (rows) => client().chiefList(rows)
 export const chiefSay: ChiefClient['chiefSay'] = (clip) => client().chiefSay(clip)
-export const chiefEnd: ChiefClient['chiefEnd'] = (missed) => client().chiefEnd(missed)
+export const chiefEnd: ChiefClient['chiefEnd'] = (renews) => client().chiefEnd(renews)
 export const chiefKeys: ChiefClient['chiefKeys'] = (ids) => client().chiefKeys(ids)
 export const chiefVolume: ChiefClient['chiefVolume'] = (level) => client().chiefVolume(level)
 export const chiefSend: ChiefClient['chiefSend'] = (to) => client().chiefSend(to)

@@ -16,8 +16,8 @@ export type Sent = { ok: true; held: boolean } | { ok: false; reason: string; un
  *  (chiefPro.ts THINK_MS), and what they said is heard and Chief's answer spoken in that same minute. */
 export const SEND_MS = 40_000
 
-/** [machine]: the computer that agent is on, where Chief knows it. */
-export interface ChiefWords { agentId: string; text: string; machine?: string }
+/** [machine]: the computer that agent is on, where Chief knows it. [decision]: the one the person answered. */
+export interface ChiefWords { agentId: string; text: string; machine?: string; decision?: string }
 
 export interface ChiefSendDeps {
   /** Reads this computer's agents again: the devices' copy is a moment old, and one made since is in no list of theirs. */
@@ -36,7 +36,7 @@ export interface ChiefSendDeps {
   /** To any other: over a line to the computer it is on (chiefLine.ts), which answers for one that is nowhere too. */
   elsewhere(words: ChiefWords): Promise<Sent>
   /** An agent took them. */
-  taken(agentId: string): void
+  taken(words: ChiefWords): void
   log(line: string): void
 }
 
@@ -103,7 +103,7 @@ export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords) => Pro
     // One of our own sentences by its name. Any other may hold a computer's name or the agent's own choices.
     const why = sent.ok ? undefined : Object.entries(REASONS).find(([, reason]) => reason === sent.reason)?.[0] ?? 'other'
     deps.log(`[chief] send · ${sent.ok ? (sent.held ? 'held' : 'taken') : `refused · ${why}`} · ${Math.round(performance.now() - began)}ms`)
-    if (sent.ok && !sent.held) deps.taken(words.agentId)
+    if (sent.ok && !sent.held) deps.taken(words)
     return why === 'unknown' ? { ok: false, unknown: true, reason: REASONS.unknown } : sent
   }
 }

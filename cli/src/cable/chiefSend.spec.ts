@@ -67,7 +67,7 @@ describe('what became of words Chief sends', () => {
     const { deps, logged, send } = setup(over)
     expect(await send(TO)).toEqual(want)
     // The green light, and Live's order, only for words an agent took.
-    expect(vi.mocked(deps.taken).mock.calls).toEqual(want.ok && !want.held ? [['a1']] : [])
+    expect(vi.mocked(deps.taken).mock.calls).toEqual(want.ok && !want.held ? [[TO]] : [])
     // By a fixed word, never what an app or a computer said of itself.
     const why = want.ok ? '' : Object.entries(REASONS).find(([, reason]) => reason === want.reason)?.[0] ?? 'other'
     expect(logged).toEqual([`[chief] send · ${want.ok ? (want.held ? 'held' : 'taken') : `refused · ${why}`} · ms`])
@@ -106,7 +106,7 @@ describe('an agent with a question open on its screen', () => {
     expect(await send({ agentId: 'a1', text: 'yes' })).toEqual({ ok: true, held: false })
     expect(deps.answer).toHaveBeenCalledWith('a1', expect.objectContaining({ requestId: 'q', answers: { 'Tea?': 'Yes' }, allowPermissions: false }))
     expect(deps.pane).not.toHaveBeenCalled()
-    expect(deps.taken).toHaveBeenCalledWith('a1')
+    expect(deps.taken).toHaveBeenCalledWith({ agentId: 'a1', text: 'yes' })
     const refused = asks({}, { answer: async () => ({ ok: false, reason: 'Answer it on the computer.' }) })
     expect(await refused.send(TO)).toEqual({ ok: false, reason: 'Answer it on the computer.' })
     expect(refused.deps.pane).not.toHaveBeenCalled()

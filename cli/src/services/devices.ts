@@ -1860,6 +1860,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       return { stop: () => { void running.then((process) => process.stop(), () => {}) } }
     },
     connected: () => part.call('chief', () => chiefSharing.proCame()),
+    here: () => {},
+    talking: () => {},
+    mayBegin: () => true,
     wakeDisplay: createDisplayWake(log),
     soon: () => chiefLine.warm(),
     volumes: chiefVolume,
@@ -1902,11 +1905,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       })
     },
     elsewhere: ({ agentId, text, machine }) => chiefLine.say(machine ?? machineOf(agentId), agentId, text),
-    taken: (agentId) => part.call('chief', () => {
+    taken: ({ agentId, decision }) => part.call('chief', () => {
       rung((rings) => rings.acted(agentId))
       fleet?.spokeTo(agentId)
       chief.talked(agentId)
-      chief.sent()
+      chief.sent(decision)
     }),
     log,
   })
@@ -5419,18 +5422,24 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }),
     limits: limitsHandler(() => { void limits.read() }),
     quota: quotaHandler((who, stop) => part.call('notices', () => quotaReported(who, stop))),
-    unlock: unlockHandler(() => part.call('dial', () => cable.wake())),
+    unlock: unlockHandler(() => {
+      chiefLines.locked(false)
+      part.call('dial', () => cable.wake())
+    }),
     // A development build is installed and tried on a Pro all day, also with nobody at the computer: its lock leaves it lit.
-    lock: lockHandler(() => { if (!isLocalDevBuild(VERSION)) part.call('dial', () => cable.sleep()) }),
+    lock: lockHandler(() => {
+      chiefLines.locked(true)
+      if (!isLocalDevBuild(VERSION)) part.call('dial', () => cable.sleep())
+    }),
     chief: chiefLines.handler,
     ...chiefHandlers({
-      light: (waiting) => part.call('chief', () => chief.light(waiting)),
+      list: (rows) => part.call('chief', () => chief.list(rows)),
       say: (clip) => {
         let taken = false
         part.call('chief', () => { taken = chief.say(clip) })
         return taken
       },
-      end: (missed) => part.call('chief', () => chief.end(missed)),
+      end: (renews) => part.call('chief', () => chief.end(renews)),
       keys: (ids) => part.call('chief', () => chief.keys(ids)),
       volume: (level) => {
         let now: number | undefined

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { ChiefClip, ChiefLine, VoiceAccess } from '../chief/types.js'
+import type { ChiefClip, ChiefLine, ChiefRow, VoiceAccess } from '../chief/types.js'
 import { ChiefDesk, type ChiefDeskDeps, type ChiefPort } from './chiefPro.js'
 import { loud } from './chiefLoud.js'
 
@@ -32,8 +32,8 @@ class FakePro {
   thinking = false
   asked = false
   quiet = false
-  talks = false
-  /** The microphone Chief's own words opened has heard nothing yet (`unheard`). */
+  talks: ReturnType<ChiefPort['talking']>
+  /** The open microphone has heard nothing yet (`unheard`). */
   unheard = false
   speakerBusy = false
   /** The next frames that never arrive, and the next words on them that do not. */
@@ -44,7 +44,7 @@ class FakePro {
   /** A whole clip is said to its end at once; else the test says when. */
   plays = true
   up = true
-  private clip: { id: number; bytes: Buffer; total: number; listen: boolean } | undefined
+  private clip: { id: number; bytes: Buffer; total: number; ends: boolean } | undefined
   private dry: NodeJS.Timeout | undefined
   pro!: ReturnType<ChiefDesk['connect']>
 
@@ -62,10 +62,10 @@ class FakePro {
       if (frame.t === 'chief.end') this.thinking = false
       if (frame.t === 'chief.say') {
         // Once more under its id: only that is new.
-        if (this.clip?.id === frame.id) { this.clip!.listen = frame.listen === true; return true }
+        if (this.clip?.id === frame.id) { this.clip!.ends = frame.ends === true; return true }
         const wanted = this.thinking ? frame.answer === true || this.asked : frame.answer !== true && !this.quiet
         this.began = undefined
-        this.clip = wanted && (!this.talks || this.unheard) ? { id: frame.id as number, bytes: Buffer.alloc(0), total: 0, listen: frame.listen === true } : undefined
+        this.clip = wanted && (!this.talks || this.unheard) ? { id: frame.id as number, bytes: Buffer.alloc(0), total: 0, ends: frame.ends === true } : undefined
       }
       return true
     },
@@ -94,7 +94,7 @@ class FakePro {
       clearTimeout(this.dry)
       if (clip.total > 0 && this.spoken !== clip.bytes) {
         this.spoken = clip.bytes
-        this.listens = clip.listen
+        this.listens = !clip.ends
         if (this.plays) this.say({ t: 'chief.played', id, ok: true })
       } else if (this.began !== undefined && !clip.total) {
         const left = clip.bytes.length / 32 - (performance.now() - this.began)
@@ -109,7 +109,7 @@ class FakePro {
   say(frame: { t: string; [key: string]: unknown }): void { this.pro.frame(frame) }
   control(op: string, over: Record<string, unknown> = {}): void {
     if (op === 'next') { this.thinking = true; this.asked = true }
-    this.say({ t: 'chief.control', op, id: 0, ...over })
+    this.say({ t: 'chief.control', op, ...(op === 'next' && { decision: 'd1' }), ...over })
   }
   /** The person said something to Chief, and it was turned to words. */
   note(text: string): void {
@@ -120,7 +120,7 @@ class FakePro {
   sentOf(t: string) { return this.frames.filter((frame) => frame.t === t) }
 }
 
-function deskOf(over: Partial<ChiefDeskDeps> = {}) {
+function deskOf(over: Partial<Pick<ChiefDeskDeps, 'voice'>> = {}) {
   const lines: ChiefLine[] = []
   const states: Array<{ pro: boolean; quiet: boolean }> = []
   const heard = { open: true }
@@ -133,6 +133,9 @@ function deskOf(over: Partial<ChiefDeskDeps> = {}) {
     connected: vi.fn(),
     wakeDisplay: vi.fn(),
     soon: vi.fn(),
+    here: vi.fn<() => void>(),
+    talking: vi.fn<(is: boolean) => void>(),
+    mayBegin: vi.fn<() => boolean>(() => true),
     volumes: { of: (mac: string) => levels.get(mac) ?? 10, set: (mac: string, level: number) => { levels.set(mac, level) } },
     ...over,
   }
@@ -145,19 +148,22 @@ function deskOf(over: Partial<ChiefDeskDeps> = {}) {
   }
   return { desk, deps, lines, states, heard, stopped, plug, noted: () => (lines.findLast((line) => 'heard' in line) as { heard: { id: string } }).heard.id }
 }
-const clip = (over: Partial<ChiefClip> = {}): ChiefClip => ({ id: 7, text: 'The beta is ready.', listen: false, ...over })
+const clip = (over: Partial<ChiefClip> = {}): ChiefClip => ({ id: 7, text: 'The beta is ready.', ...over })
 const said = (lines: ChiefLine[]) => lines.filter((line) => 'said' in line)
+const rows = (n: number): ChiefRow[] => Array.from({ length: n }, (_, i) => ({ id: `d${i + 1}`, topic: `Topic ${i + 1}`, agent: 'api' }))
+/** What a Pro is told of so many, where one frame holds them. */
+const shown = (n: number) => [{ t: 'chief.light', waiting: n }, { t: 'chief.list', total: n, at: 0, items: rows(n) }]
 /** The loudest a Pro's power is known to take, until the person asks for less. */
 const VOLUME = { t: 'chief.control', op: 'volume', volume: 60 }
 
 describe('a Pro that says hello', () => {
   it('is told this computer has Chief, then how loud it speaks, what waits and Live\'s order, after every welcome', async () => {
     const { desk, plug } = deskOf()
-    desk.light(2)
+    desk.list(rows(2))
     desk.keys(['a2', 'a1'])
     const pro = plug()
     await pro.pro.ready()
-    const told = [VOLUME, { t: 'chief.ready' }, { t: 'chief.light', waiting: 2 }, { t: 'chief.keys', ids: ['a2', 'a1'] }]
+    const told = [VOLUME, { t: 'chief.ready' }, ...shown(2), { t: 'chief.keys', ids: ['a2', 'a1'] }]
     expect(pro.frames).toEqual(told)
     await pro.pro.ready()
     expect(pro.frames).toEqual([...told, ...told])
@@ -165,27 +171,27 @@ describe('a Pro that says hello', () => {
 
   it('is told nothing of Chief until its process is there, that it went, and that it is back', async () => {
     const { desk, heard, plug } = deskOf()
-    desk.light(2)
+    desk.list(rows(2))
     heard.open = false
     const pro = plug()
     await pro.pro.ready()
-    desk.light(3)
+    desk.list(rows(3))
     desk.keys(['a1'])
     expect(pro.frames).toEqual([])
     heard.open = true
     desk.came()
     await settled()
-    expect(pro.frames.splice(0)).toEqual([VOLUME, { t: 'chief.ready' }, { t: 'chief.light', waiting: 3 }, { t: 'chief.keys', ids: ['a1'] }])
+    expect(pro.frames.splice(0)).toEqual([VOLUME, { t: 'chief.ready' }, ...shown(3), { t: 'chief.keys', ids: ['a1'] }])
     heard.open = false
     desk.went()
     await pro.pro.ready()
-    desk.light(5)
+    desk.list(rows(5))
     desk.talked('a2')
     expect(pro.frames.splice(0)).toEqual([{ t: 'chief.gone' }])
     heard.open = true
     desk.came()
     await settled()
-    expect(pro.frames).toEqual([VOLUME, { t: 'chief.ready' }, { t: 'chief.light', waiting: 5 }, { t: 'chief.keys', ids: ['a2', 'a1'] }])
+    expect(pro.frames).toEqual([VOLUME, { t: 'chief.ready' }, ...shown(5), { t: 'chief.keys', ids: ['a2', 'a1'] }])
   })
 
   it('Chief going ends what it was saying and what it was asked', async () => {
@@ -280,15 +286,41 @@ describe('a Pro that says hello', () => {
 })
 
 describe('what Chief shows', () => {
-  it('the light and Live\'s order go to every Pro, within what one holds', () => {
+  it('the decisions and Live\'s order go to every Pro, within what one holds, and as a frame does', async () => {
     const { desk, plug } = deskOf()
     const pros = [plug(), plug()]
-    desk.light(400)
+    desk.list(rows(60))
     desk.keys(Array.from({ length: 120 }, (_, i) => `a${i}`))
+    await settled()
     for (const pro of pros) {
       expect(pro.sentOf('chief.light')).toEqual([{ t: 'chief.light', waiting: 49 }])
+      const pages = pro.sentOf('chief.list') as unknown as Array<{ total: number; at: number; items: ChiefRow[] }>
+      expect(pages.map(({ total, at, items }) => [total, at, items.length])).toEqual([[49, 0, 12], [49, 12, 12], [49, 24, 12], [49, 36, 12], [49, 48, 1]])
+      expect(pages.flatMap(({ items }) => items)).toEqual(rows(49))
       expect((pro.sentOf('chief.keys')[0]!.ids as string[])).toHaveLength(100)
     }
+    desk.list([])
+    await settled()
+    expect(pros[0]!.frames.slice(-2)).toEqual(shown(0))
+  })
+
+  it('a row is one line, cut at a word to what it holds, and says when it is urgent', async () => {
+    const { desk, plug } = deskOf()
+    const pro = plug()
+    desk.list([{ id: 'd1', topic: 'Giá của  máy ảnh\nở châu Âu và ở Mỹ cho năm sau', agent: 'a'.repeat(90), urgent: true }])
+    await settled()
+    expect(pro.sentOf('chief.list')[0]!.items).toEqual([{ id: 'd1', topic: 'Giá của máy ảnh ở châu Âu và ở…', agent: `${'a'.repeat(45)}…`, urgent: true }])
+    for (const text of Object.values((pro.sentOf('chief.list')[0]!.items as ChiefRow[])[0]!)) expect(Buffer.byteLength(String(text))).toBeLessThanOrEqual(48)
+  })
+
+  it('of two lists on end only the newer is sent to its end', async () => {
+    const { desk, plug } = deskOf()
+    const pro = plug()
+    desk.list(rows(30))
+    desk.list(rows(2))
+    await settled()
+    expect(pro.frames.slice(-2)).toEqual(shown(2))
+    expect(pro.sentOf('chief.list')).toHaveLength(1)
   })
 
   it('an agent spoken to from the Pro is first at once, and once', () => {
@@ -342,34 +374,37 @@ describe('what Chief shows', () => {
     const pro = plug()
     expect(desk.say(clip())).toBe(true)
     await settled()
-    expect(pro.frames).toEqual([{ t: 'chief.say', id: 7, answer: false, listen: false }])
+    expect(pro.frames).toEqual([{ t: 'chief.say', id: 7, answer: false, ends: false }])
   })
 
-  it('the green light is its bare frame', () => {
+  it('the green light says which decision they answered, where they answered one', () => {
     const { desk, plug } = deskOf()
     const pro = plug()
     desk.sent()
-    expect(pro.frames).toEqual([{ t: 'chief.sent' }])
+    desk.sent('d1')
+    expect(pro.frames).toEqual([{ t: 'chief.sent' }, { t: 'chief.sent', id: 'd1' }])
   })
 })
 
 describe('what the person does', () => {
-  it('each touch is a line, a waiting tile\'s with its agent', () => {
+  it('each touch is a line, a row\'s with its decision', async () => {
     const { lines, plug } = deskOf()
     const pro = plug()
-    pro.control('next')
-    pro.control('next', { id: 3 })
-    pro.control('next', { agentId: 'a1' })
-    pro.control('next', { id: 6, agentId: 7 })
-    pro.control('next', { id: 'x', agentId: 'a'.repeat(129) })
-    pro.control('later')
+    pro.control('seen')
+    pro.control('nothing')
+    pro.control('talk')
+    pro.control('nothing')
+    pro.control('next', { decision: 'd142-k3f' })
+    for (const decision of [undefined, 7, '', 'd'.repeat(25), 'd 1']) pro.control('next', { decision })
+    await pass(1_000)
     pro.control('stop')
-    pro.control('dance')
+    pro.control('later')
     pro.say({ t: 'chief.jump' })
     pro.say({ t: 'chief.ack', id: 7, offset: 0 })
     pro.say({ t: 'chief.played', id: 7, ok: true })
-    expect(lines).toEqual([{ touch: 'next', light: 0 }, { touch: 'next', light: 3 }, { touch: 'next', light: 0, agent: 'a1' }, { touch: 'next', light: 0 },
-      { touch: 'next', light: 0 }, { touch: 'later' }, { touch: 'stop' }])
+    pro.control('over', { by: 'tap' })
+    await settled()
+    expect(lines).toEqual([{ seen: true }, { touch: 'talk' }, { nothing: true }, { touch: 'next', decision: 'd142-k3f' }, { touch: 'stop' }, { over: 'tap' }])
   })
 
   it('a Pro that loops is heard ten times a second', async () => {
@@ -392,15 +427,16 @@ describe('what the person does', () => {
     expect(deps.wakeDisplay).toHaveBeenCalledOnce()
   })
 
-  it('words may follow as they begin to talk, which Chief is told at once, and as they ask what waits', () => {
+  it('words may follow as they begin to talk, which Chief is told at once, and as they tap a decision', () => {
     const { deps, lines, plug } = deskOf()
     const pro = plug()
+    pro.control('talk')
     pro.pro.begun()
-    expect(lines).toEqual([{ speaking: true }])
+    expect(lines).toEqual([{ touch: 'talk' }, { speaking: true }])
     expect(deps.soon).toHaveBeenCalledTimes(1)
     pro.control('next')
     expect(deps.soon).toHaveBeenCalledTimes(2)
-    for (const op of ['later', 'stop', 'quiet', 'voice']) pro.control(op)
+    for (const op of ['stop', 'nothing', 'over', 'quiet', 'voice']) pro.control(op)
     expect(deps.soon).toHaveBeenCalledTimes(2)
   })
 
@@ -416,8 +452,9 @@ describe('what the person does', () => {
     pro.note('Yes.')
     pro.pro.begun()
     pro.pro.close()
-    expect(lines.map((line) => 'heard' in line ? line.heard.text : line)).toEqual([{ speaking: true }, { speaking: false }, { speaking: true }, { speaking: false }, '',
-      { speaking: true }, 'Yes.', { speaking: true }, { speaking: false }])
+    // Its first word was lost: a note to Chief is a talk.
+    expect(lines.map((line) => 'heard' in line ? line.heard.text : line)).toEqual([{ touch: 'talk' }, { speaking: true }, { speaking: false }, { speaking: true }, { speaking: false }, '',
+      { speaking: true }, 'Yes.', { speaking: true }, { speaking: false }, { over: 'lost' }])
   })
 
   it('what they say is told with an id of its own each time', () => {
@@ -431,12 +468,12 @@ describe('what the person does', () => {
     expect(pro.frames).toEqual([])
   })
 
-  it('a note nobody could make out ends at once, and the microphone may open again', async () => {
+  it('a note nobody could make out ends at once, and what is left of their time goes on', async () => {
     const { desk, lines, noted, plug } = deskOf()
     const pro = plug()
     pro.note('')
     expect(lines).toEqual([{ heard: { id: expect.any(String), text: '' } }])
-    expect(pro.frames).toEqual([{ t: 'chief.end', missed: true }])
+    expect(pro.frames).toEqual([{ t: 'chief.end' }])
     expect(desk.say(clip({ answers: noted() }))).toBe(false)
   })
 
@@ -449,14 +486,12 @@ describe('what the person does', () => {
     expect(pro.frames).toEqual([{ t: 'chief.end' }, { t: 'chief.end' }])
   })
 
-  it('a think nobody answers ends in a minute, as on the Pro', async () => {
+  it('a think nobody answers ends in a minute, as on the Pro, which ends the talk by it', async () => {
     const { desk, noted, plug } = deskOf()
     const pro = plug()
     pro.note('Yes.')
-    await pass(59_999)
+    await pass(60_000)
     expect(pro.frames).toEqual([])
-    await pass(1)
-    expect(pro.frames).toEqual([{ t: 'chief.end' }])
     expect(pro.logged).toEqual(['chief: no answer in a minute'])
     expect(desk.say(clip({ answers: noted() }))).toBe(false)
   })
@@ -470,10 +505,10 @@ describe('what the person does', () => {
     desk.end()
     desk.end()
     expect(pro.frames).toEqual([{ t: 'chief.end' }])
-    // Chief read it as a sound: the microphone it had opened opens again.
-    pro.note('Uh.')
+    // It was for Chief: they have their whole time again.
+    pro.note('Okay.')
     desk.end(true)
-    expect(pro.frames.at(-1)).toEqual({ t: 'chief.end', missed: true })
+    expect(pro.frames.at(-1)).toEqual({ t: 'chief.end', renews: true })
   })
 })
 
@@ -482,9 +517,9 @@ describe('which clips are taken', () => {
     const { desk, plug } = deskOf()
     expect(desk.say(clip({ id: 1 }))).toBe(false)
     const pro = plug()
-    pro.talks = true
+    pro.talks = 'chief'
     expect(desk.say(clip({ id: 2 }))).toBe(false)
-    pro.talks = false
+    pro.talks = undefined
     pro.control('quiet')
     expect(desk.say(clip({ id: 3 }))).toBe(false)
     pro.control('voice')
@@ -494,18 +529,18 @@ describe('which clips are taken', () => {
     expect(desk.say(clip())).toBe(true)
     expect(desk.say(clip({ id: 8 }))).toBe(false)
     await settled()
-    expect(pro.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: 7, answer: false, listen: false }])
+    expect(pro.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: 7, answer: false, ends: false }])
   })
 
-  it('adds to its own words while the microphone they opened has heard nothing, and never speaks over the person', async () => {
+  it('goes on in a talk while the open microphone has heard nothing, and never speaks over the person', async () => {
     const { desk, lines, plug } = deskOf()
     const pro = plug()
     /** Chief asks, and its microphone opens. */
     const asks = async (id: number) => {
-      pro.talks = false
-      expect(desk.say(clip({ id, listen: true }))).toBe(true)
+      pro.talks = undefined
+      expect(desk.say(clip({ id }))).toBe(true)
       await settled()
-      pro.talks = true
+      pro.talks = 'chief'
     }
     const last = () => said(lines).at(-1)
     await asks(7)
@@ -521,20 +556,25 @@ describe('which clips are taken', () => {
     expect(last()).toEqual({ said: { id: 10, ok: false } })
     // The note it became is theirs, a touch is theirs, and so is any microphone still open 20 s on.
     await asks(11)
-    pro.control('later')
+    pro.control('stop')
     expect(desk.say(clip({ id: 12 }))).toBe(false)
     await asks(13)
     pro.note('Wait')
-    pro.pro.end()
     expect(desk.say(clip({ id: 14 }))).toBe(false)
+    // Not for Chief, and the microphone is open again: it may go on.
+    pro.pro.end()
+    pro.unheard = true
+    expect(desk.say(clip({ id: 114 }))).toBe(true)
+    await settled()
+    expect(last()).toEqual({ said: { id: 114, ok: true } })
     await asks(15)
     await pass(20_000)
     expect(desk.say(clip({ id: 16 }))).toBe(false)
-    // One that was not to be answered opened none.
-    pro.talks = false
-    expect(desk.say(clip({ id: 17 }))).toBe(true)
+    // One that ends the talk opened none.
+    pro.talks = undefined
+    expect(desk.say(clip({ id: 17, ends: true }))).toBe(true)
     await settled()
-    pro.talks = true
+    pro.talks = 'chief'
     expect(desk.say(clip({ id: 18 }))).toBe(false)
   })
 
@@ -549,15 +589,15 @@ describe('which clips are taken', () => {
     expect(desk.say(clip({ id: 2, answers: 'made up' }))).toBe(false)
     // Its own words never come in the middle of a person's question.
     expect(desk.say(clip({ id: 3 }))).toBe(false)
-    expect(desk.say(clip({ answers: noted(), listen: true }))).toBe(true)
+    expect(desk.say(clip({ answers: noted(), about: 'd1', ends: true }))).toBe(true)
     await settled()
-    expect(pro.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: 7, answer: true, listen: true }])
+    expect(pro.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: 7, answer: true, about: 'd1', ends: true }])
     // Answered: the same note has no second answer.
     await settled()
     expect(desk.say(clip({ id: 8, answers: noted() }))).toBe(false)
   })
 
-  it('a touch asks for words: they are said, quiet or not, on the Pro that was touched', async () => {
+  it('a row asks for words: they are said, quiet or not, on the Pro that was touched', async () => {
     const { desk, plug } = deskOf()
     const idle = plug()
     const touched = plug()
@@ -567,10 +607,9 @@ describe('which clips are taken', () => {
     expect(desk.say(clip())).toBe(true)
     await settled()
     expect(idle.sentOf('chief.say')).toEqual([])
-    expect(touched.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: 7, answer: true, listen: false }])
-    await settled()
-    // Once.
-    touched.quiet = true
+    expect(touched.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: 7, answer: true, ends: false }])
+    // The talk is on there, quiet or not; once it is over Chief begins none.
+    touched.control('over', { by: 'silence' })
     idle.pro.sleep(true)
     expect(desk.say(clip({ id: 8 }))).toBe(false)
   })
@@ -704,8 +743,8 @@ describe('a clip on its way', () => {
 
   it.each<[string, (pro: FakePro) => void]>([
     ['a touch', (pro) => pro.control('stop')],
-    ['a decision put off', (pro) => pro.control('later')],
-    ['a touch that asks for the next', (pro) => pro.control('next')],
+    ['a tap that ends the talk', (pro) => pro.control('over', { by: 'tap' })],
+    ['a tap on a decision', (pro) => pro.control('next')],
     ['words of theirs', (pro) => pro.note('Wait.')],
     ['a locked computer', (pro) => pro.pro.sleep(true)],
     ['an unplugged Pro', (pro) => pro.pro.close()],
@@ -818,17 +857,17 @@ describe('a clip that comes in pieces', () => {
     expect(pro.spoken).toBeUndefined()
     await pass(800)
     expect(desk.say(clip({ text: 'The beta first.', answers, more: true }))).toBe(true)
-    expect(desk.say(clip({ text: 'Open it?', answers, listen: true }))).toBe(true)
+    expect(desk.say(clip({ text: 'Okay, bye.', answers, ends: true }))).toBe(true)
     await settled()
     // Asked for while the one before is said, and said in their order.
-    expect(asked).toEqual(['Two things.', 'The beta first.', 'Open it?'])
-    await make('Open it?')
+    expect(asked).toEqual(['Two things.', 'The beta first.', 'Okay, bye.'])
+    await make('Okay, bye.')
     expect(pro.spoken).toBeUndefined()
     await make('The beta first.')
-    expect(pro.spoken!.equals(Buffer.concat([1.1, 1.5, 0.8].map((seconds) => loud(soundOf(seconds)))))).toBe(true)
-    // Whether the microphone opens is known with the last.
-    expect(pro.listens).toBe(true)
-    expect(pro.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: 7, answer: true, listen: false }, { t: 'chief.say', id: 7, answer: true, listen: true }])
+    expect(pro.spoken!.equals(Buffer.concat([1.1, 1.5, 1].map((seconds) => loud(soundOf(seconds)))))).toBe(true)
+    // That the talk is over with it is known with the last.
+    expect(pro.listens).toBe(false)
+    expect(pro.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: 7, answer: true, ends: false }, { t: 'chief.say', id: 7, answer: true, ends: true }])
     expect(said(lines)).toEqual([{ said: { id: 7, ok: true } }])
     expect(desk.say(clip({ text: 'And more.', answers }))).toBe(false)
   })
@@ -864,9 +903,9 @@ describe('a clip that comes in pieces', () => {
     // So does one that was never taken: its rest is not said for the whole.
     const { desk, plug } = deskOf()
     const pro = plug()
-    pro.talks = true
+    pro.talks = 'chief'
     expect(desk.say(clip({ more: true }))).toBe(false)
-    pro.talks = false
+    pro.talks = undefined
     expect(desk.say(clip({ text: 'The rest.' }))).toBe(false)
   })
 
@@ -939,7 +978,7 @@ describe('a pause in what they say to Chief', () => {
     pro.pro.heard('what waits, for me', 300)
     expect(heard(lines)).toEqual([{ id, text: 'what waits, for me', ms: 300 }])
     await settled()
-    expect(pro.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: 7, answer: true, listen: false }])
+    expect(pro.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: 7, answer: true, ends: false }])
     expect(said(lines)).toEqual([{ said: { id: 7, ok: true } }])
   })
 
@@ -966,7 +1005,7 @@ describe('a pause in what they say to Chief', () => {
     await settled()
     more.pro.control('resume')
     await settled()
-    expect(more.lines.slice(-2)).toEqual([{ speaking: true }, { said: { id: 7, ok: false } }])
+    expect(more.lines.slice(-2)).toEqual([{ said: { id: 7, ok: false } }, { speaking: true }])
     expect(more.desk.say(clip({ id: 8, answers: id }))).toBe(false)
     more.pro.words = { text: 'Yes but not Europe', behindMs: 450, isFinal: false }
     more.pro.control('pause')
@@ -1015,5 +1054,194 @@ describe('a pause in what they say to Chief', () => {
       expect(said(lines)).toEqual([{ said: { id: 7, ok: false } }])
       expect(pro.frames).toEqual([])
     }
+  })
+})
+
+describe('a talk', () => {
+  const overs = (lines: ChiefLine[]) => lines.flatMap((line) => ('over' in line ? [line.over] : []))
+  const logged = (pro: FakePro) => pro.logged.filter((line) => line.startsWith('chief: talk'))
+
+  it('that they begin has one end, told once, with its turns and its time in the log', async () => {
+    const { desk, lines, noted, plug } = deskOf()
+    const pro = plug()
+    pro.control('talk')
+    pro.pro.begun()
+    pro.note('What waits?')
+    desk.say(clip({ answers: noted() }))
+    await pass(10_000)
+    pro.control('over', { by: 'silence' })
+    pro.control('over', { by: 'silence' })
+    await settled()
+    expect(overs(lines)).toEqual(['silence'])
+    expect(logged(pro)).toEqual(['chief: talk over · they began · 2 turns · silence · 10s'])
+  })
+
+  it('that Chief begins is one from its first sound, and none where that was refused', async () => {
+    const { desk, lines, plug } = deskOf()
+    const pro = plug()
+    pro.quiet = true
+    desk.say(clip())
+    await settled()
+    pro.quiet = false
+    pro.control('over', { by: 'silence' })
+    desk.say(clip({ id: 8 }))
+    await settled()
+    pro.control('over', { by: 'dance' })
+    await settled()
+    expect(overs(lines)).toEqual(['silence'])
+    expect(logged(pro)).toEqual(['chief: talk over · Chief began · 1 turns · silence · 0s'])
+  })
+
+  it('that a clip ends is over after Chief heard of that clip, though the Pro says both at once', async () => {
+    const { desk, lines, plug } = deskOf()
+    const pro = plug()
+    pro.plays = false
+    desk.say(clip({ ends: true }))
+    await settled()
+    pro.say({ t: 'chief.played', id: 7, ok: true })
+    pro.control('over', { by: 'end' })
+    await settled()
+    expect(lines.slice(-2)).toEqual([{ said: { id: 7, ok: true } }, { over: 'end' }])
+    // Nothing is open any more.
+    pro.talks = 'chief'
+    expect(desk.say(clip({ id: 8 }))).toBe(false)
+  })
+
+  it.each<[string, (all: { pro: FakePro; desk: ChiefDesk }) => void]>([
+    ['the computer is locked', ({ pro }) => pro.pro.sleep(true)],
+    ['it is set quiet', ({ pro }) => pro.control('quiet')],
+    ['it is unplugged', ({ pro }) => pro.pro.close()],
+    ['Chief ends', ({ desk }) => desk.went()],
+  ])('is lost as %s, and told once', async (_name, end) => {
+    const { desk, lines, noted, plug } = deskOf()
+    const pro = plug()
+    pro.control('talk')
+    pro.note('Yes?')
+    end({ pro, desk })
+    await settled()
+    expect(overs(lines)).toEqual(['lost'])
+    expect(desk.say(clip({ answers: noted() }))).toBe(false)
+    pro.control('over', { by: 'silence' })
+    await pass(200_000)
+    expect(overs(lines)).toEqual(['lost'])
+  })
+
+  it('whose end was lost on the way is over as the next begins, or after a minute and a half of nothing', async () => {
+    const { lines, plug } = deskOf()
+    const pro = plug()
+    pro.control('talk')
+    pro.control('talk')
+    await settled()
+    expect(lines).toEqual([{ touch: 'talk' }, { over: 'lost' }, { touch: 'talk' }])
+    // A note to an agent can take long: the talk goes on after it.
+    pro.talks = 'chief'
+    await pass(300_000)
+    pro.talks = undefined
+    expect(overs(lines)).toHaveLength(1)
+    await pass(90_000)
+    expect(overs(lines)).toEqual(['lost', 'lost'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('goes on while a note to an agent is recorded, and a clip that waits behind it is not lost', async () => {
+    const { desk, lines, noted, plug } = deskOf()
+    const pro = plug()
+    pro.plays = false
+    pro.note('And the lamp?')
+    desk.say(clip({ answers: noted() }))
+    await settled()
+    pro.talks = 'agent'
+    await pass(120_000)
+    pro.talks = undefined
+    await pass(5_000)
+    expect(said(lines)).toEqual([])
+    pro.say({ t: 'chief.played', id: 7, ok: true })
+    await settled()
+    expect([said(lines), overs(lines)]).toEqual([[{ said: { id: 7, ok: true } }], []])
+    // One that comes while they record is taken too, for after the note. Outside a talk Chief begins none then.
+    await pass(30_000)
+    pro.talks = 'agent'
+    expect(desk.say(clip({ id: 8 }))).toBe(true)
+    pro.control('over', { by: 'tap' })
+    expect(desk.say(clip({ id: 9 }))).toBe(false)
+  })
+
+  it('in which they say nothing at first has Chief bring what waits, over an open microphone', async () => {
+    const { desk, lines, plug } = deskOf()
+    const pro = plug()
+    pro.control('quiet')
+    pro.control('talk')
+    pro.talks = 'chief'
+    pro.unheard = true
+    // They lead: Chief says nothing by itself before that.
+    expect(desk.say(clip())).toBe(false)
+    pro.control('nothing')
+    expect(desk.say(clip({ id: 8, about: 'd1' }))).toBe(true)
+    await settled()
+    expect(pro.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: 8, answer: false, about: 'd1', ends: false }])
+    expect(said(lines)).toEqual([{ said: { id: 8, ok: true } }])
+  })
+})
+
+describe('two Pros, one talk', () => {
+  const overs = (lines: ChiefLine[]) => lines.flatMap((line) => ('over' in line ? [line.over] : []))
+
+  it('a tap on the other takes it over: here it is over at once, and Chief hears that before the tap', async () => {
+    const { desk, deps, lines, noted, plug } = deskOf()
+    const [one, two] = [plug(), plug()]
+    one.control('talk')
+    one.note('What waits?')
+    const answers = noted()
+    lines.length = 0
+    two.control('next')
+    expect(lines).toEqual([{ over: 'elsewhere' }, { touch: 'next', decision: 'd1' }])
+    expect([one.sentOf('chief.over'), two.sentOf('chief.over')]).toEqual([[{ t: 'chief.over' }], []])
+    // What it was asked there is answered nowhere; the row is, where it was tapped.
+    expect(desk.say(clip({ id: 1, answers }))).toBe(false)
+    expect(desk.say(clip())).toBe(true)
+    await settled()
+    expect([one.sentOf('chief.say').length, two.sentOf('chief.say').length]).toEqual([0, 1])
+    expect(deps.talking.mock.calls).toEqual([[true], [false], [true]])
+  })
+
+  it('one taken over at another computer is over on every Pro here, and says nothing where none was', async () => {
+    const { desk, lines, plug } = deskOf()
+    const [one, two] = [plug(), plug()]
+    one.plays = false
+    one.control('talk')
+    desk.say(clip())
+    await settled()
+    lines.length = 0
+    desk.over()
+    desk.over()
+    expect(lines).toEqual([{ said: { id: 7, ok: false } }, { over: 'elsewhere' }])
+    expect([one.sentOf('chief.over').length, two.sentOf('chief.over').length]).toEqual([1, 0])
+    // Its own word on the same end comes late.
+    one.control('over', { by: 'silence' })
+    expect(overs(lines)).toHaveLength(1)
+  })
+
+  it('Chief begins on the Pro they touched last and on no other, and only where they are', async () => {
+    const { desk, deps, plug } = deskOf()
+    const [one, two] = [plug(), plug()]
+    // The one that came last, until they touch one.
+    desk.say(clip({ id: 1 }))
+    await settled()
+    two.control('over', { by: 'silence' })
+    one.control('seen')
+    desk.say(clip({ id: 2 }))
+    await settled()
+    one.control('over', { by: 'silence' })
+    two.pro.here()
+    expect(deps.here).toHaveBeenCalledTimes(2)
+    two.control('quiet')
+    expect(desk.say(clip({ id: 3 }))).toBe(false)
+    two.control('voice')
+    deps.mayBegin.mockReturnValue(false)
+    expect(desk.say(clip({ id: 4 }))).toBe(false)
+    expect([one, two].map((pro) => pro.sentOf('chief.say').map(({ id }) => id))).toEqual([[2], [1]])
+    // Theirs is no talk of Chief's: it goes on wherever they are held to be.
+    two.control('talk')
+    expect(desk.say(clip({ id: 5 }))).toBe(true)
   })
 })

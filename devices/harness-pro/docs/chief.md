@@ -54,8 +54,9 @@ The owner's words, 2026-12-29.
 - Chief begins: it speaks, and the microphone opens after it.
 - From then on nobody taps. After every clip of Chief's, "Sent" too, the microphone is open for 20 s, and every turn, theirs
   or Chief's, begins them anew. 20 s with nobody speaking end the talk, and so does a goodbye.
-- A tap while Chief speaks: it stops and listens. A tap while it listens: the talk is over; while they are speaking it only
-  ends what they say, as a pause does, so that no word is lost. Neither is ever needed.
+- A tap while Chief speaks: it stops and listens. A tap while it listens or thinks: the talk is over. While they are speaking
+  it only ends what they say, as a pause does, so that no word is lost; and within a second after a pause did that, it does
+  nothing: they meant the same. None is ever needed.
 - Noise, and words that are not for Chief, get no answer, send nothing and begin no 20 s anew.
 - Two Pros, one talk: a tap on the other's light, or on a row there, takes it over, and it goes on from where it stood,
   whichever computers they are on ([One Chief, every computer](#one-chief-every-computer)).
@@ -106,8 +107,8 @@ Pro to computer:
 | `chief.played {id, ok}` | The clip reached its end, or did not. |
 | `chief.control {op:"talk"}` | A tap on a light with no talk on: they lead, and `voice.begin` comes with it. No clip is due. |
 | `chief.control {op:"next", decision}` | A tap on a row of DECISIONS: the light thinks until the clip about that one. In a talk that is on, too. |
-| `chief.control {op:"nothing"}` | 2.5 s after `talk`, and nobody spoke: a clip may come, for as long as nothing is heard. |
-| `chief.control {op:"over", by}` | The talk is over, said once for each, whoever began it: `silence`, `tap` (also while the light thinks: a clip that comes for it is refused with -1), or `end`, the clip that `ends` it was spoken. A Pro that sleeps, is set quiet or loses the cable says none: the computer knows. |
+| `chief.control {op:"nothing"}` | 2.5 s after `talk`, and nobody spoke, once a talk: a clip may come, for as long as nothing is heard. |
+| `chief.control {op:"over", by}` | The talk is over, said once for each, whoever began it, after the `chief.played` of its last clip: `silence` (a light that thought for a minute, too), `tap` (a clip that comes late for what it thought about is refused with -1), or `end`, the clip that `ends` it was spoken. A Pro that sleeps, is set quiet or loses the cable says none: the computer knows. |
 | `chief.control {op:"seen"}` | They touched the Pro in any way (a swipe, a tile, the side button), once in 30 s at most. |
 | `chief.control {op}` | `stop` (a touch cut Chief off: `chief.played` with `ok` false, and the microphone opens), `quiet`, `voice` (quiet off), `pause` (0.45 s without a word in what the person says to Chief: every word so far has been sent, so begin on it; `voice.end` follows at 1.05 s, or sooner by a tap) and `resume` (they go on: drop what was begun), `wakeDisplay`. A Pro set quiet says `quiet` again after each `chief.ready`: the computer keeps nothing of it. |
 

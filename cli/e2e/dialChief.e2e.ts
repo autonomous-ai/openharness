@@ -2,8 +2,9 @@
  * Chief at the computer's end of a Harness Pro (devices/harness-pro/docs/chief.md): the real daemon and its real devices
  * process, a Pro on a pseudo-terminal that keeps the firmware's rules (harness/chiefPro.ts), the voice on 127.0.0.1
  * (harness/chiefRelay.ts), and a Chief that is this test, on the client Chief's process has (devices/chiefClient.ts).
- * What the person says goes in and reaches Chief alone; what Chief says comes out of the speaker; what it sends reaches an
- * agent in a pane, or is refused with the reason. The Chief that thinks has its own stories.
+ * What the person says goes in and reaches Chief alone; what Chief says comes out of the speaker; one talk of the two has one
+ * end, whoever began it; DECISIONS is there row by row; what Chief sends reaches an agent in a pane, or is refused with the
+ * reason. The Chief that thinks has its own stories.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -33,8 +34,13 @@ describe('Chief on a Harness Pro\'s cable', () => {
   const lines: ChiefLine[] = []
   const said = () => lines.flatMap((one) => 'said' in one ? [one.said] : [])
   const heard = () => lines.flatMap((one) => 'heard' in one ? [one.heard] : [])
-  const touches = () => lines.filter((one) => 'touch' in one)
+  const overs = () => lines.flatMap((one) => 'over' in one ? [one.over] : [])
   let clips = 0
+  /** The one in a pane, once it is there. */
+  let agent = ''
+  const ROWS = [{ id: 'd1-abc', topic: 'Camera prices', agent: 'lamp arm', urgent: true as const }, { id: 'd2-abc', topic: 'Opening the beta', agent: 'api' }]
+  /** Chief hears the next line that [is] so. */
+  const hears = (what: string, is: (line: ChiefLine) => boolean, since: number) => until(what, () => lines.slice(since).find(is) ?? null, 30_000, 50)
 
   beforeAll(async () => {
     folder = mkdtempSync(join(tmpdir(), 'chief-cable-'))
@@ -69,108 +75,152 @@ describe('Chief on a Harness Pro\'s cable', () => {
     await pro.dial.next((m) => m.t === 'agents.end', 30_000, 'the greeting to end')
     expect(pro.dial.messages.filter(({ t }) => String(t).startsWith('chief.'))).toEqual([])
     chief = createChiefClient(daemon.dataDir)
-    await chief.chiefLight(2)
+    await chief.chiefList(ROWS)
     line = chief.openChief((one) => lines.push(one))
     await pro.dial.next((m) => m.t === 'chief.ready', 15_000, 'chief.ready')
     await pro.light(2)
+    await until('the rows', () => pro.rows.length || null, 15_000, 50)
+    expect(pro.rows).toEqual(ROWS)
     await until('Chief to hear of the Pro', () => lines.some((one) => 'pro' in one && one.pro) || null, 15_000, 50)
     await chief.chiefKeys(['b', 'a'])
     await pro.dial.next((m) => m.t === 'chief.keys' && JSON.stringify(m.ids) === '["b","a"]', 15_000, 'Live\'s order')
   })
 
-  it('a voice note goes in, and a clip comes out', async () => {
+  it('they begin a talk with one tap, and from then on nobody taps: a note goes in, a clip comes out, and the microphone is open', async () => {
+    const since = lines.length
     backend.speech = 'What waits on me about the zebra?'
+    pro.touch()
     pro.speak()
-    const note = await until('Chief to hear the note', () => heard().at(-1) ?? null, 30_000, 50)
+    const { heard: note } = await hears('Chief to hear the note', (line) => 'heard' in line, since) as { heard: { id: string; text: string } }
     expect(note.text).toBe('What waits on me about the zebra?')
-    expect(await chief.chiefSay({ id: ++clips, text: 'Two things. The beta first. Open it to everyone tonight?', answers: note.id, listen: true })).toBe(true)
-    const clip = await pro.says(0)
-    expect(clip).toMatchObject({ text: 'Two things. The beta first. Open it to everyone tonight?', answer: true, listen: true })
-    await until('Chief to hear that it was said', () => said().at(-1) ?? null, 15_000, 50)
+    expect(lines.slice(since).filter((line) => !('seen' in line)).slice(0, 2)).toEqual([{ touch: 'talk' }, { speaking: true }])
+    expect(await chief.chiefSay({ id: ++clips, text: 'Two things. The beta first. Open it to everyone tonight?', answers: note.id, about: 'd2-abc' })).toBe(true)
+    expect(await pro.says(0)).toMatchObject({ text: 'Two things. The beta first. Open it to everyone tonight?', answer: true, listen: true })
+    await hears('Chief to hear that it was said', (line) => 'said' in line, since)
     expect(said()).toEqual([{ id: clips, ok: true }])
-  })
+    expect([pro.lit, pro.isListening]).toEqual(['d2-abc', true])
 
-  it('one word is heard as well as a sentence', async () => {
+    // One word is heard as well as a sentence, and needs no tap.
     backend.speech = 'Yes.'
-    const before = heard().length
+    const again = lines.length, ended = pro.ended
     pro.speak()
-    await until('the word', () => heard()[before] ?? null, 30_000, 50)
-    expect(heard()[before]!.text).toBe('Yes.')
-    await chief.chiefEnd()
-    await pro.dial.next((m) => m.t === 'chief.end' && m.missed === undefined, 15_000, 'chief.end')
-  })
+    await hears('the word', (line) => 'heard' in line && line.heard.text === 'Yes.', again)
+    await chief.chiefEnd(true)
+    await until('the microphone to be open again', () => (pro.ended > ended && pro.isListening) || null, 15_000, 50)
+    expect(pro.missed).toBe(0)
 
-  it('a note nobody can make out ends on the Pro at once, and Chief is told', async () => {
+    // Nothing was made out of it: Chief is told so, and is not asked.
     backend.speech = ''
-    const before = heard().length
+    const third = lines.length
     pro.speak()
-    await until('the note to end', () => pro.missed || null, 30_000, 50)
-    expect(heard()[before]).toMatchObject({ text: '' })
+    expect(await hears('the note to end', (line) => 'heard' in line, third)).toMatchObject({ heard: { text: '' } })
+    await until('the microphone to be open again', () => (pro.missed === 1 && pro.isListening) || null, 15_000, 50)
+    expect(overs()).toEqual([])
   })
 
-  it('what is longer than a clip is said up to its last whole sentence that fits', async () => {
-    const sentence = (n: number) => `Part ${n} is ready and every check of it has passed since this morning.`
-    const all = [1, 2, 3, 4, 5].map(sentence)
-    const before = pro.heard.length
-    expect(await chief.chiefSay({ id: ++clips, text: all.join(' '), listen: false })).toBe(true)
+  it('a goodbye ends it, once, after Chief heard that its clip was said', async () => {
+    const since = lines.length
+    // Longer than a clip: said up to its last whole sentence that fits. The fake voice says 15 letters a second, so 240 fit.
+    const all = [1, 2, 3, 4, 5].map((n) => `Part ${n} is ready and every check of it has passed since this morning.`), before = pro.heard.length
+    expect(await chief.chiefSay({ id: ++clips, text: all.join(' '), ends: true })).toBe(true)
     const clip = await pro.says(before)
-    // The fake voice says 15 letters a second, so 240 fit: three of these, never part of a fourth.
-    expect(clip.text).toBe(all.slice(0, 3).join(' '))
+    expect(clip).toMatchObject({ text: all.slice(0, 3).join(' '), listen: false })
     expect(clip.bytes).toBeLessThanOrEqual(16 * 32_000)
+    await hears('the talk to be over', (line) => 'over' in line, since)
+    expect(lines.slice(since).filter((line) => 'said' in line || 'over' in line)).toEqual([{ said: { id: clips, ok: false } }, { over: 'end' }])
+    expect([pro.talk, pro.lit, pro.isListening]).toEqual([null, null, false])
   })
 
-  it('each touch reaches Chief, and one of a waiting tile says whose it is', async () => {
-    const before = touches().length
-    pro.tap()
-    pro.tap(3)
-    pro.tap(0, 'agent-1')
-    pro.later()
-    await until('four touches', () => touches().length >= before + 4 || null, 15_000, 50)
-    expect(touches().slice(before)).toEqual([{ touch: 'next', light: 0 }, { touch: 'next', light: 3 }, { touch: 'next', light: 0, agent: 'agent-1' }, { touch: 'later' }])
+  it('a tap on a row asks for that one, and on the light, with nothing said, for what waits first', async () => {
+    const since = lines.length, before = pro.heard.length
+    pro.pick('d1-abc')
+    await hears('the row', (line) => 'touch' in line && line.touch === 'next', since)
+    expect(await chief.chiefSay({ id: ++clips, text: 'The camera prices.', about: 'd1-abc' })).toBe(true)
+    await pro.says(before)
+    expect(pro.lit).toBe('d1-abc')
+    pro.touch()
+    await hears('its end', (line) => 'over' in line, since)
+    pro.touch()
+    // They lead: Chief says nothing by itself, until they have said nothing for a while.
+    await hears('the talk', (line) => 'touch' in line && line.touch === 'talk', since)
+    expect(await chief.chiefSay({ id: ++clips, text: 'Me first.' })).toBe(false)
+    await hears('that nobody spoke', (line) => 'nothing' in line, since)
+    expect(await chief.chiefSay({ id: ++clips, text: 'The beta waits.' })).toBe(true)
+    expect((await pro.says(before + 1)).text).toBe('The beta waits.')
+    pro.touch()
+    await until('its end', () => overs().length === 3 || null, 15_000, 50)
+    expect(lines.slice(since).filter((line) => 'touch' in line || 'nothing' in line || 'over' in line))
+      .toEqual([{ touch: 'next', decision: 'd1-abc' }, { over: 'tap' }, { touch: 'talk' }, { nothing: true }, { over: 'tap' }])
   })
 
-  it('quiet, Chief does not speak first, and a touch still makes it speak', async () => {
-    pro.setQuiet(true)
-    await until('Chief to hear that it is quiet', () => lines.some((one) => 'pro' in one && one.quiet) || null, 15_000, 50)
-    expect(await chief.chiefSay({ id: ++clips, text: 'The build is red.', listen: false })).toBe(false)
-    const before = pro.heard.length, taps = touches().length
-    pro.tap()
-    await until('the touch', () => touches().length > taps || null, 15_000, 50)
-    expect(await chief.chiefSay({ id: ++clips, text: 'The build is red.', listen: false })).toBe(true)
-    expect((await pro.says(before)).text).toBe('The build is red.')
-    pro.setQuiet(false)
-    await until('Chief to hear that it is not', () => { const last = lines.findLast((one) => 'pro' in one); return last && 'pro' in last && !last.quiet || null }, 15_000, 50)
-  })
-
-  it('a touch cuts Chief off, and it is told so', async () => {
+  it('Chief begins one with its first sound, and a tap while it speaks makes it listen', async () => {
+    const since = lines.length
     pro.hold = true
-    expect(await chief.chiefSay({ id: ++clips, text: 'This one is cut off before its end.', listen: false })).toBe(true)
-    await until('the clip to land', () => pro.speaking || null, 15_000, 50)
-    pro.cut()
+    expect(await chief.chiefSay({ id: ++clips, text: 'Got a minute? This one is cut off before its end.' })).toBe(true)
+    await until('the clip to land', () => pro.speaking && pro.talk || null, 15_000, 50)
+    expect(pro.talk!.by).toBe('chief')
+    pro.touch()
     pro.hold = false
-    await until('its end', () => said().find(({ id }) => id === clips) ?? null, 15_000, 50)
-    expect(said().find(({ id }) => id === clips)).toEqual({ id: clips, ok: false })
+    await hears('the tap', (line) => 'touch' in line, since)
+    expect(lines.slice(since).filter((line) => 'said' in line || 'touch' in line)).toEqual([{ said: { id: clips, ok: false } }, { touch: 'stop' }])
+    expect(pro.isListening).toBe(true)
+  })
+
+  it('quiet ends it and Chief begins none, and a tap still makes it speak', async () => {
+    const since = lines.length, before = pro.heard.length
+    pro.setQuiet(true)
+    await hears('that it is quiet', (line) => 'pro' in line && line.quiet, since)
+    expect(overs().at(-1)).toBe('lost')
+    expect(await chief.chiefSay({ id: ++clips, text: 'The build is red.' })).toBe(false)
+    pro.pick('d1-abc')
+    await hears('the row', (line) => 'touch' in line, since)
+    expect(await chief.chiefSay({ id: ++clips, text: 'The build is red.' })).toBe(true)
+    expect((await pro.says(before)).text).toBe('The build is red.')
+    pro.touch()
+    pro.setQuiet(false)
+    await hears('that it is not', (line) => 'pro' in line && !line.quiet, since)
   })
 
   it('what Chief sends reaches the agent, and only then is the light green', async () => {
     const cwd = join(daemon.projectsDir, 'api')
     mkdirSync(cwd, { recursive: true })
-    const { agent } = await window.request<{ agent: { id: string } }>('agent_create', { engine: 'claude', cwd, bypassPermission: true, name: 'api' }, 90_000)
+    agent = (await window.request<{ agent: { id: string } }>('agent_create', { engine: 'claude', cwd, bypassPermission: true, name: 'api' }, 90_000)).agent.id
     await until('its conversation', async () => {
       const { agents } = await window.request<{ agents: Array<{ id: string; sessionId?: string; status?: string }> }>('agents_list', {}, 30_000)
-      const found = agents.find(({ id }) => id === agent.id)
+      const found = agents.find(({ id }) => id === agent)
       return found?.sessionId && found.status === 'active' ? found : null
     }, 60_000, 250)
     const greens = pro.greens, since = window.frames.length
-    expect(await chief.chiefSend({ agentId: agent.id, text: 'Open the beta to everyone but Europe.' })).toEqual({ ok: true, held: false })
-    const turn = await window.waitFor((f) => f.type === 'turn_started' && f.agentId === agent.id, 45_000, 'its turn', since)
+    expect(await chief.chiefSend({ agentId: agent, text: 'Open the beta to everyone but Europe.', decision: 'd2-abc' })).toEqual({ ok: true, held: false })
+    const turn = await window.waitFor((f) => f.type === 'turn_started' && f.agentId === agent, 45_000, 'its turn', since)
     expect(turn.payload?.userMessage).toBe('Open the beta to everyone but Europe.')
     await until('the green light', () => pro.greens === greens + 1 || null, 15_000, 50)
+    // The row they answered with it, and no other.
+    expect([pro.decided, pro.rows.map(({ id }) => id)]).toEqual([['d2-abc'], ['d1-abc']])
     // The one spoken to is first on Live at once.
-    await pro.dial.next((m) => m.t === 'chief.keys' && (m.ids as string[])[0] === agent.id, 15_000, 'Live\'s order')
+    await pro.dial.next((m) => m.t === 'chief.keys' && (m.ids as string[])[0] === agent, 15_000, 'Live\'s order')
 
     expect(await chief.chiefSend({ agentId: 'nobody', text: 'Hello?' })).toMatchObject({ ok: false, reason: expect.stringMatching(/\.$/) })
     expect(pro.greens).toBe(greens + 1)
+  })
+
+  it('a note to an agent does not end it, and what Chief says meanwhile is said after the note', async () => {
+    const since = lines.length, before = pro.heard.length, ends = overs().length, frames = window.frames.length
+    pro.pick('d1-abc')
+    await hears('the row', (line) => 'touch' in line, since)
+    expect(await chief.chiefSay({ id: ++clips, text: 'The camera prices.' })).toBe(true)
+    await pro.says(before)
+    backend.speech = 'And the changelog.'
+    const done = pro.note(agent)
+    expect(await chief.chiefSay({ id: ++clips, text: 'And the lamp.' })).toBe(true)
+    await until('the clip to be there', () => pro.speaking || null, 15_000, 50)
+    done()
+    expect((await pro.says(before + 1)).text).toBe('And the lamp.')
+    expect(await hears('that it was said', (line) => 'said' in line && line.said.id === clips, since)).toEqual({ said: { id: clips, ok: true } })
+    // The note is the agent's, and the talk is on.
+    await window.waitFor((f) => f.type === 'turn_started' && f.agentId === agent && f.payload?.userMessage === 'And the changelog.', 45_000, 'the note', frames)
+    expect(overs()).toHaveLength(ends)
+    expect(lines.slice(since).some((line) => 'heard' in line)).toBe(false)
   })
 
   it('Chief gone, the Pro is told, and again when it is back', async () => {
@@ -182,6 +232,7 @@ describe('Chief on a Harness Pro\'s cable', () => {
     line = chief.openChief((one) => lines.push(one))
     await pro.dial.next((m) => m.t === 'chief.ready', 15_000, 'chief.ready', back)
     await pro.dial.next((m) => m.t === 'chief.light' && m.waiting === 2, 15_000, 'its light', back)
+    await until('the rows', () => pro.rows.length === 2 || null, 15_000, 50)
   })
 
   it('no frame broke the contract, and no log holds a word that was said, sent or a key', () => {
@@ -189,6 +240,7 @@ describe('Chief on a Harness Pro\'s cable', () => {
     expect(relay.spoken.length).toBeGreaterThan(0)
     const log = daemon.log()
     expect(log).toContain('[chief] send · taken')
-    for (const word of ['zebra', 'Open it to everyone', 'every check of it', 'build is red', 'but Europe', KEY, relay.url]) expect(log).not.toContain(word)
+    expect(log).toMatch(/chief: talk over · they began · \d+ turns · end · \d+s/)
+    for (const word of ['zebra', 'Camera', 'the changelog', 'Open it to everyone', 'every check of it', 'build is red', 'but Europe', KEY, relay.url]) expect(log).not.toContain(word)
   })
 })

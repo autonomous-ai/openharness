@@ -3,11 +3,11 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { request } from 'node:http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ChiefLine } from '../chief/types.js'
+import type { ChiefLine, ChiefRow } from '../chief/types.js'
 import { createChiefClient, KEYS_MAX, SEND_WAIT_MS } from '../devices/chiefClient.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
 import {
-  CHIEF_CLIP_ID_MAX, CHIEF_FORGET_MS, CHIEF_KEYS_MAX, CHIEF_KEYS_MAX_BYTES, CHIEF_LINES_MAX, CHIEF_MAX_BYTES, CHIEF_SEND_MS, CHIEF_TEXT_MAX, CHIEF_TEXT_MAX_BYTES,
+  CHIEF_CLIP_ID_MAX, CHIEF_FORGET_MS, CHIEF_ROW_TEXT_MAX, CHIEF_ROWS_MAX, CHIEF_KEYS_MAX, CHIEF_KEYS_MAX_BYTES, CHIEF_LINES_MAX, CHIEF_MAX_BYTES, CHIEF_SEND_MS, CHIEF_TEXT_MAX, CHIEF_TEXT_MAX_BYTES,
   chiefHandlers, chiefStream, NOT_NOW, openDevicesListener, REFUSED, type ChiefActs, type DevicesListener, type ListenerHandler, type ListenerStream, type StreamEnd,
 } from './devicesListener.js'
 
@@ -92,6 +92,22 @@ describe('Chief\'s stream', () => {
     expect(next.lines).toEqual([NONE])
   })
 
+  it('says whether this computer is locked once that is known: on each change, and to the next stream', () => {
+    const { chief } = chiefOf()
+    const one = handMade()
+    chief.handler.open({ type: 'chief' }, one.stream)
+    one.drain()
+    chief.locked(true)
+    chief.locked(true)
+    chief.locked(false)
+    one.drain(3)
+    expect(one.lines).toEqual([NONE, { locked: true }, { locked: false }])
+    const next = handMade()
+    chief.handler.open({ type: 'chief' }, next.stream)
+    next.drain(3)
+    expect(next.lines).toEqual([NONE, { locked: false }])
+  })
+
   it('tells nobody what no stream hears, and keeps none of it', () => {
     const { chief, opened, ended } = chiefOf()
     expect(chief.isOpen()).toBe(false)
@@ -134,7 +150,7 @@ describe('Chief\'s stream', () => {
 
 function acts() {
   const did = {
-    light: vi.fn(), say: vi.fn(() => true), end: vi.fn(), keys: vi.fn(),
+    list: vi.fn(), say: vi.fn(() => true), end: vi.fn(), keys: vi.fn(),
     send: vi.fn<ChiefActs['send']>(async () => ({ ok: true, held: false })),
     volume: vi.fn<ChiefActs['volume']>((level) => level ?? 8),
     wrote: vi.fn(), take: vi.fn<ChiefActs['take']>(async (id) => id !== 'd2-bbb'),
@@ -146,25 +162,29 @@ const gone = new AbortController().signal
 const handle = (handler: ListenerHandler, message: Record<string, unknown>) => handler.handle(message, gone)
 
 describe('Chief\'s messages', () => {
-  it('a light is a whole number from 0', () => {
+  it('the decisions are rows with an id a Pro takes, each handed on as its fields alone', () => {
     const { did, handlers } = acts()
-    for (const waiting of [0, 2, 49, 1_000]) expect(handle(handlers.chiefLight, { type: 'chiefLight', waiting })).toBeUndefined()
-    expect(did.light.mock.calls).toEqual([[0], [2], [49], [1_000]])
-    for (const waiting of [-1, 1.5, '2', null, undefined, NaN, Infinity]) expect(handle(handlers.chiefLight, { type: 'chiefLight', waiting })).toBe(REFUSED)
-    expect(did.light).toHaveBeenCalledTimes(4)
+    const row: ChiefRow = { id: 'd142-k3f', topic: 'Camera prices', agent: 'lamp arm' }
+    const longest = Array.from({ length: CHIEF_ROWS_MAX }, (_, i) => ({ id: `${i}`.padStart(24, 'd'), topic: '\u0001'.repeat(CHIEF_ROW_TEXT_MAX - 1) + 'x', agent: 'a'.repeat(CHIEF_ROW_TEXT_MAX), urgent: true as const }))
+    for (const rows of [[], [{ ...row, why: 'x' }, { ...row, urgent: true }], longest]) expect(handle(handlers.chiefList, { type: 'chiefList', rows })).toBeUndefined()
+    expect(did.list.mock.calls).toEqual([[[]], [[row, { ...row, urgent: true }]], [longest]])
+    expect(Buffer.byteLength(JSON.stringify({ type: 'chiefList', rows: longest }))).toBeLessThanOrEqual(handlers.chiefList.maxBytes)
+    for (const bad of [undefined, 7, [...longest, row], [null], [{ ...row, id: 'd'.repeat(25) }], [{ ...row, id: 'd 1' }], [{ ...row, topic: ' ' }], [{ ...row, topic: undefined }],
+      [{ ...row, agent: 'a'.repeat(CHIEF_ROW_TEXT_MAX + 1) }], [{ ...row, urgent: false }]]) expect(handle(handlers.chiefList, { type: 'chiefList', rows: bad })).toBe(REFUSED)
+    expect(did.list).toHaveBeenCalledTimes(3)
   })
 
-  const CLIP = { type: 'chiefSay', id: 7, text: 'Open it?', listen: true }
+  const CLIP = { type: 'chiefSay', id: 7, text: 'Open it?' }
 
   it('a clip is handed on as its fields alone: taken, or not now', () => {
     const { did, handlers } = acts()
     expect(handle(handlers.chiefSay, { ...CLIP, extra: 'x' })).toEqual({ ok: true })
-    expect(handle(handlers.chiefSay, { ...CLIP, answers: 'v1', id: CHIEF_CLIP_ID_MAX })).toEqual({ ok: true })
+    expect(handle(handlers.chiefSay, { ...CLIP, answers: 'v1', about: 'd1', ends: true, id: CHIEF_CLIP_ID_MAX })).toEqual({ ok: true })
     // One that goes on, and its end, which may have no text.
     expect(handle(handlers.chiefSay, { ...CLIP, more: true })).toEqual({ ok: true })
     expect(handle(handlers.chiefSay, { ...CLIP, text: '' })).toEqual({ ok: true })
-    expect(did.say.mock.calls).toEqual([[{ id: 7, text: 'Open it?', listen: true }], [{ id: CHIEF_CLIP_ID_MAX, text: 'Open it?', answers: 'v1', listen: true }],
-      [{ id: 7, text: 'Open it?', listen: true, more: true }], [{ id: 7, text: '', listen: true }]])
+    expect(did.say.mock.calls).toEqual([[{ id: 7, text: 'Open it?' }], [{ id: CHIEF_CLIP_ID_MAX, text: 'Open it?', answers: 'v1', about: 'd1', ends: true }],
+      [{ id: 7, text: 'Open it?', more: true }], [{ id: 7, text: '' }]])
     did.say.mockReturnValue(false)
     expect(handle(handlers.chiefSay, CLIP)).toBe(NOT_NOW)
   })
@@ -173,19 +193,19 @@ describe('Chief\'s messages', () => {
     ['no id', { id: undefined }], ['an id of 0', { id: 0 }], ['half an id', { id: 1.5 }], ['an id in words', { id: '7' }],
     ['an id past what a Pro reads', { id: CHIEF_CLIP_ID_MAX + 1 }], ['no text', { text: undefined }], ['an empty text', { text: ' \n' }],
     ['a text too long', { text: 'a'.repeat(CHIEF_TEXT_MAX + 1) }], ['an empty answer', { answers: '' }], ['an answer that is no id', { answers: 7 }],
-    ['no word on listening', { listen: undefined }], ['a word on more that is no yes', { more: false }],
+    ['what it is about no id', { about: 'd 1' }], ['a word on its end that is no yes', { ends: false }], ['a word on more that is no yes', { more: false }],
   ])('a clip with %s is refused', (_name, over) => {
     const { did, handlers } = acts()
     expect(handle(handlers.chiefSay, { ...CLIP, ...over })).toBe(REFUSED)
     expect(did.say).not.toHaveBeenCalled()
   })
 
-  it('nothing to say says whether what was heard was no words', () => {
+  it('nothing to say says whether what was heard was for Chief', () => {
     const { did, handlers } = acts()
-    for (const message of [{}, { missed: true }, { missed: false }]) expect(handle(handlers.chiefEnd, { type: 'chiefEnd', ...message })).toBeUndefined()
-    expect(did.end.mock.calls).toEqual([[false], [true], [false]])
-    expect(handle(handlers.chiefEnd, { type: 'chiefEnd', missed: 'yes' })).toBe(REFUSED)
-    expect(did.end).toHaveBeenCalledTimes(3)
+    for (const message of [{}, { renews: true }]) expect(handle(handlers.chiefEnd, { type: 'chiefEnd', ...message })).toBeUndefined()
+    expect(did.end.mock.calls).toEqual([[false], [true]])
+    for (const renews of ['yes', false]) expect(handle(handlers.chiefEnd, { type: 'chiefEnd', renews })).toBe(REFUSED)
+    expect(did.end).toHaveBeenCalledTimes(2)
   })
 
   it('Live\'s order is a Pro\'s worth of ids, each once', () => {
@@ -244,7 +264,7 @@ describe('Chief\'s messages', () => {
 
   it('the longest message fits, and the client waits past the devices\' own bound', () => {
     // A control letter is six bytes once escaped.
-    const longest = { type: 'chiefSay', id: CHIEF_CLIP_ID_MAX, text: `a${'\u0001'.repeat(CHIEF_TEXT_MAX - 1)}`, answers: 'v'.repeat(64), listen: false }
+    const longest = { type: 'chiefSay', id: CHIEF_CLIP_ID_MAX, text: `a${'\u0001'.repeat(CHIEF_TEXT_MAX - 1)}`, answers: 'v'.repeat(64), about: 'd'.repeat(24), ends: true }
     expect(Buffer.byteLength(JSON.stringify(longest))).toBeLessThanOrEqual(CHIEF_TEXT_MAX_BYTES)
     const furthest = { type: 'chiefSend', agentId: 'a'.repeat(128), text: longest.text, machine: 'm'.repeat(128) }
     expect(Buffer.byteLength(JSON.stringify(furthest))).toBeLessThanOrEqual(CHIEF_TEXT_MAX_BYTES)
@@ -274,26 +294,28 @@ describe.skipIf(process.platform === 'win32')('Chief\'s process and the devices,
     const { client, chief, did } = await both()
     chief.pro(AWAKE)
     const lines: ChiefLine[] = []
-    await client.chiefLight(2)
+    const row: ChiefRow = { id: 'd1', topic: 'Camera prices', agent: 'lamp arm' }
+    await client.chiefList([row])
     const open = client.openChief((line) => lines.push(line))
     await vi.waitFor(() => expect(lines).toEqual([AWAKE]))
     // Said again as the stream opened.
-    await vi.waitFor(() => expect(did.light.mock.calls).toEqual([[2], [2]]))
-    const said: ChiefLine[] = [{ heard: { id: 'v1', text: 'Mở cho mọi người đi.' } }, { touch: 'next', light: 0, agent: 'a1' }, { touch: 'later' }]
+    await vi.waitFor(() => expect(did.list.mock.calls).toEqual([[[row]], [[row]]]))
+    const said: ChiefLine[] = [{ heard: { id: 'v1', text: 'Mở cho mọi người đi.' } }, { touch: 'next', decision: 'd1' }, { over: 'tap' }]
     for (const line of said) chief.tell(line)
     await vi.waitFor(() => expect(lines).toEqual([AWAKE, ...said]))
 
-    expect(await client.chiefSay({ id: 7, text: 'Open it?', answers: 'v1', listen: true })).toBe(true)
-    expect(did.say).toHaveBeenLastCalledWith({ id: 7, text: 'Open it?', answers: 'v1', listen: true })
+    expect(await client.chiefSay({ id: 7, text: 'Open it?', answers: 'v1', about: 'd1', ends: true })).toBe(true)
+    expect(did.say).toHaveBeenLastCalledWith({ id: 7, text: 'Open it?', answers: 'v1', about: 'd1', ends: true })
     did.say.mockReturnValue(false)
-    expect(await client.chiefSay({ id: 8, text: 'Hello.', listen: false })).toBe(false)
+    expect(await client.chiefSay({ id: 8, text: 'Hello.' })).toBe(false)
     await client.chiefEnd()
     await client.chiefEnd(true)
     expect(did.end.mock.calls).toEqual([[false], [true]])
     await client.chiefKeys(['a2', 'a1'])
     expect(did.keys).toHaveBeenLastCalledWith(['a2', 'a1'])
     did.send.mockResolvedValue({ ok: false, reason: 'It has a question open on its screen.' })
-    expect(await client.chiefSend({ agentId: 'a1', text: 'Ship it.' })).toEqual({ ok: false, reason: 'It has a question open on its screen.' })
+    expect(await client.chiefSend({ agentId: 'a1', text: 'Ship it.', decision: 'd1' })).toEqual({ ok: false, reason: 'It has a question open on its screen.' })
+    expect(did.send).toHaveBeenLastCalledWith({ agentId: 'a1', text: 'Ship it.', decision: 'd1' })
     open.close()
     await vi.waitFor(() => expect(chief.isOpen()).toBe(false))
   })
@@ -301,12 +323,12 @@ describe.skipIf(process.platform === 'win32')('Chief\'s process and the devices,
   it('409 is "not now": answered, and never counted as a message dropped', async () => {
     const { did, path } = await both()
     did.say.mockReturnValue(false)
-    const clip = { type: 'chiefSay', id: 1, text: 'Hello.', listen: false }
+    const clip = { type: 'chiefSay', id: 1, text: 'Hello.' }
     expect(await raw(path, clip)).toBe(409)
     did.say.mockReturnValue(true)
     expect(await raw(path, clip)).toBe(200)
     expect(await raw(path, { ...clip, id: 0 })).toBe(400)
-    expect(await raw(path, { type: 'chiefLight', waiting: 1 })).toBe(204)
+    expect(await raw(path, { type: 'chiefList', rows: [] })).toBe(204)
   })
 
   it('the devices going is told to Chief as no Pro', async () => {

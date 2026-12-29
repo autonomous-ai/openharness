@@ -35,16 +35,18 @@ function byHand() {
 /** Every promise already settled has run. */
 const settled = () => vi.advanceTimersByTimeAsync(0)
 
+const ROW = { id: 'd1', topic: 'Camera prices', agent: 'lamp arm' }
+
 describe('the stream', () => {
   it('hands on each of the devices\' lines, and nothing that is not one', () => {
     const { client, opens, lines } = byHand()
     client.openChief((line) => lines.push(line))
     expect(opens[0]!.message).toEqual({ type: 'chief' })
-    const good = [PRO, { speaking: true }, { speaking: false }, { perhaps: { id: 'v1', text: 'Yes' } }, { heard: { id: 'v1', text: 'Yes.' } }, { heard: { id: 'v2', text: '', ms: 640 } }, { speaks: { id: 7, voice: 700, began: 900 } }, { touch: 'next', light: 3 },
-      { touch: 'next', light: 0, agent: 'a1' }, { touch: 'later' }, { touch: 'stop' }, { said: { id: 7, ok: true } },
+    const good = [PRO, { speaking: true }, { speaking: false }, { perhaps: { id: 'v1', text: 'Yes' } }, { heard: { id: 'v1', text: 'Yes.' } }, { heard: { id: 'v2', text: '', ms: 640 } }, { speaks: { id: 7, voice: 700, began: 900 } }, { touch: 'talk' },
+      { touch: 'next', decision: 'd1' }, { touch: 'stop' }, { nothing: true }, { over: 'silence' }, { over: 'tap' }, { over: 'end' }, { over: 'lost' }, { over: 'elsewhere' }, { talks: true }, { talks: false }, { seen: true }, { locked: true }, { locked: false }, { said: { id: 7, ok: true } },
       { thinks: true, from: '2026-12-29T03:00:00.000Z' }, { thinks: false }, { shared: true }, { taken: 'd1-aaa' }]
     opens[0]!.say(...good)
-    opens[0]!.say({ pro: true }, { speaking: 1 }, { perhaps: { id: 1, text: 'no' } }, { perhaps: null }, { heard: { id: 1, text: 'no' } }, { heard: null }, { speaks: { id: 7, voice: 700 } }, { touch: 'next' }, { touch: 'next', light: 0.5 },
+    opens[0]!.say({ pro: true }, { speaking: 1 }, { perhaps: { id: 1, text: 'no' } }, { perhaps: null }, { heard: { id: 1, text: 'no' } }, { heard: null }, { speaks: { id: 7, voice: 700 } }, { touch: 'next' }, { touch: 'next', decision: 7 }, { touch: 'later' }, { nothing: false }, { over: 'dance' }, { over: true }, { talks: 1 }, { seen: false }, { locked: 'yes' },
       { touch: 'jump' }, { said: { id: '7', ok: true } }, { said: { id: 7 } }, { thinks: 1 }, { shared: false }, { taken: 7 }, [PRO], null, 7, {})
     opens[0]!.raw('not json\n')
     expect(lines).toEqual(good)
@@ -86,8 +88,8 @@ describe('the stream', () => {
     const { client, opens, lines } = byHand()
     client.openChief((line) => lines.push(line))
     opens[0]!.say(PRO)
-    expect(await client.chiefSay({ id: 7, text: 'One.', listen: false })).toBe(true)
-    expect(await client.chiefSay({ id: 8, text: 'Two.', listen: false })).toBe(true)
+    expect(await client.chiefSay({ id: 7, text: 'One.' })).toBe(true)
+    expect(await client.chiefSay({ id: 8, text: 'Two.' })).toBe(true)
     opens[0]!.say({ said: { id: 7, ok: true } })
     lines.length = 0
     opens[0]!.end()
@@ -107,11 +109,11 @@ describe('the stream', () => {
     vi.useFakeTimers()
     const { client, opens, lines, refuse, told } = byHand()
     client.openChief((line) => lines.push(line))
-    expect(await client.chiefSay({ id: 7, text: 'One.', listen: false, more: true })).toBe(true)
-    expect(await client.chiefSay({ id: 7, text: 'Two.', listen: false, more: true })).toBe(true)
-    expect(told).toEqual([{ type: 'chiefSay', id: 7, text: 'One.', listen: false, more: true }, { type: 'chiefSay', id: 7, text: 'Two.', listen: false, more: true }])
+    expect(await client.chiefSay({ id: 7, text: 'One.', more: true })).toBe(true)
+    expect(await client.chiefSay({ id: 7, text: 'Two.', more: true })).toBe(true)
+    expect(told).toEqual([{ type: 'chiefSay', id: 7, text: 'One.', more: true }, { type: 'chiefSay', id: 7, text: 'Two.', more: true }])
     refuse()
-    expect(await client.chiefSay({ id: 7, text: '', listen: true })).toBe(false)
+    expect(await client.chiefSay({ id: 7, text: '', ends: true })).toBe(false)
     lines.length = 0
     // The devices went before they told its end.
     opens[0]!.end()
@@ -125,7 +127,7 @@ describe('the stream', () => {
     client.openChief((line) => lines.push(line))
     opens[0]!.say(PRO)
     refuse()
-    expect(await client.chiefSay({ id: 7, text: 'One.', listen: false })).toBe(false)
+    expect(await client.chiefSay({ id: 7, text: 'One.' })).toBe(false)
     opens[0]!.end()
     await settled()
     expect(lines).toEqual([PRO, GONE])
@@ -167,7 +169,7 @@ describe('the stream', () => {
     expect(opens[3]!.message).toEqual({ type: 'chief' })
   })
 
-  it('says the light and Live\'s order again each time it opens, the newest', async () => {
+  it('says the decisions and Live\'s order again each time it opens, the newest', async () => {
     vi.useFakeTimers()
     const { client, opens, told } = byHand()
     client.openChief(() => {})
@@ -175,15 +177,15 @@ describe('the stream', () => {
     await settled()
     // Nothing waits until Chief has said so.
     expect(told).toEqual([])
-    await client.chiefLight(2)
-    await client.chiefLight(3)
+    await client.chiefList([ROW])
+    await client.chiefList(Array.from({ length: 60 }, () => ROW))
     await client.chiefKeys(['a2', 'a1'])
     told.length = 0
     opens[0]!.end()
     await vi.advanceTimersByTimeAsync(1_000)
     opens[1]!.say(PRO, { touch: 'stop' })
     await settled()
-    expect(told).toEqual([{ type: 'chiefLight', waiting: 3 }, { type: 'chiefKeys', ids: ['a2', 'a1'] }])
+    expect(told).toEqual([{ type: 'chiefList', rows: Array.from({ length: 49 }, () => ROW) }, { type: 'chiefKeys', ids: ['a2', 'a1'] }])
     // How far it has thought, once it has.
     client.chiefWrote('2026-12-29T03:00:00.000Z')
     await vi.waitFor(() => expect(told.at(-1)).toEqual({ type: 'chiefWrote', to: '2026-12-29T03:00:00.000Z' }))
@@ -213,35 +215,35 @@ describe('the stream', () => {
 describe('what Chief sends', () => {
   it('sends each message as the contract has it', async () => {
     const { client, told } = byHand()
-    await client.chiefLight(2)
-    await client.chiefSay({ id: 7, text: 'Open it?', answers: 'v1', listen: true })
-    await client.chiefSay({ id: 8, text: 'The beta is ready.', listen: false })
+    await client.chiefList([ROW])
+    await client.chiefSay({ id: 7, text: 'Open it?', answers: 'v1', about: 'd1', ends: true })
+    await client.chiefSay({ id: 8, text: 'The beta is ready.' })
     await client.chiefEnd()
     await client.chiefKeys(Array.from({ length: KEYS_MAX + 5 }, (_, i) => `a${i}`))
     expect(told.pop()).toEqual({ type: 'chiefKeys', ids: Array.from({ length: KEYS_MAX }, (_, i) => `a${i}`) })
     expect(told).toEqual([
-      { type: 'chiefLight', waiting: 2 },
-      { type: 'chiefSay', id: 7, text: 'Open it?', answers: 'v1', listen: true },
-      { type: 'chiefSay', id: 8, text: 'The beta is ready.', listen: false },
+      { type: 'chiefList', rows: [ROW] },
+      { type: 'chiefSay', id: 7, text: 'Open it?', answers: 'v1', about: 'd1', ends: true },
+      { type: 'chiefSay', id: 8, text: 'The beta is ready.' },
       { type: 'chiefEnd' },
     ])
   })
 
-  it('an older light never lands last', async () => {
+  it('an older list never lands last', async () => {
     const landed: unknown[] = []
     let release!: () => void
     const held = new Promise<void>((resolve) => { release = resolve })
-    const tell: typeof tellDevices = async (_dir, { waiting }) => {
+    const tell: typeof tellDevices = async (_dir, { rows }) => {
       if (landed.length === 0) await held
-      landed.push(waiting)
+      landed.push(rows)
       return true
     }
     const client = createChiefClient('/none', { tell })
-    const all = [client.chiefLight(1), client.chiefLight(2), client.chiefLight(0)]
+    const all = [client.chiefList([ROW]), client.chiefList([ROW, ROW]), client.chiefList([])]
     await Promise.resolve()
     release()
     await Promise.all(all)
-    expect(landed.at(-1)).toBe(0)
+    expect(landed.at(-1)).toEqual([])
   })
 
   const sent = (answer: Awaited<ReturnType<typeof askDevices>>, why?: string, more: { machine?: string } = {}) => {
@@ -304,7 +306,7 @@ describe.skipIf(process.platform === 'win32')('over the devices\' socket', () =>
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
   })
 
-  it('opens the stream, says the light, and sends', async () => {
+  it('opens the stream, says the decisions, and sends', async () => {
     const dir = mkdtempSync('/tmp/hcc-')
     dirs.push(dir)
     const heard: string[] = []
@@ -323,11 +325,11 @@ describe.skipIf(process.platform === 'win32')('over the devices\' socket', () =>
       })
     }, devicesListenerPath(dir)!))
     const client = createChiefClient(dir)
-    await client.chiefLight(1)
+    await client.chiefList([])
     const lines: ChiefLine[] = []
     const chief = client.openChief((line) => lines.push(line))
     await vi.waitFor(() => expect(heard).toHaveLength(3))
-    expect(await client.chiefSay({ id: 1, text: 'Hello.', listen: false })).toBe(false)
+    expect(await client.chiefSay({ id: 1, text: 'Hello.' })).toBe(false)
     expect(await client.chiefSend({ agentId: 'a', text: 'Go on.' })).toEqual({ ok: true, held: true })
     // A letter of three bytes, cut between two writes.
     const said = Buffer.from('{"heard":{"id":"v","text":"đi thử nào"}}\n')
@@ -337,7 +339,7 @@ describe.skipIf(process.platform === 'win32')('over the devices\' socket', () =>
     stream!.write(said.subarray(cut))
     await vi.waitFor(() => expect(lines).toEqual([PRO, { heard: { id: 'v', text: 'đi thử nào' } }]))
     chief.close()
-    expect(heard).toEqual(['{"type":"chiefLight","waiting":1}', '{"type":"chief"}', '{"type":"chiefLight","waiting":1}',
-      '{"type":"chiefSay","id":1,"text":"Hello.","listen":false}', '{"type":"chiefSend","agentId":"a","text":"Go on."}'])
+    expect(heard).toEqual(['{"type":"chiefList","rows":[]}', '{"type":"chief"}', '{"type":"chiefList","rows":[]}',
+      '{"type":"chiefSay","id":1,"text":"Hello."}', '{"type":"chiefSend","agentId":"a","text":"Go on."}'])
   })
 })

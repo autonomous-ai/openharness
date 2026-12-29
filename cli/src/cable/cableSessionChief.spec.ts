@@ -52,7 +52,7 @@ class LoopbackPort implements CablePort {
   of(prefix: string) { return this.sent.filter(({ t }) => String(t).startsWith(prefix)) }
 }
 
-const PRO = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.40', proto: 3, board: 'pro', hw: 'harness-pro', swarms: 'members-v1', wake: 'v1', glass: 'v1', chief: 'v4' }
+const PRO = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.40', proto: 3, board: 'pro', hw: 'harness-pro', swarms: 'members-v1', wake: 'v1', glass: 'v1', chief: 'v5' }
 const without = ({ chief: _chief, ...hello }: typeof PRO) => hello
 const says = (transcript: string, fallback = false): Transcription => ({ transcript, fallback })
 const WORDS = 'open it to everyone but not europe yet'
@@ -64,13 +64,13 @@ function deskOf() {
   const sound = Buffer.alloc(9_000, 3)
   const voice: VoiceAccess = { async *speak() { yield sound } }
   const start = vi.fn(() => ({ stop: () => {} }))
-  const soon = vi.fn()
+  const soon = vi.fn(), here = vi.fn()
   const volumes = { of: vi.fn((_mac: string) => 10), set: vi.fn() }
   const desk = new ChiefDesk({
     lines: { isOpen: () => true, pro: (state) => { states.push(state) }, tell: (line) => { lines.push(line); return true } },
-    voice: async () => voice, start, connected: vi.fn(), wakeDisplay: vi.fn(), soon, volumes,
+    voice: async () => voice, start, connected: vi.fn(), wakeDisplay: vi.fn(), soon, here, talking: vi.fn(), mayBegin: () => true, volumes,
   })
-  return { desk, lines, states, sound, start, soon, volumes, notes: () => lines.flatMap((line) => 'heard' in line ? [line.heard.text] : []) }
+  return { desk, lines, states, sound, start, soon, here, volumes, notes: () => lines.flatMap((line) => 'heard' in line ? [line.heard.text] : []) }
 }
 
 async function plugged(over: Partial<CableHost> = {}, chief: ReturnType<typeof deskOf> | null = deskOf()) {
@@ -112,7 +112,7 @@ describe('which boards are told of Chief', () => {
     await greet()
     const kinds = port.sent.map(({ t }) => t)
     expect(kinds.indexOf('chief.ready')).toBeGreaterThan(kinds.indexOf('welcome'))
-    expect(port.of('chief.')).toEqual([{ t: 'chief.control', op: 'volume', volume: 60 }, { t: 'chief.ready' }, { t: 'chief.light', waiting: 0 }, { t: 'chief.keys', ids: [] }])
+    expect(port.of('chief.')).toEqual([{ t: 'chief.control', op: 'volume', volume: 60 }, { t: 'chief.ready' }, { t: 'chief.light', waiting: 0 }, { t: 'chief.list', total: 0, at: 0, items: [] }, { t: 'chief.keys', ids: [] }])
     expect(volumes.of).toHaveBeenCalledWith(PRO.mac)
     expect(start).toHaveBeenCalledOnce()
     expect(states.at(-1)).toEqual({ pro: true, quiet: false })
@@ -123,7 +123,7 @@ describe('which boards are told of Chief', () => {
     ['a Pro that does not say it', without(PRO)],
     ['a Pro from before, which takes a clip whole alone', { ...PRO, chief: 'v3' }],
     ['a Max', { ...PRO, board: 'max', hw: 'harness-max' }],
-    ['a round dial', { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.7', proto: 3, chief: 'v4' }],
+    ['a round dial', { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.7', proto: 3, chief: 'v5' }],
   ])('%s sees no change at all: every frame and every line is what a computer without Chief gives it', async (_name, hello) => {
     const run = async (chief: ReturnType<typeof deskOf> | null) => {
       const one = await plugged({}, chief)
@@ -173,7 +173,7 @@ describe('which boards are told of Chief', () => {
     await port.close('unplugged')
     expect(states.at(-1)).toEqual({ pro: false, quiet: false })
     await session.stop()
-    expect(desk.say({ id: 1, text: 'Hello.', listen: false })).toBe(false)
+    expect(desk.say({ id: 1, text: 'Hello.' })).toBe(false)
   })
 
   it('a locked computer\'s Pro is asleep: as it is locked, and as it greets', async () => {
@@ -225,7 +225,7 @@ describe('what the person says to Chief', () => {
     await vi.waitFor(() => expect(notes()).toEqual(['']))
     await settle()
     expect(port.of('voice.')).toEqual([{ t: 'voice.transcript', agentId: '', text: '', routeId: '', uploadId: 'u1' }])
-    expect(port.of('chief.end')).toEqual([{ t: 'chief.end', missed: true }])
+    expect(port.of('chief.end')).toEqual([{ t: 'chief.end' }])
     expect(vi.mocked(host.voiceEnded!).mock.calls).toEqual([[{ outcome: 'other' }]])
     expect(logged.join('\n')).not.toContain('europe')
   })
@@ -287,9 +287,9 @@ describe('what the person says to Chief', () => {
     const { port, greet, desk } = await plugged()
     await greet()
     port.say({ t: 'voice.begin', agentId: 'a1', lang: 'en', sr: 16_000, uploadId: 'u1' })
-    expect(desk.say({ id: 1, text: 'Hello.', listen: false })).toBe(false)
+    expect(desk.say({ id: 1, text: 'Hello.' })).toBe(false)
     port.say({ t: 'voice.abort', uploadId: 'u1' })
-    expect(desk.say({ id: 2, text: 'Hello.', listen: false })).toBe(true)
+    expect(desk.say({ id: 2, text: 'Hello.' })).toBe(true)
   })
 })
 
@@ -314,7 +314,7 @@ describe('a note to Chief that pauses', () => {
     say({ type: 'partial', text: 'Open it', final: true, start: 0, end: 0.7 })
     const perhaps = await vi.waitFor(() => { const line = lines.find((one) => 'perhaps' in one); expect(line).toBeDefined(); return (line as { perhaps: { id: string; text: string } }).perhaps })
     expect(perhaps.text).toBe('Open it')
-    expect(desk.say({ id: 41, text: 'Open.', listen: false, answers: perhaps.id })).toBe(true)
+    expect(desk.say({ id: 41, text: 'Open.', answers: perhaps.id })).toBe(true)
     await settle()
     expect(port.of('chief.say')).toEqual([])
     port.say({ t: 'voice.end', uploadId: 'u1' })
@@ -372,9 +372,9 @@ describe('a clip through the session', () => {
       port.say({ t: 'chief.ack', id, offset: held })
       if (held === total) port.say({ t: 'chief.played', id, ok: true })
     }
-    expect(desk.say({ id: 41, text: 'The beta is ready.', listen: true })).toBe(true)
+    expect(desk.say({ id: 41, text: 'The beta is ready.' })).toBe(true)
     await vi.waitFor(() => expect(lines).toEqual([{ speaks: { id: 41, voice: expect.any(Number), began: expect.any(Number) } }, { said: { id: 41, ok: true } }]))
-    expect(port.of('chief.say')).toEqual([{ t: 'chief.say', id: 41, answer: false, listen: true }])
+    expect(port.of('chief.say')).toEqual([{ t: 'chief.say', id: 41, answer: false, ends: false }])
     expect(port.sound.map((packet) => [packet.readUInt32LE(0), packet.readUInt32LE(4), packet.readUInt32LE(8), packet.length])).toEqual([
       [41, 0, 0, 4_108], [41, 4_096, 0, 4_108], [41, 8_192, 9_000, 820],
     ])
@@ -385,7 +385,7 @@ describe('a clip through the session', () => {
     const { port, greet, desk, lines, logged } = await plugged({ firmwareFor: async () => ({ version: '9.9.9', image: Buffer.alloc(20_000), sha256: 'ab' }) } as Partial<CableHost>)
     await greet({ ...PRO, ota: 'v1' })
     await vi.waitFor(() => expect(port.of('fw.offer')).toHaveLength(1))
-    expect(desk.say({ id: 42, text: 'The beta is ready.', listen: false })).toBe(true)
+    expect(desk.say({ id: 42, text: 'The beta is ready.' })).toBe(true)
     await vi.waitFor(() => expect(lines).toEqual([{ said: { id: 42, ok: false } }]))
     expect(port.sound).toEqual([])
     expect(logged).toContainEqual('cable: chief: not said · Error')

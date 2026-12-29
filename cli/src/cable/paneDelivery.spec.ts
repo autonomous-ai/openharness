@@ -818,7 +818,7 @@ describe('deliver, for Chief', () => {
   it('a deliver that throws is the caller\'s', async () => {
     const r = rig()
     r.onDeliver = () => { throw new Error('no link') }
-    await expect(r.pane.deliver('h', 'Ship it.', async () => true)).rejects.toThrow('no link')
+    await expect(r.pane.deliver('h', 'Ship it.', async () => 'working')).rejects.toThrow('no link')
     expect(r.timers.size).toBe(0)
   })
 })
