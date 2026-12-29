@@ -236,6 +236,15 @@ const VIEW = [
 ]
 /** They ask what Chief would do: only then is it told its own pick. */
 export const asksView = (text: string): boolean => { const said = text.normalize('NFC'); return VIEW.some((one) => one.test(said)) }
+const LEFT = whole([
+  '(?:(?:i m|i am|im) )?(?:not (?:really |so |too )?|un)sure(?: yet)?(?: you (?:tell me|decide|choose|pick))?', '(?:i )?(?:really |honestly )?(?:don t|do not|dunno) know(?: yet| either| really)?(?: you (?:tell me|decide|choose|pick))?', '(?:i have )?no idea', 'i (?:really )?(?:don t|do not) (?:care|mind)(?: which(?: one)?)?',
+  '(?:(?:it s|that s|it is|that is) )?(?:all |entirely )?up to you', 'you (?:decide|tell me|choose|pick)(?: one)?(?: for me)?', '(?:i ll |i will |i )?leave (?:it|that|this) (?:up )?to you', 'i trust you(?: (?:on|with) (?:this|that|it)(?: one)?)?',
+  '(?:either|any|both)(?: (?:one|way|of (?:them|these|those)))? (?:is|are|works?|will do|would be)(?: (?:fine|good|ok|okay|great|for me|with me|by me))*', '(?:whatever|whichever)(?: one)?(?: (?:works|is best|is better|you (?:like|want|prefer|think)))?', 'which(?: one)? (?:is|s) (?:better|best)',
+  '(?:tùy|tuỳ)(?: (?:em|chief|bạn|cậu|anh|chị|mày))?(?: (?:quyết|chọn|thôi|đó|hết|cả))*', '(?:em|chief|bạn|cậu) (?:(?:tự|cứ) )?(?:quyết|chọn|quyết định|lo)(?: (?:đi|giùm|giúp|hộ|cho|thay))*(?: (?:anh|chị|tôi|mình))?(?: đi)?', '(?:sao|gì|cái nào|kiểu nào|thế nào|phương án nào) cũng (?:được|ok|tốt)',
+  '(?:(?:anh|chị|tôi|mình) )?(?:chưa|không|chẳng) (?:biết|chắc|rõ)(?: (?:nữa|luôn|lắm|sao))*', '(?:cái nào|phương án nào) (?:tốt|hay|ổn)(?: hơn| nhất)?',
+].join('|'))
+/** They leave what they were just asked to Chief. It never decides: they hear its view, and their next yes takes that. */
+export const leavesIt = (text: string): boolean => LEFT.test(meant(text).join(' ')) || LEFT.test(plain(text))
 
 const THOUGHT = [
   /\bwhy\b|\bhow come\b|\bwhat(?:['’]s| is| was) (?:the |your )?(?:reason|root cause|cause|risk|catch|downside|difference|problem|matter|issue)|\bwhat(?:['’]s| is| went) wrong\b/i,

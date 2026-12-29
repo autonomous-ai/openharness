@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { against, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, optionOf, saysWhat, shortOf, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isFinal, type Put } from './heard.js'
+import { against, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, leavesIt, optionOf, saysWhat, shortOf, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isFinal, type Put } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -161,6 +161,10 @@ it('what cannot be taken back is known by its kind and by its words, and not doi
   expect(isFinal(of('design', ['Blue', 'No, delete both']), { option: 1, sure: true, not: true })).toBe(true)
   expect(isFinal(of('design', ['Blue', 'White']), { option: 0, sure: true })).toBe(false)
 })
+
+it('they leave it to Chief', () => all(leavesIt,
+  ['you decide', 'you decide for me', 'up to you', "it's up to you", "I'll leave it to you", 'I trust you', "I don't know", 'no idea', "I'm not sure", 'not sure, you tell me', "I don't care", "I don't mind", 'either is fine', 'both are fine with me', 'any of them works', 'whichever you prefer', 'which one is better', 'tùy em', 'tuỳ em thôi', 'em quyết đi', 'em chọn giúp anh đi', 'sao cũng được', 'cái nào cũng được', 'không biết nữa', 'anh chưa chắc lắm', 'cái nào tốt hơn'],
+  ['yes', 'no', 'both', 'you decide on Monday what Docs does', "I don't know what that is", 'not now', "I don't want that", 'which one', 'whatever Docs says', 'được', 'không', 'chọn cái đầu']))
 
 it('they want more of it', () => all(asksMore,
   ['tell me more', 'more', 'more details please', 'go on', 'what else', 'and then?', 'can you say more about that', 'chi tiết hơn', 'nói thêm đi', 'còn gì nữa không', 'kể thêm đi'],

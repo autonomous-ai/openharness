@@ -607,6 +607,27 @@ describe('the questions a chief of staff is asked', () => {
   })
 })
 
+it('gives its view when they leave it to Chief, and sends it only at their next yes', async () => {
+  for (const [words, kind, view, yes, said] of [
+    ['you decide', 'access', "I'd have the hardware team add it: they hold the password.", 'okay', 'Sent.'], ['em quyết đi', 'order', 'Nên để nhóm phần cứng thêm, họ giữ mật khẩu.', 'ừ', 'Đã gửi.'],
+  ] as const) {
+    const key = open(site, 'Who adds the key?', { kind, options: ['You add the key', 'Hardware team adds it', 'Skip it tonight'], spoken: "The lamp needs its key before tonight's build. You, the hardware team, or not tonight?", pick: 1, why: "They hold the lamp's password." })
+    await tap()
+    const sends = devices.sends.length
+    mind = () => view
+    expect(await say(words)).toMatchObject({ text: view, listen: true })
+    expect(asked.at(-1)).toContain('your own view is "Hardware team adds it"')
+    expect(devices.sends).toHaveLength(sends)
+    expect((await say(yes)).text).toBe(said)
+    expect(devices.sends.at(-1)!.text).toMatch(/^Hardware team adds it\n/)
+    expect(decisions.get(key.id)).toMatchObject({ call: 1 })
+  }
+  // With nothing before them there is nothing to leave.
+  mind = () => 'Nobody waits for you.'
+  await say("I don't know")
+  expect(asked.at(-1)).not.toContain('They ask what you would do')
+})
+
 describe('how loud it is', () => {
   it('is theirs to say, and the answer comes at the new level (the owner\'s first try)', async () => {
     devices.level = 5
