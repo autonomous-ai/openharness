@@ -86,6 +86,9 @@ keys back. On a Mac; Linux and Windows follow.
 | ⌘arrows · ⇧⌘arrows | Focus · move the pane | The page first (a line's start and end in a field); Harness's when the page leaves them. ⌘H ⌘J ⌘K ⌘L, ⌥⌘← ⌥⌘→ and ⌘1…9 still move, before the page |
 | An unbound ⌘ key | The menu bar | The page, then the menu bar; Quit and Hide Others first |
 
+In the Browser the page keeps ⌘← ⌘→ as Home and End and ⌘↑ ⌘↓ as its top and bottom, with ⇧ to select, as every Mac
+browser does; ⌘H ⌘J ⌘K ⌘L move the pane from it.
+
 Remap anything in `~/.config/harness/keybindings.jsonc` (`$XDG_CONFIG_HOME` respected). The file is
 JSONC: `{ "version": 1, "bindings": [{ "keys": "cmd+k cmd+l", "command": "pane.focus_right",
 "when": "workspace" }] }`. Sequences are one to four strokes; `"command": null` unbinds a key or a
