@@ -124,7 +124,7 @@ Devices to Chief, as lines of the stream `{"type":"chief"}`, one open at a time:
 |---|---|
 | `{"pro":true,"quiet":false}` | A Pro with Chief is there and awake, or not. Sent as the stream opens and on each change. |
 | `{"seen":true}` | They touched a Pro, in any way, or were at another of their computers: once in 30 s at most. |
-| `{"locked":false}` | Whether this computer's screen is locked. Sent as the stream opens and on each change, also where that locks no Pro (a development build). |
+| `{"locked":false}` | Whether this computer's screen is locked. Sent as the stream opens and on each change. A development build, whose Pro stays on, says of no lock. |
 | `{"speaking":true}` | They began to say something to Chief, at `voice.begin`: looks give way. `false` when it ends with nothing to hear; a `heard` with words ends it too. |
 | `{"perhaps":{"id":"<voice>","text":"…"}}` | They paused for half a second, and this may be all they say. Chief thinks about it, and may answer it: a `chiefSay` with that `id` in `answers` is made ready, and said once they are done. Nothing is sent, decided or kept on it ("yes" may go on "but not Europe"). A `heard` under the same `id`: it was all, and what was begun stands. `speaking` again, or a `heard` under another `id`: it was not, what was begun is dropped, and its clip is `said` with `ok` false. |
 | `{"heard":{"id":"<voice>","text":"…","ms":640}}` | What the person said, and how long after its end the words were there. Empty text: nothing was made out, and the devices have ended it on the Pro (`chief.end`): a `chiefSay` for it is 409. |

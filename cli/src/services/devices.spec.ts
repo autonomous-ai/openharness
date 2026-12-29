@@ -1653,13 +1653,21 @@ describe('the devices\' own listener (services/devicesListener.ts)', () => {
     expect(calls('wake')).toEqual([])
   })
 
-  it('a development build leaves the dials lit as the computer locks', () => {
+  it('a development build leaves the dials lit as the computer locks, and Chief hears of no lock: it begins a talk as before', () => {
     build.version = '0.8.5-dev.88d338b35a'
     try {
       const listener = fakeListener()
       start({ listen: listener.listen })
       const [{ handlers }] = listener.given
+      const told: unknown[] = []
+      let drained = (): void => {}
+      ;(handlers.chief as ListenerStreamHandler).open({ type: 'chief' }, {
+        write: (line) => { told.push(line); queueMicrotask(() => drained()); return true }, finish: () => {}, onWritable: (run) => { drained = run }, ended: never,
+      })
       expect((handlers.lock as ListenerHandler).handle({ type: 'lock' }, never)).toBeUndefined()
+      drained()
+      drained()
+      expect(told).toEqual([{ pro: false, quiet: false }])
       expect((handlers.unlock as ListenerHandler).handle({ type: 'unlock' }, never)).toBeUndefined()
       expect(calls('sleep')).toEqual([])
       expect(calls('wake')).toEqual([[]])
