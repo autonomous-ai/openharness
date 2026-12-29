@@ -244,6 +244,16 @@ export class ChiefWorld {
     writeFileSync(file, String(Number(readFileSync(file, 'utf8')) + ms))
     for (const pro of [this.pro, ...this.more]) pro.passes(ms)
   }
+  /** They are back after [ms], and touch the Pro now and then: a computer whose clock moved on so far takes itself for one that
+   *  slept, and opens its cables anew, and what is touched meanwhile it never hears of. */
+  async back(ms: number): Promise<void> {
+    this.later(ms)
+    for (const screen of ['live', 'light', 'decisions', 'light'] as const) {
+      this.pro.passes(60_000)
+      this.pro.swipe(screen)
+      await new Promise((done) => setTimeout(done, 3_000))
+    }
+  }
   /** The computer is locked, or unlocked, as Harness Desktop tells the devices. */
   async lock(on: boolean): Promise<void> {
     if (!await tellDevices(this.daemon.dataDir, { type: on ? 'lock' : 'unlock' }, { timeoutMs: 10_000 })) throw new Error(`the devices took no ${on ? 'lock' : 'unlock'}`)

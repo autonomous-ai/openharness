@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { describe, expect, it } from 'vitest'
-import { said, StoryMind } from './harness/chiefMind.js'
+import { said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import type { ChiefPro } from './harness/chiefPro.js'
 import { ChiefWorld, REAL_CLAUDE, type Desk } from './harness/chiefWorld.js'
 import { sourcesCli, until } from './harness/daemon.js'
@@ -168,6 +168,27 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     // They say nothing, so it is over by itself, and what it was about stays in both lists.
     await until('the talk to be over', () => other.talk ? null : other.talks.at(-1)!.over, 60_000, 100)
     expect([pro.waiting, other.waiting, pro.talks.length, other.talks.length]).toEqual([1, 1, 0, 1])
+    expect(other.broken).toEqual([])
+  })
+
+  story('two Pros: what came of an order is told once, at the one they touched last', async (world, second, mind) => {
+    const { desk, pro } = world, other = await world.anotherPro()
+    const shop = await world.agent('shop', desk)
+    await world.plug({ desk: second, pro: other })
+    await other.light(0, 60_000)
+    await world.plug()
+    await pro.light(0, 60_000)
+    mind.comes.push({ when: 'use the new photo', done: 'yes', said: 'the new photo is there' })
+    expect(await heard(world, 'Tell Shop to use the new photo.')).toMatch(SAYS_SENT)
+    await world.given(shop, 'use the new photo', desk)
+    // They go to the other computer.
+    pro.hangUp()
+    other.swipe('live')
+    const told = () => [pro, other].map((one) => one.heard.filter(({ answer }) => !answer).map(({ text }) => text))
+    await until('the news', () => told().flat().length || null, 150_000, 100)
+    // A minute after that talk it may begin again, and does not, at neither.
+    await new Promise((done) => setTimeout(done, 90_000))
+    expect(told()).toEqual([[], [expect.stringContaining('the new photo is there')]])
     expect(other.broken).toEqual([])
   })
 
