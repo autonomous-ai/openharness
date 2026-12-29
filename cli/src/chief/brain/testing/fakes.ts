@@ -61,9 +61,9 @@ export class FakeReader implements Reader {
   /** What still runs of an agent whose turn is over. */
   readonly still = new Map<string, number | null>()
   async runs(id: string): Promise<number | null> { return this.still.get(id) ?? 0 }
-  async read(id: string, { before = Infinity, after = 0, limit = 50 }: { before?: number; after?: number; limit?: number } = {}): Promise<ChiefMessage[]> {
-    const found = (this.said.get(id) ?? []).filter((message) => message.n < before && message.n > after)
-    return after ? found.slice(0, limit) : found.slice(-limit)
+  async read(id: string, { before = Infinity, after, limit = 50 }: { before?: number; after?: number; limit?: number } = {}): Promise<ChiefMessage[]> {
+    const found = (this.said.get(id) ?? []).filter((message) => message.n < before && message.n > (after ?? 0))
+    return after === undefined ? found.slice(-limit) : found.slice(0, limit)
   }
   async search(words: string, { agent, since, limit = 10, said }: { agent?: string; since?: string; limit?: number; said?: boolean } = {}): Promise<Array<{ agent: ChiefAgent; message: ChiefMessage }>> {
     const want = words.toLowerCase().split(/\s+/)
