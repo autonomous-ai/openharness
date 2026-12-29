@@ -71,8 +71,7 @@ class Day:
             at, _, do, args = heapq.heappop(self.todo)
             self.t = max(self.t, at)
             do(*args)
-        if self.t < until:
-            self.cmd(at=until)   # nothing happens until then, and the Pro's clock goes on
+        self.cmd(at=max(self.t, until))   # the Pro's clock goes on until then, also where the last thing that happened told it nothing
 
     def count(self, what):
         self.counts[what] = self.counts.get(what, 0) + 1
@@ -542,8 +541,9 @@ class Day:
                   f"a touch that was no swipe went from {before['page']} to {after['page']}")
 
     @staticmethod
-    def sliding(s):   # a slide that was on its way ends, also under a finger
-        return any(r["y"] % 126 for r in s["rows"]) or any(r["green"] for r in s["rows"])
+    def sliding(s):   # a slide that was on its way ends, also under a finger. As it begins the rows stand on whole places, and one is empty
+        ys = [r["y"] for r in s["rows"]]
+        return any(y % 126 for y in ys) or ys[:1] > [0] or any(b - a != 126 for a, b in zip(ys, ys[1:])) or any(r["green"] for r in s["rows"])
 
     def tap(self, h, ms=80):
         x, y = h["x"] + h["w"] // 2, h["y"] + h["h"] // 2
