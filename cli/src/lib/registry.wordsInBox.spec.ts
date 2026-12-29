@@ -67,6 +67,17 @@ it('is kept over a load', async () => {
   expect((await load()).registry.byAgent(id)?.wordsInBox).toEqual(mark)
 })
 
+it('says over a load that its Enter was pressed, and nothing else in its place', async () => {
+  const { registry } = await marked()
+  registry.setWordsInBox(id, { ...mark, entered: true })
+  await registry.flush()
+  expect((await load()).registry.byAgent(id)?.wordsInBox).toEqual({ ...mark, entered: true })
+  const rows = disk()
+  Object.assign(rows[0].wordsInBox!, { entered: 'the words' })
+  writeFileSync(join(root, 'registry.json'), JSON.stringify(rows))
+  expect((await load()).registry.byAgent(id)?.wordsInBox).toEqual(mark)
+})
+
 it('is carried when a session binds', async () => {
   const { registry } = await marked()
   const transcriptPath = join(root, 'session-1.jsonl')

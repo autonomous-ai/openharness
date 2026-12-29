@@ -68,6 +68,8 @@ function atWork(engine: AgentEngine, rows: readonly string[]): boolean {
 /** The words for work that goes on while no turn runs: Claude Code's background tasks and agents and its `/goal active`,
  *  Codex's `Pursuing goal` (0.160) and older `goal active`. */
 const WORK_GOES_ON = /\bgoal\s+active\b|\bpursuing goal\b|\b[1-9]\d*\s+background\s+(?:tasks?|agents?)\b/i
+/** The count of an engine whose own reader says what it is (`tasks` below, #6397). */
+const TASKS_COUNT = /\b\d+\s+background\s+tasks?\b/gi
 /** A row the agent itself starts at the screen's edge: an answer's or a tool's bullet, its spinner, or the line a turn
  *  ends with. A person's line is not one: a `/model` typed while a background agent runs (Harness types it for a model
  *  change) leaves the wait going on above it. Nor is an indented row (a list in an answer, a notice drawn at the right). */
@@ -84,8 +86,11 @@ const SPINNER = /^[✢✳✶✻✽·*]/u
  * above it and more than one row drawn as a prompt, as one of them may be a list's. A draft in the composer, a dialog in
  * its place, or an answer's own rows under its first can still read busy: that errs the safe way.
  */
-function workGoesOn(engine: AgentEngine, rows: string[]): boolean {
-  const text = (from: number) => stripVTControlCharacters(rows.slice(from).join('\n'))
+function workGoesOn(engine: AgentEngine, rows: string[], tasksOver: boolean): boolean {
+  const text = (from: number) => {
+    const words = stripVTControlCharacters(rows.slice(from).join('\n'))
+    return tasksOver ? words.replace(TASKS_COUNT, '') : words
+  }
   const prompts = promptRows(rows, engine), prompt = prompts.at(-1) ?? -1
   const said = rows.findLastIndex((row, index) => index < prompt && SAID.test(stripVTControlCharacters(row)))
   if (prompt < 0 || (said < 0 && prompts.length > 1)) return WORK_GOES_ON.test(text(0))
@@ -93,7 +98,7 @@ function workGoesOn(engine: AgentEngine, rows: string[]): boolean {
 }
 export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneInspection, question: PaneView,
   modal: PaneModal = null, composer?: ComposerState, activity: ScreenReading['activity'] = null, stoppedGoal = false,
-  typesWhileBusy = false): ScreenReading {
+  typesWhileBusy = false, tasks?: 'over' | 'work'): ScreenReading {
   const messageHold = question ? question.kind === 'question' && isApprovalDialog(question) ? 'permission_open' : 'question_open'
     : modal ? HOLDS[modal] : composer === undefined || composer === 'ready' ? null : composer === 'popup' ? 'popup_open' : 'prompt_hidden'
   const rows = lastDrawn(capture.split('\n'), 16)
@@ -103,13 +108,17 @@ export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneI
   // `esc to interrupt` over an empty prompt, which the team hold no longer reads, is read as work here: the close and
   // purge checks read `busy`, and a spinner the engine's reader does not know (pushed up by a long todo list, say) left a
   // working pane idle to them. A dialog's `Esc to cancel` stays the person's to answer.
-  const busy = !!activity || workGoesOn(engine, rows)
+  const busy = !!activity || tasks === 'work' || workGoesOn(engine, rows, tasks === 'over')
     || (typesWhileBusy && pane.idle && !question && atWork(engine, rows))
   const dialog = question ? null : personDialogOf(modal)
-  return { pane, question, messageHold, teamHold: teamHold(engine, capture, pane, question, typesWhileBusy), activity, busy, stoppedGoal, dialog,
+  const hold = teamHold(engine, capture, pane, question, typesWhileBusy)
+  return { pane, question, messageHold, teamHold: hold, activity, busy, stoppedGoal, dialog,
+    ...hold === 'team_waiting_draft' && LIMIT_WAIT.test(tailOf(capture.split('\n').map(stripVTControlCharacters))) ? { limitWait: true as const } : {},
     ...dialog && BEFORE_CONVERSATION.has(dialog) ? { beforeConversation: true } : {},
     ...dialog && REFUSES_CONVERSATION.has(dialog) ? { refusesConversation: true } : {} }
 }
+/** The rows drawn last, not the pane's last: in a tall window they are blank, and Claude Code's limit wait was missed (#6069). */
+const tailOf = (lines: string[]): string => lastDrawn(lines, 15).join('\n')
 export function teamHold(engine: AgentEngine, capture: string, pane: PaneInspection, question: PaneView, allowBusy = false): string | null {
   if (!capture) return 'team_waiting_unavailable'
   if (pane.dialog || question) return 'team_waiting_user'
@@ -117,8 +126,7 @@ export function teamHold(engine: AgentEngine, capture: string, pane: PaneInspect
   // Past a dialog and a draft, a pane not idle shows no prompt to type into.
   if (!pane.idle) return 'team_waiting_idle'
   const lines = capture.split('\n').map(stripVTControlCharacters)
-  // The rows drawn last, not the pane's last: in a tall window they are blank, and Claude Code's limit wait was missed (#6069).
-  const tail = lastDrawn(lines, 15).join('\n')
+  const tail = tailOf(lines)
   if (!allowBusy && ESC_TO_INTERRUPT.test(tail)) return 'team_waiting_idle'
   // Claude Code's wait for a limit's reset holds a teammate's message, though its engine takes typing at work: typed there,
   // the message would end that wait and run on the limited account. A hold of its own, as no turn runs: read as

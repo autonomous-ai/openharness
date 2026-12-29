@@ -467,8 +467,9 @@ export interface RegisteredSession {
   lastOpenedAt?: number
 }
 
-/** The process Harness typed the words into, and when the mark was set (ms epoch). */
-export interface WordsInBox { process: ProcessIdentity; at: number }
+/** The process Harness typed the words into, and when the mark was set (ms epoch). [entered]: their Enter was pressed and not seen
+ *  taken, so no daemon after that presses another (#6394). */
+export interface WordsInBox { process: ProcessIdentity; at: number; entered?: true }
 
 /** A saved row's `touchedAt`, which rows saved before 2026-09-27 call `updatedAt`. */
 function savedTouchedAt(row: { touchedAt?: unknown; updatedAt?: unknown }): number | null {
@@ -887,9 +888,10 @@ function storedFirstTask(row: { firstTask?: unknown; firstTaskTyped?: unknown })
  * process they were typed into, as another one has another box. Copied field by field, so nothing else rides along.
  */
 function storedWordsInBox(value: unknown, process: ProcessIdentity | null | undefined): Pick<RegisteredSession, 'wordsInBox'> {
-  const { process: typedInto, at } = (value && typeof value === 'object' ? value : {}) as Partial<Record<keyof WordsInBox, unknown>>
+  const { process: typedInto, at, entered } = (value && typeof value === 'object' ? value : {}) as Partial<Record<keyof WordsInBox, unknown>>
   if (!validProcessIdentity(typedInto) || !sameProcessIdentity(typedInto, process)) return {}
-  return typeof at === 'number' && Number.isFinite(at) && at > 0 ? { wordsInBox: { process: processIdentityOf(typedInto), at } } : {}
+  return typeof at === 'number' && Number.isFinite(at) && at > 0
+    ? { wordsInBox: { process: processIdentityOf(typedInto), at, ...(entered === true && { entered }) } } : {}
 }
 
 /** The mark is kept only as `true` beside a home: anything else on disk is dropped, and the home is exported as before. */

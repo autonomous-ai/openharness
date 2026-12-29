@@ -8,7 +8,7 @@ export const inlineSubmission: SubmissionReader = {
   policy: submissionPolicy,
   stop: stopPolicy,
   seesTurns,
-  read: async (session, capture, prompt) => submissionFor(session.engine)?.read(capture, prompt) ?? null,
+  read: async (session, capture, prompt, columns) => submissionFor(session.engine)?.read(capture, prompt, columns) ?? null,
   echo: async (session, recorded) => submissionFor(session.engine)?.echo(recorded) ?? null,
   nextKey: async (session, capture, text) => submissionFor(session.engine)?.nextKey?.(capture, text) ?? null,
 }

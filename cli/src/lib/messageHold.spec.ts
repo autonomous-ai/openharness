@@ -437,7 +437,7 @@ describe('what the person is told when their message was typed and its Enter wit
     expect(messageChangedText('claude')).toBe('Your message was changed in Claude Code\'s prompt, so it was not sent. Press Enter in its terminal to send it.')
     // Behind part of a message with pictures, or words from before a restart, Enter is never asked for (#6162, #6058).
     expect(partBehindText('claude')).toBe('Waiting: part of an earlier message is in Claude Code\'s prompt. Clear it there.')
-    expect(wordsBehindText('codex')).toBe('Waiting: words are still in Codex\'s prompt. Clear them there, or send them if they are whole.')
+    expect(wordsBehindText('codex')).toBe('Waiting: words are still in Codex\'s prompt. Clear them there.')
   })
 
   it('says a message with pictures was not sent where they were not taken (#6162)', () => {
