@@ -172,8 +172,9 @@ export type ChiefLine =
    *  at the Pro is louder than the room, most of the time. */
   | { heard: { id: string; text: string; ms?: number; unsure?: string[]; loud?: number } }
   /** `talk`: a light was tapped. They lead and the microphone is open, so Chief says nothing. `stop`: Chief was cut off, and
-   *  listens. */
-  | { touch: 'talk' | 'stop' }
+   *  listens. `shut`: they tapped as it listened, and want that to stop: before the `heard` of what they had said, or after it where
+   *  a pause had ended that a moment before. */
+  | { touch: 'talk' | 'stop' | 'shut' }
   /** A row of DECISIONS was tapped: Chief says that one. */
   | { touch: 'next'; decision: string }
   /** 2.5 s after `talk`, and nobody spoke: what waits first is brought, without `answers`. */

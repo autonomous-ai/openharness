@@ -749,6 +749,8 @@ export class ChiefPro {
         return
       case 'last':
         this.isShut = true
+        // They want it to stop, and hear at most what answers them.
+        if (by === 'tap') this.desk.tell({ touch: 'shut' })
         return
       case 'pause':
         this.paused = performance.now()

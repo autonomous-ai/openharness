@@ -1948,6 +1948,24 @@ describe('a talk', () => {
     expect(logged(pro)).toEqual(['chief: talk over · Chief began · 1 turns · silence · 0s'])
   })
 
+  // They tapped three times to make it stop: what the room had said was answered, and after that it listened again.
+  it('a tap that shuts the microphone is told at once, before what they had said; one that the time shut is not, nor by a Pro that does not say', () => {
+    for (const [by, told] of [['tap', [{ touch: 'shut' }]], ['time', []], [undefined, []]] as const) {
+      const { lines, plug } = deskOf()
+      const pro = plug()
+      pro.control('talk')
+      pro.pro.begun()
+      lines.length = 0
+      pro.control('last', { by })
+      expect(lines, String(by)).toEqual(told)
+      pro.pro.recorded(true)
+      pro.pro.heard('That is all.', 300)
+      expect(lines.slice(told.length), String(by)).toEqual([{ heard: { id: expect.any(String), text: 'That is all.', ms: 300 } }])
+      // Shut either way: nothing opens before it is known.
+      expect(pro.pro.mayOpen, String(by)).toBe(false)
+    }
+  })
+
   it('that a clip ends is over after Chief heard of that clip, though the Pro says both at once', async () => {
     const { desk, lines, plug } = deskOf()
     const pro = plug()
