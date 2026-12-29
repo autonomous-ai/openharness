@@ -430,6 +430,9 @@ export const isBare = (words: string): boolean => content(words).length === 0
 const ORDER = /^(?:(?:can|could|would|will) you |go |let s |i want you to |i need you to )?(?:tell|ask|have|get(?! back )|make|remind|order|message|send|notify|let)(?! (?:me|us|you)(?= |$))(?= )|^(?:bảo|nhắn|nói với|nói cho|kêu|nhờ|gửi|báo|yêu cầu|dặn)(?! (?:tôi|em|anh|chị|mình)(?= |$))(?= )/u
 /** They give an order for an agent. */
 export const isOrder = (text: string): boolean => ORDER.test(meant(text).join(' '))
+const TELLS = /^(?:(?:can|could|would|will) you |go |let s |i want you to |i need you to )?(?:tell|ask|remind|order|message|send|notify) |^(?:bảo|nhắn|nói với|nói cho|kêu|nhờ|gửi|báo|yêu cầu|dặn) /u
+/** And one that is to be passed on, whoever it is for: "tell them to go". "Get the door" is said to whoever is near. */
+export const passesOn = (text: string): boolean => isOrder(text) && TELLS.test(meant(text).join(' '))
 const SHOULD = /(?:^| )(?:should|must|shall|(?:need|needs|has|have|had better) to|can (?:go|start|stop|continue|proceed)|(?:cần|phải|nên|cứ|hãy|được phép))(?= )/u
 const TO_CHIEF = /^(?:(?:please|ok|okay|hey|chief|can you|could you|and|so|now) )*(?:(?:show|give|tell|read|get|let|send|bring|remind|play|find|explain|say|ask|keep|help|wake|call) (?:me|us)|(?:check|look|see|watch|find out|figure out|explain|describe|summari[sz]e|say|speak|repeat|read|talk|list|compare|think|remember|note|forget|kiểm tra|xem|coi|đọc|nói|kể|giải thích|tóm tắt|nhớ|ghi nhớ|cho (?:tôi|anh|em|chị|mình) (?:biết|xem|nghe)))(?= |$)/u
 /** Said to Chief itself, though it begins as an order does: "show me what Docs did". */

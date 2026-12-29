@@ -16,7 +16,7 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, van: ChiefAgent, note: Decision
 /** What the model does with their words, and says. */
 let mind: (heard: string) => string | Promise<string>
-let asked: string[], voices: number
+let asked: string[], voices: number, isWriting: boolean
 
 beforeEach(async () => {
   const book = new Book(folder())
@@ -27,8 +27,19 @@ beforeEach(async () => {
   delivery = openDelivery({ reader, decisions, devices })
   asked = []
   voices = 0
+  isWriting = false
   mind = () => '<say>[calm] I see.</say>'
-  const session: Session = { ask: async (text) => { const heard = /They said: "([^]*?)"\s*$/m.exec(text)?.[1] ?? text; asked.push(heard); return { text: await mind(heard), tokens: 1 } }, close: async () => {} }
+  const session: Session = {
+    ask: async (text, options) => {
+      const heard = /They said: "([^]*?)"\s*$/m.exec(text)?.[1] ?? text
+      asked.push(heard)
+      const out = await mind(heard)
+      // As the real one writes: bit by bit.
+      if (isWriting) for (let at = 9; at < out.length + 9; at += 9) { options?.onText?.(out.slice(0, at), false); await new Promise((done) => setImmediate(done)) }
+      return { text: out, tokens: 1 }
+    },
+    close: async () => {},
+  }
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {} })
   note = decisions.add({
     kind: 'other', agent: van.id, message: reader.write(van, 'agent', 'The gate is stuck, and the painters come at nine. I can paste them a note. Should I?').n, question: 'Paste the painters a note about the gate?', options: ["I'll paste it to the painters", 'No, leave it'],
@@ -222,5 +233,28 @@ describe('a bare yes or no answers a question only where that was the last thing
     await say('what does Shelf wait for')
     await say('okay')
     expect(devices.sends).toEqual([])
+  })
+})
+
+describe('"That is not sent yet" is said of what they wanted sent, and of nothing else', () => {
+  it.each(['make your light green, please', 'get the door, will you', 'let the cat in'])('an order by its form alone, of no agent: the model says twice that nothing is to be sent, and its own answer is said: "%s"', async (words) => {
+    talk.line({ over: 'silence' })
+    talk.line({ touch: 'talk' })
+    mind = () => '<say>[calm] That is for you to do.</say>'
+    expect(await say(words)).toBe('That is for you to do.')
+  })
+  it('what is for an agent, or an answer to its question, is still told as not sent', async () => {
+    mind = () => '<say>[calm] The painters come at nine.</say>'
+    expect(await say('tell Shelf to paint it white')).toMatch(/Shelf|not sent yet/)
+    expect(devices.sends.length === 1 || devices.clips.at(-1)!.text.includes('not sent yet')).toBe(true)
+  })
+  it('an answer that was heard already is whole: a promise after it is left out, and nothing is said of sending', async () => {
+    talk.line({ over: 'silence' })
+    talk.line({ touch: 'talk' })
+    isWriting = true
+    mind = () => '<say>[calm] The gate is stuck, and the painters come at nine. I have told Van.</say>'
+    const said = await say('how is it going with the gate')
+    expect(said).toContain('painters')
+    expect(said).not.toMatch(/not sent yet|once more/)
   })
 })

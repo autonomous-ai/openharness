@@ -2,7 +2,7 @@
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Talked } from '../brief.js'
 import { alike } from '../check.js'
-import { answersIt, asksBackground, asksDecided, asksPicture, asksStatus, asksView, content, doubts, echoes, isForChief, isOrder, isQuestion, leavesIt, ordersIt, plain, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, viewOf, wantsMore, within, wrongTongue, type Put } from '../heard.js'
+import { answersIt, asksBackground, asksDecided, asksPicture, asksStatus, asksView, content, doubts, echoes, isAnswer, isForChief, isOrder, isQuestion, leavesIt, ordersIt, passesOn, plain, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, viewOf, wantsMore, within, wrongTongue, type Put } from '../heard.js'
 import { mentioned, named } from '../names.js'
 import { nearTo } from '../near.js'
 import { inWords, wantsTopic } from '../picking.js'
@@ -205,7 +205,7 @@ export function openByModel(talk: Talking): ByModel {
         code.push('what it wanted to send was refused, and it asked nothing: code answers')
         return await talk.inOwnWords(turn)
       }
-    } else if (!did() && (reply.claimed || acting || maybe) && !turn.spoken) {
+    } else if (!did() && (reply.claimed || acting || maybe) && !turn.spoken && !(turn.words && !acting && !maybe)) {
       // Nothing goes to an agent because the model did nothing with it: they are asked whether it is for that one.
       if (asked && !turn.question && !isOrder(heard) && !turn.isRefused && !questionsIn(reply.text) && (readsAsAnswer(heard, '') === 'plain' || saysWhen(heard)) && answersIt(heard, asked) === true && !loudness(heard, asked) && !talk.isTwice(turn, asked.agent, heard)) {
         code.push('the model did nothing with what reads as their answer: they are asked, and nothing is sent')
@@ -224,8 +224,11 @@ export function openByModel(talk: Talking): ByModel {
         code.push('it called no tool, so nothing was done, and it is asked once more')
         reply = await ask('You sent nothing: you called no tool. If they decided or gave an order, call decide or tell now. If you cannot tell what they want, ask them one short question. If it was neither, answer it, and say nothing of sending or doing. Whatever they are to hear is written as <say>…</say>.')
         if (!did()) {
-          // It was asked twice, and says that it is no order: only what sounds as if it was done is left out then.
-          if (acting) reply.text = questionsIn(reply.text)
+          // It was asked twice, and says that it is no order: only what sounds as if it was done is left out then. Where they answered what they
+          // were asked, named an agent or wanted something passed on, nothing but a question is said: "not sent yet" had been the answer to eleven sentences in an hour that
+          // nobody had wanted sent (2026-12-29).
+          const isMeant = (asked !== undefined && isAnswer(asked, heard)) || mentioned(talk.reader.agents(), heard).length > 0 || passesOn(heard) || !isOrder(heard)
+          if (acting && isMeant) reply.text = questionsIn(reply.text)
           if (!reply.text) code.push('still nothing was done, so they are told that')
           // What is neither an order nor an answer, and names no agent, is something that Chief cannot do.
           reply.text ||= (acting || maybe || asked || mentioned(talk.reader.agents(), heard).length ? SAID.unsent : SAID.cannot)[talk.tongue]

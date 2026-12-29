@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { echoes, usualTongue, answersIt, against, agrees, asksAgain, asksAPerson, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, chosenOf, forbidden, isAbout, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, doubts, isHum, leavesIt, letsItBe, misheard, readsAsAnswer, optionOf, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isTold, type Put, wantsForMe } from './heard.js'
+import { echoes, passesOn, usualTongue, answersIt, against, agrees, asksAgain, asksAPerson, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, chosenOf, forbidden, isAbout, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, doubts, isHum, leavesIt, letsItBe, misheard, readsAsAnswer, optionOf, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isTold, type Put, wantsForMe } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -348,4 +348,9 @@ it('"give me" before one of them is that choice, and what they want told, shown 
   for (const [d, words] of [[green, 'show me the dark green one'], [green, 'let me see the light green first'], [boxes, 'give me a day'], [boxes, 'send me the list first'], [boxes, 'give me the numbers'], [green, 'read me the options']] as const) expect([understood(d, words), wantsForMe(words, [...d.options])], words).toEqual([undefined, true])
   // What is there word for word was not misheard as the other.
   expect(misheard(boxes.options, 'get me twenty boxes')).toBeUndefined()
+})
+
+it('what is to be passed on is told from what is said to whoever is near', () => {
+  for (const words of ['tell them to go', 'can you ask it to wait', 'send that to the shop', 'bảo nó đợi đi']) expect(passesOn(words), words).toBe(true)
+  for (const words of ['get the door', 'make your light green, please', 'let the cat in', 'tell me more', 'the shop is open']) expect(passesOn(words), words).toBe(false)
 })

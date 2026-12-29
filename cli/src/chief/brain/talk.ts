@@ -300,8 +300,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   /** Whether [turn] is for Chief, where code is not sure: the model is asked first, for one word (toWhom.ts). Nothing was said or done yet. */
   const room = openRoom(() => talk.now())
   const isForUs = async (turn: Answering): Promise<boolean> => {
-    if (turn.isCall) room.heard(-Infinity)
-    if (turn.isSure || turn.isGuess || turn.isCall || talk.isOut()) return true
+    if (turn.isGuess || talk.isOut()) return true
+    // Code itself is sure whose they are.
+    const isTheirs = turn.isCall || (turn.forRoom !== undefined && !turn.isDoubt && !turn.isFresh)
+    if (isTheirs) room.heard(-Infinity)
+    if (turn.isSure || isTheirs) return true
     const { before } = talk, here = talk.past.filter((one) => Date.parse(one.t) >= (talk.talking?.at ?? 0))
     const odds = await talk.whom({ heard: turn.heard, past: here, ...(before && { before: { text: before.text, ago: talk.now() - before.at } }) }, turn.signal)
     if (odds === undefined || turn.signal.aborted) return true
@@ -312,6 +315,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     room.heard(odds + voice)
     const signed = (is: number): string => `${is < 0 ? '' : '+'}${is.toFixed(1)}`
     turn.code.push(`for ${sure >= 0 ? 'Chief' : 'the room'}, the model says: its words ${signed(odds)}, what code saw in them ${signed(seen)}, the voice ${signed(voice)}, what else was heard here ${signed(lean)}`)
+    // Where code was in doubt for want of any sign, this is one.
+    if (sure >= 0 && turn.isDoubt) turn.forRoom = turn.isDoubt = undefined
     return sure >= 0
   }
 

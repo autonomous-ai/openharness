@@ -133,6 +133,20 @@ describe('in a talk', () => {
     odds = 3
     expect(await say('we sat there for an hour')).toBe('I see.')
   })
+  it('hears a question in the other language they speak, though nothing in it says that it is for Chief', async () => {
+    await say('how is Site')
+    odds = 3
+    mind = '<say>[calm] Đến hết tháng ba.</say>'
+    expect(await say('khi nào thì hợp đồng thuê kho hết hạn?')).toBe('Đến hết tháng ba.')
+  })
+  it('asks nobody of what code knows to be the room\'s, and remembers that it talks', async () => {
+    await say('how is Site')
+    odds = -1
+    for (const words of ['Anna, dinner is ready', "I'll call you back in ten minutes, mum", 'Anna, wait for me', "I'll call you back tonight, mum"]) expect(await say(words), words).toBe('')
+    const asks = overheard.length
+    expect(await say('they sat there for a day')).toBe('')
+    expect([asks, overheard.length]).toEqual([0, 1])
+  })
   it.each([[0, 'is heard at home'], [4, 'is not where a room talks']])('an ask that code knows, in another language than the talk had: with %i others heard it %s', async (others) => {
     await say('how is Site')
     odds = -6
