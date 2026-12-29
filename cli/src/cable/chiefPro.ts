@@ -89,6 +89,8 @@ export interface ChiefPort {
   words(): { text: string; behindMs: number; listenedMs: number; isFinal: boolean; unsure: string[] } | undefined
   /** The end of that sound is as loud as up to [wordMs] in it, where their last word was. */
   speaks(wordMs: number): boolean
+  /** How loud the voice in that sound is so far, in dB of full scale. */
+  loud(): number | undefined
   /** This computer is locked, so the glass is dark. */
   asleep: boolean
   /** The talk is over: the cable is free for what waited. */
@@ -376,7 +378,7 @@ export class ChiefPro {
   private late: string | undefined
   /** Since when they pause in a note to Chief, and what it was told they had said by then. */
   private paused: number | undefined
-  private perhaps: { id: string; text: string; isFinal: boolean; unsure: string[] } | undefined
+  private perhaps: { id: string; text: string; isFinal: boolean; unsure: string[]; loud?: number } | undefined
   /** Chief was told that the person speaks to it. */
   private speaking = false
   /** So many letters of the recording under way the Pro was told were made out. */
@@ -612,8 +614,8 @@ export class ChiefPro {
       this.perhaps.unsure = unsure
       return
     }
-    const id = randomUUID()
-    if (this.desk.tell({ perhaps: { id, text, ...doubts(unsure) } })) this.perhaps = { id, text, isFinal: false, unsure }
+    const id = randomUUID(), loud = this.port.loud()
+    if (this.desk.tell({ perhaps: { id, text, ...doubts(unsure), ...loudness(loud) } })) this.perhaps = { id, text, isFinal: false, unsure, loud }
   }
 
   /** It was not all: what Chief began on it is over. */
@@ -663,8 +665,9 @@ export class ChiefPro {
   }
 
   /** What a note to Chief says, [ms] after its end, '' when nothing was made out of it. Whatever was being said is over: they
-   *  talked. [known]: what `ended` said of it. [unsure]: the words of it that are doubted. [isLate]: it came after `listensOn`. */
-  heard(text: string, ms?: number, known?: string, unsure: string[] = [], isLate = false): void {
+   *  talked. [known]: what `ended` said of it. [unsure]: the words of it that are doubted. [isLate]: it came after `listensOn`.
+   *  [loud]: how loud the voice in it was, in dB of full scale. */
+  heard(text: string, ms?: number, known?: string, unsure: string[] = [], isLate = false, loud?: number): void {
     if (known !== undefined && isSame(text, known)) return
     const { perhaps } = this
     this.perhaps = undefined
@@ -679,7 +682,9 @@ export class ChiefPro {
     else this.speaks(false)
     if (!isBeside) this.listens = 0
     const note = isAll ? perhaps.id : randomUUID()
-    const told = this.desk.tell({ heard: { id: note, text, ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure) } })
+    // A room goes on after their words, and makes the whole of it lower than it was at the pause.
+    const loudest = isLate || (loud ?? -Infinity) > (perhaps?.loud ?? -Infinity) ? loud : perhaps?.loud
+    const told = this.desk.tell({ heard: { id: note, text, ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure), ...(text && loudness(loudest)) } })
     if (text) this.goes('they').turns++
     // What the light thinks about already goes on: what waits, or words before this.
     if (isBeside || (!text && this.thinking) || (!text && this.leads())) return
@@ -1026,6 +1031,7 @@ export class ChiefPro {
 export const isLetter = (text: string): boolean => /^[^\p{L}\p{M}\p{N}]*[a-z][^\p{L}\p{M}\p{N}]*$/iu.test(text)
 
 const doubts = (unsure: string[]): { unsure?: string[] } => unsure.length > 0 ? { unsure } : {}
+const loudness = (loud: number | undefined): { loud?: number } => loud === undefined ? {} : { loud }
 const isDecision = (id: unknown): id is string => typeof id === 'string' && /^[\w-]{1,24}$/.test(id)
 
 /** [text] on one line, at a word's end where it is longer than a row, or than what is left of one. */

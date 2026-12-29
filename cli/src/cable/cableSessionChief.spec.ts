@@ -385,7 +385,7 @@ describe('the words a note is likely to hold', () => {
     await greet()
     note()
     await vi.waitFor(() => expect(notes()).toHaveLength(1))
-    expect(lines.find((line) => 'heard' in line)).toEqual({ heard: { id: expect.any(String), text: 'Trouble label on clock.', ms: expect.any(Number), unsure: ['Trouble', 'clock'] } })
+    expect(lines.find((line) => 'heard' in line)).toEqual({ heard: { id: expect.any(String), text: 'Trouble label on clock.', ms: expect.any(Number), loud: expect.any(Number), unsure: ['Trouble', 'clock'] } })
     note(undefined, { agentId: 'a1' })
     await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledOnce())
     expect(voiceTerms.mock.calls).toEqual([['@chief'], ['a1']])
@@ -400,7 +400,7 @@ describe('the words a note is likely to hold', () => {
     await greet()
     note()
     await vi.waitFor(() => expect(notes()).toEqual(['Yes.']))
-    expect(lines.find((line) => 'heard' in line)).toEqual({ heard: { id: expect.any(String), text: 'Yes.', ms: expect.any(Number) } })
+    expect(lines.find((line) => 'heard' in line)).toEqual({ heard: { id: expect.any(String), text: 'Yes.', ms: expect.any(Number), loud: expect.any(Number) } })
   })
 })
 
@@ -502,6 +502,23 @@ it('speaks with them in the language they chose on the Pro, as it is now, else i
   expect(desk.lang).toBe('en')
   port.close()
   await vi.waitFor(() => expect(desk.lang).toBeUndefined())
+})
+
+it('how loud a sentence was is told with it, as the level that its log line has', async () => {
+  const { lines, logged, notes, over, port, say, sound } = await streamed()
+  await sound(spoken('two syllables', { rms: 3_350, room: 300 }))
+  say({ type: 'partial', text: 'Keep the label.', final: true, start: 0, end: 0.7 })
+  await settle()
+  port.say({ t: 'chief.control', op: 'pause' })
+  const perhaps = await vi.waitFor(() => { const line = lines.find((one) => 'perhaps' in one); expect(line).toBeDefined(); return (line as { perhaps: { loud?: number } }).perhaps })
+  over()
+  say({ type: 'done', text: 'Keep the label, please.' })
+  await vi.waitFor(() => expect(notes()).toHaveLength(1))
+  const { heard } = lines.find((line) => 'heard' in line) as { heard: { loud?: number } }
+  const voice = await vi.waitFor(() => Number(/ voice=(\d+)/.exec(logged.find((line) => line.startsWith('cable: voice turn')) ?? '')![1]))
+  expect(voice).toBeGreaterThan(1_000)
+  expect(heard.loud).toBe(Math.round(200 * Math.log10(voice / 32_768)) / 10)
+  expect(perhaps.loud).toBe(heard.loud)
 })
 
 it('a frame of Chief\'s voice that lost a part on the way goes again as soon as the Pro says so', async () => {
@@ -654,7 +671,7 @@ describe('a note to Chief that pauses', () => {
     port.say({ t: 'voice.end', uploadId: 'u1' })
     // Its words were sure: Chief hears them now, and the Pro what it made ready, before the transcriber has said its last.
     await vi.waitFor(() => expect(port.of('chief.say')).toHaveLength(1))
-    expect(lines.filter((line) => 'heard' in line)).toEqual([{ heard: { id: perhaps.id, text: 'Open it', ms: 0 } }])
+    expect(lines.filter((line) => 'heard' in line)).toEqual([{ heard: { id: perhaps.id, text: 'Open it', ms: 0, loud: expect.any(Number) } }])
     say({ type: 'done', text: 'Open it.' })
     await vi.waitFor(() => expect(port.of('voice.')).toEqual([{ t: 'voice.transcript', agentId: '', text: '', routeId: '', uploadId: 'u1' }]))
     await settle()

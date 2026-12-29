@@ -72,6 +72,9 @@ export class FrameLevels {
 export const voiceOf = (levels: FrameLevels): { voice: number; floor: number } =>
   ({ voice: levels.at(0.9), floor: levels.at(0.2) })
 
+/** A level in dB of full scale, to a tenth; none for no sound. */
+export const loudnessOf = (level: number): number | undefined => level > 0 ? Math.round(200 * Math.log10(level / 32_768)) / 10 : undefined
+
 /** The gain that brings a recording's voice to VOICE_TARGET: 1 when it is loud enough, too short to judge, or nothing
  *  stands over its floor. */
 export function gainFor(levels: FrameLevels): number {

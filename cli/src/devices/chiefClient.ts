@@ -40,6 +40,8 @@ export interface ChiefClient extends Devices {
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
 /** The words a line says are doubted, where it says any. */
 const doubted = ({ unsure }: Record<string, unknown>): { unsure?: string[] } => Array.isArray(unsure) && unsure.every((word) => typeof word === 'string') ? { unsure } : {}
+/** How loud they were said, where it says so. */
+const loudness = ({ loud }: Record<string, unknown>): { loud?: number } => typeof loud === 'number' ? { loud } : {}
 
 /** Only what is exactly one of the devices' lines is one. */
 function lineOf(text: string): ChiefLine | null {
@@ -49,8 +51,8 @@ function lineOf(text: string): ChiefLine | null {
   const { pro, quiet, seen, locked, speaking, perhaps, heard, speaks, touch, decision, nothing, over, sent, said, thinks, from, shared, taken, talks, out, back } = value
   if (typeof pro === 'boolean' && typeof quiet === 'boolean') return { pro, quiet }
   if (typeof speaking === 'boolean') return { speaking }
-  if (object(perhaps) && typeof perhaps.id === 'string' && typeof perhaps.text === 'string') return { perhaps: { id: perhaps.id, text: perhaps.text, ...doubted(perhaps) } }
-  if (object(heard) && typeof heard.id === 'string' && typeof heard.text === 'string') return { heard: { id: heard.id, text: heard.text, ...(typeof heard.ms === 'number' && { ms: heard.ms }), ...doubted(heard) } }
+  if (object(perhaps) && typeof perhaps.id === 'string' && typeof perhaps.text === 'string') return { perhaps: { id: perhaps.id, text: perhaps.text, ...doubted(perhaps), ...loudness(perhaps) } }
+  if (object(heard) && typeof heard.id === 'string' && typeof heard.text === 'string') return { heard: { id: heard.id, text: heard.text, ...(typeof heard.ms === 'number' && { ms: heard.ms }), ...doubted(heard), ...loudness(heard) } }
   if (object(speaks) && typeof speaks.id === 'number' && typeof speaks.voice === 'number' && typeof speaks.began === 'number') return { speaks: { id: speaks.id, voice: speaks.voice, began: speaks.began } }
   if (seen === true) return { seen }
   if (typeof locked === 'boolean') return { locked }

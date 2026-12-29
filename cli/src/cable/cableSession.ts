@@ -26,6 +26,7 @@ import { CABLE_MAX_PAYLOAD, CableDecoder, CableType, encodeCableFrame } from './
 import { DialLog } from './dialLog.js'
 import { DialPlainText, HEAD_BYTES, headOnce, plainHead } from './dialPlainText.js'
 import { VoiceSegments, realTimer, type RecordingLevel, type SegmentTranscriber, type TranscribeOptions, type Transcription, type VoiceRecording } from './voiceSegments.js'
+import { loudnessOf } from './voiceGain.js'
 import { NO_WORD_MS, VoiceStream, type VoiceStreamDial } from './voiceStream.js'
 import { FirmwareTransfer, isP4Board, otaKeyFor } from './fwPush.js'
 import { PACK_VERSION } from './pets/pack.js'
@@ -3068,6 +3069,7 @@ export class CableSession {
         return words && isLetter(words.text) && !this.voiceSegments!.level().heard ? { ...words, text: '' } : words
       },
       speaks: (wordMs) => this.voiceSegments?.speaks?.(wordMs) ?? false,
+      loud: () => this.voiceSegments && loudnessOf(this.voiceSegments.level().voice),
       asleep: this.glassOn && this.host.glassState?.() === 'sleep',
       over: () => {
         const owed = [...this.listsOwed]
@@ -3676,7 +3678,7 @@ export class CableSession {
       clearTimeout(opens)
       await note?.before?.over
       const sent = note?.isLate || await isOver()
-      if (current()) chief?.heard(words, ms, note?.known, unsure, note?.isLate)
+      if (current()) chief?.heard(words, ms, note?.known, unsure, note?.isLate, segments && loudnessOf(segments.level().voice))
       return sent
     }
     const isOver = () => reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })

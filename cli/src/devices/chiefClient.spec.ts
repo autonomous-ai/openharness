@@ -51,8 +51,11 @@ describe('the stream', () => {
       { touch: 'jump' }, { said: { id: '7', ok: true } }, { said: { id: 7 } }, { thinks: 1 }, { shared: false }, { taken: 7 }, [PRO], null, 7, {})
     opens[0]!.raw('not json\n')
     expect(lines).toEqual(good)
-    opens[0]!.say({ heard: { id: 'v4', text: 'Yes.', unsure: 'Yes' } }, { heard: { id: 'v5', text: 'Yes.', unsure: [7] } })
+    opens[0]!.say({ heard: { id: 'v4', text: 'Yes.', unsure: 'Yes' } }, { heard: { id: 'v5', text: 'Yes.', unsure: [7], loud: '-20' } })
     expect(lines.slice(good.length)).toEqual([{ heard: { id: 'v4', text: 'Yes.' } }, { heard: { id: 'v5', text: 'Yes.' } }])
+    const loud = [{ perhaps: { id: 'v6', text: 'Yes', loud: -21.4 } }, { heard: { id: 'v6', text: 'Yes.', ms: 9, loud: -20.8 } }]
+    opens[0]!.say(...loud)
+    expect(lines.slice(-2)).toEqual(loud)
   })
 
   it('reads a line that comes in pieces, inside a letter too', () => {

@@ -55,10 +55,13 @@ class FakePro {
   words: ReturnType<ChiefPort['words']>
   /** The end of its sound is as loud as their voice. */
   isLoud = false
+  /** How loud that is in it so far. */
+  loud: number | undefined
   readonly port: ChiefPort = {
     mac: 'pro-1',
     words: () => this.words,
     speaks: () => this.isLoud,
+    loud: () => this.loud,
     asleep: false,
     over: () => { this.overs++ },
     lang: () => this.lang,
@@ -1341,6 +1344,59 @@ describe('what is heard right', () => {
     pro.pro.ended()
     expect(lines.slice(-2)).toEqual([{ perhaps: { id: expect.any(String), text: 'Keep the label', unsure: ['label'] } },
       { heard: { id: expect.any(String), text: 'Keep the label', ms: 0 } }])
+  })
+})
+
+// Chief talked with the room for five minutes: how loud a sentence was tells theirs from it, beside its words.
+describe('how loud what they said was', () => {
+  const loudness = (lines: ChiefLine[]) => lines.flatMap((line): Array<[string, number | undefined]> =>
+    'perhaps' in line ? [[line.perhaps.text, line.perhaps.loud]] : 'heard' in line ? [[line.heard.text, line.heard.loud]] : [])
+
+  it('goes with its words, at a pause and at the end, the louder of the two', () => {
+    const { lines, plug } = deskOf()
+    const pro = plug()
+    const says = (text: string, atPause: number, atEnd: number) => {
+      pro.pro.begun()
+      pro.words = { text, behindMs: 100, listenedMs: 0, isFinal: false, unsure: [] }
+      pro.loud = atPause
+      pro.control('pause')
+      pro.pro.recorded(true)
+      pro.pro.heard(text, 300, pro.pro.ended(), [], false, atEnd)
+    }
+    says('Yes.', -20.8, -23.4)
+    says('Keep the label.', -25.1, -24)
+    expect(loudness(lines)).toEqual([['Yes.', -20.8], ['Yes.', -20.8], ['Keep the label.', -25.1], ['Keep the label.', -24]])
+  })
+
+  it('is told of words that were sure at the pause, and is left out where it is not known or nothing was said', () => {
+    const { lines, plug } = deskOf()
+    const pro = plug()
+    pro.pro.begun()
+    pro.words = { text: 'Yes.', behindMs: 100, listenedMs: 0, isFinal: true, unsure: [] }
+    pro.loud = -21
+    pro.control('pause')
+    pro.pro.recorded(true)
+    pro.pro.ended()
+    pro.pro.begun()
+    pro.pro.recorded(true)
+    pro.pro.heard('No.', 300)
+    pro.pro.heard('', 300, undefined, [], false, -30)
+    expect(lines.flatMap((line) => 'heard' in line ? [line.heard] : [])).toEqual([
+      { id: expect.any(String), text: 'Yes.', ms: 0, loud: -21 }, { id: expect.any(String), text: 'No.', ms: 300 }, { id: expect.any(String), text: '', ms: 300 }])
+  })
+
+  it('is each recording\'s own: a word made out late has not the next one\'s', () => {
+    const { lines, plug } = deskOf()
+    const pro = plug()
+    pro.pro.begun()
+    pro.pro.recorded(true)
+    pro.pro.listensOn()
+    pro.pro.begun()
+    pro.words = { text: 'And the label?', behindMs: 100, listenedMs: 0, isFinal: false, unsure: [] }
+    pro.loud = -18
+    pro.control('pause')
+    pro.pro.heard('Hello?', 1_200, undefined, [], true, -22)
+    expect(loudness(lines)).toEqual([['And the label?', -18], ['Hello?', -22]])
   })
 })
 

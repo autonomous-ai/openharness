@@ -1391,7 +1391,7 @@ describe('Chief at the devices', () => {
     const { port, requests } = start({ core, listen: listener.listen, faults: over.faults, peers: { get: (machineId) => ({ machineId, pub: 'pub', label: machineId, linkedAt: 1 }) }, ...(!over.faults && { chief: { start: began, voice: over.voice ?? (async () => null), standby: 'standby' in over ? over.standby : [], ...(over.line && { line: over.line }) } }) })
     const [{ handlers }] = listener.given
     const desk = seen.host.chief!, frames: Array<Record<string, unknown>> = [], lines: unknown[] = []
-    const pro = desk.connect({ mac: 'pro-1', send: async (frame) => { frames.push(frame); return true }, sound: async () => {}, talking: () => undefined, words: () => undefined, speaks: () => false, asleep: false, over: () => {}, lang: () => over.lang ?? 'en', log: () => {} })
+    const pro = desk.connect({ mac: 'pro-1', send: async (frame) => { frames.push(frame); return true }, sound: async () => {}, talking: () => undefined, words: () => undefined, speaks: () => false, loud: () => undefined, asleep: false, over: () => {}, lang: () => over.lang ?? 'en', log: () => {} })
     const ended = new AbortController()
     const open = () => {
       let run = (): void => {}

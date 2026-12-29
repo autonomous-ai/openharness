@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { decibels, FrameLevels, gainFor, MAX_GAIN, raised, VOICE_TARGET, voiceOf } from './voiceGain.js'
+import { decibels, FrameLevels, gainFor, loudnessOf, MAX_GAIN, raised, VOICE_TARGET, voiceOf } from './voiceGain.js'
 
 /** Samples in one 20 ms frame at 16 kHz. */
 const FRAME = 320
@@ -97,6 +97,7 @@ describe('gainFor', () => {
   it('raises at most 18 dB', () => {
     expect(gainFor(levelsOf(room(1, 10), voice(2, 60)))).toBe(MAX_GAIN)
     expect(decibels(MAX_GAIN)).toBe(18)
+    expect([32_768, 3_350, 1_189, 1, 0].map(loudnessOf)).toEqual([0, -19.8, -28.8, -90.3, undefined])
   })
 
   it('raises a voice over digital silence', () => {
