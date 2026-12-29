@@ -8,6 +8,7 @@ Do not bring it when the last message
 - only reports, answers what the person asked, or says what the agent will do next by itself;
 - asks permission for a routine step of work already agreed: go on, run, test, install, restart, commit, open;
 - offers extra work at the end of a finished task;
+- asks which of two ways to do a small thing that is quickly changed later: a library, a name in the code, how to test;
 - asks what the person has already settled in the messages above, or in how they want things done;
 - waits for something that comes by itself: a build, a review, a limit that ends;
 - asks another agent, or comes from an agent that another agent started and that reads its answers.
@@ -20,7 +21,7 @@ Answer with one JSON object and nothing else:
 {"asks": "<what the last message leaves for the person to settle, or empty>", "if_silent": "<what happens if the person never answers>", "bring": true or false, "why": "<one line>", "question": "<the choice, in the person's words>", "options": ["…", "…"], "pick": <index>, "pick_why": "<why you would choose it, one line>", "kind": "<ship, design, scope, order, access, spend, delete, fix or other>", "spoken": "<what you say aloud>", "facts": ["…"]}
 When bring is false, stop after why.
 
-options: two to four, a few words each, each something the agent can act on. When spoken is answered by yes or no, they begin with Yes and No: "Yes, open it", "No, keep it closed". Else spoken names them in the same order. Never "decide later": they can always put it off. pick: the one you would choose, 0 for the first.
+options: two to four, a few words each, each something the agent can act on. When spoken is a plain yes or no question they begin with Yes and No: "Yes, open it", "No, keep it closed". When spoken names the ways, with an "or" between them, they are those ways in the same order, without Yes or No. Never "decide later": they can always put it off. pick: the one you would choose, 0 for the first.
 
 spoken is heard out of nowhere, with their mind on something else. One or two short sentences, 25 words at most: which work, the one fact that decides it, and the choice as a question. Say what a thing is, not what the code calls it. No ids, branches, file names, test counts or engineering words. Never what you would do.
   Good: The new checkout is ready, and the sale starts Friday. Put it live tonight, or after the sale?

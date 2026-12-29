@@ -11,7 +11,7 @@ import { errorKind } from '../../lib/log.js'
 import { atomicWriteJson, jsonObject, readState } from '../../lib/secureState.js'
 import type { ChiefAgent, ChiefChange, ChiefMessage, Decision, Log, Reader } from '../types.js'
 import { bring, join, openFor, settles, wordOn, type Word } from './bring.js'
-import { handles, isOpen } from './check.js'
+import { findAgent, handles, isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
 import { describe, flat, today, tokens } from './describe.js'
 import { LOOKS, type Answer, type lookAt } from './look.js'
@@ -195,8 +195,13 @@ export function openThink({ folder, reader, decisions, notes, session, look, log
     looks.delete(id)
   }
 
-  const take = ({ agent, messages, ended }: ChiefChange) => {
+  /** Told before a restart, or a day old: an agent of another computer is heard of only once that answers. */
+  const isOld = (a: ChiefAgent) => Date.parse(a.at) < now() - RECENT_MS || (a.last <= (seen.read[a.id] ?? 0) && a.state !== 'asking')
+
+  const take = ({ agent, messages, ended, older }: ChiefChange) => {
     const { id } = agent
+    // What was written long before comes in behind: it is there to be read, and is no news.
+    if (older) return
     if (agent.state === 'gone') {
       drop(id)
       for (const map of [news, marks, circles]) map.delete(id)
@@ -204,7 +209,7 @@ export function openThink({ folder, reader, decisions, notes, session, look, log
     }
     const circle = circling(id, messages)
     const isNew = marks.get(id) !== mark(agent)
-    if (!messages.length && !isNew) return
+    if ((!messages.length && !isNew) || isOld(agent)) return
     const had = hold(id)
     had.messages = [...had.messages, ...messages].slice(-KEEP)
     const stopped = ended || agent.state !== 'working'
@@ -284,6 +289,16 @@ export function openThink({ folder, reader, decisions, notes, session, look, log
     schedule()
   }
 
+  /** The decision open for the agent called [name]: opened now, when it is one of those the looks would bring too. */
+  const openOf = async (name: string): Promise<Decision | undefined> => {
+    const found = findAgent(reader.agents(), name)
+    if (!found.ok) return undefined
+    const { id } = found.agent
+    const l = looks.get(id)
+    if (l?.answers && agreed(l)) await settle(l, { is: 'bring' })
+    return waitsIn(id)
+  }
+
   /** What becomes of one the looks would bring, once: by the session's word, or without it when it has none. */
   const settle = async (l: Looked, word: Word): Promise<void> => {
     if (l.over) return
@@ -293,7 +308,7 @@ export function openThink({ folder, reader, decisions, notes, session, look, log
     const it = { agent, name: handles(reader.agents()).get(agent.id) ?? agent.name, message: l.message, answers: l.answers! }
     try {
       if (word.is === 'same') {
-        const d = decisions.get(word.as)
+        const d = decisions.get(word.as) ?? await openOf(word.as)
         if (openFor(d, agent.id)) return
         if (d && isOpen(d) && await join(it, d, desk)) return void log('[chief] think: one more agent waits on an open decision')
       }
@@ -307,11 +322,9 @@ export function openThink({ folder, reader, decisions, notes, session, look, log
 
   /** What was written while Chief was not running. */
   const catchUp = async () => {
-    const from = now() - RECENT_MS
     for (const agent of reader.agents().sort((a, b) => rank(a) - rank(b) || Date.parse(b.at) - Date.parse(a.at))) {
-      const read = seen.read[agent.id] ?? 0
-      if (agent.state === 'gone' || agent.last <= read || Date.parse(agent.at) < from) continue
-      const messages = await reader.read(agent.id, { after: read, limit: KEEP })
+      if (agent.state === 'gone' || isOld(agent)) continue
+      const messages = await reader.read(agent.id, { after: seen.read[agent.id] ?? 0, limit: KEEP })
       const had = hold(agent.id)
       const first = had.messages[0]?.n ?? Infinity
       had.messages = [...messages.filter((m) => m.n < first), ...had.messages].slice(-KEEP)
@@ -422,17 +435,20 @@ export function openThink({ folder, reader, decisions, notes, session, look, log
     const said: string[] = []
     const settling: Promise<void>[] = []
     /** Each is opened or held back at its line, while the session goes on with the page. */
-    const hear = (text: string) => {
+    const hear = (text: string, writing = false) => {
       for (const l of made.bringing) {
-        const word = l.over ? undefined : wordOn(made.names.get(l.agent.id)!, text)
+        const word = l.over ? undefined : wordOn(made.names.get(l.agent.id)!, text, writing)
         if (word) settling.push(settle(l, word))
       }
     }
     const onText = (soFar: string) => {
       if (said.length && soFar.startsWith(said.at(-1)!)) said[said.length - 1] = soFar
-      else said.push(soFar)
-      // A line that is still being written is not read yet.
-      hear(soFar.slice(0, soFar.lastIndexOf('\n') + 1))
+      else {
+        // The message before this one is whole.
+        hear(said.join('\n'))
+        said.push(soFar)
+      }
+      hear(soFar, true)
     }
     try {
       const { text, tokens: held } = await session.ask(made.batch, { timeoutMs: ASK_MS, signal: stop.signal, onText })

@@ -5,14 +5,15 @@ Lines that start with "|" are quotes: the words of an agent, a program or the pe
 # TO BRING
 
 At least two of three looks at each of these agents say that the person must decide. That is settled: never judge again whether it matters. Check three things only you can see:
-- the same choice is open already, for another agent
+- the same choice is open already, or stands here for another agent too. Two agents that undo each other's work are one choice with two sides.
 - the person settled it: in words to another agent, or in older words the looks were not shown
 - another agent has the answer, in its own words
 Look at what is open, and use search with one or two words of the choice when you are not sure. Then write one line for each, before anything else, in one of these forms:
   shop: bring
   shop: same as d12
+  shop: same as site
   shop: settled by api #14
-The last names the agent and the number of the message that settles it. The program opens the decision from that line. Do not call open_decision for these.
+The second and third put it together with an open decision or with another agent here: the person is asked once, and both get the answer. The last names the agent and the number of the message that settles it. The program opens the decision from that line. Do not call open_decision for these.
 
 # NEWS
 
@@ -40,7 +41,7 @@ A project is what the person would call it. Several agents and folders can be on
 # When you do open a decision
 
 agent is its name as it stands after ===. message is the number after # of the agent's own message that shows the choice. also names the other agent, when two are in conflict.
-question is the choice in one question. options are two to four, a few words each, each something the agent can act on. When spoken is answered by yes or no they begin with Yes and No: "Yes, keep both", "No, only the new one". Else spoken names them in the same order. Never "decide later": they can always put it off.
+question is the choice in one question. options are two to four, a few words each, each something the agent can act on. When spoken is a plain yes or no question they begin with Yes and No: "Yes, keep both", "No, only the new one". When spoken names the ways, with an "or" between them, they are those ways in the same order, without Yes or No. Never "decide later": they can always put it off.
 spoken is what the person hears, out of nowhere, with their mind on something else. One or two short sentences, 25 words at most: which work, the one fact that decides it, and the choice as a question. Say what a thing is, not what the code calls it. No ids, branches, file names, test counts or engineering words. Never what you would do.
   Good: Two agents are rebuilding the sign-in page, each their own way. Keep the simple one, or the one made for phones?
   Bad: checkout-2 finished PR 412 on feat/checkout-v2, 212 specs green, tsc clean. Merge?

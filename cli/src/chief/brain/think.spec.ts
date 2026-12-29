@@ -74,7 +74,7 @@ function open(of: Kept, { looks = () => three(0), answer, ...more }: Partial<Thi
   } as unknown as Decisions
   const notes = { page: () => page, writePage: (text: string) => { page = text }, rules: () => rules } as unknown as Notes
   think = openThink({
-    folder, reader: at.reader, decisions, notes, session, log: (line) => logged.push(line), now: at.now, timed: false,
+    folder: mkdtempSync(join(folder, 'one-')), reader: at.reader, decisions, notes, session, log: (line) => logged.push(line), now: at.now, timed: false,
     look: async (text, options) => { looked.push(text); const said = await looks(text, options?.signal); return Array.isArray(said) ? { answers: said, failed: [] } : said }, ...more,
   })
   const go = (minute: number) => at.go(START + minute * MINUTE)
@@ -214,6 +214,12 @@ describe('what two of three looks would bring', () => {
     expect(made).toHaveLength(0)
   })
 
+  it('is one decision for two agents in one turn, when Think names the other', async () => {
+    const { turn, made } = open(kept({ shop, site: shop }), { looks: () => three(3), answer: () => 'shop: same as site\nsite: same as shop' })
+    await turn(0)
+    expect(made.filter((d) => d.how === undefined)).toMatchObject([{ agent: 'shop', also: [{ agent: 'site' }] }])
+  })
+
   it('is one decision for two agents that need the same answer', async () => {
     const { turn, made } = open(kept({ shop, pay: pay.map(([m, ...rest]) => [m + 5, ...rest] as Said) }), { looks: () => three(3), answer: (batch) => (batch.includes('=== pay') ? '**pay**: same as d1' : 'shop: bring') })
     await turn(0)
@@ -244,15 +250,20 @@ describe('what two of three looks would bring', () => {
         write('shop: bri')
         await new Promise(setImmediate)
         expect(made).toHaveLength(0)
-        write('shop: bring\ndocs: br')
+        write('shop: bring')
         await vi.waitFor(() => expect(made).toHaveLength(1))
+        write('shop: bring\ndocs: same as d1')
+        await new Promise(setImmediate)
         during = made.length
+        write('Now the page.')
+        await vi.waitFor(() => expect(made).toHaveLength(2))
         return 'The page is written.'
       },
     })
     await turn(0)
+    // d1 could still have become d12.
     expect(during).toBe(1)
-    expect(made.map((d) => d.agent)).toEqual(['shop', 'docs'])
+    expect(made).toMatchObject([{ agent: 'shop', how: 'moved_on' }, { agent: 'docs', also: [{ agent: 'shop' }] }])
   })
 
   it('is not opened once the person answered, or for the question they have already', async () => {
@@ -393,10 +404,26 @@ describe('by itself', () => {
     expect(logged).toContain('[chief] think: no answer (timeout), told again later')
   })
 
+  it('takes no news from what comes in behind, from a day ago, or from what it told before a restart', async () => {
+    let tell: (change: ChiefChange) => void = () => {}
+    const at = clock(kept({ far: [[-30, 'person', 'Go'], [-3, 'agent', 'Which one?']], old: [[-3000, 'agent', 'Which one?']] }), START)
+    const { looked } = open(kept({}), { folder, reader: { ...at.reader, follow: (changed) => { tell = changed; return () => {} } } })
+    const heard = (id: string, more: Partial<ChiefChange> = {}) => at.reader.read(id).then((messages) => { tell({ agent: at.reader.agent(id)!, messages, ended: true, ...more }); return think!.turn() })
+    await heard('old')
+    await heard('far', { older: true, ended: false })
+    expect(looked).toHaveLength(0)
+    await heard('far')
+    expect(looked.flatMap(agents)).toEqual(['far'])
+    await think!.close()
+    const second = open(kept({}), { folder, reader: { ...at.reader, follow: (changed) => { tell = changed; return () => {} } } })
+    await heard('far')
+    expect(second.looked).toHaveLength(0)
+  })
+
   it('goes on after a restart where it stopped, and brings nothing twice', async () => {
     vi.useFakeTimers({ now: START + 3 * MINUTE })
     const of = kept({ a: [[-30, 'person', 'Go'], [0, 'agent', 'One.'], [2, 'person', 'And?'], [10, 'agent', 'Two.']], b: [[-3000, 'agent', 'Long ago.']], c: [[1, 'agent', 'Yes.']] })
-    const first = open(of, live)
+    const first = open(of, { ...live, folder })
     first.go(3)
     await vi.advanceTimersByTimeAsync(MINUTE)
     expect(first.looked.flatMap(agents)).toEqual(['c'])
@@ -405,7 +432,7 @@ describe('by itself', () => {
     expect(JSON.parse(readFileSync(join(folder, 'read.json'), 'utf8')).read).toEqual({ c: 1 })
 
     vi.setSystemTime(START + 20 * MINUTE)
-    const second = open(of, { ...live, reader: clock(of, Date.now()).reader })
+    const second = open(of, { ...live, folder, reader: clock(of, Date.now()).reader })
     await vi.advanceTimersByTimeAsync(MINUTE)
     expect(second.looked.flatMap(agents)).toEqual(['a'])
     expect(second.asked).toHaveLength(1)

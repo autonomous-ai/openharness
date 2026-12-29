@@ -26,9 +26,20 @@ export function shorter(spoken: string): string {
   return said
 }
 
+/**
+ * Its options as the person can answer them. "Yes" and "no" are taken at their word later, with no model to ask, so only a
+ * question they answer may have options that begin so: "tonight, or after the sale?" has none.
+ */
+export function answers(options: string[], spoken: string): string[] {
+  const asks = spoken.split(/(?<=[.!?])\s+/).findLast((s) => s.endsWith('?')) ?? spoken
+  const bare = /\b(?:or|hay|hoặc)\b/iu.test(asks) ? options.map((o) => o.replace(/^(?:yes|no)\s*[,:–-]\s*(?=\S)/i, '')).map((o) => o.charAt(0).toUpperCase() + o.slice(1)) : options
+  const kept = [...new Map(bare.map((o) => [o.toLowerCase(), o])).values()].slice(0, 4)
+  return kept.length < 2 ? ['Yes', 'No'] : kept
+}
+
 /** The looks' words for it, the best first: what can be said as it is, what the others would say too, what is short. */
-export function wordings({ name, answers }: Pick<Seen, 'name' | 'answers'>): Array<Omit<OpenInput, 'agent' | 'message'>> {
-  const would = answers.filter((a) => a.bring)
+export function wordings({ name, answers: looks }: Pick<Seen, 'name' | 'answers'>): Array<Omit<OpenInput, 'agent' | 'message'>> {
+  const would = looks.filter((a) => a.bring)
   const near = new Map(would.map((a) => [a, would.reduce((sum, b) => sum + (a === b ? 0 : alike(choice(a), choice(b))), 0)]))
   const best = would.toSorted((a, b) => Number(!!unspeakable(a.spoken)) - Number(!!unspeakable(b.spoken)) || near.get(b)! - near.get(a)! || a.spoken.length - b.spoken.length)
   const waits = `${name} waits for a decision only you can make. Do you want to hear it?`
@@ -40,10 +51,10 @@ export function wordings({ name, answers }: Pick<Seen, 'name' | 'answers'>): Arr
     ...best.slice(0, 1).map((a) => [a, unspeakable(waits) ? 'One of your agents waits for a decision only you can make. Do you want to hear it?' : waits] as const),
   ]
   return say.filter(([, spoken]) => !unspeakable(spoken)).map(([a, spoken]) => {
-    const options = [...new Map(a.options.map((o) => [o.toLowerCase(), o])).values()].slice(0, 4)
+    const options = answers(a.options, spoken)
     return {
-      kind: a.kind, question: a.question || a.asks || spoken, options: options.length < 2 ? ['Yes', 'No'] : options, spoken,
-      pick: a.pick >= 0 && a.pick < options.length ? a.pick : 0, why: a.pick_why || a.why || 'It is what the agent needs to go on.',
+      kind: a.kind, question: a.question || a.asks || spoken, options, spoken, pick: a.pick >= 0 && a.pick < options.length ? a.pick : 0,
+       why: a.pick_why || a.why || 'It is what the agent needs to go on.',
       facts: [a, ...best.filter((b) => b !== a)].flatMap((b) => b.facts),
     }
   })
@@ -77,9 +88,24 @@ export async function bring(seen: Seen, desk: Desk): Promise<Decision | undefine
   return undefined
 }
 
+/** Names that mean one thing in the code: a path, a setting, a version. */
+const terms = (text: string) => new Set((text.match(/[\w./@-]*[/_.@][\w./@-]*\w/g) ?? []).filter((t) => t.length > 4 && /[a-z]/i.test(t)).map((t) => t.toLowerCase()))
+
+/**
+ * Whether [seen] can be the same choice as [d]: its question is like it, or both agents write of the same thing in the
+ * code, as two do that undo each other's work. Wrongly put together, one of them would never be asked about.
+ */
+async function isLike(seen: Seen, d: Decision, { reader }: Desk): Promise<boolean> {
+  if (seen.answers.some((a) => a.bring && Math.max(alike(choice(a), choice(d)), alike(a.spoken, d.spoken)) >= 0.4)) return true
+  const last = async (agent: string, n: number) => (await reader.read(agent, { before: n + 1, limit: 1 })).at(-1)?.text ?? ''
+  const [mine, theirs] = [terms(await last(seen.agent.id, seen.message)), terms(await last(d.agent, d.message))]
+  return [...mine].some((t) => theirs.has(t))
+}
+
 /** Puts it with [d], open for another agent and the same choice: the person is asked once, and both get the answer. */
 export async function join(seen: Seen, d: Decision, desk: Desk): Promise<Decision | undefined> {
   const { reader, decisions, now } = desk
+  if (!await isLike(seen, d, desk)) return undefined
   const both = `Two agents wait on this. ${d.spoken}`
   const checked = await checkOpen({
     ...d, agent: seen.agent.id, message: seen.message, also: [{ agent: d.agent, message: d.message }, ...(d.also ?? [])],
@@ -90,21 +116,26 @@ export async function join(seen: Seen, d: Decision, desk: Desk): Promise<Decisio
   return decisions.add(checked.decision)
 }
 
-/** What Think says of one the looks would bring. */
+/** What Think says of one the looks would bring. [as]: a decision that is open, or an agent that waits on the same choice. */
 export type Word = { is: 'bring' } | { is: 'same'; as: string } | { is: 'settled'; agent: string; message: number }
 
-/** Its line on [name] in what it wrote: "shop: bring", "shop: same as d12", "shop: settled by api #14". */
-export function wordOn(name: string, text: string): Word | undefined {
+/**
+ * Its line on [name] in what it wrote: "shop: bring", "shop: same as d12", "shop: same as api", "shop: settled by api #14".
+ * While [writing], the last line is read only for "bring": d1 may still become d12.
+ */
+export function wordOn(name: string, text: string, writing = false): Word | undefined {
   const bare = (s: string) => s.replace(/[*`_]/g, '').replace(/^[\s>#•-]+/, '')
   const want = `${bare(name).toLowerCase()}:`
-  for (const line of text.split('\n').map(bare)) {
+  const lines = text.split('\n').map(bare)
+  for (const [i, line] of lines.entries()) {
     if (!line.toLowerCase().startsWith(want)) continue
     const said = line.slice(want.length)
-    const same = /\bsame (?:\w+ )?as (d\d+)\b/i.exec(said)
-    if (same) return { is: 'same', as: same[1]!.toLowerCase() }
+    if (/^\s*bring\b/i.test(said)) return { is: 'bring' }
+    if (writing && i === lines.length - 1) continue
+    const same = /\bsame (?:\w+ )?as (?:(d\d+)\b|(.+))/i.exec(said)
+    if (same) return { is: 'same', as: same[1]?.toLowerCase() ?? same[2]!.replace(/[.\s]+$/, '') }
     const settled = /\b(?:settled|answered) by (.+?),?\s*#(\d+)/i.exec(said)
     if (settled) return { is: 'settled', agent: settled[1]!, message: Number(settled[2]) }
-    if (/^\s*bring\b/i.test(said)) return { is: 'bring' }
   }
   return undefined
 }
