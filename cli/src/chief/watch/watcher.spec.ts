@@ -144,7 +144,8 @@ describe('how it stands', () => {
   })
 
   it('says what is under way, and of each step of an answer the time it took', async () => {
-    const at = (back: number) => new Date(Date.now() - back).toISOString()
+    // One look at the clock for all of them: two in different milliseconds made this answer one of 4,001 ms.
+    const moment = Date.now(), at = (back: number) => new Date(moment - back).toISOString()
     tellRunning(folder, { since: at(100_000), doing: 'ready' })
     write({ id: 'old', at: at(200_000), kind: 'look', title: 'Looking', agent: 'a9' },
       { id: 'h', at: at(60_000), kind: 'heard', title: 'They said: how is it', in: 'how is it', ms: 3_000, spent: [{ what: 'They spoke', ms: 2_000 }, { what: 'Their words made out', ms: 1_000 }] },
