@@ -80,7 +80,7 @@ static void the_light_has_no_words(void)
 // more of them than places, and how many are below is said.
 static void decisions_keep_to_their_rows(void)
 {
-    static const char *const words[] = {"Phone prices", "OK?", "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", ("\xc4\x90\xe1\xba\xb7t ph\xc3\xb2ng kh\xc3\xa1" "ch s\xe1\xba\xa1n"), ""};
+    static const char *const words[] = {"Price in Europe", "OK?", "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", ("\xc4\x90\xe1\xba\xb7t ph\xc3\xb2ng kh\xc3\xa1" "ch s\xe1\xba\xa1n"), ""};
     static decision_t list[DEC_MAX];
     for (int n = 0; n <= DEC_MAX; n += n < 7 ? 1 : 14) {
         for (int i = 0; i < n; i++) {
