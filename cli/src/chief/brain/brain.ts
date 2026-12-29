@@ -11,7 +11,7 @@ import { handles } from './names.js'
 import { openNotes } from './notes.js'
 import { prompt } from './prompts.js'
 import { pickBeside } from './recall.js'
-import { reason, untilFree } from './reason.js'
+import { holdLooks, reason, untilFree } from './reason.js'
 import { SECOND_MS, SECOND_TOKENS } from './second.js'
 import { openSession, type Session } from './session.js'
 import { chained, decisionStep, untraced } from './steps.js'
@@ -103,6 +103,12 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       atomicWriteFile(join(folder, 'list.json'), JSON.stringify({ at: new Date().toISOString(), rows: all.map(({ id, topic, agent, why }) => ({ id, topic, agent, why })) } satisfies ChiefList), 'cache')
     } catch (error) { log(`the list was not written for who watches (${errorKind(error)})`) }
   }
+  /** The person's words come first at another computer too: the model is the same. */
+  let given: (() => void) | undefined
+  const giveWay = (is: boolean): void => {
+    given?.()
+    given = is ? holdLooks() : undefined
+  }
   const unfollow = decisions.follow(() => { show(); talk!.changed() })
   const looking = setInterval(show, LIST_MS)
   show()
@@ -112,11 +118,13 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       if ('thinks' in line) thinks(line.thinks, line.from)
       else if ('shared' in line) for (const part of [decisions, notes, talk!]) part.shared()
       else if ('taken' in line) decisions.taken(line.taken)
+      else if ('talks' in line) giveWay(line.talks)
       else talk!.line(line)
     },
     async close() {
-      thinks(false)
       unfollow()
+      thinks(false)
+      giveWay(false)
       clearInterval(looking)
       decisions.stop()
       await Promise.all([talk!.close(), turning, session.close()])

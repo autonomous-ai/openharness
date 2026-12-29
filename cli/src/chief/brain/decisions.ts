@@ -129,6 +129,8 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
   let told = ''
   let stopped = false
   let back: NodeJS.Timeout | undefined
+  /** Another computer's Chief thinks, as the devices have said: until they have, neither is known. */
+  let isResting = false
 
   const keyOf = ({ agent, saw }: Side): string => `${agent} ${saw!.at} ${saw!.text}`
   /** A line as this computer has it: its messages by the numbers they have here. */
@@ -186,7 +188,9 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     // It was asked on a screen that another computer sees better: known to be gone once the agent went on.
     return !d.screen && Date.parse(agent.at) <= Date.parse(d.t) ? 'unseen' : 'left'
   }
-  const waits = (d: Decision): boolean => d.how === undefined && !elsewhere.has(d.id) && !plainly.has(d.id) && (answering.has(d.id) || ['waits', 'said'].includes(standing(d)))
+  /** The Chief that thinks has read what it is about, and this one has not yet. */
+  const isAhead = (d: Decision): boolean => isResting && (standing(d) === 'unseen' || !reader.agent(d.agent))
+  const waits = (d: Decision): boolean => d.how === undefined && !elsewhere.has(d.id) && !plainly.has(d.id) && (answering.has(d.id) || ['waits', 'said'].includes(standing(d)) || isAhead(d))
   /** Another that was opened before it on the same message, by a Chief that could not be reached then. */
   const sameBefore = (d: Decision, among: Iterable<Decision>): Decision | undefined => {
     if (d.message) for (const one of among) if (one.id !== d.id && one.how === undefined && one.agent === d.agent && one.message === d.message && (byAge(one, d) || (one.id < d.id ? -1 : 1)) < 0) return one
@@ -453,10 +457,10 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       return () => { followers.delete(changed) }
     },
     thinks(on) {
-      if (on === isMine) return
+      isResting = !on
       isMine = on
       clearTimeout(back)
-      if (!on) return
+      if (!on) return tell()
       plainly.clear()
       settleAll()
       bringBack()

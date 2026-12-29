@@ -5,6 +5,7 @@ import { Book } from '../shared/book.js'
 import { sawOf } from '../shared/saw.js'
 import type { Brain, ChiefAgent } from '../types.js'
 import { openBrain } from './brain.js'
+import { untilFree } from './reason.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 /** Each session that is open, by its name. */
@@ -90,7 +91,46 @@ describe('who thinks', () => {
   })
 })
 
+describe('a talk that is on at another computer', () => {
+  it('has looks give way here until it is over, also when this Chief ends first', async () => {
+    expect(untilFree()).toBeUndefined()
+    brain.line({ talks: true })
+    let isFree = false
+    void untilFree()!.then(() => { isFree = true })
+    await pass(0)
+    expect(isFree).toBe(false)
+    // Said again, as after the devices started again, it is held once.
+    brain.line({ talks: true })
+    brain.line({ talks: false })
+    await pass(0)
+    expect([isFree, untilFree()]).toEqual([true, undefined])
+    brain.line({ talks: true })
+    await brain.close()
+    expect(untilFree()).toBeUndefined()
+  })
+})
+
 describe('what another computer wrote', () => {
+  it('waits here before this one has read what it is about, while the Chief that thinks is there; one that thinks has read it first', async () => {
+    const at = new Date(START).toISOString()
+    const decision = { t: at, kind: 'ship', machine: 'm1', message: 7, saw: sawOf({ at, text: 'Open it?' }), question: 'Open it?', options: ['Yes', 'No'], facts: [], spoken: 'Open it?', pick: 0, why: 'x', by: 'm' }
+    await there((book) => {
+      book.write('decisions', { ...decision, id: 'd1-bbb', agent: site.id })
+      // Of an agent that is not on this one's list yet.
+      book.write('decisions', { ...decision, id: 'd2-bbb', agent: 'new-one' })
+    })
+    expect(devices.lights.at(-1)).toBe(0)
+    brain.line({ thinks: false })
+    await pass(0)
+    expect(devices.lights.at(-1)).toBe(2)
+    brain.line({ thinks: true })
+    await pass(0)
+    expect(devices.lights.at(-1)).toBe(0)
+    reader.write(site, 'agent', 'Open it?')
+    await pass(1_000)
+    expect(devices.lights.at(-1)).toBe(1)
+  })
+
   it('is so here at once, and one that is answered there waits here no more', async () => {
     const message = reader.write(site, 'agent', 'Open it?')
     const decision = { id: 'd1-bbb', t: new Date(START).toISOString(), kind: 'ship', agent: site.id, machine: 'm1', message: 7, saw: sawOf(message), question: 'Open it?', options: ['Yes', 'No'], facts: [], spoken: 'Open it now?', pick: 0, why: 'x', by: 'm' }

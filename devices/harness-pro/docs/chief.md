@@ -137,7 +137,7 @@ Devices to Chief, as lines of the stream `{"type":"chief"}`, one open at a time:
 | `{"thinks":true,"from":"<ISO>"}` | Whether this computer's Chief is the one that thinks, and from when on: what is older was thought about elsewhere. |
 | `{"shared":true}` | Another computer's lines were written in Chief's files. |
 | `{"taken":"d142-k3f"}` | It is being answered on another computer. |
-| `{"talks":true}` | A talk is on at another computer, or no more: for as long, looks give way here too. |
+| `{"talks":true}` | Whether a talk is on at another computer: for as long, looks give way here too. Sent as the stream opens and on each change. |
 
 Chief to devices:
 
@@ -370,8 +370,8 @@ each of their own computers that is on. What agents wrote is not copied: every c
   there; `w`, when, never before the line it changes. A computer says how far it has each `on` and is given what comes after,
   in order, so a line sent twice is one. A decision's id ends in its computer's letters, `d142-k3f`: no two share one.
 - **A message's number is each computer's own**, as each counts what it read. So a decision says which message it `saw` by
-  its time and a digest of its words, and every computer finds it in what it read itself. Until it has read that agent, the
-  decision waits there unseen.
+  its time and a digest of its words, and every computer finds it in what it read itself. A Chief that rests shows it before
+  that, as the one that thinks has read it; one that thinks, once it has read that agent itself.
 
 **How it travels.** From devices process to devices process, sealed end to end, in the request their notices already take
 between the account's computers (`notice_post`, here with `{"chief":…}`). The core routes that by its name and reads nothing
