@@ -53,13 +53,15 @@ const uncut = <T>(said: T | Promise<T>, signal?: AbortSignal): Promise<T> => Pro
 
 /** Think over kept events. [looks]: what the looks make of an agent, by the text they were given. [check]: what the check
  *  of a choice writes. [answer]: what the session writes. */
-function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "settled": null, "why": "nothing"}', still = () => '{"is": "open"}', say = () => '', answer, ...more }: Partial<ThinkOptions> & {
+function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "settled": null, "why": "nothing"}', still = () => '{"is": "open"}', say = () => '', answer, by = 'the prompt', ...more }: Partial<ThinkOptions> & {
   looks?: (text: string, signal?: AbortSignal, onAnswer?: LookOptions['onAnswer']) => Answer[] | Looks | Promise<Answer[] | Looks>
   check?: (text: string) => string | Promise<string>
   /** What is said of a question after more was said. */
   still?: (text: string) => string | Promise<string>
   /** How a decision is said when no look said it as a person would. */
   say?: (text: string) => string | Promise<string>
+  /** By which prompt it looks. */
+  by?: string
   answer?: (batch: string, write: (soFar: string) => void) => Promise<string> | string
 } = {}) {
   const at = clock(of, START - 60 * MINUTE)
@@ -104,6 +106,7 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
   think = openThink({
     folder: mkdtempSync(join(folder, 'one-')), reader: at.reader, decisions, notes, session, log: (line) => logged.push(line), now: at.now, timed: false,
     ask: {
+      by,
       async look(text, options) {
         looked.push(text)
         const told = new Set<number>()
@@ -801,7 +804,7 @@ describe('for whoever watches', () => {
     think = openThink({
       folder, reader: at.reader, now: at.now, timed: false, log: () => {}, trace: (step) => `s${steps.push(step)}`,
       decisions: { all: () => [], get: () => undefined } as unknown as Decisions, notes: { page: () => '', rules: () => [] } as unknown as Notes,
-      session: { ask: async () => ({ text: 'x', tokens: 1, run }), close: async () => {} } as Session, ask: { look: async (_, { onAnswer }) => { for (const n of [1, 2, 3]) onAnswer?.(no, n); return { answers: [no, no, no], failed: [], runs: [] } }, check: async () => ({ text: '', ms: 1 }), still: async () => ({ text: '', ms: 1 }), say: async () => ({ text: '', ms: 1 }) },
+      session: { ask: async () => ({ text: 'x', tokens: 1, run }), close: async () => {} } as Session, ask: { by: '', look: async (_, { onAnswer }) => { for (const n of [1, 2, 3]) onAnswer?.(no, n); return { answers: [no, no, no], failed: [], runs: [] } }, check: async () => ({ text: '', ms: 1 }), still: async () => ({ text: '', ms: 1 }), say: async () => ({ text: '', ms: 1 }) },
     })
     at.go(START)
     await think.turn()
@@ -1020,6 +1023,65 @@ describe('by itself', () => {
     const second = start()
     await vi.advanceTimersByTimeAsync(MINUTE)
     expect([second.looked, second.asked]).toEqual([[], []])
+  })
+
+  // 124 agents were looked at anew after each restart of a day (2026-12-29).
+  it('looks at nothing again after a restart to which nobody has said more since, and goes on with what it cut short', async () => {
+    vi.useFakeTimers({ now: START + 30 * MINUTE })
+    const said: Record<string, Said[]> = {
+      done: [[-30, 'person', 'Go'], [0, 'agent', 'Done.']], one: [[-30, 'person', 'Go'], [1, 'agent', 'Blue it is, or not?']],
+      open: [[-30, 'person', 'Build it'], [2, 'agent', 'Live tonight?']], held: [[-30, 'person', 'Build it'], [3, 'agent', 'Live tonight, or later?']],
+      cut: [[-30, 'person', 'Go'], [4, 'agent', 'Done, too.']], busy: [[-30, 'person', 'Go'], [5, 'agent', 'Do you want the logo blue?'], [6, 'tool', 'Bash: ls']],
+      told: [[-30, 'person', 'Go'], [7, 'agent', 'Which one?']], more: [[-30, 'person', 'Go'], [8, 'agent', 'Half of it is done.']],
+    }
+    const looks = (text: string) => (agents(text)[0] === 'cut' ? new Promise<Answer[]>(() => {}) : three({ open: 3, held: 2, one: 1 }[agents(text)[0]!] ?? 0))
+    const check = (text: string) => (text.includes('held') ? '{"settled": {"agent": "open", "message": 1}, "why": "they said it there"}' : '{"same": ""}')
+    // A session that never answers: nothing is told, so by its own mark all would be new after the restart.
+    const never = () => new Promise<string>(() => {})
+    const first = open(kept(said), { ...live, folder, reader: clock(kept(said), Date.now()).reader, looks, check, answer: never })
+    // Stopped before two seconds are over, which is when it is written down else.
+    await vi.advanceTimersByTimeAsync(100)
+    expect(first.looked.flatMap(agents).sort()).toEqual(Object.keys(said).sort())
+    expect(first.made).toMatchObject([{ agent: 'open' }])
+    expect(think!.behind().agents).toBe(1)
+    await think!.close()
+    expect(statSync(join(folder, 'looks.json')).mode & 0o777).toBe(0o600)
+
+    // While it was not running one was answered, and one went on by itself.
+    const since = { ...said, told: [...said.told!, [31, 'person', 'The second one']] as Said[], more: [...said.more!, [31, 'tool', 'Bash: ls'], [32, 'agent', 'All of it is done.']] as Said[] }
+    vi.setSystemTime(START + 40 * MINUTE)
+    const second = open(kept(since), { ...live, folder, reader: clock(kept(since), Date.now()).reader, looks: () => three(0), check, decisions: first.decisions, answer: never })
+    await vi.advanceTimersByTimeAsync(50)
+    expect(second.looked.flatMap(agents).sort()).toEqual(['cut', 'more', 'told'])
+    expect(think!.behind()).toMatchObject({ agents: 0 })
+    // What was open is there once, and what was held back is not asked about again.
+    expect([first.made.length, second.made.length, second.checked.length]).toEqual([1, 0, 0])
+    expect(second.steps.filter((one) => one.kind === 'look' && one.agent === 'one').at(-1)).toMatchObject({ title: 'Looked at one: 1 of 3 would bring it, before the restart', code: ['Nobody wrote to it since these looks were taken, 29 Dec 14:30, before Chief started again. They hold, and no new ones are taken.', '1 of 3 would bring it, and it takes 2: Think hears of it as news.'] })
+    await vi.advanceTimersByTimeAsync(NEWS_MS)
+    // The session hears of each as if it had just been looked at.
+    expect(second.asked[0]).toContain('One look of 3 would bring this: a release')
+    expect(second.asked[0]).toContain('It has a choice for the person, which was not opened. Held back for held: it is settled already')
+  })
+
+  it('opens after a restart what the looks brought and the restart cut off, and counts one as read while another prompt looks anew', async () => {
+    vi.useFakeTimers({ now: START + MINUTE })
+    const of = kept({ shop: [[-30, 'person', 'Build it'], [0, 'agent', 'Live tonight?']], lead: [[-40, 'person', 'The shop goes live after the sale tonight'], [-1, 'agent', 'I will.']] })
+    const never = () => new Promise<string>(() => {})
+    const looks = (text: string) => three(text.includes('=== shop') ? 2 : 0)
+    const first = open(of, { ...live, folder, reader: clock(of, Date.now()).reader, looks, check: never, answer: never })
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(first.made).toEqual([])
+    await think!.close()
+    const second = open(of, { ...live, folder, reader: clock(of, Date.now()).reader, looks, answer: never })
+    await vi.advanceTimersByTimeAsync(50)
+    expect(second.looked).toEqual([])
+    expect(second.made).toMatchObject([{ agent: 'shop', message: 2 }])
+    await think!.close()
+
+    const third = open(of, { ...live, folder, reader: clock(of, Date.now()).reader, looks: () => new Promise(() => {}), by: 'another prompt', decisions: second.decisions })
+    await vi.advanceTimersByTimeAsync(50)
+    expect(third.looked.flatMap(agents).sort()).toEqual(['lead', 'shop'])
+    expect(think!.behind()).toMatchObject({ agents: 0 })
   })
 
   it('goes on after a restart where it stopped, and brings nothing twice', async () => {

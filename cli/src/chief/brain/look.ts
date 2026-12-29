@@ -3,6 +3,7 @@
  * to think, whether this is the person's to decide. How many of the three would bring it tells how sure it is
  * (measured on 99 real moments, 2026-12-29: one quick call without thinking caught 33 of 44, three with it 43).
  */
+import { createHash } from 'node:crypto'
 import { DECISION_KINDS, type DecisionKind, type Step } from '../types.js'
 import { prompt } from './prompts.js'
 import { LookFailed, reason, type LookAccess, type Reasoning } from './reason.js'
@@ -123,6 +124,8 @@ export const SAY_PROMPT = 'think-say'
 
 /** What Think asks the model itself, with no session. */
 export interface Asking {
+  /** Which model looks, with which prompt: what another made of a message is asked again. */
+  by: string
   look(text: string, options: LookOptions): Promise<Looks>
   /** Whether a choice is covered already (unseen.ts). Before every look that waits: the person's light waits for it, for a
    *  while. What it says after that counts all the same. */
@@ -134,6 +137,7 @@ export interface Asking {
 }
 
 export const asking = (access: LookAccess): Asking => ({
+  by: createHash('sha256').update(`${access.model}\n${prompt(LOOK_PROMPT)}`).digest('hex').slice(0, 12),
   look: (text, options) => lookAt(text, access, options),
   check: (text, signal, onWords) => reason({ system: prompt(CHECK_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true, onWords }),
   // Nothing waits for it but the light, which stays on until it says otherwise: it may take a look's time.

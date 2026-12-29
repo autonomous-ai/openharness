@@ -13,12 +13,14 @@
 import { join as path } from 'node:path'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteJson, jsonObject, readState } from '../../lib/secureState.js'
-import type { ChiefAgent, ChiefChange, ChiefMessage, Decision, Log, Reader, Trace } from '../types.js'
+import { sawOf } from '../shared/saw.js'
+import type { ChiefAgent, ChiefChange, ChiefMessage, ChiefState, Decision, Log, Reader, Trace } from '../types.js'
 import { bring, join, openFor, settles, type Seen } from './bring.js'
 import { invented, isOpen, unspeakable, yesAndNo } from './check.js'
 import type { Decisions } from './decisions.js'
 import { describe, flat, has, LEFT_OUT, shown, today, tokens } from './describe.js'
 import { CHECK_PROMPT, LOOK_PROMPT, LOOKS, SAY_PROMPT, STILL_PROMPT, type Answer, type Asking, type Run } from './look.js'
+import { openLookBook, type KeptLook } from './lookBook.js'
 import { findAgent, handles } from './names.js'
 import type { Notes } from './notes.js'
 import { freshPage, projects, sectionsOn, stamp } from './page.js'
@@ -151,6 +153,11 @@ interface Looked {
   /** The answers so far, and which of the three each is. */
   answers: Answer[]
   numbers: number[]
+  /** The message itself, and how its agent stood as it was looked at: Listen changes the agent in place. */
+  about?: ChiefMessage
+  state: ChiefState
+  /** Looks by an earlier prompt have said what they make of it, and count until these land. */
+  isKnown?: boolean
   /** All three have landed. */
   isWhole: boolean
   stop: AbortController
@@ -217,6 +224,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   /** The step in which each agent stopped last: what is made of it comes from there. */
   const stops = new Map<string, string>()
   const memory = openMemory()
+  /** What the looks made of each message, over a restart. The replay has none. */
+  const book = timed ? openLookBook({ folder, log, now }) : undefined
   const opened = now()
   /** The agents known at the start are being read. */
   let isReading = timed
@@ -334,6 +343,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       for (const l of looksAt(id)) drop(l)
       for (const map of [news, marks, circles, stops]) map.delete(id)
       memory.forget(id)
+      book?.forget(id)
       return
     }
     const circle = circling(id, messages)
@@ -409,6 +419,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     const isIn = (m: ChiefMessage) => m.from === 'tool' || has(text, m)
     l.shown = new Set(read.filter(isIn).map((m) => m.n))
     l.upTo = messages.at(-1)
+    l.about = messages.find((m) => m.n === l.message)
+    l.state = agent.state
     // Whether something settles it that there was no room for is asked once it is open.
     const left = messages.findIndex((m) => m.n > l.message && !isIn(m))
     l.known = messages.at(left < 0 ? -1 : left - 1)
@@ -418,7 +430,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
 
   const startLook = (agent: ChiefAgent, why: Looked['why'], message: number, cause?: string) => {
     const l: Looked = {
-      agent, message, why, cause, shown: new Set(), answers: [], numbers: [], isWhole: false, stop: new AbortController(), done: Promise.resolve(), isTheirs: false, over: false, isDone: false, code: [],
+      agent, message, why, cause, shown: new Set(), answers: [], numbers: [], isWhole: false, state: agent.state, stop: new AbortController(), done: Promise.resolve(), isTheirs: false, over: false, isDone: false, code: [],
     }
     const signal = AbortSignal.any([l.stop.signal, stop.signal])
     looks.set(keyOf(agent.id, message), l)
@@ -435,10 +447,53 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     })
   }
 
+  /** What the looks made of this message before Chief started again, as long as nobody wrote to its agent since. */
+  const before = async ({ agent, message, why }: Looked): Promise<KeptLook | undefined> => {
+    if (!book || (why !== 'stopped' && why !== 'asks')) return undefined
+    const { id, answered, state } = agent
+    const about = (await reader.read(id, { before: message + 1, limit: 1 })).find((m) => m.n === message)
+    const had = about && book.find(id, sawOf(about))
+    if (!had || (why === 'stopped' && had.state !== state)) return undefined
+    const [word] = answered > message ? await reader.read(id, { before: answered + 1, limit: 1 }) : []
+    return word && word.at > had.upTo ? undefined : had
+  }
+
+  /** Written down for the next start: what all three made of it, and what became of it. */
+  const keep = (l: Looked): void => {
+    if (!book || !l.about || !l.upTo || l.answers.length < LOOKS || (l.why !== 'stopped' && l.why !== 'asks')) return
+    book.put(l.agent.id, { saw: sawOf(l.about), upTo: l.upTo.at, state: l.state, answers: l.answers, numbers: l.numbers, ...(l.note && { note: l.note }), by: ask.by, ...(l.step && { step: l.step }), at: new Date(now()).toISOString() })
+  }
+
+  /** Those looks hold: none is taken. What they would bring is open or was held back by now, or it opens here. */
+  const takeOver = async (l: Looked, had: KeptLook, signal: AbortSignal): Promise<void> => {
+    const { agent } = l
+    l.answers = had.answers
+    l.numbers = had.numbers
+    l.isWhole = true
+    const yes = would(l).length
+    const isThere = had.note !== undefined || decisions.all().some((d) => [d, ...d.also ?? []].some((side) => side.agent === agent.id && side.message === l.message))
+    l.code = [`Nobody wrote to it since these looks were taken, ${stamp(had.at)}, before Chief started again. They hold, and no new ones are taken.`, ...lookRules({ would: yes, of: LOOKS, failed: [], again: false, need: AGREE })]
+    l.step = trace({ kind: 'look', title: `${lookTitle(nameOf(agent), yes, LOOKS)}, before the restart`, agent: agent.id, ...from(l.cause ?? stops.get(agent.id), had.step), code: l.code })
+    if (!isTheirs(l)) return
+    if (isThere) {
+      l.isTheirs = l.over = true
+      l.note = had.note
+      return
+    }
+    await lookText(l)
+    if (signal.aborted) return
+    await theirs(l, yes === LOOKS ? Promise.resolve() : new Promise(() => {}), signal)
+    keep(l)
+  }
+
   const lookAtIt = async (l: Looked, signal: AbortSignal): Promise<void> => {
     const { agent, why } = l
     const began = Date.now()
     const name = nameOf(agent)
+    const had = await before(l)
+    if (signal.aborted) return
+    if (had?.by === ask.by) return takeOver(l, had, signal)
+    l.isKnown = had !== undefined
     /** All three landed, and each would bring it: nothing is waited for. */
     let sure: () => void = () => {}
     const isSure = new Promise<void>((done) => { sure = done })
@@ -497,7 +552,9 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       seen.lying[agent.id] = agent.last
       save()
     }
+    keep(l)
     await opening
+    if (l.note) keep(l)
     // Nothing was new, so there is no news to tell.
     if (why === 'again' && looks.get(keyOf(agent.id, l.message)) === l) looks.delete(keyOf(agent.id, l.message))
   }
@@ -988,7 +1045,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   return {
     fresh: () => { isFresh = true },
     behind() {
-      const agents = new Set([...looks.values()].filter((l) => !l.isWhole && l.why !== 'again').map((l) => l.agent.id)).size
+      const agents = new Set([...looks.values()].filter((l) => !l.isWhole && !l.isKnown && l.why !== 'again').map((l) => l.agent.id)).size
       return { agents, starting: isReading || (timed && now() - opened < STARTING_MS && reader.machines().length > 1), ...(mute && { since: mute }) }
     },
     async stillWaits(id, ms) {
@@ -1019,11 +1076,14 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     },
     close: async () => {
       stop.abort()
+      // First: a stop may be cut short while the session ends.
+      book?.close()
       unfollow()
       clearInterval(again)
       for (const w of weighed.values()) clearTimeout(w.timer)
       clearTimeout(timer)
       await Promise.all([running?.catch(() => {}), ...later, ...[...looks.values()].map((l) => l.done), ...[...weighed.values()].map((w) => w.running)])
+      book?.close()
     },
   }
 }

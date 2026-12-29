@@ -182,6 +182,9 @@ Chief to devices:
   asks it once more in the same words, until it has stood so for half an hour. A look is about one message, so each message
   in which an agent asks something while it works on is looked at too, and one under way is taken anew when somebody writes to
   the agent, with those words in it.
+- **Looks are kept over a restart** (`brain/lookBook.ts`), about a message by its time and words. While nobody wrote to its agent
+  since, what they made of it holds, and none is taken again: Chief knows in seconds what waits. Those of an earlier prompt
+  count until new ones have landed.
 - **Opening a decision** (`brain/think.ts`, `brain/bring.ts`). Two of the three would bring it: it is the person's, and
   opens within seconds of the agent's stop. With all three it opens at once. With two it opens once it is checked, or after
   10 s, and the check begins at the second yes. Code opens it in the best of the looks' words, held to `brain/check.ts`: the agent's own
@@ -322,6 +325,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `state.json`: computers and agents, no model involved | on each change | under 100 KB | replaced |
 | `page.md`: what matters now, a time on every line | by Think | 8 KB | replaced; a line after three days |
 | `read.json`: the last message of each agent that Think was told | after each time | under 100 KB | replaced |
+| `looks.json`: what the three looks made of each agent's last messages | as they land, every two seconds at most | about 3 KB an agent | after a day, or as the agent is purged |
 | `rules.jsonl`: how the person wants things done, in their words, a line each time one is kept or dropped | when they say so | 200 bytes each | kept: the newest word on a rule stands |
 | `rules.md`: the rules that hold, for the person to read and change; `rules.was`: how Chief wrote it last | with each | 8 KB | replaced |
 | `settings.jsonl`: each Pro's loudness, by a digest of its mac | as they ask for another | 120 bytes each | kept |
