@@ -50,7 +50,7 @@ class LoopbackPort implements CablePort {
   of(prefix: string) { return this.sent.filter(({ t }) => String(t).startsWith(prefix)) }
 }
 
-const PRO = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.40', proto: 3, board: 'pro', hw: 'harness-pro', swarms: 'members-v1', wake: 'v1', glass: 'v1', chief: 'v3' }
+const PRO = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.40', proto: 3, board: 'pro', hw: 'harness-pro', swarms: 'members-v1', wake: 'v1', glass: 'v1', chief: 'v4' }
 const without = ({ chief: _chief, ...hello }: typeof PRO) => hello
 const says = (transcript: string, fallback = false): Transcription => ({ transcript, fallback })
 const WORDS = 'open it to everyone but not europe yet'
@@ -105,7 +105,7 @@ async function plugged(over: Partial<CableHost> = {}, chief: ReturnType<typeof d
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)) }
 
 describe('which boards are told of Chief', () => {
-  it('a Pro that says v3 is, right after its welcome, and Chief\'s process starts', async () => {
+  it('a Pro that says v4 is, right after its welcome, and Chief\'s process starts', async () => {
     const { port, greet, start, states, logged, volumes } = await plugged()
     await greet()
     const kinds = port.sent.map(({ t }) => t)
@@ -119,9 +119,9 @@ describe('which boards are told of Chief', () => {
 
   it.each<[string, Record<string, unknown>]>([
     ['a Pro that does not say it', without(PRO)],
-    ['a Pro from before, which said v2', { ...PRO, chief: 'v2' }],
+    ['a Pro from before, which takes a clip whole alone', { ...PRO, chief: 'v3' }],
     ['a Max', { ...PRO, board: 'max', hw: 'harness-max' }],
-    ['a round dial', { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.7', proto: 3, chief: 'v3' }],
+    ['a round dial', { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.7', proto: 3, chief: 'v4' }],
   ])('%s sees no change at all: every frame and every line is what a computer without Chief gives it', async (_name, hello) => {
     const run = async (chief: ReturnType<typeof deskOf> | null) => {
       const one = await plugged({}, chief)
@@ -287,7 +287,7 @@ describe('what the person says to Chief', () => {
     port.say({ t: 'voice.begin', agentId: 'a1', lang: 'en', sr: 16_000, uploadId: 'u1' })
     expect(desk.say({ id: 1, text: 'Hello.', listen: false })).toBe(false)
     port.say({ t: 'voice.abort', uploadId: 'u1' })
-    expect(desk.say({ id: 1, text: 'Hello.', listen: false })).toBe(true)
+    expect(desk.say({ id: 2, text: 'Hello.', listen: false })).toBe(true)
   })
 })
 
@@ -338,7 +338,7 @@ describe('a clip through the session', () => {
     await vi.waitFor(() => expect(lines).toEqual([{ speaks: { id: 41, voice: expect.any(Number), began: expect.any(Number) } }, { said: { id: 41, ok: true } }]))
     expect(port.of('chief.say')).toEqual([{ t: 'chief.say', id: 41, answer: false, listen: true }])
     expect(port.sound.map((packet) => [packet.readUInt32LE(0), packet.readUInt32LE(4), packet.readUInt32LE(8), packet.length])).toEqual([
-      [41, 0, 9_000, 4_108], [41, 4_096, 9_000, 4_108], [41, 8_192, 9_000, 820],
+      [41, 0, 0, 4_108], [41, 4_096, 0, 4_108], [41, 8_192, 9_000, 820],
     ])
     expect(Buffer.concat(port.sound.map((packet) => packet.subarray(12))).equals(loud(sound))).toBe(true)
   })

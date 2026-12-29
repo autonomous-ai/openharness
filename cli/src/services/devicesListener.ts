@@ -1228,10 +1228,11 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefLight' | 'chiefSay
     chiefSay: {
       maxBytes: CHIEF_TEXT_MAX_BYTES,
       perSecond,
-      handle: ({ id, text, answers, listen }) => {
-        if (typeof id !== 'number' || !Number.isInteger(id) || id < 1 || id > CHIEF_CLIP_ID_MAX || !isChiefText(text)
-          || (answers !== undefined && (typeof answers !== 'string' || answers === '')) || typeof listen !== 'boolean') return REFUSED
-        return chief.say({ id, text, ...(answers !== undefined && { answers }), listen }) ? { ok: true } : NOT_NOW
+      handle: ({ id, text, answers, listen, more }) => {
+        // The last piece of a clip may have no text.
+        if (typeof id !== 'number' || !Number.isInteger(id) || id < 1 || id > CHIEF_CLIP_ID_MAX || (text !== '' && !isChiefText(text))
+          || (answers !== undefined && (typeof answers !== 'string' || answers === '')) || typeof listen !== 'boolean' || (more !== undefined && more !== true)) return REFUSED
+        return chief.say({ id, text, ...(answers !== undefined && { answers }), listen, ...(more && { more }) }) ? { ok: true } : NOT_NOW
       },
     },
     chiefEnd: {

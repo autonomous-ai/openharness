@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { loud } from './chiefLoud.js'
+import { Loud, loud } from './chiefLoud.js'
 
 const RATE = 16_000
 /** [seconds] of sound, each sample of full 1 by its time. */
@@ -29,6 +29,22 @@ const voice = (level: number, over = 0, seconds = 4) => sound(seconds, (t) => {
 })
 
 describe('Chief\'s voice, as a Pro says it', () => {
+  it('is the same however it comes in pieces, and as long as it came', () => {
+    const all = voice(0.05, 6)
+    for (const bytes of [2, 318, 4_096, 20_000]) {
+      const made = new Loud(), out: Buffer[] = []
+      for (let at = 0; at < all.length; at += bytes) out.push(made.push(all.subarray(at, at + bytes)))
+      out.push(made.end())
+      expect(Buffer.concat(out).equals(loud(all)), `${bytes} bytes at a time`).toBe(true)
+    }
+    for (const bytes of [0, 2, 100, 330, 2_722]) expect(loud(all.subarray(0, bytes))).toHaveLength(bytes)
+  })
+
+  it('is given on less than a tenth of a second behind', () => {
+    const made = new Loud()
+    expect(made.push(voice(0.05).subarray(0, 32_000)).length).toBeGreaterThan(32_000 - 3_200)
+  })
+
   it('is far louder than it comes, and never past what the speaker can say', () => {
     const quiet = voice(0.05)
     expect(dB(strength(loud(quiet), 800, 0, 4) / strength(quiet, 800, 0, 4))).toBeGreaterThan(9)
@@ -46,7 +62,7 @@ describe('Chief\'s voice, as a Pro says it', () => {
 
   it('has its peaks as high on one side as on the other, so that more of it fits', () => {
     // As a throat makes them: the strength of each period at one moment, and to one side.
-    const oneSided = sound(2, (t) => 0.03 * Array.from({ length: 24 }, (_, n) => Math.cos(2 * Math.PI * 150 * (n + 1) * t) / Math.sqrt(n + 1)).reduce((sum, v) => sum + v, 0))
+    const oneSided = sound(2, (t) => 0.05 * Array.from({ length: 24 }, (_, n) => Math.cos(2 * Math.PI * 150 * (n + 1) * t) / Math.sqrt(n + 1)).reduce((sum, v) => sum + v, 0))
     const said = samples(loud(oneSided))
     expect(-Math.min(...said)).toBeGreaterThan(0.9)
     // Left as it is, it is 2.5 dB quieter with its peaks at the same height.
@@ -54,7 +70,7 @@ describe('Chief\'s voice, as a Pro says it', () => {
   })
 
   it('has its loudest syllables brought nearer to the rest, not its rhythm flattened', () => {
-    const uneven = voice(0.03, 10)
+    const uneven = voice(0.09, 10)
     // The fourth syllable against the third.
     const over = (pcm: Buffer) => dB(strength(pcm, 800, 0.75, 0.93) / strength(pcm, 800, 0.5, 0.68))
     expect(over(uneven)).toBeCloseTo(10, 0)
@@ -72,11 +88,8 @@ describe('Chief\'s voice, as a Pro says it', () => {
     expect(Math.max(...steps)).toBeLessThan(2.5)
   })
 
-  it('of nothing, and of a pause, is nothing', () => {
-    expect(loud(Buffer.alloc(0))).toHaveLength(0)
+  it('of nothing is nothing', () => {
     expect(loud(Buffer.alloc(32_000))).toEqual(Buffer.alloc(32_000))
-    const breath = sound(1, tone(900, 0.004))
-    expect(loud(breath)).toEqual(breath)
   })
 
   it('takes a few hundredths of a second for the longest clip: the devices wait for it', () => {

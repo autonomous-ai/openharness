@@ -103,6 +103,22 @@ describe('the stream', () => {
     expect(lines.slice(2)).toEqual([GONE])
   })
 
+  it('a clip that comes in pieces is told once, also when what adds to it is not taken', async () => {
+    vi.useFakeTimers()
+    const { client, opens, lines, refuse, told } = byHand()
+    client.openChief((line) => lines.push(line))
+    expect(await client.chiefSay({ id: 7, text: 'One.', listen: false, more: true })).toBe(true)
+    expect(await client.chiefSay({ id: 7, text: 'Two.', listen: false, more: true })).toBe(true)
+    expect(told).toEqual([{ type: 'chiefSay', id: 7, text: 'One.', listen: false, more: true }, { type: 'chiefSay', id: 7, text: 'Two.', listen: false, more: true }])
+    refuse()
+    expect(await client.chiefSay({ id: 7, text: '', listen: true })).toBe(false)
+    lines.length = 0
+    // The devices went before they told its end.
+    opens[0]!.end()
+    await settled()
+    expect(lines).toEqual([{ said: { id: 7, ok: false } }, GONE])
+  })
+
   it('a clip the devices did not take is never told', async () => {
     vi.useFakeTimers()
     const { client, opens, lines, refuse } = byHand()

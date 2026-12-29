@@ -753,7 +753,7 @@ export interface CableHost {
   /** This computer's offset from UTC in minutes east, and whether it writes 24-hour time, read for a dial that says
    *  `clock` alone. Absent: no dial is sent one. */
   localClock?(): { offsetMin: number; h24: boolean }
-  /** Chief on this computer (devices/harness-pro/docs/chief.md), for a Pro that says `chief: v3`. Absent: it says nothing of
+  /** Chief on this computer (devices/harness-pro/docs/chief.md), for a Pro that says `chief: v4`. Absent: it says nothing of
    *  Chief to any board. */
   readonly chief?: ChiefDesk
   /**
@@ -1137,7 +1137,7 @@ export class CableSession {
   private glassOn = false
   /** This port's welcome named `ask` (#5643): its Pro's asks are taken from then on. */
   private asksOn = false
-  /** `chief: v3` from a Pro, on a host that has Chief (chiefPro.ts). */
+  /** `chief: v4` from a Pro, on a host that has Chief (chiefPro.ts). */
   private chief?: ChiefPro
   /** When each agent was last asked, by performance.now(), within ASK_REPEAT_MS, and Infinity while its words are on their
    *  way: a repeat is dropped. */
@@ -2992,10 +2992,10 @@ export class CableSession {
     }
   }
 
-  /** A Pro that says `chief: v3` on a computer that has Chief is told so after each welcome; one that greets anew starts
+  /** A Pro that says `chief: v4` on a computer that has Chief is told so after each welcome; one that greets anew starts
    *  from nothing. Never awaited: the greeting's own order must not wait on it. */
   private greetChief(msg: Message, keepalive: boolean): void {
-    const desk = msg.board === 'pro' && msg.chief === 'v3' ? this.host.chief : undefined
+    const desk = msg.board === 'pro' && msg.chief === 'v4' ? this.host.chief : undefined
     if (!desk || !keepalive) this.endChief()
     if (!desk) return
     this.chief ??= desk.connect({

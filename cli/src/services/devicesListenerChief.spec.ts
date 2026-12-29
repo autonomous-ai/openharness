@@ -160,7 +160,11 @@ describe('Chief\'s messages', () => {
     const { did, handlers } = acts()
     expect(handle(handlers.chiefSay, { ...CLIP, extra: 'x' })).toEqual({ ok: true })
     expect(handle(handlers.chiefSay, { ...CLIP, answers: 'v1', id: CHIEF_CLIP_ID_MAX })).toEqual({ ok: true })
-    expect(did.say.mock.calls).toEqual([[{ id: 7, text: 'Open it?', listen: true }], [{ id: CHIEF_CLIP_ID_MAX, text: 'Open it?', answers: 'v1', listen: true }]])
+    // One that goes on, and its end, which may have no text.
+    expect(handle(handlers.chiefSay, { ...CLIP, more: true })).toEqual({ ok: true })
+    expect(handle(handlers.chiefSay, { ...CLIP, text: '' })).toEqual({ ok: true })
+    expect(did.say.mock.calls).toEqual([[{ id: 7, text: 'Open it?', listen: true }], [{ id: CHIEF_CLIP_ID_MAX, text: 'Open it?', answers: 'v1', listen: true }],
+      [{ id: 7, text: 'Open it?', listen: true, more: true }], [{ id: 7, text: '', listen: true }]])
     did.say.mockReturnValue(false)
     expect(handle(handlers.chiefSay, CLIP)).toBe(NOT_NOW)
   })
@@ -169,7 +173,7 @@ describe('Chief\'s messages', () => {
     ['no id', { id: undefined }], ['an id of 0', { id: 0 }], ['half an id', { id: 1.5 }], ['an id in words', { id: '7' }],
     ['an id past what a Pro reads', { id: CHIEF_CLIP_ID_MAX + 1 }], ['no text', { text: undefined }], ['an empty text', { text: ' \n' }],
     ['a text too long', { text: 'a'.repeat(CHIEF_TEXT_MAX + 1) }], ['an empty answer', { answers: '' }], ['an answer that is no id', { answers: 7 }],
-    ['no word on listening', { listen: undefined }],
+    ['no word on listening', { listen: undefined }], ['a word on more that is no yes', { more: false }],
   ])('a clip with %s is refused', (_name, over) => {
     const { did, handlers } = acts()
     expect(handle(handlers.chiefSay, { ...CLIP, ...over })).toBe(REFUSED)

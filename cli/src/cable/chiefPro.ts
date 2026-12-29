@@ -1,6 +1,6 @@
 /**
  * Chief at the computer's end of a Harness Pro (devices/harness-pro/docs/chief.md, "On the cable"): its frames each way,
- * and the clip Chief speaks, byte by byte. One ChiefPro a Pro that said `chief: v3`, made by its session
+ * and the clip Chief speaks, byte by byte. One ChiefPro a Pro that said `chief: v4`, made by its session
  * (cableSession.ts); one ChiefDesk for them all, between them and Chief's process (services/devicesListener.ts). Every
  * other board, and a Pro that does not say it, never reaches this file.
  *
@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto'
 import type { ChiefClip, ChiefLine, VoiceAccess } from '../chief/types.js'
 import { errorKind } from '../lib/log.js'
-import { speech } from './chiefSpeech.js'
+import { Speech } from './chiefSpeech.js'
 import { percentOf } from './chiefVolume.js'
 
 /** Whom a Pro names when the person talks to Chief: no agent has this id. */
@@ -29,8 +29,8 @@ const PLAYED_MS = 5_000
 const THINK_MS = 60_000
 /** How long a microphone that Chief's words opened waits for a first sound, as the Pro has it (`CHIEF_LISTEN_MS`). */
 const LISTEN_MS = 20_000
-/** A voice that has not said it all by now is given up: it takes a second or two. */
-const VOICE_MS = 20_000
+/** How long the next piece of a clip may take to come. Chief makes a sentence in a second or two. */
+const NEXT_MS = 15_000
 /** A Pro set quiet says so after each `chief.ready`, at once. One that has not by then is not: it started again. */
 const QUIET_SAID_MS = 2_000
 /** The most small lights and waiting decisions a Pro draws. */
@@ -143,8 +143,14 @@ export class ChiefDesk {
 
   /** Whether a Pro took the clip: the one it answers, the one just touched, else any Chief may speak on. */
   say(clip: ChiefClip): boolean {
+    const on = [...this.pros].find((pro) => pro.says === clip.id)
+    if (on) return on.add(clip)
+    // What was still to come of a clip that is over goes with it.
+    if (clip.id === this.newest) return false
+    this.newest = clip.id
     return [...this.pros].sort((a, b) => Number(b.thinks) - Number(a.thinks)).some((pro) => pro.say(clip))
   }
+  private newest: number | undefined
 
   /** How loud Chief speaks on the Pro the person spoke to, or on each when they spoke to none. [level]: from the next clip
    *  on, and kept. None with no Pro. */
@@ -206,6 +212,12 @@ export class ChiefDesk {
 interface Clip {
   id: number
   stop: AbortController
+  /** The microphone opens after it, as its last piece says. */
+  listen: boolean
+  /** Its last piece came. */
+  isWhole: boolean
+  /** A piece of it, for the voice. */
+  add(text: string, isLast: boolean): void
   /** The Pro's word on its bytes, and on its end. */
   acked(held: number): void
   played(ok: boolean): void
@@ -229,6 +241,8 @@ export class ChiefPro {
   }
 
   get thinks(): boolean { return this.thinking !== undefined }
+  /** The clip it says, by its id. */
+  get says(): number | undefined { return this.clip?.id }
 
   // ── what the Pro shows ────────────────────────────────────────────────────────────────────────────────────────
 
@@ -407,12 +421,14 @@ export class ChiefPro {
 
   // ── the clip ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-  /** Takes a clip the Pro would take now. What came of it is told on Chief's line, once. */
+  /** Takes a clip the Pro would take now, or its first piece. What came of it all is told on Chief's line, once. */
   say(clip: ChiefClip): boolean {
-    if (!this.takes(clip)) return false
-    const mine: Clip = { id: clip.id, stop: new AbortController(), acked: () => {}, played: () => {} }
+    if (!clip.text || !this.takes(clip)) return false
+    const pieces: Array<[text: string, isLast: boolean]> = []
+    const mine: Clip = { id: clip.id, stop: new AbortController(), listen: clip.listen, isWhole: false, add: (...piece) => { pieces.push(piece) }, acked: () => {}, played: () => {} }
     this.clip = mine
-    void this.speak(mine, clip).then((ok) => {
+    this.add(clip)
+    void this.speak(mine, pieces).then((ok) => {
       if (this.clip === mine) {
         this.clip = undefined
         // An answer that was not heard leaves the light thinking, or holding half a clip: both end with this.
@@ -421,6 +437,16 @@ export class ChiefPro {
       this.desk.tell({ said: { id: clip.id, ok } })
       // Left unhandled, a throw here would end the whole devices process.
     }).catch((error: unknown) => this.port.log(`chief: clip · ${errorKind(error)}`))
+    return true
+  }
+
+  /** A piece of the clip it says: false after the last. */
+  add({ text, listen, more }: ChiefClip): boolean {
+    const { clip } = this
+    if (!clip || clip.isWhole) return false
+    clip.listen = listen
+    clip.isWhole = !more
+    clip.add(text, !more)
     return true
   }
 
@@ -439,43 +465,55 @@ export class ChiefPro {
     this.clip = undefined
   }
 
-  /** Never rejects. */
-  private async speak(clip: Clip, { text, listen }: ChiefClip): Promise<boolean> {
+  /** Whether all of it was heard. Never rejects. */
+  private async speak(clip: Clip, pieces: ReadonlyArray<[text: string, isLast: boolean]>): Promise<boolean> {
     const { signal } = clip.stop
     const answer = this.thinking !== undefined
     const asked = performance.now()
+    const since = (at: number): number => Math.round(at - asked)
     try {
       const voice = await this.desk.voice()
       if (!voice || signal.aborted) return false
-      const said = await speech(voice, text, AbortSignal.any([signal, AbortSignal.timeout(VOICE_MS)]))
-      if (!said) {
-        this.port.log('chief: not said · its first sentence is longer than a clip')
-        return false
+      let grew = (): void => {}
+      const speech = new Speech(voice, signal, () => grew())
+      let next: NodeJS.Timeout | undefined
+      clip.add = (text, isLast) => {
+        clearTimeout(next)
+        // Chief went on to something else: what is said ends here.
+        if (!isLast) next = setTimeout(() => { clip.isWhole = true; speech.say('', true) }, NEXT_MS)
+        speech.say(text, isLast)
       }
-      const made = performance.now()
-      const played = await this.play(clip, said.pcm, { answer, listen }, () => {
-        this.desk.tell({ speaks: { id: clip.id, voice: Math.round(made - asked), began: Math.round(performance.now() - asked) } })
-      })
-      this.port.log(`chief: clip ${(said.pcm.length / 32_000).toFixed(1)}s${said.whole ? '' : ' · its last sentences left out'} · voice ${Math.round(made - asked)}ms · ${played}`)
+      for (const piece of pieces) clip.add(...piece)
+      let first: number | undefined
+      const played = await this.play(clip, speech, answer, (more) => { grew = more }, () => {
+        first = performance.now()
+        this.desk.tell({ speaks: { id: clip.id, voice: since(speech.began ?? first), began: since(first) } })
+      }).finally(() => clearTimeout(next))
+      if (speech.fault !== undefined && !signal.aborted) this.port.log(`chief: not all said · ${errorKind(speech.fault)}`)
+      this.port.log(`chief: clip ${(speech.length / 32_000).toFixed(1)}s${speech.isWhole ? '' : ' · not all of it'}${first === undefined ? '' : ` · voice ${since(speech.began ?? first)}ms, there ${since(first)}ms`} · ${played}`)
       if (played !== 'played') return false
-      this.listens = listen ? performance.now() + LISTEN_MS : 0
-      return true
+      this.listens = clip.listen ? performance.now() + LISTEN_MS : 0
+      return speech.isWhole
     } catch (error) {
       if (!signal.aborted) this.port.log(`chief: not said · ${errorKind(error)}`)
       return false
     }
   }
 
-  /** The clip to the Pro, a frame at a time, and what became of it, in the log's words. */
-  private async play(clip: Clip, pcm: Buffer, how: { answer: boolean; listen: boolean }, began: () => void): Promise<string> {
+  /** The clip to the Pro as it is made, a frame at a time, and what became of it, in the log's words. [heed] is given what
+   *  to call as there is more of it. */
+  private async play(clip: Clip, speech: Speech, answer: boolean, heed: (grew: () => void) => void, began: () => void): Promise<string> {
     const { id, stop: { signal } } = clip
     let held = 0
+    /** The Pro has the whole clip, and its length. */
+    let isHeld = false
+    let last = false
     let over: string | undefined
     let wake = (): void => {}
     let soon = (): void => {}
-    /** Until the Pro says something new, or [ms]. */
-    const word = (ms: number): Promise<void> => new Promise((resolve) => {
-      let timer = setTimeout(resolve, ms)
+    /** Until the Pro says something new, there is more to send, or [ms]. */
+    const word = (ms?: number): Promise<void> => new Promise((resolve) => {
+      let timer = ms === undefined ? undefined : setTimeout(resolve, ms)
       wake = () => {
         clearTimeout(timer)
         resolve()
@@ -485,49 +523,71 @@ export class ChiefPro {
         timer = setTimeout(resolve, AGAIN_MS)
       }
     })
+    let isIdle = false
+    heed(() => { if (isIdle) wake() })
     const end = (what: string): void => {
       over ??= what
       wake()
     }
     clip.acked = (at) => {
-      if (at === -1) end('refused')
+      if (at === -1) return end('refused')
+      // A late word: only its end is waited for.
+      if (isHeld) return
+      if (last && at === speech.length) isHeld = true
       // No more than before: its speaker still has the last clip, or this is the late word on a frame sent twice. Waited
       // on a moment more, so the second does not have the next frame sent twice too.
-      else if (at === held && held < pcm.length) soon()
-      // Where to go on, also when that is less than was sent.
-      else if (at > held && at <= pcm.length) {
-        if (!held) began()
+      else if (at <= held) { if (at === held && held < speech.length) soon(); return }
+      else if (at > speech.length) return
+      if (at > held) {
+        // It speaks from here on, or in a moment: it thinks no more.
+        if (!held) { began(); this.settle() }
+        // Where to go on, also when that is less than was sent.
         held = at
-        wake()
       }
+      wake()
     }
     clip.played = (ok) => end(ok ? 'played' : 'not played')
     signal.addEventListener('abort', () => end('cut'), { once: true })
     if (signal.aborted) return 'cut'
 
-    if (!await this.port.send({ t: 'chief.say', id, ...how })) return 'not sent'
-    let moved = performance.now()
-    while (held < pcm.length && !over) {
-      const from = held
+    /** As the Pro was told. */
+    let listen: boolean | undefined
+    let moved = 0
+    while (!isHeld && !over) {
+      if (held === speech.length && !speech.isOver) {
+        isIdle = true
+        await word()
+        isIdle = false
+        moved = performance.now()
+        continue
+      }
+      // The voice made nothing at all.
+      if (speech.length === 0) return 'no sound'
+      const from = held, to = Math.min(from + PART_BYTES, speech.length)
+      last = speech.isOver && to === speech.length
+      // Once there is sound, and again if its last piece says otherwise.
+      if (listen === undefined || (last && clip.listen !== listen)) {
+        if (listen === undefined) moved = performance.now()
+        listen = clip.listen
+        if (!await this.port.send({ t: 'chief.say', id, answer, listen })) return 'not sent'
+      }
       // Listening before it is written: the word on it can come before the write's own end.
       const next = word(ACK_MS)
-      await this.port.sound(frameOf(id, from, pcm))
+      await this.port.sound(frameOf(id, from, last ? speech.length : 0, speech.pcm.subarray(from, to)))
       await next
       if (held > from) moved = performance.now()
-      else if (!over && performance.now() - moved >= STILL_MS) return 'not taken'
+      else if (!isHeld && !over && performance.now() - moved >= STILL_MS) return 'not taken'
     }
-    // The Pro has all of it, and speaks: it thinks no more. A short clip can be over before its last frame's word is read.
-    if (held === pcm.length) this.settle()
-    if (!over) await word(pcm.length / 32 + PLAYED_MS)
+    if (!over) await word(speech.length / 32 + PLAYED_MS)
     return over ?? 'not heard of again'
   }
 }
 
-/** `u32 id, u32 offset, u32 total`, then the sound from [offset]. */
-function frameOf(id: number, offset: number, pcm: Buffer): Buffer {
+/** `u32 id, u32 offset, u32 total`, 0 while that is not known, then the sound from [offset]. */
+function frameOf(id: number, offset: number, total: number, sound: Buffer): Buffer {
   const head = Buffer.alloc(12)
   head.writeUInt32LE(id, 0)
   head.writeUInt32LE(offset, 4)
-  head.writeUInt32LE(pcm.length, 8)
-  return Buffer.concat([head, pcm.subarray(offset, offset + PART_BYTES)])
+  head.writeUInt32LE(total, 8)
+  return Buffer.concat([head, sound])
 }

@@ -1,27 +1,27 @@
 /**
  * Chief's voice as loud as a Harness Pro's small speaker can say it across an office, and still one that is good to hear
  * all day (devices/harness-pro/docs/chief.md). It comes quiet, a few syllables far over the rest, and with a low part that
- * the speaker does not play but that takes the room of what it does.
+ * the speaker does not play but that takes the room of what it does. It is made loud as it comes, 85 ms behind.
  *
  * Measured on Chief's own voice, two clips in English and two in Vietnamese, all at one peak, by BS.1770 behind a filter that
  * falls off under 300 Hz as such a speaker does (2026-12-29): as it comes -19.5 LUFS, only raised and its peaks held -15.2,
- * so -12.3. The low part taken out gives most of it; the phase turned, 0.4; loud syllables ridden down, 0.5, and with it
+ * so -12.4. The low part taken out gives most of it; the phase turned, 0.4; loud syllables ridden down, 0.5, and with it
  * the peaks are held by 6 dB at most where they were by 9, which one hears.
  */
 
 const RATE = 16_000
-/** Of a full 1: how loud speech is made. */
-const LOUD_RMS = 0.33
-const GAIN_MAX = 10
+/** How loud this voice speaks by itself once it is filtered, of a full 1: -21.6 to -24 dB in those clips. */
+const LEVEL = 0.075
+/** What raises it to -9.6 dB: 13 to 15.6 dB in those clips. One gain, whatever is said: a new voice has its own. */
+const GAIN = 5
 const PEAK = 0.98
-/** Quieter than this a stretch is a pause, and says nothing of how loud the voice is. */
-const FLOOR = 0.01
 /** 10 ms. */
 const BLOCK = 160
 /** A syllable's loudness is that of the 60 ms on each side of a place. One over the voice's own is brought half way back. */
 const SYLLABLE_BLOCKS = 6
 /** The gain gives way this many samples before a peak that would not fit, and as slowly after it: 5 ms, so nothing clicks. */
 const AHEAD = 80
+const AROUND = 2 * AHEAD + 1
 
 /** `b0 b1 b2 a1 a2` of a second-order filter at [hz], after the Audio EQ Cookbook. */
 type Filter = readonly [number, number, number, number, number]
@@ -46,101 +46,141 @@ const FILTERS: readonly Filter[] = [
   turned(300), turned(600),
 ]
 
-/** [pcm] so loud. Silence stays as it is. */
-export function loud(pcm: Buffer): Buffer {
-  const voice = Float32Array.from({ length: pcm.length >> 1 }, (_, i) => pcm.readInt16LE(i * 2) / 32_768)
-  for (const each of FILTERS) pass(voice, each)
-  ride(voice)
-  const level = Math.sqrt(meanOf(energies(voice)))
-  if (level === 0) return pcm
-  const gains = held(voice, Math.min(GAIN_MAX, Math.max(1, LOUD_RMS / level)))
-  const out = Buffer.alloc(voice.length * 2)
-  for (let i = 0; i < voice.length; i++) out.writeInt16LE(Math.round(voice[i]! * gains[i]! * 32_767), i * 2)
-  return out
+/** One stretch of the voice, made loud as it comes. */
+export class Loud {
+  private readonly past = FILTERS.map((): [number, number] => [0, 0])
+  private readonly ridden = new Ride()
+  private readonly held = new Peaks()
+
+  /** [pcm] follows. What of the voice is loud by now: PCM16, as many samples as came in all, once `end` has given the rest. */
+  push(pcm: Buffer): Buffer {
+    const voice = Float32Array.from({ length: pcm.length >> 1 }, (_, i) => pcm.readInt16LE(i * 2) / 32_768)
+    FILTERS.forEach((each, i) => pass(voice, each, this.past[i]!))
+    return pcmOf(this.held.push(this.ridden.push(voice)))
+  }
+
+  /** Nothing follows. */
+  end(): Buffer {
+    return Buffer.concat([pcmOf(this.held.push(this.ridden.end())), pcmOf(this.held.end())])
+  }
 }
 
-function pass(voice: Float32Array, [b0, b1, b2, a1, a2]: Filter): void {
-  let one = 0
-  let two = 0
+/** All of [pcm] at once. */
+export function loud(pcm: Buffer): Buffer {
+  const voice = new Loud()
+  return Buffer.concat([voice.push(pcm), voice.end()])
+}
+
+function pcmOf(voice: Float32Array): Buffer {
+  const pcm = Buffer.alloc(voice.length * 2)
+  voice.forEach((at, i) => pcm.writeInt16LE(Math.round(at * 32_767), i * 2))
+  return pcm
+}
+
+function pass(voice: Float32Array, [b0, b1, b2, a1, a2]: Filter, past: [number, number]): void {
+  let [one, two] = past
   for (let i = 0; i < voice.length; i++) {
     const at = voice[i]!, now = b0 * at + one
     one = b1 * at - a1 * now + two
     two = b2 * at - a2 * now
     voice[i] = now
   }
-}
-
-/** The mean energy of each block. */
-function energies(voice: Float32Array): Float32Array {
-  const blocks = new Float32Array(Math.ceil(voice.length / BLOCK))
-  for (let k = 0; k < blocks.length; k++) {
-    const block = voice.subarray(k * BLOCK, (k + 1) * BLOCK)
-    let sum = 0
-    for (const at of block) sum += at * at
-    blocks[k] = sum / block.length
-  }
-  return blocks
-}
-
-/** Of those blocks that are no pause: 0 when all are. */
-function meanOf(blocks: Float32Array): number {
-  const spoken = blocks.filter((energy) => energy > FLOOR ** 2)
-  return spoken.length > 0 ? spoken.reduce((sum, energy) => sum + energy, 0) / spoken.length : 0
+  past[0] = one
+  past[1] = two
 }
 
 /** Brings each syllable that is louder than the voice half way back to it, as slowly as syllables change. */
-function ride(voice: Float32Array): void {
-  const blocks = energies(voice)
-  const mean = meanOf(blocks)
-  if (mean === 0) return
-  const gains = blocks.map((_, k) => {
+class Ride {
+  /** Not yet given on, from the start of a block. */
+  private waiting = new Float32Array(0)
+  /** The mean energy of every block that is whole, and how many were given on. */
+  private readonly energies: number[] = []
+  private given = 0
+  /** The gains worked out last: each block's is asked for by its neighbours too. */
+  private gains: Array<{ k: number; gain: number }> = []
+
+  push(voice: Float32Array): Float32Array {
+    const all = new Float32Array(this.waiting.length + voice.length)
+    all.set(this.waiting)
+    all.set(voice, this.waiting.length)
+    this.waiting = all
+    const whole = Math.floor(this.waiting.length / BLOCK)
+    for (let k = this.energies.length - this.given; k < whole; k++) this.energies.push(energy(this.waiting.subarray(k * BLOCK, (k + 1) * BLOCK)))
+    // A block's gain leans on the blocks as far after it as a syllable reaches, and slides into the next one's.
+    return this.give(Math.max(0, this.energies.length - SYLLABLE_BLOCKS - 1 - this.given))
+  }
+
+  end(): Float32Array {
+    const last = this.waiting.subarray((this.energies.length - this.given) * BLOCK)
+    if (last.length > 0) this.energies.push(energy(last))
+    return this.give(this.energies.length - this.given)
+  }
+
+  private give(blocks: number): Float32Array {
+    const out = this.waiting.slice(0, blocks * BLOCK)
+    for (let i = 0; i < out.length; i++) {
+      const at = this.given + i / BLOCK - 0.5, k = Math.floor(at)
+      const from = this.gain(k), to = this.gain(k + 1)
+      out[i] = out[i]! * (from + (to - from) * (at - k))
+    }
+    this.waiting = this.waiting.slice(out.length)
+    this.given += blocks
+    return out
+  }
+
+  private gain(k: number): number {
+    const known = this.gains.find((one) => one.k === k)
+    if (known) return known.gain
     let sum = 0
     let weights = 0
     for (let by = -SYLLABLE_BLOCKS; by <= SYLLABLE_BLOCKS; by++) {
       const weight = 1 + Math.cos(Math.PI * by / (SYLLABLE_BLOCKS + 1))
-      sum += weight * (blocks[k + by] ?? 0)
+      sum += weight * (this.energies[k + by] ?? 0)
       weights += weight
     }
-    return Math.min(1, (mean * weights / sum) ** 0.25)
-  })
-  for (let i = 0; i < voice.length; i++) {
-    const at = i / BLOCK - 0.5, k = Math.floor(at)
-    const from = gains[Math.max(0, k)]!, to = gains[Math.min(gains.length - 1, k + 1)]!
-    voice[i] = voice[i]! * (from + (to - from) * (at - k))
+    const gain = Math.min(1, (LEVEL ** 2 * weights / sum) ** 0.25)
+    this.gains = [...this.gains.slice(-2), { k, gain }]
+    return gain
   }
 }
 
-/** [gain] at each place, less where a peak of [voice] would not fit with it. */
-function held(voice: Float32Array, gain: number): Float32Array {
-  const n = voice.length
-  // The least gain that any sample within AHEAD of each one allows, then its mean over as far: never above what it allows.
-  const allowed = new Float32Array(n + 2 * AHEAD).fill(gain)
-  for (let i = 0; i < n; i++) allowed[i + AHEAD] = Math.min(gain, PEAK / Math.max(1e-6, Math.abs(voice[i]!)))
-  const least = leastOver(allowed, AHEAD)
-  const gains = new Float32Array(n)
-  let sum = 0
-  for (let k = 0; k < 2 * AHEAD; k++) sum += least[k]!
-  for (let i = 0; i < n; i++) {
-    sum += least[i + 2 * AHEAD] ?? gain
-    gains[i] = Math.min(sum / (2 * AHEAD + 1), allowed[i + AHEAD]!)
-    sum -= least[i]!
-  }
-  return gains
-}
+const energy = (block: Float32Array): number => block.reduce((sum, at) => sum + at * at, 0) / block.length
 
-/** For each place of [values], the least of those at most [reach] from it. */
-function leastOver(values: Float32Array, reach: number): Float32Array {
-  const least = new Float32Array(values.length)
-  const waiting = new Int32Array(values.length)
-  let first = 0
-  let last = 0
-  for (let i = 0; i < values.length + reach; i++) {
-    if (i < values.length) {
-      while (last > first && values[waiting[last - 1]!]! >= values[i]!) last--
-      waiting[last++] = i
+/**
+ * Raises the voice by GAIN, by less where a peak would not fit: by the least gain that any sample within AHEAD of a place
+ * allows, and of that the mean over as far, which is never above what the place itself allows. So it is 2 * AHEAD behind.
+ */
+class Peaks {
+  /** Not yet given on. */
+  private waiting: number[] = []
+  /** What each sample from [first] on allows, where none after it allows less: the first is the least within reach. */
+  private lowest: Array<{ at: number; gain: number }> = []
+  private at = 0
+  /** The least gains of the last AROUND places, a ring, and their sum. */
+  private readonly least = new Float64Array(AROUND).fill(GAIN)
+  private sum = GAIN * AROUND
+
+  push(voice: Float32Array): Float32Array {
+    const out: number[] = []
+    for (const sample of voice) {
+      const gain = Math.min(GAIN, PEAK / Math.max(1e-6, Math.abs(sample)))
+      while (this.lowest.length > 0 && this.lowest.at(-1)!.gain >= gain) this.lowest.pop()
+      this.lowest.push({ at: this.at, gain })
+      if (this.lowest[0]!.at <= this.at - AROUND) this.lowest.shift()
+      const slot = this.at % AROUND, least = this.lowest[0]!.gain
+      this.sum += least - this.least[slot]!
+      this.least[slot] = least
+      this.waiting.push(sample)
+      if (this.at++ >= 2 * AHEAD) {
+        const now = this.waiting[out.length]!
+        out.push(now * Math.min(this.sum / AROUND, PEAK / Math.max(1e-6, Math.abs(now))))
+      }
     }
-    if (waiting[first]! < i - 2 * reach) first++
-    if (i >= reach) least[i - reach] = values[waiting[first]!]!
+    this.waiting = this.waiting.slice(out.length)
+    return Float32Array.from(out)
   }
-  return least
+
+  end(): Float32Array {
+    return this.push(new Float32Array(2 * AHEAD)).subarray(0, Math.max(0, this.at - 2 * AHEAD))
+  }
 }

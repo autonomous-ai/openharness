@@ -1,105 +1,110 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { VoiceAccess } from '../chief/types.js'
-import { CLIP_MAX_BYTES, speech } from './chiefSpeech.js'
+import { loud } from './chiefLoud.js'
+import { CLIP_MAX_BYTES, Speech } from './chiefSpeech.js'
 
-/** A voice that says [perSecond] letters a second, each letter its own sound, in pieces that split a sample. */
-function voiceOf({ perSecond = 15, piece = 4_097 } = {}) {
-  const asked: string[] = []
-  let read = 0
-  let ended = 0
-  const voice: VoiceAccess = {
-    async *speak(text) {
-      asked.push(text)
-      const pcm = Buffer.alloc(Math.ceil(text.length / perSecond * 16_000) * 2, text.charCodeAt(0))
-      try {
-        for (let at = 0; at < pcm.length; at += piece) {
-          read += piece
-          yield pcm.subarray(at, at + piece)
-        }
-      } finally { ended++ }
-    },
-  }
-  return { voice, asked, read: () => read, ended: () => ended }
+beforeEach(() => { vi.useFakeTimers() })
+afterEach(() => { vi.useRealTimers() })
+const settled = () => vi.advanceTimersByTimeAsync(0)
+
+/** A voice at its own pace of 15 letters a second, or [pace], each sound by its text. */
+const soundOf = (text: string, pace = 15): Buffer => {
+  const pcm = Buffer.alloc(Math.round(text.length / pace * 16_000) * 2)
+  for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(Math.round(4_000 * Math.sin(i / (3 + text.length % 7))), i * 2)
+  return pcm
 }
-const never = new AbortController().signal
-/** A sentence of [letters], its space and full stop among them. */
-const sentence = (letters: number, letter = 'a') => `${letter.toUpperCase()}${letter.repeat(letters - 3)}. `
+function speaking(voice: VoiceAccess | ((text: string) => Buffer[])) {
+  const asked: string[] = [], stop = new AbortController(), grew = vi.fn()
+  const access: VoiceAccess = typeof voice === 'function' ? { async *speak(text) { asked.push(text); for (const piece of voice(text)) yield piece } } : voice
+  const speech = new Speech(access, stop.signal, grew)
+  return { asked, stop, grew, speech, made: () => speech.pcm.subarray(0, speech.length) }
+}
 
-describe('speech', () => {
-  it('says a text that fits, whole, in one ask', async () => {
-    const { voice, asked } = voiceOf()
-    const said = await speech(voice, '  The beta is ready. Open it to everyone tonight?\n', never)
-    expect(asked).toEqual(['The beta is ready. Open it to everyone tonight?'])
-    expect(said).toMatchObject({ whole: true })
-    expect(said!.pcm.length).toBe(Math.ceil(47 / 15 * 16_000) * 2)
+describe('what Chief says', () => {
+  it('is made as the voice makes it, loud, and over when the last piece is', async () => {
+    const { asked, grew, made, speech } = speaking((text) => { const all = soundOf(text); return [all.subarray(0, 6_401), all.subarray(6_401)] })
+    speech.say('Two things wait for you.', false)
+    await settled()
+    expect(asked).toEqual(['Two things wait for you.'])
+    expect(made().equals(loud(soundOf('Two things wait for you.')))).toBe(true)
+    expect(speech.isOver).toBe(false)
+    speech.say(' The beta first. ', true)
+    await settled()
+    expect(asked[1]).toBe('The beta first.')
+    expect(made().equals(Buffer.concat([loud(soundOf('Two things wait for you.')), loud(soundOf('The beta first.'))]))).toBe(true)
+    expect([speech.isOver, speech.isWhole, speech.fault]).toEqual([true, true, undefined])
+    expect(grew).toHaveBeenCalled()
   })
 
-  it('a clip may be 16 s to the byte', async () => {
-    const { voice } = voiceOf()
-    expect((await speech(voice, sentence(241).trim(), never))!.pcm.length).toBe(CLIP_MAX_BYTES)
+  it('begins with its first sound, not with the quiet before it', async () => {
+    const quiet = Buffer.alloc(2_880)
+    const { made, speech } = speaking((text) => [quiet, Buffer.concat([Buffer.alloc(640), soundOf(text)])])
+    speech.say('Yes.', false)
+    // After it, a pause is a pause.
+    speech.say('Now.', true)
+    await settled()
+    expect(made().equals(Buffer.concat([loud(soundOf('Yes.')), loud(Buffer.concat([quiet, Buffer.alloc(640), soundOf('Now.')]))]))).toBe(true)
+    expect(speech.began).toBeTypeOf('number')
   })
 
-  it('a longer one is said up to its last whole sentence that fits, and never past it', async () => {
-    const { voice, asked } = voiceOf()
-    // 60 letters each: four fit in 240, the fifth does not.
-    const five = Array.from({ length: 5 }, (_, i) => sentence(60, 'abcde'[i]!))
-    const said = await speech(voice, five.join(''), never)
-    expect(asked).toEqual([five.join('').trim(), five.slice(0, 4).join('').trim()])
-    expect(said).toMatchObject({ whole: false })
-    expect(said!.pcm.length).toBeLessThanOrEqual(CLIP_MAX_BYTES)
+  it('has no sentence that would not end within a clip, and none after that one', async () => {
+    const sentence = (n: number) => `Part ${n} is ready, and every last check of it has passed again since early this morning.`
+    const { asked, speech } = speaking((text) => [soundOf(text)])
+    speech.say([1, 2, 3, 4].map(sentence).join(' '), false)
+    speech.say('Short.', true)
+    await settled()
+    expect(asked).toEqual([[1, 2].map(sentence).join(' ')])
+    expect([speech.isOver, speech.isWhole]).toEqual([true, false])
+    // What was said already counts as it turned out, not by its letters.
+    const later = speaking((text) => [soundOf(text, 30)])
+    later.speech.say([1, 2].map(sentence).join(' '), false)
+    await settled()
+    later.speech.say(sentence(3), true)
+    await settled()
+    expect(later.asked).toHaveLength(2)
+    expect(later.speech.isWhole).toBe(true)
+    // One sentence longer than any clip: nothing is asked for.
+    const none = speaking((text) => [soundOf(text)])
+    none.speech.say(`${'very '.repeat(60)}long.`, true)
+    await settled()
+    expect([none.asked, none.speech.length, none.speech.isOver, none.speech.isWhole]).toEqual([[], 0, true, false])
   })
 
-  it.each([
-    ['a slow voice', 7],
-    ['a voice slower still', 4],
-    ['a quick one', 22],
-  ])('%s: the longest run of whole sentences that fits', async (_name, perSecond) => {
-    const { voice, asked } = voiceOf({ perSecond })
-    const many = Array.from({ length: 40 }, (_, i) => sentence(12 + i % 5))
-    const said = await speech(voice, many.join(''), never)
-    const spoken = asked.at(-1)!
-    const n = many.findIndex((_, i) => many.slice(0, i + 1).join('').trimEnd() === spoken) + 1
-    expect(n).toBeGreaterThan(0)
-    expect(said!.pcm.length).toBeLessThanOrEqual(CLIP_MAX_BYTES)
-    expect(asked.length).toBeLessThanOrEqual(4)
-    // One more would not have fitted.
-    const next = many.slice(0, n + 1).join('').trimEnd().length
-    expect(Math.ceil(next / perSecond * 16_000) * 2).toBeGreaterThan(CLIP_MAX_BYTES)
+  it('that turns out longer than a clip ends where the clip does', async () => {
+    const { made, speech } = speaking((text) => [soundOf(text, 1)])
+    speech.say('Much slower than ever.', true)
+    await settled()
+    expect(made()).toHaveLength(CLIP_MAX_BYTES)
+    expect([speech.isOver, speech.isWhole]).toEqual([true, false])
   })
 
-  it('says nothing when its first sentence alone is too long', async () => {
-    const { voice, asked } = voiceOf()
-    expect(await speech(voice, `${sentence(300)}Yes.`, never)).toBeNull()
-    expect(asked).toHaveLength(1)
-    expect(await speech(voice, '  ', never)).toBeNull()
+  it('is over with the fault of a voice that fails, and asks for nothing after it', async () => {
+    const asked: string[] = []
+    const { made, speech } = speaking({ async *speak(text) { asked.push(text); if (text === 'Two.') throw new Error('no more'); yield soundOf(text) } })
+    for (const text of ['One.', 'Two.']) speech.say(text, false)
+    await settled()
+    speech.say('Three.', true)
+    await settled()
+    expect(asked).toEqual(['One.', 'Two.'])
+    expect(made().equals(loud(soundOf('One.')))).toBe(true)
+    expect([speech.isOver, speech.isWhole, (speech.fault as Error).message]).toEqual([true, false, 'no more'])
   })
 
-  it('does not listen on past what tells how much too long it is', async () => {
-    const { voice, read, ended } = voiceOf({ perSecond: 1 })
-    expect(await speech(voice, sentence(300), never)).toBeNull()
-    expect(read()).toBeLessThan(2 * CLIP_MAX_BYTES + 2 * 4_097)
-    expect(ended()).toBe(1)
-  })
-
-  it('reads sentences in any language, and not a number as two', async () => {
-    const { voice, asked } = voiceOf({ perSecond: 7 })
-    await speech(voice, `${'あ'.repeat(60)}。${'い'.repeat(60)}。`, never)
-    expect(asked.at(-1)).toBe(`${'あ'.repeat(60)}。`)
-    const { voice: second, asked: spoken } = voiceOf()
-    await speech(second, `Version 3.5 is out. ${sentence(230)}`, never)
-    expect(spoken.at(-1)).toBe('Version 3.5 is out.')
-  })
-
-  it('a voice that makes no sound, fails or is stopped says so', async () => {
-    const silent: VoiceAccess = { async *speak() { yield Buffer.alloc(0) } }
-    await expect(speech(silent, 'Hello.', never)).rejects.toThrow('no sound')
-    const failing: VoiceAccess = { async *speak() { yield Buffer.alloc(2); throw new Error('refused') } }
-    await expect(speech(failing, 'Hello.', never)).rejects.toThrow('refused')
-    const stop = new AbortController()
-    const heard = vi.fn()
-    const stopped: VoiceAccess = { async *speak(_text, signal) { heard(signal); yield Buffer.alloc(4); stop.abort(new Error('cut')) } }
-    await expect(speech(stopped, 'Hello.', stop.signal)).rejects.toThrow('cut')
-    expect(heard).toHaveBeenCalledWith(stop.signal)
+  it('a voice that stops for eight seconds has failed, and one that is stopped is over, whatever it does', async () => {
+    const deaf = (): VoiceAccess => ({ async *speak() { yield soundOf('One.'); await new Promise(() => {}) } })
+    const slow = speaking(deaf())
+    slow.speech.say('One.', true)
+    await vi.advanceTimersByTimeAsync(7_999)
+    expect(slow.speech.isOver).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect([slow.speech.isOver, slow.speech.isWhole, slow.speech.length > 0]).toEqual([true, false, true])
+    const cut = speaking(deaf())
+    cut.speech.say('One.', true)
+    await settled()
+    cut.stop.abort(new Error('cut'))
+    await settled()
+    expect([cut.speech.isOver, (cut.speech.fault as Error).message]).toEqual([true, 'cut'])
+    expect(vi.getTimerCount()).toBe(0)
   })
 })

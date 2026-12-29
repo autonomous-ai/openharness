@@ -16,9 +16,9 @@ const soundOf = (seconds: number): Buffer => Buffer.from(Uint8Array.from({ lengt
 const voiceOf = (seconds = 1): VoiceAccess => ({ async *speak() { yield soundOf(seconds) } })
 
 /**
- * A Harness Pro's end of a clip, by its firmware's own rules (devices/harness-pro/firmware/main/app/pro_app.c
- * `pro_app_chief_say`, `pro_app_chief_audio`): the next bytes are kept, any others answered with where to go on, and
- * nothing is kept while the clip before still leaves the speaker.
+ * A Harness Pro's end of a clip, by its firmware's own rules (devices/harness-pro/docs/chief.md "On the cable"): the next
+ * bytes are kept, any others answered with where to go on, and nothing is kept while the clip before still leaves the
+ * speaker. It speaks from 250 ms in hand, or from the last frame, which alone has the length; 3 s dry, it is over.
  */
 class FakePro {
   readonly frames: Array<{ t: string; [key: string]: unknown }> = []
@@ -26,6 +26,9 @@ class FakePro {
   readonly starts: number[] = []
   /** What the speaker had, once a clip was whole. */
   spoken: Buffer | undefined
+  /** When it began to speak, and whether it opens the microphone after it. */
+  began: number | undefined
+  listens = false
   thinking = false
   asked = false
   quiet = false
@@ -41,7 +44,8 @@ class FakePro {
   /** A whole clip is said to its end at once; else the test says when. */
   plays = true
   up = true
-  private clip: { id: number; bytes: Buffer; total: number } | undefined
+  private clip: { id: number; bytes: Buffer; total: number; listen: boolean } | undefined
+  private dry: NodeJS.Timeout | undefined
   pro!: ReturnType<ChiefDesk['connect']>
 
   readonly port: ChiefPort = {
@@ -54,8 +58,11 @@ class FakePro {
       this.frames.push(structuredClone(frame))
       if (frame.t === 'chief.end') this.thinking = false
       if (frame.t === 'chief.say') {
+        // Once more under its id: only that is new.
+        if (this.clip?.id === frame.id) { this.clip!.listen = frame.listen === true; return true }
         const wanted = this.thinking ? frame.answer === true || this.asked : frame.answer !== true && !this.quiet
-        this.clip = wanted && (!this.talks || this.unheard) ? { id: frame.id as number, bytes: Buffer.alloc(0), total: 0 } : undefined
+        this.began = undefined
+        this.clip = wanted && (!this.talks || this.unheard) ? { id: frame.id as number, bytes: Buffer.alloc(0), total: 0, listen: frame.listen === true } : undefined
       }
       return true
     },
@@ -63,23 +70,32 @@ class FakePro {
       if (!this.up) throw new Error('the port is closed')
       const [id, offset, total] = [packet.readUInt32LE(0), packet.readUInt32LE(4), packet.readUInt32LE(8)]
       let part = packet.subarray(12)
-      expect(part.length).toBeGreaterThan(0)
       expect(part.length).toBeLessThanOrEqual(4_096)
-      expect(offset + part.length).toBeLessThanOrEqual(total)
+      // The length is in the last frame, and in no other. Only that one may have no sound.
+      if (total > 0) expect(offset + part.length).toBe(total)
+      else expect(part.length).toBeGreaterThan(0)
       this.starts.push(offset)
       if (this.lostFrames > 0) { this.lostFrames--; return }
       const { clip } = this
       if (!clip || clip.id !== id) return this.ack(id, -1)
-      if (!this.speakerBusy && offset === clip.bytes.length && clip.bytes.length < total) {
+      if (!this.speakerBusy && offset === clip.bytes.length && !clip.total) {
         if (this.short > 0) { this.short--; part = part.subarray(0, 2_048) }
-        clip.total = total
         clip.bytes = Buffer.concat([clip.bytes, part])
+        if (clip.bytes.length === total) clip.total = total
       }
       this.ack(id, clip.bytes.length)
-      if (clip.bytes.length === total && this.spoken !== clip.bytes) {
-        this.spoken = clip.bytes
+      if (this.began === undefined && (clip.bytes.length >= 8_000 || clip.total > 0)) {
+        this.began = performance.now()
         this.thinking = false
+      }
+      clearTimeout(this.dry)
+      if (clip.total > 0 && this.spoken !== clip.bytes) {
+        this.spoken = clip.bytes
+        this.listens = clip.listen
         if (this.plays) this.say({ t: 'chief.played', id, ok: true })
+      } else if (this.began !== undefined && !clip.total) {
+        const left = clip.bytes.length / 32 - (performance.now() - this.began)
+        this.dry = setTimeout(() => { this.clip = undefined; this.say({ t: 'chief.played', id, ok: false }) }, left + 3_000)
       }
     },
   }
@@ -445,16 +461,16 @@ describe('what the person does', () => {
 describe('which clips are taken', () => {
   it('Chief speaks first on a Pro that is awake, not quiet, not talked to and not speaking', async () => {
     const { desk, plug } = deskOf()
-    expect(desk.say(clip())).toBe(false)
+    expect(desk.say(clip({ id: 1 }))).toBe(false)
     const pro = plug()
     pro.talks = true
-    expect(desk.say(clip())).toBe(false)
+    expect(desk.say(clip({ id: 2 }))).toBe(false)
     pro.talks = false
     pro.control('quiet')
-    expect(desk.say(clip())).toBe(false)
+    expect(desk.say(clip({ id: 3 }))).toBe(false)
     pro.control('voice')
     pro.pro.sleep(true)
-    expect(desk.say(clip())).toBe(false)
+    expect(desk.say(clip({ id: 4 }))).toBe(false)
     pro.pro.sleep(false)
     expect(desk.say(clip())).toBe(true)
     expect(desk.say(clip({ id: 8 }))).toBe(false)
@@ -510,10 +526,10 @@ describe('which clips are taken', () => {
     pro.note('What waits?')
     const older = noted()
     pro.note('No, wait.')
-    expect(desk.say(clip({ answers: older }))).toBe(false)
-    expect(desk.say(clip({ answers: 'made up' }))).toBe(false)
+    expect(desk.say(clip({ id: 1, answers: older }))).toBe(false)
+    expect(desk.say(clip({ id: 2, answers: 'made up' }))).toBe(false)
     // Its own words never come in the middle of a person's question.
-    expect(desk.say(clip())).toBe(false)
+    expect(desk.say(clip({ id: 3 }))).toBe(false)
     expect(desk.say(clip({ answers: noted(), listen: true }))).toBe(true)
     await settled()
     expect(pro.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: 7, answer: true, listen: true }])
@@ -567,7 +583,7 @@ describe('a clip on its way', () => {
     expect(speaks).toEqual([{ id: 7, voice: expect.any(Number), began: expect.any(Number) }])
     expect(speaks[0]!.began).toBeGreaterThanOrEqual(speaks[0]!.voice)
     expect(pro.sentOf('chief.end')).toEqual([])
-    expect(pro.logged).toEqual([expect.stringMatching(/^chief: clip 1\.0s · voice \d+ms · played$/)])
+    expect(pro.logged).toEqual([expect.stringMatching(/^chief: clip 1\.0s · voice \d+ms, there \d+ms · played$/)])
   })
 
   it('a frame that was lost is sent once more, and so is one whose word was', async () => {
@@ -730,11 +746,11 @@ describe('a clip on its way', () => {
     vi.mocked(AbortSignal.timeout).mockRestore()
   })
 
-  it('a sentence longer than a clip is not said, and the log says why without it', async () => {
+  it('a sentence that takes longer than a clip is said as far as one goes, and is not all said', async () => {
     const { lines, pro } = await spoken(() => {}, 17)
-    expect(pro.frames).toEqual([])
+    expect(pro.spoken).toHaveLength(512_000)
     expect(said(lines)).toEqual([{ said: { id: 7, ok: false } }])
-    expect(pro.logged).toEqual(['chief: not said · its first sentence is longer than a clip'])
+    expect(pro.logged).toEqual([expect.stringMatching(/^chief: clip 16\.0s · not all of it/)])
   })
 
   it('a port that closes under it ends it', async () => {
@@ -751,5 +767,122 @@ describe('a clip on its way', () => {
     await pass(2_000)
     expect(said(lines)).toHaveLength(2)
     expect(pro.logged.at(-1)).toMatch(/^chief: not said · /)
+  })
+})
+
+describe('a clip that comes in pieces', () => {
+  /** A voice whose texts are made when the test says so, each byte by its text. */
+  const byHand = () => {
+    const asked: string[] = []
+    const make = new Map<string, () => void>()
+    const voice: VoiceAccess = { async *speak(text) {
+      asked.push(text)
+      await new Promise<void>((resolve) => make.set(text, resolve))
+      yield soundOf(text.length / 10)
+    } }
+    return { asked, voice, make: async (text: string) => { make.get(text)!(); await settled() } }
+  }
+  const speaks = (pro: FakePro) => pro.began !== undefined
+
+  it('is heard from its first sentence, while the next is still thought of', async () => {
+    const { asked, voice, make } = byHand()
+    const { desk, lines, noted, plug } = deskOf({ voice: async () => voice })
+    const pro = plug()
+    pro.note('What waits?')
+    const answers = noted()
+    expect(desk.say(clip({ text: 'Two things.', answers, more: true }))).toBe(true)
+    await settled()
+    // Nothing is told the Pro before there is sound.
+    expect([asked, pro.frames]).toEqual([['Two things.'], []])
+    await make('Two things.')
+    expect(speaks(pro)).toBe(true)
+    expect(pro.spoken).toBeUndefined()
+    await pass(800)
+    expect(desk.say(clip({ text: 'The beta first.', answers, more: true }))).toBe(true)
+    expect(desk.say(clip({ text: 'Open it?', answers, listen: true }))).toBe(true)
+    await settled()
+    // Asked for while the one before is said, and said in their order.
+    expect(asked).toEqual(['Two things.', 'The beta first.', 'Open it?'])
+    await make('Open it?')
+    expect(pro.spoken).toBeUndefined()
+    await make('The beta first.')
+    expect(pro.spoken!.equals(Buffer.concat([1.1, 1.5, 0.8].map((seconds) => loud(soundOf(seconds)))))).toBe(true)
+    // Whether the microphone opens is known with the last.
+    expect(pro.listens).toBe(true)
+    expect(pro.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: 7, answer: true, listen: false }, { t: 'chief.say', id: 7, answer: true, listen: true }])
+    expect(said(lines)).toEqual([{ said: { id: 7, ok: true } }])
+    expect(desk.say(clip({ text: 'And more.', answers }))).toBe(false)
+  })
+
+  it('may end with no more to say: the last frame has the length, and no sound', async () => {
+    const { desk, lines, plug } = deskOf()
+    const pro = plug()
+    desk.say(clip({ more: true }))
+    await settled()
+    expect([speaks(pro), pro.spoken]).toEqual([true, undefined])
+    expect(desk.say(clip({ text: '' }))).toBe(true)
+    await settled()
+    expect(pro.starts.at(-1)).toBe(32_000)
+    expect(pro.spoken!.equals(loud(soundOf(1)))).toBe(true)
+    expect(said(lines)).toEqual([{ said: { id: 7, ok: true } }])
+    // One that says nothing at all is none.
+    expect(desk.say(clip({ id: 8, text: '' }))).toBe(false)
+  })
+
+  it('that is over takes what was still to come with it', async () => {
+    for (const over of [(pro: FakePro) => pro.control('stop'), (pro: FakePro) => pro.say({ t: 'chief.played', id: 7, ok: false })]) {
+      const { desk, lines, plug } = deskOf()
+      const pro = plug()
+      desk.say(clip({ more: true }))
+      await settled()
+      over(pro)
+      await settled()
+      expect(desk.say(clip({ text: 'The rest.' }))).toBe(false)
+      await pass(60_000)
+      expect(said(lines)).toEqual([{ said: { id: 7, ok: false } }])
+      expect(desk.say(clip({ id: 8 }))).toBe(true)
+    }
+    // So does one that was never taken: its rest is not said for the whole.
+    const { desk, plug } = deskOf()
+    const pro = plug()
+    pro.talks = true
+    expect(desk.say(clip({ more: true }))).toBe(false)
+    pro.talks = false
+    expect(desk.say(clip({ text: 'The rest.' }))).toBe(false)
+  })
+
+  it('whose next piece does not come in time ends: the Pro says so three seconds dry', async () => {
+    const { desk, lines, plug } = deskOf()
+    plug()
+    desk.say(clip({ more: true }))
+    await pass(3_999)
+    expect(said(lines)).toEqual([])
+    await pass(1)
+    expect(said(lines)).toEqual([{ said: { id: 7, ok: false } }])
+  })
+
+  it('too short to begin with, and never gone on with, is said for what it is', async () => {
+    const { desk, lines, plug } = deskOf({ voice: async () => voiceOf(0.2) })
+    const pro = plug()
+    desk.say(clip({ text: 'Yes.', more: true }))
+    await pass(14_999)
+    expect([speaks(pro), said(lines)]).toEqual([false, []])
+    await pass(1)
+    expect(pro.spoken).toHaveLength(6_400)
+    expect(said(lines)).toEqual([{ said: { id: 7, ok: true } }])
+  })
+
+  it('whose voice fails on the way is said as far as it was made, and is not all said', async () => {
+    const voice: VoiceAccess = { async *speak(text) { if (text === 'Second.') throw new Error('the words of a stranger'); yield soundOf(1) } }
+    const { desk, lines, plug } = deskOf({ voice: async () => voice })
+    const pro = plug()
+    desk.say(clip({ more: true }))
+    desk.say(clip({ text: 'Second.', more: true }))
+    desk.say(clip({ text: 'Third.' }))
+    await pass(10_000)
+    expect(pro.spoken!.equals(loud(soundOf(1)))).toBe(true)
+    expect(said(lines)).toEqual([{ said: { id: 7, ok: false } }])
+    expect(pro.logged.join()).toMatch(/not all said · Error/)
+    expect(pro.logged.join()).not.toContain('stranger')
   })
 })
