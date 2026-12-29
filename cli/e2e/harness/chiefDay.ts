@@ -41,7 +41,7 @@ export class ChiefDay {
   /** What a story that fails looked like, from every side. */
   readonly tellIfFailed = (): void => onTestFailed(() => {
     const { pro, relay, log } = this.world, { messages } = pro.dial
-    console.log(`---- the Pro\nheard ${JSON.stringify(pro.heard)}\nrefused ${JSON.stringify(pro.refused)}\nlights ${messages.filter((m) => m.t === 'chief.light').map((m) => m.waiting).join(' ')}\nframes ${messages.map((m) => String(m.t)).filter((t) => t.startsWith('chief') || t.startsWith('voice')).join(' ')}`)
+    console.log(`---- the Pro\nheard ${JSON.stringify(pro.heard)}\nrefused ${JSON.stringify(pro.refused)}\nwaited ${messages.filter((m) => m.t === 'chief.list').map((m) => m.total).join(' ')}\nframes ${messages.map((m) => String(m.t)).filter((t) => t.startsWith('chief') || t.startsWith('voice')).join(' ')}`)
     console.log(`---- what Chief did, and why\n${this.world.why()}`)
     console.log(`---- asked of the model\n${relay.looks.slice(-6).map((look) => `[${look.session}] ${look.asked.slice(-900)}`).join('\n\n')}`)
     console.log(`---- daemon log\n${log.split('\n').filter((line) => /chief|voice|think|talk|tools|listen|inject|submit|question|turn\]/i.test(line)).slice(-60).join('\n')}`)

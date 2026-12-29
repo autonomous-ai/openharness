@@ -229,8 +229,14 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await again('begun again after a restart', 60_000)
     it.later(-40 * MINUTE)
     await again('begun again with the clock set back')
-    it.later(75 * MINUTE)
-    await again('begun again after thirty-five minutes')
+    it.later(40 * MINUTE)
+    // Forty minutes in which they are there all the time: who comes back after ten minutes away may hear it again.
+    for (let n = 0; n < 8; n++) {
+      it.later(5 * MINUTE)
+      it.pro.swipe(n % 2 ? 'light' : 'live')
+      await sleep(1_500)
+    }
+    await again('begun again after forty minutes')
   }, { clock: true, ms: 420_000 })
 
   story('after “later” Chief comes back in an hour or more, once, and asks for a minute before it asks anything else', async (it) => {
@@ -249,6 +255,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     it.later(20 * MINUTE)
     it.pro.swipe('light')
     await until('Chief to begin once more', () => begun(it) === 2 || null, 90_000, 50)
+    await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
     const text = it.pro.heard.at(-1)!.text
     expect(text).toMatch(/\?/)
     expect(text, 'the question itself').not.toContain('Put them up today?')
@@ -353,8 +360,9 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(it.pro.talk).not.toBeNull()
   })
 
-  for (const [how, isLocked] of [['they locked the computer as they went', true], ['it slept as they went, and nothing locked it', false]] as const) {
-    story(`back after ten minutes, with something new: Chief says so, and nothing to the empty room; ${how}`, async (it) => {
+  // Near for an hour after the last thing they did, where nothing is locked: then nobody is there.
+  for (const [how, isLocked, away] of [['they locked the computer as they went', true, 12], ['it slept as they went, and nothing locked it', false, 70]] as const) {
+    story(`back after a while, with something new: Chief says so, and nothing to the empty room; ${how}`, async (it) => {
       const [site, shop] = [await it.agent('site'), await it.agent('shop')]
       await it.plug()
       it.pro.swipe('light')
@@ -367,7 +375,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       // The agent ends its turn as they are gone: it has its words a moment before the clock moves, as it waits for them by that clock.
       const asked = asks(BUTTON.words)
       await sleep(60)
-      it.later(12 * MINUTE)
+      it.later(away * MINUTE)
       await asked
       await it.pro.light(1)
       await sleep(25_000)

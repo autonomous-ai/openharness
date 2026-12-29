@@ -231,7 +231,7 @@ describe('Chief on a Harness Pro\'s cable', () => {
     const back = pro.dial.messages.length
     line = chief.openChief((one) => lines.push(one))
     await pro.dial.next((m) => m.t === 'chief.ready', 15_000, 'chief.ready', back)
-    await pro.dial.next((m) => m.t === 'chief.light' && m.waiting === 2, 15_000, 'its light', back)
+    await pro.dial.next((m) => m.t === 'chief.list' && m.total === 2, 15_000, 'its list', back)
     await until('the rows', () => pro.rows.length === 2 || null, 15_000, 50)
   })
 

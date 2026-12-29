@@ -163,17 +163,18 @@ export class ChiefPro {
   }
 
   get path(): string { return this.dial.path }
-  /** How many decisions the light says wait, or null while it is dim: before Chief was there, and once it is gone. */
+  /** How many decisions wait, as every frame of DECISIONS says, or null while the light is dim: before Chief was there, and once it
+   *  is gone. */
   get waiting(): number | null {
-    const last = this.dial.messages.findLast((m) => m.t === 'chief.light' || m.t === 'chief.gone')
-    return last?.t === 'chief.light' ? last.waiting as number : null
+    const last = this.dial.messages.findLast((m) => m.t === 'chief.list' || m.t === 'chief.gone')
+    return last?.t === 'chief.list' ? last.total as number : null
   }
   /** How many times the light turned green. */
   get greens(): number { return this.dial.messages.filter((m) => m.t === 'chief.sent').length }
   get speaking(): boolean { return this.clip !== null }
 
   async light(waiting: number, ms = 45_000): Promise<void> {
-    try { await until(`the light to say ${waiting}`, () => this.waiting === waiting || null, ms, 50) } catch (error) {
+    try { await until(`${waiting} to wait`, () => this.waiting === waiting || null, ms, 50) } catch (error) {
       throw new Error(`${(error as Error).message} (it says ${this.waiting})`)
     }
   }
@@ -440,10 +441,6 @@ export class ChiefPro {
       this.dial.reboot()
     }
     if (message.t === 'fw.offer') return this.offered(message)
-    if (message.t === 'chief.light') {
-      const n = message.waiting
-      if (!Number.isInteger(n) || (n as number) < 0 || (n as number) > 49) this.broken.push(`chief.light ${JSON.stringify(n)}`)
-    }
     // Words for the glass are in no frame of Chief's but DECISIONS.
     if (typeof message.t === 'string' && message.t.startsWith('chief.') && ['text', 'say', 'question'].some((key) => key in message)) this.broken.push(`${message.t} carries text`)
     if (message.t === 'chief.list') this.listed(message)

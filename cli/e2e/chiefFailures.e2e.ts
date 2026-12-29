@@ -74,7 +74,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     const since = it.pro.dial.messages.length, at = Date.now()
     await it.daemon.start({ ready: 'none' })
     await it.pro.dial.next((m) => m.t === 'chief.ready', 60_000, 'chief.ready', since)
-    await it.pro.dial.next((m) => m.t === 'chief.light', 60_000, 'chief.light', since)
+    await it.pro.dial.next((m) => m.t === 'chief.list', 60_000, 'chief.list', since)
     const took = Date.now() - at
     // Where the time went, by the daemon's own clock.
     const steps = ['core started', 'service devices started', 'cable: dial', '[chief] ready', 'chief · open'].map((step) => {
@@ -233,7 +233,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
       await it.daemon.start()
       await it.reconnect()
       await it.pro.dial.next((m) => m.t === 'chief.ready', 60_000, 'chief.ready', since)
-      await it.pro.dial.next((m) => m.t === 'chief.light', 60_000, 'chief.light', since)
+      await it.pro.dial.next((m) => m.t === 'chief.list', 60_000, 'chief.list', since)
       // As long as it takes Chief to read what the agents were told meanwhile.
       await new Promise((done) => setTimeout(done, 4_000))
       // By its own conversation: it may have taken the words as no window was there to see it.
