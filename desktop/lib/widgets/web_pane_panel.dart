@@ -417,6 +417,8 @@ class _WebPanePanelState extends State<WebPanePanel> {
           ..setNavigationDelegate(
             NavigationDelegate(
               onPageStarted: _viewerLoad.started,
+              // webview_win_floating throws on this one (#4344); there the
+              // address follows onPageFinished alone.
               onUrlChange: platform is WindowsWebViewPlatform
                   ? null
                   : (change) => unawaited(_pageChanged(change.url)),
@@ -726,6 +728,10 @@ class _WebPanePanelState extends State<WebPanePanel> {
     final controller = _controller;
     final url = widget.pane.url;
     if (controller == null) {
+      // No embedded webview here ([webviewAvailable]), so the page it would
+      // have shown opens in the browser instead of sitting here as text
+      // (openharness#108). Windows 11 ships WebView2, so a computer without
+      // it has lost it, and it can be had again.
       final page = url == null ? null : Uri.tryParse(url);
       return _Notice(
         key: const ValueKey('web-pane-placeholder'),
