@@ -376,11 +376,11 @@ class Day:
             self.rule(not self.talk or self.clip and self.clip.get("begun_talk"), "a talk begins in a talk")   # one of his that never sounded
             self.talk = True
         elif op == "nothing":
-            self.rule(self.talk, "nothing, and no talk is on")
+            self.rule(self.talk is not False, "nothing, and no talk is on")
             if R.random() < .7:
                 self.at(R.randint(50, 1500), self.speak, None)
         elif op == "over":
-            self.rule(self.talk and m["by"] in ("silence", "tap", "end"), f"over by {m.get('by')}, and a talk was {self.talk}")
+            self.rule(self.talk is not False and m["by"] in ("silence", "tap", "end"), f"over by {m.get('by')}, and a talk was {self.talk}")
             self.talk = False
             self.count("over by " + m["by"])
         elif op in ("quiet", "voice"):
@@ -413,7 +413,8 @@ class Day:
             self.count("unplugged")
             self.cmd(host=False)   # first: with it comes what the Pro still said
             self.lost |= {*self.late, self.upload and self.upload["id"], self.clip and self.clip["id"]}
-            self.host = self.session = self.chief = self.talk = False
+            self.host = self.session = self.chief = False
+            self.talk = None   # out for a third of a second, the Pro's talk goes on; longer, it is over
             self.upload = self.clip = self.think = None
             self.late = {}
             self.at(R.choice((350, 900, 5000, 20000)), self.plug)
