@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { answerTo, OpenQuestions, type OpenQuestion } from './chiefQuestion.js'
 
@@ -80,6 +80,20 @@ describe('what is open on their screens', () => {
     open.closed('b', 'two')
     open.closed('a', 'two')
     expect(open.of('a')).toBeUndefined()
+  })
+
+  it('is waited for where nothing is known yet, a few seconds and no more', async () => {
+    vi.useFakeTimers()
+    const open = new OpenQuestions()
+    const [first, second, other] = [open.soon('a'), open.soon('a'), open.soon('b')]
+    await vi.advanceTimersByTimeAsync(1_000)
+    open.asked('a', claude(['Red']))
+    expect([await first, await second].map((question) => question?.requestId)).toEqual(['r1', 'r1'])
+    expect((await open.soon('a'))?.requestId).toBe('r1')
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(await other).toBeUndefined()
+    expect(vi.getTimerCount()).toBe(0)
+    vi.useRealTimers()
   })
 
   it('is bounded: the agent heard of longest ago goes first', () => {

@@ -22,6 +22,8 @@ export interface OpenQuestion {
 
 /** One an agent, the newest. Many more than wait at once; the one heard of longest ago goes first. */
 const KEPT_MAX = 256
+/** A question stands in the conversation, where Chief reads it, about a second before its screen is read. */
+const SOON_MS = 3_000
 /** What the core types into a question's own row (lib/questionController.ts, `freeTextKeys`). */
 const TYPED_MAX_BYTES = 1_200
 /** Codex's own questions end on it, and have no row to type in (0.149.0 to 0.180.0, engines/codex/__fixtures__). */
@@ -29,11 +31,34 @@ const CODEX_LAST = 'None of the above'
 
 export class OpenQuestions {
   private readonly open = new Map<string, OpenQuestion>()
+  private readonly waiting = new Map<string, Set<(question: OpenQuestion) => void>>()
 
   asked(agentId: string, question: OpenQuestion): void {
     this.open.delete(agentId)
     this.open.set(agentId, question)
     if (this.open.size > KEPT_MAX) this.open.delete(this.open.keys().next().value!)
+    for (const told of this.waiting.get(agentId) ?? []) told(question)
+  }
+
+  /** What it has open, or is told of in the next moments. */
+  async soon(agentId: string): Promise<OpenQuestion | undefined> {
+    const known = this.open.get(agentId)
+    if (known) return known
+    const waits = this.waiting.get(agentId) ?? new Set()
+    this.waiting.set(agentId, waits)
+    let timer: NodeJS.Timeout | undefined
+    let told = (_question: OpenQuestion): void => {}
+    try {
+      return await new Promise((resolve) => {
+        told = resolve
+        waits.add(told)
+        timer = setTimeout(() => resolve(undefined), SOON_MS)
+      })
+    } finally {
+      clearTimeout(timer)
+      waits.delete(told)
+      if (waits.size === 0) this.waiting.delete(agentId)
+    }
   }
 
   /** The close of an older question leaves the newer one open. */

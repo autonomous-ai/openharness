@@ -26,6 +26,8 @@ export interface ChiefSendDeps {
   outside(agentId: string, text: string): SendOutcome | Promise<SendOutcome> | undefined
   /** What that agent has open on its screen, as its computer last said. */
   question(agentId: string): OpenQuestion | undefined
+  /** The same, waited for a moment where nothing is known of it. */
+  asked(agentId: string): Promise<OpenQuestion | undefined>
   /** Answers it on the computer it is on. Undefined when it was open no more, and nothing was typed. */
   answer(agentId: string, answer: QuestionAnswer): Promise<Sent | undefined>
   /** To a Harness agent running in a pane here, by the core's delivery. Undefined for any other. */
@@ -62,6 +64,21 @@ function paneReason(reason = ''): string {
 }
 
 export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords) => Promise<Sent> {
+  /** To [open], what that agent asks on its screen. Undefined when it is not answered, and the words may go as words. */
+  const answer = async ({ agentId, text }: ChiefWords, open: OpenQuestion | undefined): Promise<Sent | undefined> => {
+    // A permission is never answered. Whether it still stands there, its screen says, as for any words.
+    if (!open || open.permission) return undefined
+    const given = answerTo(open, text)
+    if (!('reason' in given)) return deps.answer(agentId, given)
+    return open.queued ? undefined : no(given.reason)
+  }
+  const say = async (words: ChiefWords): Promise<Sent> => {
+    const pane = deps.pane(words.agentId, words.text)
+    if (!pane) return deps.elsewhere(words)
+    const { end, reason } = await pane
+    if (end === 'reached' || end === 'queued') return { ok: true, held: end === 'queued' }
+    return no(end === 'refused' ? paneReason(reason) : REASONS.unknown)
+  }
   const send = async (words: ChiefWords): Promise<Sent> => {
     const { agentId, text } = words
     await deps.refresh()
@@ -71,21 +88,11 @@ export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords) => Pro
       return sent.ok ? { ok: true, held: sent.queued === true } : no(sent.message ?? sent.reason ?? REASONS.refused)
     }
     const open = deps.question(agentId)
-    // A permission is never answered. Whether it still stands there, its screen says below, as for any words.
-    if (open && !open.permission) {
-      const answer = answerTo(open, text)
-      if (!('reason' in answer)) {
-        const answered = await deps.answer(agentId, answer)
-        if (answered) return answered
-      } else if (!open.queued) return no(answer.reason)
-    }
-    const pane = deps.pane(agentId, text)
-    if (pane) {
-      const { end, reason } = await pane
-      if (end === 'reached' || end === 'queued') return { ok: true, held: end === 'queued' }
-      return no(end === 'refused' ? paneReason(reason) : REASONS.unknown)
-    }
-    return deps.elsewhere(words)
+    const sent = await answer(words, open) ?? await say(words)
+    if (open || sent.ok || sent.reason !== REASONS.question) return sent
+    // Its screen asks something the devices were not told of yet. Nothing was typed.
+    const asked = await deps.asked(agentId)
+    return asked?.permission ? no(REASONS.permission) : await answer(words, asked) ?? sent
   }
   return async (words) => {
     const began = performance.now()

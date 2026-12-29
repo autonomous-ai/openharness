@@ -9,6 +9,7 @@ function setup(over: Partial<ChiefSendDeps> = {}) {
     refresh: vi.fn(async () => {}),
     outside: vi.fn<ChiefSendDeps['outside']>(() => undefined),
     question: vi.fn<ChiefSendDeps['question']>(() => undefined),
+    asked: vi.fn<ChiefSendDeps['asked']>(async () => undefined),
     answer: vi.fn<ChiefSendDeps['answer']>(async () => ({ ok: true, held: false })),
     pane: vi.fn<ChiefSendDeps['pane']>(() => undefined),
     elsewhere: vi.fn<ChiefSendDeps['elsewhere']>(async () => ({ ok: true, held: false })),
@@ -125,6 +126,30 @@ describe('an agent with a question open on its screen', () => {
     const queued = asks({ ...only, queued: true })
     expect(await queued.send(TO)).toEqual({ ok: true, held: false })
     expect(queued.deps.pane).toHaveBeenCalledWith('a1', TO.text)
+  })
+
+  it.each<[string, Partial<ChiefSendDeps>]>([
+    ['in a pane here', { pane: vi.fn(async () => ({ end: 'refused' as const, reason: 'question_open' })) }],
+    ['on another computer', { elsewhere: async () => ({ ok: false, reason: REASONS.question }) }],
+  ])('%s, that the devices have not heard of yet, is waited for a moment and answered', async (_name, over) => {
+    // Chief reads it in the conversation about a second before they do on its screen.
+    const { deps, send } = setup({ ...over, asked: vi.fn(async () => question) })
+    expect(await send({ agentId: 'a1', text: 'yes' })).toEqual({ ok: true, held: false })
+    expect(deps.asked).toHaveBeenCalledWith('a1')
+    expect(deps.answer).toHaveBeenCalledWith('a1', expect.objectContaining({ answers: { 'Tea?': 'Yes' } }))
+    const permit = setup({ ...over, asked: async () => ({ ...question, permission: true }) })
+    expect(await permit.send(TO)).toEqual({ ok: false, reason: REASONS.permission })
+    // Gone again before it was answered, or never heard of: what its screen said stands.
+    for (const never of [{ asked: async () => question, answer: async () => undefined }, { asked: async () => undefined }]) {
+      expect(await setup({ ...over, ...never }).send(TO)).toEqual({ ok: false, reason: REASONS.question })
+    }
+    expect(permit.deps.answer).not.toHaveBeenCalled()
+  })
+
+  it('that was known and is none any more is not waited for', async () => {
+    const { deps, send } = asks({}, { answer: async () => undefined, pane: async () => ({ end: 'refused', reason: 'question_open' }) })
+    expect(await send(TO)).toEqual({ ok: false, reason: REASONS.question })
+    expect(deps.asked).not.toHaveBeenCalled()
   })
 
   it('is never answered when it asks for permission: its own screen refuses the words', async () => {

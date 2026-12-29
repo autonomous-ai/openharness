@@ -1886,6 +1886,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const chiefSend = createChiefSend({
     refresh,
     question: (agentId) => openQuestions.of(agentId),
+    asked: (agentId) => openQuestions.soon(agentId),
     answer: (agentId, answer) => chiefLine.answer(machineOf(agentId), agentId, answer),
     // Words held for a busy agent are held with no dial to tell: Chief is answered so.
     outside: (agentId, text) => cableHost.runsOutside(agentId) ? cableHost.sendTurn(agentId, text) : undefined,

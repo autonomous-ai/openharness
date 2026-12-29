@@ -137,8 +137,16 @@ describe('Chief sends to an agent on any computer', () => {
     expect(await send(name, 'coffee')).toEqual({ ok: true, held: false })
     expect(await chosen(name)).toBe('you chose Coffee')
 
-    // More than a choice: every word of it is the answer.
-    await asking(name, '!ask')
+    // More than a choice: every word of it is the answer. And here said as soon as the question stands in the conversation,
+    // where Chief reads it: its screen is read about a second later.
+    if (name === 'asks-there') await asking(name, '!ask')
+    else {
+      const { client, id } = agents.get(name)!
+      const asked = async () => (await conversation(name)).filter(({ type, payload }) => type === 'tool_start' && payload?.tool === 'AskUserQuestion').length
+      const before = await asked()
+      client.send('message', { agentId: id, content: '!ask' })
+      await until(`${name}'s question in its conversation`, async () => await asked() > before || null, 45_000, 50)
+    }
     expect(await send(name, 'Coffee, but not after six.\n\nThat is my answer to "Which drink would you like?"')).toEqual({ ok: true, held: false })
     await until('its words', async () => /not after six/.test(await chosen(name)) || null, 45_000, 250)
     await until('the green lights', () => pro.greens === greens + 2 || null, 15_000, 50)
