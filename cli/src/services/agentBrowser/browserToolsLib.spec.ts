@@ -656,7 +656,7 @@ describe('typeWithin', () => {
       : send(method, params)
     const answered = type(late, IN_PAGE, 'chào', 500)
     let outcome: string | undefined
-    void answered.then((value) => { outcome = value })
+    void answered.then((value: string) => { outcome = value })
     await vi.advanceTimersByTimeAsync(500 + 299)
     // Sent: Chrome holds its answer.
     expect(answer).toBeDefined()
@@ -670,7 +670,7 @@ describe('typeWithin', () => {
     silent.tabs[0]!.session.send = (method, params) => method === 'Input.insertText' ? new Promise(() => {}) : silentSend(method, params)
     const unanswered = type(silent, IN_PAGE, 'chào', 500)
     let gone: string | undefined
-    void unanswered.then((value) => { gone = value })
+    void unanswered.then((value: string) => { gone = value })
     await vi.advanceTimersByTimeAsync(899)
     expect(gone).toBeUndefined()
     await vi.advanceTimersByTimeAsync(1)
