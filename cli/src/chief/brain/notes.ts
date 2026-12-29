@@ -39,10 +39,10 @@ const textOf = (rules: string[]): string => rules.map((rule) => `- ${rule}\n`).j
 
 export async function openNotes({ book, log }: { book: Book; log: Log }): Promise<Notes> {
   const words = new Map<string, Word>()
-  const read = (file: string): string => {
+  const read = (file: string): string | undefined => {
     const found = readState(join(book.folder, file), 'cache', (text) => text)
     if (found.state === 'unreadable') log('notes: the rules in the person\'s own file could not be read')
-    return found.state === 'ok' ? found.value : ''
+    return found.state === 'ok' ? found.value : undefined
   }
   const readPage = (): string => book.page()?.text ?? ''
   let page = readPage()
@@ -62,9 +62,12 @@ export async function openNotes({ book, log }: { book: Book; log: Log }): Promis
 
   /** What the person changed in the file themselves. */
   const takeUp = (): void => {
-    const [now, was] = [read('rules.md'), read('rules.was')].map(rulesIn)
-    for (const [key, rule] of now!) if (!was!.has(key) && !holds(rule)) say(redact(rule), true)
-    for (const [key, rule] of was!) if (!now!.has(key) && holds(rule)) say(rule, false)
+    const file = read('rules.md')
+    // One that cannot be read, or is gone while an editor saves it, says nothing: every rule was dropped by it, everywhere.
+    if (file === undefined) return
+    const now = rulesIn(file), was = rulesIn(read('rules.was') ?? '')
+    for (const [key, rule] of now) if (!was.has(key) && !holds(rule)) say(redact(rule), true)
+    for (const [key, rule] of was) if (!now.has(key) && holds(rule)) say(rule, false)
   }
   const write = (): void => {
     const text = textOf(rules())

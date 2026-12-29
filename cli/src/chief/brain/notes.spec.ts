@@ -1,5 +1,5 @@
 // How the person wants things done: their words, whichever computer they said them at, and whatever they wrote in the file.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
@@ -21,6 +21,17 @@ const give = (from: string, to: string): void => {
 beforeEach(async () => { clock = Date.parse('2026-12-29T03:00:00Z'); at = folder(); notes = await open() })
 
 describe('the rules', () => {
+  it('stand while their file cannot be read, or is gone as an editor saves it', async () => {
+    notes.addRule('Never ship on a Friday.')
+    rmSync(join(at, 'rules.md'))
+    notes.shared()
+    expect(notes.rules()).toEqual(['Never ship on a Friday.'])
+    expect(file()).toBe('- Never ship on a Friday.\n')
+    hand('')
+    notes.shared()
+    expect(notes.rules()).toEqual([])
+  })
+
   it('are kept in their words, once each, and are there after a restart; one is dropped by its number', async () => {
     expect([notes.addRule('  Never ship\n on a Friday. '), notes.addRule('NEVER SHIP ON A FRIDAY.'), notes.addRule('Ask before spending.'), notes.addRule(' ')]).toEqual([true, false, true, false])
     expect(file()).toBe('- Never ship on a Friday.\n- Ask before spending.\n')

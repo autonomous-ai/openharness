@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events'
 import { createServer, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -160,4 +161,13 @@ it('runs so many at once, those first that are, and theirs beside them all', asy
   answer('theirs')
   expect(await theirs).toBe('about theirs')
   expect(await many[0]).toBe('about agent 0')
+})
+
+it('leaves nothing on a signal that lives as long as Chief', async () => {
+  const chief = new AbortController()
+  const found = look('one', { signal: chief.signal })
+  await until(() => open.length === 1)
+  answer('one')
+  await found
+  expect(getEventListeners(chief.signal, 'abort')).toHaveLength(0)
 })

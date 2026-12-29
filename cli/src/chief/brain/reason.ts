@@ -56,14 +56,17 @@ let whenFree: Array<() => void> = []
 /** One call. Rejects with LookFailed. */
 export function reason(asked: Reasoned): Promise<Reasoning> {
   return new Promise((resolve, reject) => {
-    const call: Call = { ...asked, resolve, reject }
     if (asked.signal?.aborted) return reject(new LookFailed('cancelled'))
-    asked.signal?.addEventListener('abort', () => {
+    const cancel = (): void => {
       const at = waiting.indexOf(call)
       if (at < 0) return
       waiting.splice(at, 1)
       reject(new LookFailed('cancelled'))
-    }, { once: true })
+    }
+    // Some signals live as long as Chief: what is left on one keeps all that the call was told.
+    const over = (): void => asked.signal?.removeEventListener('abort', cancel)
+    const call: Call = { ...asked, resolve: (found) => { over(); resolve(found) }, reject: (error) => { over(); reject(error) } }
+    asked.signal?.addEventListener('abort', cancel, { once: true })
     line(call, asked.first ?? false)
     begin()
   })

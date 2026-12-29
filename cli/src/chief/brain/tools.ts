@@ -14,6 +14,7 @@ import { checkClose, checkOpen, isOpen, type CloseInput, type OpenInput } from '
 import { LATER_MS, type Decisions } from './decisions.js'
 import type { Delivery, Turn } from './deliver.js'
 import { content, plain, theirWords } from './heard.js'
+import { withoutOrders } from './describe.js'
 import { findAgent, handles } from './names.js'
 import type { Notes } from './notes.js'
 import { stamp, writeSection } from './page.js'
@@ -65,7 +66,9 @@ const short = (words: string, most: number): string => {
 /** One message as either session reads it: its number, when, who wrote it. */
 export function messageLine(message: ChiefMessage, agent: string, most = MESSAGE_LETTERS): string {
   const who = { person: 'THE PERSON', agent, other: 'another agent or a program', tool: `${agent} ran`, harness: 'notice' }[message.from]
-  return `#${message.n} ${stamp(message.at)} ${who}: ${short(message.text, most)}`
+  // As a look reads it (describe.ts): no order to Chief in it, and no line of it can pass for another message.
+  const said = message.from === 'person' ? message.text : withoutOrders(message.text)
+  return `#${message.n} ${stamp(message.at)} ${who}: ${short(said, most).replace(/\r\n?|[\n\u2028\u2029]/g, '\n  | ')}`
 }
 
 /** Where the words were found, with what is around them. */
@@ -135,7 +138,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
           limit: session === 'talk' ? 8 : 12, ...(text(input.agent) && { agent: agentOf(input.agent).id }), ...(hours && { since: new Date(now() - hours * 3_600_000).toISOString() }),
         })
         if (!found.length) return `No message has all of: ${words}. Try fewer or other words.`
-        return found.map(({ agent, message }) => messageLine({ ...message, text: around(words, message.text) }, nameOf(agent))).join('\n')
+        return found.map(({ agent, message }) => messageLine({ ...message, text: around(words, message.from === 'person' ? message.text : withoutOrders(message.text)) }, nameOf(agent))).join('\n')
       },
     },
   ]
