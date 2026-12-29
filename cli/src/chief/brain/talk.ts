@@ -294,7 +294,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       if (asksOptions(heard) && short.length <= 2 * BACK_LETTERS && tongueOf(short) === tongue) return did('they ask what they can choose from', () => finish(turn, optionsSaid(asked.options, tongue)))
     }
     const named = mentioned(reader.agents(), heard)
-    const loud = named.length || isOrder(heard) ? undefined : loudness(heard, asked)
+    const loud = loudness(heard, asked, named.length > 0 || isOrder(heard))
     if (loud) return did('they speak of how loud Chief is: it is set, then said', () => turnUp(turn, loud))
     const sent = asksSent(heard, named.map((one) => one.heard))
     if (sent) return did('they ask whether their words arrived: answered from what the delivery said', () => finish(turn, arrived(sent.of === undefined ? undefined : named.find((one) => one.heard === sent.of)!.agent.id)))

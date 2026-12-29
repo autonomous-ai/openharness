@@ -640,6 +640,17 @@ describe('how loud it is', () => {
     expect(asked).toHaveLength(1)
   })
 
+  it('is not taken for an agent it sounds like, nor for an order; an order to an agent is not taken for it', async () => {
+    const loader = reader.add('Loader')
+    devices.level = 4
+    expect((await say('louder')).text).toBe('Louder now.')
+    expect((await say('get louder')).text).toBe('Louder now.')
+    expect(devices.level).toBe(8)
+    mind = async () => ((await delivery.tell(talk.turn(), { agents: [loader.name], message: 'Turn it up a bit.', words: 'tell the loader to turn it up a bit' })).ok ? '-' : 'Which one?')
+    expect((await say('tell the loader to turn it up a bit')).text).toBe('Sent to Loader.')
+    expect(devices.level).toBe(8)
+  })
+
   it('is said to be out of reach when no Pro answers, and is not claimed', async () => {
     devices.level = undefined
     expect((await say('louder')).text).toBe('I could not change how loud I am.')

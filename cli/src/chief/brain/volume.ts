@@ -28,14 +28,14 @@ const HEAR = '(?:can t|cant|can not|cannot|couldn t|could not|(?:can|could) (?:h
 const VOICE: Array<[Kind, RegExp]> = [
   ['most', whole('(?:max|maximum|full|top) volume', `(?:turn |crank |put |set )?${IT} (?:all the way up|(?:up )?(?:to |at )?(?:the )?(?:max|maximum|full|top))`, 'volume (?:up )?(?:to |at )?(?:the )?(?:max|maximum|full|top)', 'as loud as (?:you can|possible|it goes|you go)', '(?:nói|mở|bật|vặn) (?:to|lớn) (?:nhất|hết cỡ|hết mức|tối đa)(?: có thể)?', `${SOUND} (?:to nhất|lớn nhất|cao nhất|tối đa|max|hết cỡ)`)],
   ['least', whole('(?:min|minimum|lowest) volume', 'volume (?:down )?(?:to |at )?(?:the )?(?:min|minimum|lowest)', `(?:turn |put )?${IT} all the way down`, 'as (?:quiet|quietly|soft|softly) as (?:you can|possible|it goes|you go)', '(?:nói|mở|vặn) (?:nhỏ|bé) nhất(?: có thể)?', `${SOUND} (?:nhỏ nhất|bé nhất|thấp nhất|tối thiểu)`)],
-  ['unheard', whole(`i (?:still |just |really )?${HEAR} (?:you|that|it|this|anything|a thing|what you (?:said|say|re saying))(?: (?:at all|very well|well|clearly|properly|any ?more))?`, '(?:you re|you are|your voice is|the volume is|the sound is) (?:way |far |much |so )?(?:too )?(?:quiet|soft|low|faint)', '(?:it s |it is |that s |that was )?too (?:quiet|faint)', '(?:(?:tôi|mình|anh|em|chị) )?(?:không|chẳng|chưa|ko) nghe(?: (?:thấy|được|rõ|ra))+(?: (?:gì|lắm|mấy))?(?: (?:cả|hết))?', '(?:(?:tôi|mình|anh|em|chị) )?nghe (?:không|chưa|chẳng) (?:rõ|thấy|được|ra)(?: (?:gì|lắm|mấy))?', `(?:nói|${SOUND}) (?:nhỏ|bé) quá`)],
-  ['louder', whole(`${MUCH}louder`, `(?:speak|talk|say it|say that|go|be|get) ${MUCH}louder`, `speak ${MUCH}up`, `(?:turn|crank|bring|pump) ${IT} ${MUCH}up`, '(?:turn|crank|pump) up (?:the |your )?(?:volume|sound|voice)', '(?:raise|increase|boost) (?:the |your )?(?:volume|voice|sound)', '(?:more|higher) volume', 'volume (?:up|higher)', '(?:nói|đọc|mở|vặn|bật|chỉnh|cho) (?:to|lớn)(?: tiếng)?(?: (?:lên|hơn|ra))+', 'to tiếng(?: (?:lên|hơn|ra))*', `(?:tăng|mở|bật|vặn|chỉnh)(?: (?:to|lớn))? ${SOUND}(?: (?:to|lớn|lên|hơn))*`, `${SOUND} (?:to|lớn|cao)(?: (?:lên|hơn))+`)],
-  ['quieter', whole(`${MUCH}quieter`, `(?:speak|talk|say it|go|be|get) ${MUCH}(?:quieter|softer|more quietly|more softly|quietly|softly)`, `(?:turn|bring) (?:the volume|the sound|your volume|your voice|yourself) ${MUCH}down`, 'turn down (?:the |your )?(?:volume|sound|voice)', '(?:lower|reduce|decrease) (?:the |your )?(?:volume|voice|sound)', '(?:less|lower) volume', 'volume (?:down|lower)', '(?:(?:you re|you are|your voice is|the volume is|it s|it is|that s|that was) )?(?:way |far |much |a bit |a little )?(?:too|not so|less) loud', '(?:nói|đọc|mở|vặn|bật|chỉnh|cho) (?:nhỏ|bé|khẽ)(?: tiếng)?(?: (?:lại|thôi|hơn|xuống|bớt))*', `(?:giảm|hạ|bớt|vặn nhỏ) ${SOUND}(?: (?:nhỏ|bé|xuống|lại|hơn))*`, `(?:nói|${SOUND}) (?:to|lớn|ồn) quá`)],
+  ['unheard', whole(`(?:say|repeat) (?:it|that)(?: (?:again|once more|one more time))?(?: but)? ${MUCH}louder`, `(?:again|once more|one more time)(?: but)? ${MUCH}louder`, '(?:nói|nhắc|đọc) lại(?: cho)? (?:to|lớn)(?: tiếng)?(?: (?:lên|hơn|ra))*', `i (?:still |just |really )?${HEAR} (?:you|that|it|this|anything|a thing|what you (?:said|say|re saying))(?: (?:at all|very well|well|clearly|properly|any ?more))?`, '(?:you re|you are|your voice is|the volume is|the sound is) (?:way |far |much |so )?(?:too )?(?:quiet|soft|low|faint)', '(?:it s |it is |that s |that was )?too (?:quiet|faint)', '(?:(?:tôi|mình|anh|em|chị) )?(?:không|chẳng|chưa|ko) nghe(?: (?:thấy|được|rõ|ra))+(?: (?:gì|lắm|mấy))?(?: (?:cả|hết))?', '(?:(?:tôi|mình|anh|em|chị) )?nghe (?:không|chưa|chẳng) (?:rõ|thấy|được|ra)(?: (?:gì|lắm|mấy))?', `(?:nói|${SOUND}) (?:nhỏ|bé) quá`)],
+  ['louder', whole(`${MUCH}louder`, `(?:speak|talk|go|be|get) ${MUCH}louder`, `speak ${MUCH}up`, `(?:turn|crank|bring|pump) ${IT} ${MUCH}up`, '(?:turn|crank|pump) up (?:the |your )?(?:volume|sound|voice)', '(?:raise|increase|boost) (?:the |your )?(?:volume|voice|sound)', '(?:more|higher) volume', 'volume (?:up|higher)', '(?:nói|đọc|mở|vặn|bật|chỉnh|cho) (?:to|lớn)(?: tiếng)?(?: (?:lên|hơn|ra))+', 'to tiếng(?: (?:lên|hơn|ra))*', `(?:tăng|mở|bật|vặn|chỉnh)(?: (?:to|lớn))? ${SOUND}(?: (?:to|lớn|lên|hơn))*`, `${SOUND} (?:to|lớn|cao)(?: (?:lên|hơn))+`)],
+  ['quieter', whole(`${MUCH}quieter`, `(?:speak|talk|go|be|get) ${MUCH}(?:quieter|softer|more quietly|more softly|quietly|softly)`, `(?:turn|bring) (?:the volume|the sound|your volume|your voice|yourself) ${MUCH}down`, 'turn down (?:the |your )?(?:volume|sound|voice)', '(?:lower|reduce|decrease) (?:the |your )?(?:volume|voice|sound)', '(?:less|lower) volume', 'volume (?:down|lower)', '(?:(?:you re|you are|your voice is|the volume is|it s|it is|that s|that was) )?(?:way |far |much |a bit |a little )?(?:too|not so|less) loud', '(?:nói|đọc|mở|vặn|bật|chỉnh|cho) (?:nhỏ|bé|khẽ)(?: tiếng)?(?: (?:lại|thôi|hơn|xuống|bớt))*', `(?:giảm|hạ|bớt|vặn nhỏ) ${SOUND}(?: (?:nhỏ|bé|xuống|lại|hơn))*`, `(?:nói|${SOUND}) (?:to|lớn|ồn) quá`)],
 ]
-/** "Bigger" and "smaller" as well: of the voice, unless they are looking at a design. */
+/** Of a size, or of what they look at, as well: of the voice, unless a design is before them. */
 const SIZE: Array<[Kind, RegExp]> = [
   ['most', whole('(?:to|lớn) (?:nhất|hết cỡ|hết mức)(?: có thể)?')], ['least', whole('(?:nhỏ|bé) nhất(?: có thể)?')], ['unheard', whole('(?:nhỏ|bé) quá')],
-  ['louder', whole('(?:to|lớn)(?: (?:lên|hơn|ra))+')], ['quieter', whole(`${MUCH}softer`, '(?:nhỏ|bé|khẽ)(?: (?:lại|thôi|hơn|xuống|bớt))+', '(?:to|lớn|ồn) quá')],
+  ['louder', whole(`make (?:it|that) ${MUCH}louder`, '(?:to|lớn)(?: (?:lên|hơn|ra))+')], ['quieter', whole(`make (?:it|that) ${MUCH}(?:quieter|softer)`, `${MUCH}softer`, '(?:nhỏ|bé|khẽ)(?: (?:lại|thôi|hơn|xuống|bớt))+', '(?:to|lớn|ồn) quá')],
 ]
 /** Somewhere in a longer sentence, or in words that turn an offer down too: only with nothing before them that it could be about. */
 const LONGER: Array<[Kind, RegExp]> = [
@@ -46,8 +46,9 @@ const LONGER: Array<[Kind, RegExp]> = [
 const DIGITS = new Map(['one một', 'two hai', 'three ba', 'four bốn', 'five năm', 'six sáu', 'seven bảy', 'eight tám', 'nine chín', 'ten mười'].flatMap((words, n) => words.split(' ').map((word): [string, number] => [word, n + 1])))
 const LEVEL = /^(?:(?:set|put|turn|bring|để|chỉnh|đặt|mở|vặn) )?(?:the |your )?(?:volume|âm lượng)(?: (?:up|down|to|at|level|on|mức|số|lên|xuống|ở|thành|về))* (\p{L}+|\d{1,3})(?: (percent|phần trăm))?$/u
 
-/** They speak of how loud Chief is, and of nothing else. [asked]: the decision they were just asked. */
-export function loudness(text: string, asked?: Pick<Decision, 'kind'>): Loudness | undefined {
+/** They speak of how loud Chief is, and of nothing else. [asked]: the decision they were just asked. [isForAgent]: they name an
+ *  agent or give an order, so a longer sentence is about that. */
+export function loudness(text: string, asked?: Pick<Decision, 'kind'>, isForAgent = false): Loudness | undefined {
   const said = plain(text)
   const bare = said.replace(HEAD, '').replace(ASKING, '')
   const forms = [...new Set([said, bare, bare.replace(TAIL, '')])]
@@ -58,7 +59,7 @@ export function loudness(text: string, asked?: Pick<Decision, 'kind'>): Loudness
   }
   const lists = [VOICE, ...(asked?.kind === 'design' ? [] : [SIZE])]
   for (const list of lists) for (const [kind, words] of list) if (forms.some((form) => words.test(form))) return kind
-  return asked || said.split(' ').length > 16 ? undefined : LONGER.find(([, words]) => words.test(said))?.[0]
+  return asked || isForAgent || said.split(' ').length > 16 ? undefined : LONGER.find(([, words]) => words.test(said))?.[0]
 }
 
 /** What is said of it, once it is so. */

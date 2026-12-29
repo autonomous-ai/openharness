@@ -7,7 +7,7 @@ const said = {
   quieter: ['quieter', 'not so loud', 'turn the volume down', 'too loud', "you're too loud", 'can you be a bit quieter', 'nói nhỏ thôi', 'nói nhỏ lại đi', 'giảm âm lượng'],
   most: ['max volume', 'maximum volume', 'full volume', 'as loud as you can', 'turn it all the way up', 'volume to the max', 'nói to nhất có thể'],
   least: ['minimum volume', 'âm lượng nhỏ nhất'],
-  unheard: ["I can't hear you", "sorry, I can't hear you", 'I can barely hear you', "what? I can't hear you at all", "you're too quiet", 'không nghe rõ', 'không nghe thấy gì', 'anh không nghe được', 'nói nhỏ quá'],
+  unheard: ["I can't hear you", "sorry, I can't hear you", 'I can barely hear you', "what? I can't hear you at all", "you're too quiet", 'không nghe rõ', 'không nghe thấy gì', 'anh không nghe được', 'nói nhỏ quá', 'say that louder', 'say it again, louder', 'can you repeat that a bit louder', 'again but louder', 'nói lại to hơn đi', 'nhắc lại to lên'],
 }
 
 it('what they say of the voice, whatever they were just asked', () => {
@@ -16,7 +16,7 @@ it('what they say of the voice, whatever they were just asked', () => {
 })
 
 it('words for a size are of the voice, but not with a design before them', () => {
-  for (const [text, kind] of [['to lên', 'louder'], ['to hơn nữa đi', 'louder'], ['nhỏ lại', 'quieter'], ['nhỏ lại chút', 'quieter'], ['to quá', 'quieter'], ['nhỏ quá', 'unheard'], ['to nhất', 'most']] as const) {
+  for (const [text, kind] of [['make it louder', 'louder'], ['can you make it a bit quieter', 'quieter'], ['to lên', 'louder'], ['to hơn nữa đi', 'louder'], ['nhỏ lại', 'quieter'], ['nhỏ lại chút', 'quieter'], ['to quá', 'quieter'], ['nhỏ quá', 'unheard'], ['to nhất', 'most']] as const) {
     expect(loudness(text), text).toBe(kind)
     expect(loudness(text, { kind: 'ship' }), text).toBe(kind)
     expect(loudness(text, { kind: 'design' }), text).toBeUndefined()
@@ -27,7 +27,10 @@ it('a longer sentence, or one that turns an offer down, only with nothing before
   for (const [text, kind] of [["could you talk a bit louder, I'm in the kitchen", 'louder'], ['speak up a bit, the fan is on', 'louder'], ['nói to lên chút, bên này ồn quá', 'louder'], ['speak more quietly, the baby is asleep', 'quieter'], ['turn it down', 'quieter'], ["I can't hear you over the fan", 'unheard']] as const) {
     expect(loudness(text), text).toBe(kind)
     expect(loudness(text, { kind: 'spend' }), text).toBeUndefined()
+    expect(loudness(text, undefined, true), text).toBeUndefined()
   }
+  // Nothing but these words is about no agent, whatever one is called that they sound like.
+  for (const text of ['louder', 'get louder', 'quieter']) expect(loudness(text, undefined, true), text).toBeDefined()
 })
 
 it('nothing else is', () => {
