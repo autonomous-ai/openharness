@@ -47,7 +47,7 @@ describe('core submission evidence', () => {
     expect(t.submissions.policy('cursor')).toBeUndefined()
     expect(await t.submissions.read(t.row, capture, 'hello')).toEqual(t.reading)
     expect(await t.submissions.echo(t.row, 'hello')).toEqual(t.span)
-    expect(t.transport.read).toHaveBeenCalledWith('claude', capture, 'hello')
+    expect(t.transport.read).toHaveBeenCalledWith('claude', capture, 'hello', undefined)
     expect(t.transport.echo).toHaveBeenCalledWith('claude', 'hello')
     expect(t.inline).not.toHaveBeenCalled()
     t.handles.mockReturnValue(false)

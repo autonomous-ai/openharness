@@ -64,7 +64,7 @@ export interface AgyBox { text: string; queue: AgyQueued[] | null; tall?: AgyTal
 /** A box too short for its text: how many rows are over the last ones it shows, as agy counts them, and how wide the box is. */
 export interface AgyTall { above: number; rows: string[]; columns: number }
 /** `top`: the row of its top rule. `text`: '' for agy's placeholder. */
-interface Box { top: number; shell: boolean; text: string; tall?: AgyTall; tray: string[]; footer: string; list: boolean }
+interface Box { top: number; bottom: number; shell: boolean; text: string; tall?: AgyTall; tray: string[]; footer: string; list: boolean }
 
 /** [background]: what runs on with no turn at work ([leftRunning]). [waiting]: messages wait in its queue. [turn]: whether a
  *  turn is drawn at work, whatever the box holds; none with no box on screen. */
@@ -118,6 +118,15 @@ export function agyBox(capture: string): AgyBox | null {
   return box && !box.shell ? { text: box.text, queue: queued(lines.slice(0, box.top)), tall: box.tall } : null
 }
 
+/** The rows of words typed in agy's box as it draws them, each without the marker or the indent before it; null with no such box, one
+ *  too short for them, or its words drawn as a hint, which reads like them. */
+export function typedRows(capture: string): string[] | null {
+  const { lines, raw } = screenLines(capture)
+  const box = liveBox(lines, raw)
+  if (!box || box.shell || box.tall || allColoured(raw.slice(box.top + 1, box.bottom))) return null
+  return lines.slice(box.top + 1, box.bottom).map((row) => row.slice(2))
+}
+
 /** The messages that wait at the end of [above], the rows over the box: down from what agy draws over them. A queue taken for one
  *  message alone, when another waits in it, would have the key send the person's own words early. So a row of any other shape
  *  counts as one more, with no key; and with neither agy's spinner nor its tip over it, null: a pane too short for all agy draws
@@ -161,7 +170,7 @@ export function liveBox(lines: string[], raw: string[]): Box | null {
     // A person can write that row too, but agy alone draws it in a colour.
     const above = allColoured([raw[top + 1]]) ? ROWS_ABOVE.exec(lines[top + 1]) : null
     const tall = above ? { above: Number(above[1]), rows: lines.slice(top + 2, bottom).map((row) => row.slice(2)), columns: lines[top].length } : undefined
-    return { top, shell: lines[top + 1].startsWith('!'), text, tall, tray, footer: footer[0] ?? '', list }
+    return { top, bottom, shell: lines[top + 1].startsWith('!'), text, tall, tray, footer: footer[0] ?? '', list }
   }
   return null
 }

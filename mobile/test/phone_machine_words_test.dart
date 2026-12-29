@@ -9,6 +9,7 @@ import 'package:harness_mobile/phone/machines_tab.dart';
 import 'package:harness_mobile/phone/phone_status.dart';
 import 'package:harness_mobile/phone/terminal_title.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/viewer/device_log_sync.dart' show LinkAsk;
 
 /// One computer, one name for its state, on every phone screen: "offline" (the desktop's word) and
 /// "locked" (the phone's Unlock), never "asleep" on one screen and "Offline" on the next, or
@@ -76,11 +77,41 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: MachinesTab(notifier: app)));
 
     expect(find.text('locked', findRichText: true), findsOneWidget);
-    expect(find.text('tap to unlock: scan its code'), findsOneWidget);
+    expect(find.text('tap to see why'), findsOneWidget);
     expect(find.text('offline', findRichText: true), findsOneWidget);
     expect(find.text('turn it on, or run harness start there'), findsOneWidget);
     expect(anyText('asleep'), findsNothing);
   });
+
+  testWidgets(
+    'Computers: one that needs a new sign-in says so, in a run of locked ones too',
+    (tester) async {
+      void held(MachineState s) {
+        locked(s);
+        s.linkAsk = LinkAsk.setUpAgain;
+      }
+
+      await tester.pumpWidget(
+        MaterialApp(home: MachinesTab(notifier: appWith({'studio': held}))),
+      );
+      expect(find.text('studio needs a new sign-in'), findsOneWidget);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MachinesTab(
+            key: UniqueKey(),
+            notifier: appWith({'studio': held, 'mini': locked}),
+          ),
+        ),
+      );
+      expect(
+        find.text('locked · tap one to see why', findRichText: true),
+        findsOneWidget,
+      );
+      expect(find.text('studio needs a new sign-in'), findsOneWidget);
+      expect(find.text('tap to see why'), findsNothing);
+    },
+  );
 
   testWidgets('Computers: a run of offline computers is named once, over it', (
     tester,
@@ -138,7 +169,37 @@ void main() {
       ),
     );
     expect(find.text('Locked'), findsOneWidget);
-    expect(find.text('Needs its password'), findsNothing);
+    // Why, and what to do, where its harnesses would be.
+    expect(
+      find.text(
+        'Can’t reach studio yet. Check that it is signed in to your account.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('unlinking from its page says what links it again', (
+    tester,
+  ) async {
+    final app = appWith({'studio': (s) => s.nodeOnline = true});
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AgentsPage(notifier: app, machineId: 'studio'),
+      ),
+    );
+    await tester.tap(find.byTooltip('Machine actions'));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.text('Unlink this phone…'));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Unlink studio?'), findsOneWidget);
+    expect(
+      anyText(
+        'This phone can\'t open its harnesses until you scan its code again.',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a harness whose computer is away: "computer offline"', (

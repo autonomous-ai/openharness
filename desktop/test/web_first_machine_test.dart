@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -37,16 +35,6 @@ class _Account extends AppNotifier {
 
   @override
   Future<void> retryMachines() async => retries++;
-}
-
-/// A password link under way, at its first stage.
-class _Linking extends _Account {
-  @override
-  Future<String?>? pendingMachineLink(String machineId) =>
-      Completer<String?>().future;
-
-  @override
-  String? machineLinkStage(String machineId) => 'deriving_key';
 }
 
 /// Dialing with no password: [trusted] says how the computer answers.
@@ -243,32 +231,6 @@ void main() {
     await mount(tester);
 
     expect(find.textContaining('Offline'), findsOneWidget);
-    expect(find.widgetWithText(FilledButton, 'Connect'), findsNothing);
-  });
-
-  testWidgets('a link in progress reads the same in the row as in the form', (
-    tester,
-  ) async {
-    final linking = _Linking();
-    const machine = Machine(
-      machineId: 'mac',
-      name: 'MacBookPro2021.local',
-      authMode: MachineAuthMode.remote,
-    );
-    linking.machines.add(machine);
-    final state = linking.machineStates['mac'] = MachineState(machine)
-      ..nodeOnline = true
-      ..needsLink = true;
-
-    expect(
-      computerLinkState(linking, state, failed: true),
-      ComputerLinkState.linking,
-    );
-    app.dispose();
-    app = linking; // tearDown disposes it
-    await mount(tester);
-
-    expect(find.text('Checking password…'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, 'Connect'), findsNothing);
   });
 

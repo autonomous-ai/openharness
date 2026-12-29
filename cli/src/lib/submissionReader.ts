@@ -14,7 +14,7 @@ export interface SubmissionReader {
   stop(engine: string): StopPolicy | undefined
   /** Whether the core surely sees the turns of an engine with no Stop policy begin and end (engines/submissionPolicies.ts). */
   seesTurns(engine: string): boolean
-  read(session: RegisteredSession, capture: string, prompt: string): Promise<SubmissionReading | null>
+  read(session: RegisteredSession, capture: string, prompt: string, columns?: number): Promise<SubmissionReading | null>
   echo(session: RegisteredSession, recorded: string): Promise<PromptSpan | null>
   /** The key the engine's code names after the Enter of [text], as [capture] shows the pane; null: press none. */
   nextKey(session: RegisteredSession, capture: string, text: string): Promise<NextKey | null>

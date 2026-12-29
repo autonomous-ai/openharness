@@ -6,7 +6,7 @@ import '../e2ee/primitives.dart';
 
 /// The device key log — an account's append-only, hash-chained list of the identity keys its devices
 /// hold (cli/src/lib/e2ee/deviceLog.ts, ported). Every device trusts the keys the log leaves active,
-/// so signing in is all it takes for an app to reach the account's machines, with no remote password.
+/// so signing in is all it takes for an app to reach the account's machines.
 ///
 /// Pure: no I/O. Signatures and hashes cover [devLogMessage] — the fields length-prefixed in a fixed
 /// order, numbers in decimal — never JSON. ⚠️ Held, with the CLI, the backend and
@@ -21,6 +21,16 @@ final _machineIdRe = RegExp(r'^[a-f0-9]{32}$');
 final _controlRe = RegExp(r'[\u0000-\u001f\u007f]');
 const _maxSafe = 9007199254740991;
 final String devLogZeroHash = b64e(Uint8List(32));
+
+/// Controls and marks that move or hide the text around them, and letters that draw a blank.
+final _unseenRe = RegExp(
+  r'(?!\s)[\p{Cc}\p{Cf}\u115f\u1160\u180e\u2800\u3164\uffa0\u{e0000}-\u{e007f}]|\ufeff',
+  unicode: true,
+);
+
+/// A name another device gave itself, as what is seen of it, on one line; '' when that is nothing.
+String seenName(String label) =>
+    label.replaceAll(_unseenRe, '').replaceAll(RegExp(r'\s+'), ' ').trim();
 
 class DevLogEntry {
   const DevLogEntry({

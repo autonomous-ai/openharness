@@ -642,16 +642,7 @@ class SwarmSearchCatalog {
         SwarmDestination(
           id: 'machine:$id',
           title: machine.machine.displayName,
-          detail: [
-            'Machine',
-            if (machine.machine.machineShare case final share?)
-              'Shared by ${share.owner}',
-            _countLabel(members.length, 'harness'),
-            if (machine.needsLink)
-              'Link required'
-            else if (machine.nodeOnline == false)
-              'Offline',
-          ].join(' · '),
+          detail: machineRowDetail(machine, members.length),
           machineId: id,
           swarmId: null,
           current: false,
@@ -1259,6 +1250,22 @@ String _agentCountLabel(Iterable<String?> ids) {
   final count = ids.whereType<String>().length;
   return '$count ${count == 1 ? 'harness' : 'harnesses'}';
 }
+
+/// What [machine]'s row says of it: its state ([MachineState.outOfReach]) and [mark], New or Suspended,
+/// before what a narrow row may cut.
+String machineRowDetail(
+  MachineState machine,
+  int harnesses, {
+  bool waits = false,
+  String? mark,
+}) => [
+  'Machine',
+  if (machine.machine.machineShare case final share?)
+    'Shared by ${share.owner}',
+  ...machine.outOfReach(waits: waits),
+  ?mark,
+  _countLabel(harnesses, 'harness'),
+].join(' · ');
 
 String _countLabel(int count, String noun) {
   final plural = noun == 'harness' ? 'harnesses' : '${noun}s';

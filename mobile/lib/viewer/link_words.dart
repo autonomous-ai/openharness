@@ -1,0 +1,78 @@
+import 'package:flutter/widgets.dart' show StringCharacters;
+
+import 'device_log.dart' show seenName;
+import 'device_log_sync.dart' show DeviceLogRow;
+
+/// What the phone says of a computer it can't open, [name] being the computer's: one place, so its page,
+/// its row and its device page never tell it two ways. Every name goes through [_oneLine].
+
+/// [name] where a sentence starts, or alone.
+String computerName(String name) => _named(name, 'This computer');
+
+String _inside(String name) => _named(name, 'this computer');
+
+/// Held back by the account's list: also said alone, where there is one line for it.
+String needsNewSignIn(String name) =>
+    '${computerName(name)} needs a new sign-in';
+
+/// Why it is held back, and what to do: to scan its code only where that is offered ([scan]). [row] is
+/// its row on the list: null where it could not be read.
+String heldBackReason(String name, DeviceLogRow? row, {bool scan = false}) {
+  final computer = _inside(name);
+  final by = _oneLine(row?.heldBy ?? '');
+  final why = row?.otherKey ?? false
+      ? 'Another key holds $computer’s place on your account.'
+      : by.isEmpty
+      ? 'Its access was removed by a device you haven’t confirmed.'
+      : 'Its access was removed by $by, a device you haven’t confirmed.';
+  final link = scan ? 'scan $computer’s code, or ' : '';
+  return '$why Check your devices, then ${link}remove $computer and sign in on it again.';
+}
+
+String removedFromAccount(String name) =>
+    '${computerName(name)} was removed from your account. '
+    'Remove it here, then sign in to Harness on it again.';
+
+String answersWithAnotherCode(String name) =>
+    '${computerName(name)} answers with another code. '
+    'Look on ${_inside(name)}: it says what to do.';
+
+String whereItsCodeIs(String name) =>
+    'In Tim on ${_inside(name)}: Machines. Without Tim, run there: harness devices list';
+
+String doesNotKnowThisPhone(String name) =>
+    '${computerName(name)} doesn’t know this phone yet. '
+    'Check that both are signed in to the same account.';
+
+String isNotLinked(String name) =>
+    '${computerName(name)} isn’t linked to this phone. Scan its code to link it again.';
+
+String cantReachYet(String name) =>
+    'Can’t reach ${_inside(name)} yet. Check that it is signed in to your account.';
+
+/// The question before a computer is removed.
+String removeComputerTitle(String name) => 'Remove ${_inside(name)}?';
+
+String removeComputerMessage(String name) =>
+    'It leaves your tabs and shares. To use it again, sign in to Harness on ${_inside(name)} itself. '
+    'When it’s back, compare its code.';
+
+/// A removal nobody answered for: it may be done yet, so it is never told as failed. Of an app too.
+String removalAskedLine(String name) =>
+    'Asked to remove ${_named(name, 'this device')}. Not confirmed yet.';
+
+String _named(String name, String none) {
+  final line = _oneLine(name);
+  return line.isEmpty ? none : line;
+}
+
+/// Another device chose this name: it is cut to one short line, with nothing that could turn the
+/// sentence around it (line breaks, controls, marks of writing direction) or pass for no name (the
+/// letters that show as nothing).
+String _oneLine(String name) {
+  const longest = 40;
+  final line = seenName(name);
+  return line.characters.length > longest
+      ? '${line.characters.take(longest - 1).toString().trimRight()}…'
+      : line;
+}

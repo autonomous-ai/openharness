@@ -46,7 +46,7 @@ enum OnboardingMark {
   /// on the account. That wait never saw it, so it has no `ok` of its own.
   joinedAfterLeaving('joined_after_leaving', {ProductFlow.computerWait}),
 
-  /// The joining computer wants its password before its session can open.
+  /// The joining computer can't be opened by this phone yet.
   blockedPassword('blocked_password', {ProductFlow.sessionOpen}),
 
   /// The joining computer is offline, as the account says too.

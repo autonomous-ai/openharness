@@ -136,7 +136,7 @@ function gutterBoxInterior(line: string, markerIndex: number): string {
  * prompt. Same failure the comment on `promptMarker` warns about, one step further along: the
  * marker was found, and then the placeholder was not recognised as one.
  */
-function hasPlaceholderSgr(value: string): boolean {
+export function hasPlaceholderSgr(value: string): boolean {
   return placeholderSgrAt(value) >= 0
 }
 

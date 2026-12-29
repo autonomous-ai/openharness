@@ -34,8 +34,9 @@ keeps the two in step). Codes are Grid's; a connection saved under an earlier co
 
 **`dcr`: this computer signs in on its own** (`oauth.ts`). The service's MCP server publishes OAuth
 metadata (RFC 9728/8414) with a registration endpoint, so Harness registers a public client for this
-computer (RFC 7591, `clients.json`), opens the consent page with PKCE S256 and receives the code on
-`http://127.0.0.1:51789-51792/callback`. No client secret ships with Harness and no Autonomous server is
+computer (RFC 7591), opens the consent page with PKCE S256 and receives the code on
+`http://127.0.0.1:51789-51792/callback`. The registration is saved with the token when the sign-in finishes; a sign-in
+that is left saves nothing. No client secret ships with Harness and no Autonomous server is
 involved. Renewal goes straight to the service's token endpoint. 78 of Grid's 86 services (2026-10-09):
 every one Grid marks `dcr`, plus Linear, Notion, Amplitude and monday.com, which Grid signs in through
 its gateway but whose MCP servers also allow self-registration.
@@ -87,7 +88,8 @@ them in `~/.local/share/harness-os/connections`; they are moved here the first t
 - `tokens.json`: per connection, Grid's format: `access_token`, `refresh_token`, `expires_at`, `scope`,
   `account_name`, `source` (`dcr`/`gateway`/`custom`), `mcp_entry {url, headers}`, or `rest_entry` and
   `transport` for a REST-backed service.
-- `clients.json`: this computer's registered OAuth clients, by issuer.
+- `clients.json`: the registrations of the saved connections, by issuer. A token and its registration are saved and
+  read together, under the lock.
 - `bridge.json`: the bridge capability; `projections.json`: which agent entries Harness wrote;
   `page.json`: the running page.
 

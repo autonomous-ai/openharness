@@ -9,7 +9,6 @@ import 'package:harness_mobile/e2ee/cpace.dart';
 import 'package:harness_mobile/e2ee/keys.dart';
 import 'package:harness_mobile/e2ee/primitives.dart';
 import 'package:harness_mobile/viewer/code_link.dart';
-import 'package:harness_mobile/viewer/password_link.dart';
 
 import 'viewer/fake_relay_socket.dart';
 
@@ -148,7 +147,7 @@ void main() {
     );
   });
 
-  Future<(PasswordLinkResult, _Machine, E2eeIdentity)> pair({
+  Future<(CodeLinkResult, _Machine, E2eeIdentity)> pair({
     required String phoneCode,
     required String machineCode,
   }) async {
@@ -178,9 +177,9 @@ void main() {
       phoneCode: 'K7QM4XPT9D2W',
       machineCode: 'k7qm-4xpt-9d2w',
     );
-    expect(result, isA<PasswordLinked>());
+    expect(result, isA<CodeLinked>());
     expect(
-      (result as PasswordLinked).peerPub,
+      (result as CodeLinked).peerPub,
       machine.identity.pub,
       reason: 'the phone pins the machine it paired with',
     );
@@ -192,8 +191,8 @@ void main() {
       phoneCode: 'K7QM4XPT9D2W',
       machineCode: 'AAAA4XPT9D2W',
     );
-    expect(result, isA<PasswordLinkFailed>());
-    expect((result as PasswordLinkFailed).code, 'CODE_MISMATCH');
+    expect(result, isA<CodeLinkFailed>());
+    expect((result as CodeLinkFailed).code, 'CODE_MISMATCH');
     expect(machine.pinned, isNull);
   });
 
@@ -201,7 +200,7 @@ void main() {
     late E2eeIdentity phone;
     setUpAll(() async => phone = await E2eeIdentity.generate());
 
-    Future<PasswordLinkResult> link(
+    Future<CodeLinkResult> link(
       FakeRelaySocket socket, {
       Duration timeout = const Duration(seconds: 10),
     }) => linkWithCode(
@@ -240,7 +239,7 @@ void main() {
       final socket = FakeRelaySocket();
       final machine = behind(socket);
       final result = await link(socket);
-      expect(result, isA<PasswordLinked>());
+      expect(result, isA<CodeLinked>());
       expect(machine.pinned, phone.pub);
       expect(
         socket.dialled.toString(),
@@ -260,10 +259,7 @@ void main() {
       final socket = FakeRelaySocket(
         ready: Future<void>.error(StateError('x')),
       );
-      expect(
-        ((await link(socket)) as PasswordLinkFailed).code,
-        'CONNECTION_ERROR',
-      );
+      expect(((await link(socket)) as CodeLinkFailed).code, 'CONNECTION_ERROR');
     });
 
     // ⚠️ The timeout used to start only once the socket had opened, so a network that swallowed
@@ -276,9 +272,9 @@ void main() {
             timeout: const Duration(milliseconds: 200),
           ).timeout(
             const Duration(seconds: 5),
-            onTimeout: () => const PasswordLinkFailed('HUNG'),
+            onTimeout: () => const CodeLinkFailed('HUNG'),
           );
-      expect((result as PasswordLinkFailed).code, 'TIMEOUT');
+      expect((result as CodeLinkFailed).code, 'TIMEOUT');
     });
 
     test('a desktop that never answers the intent times out', () async {
@@ -292,14 +288,14 @@ void main() {
         socket,
         timeout: const Duration(milliseconds: 300),
       );
-      expect((result as PasswordLinkFailed).code, 'TIMEOUT');
+      expect((result as CodeLinkFailed).code, 'TIMEOUT');
     });
 
     test('a relay that hangs up is CONNECTION_CLOSED', () async {
       final socket = FakeRelaySocket();
       socket.onFrame = (frame) => unawaited(socket.hangUp(1006));
       expect(
-        ((await link(socket)) as PasswordLinkFailed).code,
+        ((await link(socket)) as CodeLinkFailed).code,
         'CONNECTION_CLOSED',
       );
     });
@@ -357,7 +353,7 @@ void main() {
       final refused = await link.step(
         frame('machine_select_error', {'machineId': 'machine-1'}),
       );
-      expect((refused as PasswordLinkFailed).code, 'SELECT_FAILED');
+      expect((refused as CodeLinkFailed).code, 'SELECT_FAILED');
     });
 
     test('the intent refused, with its reason or ours', () async {
@@ -379,7 +375,7 @@ void main() {
             'requestId': requestId,
             'error': 'PAIRING_BUSY',
           }),
-        )) as PasswordLinkFailed).code,
+        )) as CodeLinkFailed).code,
         'PAIRING_BUSY',
       );
       expect(
@@ -408,7 +404,7 @@ void main() {
           'requestId': sent.last.$2['requestId'],
         }),
       );
-      expect((refused as PasswordLinkFailed).code, 'PAIR_REFUSED');
+      expect((refused as CodeLinkFailed).code, 'PAIR_REFUSED');
     });
 
     test('a round with an error ends it with that error', () async {
@@ -416,7 +412,7 @@ void main() {
       final failed = await link.step(
         frame('e2e_pake', {'pairId': pairId, 'error': 'EXPIRED'}),
       );
-      expect((failed as PasswordLinkFailed).code, 'EXPIRED');
+      expect((failed as CodeLinkFailed).code, 'EXPIRED');
     });
 
     test(
@@ -444,7 +440,7 @@ void main() {
           'enc': b64e(Uint8List(32)),
         }),
       );
-      expect((failed as PasswordLinkFailed).code, 'PROTOCOL_ERROR');
+      expect((failed as CodeLinkFailed).code, 'PROTOCOL_ERROR');
     });
 
     test('round 5 with ok but no proven identity pins nothing', () async {
@@ -452,7 +448,7 @@ void main() {
       final failed = await link.step(
         frame('e2e_pake', {'pairId': pairId, 'round': 5, 'ok': true}),
       );
-      expect((failed as PasswordLinkFailed).code, 'PAIR_FAILED');
+      expect((failed as CodeLinkFailed).code, 'PAIR_FAILED');
     });
 
     test('garbage in a round is a protocol error, not a crash', () async {
@@ -471,7 +467,7 @@ void main() {
             ]),
           )
           .timeout(const Duration(seconds: 5));
-      expect((result as PasswordLinkFailed).code, 'PROTOCOL_ERROR');
+      expect((result as CodeLinkFailed).code, 'PROTOCOL_ERROR');
     });
   });
 }

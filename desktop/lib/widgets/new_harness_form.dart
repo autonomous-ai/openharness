@@ -20,6 +20,7 @@ import '../shared/widgets/app_menu.dart';
 import '../terminal/terminal_text.dart';
 import '../terminal/terminal_theme.dart';
 import '../terminal/terminal_theme_store.dart';
+import '../state/account_devices.dart' show notConnected;
 import '../state/new_harness.dart';
 import '../state/device_form.dart';
 import 'box_chrome.dart' show kTerminalCornerRadius, terminalPaneBorder;
@@ -2768,7 +2769,7 @@ class NewHarnessFormState extends State<NewHarnessForm> {
     final meta = _desktopModelRows ? option.meta : null;
     final note = box.field == NewHarnessField.machine
         ? _unlinked(option)
-              ? 'Not linked'
+              ? notConnected
               : box.app.stateOf(option.id)?.isOffline == true
               ? 'Offline'
               : null
@@ -2782,7 +2783,7 @@ class NewHarnessFormState extends State<NewHarnessForm> {
       enabled: option.enabled && !box.locked,
       button: true,
       value: current ? 'Current selection' : null,
-      hint: _unlinked(option) ? 'Link required' : null,
+      hint: _unlinked(option) ? notConnected : null,
       child: Tooltip(
         message: [
           title,
@@ -3470,7 +3471,7 @@ class NewHarnessFormState extends State<NewHarnessForm> {
           label: _repoMachineLabel(option.id),
           detail: !option.enabled
               ? box.app.stateOf(option.id)?.needsLink == true
-                    ? 'Not linked'
+                    ? notConnected
                     : 'Offline'
               : box.app.stateOf(option.id)?.isLocalMachine == true
               ? option.title
@@ -3649,7 +3650,7 @@ class NewHarnessFormState extends State<NewHarnessForm> {
 
   /// A machine this computer has not linked yet. On screen it looks like
   /// any other machine that cannot be picked (see [_unavailableInk]); the
-  /// difference is kept for screen readers, which hear "Link required", and
+  /// difference is kept for screen readers, which hear [notConnected], and
   /// an offline machine keeps its printed word.
   bool _unlinked(NewHarnessOption option) =>
       box.field == NewHarnessField.machine &&
@@ -3684,7 +3685,7 @@ class NewHarnessFormState extends State<NewHarnessForm> {
       // Colour is not announced, so the word the row no longer prints is
       // still what a screen reader says.
       hint: unlinked
-          ? 'Link required'
+          ? notConnected
           : _row == _Row.agent && option.detail.isNotEmpty
           ? option.detail
           : null,

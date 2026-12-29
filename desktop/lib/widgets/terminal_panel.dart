@@ -104,15 +104,10 @@ typedef TerminalNotice = ({
   IconData icon,
 
   /// A way out of what the notice describes, shown as the header's button —
-  /// a machine that needs linking offers to ask for its password. Null where
-  /// the state is merely reported and nothing here would fix it.
+  /// a machine that can't be opened offers its page, which says what to do.
+  /// Null where the state is merely reported and nothing here would fix it.
   String? actionLabel,
   VoidCallback? onAction,
-
-  /// A second way out, offered on the band only ([banner]) — a machine asking
-  /// for its password while this app's device list waits for a review.
-  String? secondaryLabel,
-  VoidCallback? onSecondary,
 
   /// Whether this one also earns a band above the terminal output.
   /// Startup and failure guidance needs to be read, not hovered.
@@ -137,8 +132,6 @@ TerminalNotice terminalNotice({
   required IconData icon,
   String? actionLabel,
   VoidCallback? onAction,
-  String? secondaryLabel,
-  VoidCallback? onSecondary,
   bool banner = false,
   bool dimsScreen = false,
 }) => (
@@ -147,8 +140,6 @@ TerminalNotice terminalNotice({
   icon: icon,
   actionLabel: actionLabel,
   onAction: onAction,
-  secondaryLabel: secondaryLabel,
-  onSecondary: onSecondary,
   banner: banner,
   dimsScreen: dimsScreen,
 );
@@ -3831,7 +3822,7 @@ class _TerminalHeader extends StatelessWidget {
               )
             : null);
     // A notice that carries its own way out owns the button — a machine that
-    // needs linking asks for its password there. Otherwise the button is the
+    // can't be opened opens its page there. Otherwise the button is the
     // session's own reconnect, which a notice has always suppressed.
     final noticeAction = notice?.onAction;
     final statusAction = noticeAction ?? (canReconnect ? onReconnect : null);
@@ -4350,7 +4341,7 @@ class _PaneStatusChip extends StatelessWidget {
         Flexible(
           child: Text(
             // The chip names the STATE; what pressing it does is in the
-            // tooltip and in `actionLabel`. "Link required" that can be
+            // tooltip and in `actionLabel`. "Not connected" that can be
             // pressed reads better than a bare verb where every neighbour is
             // a status.
             status.label,
@@ -4738,9 +4729,7 @@ class _ControlBanner extends StatelessWidget {
   /// notice's button. "Taking control…" and a notice that only reports
   /// (Starting, Connecting…) have none.
   bool get _press => switch (notice) {
-    final notice? =>
-      (notice.actionLabel != null && notice.onAction != null) ||
-          (notice.secondaryLabel != null && notice.onSecondary != null),
+    final notice? => notice.actionLabel != null && notice.onAction != null,
     null => onTakeControl != null,
   };
 
@@ -4853,7 +4842,7 @@ class _ControlBanner extends StatelessWidget {
                     ],
                   ),
                 );
-                final primary = notice != null
+                final button = notice != null
                     ? (notice!.actionLabel == null
                           ? null
                           : _ControlBannerButton(
@@ -4869,33 +4858,6 @@ class _ControlBanner extends StatelessWidget {
                         onPressed: onTakeControl,
                         showReturnKey: keyHints,
                         finger: finger,
-                      );
-                final secondary = notice?.secondaryLabel;
-                final button = secondary == null
-                    ? primary
-                    : Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        alignment: WrapAlignment.end,
-                        children: [
-                          TextButton(
-                            onPressed: notice!.onSecondary,
-                            style: TextButton.styleFrom(
-                              minimumSize: Size(0, finger ? kFingerTarget : 28),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              visualDensity: finger
-                                  ? VisualDensity.standard
-                                  : VisualDensity.compact,
-                            ),
-                            child: Text(
-                              secondary,
-                              style: grid.AppType.mono(
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                          ?primary,
-                        ],
                       );
                 if (narrow) {
                   return Column(

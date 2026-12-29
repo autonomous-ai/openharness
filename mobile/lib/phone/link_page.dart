@@ -9,8 +9,7 @@ import 'tty.dart';
 import 'tty_controls.dart';
 import 'welcome/unlock_computer.dart';
 
-/// A machine's password form, as a phone page — the form the desktop's `LinkMachineScreen` pops
-/// up, since the exchange behind it is the same.
+/// A machine that can't be opened, as a phone page: [UnlockComputer], which says why and what to do.
 ///
 /// It leaves by itself either way — once the link lands, and when the form's own Close is pressed —
 /// unless it is [embedded], where moving on is somebody else's job.
@@ -26,7 +25,7 @@ class LinkPage extends StatefulWidget {
   final String machineId;
 
   /// Whether this form is drawn INSIDE another page — [AgentHome], when the account's one machine
-  /// needs its password — rather than being a route of its own.
+  /// is locked — rather than being a route of its own.
   ///
   /// ⚠️ **It turns off every navigation this page does, and it has to.** The route belongs to the
   /// page around the form, not to the form: a `pushReplacement` here would swap out the home
@@ -55,7 +54,7 @@ class _LinkPageState extends State<LinkPage> {
   void initState() {
     super.initState();
     // Opening this page IS the person asking for the form — the machine tile, the padlock empty
-    // state, the machine sheet's "Re-enter password…". Without clearing the mark, a machine whose
+    // state, the machine sheet's "Unlock…". Without clearing the mark, a machine whose
     // form was Closed once could never be reached again: [_follow] reads the mark on its first
     // run and pops the page on the frame it opened. The desktop fixes the same bug the same way
     // (`revisitLinkPrompt`, 051ea5b), where the reactive gates check the mark before calling.
@@ -86,7 +85,7 @@ class _LinkPageState extends State<LinkPage> {
       // belong to the Agents tab, where the machine is a filter rather than a step. Going back is
       // what shows the result: the row this was opened from is now under "Linked".
       //
-      // …and then the shell carries on to the agent, which is what the password was for. Read
+      // …and then the shell carries on to the agent, which is what the person came for. Read
       // before the pop: once the route starts leaving, this context is on its way out.
       final shell = PhoneShellScope.maybeOf(context);
       _leaving = true;
@@ -136,8 +135,8 @@ class _LinkPageState extends State<LinkPage> {
                 alignment: Alignment.centerRight,
                 child: PhoneSettingsButton(notifier: widget.notifier),
               ),
-            // Its key not in the account's log yet: it comes in by itself, so no QR and no password
-            // are asked for — only once the wait has run out ([MachineState.keyAwaitLimit]).
+            // Its key not in the account's log yet: it comes in by itself, so nothing
+            // is asked for — only once the wait has run out ([MachineState.keyAwaitLimit]).
             if (machine != null && machine.awaitingKey)
               Expanded(child: _AwaitingKey(name: machine.machine.displayName))
             else if (machine != null)
@@ -162,7 +161,7 @@ class _LinkPageState extends State<LinkPage> {
 }
 
 /// While [name]'s key is not in the account's device log yet ([MachineState.awaitingKey]): what
-/// the password form would have stood for, said as the wait it is. It goes by itself, to the
+/// that page would have stood for, said as the wait it is. It goes by itself, to the
 /// agents once the key lands, to the form if it never does.
 class _AwaitingKey extends StatelessWidget {
   const _AwaitingKey({required this.name});

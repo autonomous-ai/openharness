@@ -71,7 +71,7 @@ export const partBehindText = (engine: string): string => `Waiting: part of an e
 /** The same behind words a daemon before this one left there, known by the row's mark alone: whether they are whole, and so
  *  whether an Enter would send what was meant, nobody knows (#6058). */
 export const wordsBehindText = (engine: string): string =>
-  `Waiting: words are still in ${engineName(engine)}'s prompt. Clear them there, or send them if they are whole.`
+  `Waiting: words are still in ${engineName(engine)}'s prompt. Clear them there.`
 
 /** Where a prompt is half typed: on the computer by the name the person knows it by, else on the computer. */
 const typedOn = (computer: string | null): string => `A prompt is half typed on ${computer || 'the computer'}.`

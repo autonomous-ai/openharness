@@ -1,0 +1,40 @@
+
+[38;5;248m[48;5;236m❯ [38;5;231mhi[39m
+
+[38;5;231m[49m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mCooked for 0s · done 3:32 PM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:ToolSearch {"query": "select:Monitor,CronCreate", "max_results": 5}[39m
+
+[38;5;231m[49m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mChurned for 0s · done 3:32 PM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:Bash {"command": "sleep 600", "description": "w", "run_in_background": true}[39m
+
+[38;5;114m[49m●[39m [1mBash[0m[39m[49m(sleep 600)
+[38;5;248m  ⎿  Running in the background (↓ to manage)[39m
+
+[38;5;231m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mWorked for 0s · done 3:32 PM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:CronCreate {"cron": "7 3 * * *", "prompt": "check", "recurring": true}[39m
+
+[38;5;114m[49m●[39m [1mCronCreate[0m[39m[49m(7 3 * * *: check)
+[38;5;248m  ⎿[39m [38;5;248m [39mScheduled [1m7cce2da0[0m[38;5;248m[49m (Every day at 3:07 AM, next run Tuesday, Dec 29, 3:37 AM)
+
+[38;5;231m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mBrewed for 0s · done 3:33 PM · 1 shell still running
+
+[38;5;211m[48;5;236m! [38;5;231msleep 90[39m
+[38;5;248m[49m  ⎿  Running… (2s)[39m
+     [38;5;248m(ctrl+b twice to run in background)
+
+[38;5;244m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[38;5;248m❯ [39mnext words[7m [0m[39m[49m
+[38;5;244m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;248m⏸[39m [38;5;248mmanual[39m [38;5;248mmode[39m [38;5;248mon[39m [38;5;248m·[39m [38;5;44m2[39m [38;5;44mbackground[39m [38;5;44mtasks
+

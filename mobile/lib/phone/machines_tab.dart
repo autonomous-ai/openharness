@@ -9,6 +9,8 @@ import 'package:harness_mobile/core/project_folder.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/widgets/empty_state.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/viewer/device_log_sync.dart' show LinkAsk;
+import 'package:harness_mobile/viewer/link_words.dart';
 
 import 'add_device/add_device_page.dart';
 import 'welcome/connect_computer.dart';
@@ -29,7 +31,7 @@ import 'settings_page.dart' show PhoneSettingsButton;
 /// The desktop lists machines in account order, because its rail shows every one at once and the
 /// order is the only stable thing about it. A phone screen holds five or six rows, so the order
 /// has to carry meaning instead: the machines that are linked and working go first, because those
-/// are the ones somebody opens day to day. The machines that want something — a password, a
+/// are the ones somebody opens day to day. The machines that want something — a lock, a
 /// Harness that is not running — collect underneath, where they read as a to-do list rather than
 /// as the thing standing between you and the machine you actually came for.
 class MachinesTab extends StatelessWidget {
@@ -266,8 +268,11 @@ class _Body extends StatelessWidget {
         rows.add(_GroupLine(word: group.word, hint: group.hint));
       }
       for (final state in ordered.sublist(start, end)) {
-        final asked = notifier.machineRemovalAsked(state.machine.machineId);
-        rows.add(_row(context, state, tty, ownLine: !gathered || asked));
+        final own =
+            notifier.machineRemovalAsked(state.machine.machineId) ||
+            (status == PhoneMachineStatus.needsPassword &&
+                state.linkAsk == LinkAsk.setUpAgain);
+        rows.add(_row(context, state, tty, ownLine: !gathered || own));
       }
       start = end;
     }
@@ -280,7 +285,7 @@ class _Body extends StatelessWidget {
       switch (status) {
         PhoneMachineStatus.needsPassword => (
           word: phoneMachineWord(status),
-          hint: 'tap one to unlock: scan its code',
+          hint: 'tap one to see why',
         ),
         PhoneMachineStatus.offline => (
           word: phoneMachineWord(status),
@@ -324,7 +329,9 @@ class _Body extends StatelessWidget {
       ),
       PhoneMachineStatus.needsPassword => (
         tty.yellow,
-        'tap to unlock: scan its code',
+        state.linkAsk == LinkAsk.setUpAgain
+            ? needsNewSignIn(state.machine.displayName)
+            : 'tap to see why',
       ),
       PhoneMachineStatus.offline => (
         tty.faint,

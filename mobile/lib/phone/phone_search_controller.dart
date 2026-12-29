@@ -294,7 +294,7 @@ class PhoneSearchController extends ChangeNotifier {
   bool canSubmit(PhoneDestination row) => switch (row.kind) {
     // Stopped work counts: the tap resumes it first — see [AgentEntry.isOpenable].
     PhoneDestinationKind.agent => row.entry?.isOpenable ?? false,
-    // A switched-off one has nothing to take a password and no harnesses to
+    // A switched-off one has nothing to unlock and no harnesses to
     // list: the tap narrowed Find to an empty list. Dimmed instead, and sunk
     // under the machines that answer by the end of [_filter].
     PhoneDestinationKind.machine =>

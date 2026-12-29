@@ -804,7 +804,8 @@ describe('claude: Now, for an agent whose turn goes on (#5869)', () => {
       const [tapped, typed] = await Promise.all([agent.tap({ action: 'now', mayEnd: 1 }), harness('switch', 'reviewer', '--account', 'Work', '--now')])
       expect(tapped.answer).toEqual({ ok: true })
       expect(typed).toEqual({ code: 0, out: STOPPED, err: '' })
-      expect(await agent.shows('moved', mark)).toEqual({ show: 'moved', from: agent.a.id, to: b.id, stoppedTurn: true, commands: 1 })
+      // Nothing is left to say of it (#6380).
+      expect(await agent.ended(mark)).toBeUndefined()
       expect([escapes() - pressed, ends(from)]).toEqual([1, 1])
       await runsOn(agent, b, before)
     } finally { writeFileSync(release, '') }

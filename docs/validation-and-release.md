@@ -326,8 +326,8 @@ A second failure is a real failure. A recorded flaky test is still a bug: its ow
 | `the master killed mid-update, as a power cut would: …` (`cli/e2e/updateHostile.e2e.ts:454`): timed out waiting 15 s, once in seven runs, in a whole end-to-end run for #6327, which changes no update code; 5 of 5 on `main`; its cause is not found yet | the CLI's end-to-end suite, run locally on a Mac | 2026-12-27 | #6327 |
 | `keeps a later Cursor turn open when Cancel superseded its linked Stop registration` (`cli/e2e/hookclient.e2e.ts:165`): timed out at 20 s once in five runs on `main`, with the Mac Studio's load near 34; its cause is not found yet | the CLI's end-to-end suite, run locally on a Mac | 2026-12-27 | seen on `main` while #6327 was tested |
 | `desktop/test/new_harness_guest_test.dart`: `Connection closed before test suite loaded`, once in a whole run with four workers on a busy Mac Studio (#6321); 7 of 7 alone; its cause is not found yet | whole Desktop suite, run locally on a Mac | 2026-12-28 | #6321 at `c99eb52df7` |
-| `leaves the pane of that number on the next server as it was, given another server` (`cli/src/lib/paneOwnServer.spec.ts`): `waitFor` timed out in `processOf` (line 113) with the Mac Studio's load near 43, once in a whole `test:core` for #6353, which changes no pane code; 3 of 3 alone | `cli-core`, run locally on a Mac | 2026-12-28 | #6353 at `39c28d97ca6` |
 | `device_app_install_windows_linux_native_test.dart`: its step "End to end" stood for 31 minutes where it takes 2 to 4, until the run was cancelled, and GitHub kept no log of it, on a PR that changes no app code (#6377); green in 2 min 27 s on the rerun; its cause is not found yet; if it stands again, don't cancel it, so that its log stays | `device-app-desktop` (windows-latest) | 2026-12-28 | [52262311853](https://github.com/autonomous-ai/openharness/actions/runs/52262311853) (attempt 1) |
+| `nine terminals on another computer keep their link through three TURN credential ends, …` (`cli/e2e/turnRenew.e2e.ts:134`): one of the nine misses one frame (106 of 0 to 232) at the second move to a new credential; by the log it most likely went out on the old link just before that closed, and the whole screen sent next, within 0.1 s, is the frame after it; on a branch that changes nothing of the link (batch M); 3 of 3 alone on a Mac; to be mended in #6191 | `cli-e2e` (Linux, shard 13) | 2026-12-28 | [52373998977](https://github.com/autonomous-ai/openharness/actions/runs/52373998977) (attempt 1) |
 
 ### Suite details
 
@@ -421,6 +421,12 @@ For repository process tooling only, `scope=process` runs its Python regression
 tests without installing or building unrelated components. It does not validate
 application changes. Workflow edits also need `actionlint` and a run exercising
 the changed workflow behavior, such as the desktop cache preparation checks.
+
+Windows test jobs cache the Rust dependencies of `pty` and `serial` for
+both debug and release builds. The cache separates native targets and includes
+the Rust compiler and Cargo inputs. Every build and test still runs on a hit;
+a miss builds normally. PR caches can warm later revisions of that PR, not other
+PRs. Release calls (`release: true`) neither restore nor save this cache.
 
 Desktop SDK and pub caches are prepared on `main` when their inputs change by
 **Prepare desktop caches**. Run that workflow on `main` after cache eviction if

@@ -597,17 +597,15 @@ function Write-HarnessDone {
     Write-Host ''
     Write-Host '  Useful:'
     Write-Host '      harness status                 # is the daemon running, and which machine this is'
-    Write-Host '      harness remote-password set    # let your OTHER machines reach this one, if you have not yet'
     Write-Host '      harness --help                 # everything else'
     Write-Host ''
     Write-Host '  harness works in this window now. Terminals that were already open see it once they are reopened.'
     return
   }
-  Write-Host '  Set this computer up with three commands, in this order:'
+  Write-Host '  Set this computer up with two commands, in this order:'
   Write-Host ''
   Write-Host '      harness login                  # 1. sign in with your Autonomous account (opens a browser)'
   Write-Host '      harness start                  # 2. connect this computer as a machine (runs in the background)'
-  Write-Host '      harness remote-password set    # 3. let your OTHER machines reach this one (asked once, kept)'
   Write-Host ''
   Write-Host '  Useful:'
   Write-Host '      harness status                 # is the daemon running, and which machine this is'

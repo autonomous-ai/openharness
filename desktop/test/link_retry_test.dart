@@ -3,12 +3,13 @@ import 'dart:async';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/auth/auth_session.dart';
-import 'package:harness/auth/cli_link.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/account_devices.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/ws/ws_conn.dart';
+
+import 'support/password_cli.dart';
 
 class _Socket extends WsConn {
   _Socket()
@@ -21,7 +22,9 @@ class _Socket extends WsConn {
         onEvent: (_) {},
         onStatus: (_) {},
       );
-  int closes = 0;
+  int closes = 0, redials = 0;
+  @override
+  void redialRelay() => redials++;
   bool parked = false;
   @override
   bool get isParked => parked;
@@ -33,17 +36,6 @@ class _Socket extends WsConn {
   }
 }
 
-class _Link extends CliLink {
-  final result = Completer<CliLinkConnectResult>();
-  @override
-  Future<CliLinkConnectResult> connect(
-    String machineId,
-    String password, {
-    void Function(String stage)? onProgress,
-    String? displayName,
-  }) => result.future;
-}
-
 void main() {
   const machine = Machine(
     machineId: 'remote',
@@ -53,17 +45,15 @@ void main() {
   late AppNotifier app;
   late _Socket socket;
   late MachineState state;
-  late _Link link;
   var dials = 0;
   void setup() {
     dials = 0;
     socket = _Socket();
-    link = _Link();
     app = AppNotifier(
       config: AppConfig.dev,
       authSession: AuthSession(),
       configStore: null,
-      cliLink: link,
+      cliLink: PasswordCli(),
       connectionForTest: (_) {
         dials++;
         app.adoptPoolConnectionForTest('remote', socket);
@@ -99,6 +89,21 @@ void main() {
     },
   );
 
+  test('only the person’s Try again has the daemon really dial', () {
+    fakeAsync((clock) {
+      setup();
+      clock.elapse(const Duration(seconds: 35));
+      expect(dials, 3);
+      expect(socket.redials, 0);
+      unawaited(app.connectTrusted('remote'));
+      clock.elapse(const Duration(seconds: 1));
+      expect(dials, 4);
+      expect(socket.redials, 1);
+      app.dispose();
+      clock.elapse(const Duration(seconds: 30));
+    });
+  });
+
   for (final status in [
     ConnectionStatus.connecting,
     ConnectionStatus.reconnecting,
@@ -128,10 +133,15 @@ void main() {
       app.connectionStatusForTest('remote', ConnectionStatus.connecting);
       app.connectionStatusForTest('remote', ConnectionStatus.reconnecting);
       expect(state.linkAsk, LinkAsk.removed);
+      final read = app.devicesRevision;
       socket.parked = true;
       app.connectionStatusForTest('remote', ConnectionStatus.reconnecting);
       expect(state.needsLink, isFalse);
-      expect(state.linkAskLine, isNull);
+      expect(state.linkAsk, isNull);
+      // An open list of the devices is read again, once.
+      expect(app.devicesRevision, read + 1);
+      app.connectionStatusForTest('remote', ConnectionStatus.reconnecting);
+      expect(app.devicesRevision, read + 1);
       clock.elapse(const Duration(minutes: 1));
       expect(state.nodeOnline, isFalse);
       expect(socket.closes, 0);
@@ -191,30 +201,6 @@ void main() {
       clock.flushMicrotasks();
       clock.elapse(const Duration(minutes: 1));
       expect(dials, 0);
-      app.dispose();
-      clock.flushMicrotasks();
-    });
-  });
-
-  test('password linking owns its handshake until it finishes', () {
-    fakeAsync((clock) {
-      setup();
-      final linking = app.connectWithPassword(
-        'remote',
-        'synthetic fixture password',
-      );
-      clock.elapse(const Duration(seconds: 35));
-      expect(socket.closes, 0);
-      expect(dials, 0);
-      String? error;
-      linking.then((value) => error = value);
-      link.result.complete(
-        const CliLinkConnectResult(error: 'Fixture refusal'),
-      );
-      clock.flushMicrotasks();
-      expect(error, 'Fixture refusal');
-      clock.elapse(const Duration(seconds: 30));
-      expect(dials, 1);
       app.dispose();
       clock.flushMicrotasks();
     });

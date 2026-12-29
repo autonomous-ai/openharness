@@ -21,6 +21,7 @@ import '../shared/widgets/app_dialog.dart';
 import '../shared/widgets/app_icon_button.dart';
 import '../shortcuts/app_keymap.dart';
 import '../shortcuts/keymap.dart';
+import '../state/account_devices.dart' show notConnected;
 import '../state/app_state.dart';
 import '../state/essential_harness_controller.dart';
 import '../widgets/visible_tick.dart';
@@ -1720,7 +1721,7 @@ class _InstallLine extends StatelessWidget {
 
   String _engineStatus() {
     final installed = state.engines[entry.id]?.installed == true;
-    if (!installed && state.needsLink) return 'Link required';
+    if (!installed && state.needsLink) return notConnected;
     if (!installed && state.nodeOnline == false) return 'Offline';
     if (!state.engines.loaded) return 'Asking…';
     return installed ? 'Installed' : 'Not installed';
@@ -1776,7 +1777,7 @@ class _InstallLine extends StatelessWidget {
       // offline or unlinked machine answers nothing, so without these the line
       // said "Asking…" forever; a machine whose CLI predates the package lists
       // no row for it, and a Get there would only fail.
-      status = 'Link required';
+      status = notConnected;
     } else if (state.nodeOnline == false) {
       status = 'Offline';
     } else if (state.dsh.loaded && state.dsh.error == null && row == null) {

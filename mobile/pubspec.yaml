@@ -42,9 +42,6 @@ dependencies:
   # X25519/HKDF/ChaCha20-Poly1305 for the end-to-end encryption this app
   # terminates itself, being a viewer (`e2ee/`).
   cryptography: ^2.9.0
-  # Unicode normalisation for the viewer's password-linking PAKE: the same
-  # password must hash identically whatever form the keyboard produced it in.
-  unorm_dart: ^0.3.2
   # Keep the terminal core in-tree until the upstream circular-buffer ownership
   # fix is released. See third_party/xterm/lib/src/core/buffer/buffer.dart.
   xterm:
