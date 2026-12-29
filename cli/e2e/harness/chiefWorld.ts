@@ -7,7 +7,7 @@
  * Its sign-in is not used: Chief has its own settings folder and its own model, here on 127.0.0.1.
  */
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { b64e, newIdentity } from '../../src/lib/e2ee/core.js'
@@ -184,7 +184,10 @@ export class ChiefWorld {
     const since = desk.window.frames.length
     desk.window.send('message', { agentId, content: `!until ${gate}` })
     await desk.window.waitFor(isTurn('turn_started', agentId), 45_000, `${agentId}'s turn`, since)
-    writeFileSync(join(desk.daemon.root, `${gate}.release`), text)
+    // Whole or not at all: the engine looks for it many times a second, and takes an empty one for no words.
+    const release = join(desk.daemon.root, `${gate}.release`)
+    writeFileSync(`${release}.new`, text)
+    renameSync(`${release}.new`, release)
     await desk.window.waitFor(isTurn('turn_ended', agentId), 45_000, `${agentId} to say it`, since)
   }
 
