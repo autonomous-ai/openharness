@@ -335,6 +335,7 @@ describe('TrustGroupStore', () => {
     vi.mocked(Date.now).mockRestore()
     expect(read.removed).toEqual([{ pub: gone, at: ahead - 5, teller, again: ahead }])
     expect(new G.TrustGroupStore().read().members).toEqual([{ ...viewer(mine, now), mine: now }])
+    expect(store.list()).toEqual([{ ...viewer(mine, now), fingerprint: C.fingerprint(C.b64d(mine)) }])
     // A device the person took back stays so, however far the clock went back.
     store.merge({ members: [], removed: [{ pub: mine, at: now + 1 }] }, self)
     store.merge({ members: [viewer(mine, now + 2)], removed: [] }, self, null, undefined, new Map([[mine, now + 2]]))

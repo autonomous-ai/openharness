@@ -407,8 +407,9 @@ export class TrustGroupStore {
     return requireState(BLOCKED_FILE, parseBlocked) ?? new Set()
   }
 
-  list(): Array<GroupMember & { fingerprint: string }> {
-    return this.read().members.map((m) => ({ ...m, fingerprint: fingerprint(b64d(m.pub)) }))
+  /** The members as they are shown. */
+  list(): Array<Omit<GroupMember, 'mine'> & { fingerprint: string }> {
+    return this.read().members.map(({ mine: _m, ...m }) => ({ ...m, fingerprint: fingerprint(b64d(m.pub)) }))
   }
 
   private writeBlocked(blocked: Set<string>): void {
