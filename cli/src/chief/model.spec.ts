@@ -10,7 +10,8 @@ import { promisify } from 'node:util'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { env } from '../config/env.js'
 import { accountHome } from '../lib/accountHome.js'
-import { clearAuthSession, readAuthSession, writeAuthSession } from '../lib/authSession.js'
+import { AuthSessionError, clearAuthSession, readAuthSession, writeAuthSession } from '../lib/authSession.js'
+import { errorKind } from '../lib/log.js'
 import { keyHelper, modelAccess, NoKey, printModelKey, VoiceFailed, voiceAccess, type AccessToken } from './model.js'
 
 interface Asked { path: string; headers: IncomingMessage['headers']; body: any }
@@ -122,10 +123,10 @@ describe('with the sign-in', () => {
     expect(lines).toEqual([])
   })
 
-  it.each([401, 403])('renews a sign-in the server answers %i, once, and asks again', async (status) => {
+  it.each([[401, 'UNAUTHORIZED'], [403, 'COMPUTER_SESSION_REQUIRED']] as const)('renews a sign-in the server answers %i %s, once, and asks again', async (status, code) => {
     backend.reply = (res, asked) => {
       if (asked.path === '/api/auth/refresh') return json(res, 200, { success: true, data: { token: 'access-2', expiresIn: 3_600 } })
-      return asked.headers.authorization === 'Bearer access-2' ? withChief(res, asked) : refused(status, 'UNAUTHORIZED')(res, asked)
+      return asked.headers.authorization === 'Bearer access-2' ? withChief(res, asked) : refused(status, code)(res, asked)
     }
     expect((await printed()).out).toBe('hnc_1\n')
     expect(backend.asked.map(({ path, headers }) => [path, headers.authorization])).toEqual([
@@ -150,6 +151,13 @@ describe('with the sign-in', () => {
     expect(await modelAccess(log)).toBeNull()
     expect(lines).toEqual([`[chief] no model: ${why}`])
     expect(await printed()).toEqual({ code: 1, out: '', err: `No key for Chief's model: ${why}\n` })
+  })
+
+  it('renews nothing for a refusal a renewal cannot mend: one that fails would sign the computer out', async () => {
+    backend.reply = refused(403, 'AUTONOMOUS_ENV_MISMATCH')
+    expect(await modelAccess(log)).toBeNull()
+    expect(backend.asked.map(({ path }) => path)).toEqual(['/api/chief/token'])
+    expect(readAuthSession()?.accessToken).toBe('access-1')
   })
 
   it('says again what is missing once it had been there, and each new reason', async () => {
@@ -249,7 +257,7 @@ describe('the voice', () => {
     const spoken = await voice(async (options) => { asks.push(options); return options ? 'access-2' : 'access-1' })
     speaking((res, asked) => asked.headers.authorization === 'Bearer access-2' ? sound(res, asked) : refused(401, 'UNAUTHORIZED')(res, asked))
     expect((await all(spoken.speak('Yes.', never))).equals(pcm)).toBe(true)
-    expect(asks).toEqual([undefined, undefined, { force: true, failedToken: 'access-1' }])
+    expect(asks).toEqual([undefined, { force: true, failedToken: 'access-1' }])
     expect(backend.asked.at(-1)).toMatchObject({ path: '/api/chief/speech', body: { text: 'Yes.' } })
   })
 
@@ -263,19 +271,39 @@ describe('the voice', () => {
     expect((await pieces.next()).done).toBe(true)
   })
 
-  it.each<[string, Reply, string]>([
-    ['the day is used up', refused(429, 'DAILY_SPEECH_LIMIT'), 'the day\'s speech is used up, until midnight UTC'],
-    ['it speaks elsewhere', refused(429, 'SPEECH_BUSY'), 'it is speaking on the person\'s other computers'],
-    ['the relay did not answer', refused(502, 'SPEECH_FAILED'), 'the server answered HTTP_502'],
-    ['the answer is no sound', (res) => json(res, 200, { success: true }), 'the server answered something that is no sound'],
-    ['the sound stopped', (res) => { res.writeHead(200, { 'content-type': 'audio/pcm' }); res.write(pcm, () => res.destroy()) }, 'the voice stopped before the end'],
-    ['the connection breaks', (res) => { res.destroy() }, 'the voice cannot be reached (TypeError UND_ERR_SOCKET)'],
-  ])('says why words were not said when %s', async (_when, reply, why) => {
+  it.each<[string, Reply, string, string]>([
+    ['the day is used up', refused(429, 'DAILY_SPEECH_LIMIT'), 'the day\'s speech is used up, until midnight UTC', 'DAILY_SPEECH_LIMIT'],
+    ['it speaks elsewhere', refused(429, 'SPEECH_BUSY'), 'it is speaking on the person\'s other computers', 'SPEECH_BUSY'],
+    ['the relay did not answer', refused(502, 'SPEECH_FAILED'), 'the server answered HTTP_502', 'HTTP_502'],
+    ['the answer is no sound', (res) => json(res, 200, { success: true }), 'the server answered something that is no sound', 'NO_SOUND'],
+    ['the sound stopped', (res) => { res.writeHead(200, { 'content-type': 'audio/pcm' }); res.write(pcm, () => res.destroy()) }, 'the voice stopped before the end', 'CUT_SHORT'],
+    ['the connection breaks', (res) => { res.destroy() }, 'the voice cannot be reached (TypeError UND_ERR_SOCKET)', 'UNREACHABLE'],
+  ])('says why words were not said when %s', async (_when, reply, why, code) => {
     const access = await voice()
     speaking(reply)
     const failed = await all(access.speak('Yes.', never)).catch((error: unknown) => error)
     expect(failed).toBeInstanceOf(VoiceFailed)
     expect((failed as Error).message).toEqual(why)
+    // What the devices' log shows of it.
+    expect(errorKind(failed)).toBe(`VoiceFailed ${code}`)
+  })
+
+  it('says so when the sign-in is over', async () => {
+    speaking(refused(401, 'UNAUTHORIZED'))
+    const gone = (await voiceAccess(log, async (options) => { if (options) throw new AuthSessionError('WORDS OF THE SERVER', 'INVALID_REFRESH'); return 'access-1' }))!
+    const failed = await all(gone.speak('Yes.', never)).catch((error: unknown) => error)
+    expect([(failed as Error).message, errorKind(failed)]).toEqual([SIGN_IN, 'VoiceFailed INVALID_REFRESH'])
+  })
+
+  it('costs a clip nothing to ask for: the server is asked once, and again after words that failed', async () => {
+    const paths = () => backend.asked.map(({ path }) => path)
+    speaking(sound)
+    for (let i = 0; i < 3; i++) await all((await voice()).speak('Yes.', never))
+    expect(paths()).toEqual(['/api/chief/speech', '/api/chief/speech', '/api/chief/speech'])
+    speaking(refused(502, 'SPEECH_FAILED'))
+    await expect(all((await voice()).speak('Yes.', never))).rejects.toBeInstanceOf(VoiceFailed)
+    await voice()
+    expect(paths().at(-1)).toBe('/api/chief/token')
   })
 
   it('stops asking when it is told to, for the reason given', async () => {
@@ -290,7 +318,9 @@ describe('the voice', () => {
   })
 
   it('says what is missing in a line of its own', async () => {
+    const access = await voice()
     backend.reply = refused(404, '')
+    await expect(all(access.speak('Yes.', never))).rejects.toBeInstanceOf(VoiceFailed)
     expect(await voiceAccess(log, async () => 'access-1')).toBeNull()
     expect(await modelAccess(log)).toBeNull()
     expect(lines).toEqual(['[chief] no voice: this Harness server has no Chief yet', '[chief] no model: this Harness server has no Chief yet'])

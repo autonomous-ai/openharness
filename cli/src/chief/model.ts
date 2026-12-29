@@ -41,8 +41,10 @@ export type AccessToken = (options?: TokenOptions) => Promise<string>
 
 /** Why there is no key, no model or no voice, in fixed words: no server's, no file's and no token's. */
 export class NoKey extends Error {}
-/** Why words were not said, as safe to log as `NoKey`. */
-export class VoiceFailed extends Error {}
+/** Why words were not said, as safe to log as `NoKey`: [code] is what a log line shows of it (`errorKind`). */
+export class VoiceFailed extends Error {
+  constructor(message: string, readonly code: string) { super(message) }
+}
 
 const SIGNED_OUT = 'sign in to Harness on this computer (harness login)'
 const KEY_FILE_WRONG = '~/.config/harness/pro-relay.key must be {"key":"…","url":"https://…"}, yours alone (chmod 600)'
@@ -63,7 +65,10 @@ export async function modelAccess(log: Log): Promise<ModelAccess | null> {
   })
 }
 
-/** Chief's voice, or null after one line that says what is missing. */
+/** Whether the Harness server was seen to have Chief: asked before the first words, and again after words that failed. */
+let served = false
+
+/** Chief's voice, or null after one line that says what is missing. Asked before each clip, so it costs a clip nothing. */
 export async function voiceAccess(log: Log, accessToken: AccessToken): Promise<VoiceAccess | null> {
   return found('voice', log, async () => {
     const file = keyFile()
@@ -73,8 +78,9 @@ export async function voiceAccess(log: Log, accessToken: AccessToken): Promise<V
         body: JSON.stringify({ text, model_id: VOICE.model, voice_settings: { speed: VOICE.speed } }),
       })) }
     }
-    // Asked for what it says, not for the token: a server that has no Chief is known now and not at the first word.
-    await chiefToken(accessToken)
+    // Asked for what it says, not for the token.
+    if (!served) await chiefToken(accessToken)
+    served = true
     return { speak: (text, signal) => spoken(signal, (over) => signedIn(accessToken, '/api/chief/speech', { text }, over)) }
   })
 }
@@ -172,23 +178,24 @@ interface ChiefToken { token: string; endsAt: number; model: string }
 /** A new token for the model, and the model's name. */
 async function chiefToken(accessToken: AccessToken): Promise<ChiefToken> {
   const answer = await signedIn(accessToken, '/api/chief/token', {}, AbortSignal.timeout(TOKEN_WAIT_MS))
-  if (!answer.ok) throw new NoKey(await refusal(answer))
+  if (!answer.ok) throw new NoKey((await refusal(answer)).why)
   const { data } = await answer.json() as { data?: { token?: unknown; expiresIn?: unknown; model?: unknown } }
   if (typeof data?.token !== 'string' || typeof data.expiresIn !== 'number' || typeof data.model !== 'string') throw new NoKey('the Harness server gave no key')
   return { token: data.token, endsAt: Date.now() + data.expiresIn * 1_000, model: data.model }
 }
 
-/**
- * A request to one of Chief's routes with the person's sign-in, renewed once when the server does not take it: one that ran
- * out, or one of the account service's, which its renewal makes a Harness session, the only kind Chief's token can end with.
- */
+/** The account service's sign-in, which its renewal makes a Harness session: the only kind Chief's token can end with. */
+const NO_SESSION = 'COMPUTER_SESSION_REQUIRED'
+
+/** A request to one of Chief's routes with the person's sign-in, renewed once when the server says it ran out or is
+ *  `NO_SESSION`. Never for another refusal: a renewal that fails signs this computer out (lib/authRefresh.ts). */
 async function signedIn(accessToken: AccessToken, path: string, body: unknown, signal: AbortSignal): Promise<Response> {
   const send = (token: string) => fetch(`${backendHttpBase()}${path}`, {
     method: 'POST', redirect: 'error', signal, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(body),
   })
   const token = await accessToken()
   const answer = await send(token)
-  if (answer.status !== 401 && answer.status !== 403) return answer
+  if (answer.status !== 401 && !(answer.status === 403 && await codeOf(answer.clone()) === NO_SESSION)) return answer
   await answer.body?.cancel()
   return send(await accessToken({ force: true, failedToken: token }))
 }
@@ -196,20 +203,25 @@ async function signedIn(accessToken: AccessToken, path: string, body: unknown, s
 /** The codes of the backend's that say more than its status, each in our words: its own never reach a log. */
 const REFUSALS: Readonly<Record<string, string>> = {
   CHIEF_NOT_CONFIGURED: 'Chief is not set up on this Harness server',
-  COMPUTER_SESSION_REQUIRED: SIGNED_OUT,
+  [NO_SESSION]: SIGNED_OUT,
   DAILY_SPEECH_LIMIT: 'the day\'s speech is used up, until midnight UTC',
   SPEECH_BUSY: 'it is speaking on the person\'s other computers',
 }
 
-/** Why the backend or the relay said no. */
-async function refusal(answer: Response): Promise<string> {
+async function codeOf(answer: Response): Promise<string | undefined> {
   const body = await answer.json().catch(() => null) as { error?: { code?: unknown } } | null
-  const code = body?.error?.code
-  if (typeof code === 'string' && Object.hasOwn(REFUSALS, code)) return REFUSALS[code]!
-  if (answer.status === 401 || answer.status === 403) return SIGNED_OUT
+  return typeof body?.error?.code === 'string' ? body.error.code : undefined
+}
+
+/** Why the backend or the relay said no, as a code and in words. */
+async function refusal(answer: Response): Promise<{ code: string; why: string }> {
+  const known = await codeOf(answer)
+  if (known && Object.hasOwn(REFUSALS, known)) return { code: known, why: REFUSALS[known]! }
+  const code = `HTTP_${answer.status}`
+  if (answer.status === 401 || answer.status === 403) return { code, why: SIGNED_OUT }
   // The CLI updates by itself and can be the first to have Chief.
-  if (answer.status === 404) return 'this Harness server has no Chief yet'
-  return `the server answered HTTP_${answer.status}`
+  if (answer.status === 404) return { code, why: 'this Harness server has no Chief yet' }
+  return { code, why: `the server answered ${code}` }
 }
 
 /** The sound of what [ask] asked for, as it comes. */
@@ -218,17 +230,23 @@ async function* spoken(signal: AbortSignal, ask: (signal: AbortSignal) => Promis
   let speaking = false
   try {
     const answer = await ask(over)
-    if (!answer.ok) throw new VoiceFailed(await refusal(answer))
+    if (!answer.ok) {
+      const { why, code } = await refusal(answer)
+      throw new VoiceFailed(why, code)
+    }
     // A page of a proxy's, played, is a loud noise.
     if (!answer.headers.get('content-type')?.startsWith('audio/pcm')) {
       await answer.body?.cancel()
-      throw new VoiceFailed('the server answered something that is no sound')
+      throw new VoiceFailed('the server answered something that is no sound', 'NO_SOUND')
     }
     speaking = true
     for await (const piece of answer.body ?? []) yield Buffer.from(piece)
   } catch (error) {
     signal.throwIfAborted()
+    served = false
     if (error instanceof VoiceFailed) throw error
-    throw new VoiceFailed(over.aborted ? 'the voice took too long' : speaking ? 'the voice stopped before the end' : whyMissing(error, 'the voice'))
+    if (over.aborted) throw new VoiceFailed('the voice took too long', 'TIMEOUT')
+    if (speaking) throw new VoiceFailed('the voice stopped before the end', 'CUT_SHORT')
+    throw new VoiceFailed(whyMissing(error, 'the voice'), error instanceof AuthSessionError ? error.code : 'UNREACHABLE')
   }
 }
