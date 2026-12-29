@@ -200,13 +200,13 @@ it.each(['em làm được gì?', 'Chief là ai vậy?', 'em giúp được gì?
 })
 const HOW = 'Tap the light and just talk. Swipe for what waits on you, or for your agents. Hold the light to keep me quiet.'
 const OFF = 'Hold the light, and I stay quiet until you hold it again. Or say "be quiet", and you have ten minutes.'
-const HEARS = 'Only while the light is green: after a tap, and for twenty seconds after I speak.'
+const HEARS = 'Only after a tap, and for twenty seconds after I speak. When the light is dim, I hear nothing.'
 it.each([
   ['Can you hear me?', 'Yes, loud and clear.'], ['are you still there?', 'Yes, loud and clear.'], ['em nghe rõ không?', 'Nghe rõ nhé.'],
   ['how does this work?', HOW], ['How do I use this?', HOW], ['What do I do with this?', HOW], ['how do I use you', HOW], ['how do I talk to you?', HOW], ['how does this thing work?', HOW],
   ['How do I turn you off?', OFF], ['how can I mute you?', OFF], ['can I turn you off?', OFF], ['how do I make you stop talking?', OFF], ['how do I shut this thing up?', OFF], ['how do I turn this off?', OFF],
   ['Are you always listening?', HEARS], ['do you listen to me all the time?', HEARS], ['are you recording me?', HEARS], ['do you hear everything?', HEARS], ['when do you listen?', HEARS],
-  ['cái này dùng sao?', 'Chạm vào đèn rồi cứ nói. Vuốt sang để xem việc đang chờ, hoặc các agent. Giữ đèn là Chief im.'], ['làm sao tắt em?', 'Giữ đèn là im, giữ lần nữa thì nói lại. Hoặc nói "im lặng" để yên mười phút.'], ['em có nghe suốt không?', 'Chỉ khi đèn xanh lá: sau một cái chạm, và hai mươi giây sau khi Chief nói.'],
+  ['cái này dùng sao?', 'Chạm vào đèn rồi cứ nói. Vuốt sang để xem việc đang chờ, hoặc các agent. Giữ đèn là Chief im.'], ['làm sao tắt em?', 'Giữ đèn là im, giữ lần nữa thì nói lại. Hoặc nói "im lặng" để yên mười phút.'], ['em có nghe suốt không?', 'Chỉ sau một cái chạm, và hai mươi giây sau khi Chief nói. Đèn mờ là Chief không nghe gì.'],
 ])('"%s"', async (words, text) => {
   talk.line({ touch: 'talk' })
   await say(/[ăâđêôơưàảãáạèẻẽéẹìỉĩíịòỏõóọùủũúụỳỷỹýỵắặấầậềếệốồộớờợứừự]/u.test(words) ? 'Site sao rồi' : 'how is Site')
