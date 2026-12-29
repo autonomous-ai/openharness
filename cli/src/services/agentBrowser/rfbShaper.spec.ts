@@ -243,12 +243,20 @@ describe('RfbShaper', () => {
       expect(r.out).toEqual([...keysOf([0xe9, 0xff09, 0x01001eef, 0xff0d, 0xff08]), key])
     })
 
-    it('a thrown error or a failed answer sends the keys', async () => {
+    // Once asked, only the service's refusal sends the keys: any other end may come with the text inserted, so the
+    // keys would type it twice. The held messages pass; the text is not typed again.
+    it('an answer that is not known, or a failed one, sends no keys; a throw before asking sends them', async () => {
+      const unknown = opened()
+      unknown.push(textMessage('ạ'), pointer)
+      unknown.texts[0]!.answer('unknown')
+      await settled()
+      expect(unknown.out).toEqual([pointer])
+
       const failed = opened()
       failed.push(textMessage('ạ'), pointer)
       failed.texts[0]!.fail(new Error('gone'))
       await settled()
-      expect(failed.out).toEqual([...keysOf([0x01001ea1]), pointer])
+      expect(failed.out).toEqual([pointer])
 
       const thrown = opened()
       thrown.shaper.onText(() => { throw new Error('no tool server') })
@@ -257,17 +265,18 @@ describe('RfbShaper', () => {
       expect(thrown.out).toEqual([...keysOf([0x01001ea1]), pointer])
     })
 
-    it('1500 ms without an answer sends the keys, and an answer after that is ignored', async () => {
+    // The tool server may insert the text after its answer is too late to wait for: the keys would type it twice.
+    it('1500 ms without an answer releases what waits, sends no keys, and an answer after that is ignored', async () => {
       const r = opened()
       r.push(textMessage('ạ'), key)
       r.advance(1499)
       expect(r.out).toEqual([])
       r.advance(1)
-      expect(r.out).toEqual([...keysOf([0x01001ea1]), key])
+      expect(r.out).toEqual([key])
       r.texts[0]!.answer('typed')
       r.texts[0]!.answer('refused')
       await settled()
-      expect(r.out).toHaveLength(3)
+      expect(r.out).toEqual([key])
 
       // Typed, then the old timer: nothing more.
       const typed = opened()
@@ -289,7 +298,8 @@ describe('RfbShaper', () => {
       expect(r.texts.map(asked => asked.text)).toEqual(['ạ'])
       r.advance(150)
       expect(r.texts.map(asked => asked.text)).toEqual(['ạ', 'ữ'])
-      r.advance(1350)
+      r.texts[1]!.answer('refused')
+      await settled()
       expect(r.out).toEqual([key, ...keysOf([0x01001eef]), pointer])
     })
 
@@ -303,21 +313,24 @@ describe('RfbShaper', () => {
       expect(r.out[2]).toEqual(update(1, 2))
     })
 
-    it('holds at most 256 messages: the 257th ends the wait with the keys', () => {
+    it('holds at most 256 messages: the 257th ends the wait, with no keys for a text already asked for', async () => {
       const r = opened()
       r.push(textMessage('ạ'), ...Array.from({ length: 256 }, () => pointer))
       expect(r.out).toEqual([])
       r.push(key)
-      expect(r.out).toEqual([...keysOf([0x01001ea1]), ...Array.from({ length: 256 }, () => pointer), key])
+      expect(r.out).toEqual([...Array.from({ length: 256 }, () => pointer), key])
+      r.texts[0]!.answer('refused')
+      await settled()
+      expect(r.out).toHaveLength(257)
     })
 
-    it('holds at most 64 KiB: a message past it ends the wait with the keys', () => {
+    it('holds at most 64 KiB: a message past it ends the wait, with no keys for a text already asked for', () => {
       const r = opened()
       const fills = cutText('x'.repeat(64 * 1024 - 8 - 6))
       r.push(textMessage('ạ'), fills, pointer)
       expect(r.out).toEqual([])
       r.push(pointer)
-      expect(r.out).toEqual([...keysOf([0x01001ea1]), fills, pointer, pointer])
+      expect(r.out).toEqual([fills, pointer, pointer])
     })
 
     it('a length of 0 or past 4096, or bytes that are not UTF-8, close the stream, naming neither text nor length', () => {

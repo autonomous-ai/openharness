@@ -307,6 +307,15 @@ describe('typeWithin', () => {
     await expect(typeWithin(async () => [], async () => { throw new Error('no tab') }, 'chào', 1_000)).resolves.toBe('refused')
   })
 
+  // Playwright turns on focus emulation in every tab it attaches to (crPage.js, Emulation.setFocusEmulationEnabled),
+  // and Chrome then reports each one visible (EmulationHandler::SetFocusEmulationEnabled raises its capturer count) and
+  // focused (FocusController::IsFocused). Two tabs that pass say nothing of which one the person sees.
+  it('refuses and inserts nothing when more than one tab passes: two windows, or tabs under focus emulation', async () => {
+    const tabs = [tab({ visible: true, focus: 'main' }), tab({ visible: true, focus: 'main' })]
+    await expect(typing(tabs)('chào')).resolves.toBe('refused')
+    expect(tabs.flatMap(t => t.sent)).toEqual([])
+  })
+
   it('a tab whose check fails is not the one', async () => {
     const broken = tab({ visible: true, focus: 'main' })
     broken.page.evaluate = async () => { throw new Error('Execution context was destroyed') }
@@ -333,10 +342,11 @@ describe('typeWithin', () => {
     expect(late.sent).toEqual([])
   })
 
-  it('a failed insert is refused', async () => {
+  // Sent, the insert may have happened before the failure came back: the keys must not type it again.
+  it('a failed insert is unknown', async () => {
     const seen = tab({ visible: true, focus: 'main' })
     seen.session.send = async () => { throw new Error('Protocol error') }
-    await expect(typing([seen])('ạ')).resolves.toBe('refused')
+    await expect(typing([seen])('ạ')).resolves.toBe('unknown')
     expect(seen.detached).toBe(true)
   })
 

@@ -454,7 +454,9 @@ describe('ToolServers', () => {
       expect(child.lines).toHaveLength(2)
     })
 
-    it('is refused on a refusal, an error, any other answer, a tool server that cannot start, or one that goes first', async () => {
+    // Refused means the text was not inserted, so the shaper may send it as keys. A tool server that goes, or says
+    // nothing in time, may have inserted it: that is unknown, and the keys never follow.
+    it('is refused on a refusal, an error, or a tool server that cannot start; unknown on any other answer or one that goes first', async () => {
       const { servers, children, start } = harness()
       const refused = servers.typeText('a1', 'ạ')
       await settle()
@@ -466,16 +468,16 @@ describe('ToolServers', () => {
       await expect(unknown).resolves.toBe('refused')
       const odd = servers.typeText('a1', 'ạ')
       await reply(child, child.lines[2]!.id, { result: { typed: true } })
-      await expect(odd).resolves.toBe('refused')
+      await expect(odd).resolves.toBe('unknown')
       const ended = servers.typeText('a1', 'ạ')
       await settle()
       servers.end('a1', 'ENDED')
-      await expect(ended).resolves.toBe('refused')
+      await expect(ended).resolves.toBe('unknown')
       start.fails = true
       await expect(servers.typeText('a2', 'ạ')).resolves.toBe('refused')
     })
 
-    it('is refused when no answer comes in TEXT_MS, killing nothing; a late answer changes nothing', async () => {
+    it('is unknown when no answer comes in TEXT_MS, killing nothing; a late answer changes nothing', async () => {
       expect(TEXT_MS).toBe(1_500)
       const { servers, children } = harness()
       const silent = track(servers.typeText('a1', 'ạ'))
@@ -484,9 +486,9 @@ describe('ToolServers', () => {
       await vi.advanceTimersByTimeAsync(TEXT_MS - 1)
       expect(silent.value).toBeUndefined()
       await vi.advanceTimersByTimeAsync(1)
-      expect(silent.value).toBe('refused')
+      expect(silent.value).toBe('unknown')
       await reply(child, child.lines[0]!.id, { result: 'typed' })
-      expect(silent.value).toBe('refused')
+      expect(silent.value).toBe('unknown')
       expect(child.kill).not.toHaveBeenCalled()
     })
 
