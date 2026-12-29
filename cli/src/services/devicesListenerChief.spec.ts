@@ -198,17 +198,20 @@ describe('Chief\'s messages', () => {
   it('words for an agent are handed on, and answered with what came of them', async () => {
     const { did, handlers } = acts()
     expect(await handle(handlers.chiefSend, { type: 'chiefSend', agentId: 'a1', text: 'Ship it.', extra: 1 })).toEqual({ ok: true, held: false })
-    expect(did.send.mock.calls).toEqual([[{ agentId: 'a1', text: 'Ship it.' }]])
-    for (const bad of [{ agentId: '' }, { agentId: 7 }, { agentId: 'a'.repeat(129) }, { agentId: 'a\u0007' }, { text: '' }, { text: '  ' }, { text: 'a'.repeat(CHIEF_TEXT_MAX + 1) }, { text: 7 }]) {
+    expect(await handle(handlers.chiefSend, { type: 'chiefSend', agentId: 'a1', text: 'Ship it.', machine: 'm2' })).toEqual({ ok: true, held: false })
+    expect(did.send.mock.calls).toEqual([[{ agentId: 'a1', text: 'Ship it.' }], [{ agentId: 'a1', text: 'Ship it.', machine: 'm2' }]])
+    for (const bad of [{ machine: '' }, { machine: 7 }, { machine: null }, { machine: 'm'.repeat(129) }, { machine: 'm\n' }, { agentId: '' }, { agentId: 7 }, { agentId: 'a'.repeat(129) }, { agentId: 'a\u0007' }, { text: '' }, { text: '  ' }, { text: 'a'.repeat(CHIEF_TEXT_MAX + 1) }, { text: 7 }]) {
       expect(handle(handlers.chiefSend, { type: 'chiefSend', agentId: 'a1', text: 'Ship it.', ...bad })).toBe(REFUSED)
     }
-    expect(did.send).toHaveBeenCalledOnce()
+    expect(did.send).toHaveBeenCalledTimes(2)
   })
 
   it('the longest message fits, and the client waits past the devices\' own bound', () => {
     // A control letter is six bytes once escaped.
     const longest = { type: 'chiefSay', id: CHIEF_CLIP_ID_MAX, text: `a${'\u0001'.repeat(CHIEF_TEXT_MAX - 1)}`, answers: 'v'.repeat(64), listen: false }
     expect(Buffer.byteLength(JSON.stringify(longest))).toBeLessThanOrEqual(CHIEF_TEXT_MAX_BYTES)
+    const furthest = { type: 'chiefSend', agentId: 'a'.repeat(128), text: longest.text, machine: 'm'.repeat(128) }
+    expect(Buffer.byteLength(JSON.stringify(furthest))).toBeLessThanOrEqual(CHIEF_TEXT_MAX_BYTES)
     expect(SEND_WAIT_MS).toBeGreaterThan(CHIEF_SEND_MS)
     expect(KEYS_MAX).toBe(CHIEF_KEYS_MAX)
   })

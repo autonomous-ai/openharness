@@ -6,9 +6,13 @@
  */
 import { isMessageHold } from '../lib/messageHolds.js'
 import type { SendOutcome } from './cableSession.js'
+import { answerTo, type OpenQuestion, type QuestionAnswer } from './chiefQuestion.js'
 import type { PaneEnd } from './paneDelivery.js'
 
 export type Sent = { ok: true; held: boolean } | { ok: false; reason: string }
+
+/** [machine]: the computer that agent is on, where Chief knows it. */
+export interface ChiefWords { agentId: string; text: string; machine?: string }
 
 export interface ChiefSendDeps {
   /** Reads this computer's agents again: the devices' copy is a moment old, and one made since is in no list of theirs. */
@@ -16,8 +20,14 @@ export interface ChiefSendDeps {
   /** To another app's agent on this computer, by its source, which answers once they are typed, held or refused.
    *  Undefined for any other agent. */
   outside(agentId: string, text: string): SendOutcome | Promise<SendOutcome> | undefined
+  /** What that agent has open on its screen, as its computer last said. */
+  question(agentId: string): OpenQuestion | undefined
+  /** Answers it on the computer it is on. Undefined when it was open no more, and nothing was typed. */
+  answer(agentId: string, answer: QuestionAnswer): Promise<Sent | undefined>
   /** To a Harness agent running in a pane here, by the core's delivery. Undefined for any other. */
   pane(agentId: string, text: string): Promise<{ end: PaneEnd; reason?: string }> | undefined
+  /** To any other: over a line to the computer it is on (chiefLine.ts), which answers for one that is nowhere too. */
+  elsewhere(words: ChiefWords): Promise<Sent>
   /** An agent took them. */
   taken(agentId: string): void
   log(line: string): void
@@ -26,14 +36,14 @@ export interface ChiefSendDeps {
 const no = (reason: string): Sent => ({ ok: false, reason })
 export const REASONS = {
   gone: 'It is not there any more.',
-  question: 'It has a question open on its screen.',
+  stopped: 'It is not running.',
+  question: 'It waits for an answer on its screen.',
   permission: 'It is asking for permission on its screen. That is answered at the keyboard.',
   screen: 'Something is open on its screen. It takes no words until that is closed.',
   draft: 'Words already wait in its prompt. They have to be sent or cleared first.',
   full: 'Too many messages wait for it already.',
   refused: 'It did not take them. Try again.',
   unknown: 'No answer came from it. They may have arrived: look before sending them again.',
-  elsewhere: 'Chief cannot send to an agent on another computer yet.',
 } as const
 
 /** Why the core did not type them, as a sentence (lib/sessionInput.ts, lib/messageHolds.ts). */
@@ -47,13 +57,23 @@ function paneReason(reason = ''): string {
   return reason === 'queue_full' ? REASONS.full : REASONS.refused
 }
 
-export function createChiefSend(deps: ChiefSendDeps): (to: { agentId: string; text: string }) => Promise<Sent> {
-  const send = async (agentId: string, text: string): Promise<Sent> => {
+export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords) => Promise<Sent> {
+  const send = async (words: ChiefWords): Promise<Sent> => {
+    const { agentId, text } = words
     await deps.refresh()
     const outside = deps.outside(agentId, text)
     if (outside) {
       const sent = await outside
       return sent.ok ? { ok: true, held: sent.queued === true } : no(sent.message ?? sent.reason ?? REASONS.refused)
+    }
+    const open = deps.question(agentId)
+    // A permission is never answered. Whether it still stands there, its screen says below, as for any words.
+    if (open && !open.permission) {
+      const answer = answerTo(open, text)
+      if (!('reason' in answer)) {
+        const answered = await deps.answer(agentId, answer)
+        if (answered) return answered
+      } else if (!open.queued) return no(answer.reason)
     }
     const pane = deps.pane(agentId, text)
     if (pane) {
@@ -61,13 +81,14 @@ export function createChiefSend(deps: ChiefSendDeps): (to: { agentId: string; te
       if (end === 'reached' || end === 'queued') return { ok: true, held: end === 'queued' }
       return no(end === 'refused' ? paneReason(reason) : REASONS.unknown)
     }
-    return no(REASONS.elsewhere)
+    return deps.elsewhere(words)
   }
-  return async ({ agentId, text }) => {
-    const sent = await send(agentId, text)
-    // Its reason alone, a fixed sentence or an app's own: never the agent or a word of what was sent.
-    deps.log(`[chief] send · ${sent.ok ? (sent.held ? 'held' : 'taken') : 'refused'}`)
-    if (sent.ok && !sent.held) deps.taken(agentId)
+  return async (words) => {
+    const sent = await send(words)
+    // One of our own sentences by its name. Any other may hold a computer's name or the agent's own choices.
+    const why = sent.ok ? undefined : Object.entries(REASONS).find(([, reason]) => reason === sent.reason)?.[0] ?? 'other'
+    deps.log(`[chief] send · ${sent.ok ? (sent.held ? 'held' : 'taken') : `refused · ${why}`}`)
+    if (sent.ok && !sent.held) deps.taken(words.agentId)
     return sent
   }
 }

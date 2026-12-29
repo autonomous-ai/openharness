@@ -1,0 +1,113 @@
+import { describe, expect, it, vi } from 'vitest'
+
+import type { OpenQuestion } from './chiefQuestion.js'
+import { createChiefSend, REASONS, type ChiefSendDeps, type Sent } from './chiefSend.js'
+
+function setup(over: Partial<ChiefSendDeps> = {}) {
+  const logged: string[] = []
+  const deps = {
+    refresh: vi.fn(async () => {}),
+    outside: vi.fn<ChiefSendDeps['outside']>(() => undefined),
+    question: vi.fn<ChiefSendDeps['question']>(() => undefined),
+    answer: vi.fn<ChiefSendDeps['answer']>(async () => ({ ok: true, held: false })),
+    pane: vi.fn<ChiefSendDeps['pane']>(() => undefined),
+    elsewhere: vi.fn<ChiefSendDeps['elsewhere']>(async () => ({ ok: true, held: false })),
+    taken: vi.fn(),
+    log: (line: string) => { logged.push(line) },
+    ...over,
+  }
+  return { deps, logged, send: createChiefSend(deps) }
+}
+const TO = { agentId: 'a1', text: 'Open it to everyone.' }
+
+describe('what became of words Chief sends', () => {
+  it('goes by where the agent is, read afresh, and by one way alone', async () => {
+    const order: string[] = []
+    const { deps, send } = setup({ refresh: async () => { order.push('refresh') }, outside: () => { order.push('outside'); return undefined },
+      pane: async () => { order.push('pane'); return { end: 'reached' } } })
+    expect(await send(TO)).toEqual({ ok: true, held: false })
+    expect(order).toEqual(['refresh', 'outside', 'pane'])
+    expect(deps.elsewhere).not.toHaveBeenCalled()
+
+    const app = setup({ outside: vi.fn(() => ({ ok: true as const })) })
+    await app.send(TO)
+    expect(app.deps.outside).toHaveBeenCalledWith('a1', TO.text)
+    expect(app.deps.pane).not.toHaveBeenCalled()
+
+    const far = setup()
+    await far.send({ ...TO, machine: 'm2' })
+    expect(far.deps.elsewhere).toHaveBeenCalledWith({ ...TO, machine: 'm2' })
+  })
+
+  it.each<[string, Partial<ChiefSendDeps>, Sent]>([
+    ['taken in a pane', { pane: async () => ({ end: 'reached' }) }, { ok: true, held: false }],
+    ['held by the core', { pane: async () => ({ end: 'queued' }) }, { ok: true, held: true }],
+    ['never answered', { pane: async () => ({ end: 'unknown' }) }, { ok: false, reason: REASONS.unknown }],
+    ['behind a question', { pane: async () => ({ end: 'refused', reason: 'question_open' }) }, { ok: false, reason: REASONS.question }],
+    ['behind a question of a session it resumes', { pane: async () => ({ end: 'refused', reason: 'resume_open' }) }, { ok: false, reason: REASONS.question }],
+    ['behind a permission', { pane: async () => ({ end: 'refused', reason: 'permission_open' }) }, { ok: false, reason: REASONS.permission }],
+    ['behind a menu', { pane: async () => ({ end: 'refused', reason: 'menu_open' }) }, { ok: false, reason: REASONS.screen }],
+    ['behind a draft', { pane: async () => ({ end: 'refused', reason: 'draft_open' }) }, { ok: false, reason: REASONS.draft }],
+    ['typed, its Enter withheld', { pane: async () => ({ end: 'refused', reason: 'enter_withheld' }) }, { ok: false, reason: REASONS.draft }],
+    ['behind words left in its box', { pane: async () => ({ end: 'refused', reason: 'left_in_box_unreadable' }) }, { ok: false, reason: REASONS.draft }],
+    ['on a screen nobody could read', { pane: async () => ({ end: 'refused', reason: 'screen_unreadable' }) }, { ok: false, reason: REASONS.refused }],
+    ['to an agent that is gone', { pane: async () => ({ end: 'refused', reason: 'agent_gone' }) }, { ok: false, reason: REASONS.gone }],
+    ['to one whose engine went', { pane: async () => ({ end: 'refused', reason: 'runtime_gone_pre_paste' }) }, { ok: false, reason: REASONS.gone }],
+    ['to one that was stopped', { pane: async () => ({ end: 'refused', reason: 'stopped' }) }, { ok: false, reason: REASONS.gone }],
+    ['past what waits for it', { pane: async () => ({ end: 'refused', reason: 'queue_full' }) }, { ok: false, reason: REASONS.full }],
+    ['refused for no reason given', { pane: async () => ({ end: 'refused' }) }, { ok: false, reason: REASONS.refused }],
+    ['taken in another app', { outside: () => ({ ok: true }) }, { ok: true, held: false }],
+    ['held for another app\'s turn to end', { outside: async () => ({ ok: true, queued: true }) }, { ok: true, held: true }],
+    ['refused by another app, in its words', { outside: async () => ({ ok: false, message: 'Type in Orca for chats.', reason: 'x' }) }, { ok: false, reason: 'Type in Orca for chats.' }],
+    ['refused by it with a reason alone', { outside: () => ({ ok: false, reason: 'it runs outside Harness' }) }, { ok: false, reason: 'it runs outside Harness' }],
+    ['refused by it with no word', { outside: () => ({ ok: false }) }, { ok: false, reason: REASONS.refused }],
+    ['refused far away', { elsewhere: async () => ({ ok: false, reason: 'studio is off.' }) }, { ok: false, reason: 'studio is off.' }],
+  ])('%s', async (_name, over, want) => {
+    const { deps, logged, send } = setup(over)
+    expect(await send(TO)).toEqual(want)
+    // The green light, and Live's order, only for words an agent took.
+    expect(vi.mocked(deps.taken).mock.calls).toEqual(want.ok && !want.held ? [['a1']] : [])
+    // By a fixed word, never what an app or a computer said of itself.
+    const why = want.ok ? '' : Object.entries(REASONS).find(([, reason]) => reason === want.reason)?.[0] ?? 'other'
+    expect(logged).toEqual([`[chief] send · ${want.ok ? (want.held ? 'held' : 'taken') : `refused · ${why}`}`])
+  })
+})
+
+describe('an agent with a question open on its screen', () => {
+  const question = { requestId: 'q', permission: false, questions: [{ key: 'Tea?', q: 'Tea?', options: ['Yes', 'No'], multi: false, canText: true }] }
+  const asks = (more: Partial<OpenQuestion> = {}, over: Partial<ChiefSendDeps> = {}) =>
+    setup({ question: () => ({ ...question, ...more }), pane: vi.fn(async () => ({ end: 'reached' as const })), ...over })
+
+  it('is answered, and not typed into beside it', async () => {
+    const { deps, send } = asks()
+    expect(await send({ agentId: 'a1', text: 'yes' })).toEqual({ ok: true, held: false })
+    expect(deps.answer).toHaveBeenCalledWith('a1', expect.objectContaining({ requestId: 'q', answers: { 'Tea?': 'Yes' }, allowPermissions: false }))
+    expect(deps.pane).not.toHaveBeenCalled()
+    expect(deps.taken).toHaveBeenCalledWith('a1')
+    const refused = asks({}, { answer: async () => ({ ok: false, reason: 'Answer it on the computer.' }) })
+    expect(await refused.send(TO)).toEqual({ ok: false, reason: 'Answer it on the computer.' })
+    expect(refused.deps.pane).not.toHaveBeenCalled()
+  })
+
+  it('that was answered elsewhere meanwhile gets the words as words', async () => {
+    const { deps, send } = asks({}, { answer: async () => undefined })
+    expect(await send(TO)).toEqual({ ok: true, held: false })
+    expect(deps.pane).toHaveBeenCalledWith('a1', TO.text)
+  })
+
+  it('that takes no such answer is not typed into, but where it works on beside the question', async () => {
+    const only = { questions: [{ key: 'Tea?', q: 'Tea?', options: ['Yes', 'None of the above'], multi: false }] }
+    const { deps, send } = asks(only)
+    expect(await send(TO)).toEqual({ ok: false, reason: 'It takes only one of its own answers on its screen: Yes, None of the above.' })
+    expect([vi.mocked(deps.answer).mock.calls, vi.mocked(deps.pane).mock.calls]).toEqual([[], []])
+    const queued = asks({ ...only, queued: true })
+    expect(await queued.send(TO)).toEqual({ ok: true, held: false })
+    expect(queued.deps.pane).toHaveBeenCalledWith('a1', TO.text)
+  })
+
+  it('is never answered when it asks for permission: its own screen refuses the words', async () => {
+    const { deps, send } = asks({ permission: true }, { pane: async () => ({ end: 'refused', reason: 'permission_open' }) })
+    expect(await send({ agentId: 'a1', text: 'Yes' })).toEqual({ ok: false, reason: REASONS.permission })
+    expect(deps.answer).not.toHaveBeenCalled()
+  })
+})

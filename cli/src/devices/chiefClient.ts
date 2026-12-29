@@ -32,8 +32,10 @@ export interface ChiefClient {
   chiefEnd(missed?: boolean): ReturnType<Devices['end']>
   /** Live's order: the agents the person wrote to, the last first. The first KEYS_MAX, said again as the light is. */
   chiefKeys(ids: readonly string[]): Promise<void>
-  /** What really happened, a refusal in plain words. */
-  chiefSend(to: { agentId: string; text: string }): ReturnType<Devices['send']>
+  /** What really happened, a refusal in plain words. An agent with a question of its own open on its screen is answered:
+   *  with one of its choices when [text] is just that, else with all of [text]. A permission never is. [machine]: the
+   *  computer that agent is on, where it is known. */
+  chiefSend(to: { agentId: string; text: string; machine?: string }): ReturnType<Devices['send']>
 }
 
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -149,9 +151,9 @@ export function createChiefClient(dataDir: string, deps: {
     async chiefEnd(missed) {
       await tell(dataDir, { type: 'chiefEnd', ...(missed && { missed }) })
     },
-    async chiefSend({ agentId, text }) {
+    async chiefSend({ agentId, text, machine }) {
       let why: string | undefined
-      const answer = await ask(dataDir, { type: 'chiefSend', agentId, text }, { timeoutMs: SEND_WAIT_MS, why: (said) => { why = said } })
+      const answer = await ask(dataDir, { type: 'chiefSend', agentId, text, ...(machine !== undefined && { machine }) }, { timeoutMs: SEND_WAIT_MS, why: (said) => { why = said } })
       if (!object(answer)) return { ok: false, reason: unsent(answer, why) }
       if (answer.ok === true) return { ok: true, held: answer.held === true }
       return { ok: false, reason: typeof answer.reason === 'string' && answer.reason ? answer.reason : unsent(null, why) }

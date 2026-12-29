@@ -31,7 +31,10 @@ import { newestWrite } from '../engines/kit/runningSubagents.js'
 import { DEVICES_FALLBACKS, DEVICES_REQUESTS, type AgentView, type CoreApi, type CorePorts, type DeviceHookPort, type DevicesPort, type RouteAnswer, type SendResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
 import { CableFleet, testDialDiscovery, type CableFleetOptions } from '../cable/cableFleet.js'
 import { ChiefDesk } from '../cable/chiefPro.js'
+import { createChiefLine, type ChiefLineDeps } from '../cable/chiefLine.js'
+import { OpenQuestions } from '../cable/chiefQuestion.js'
 import { createChiefSend } from '../cable/chiefSend.js'
+import { openDaemon, whereFor } from '../agentClient/daemon.js'
 import { createDisplayWake } from '../cable/displayWake.js'
 import type { VoiceAccess } from '../chief/types.js'
 import { createEye } from '../cable/eye/eye.js'
@@ -254,8 +257,9 @@ export interface DevicesDeps {
   /** For this service's tests: the watch on the Claude app's store, the ChatGPT app's Codex home and CTerm's folder;
    *  `watchNearest` (cable/hosts/folderWatch.ts) by default. */
   watchStore?: (folders: readonly string[], changed: (file?: string) => void) => () => void
-  /** For this service's tests: Chief's process and its voice (chief/host.ts, chief/model.ts by default). */
-  chief?: { start(log: (line: string) => void): { stop(): void }; voice(): Promise<VoiceAccess | null> }
+  /** For this service's tests: Chief's process, its voice, and the line to another computer (chief/host.ts, chief/model.ts,
+   *  agentClient/daemon.ts by default). */
+  chief?: { start(log: (line: string) => void): { stop(): void }; voice(): Promise<VoiceAccess | null>; line?: ChiefLineDeps['open'] }
   /** For this service's tests: the transcriber of a dial's speech, handed to the dial's host in place of the backend's. */
   transcribe?: CableHostWiring['transcribe']
   /** For this service's tests: an app bundle's id from its Info.plist; `readBundleId` (cable/hosts/scannedApp.ts) by
@@ -845,6 +849,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** Each agent's newest question that is a permission, by its request, here or on another computer: an answer to it on
    *  the dial is counted as allowed or denied. At most RINGS_KEPT. */
   const permissionsOpen = new Map<string, string>()
+  /** What each agent has open on its screen, here and on the other computers, for Chief's answer to it. */
+  const openQuestions = new OpenQuestions()
   const permissionNoted = (agentId: string, requestId: string, permission: boolean): void => {
     permissionsOpen.delete(agentId)
     if (permission) permissionsOpen.set(agentId, requestId)
@@ -1841,8 +1847,22 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     },
     wakeDisplay: createDisplayWake(log),
   })
+  const chiefLine = createChiefLine({
+    open: deps.chief?.line ?? ((machineId) => openDaemon({ ...whereFor(undefined), dataDir: core.dataDir }, machineId)),
+    machine: (machineId) => {
+      if (machineId === core.machine.id()) return { name: core.machine.name(), off: false }
+      const known = machines.find(machineId)
+      return { name: known?.name || 'Its computer', off: known?.state === 'offline' }
+    },
+    permission: (agentId) => openQuestions.of(agentId)?.permission === true,
+    log,
+  })
+  // One no list places is asked of this computer, which knows its own stopped ones, and that there is none.
+  const machineOf = (agentId: string): string => fleet?.machineOf(agentId) || core.machine.id()
   const chiefSend = createChiefSend({
     refresh,
+    question: (agentId) => openQuestions.of(agentId),
+    answer: (agentId, answer) => chiefLine.answer(machineOf(agentId), agentId, answer),
     // Words held for a busy agent are held with no dial to tell: Chief is answered so.
     outside: (agentId, text) => cableHost.runsOutside(agentId) ? cableHost.sendTurn(agentId, text) : undefined,
     // As the dial's plain words to a pane (`paneSend`), but answered once it is known what became of them.
@@ -1853,6 +1873,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         return became
       })
     },
+    elsewhere: ({ agentId, text, machine }) => chiefLine.say(machine ?? machineOf(agentId), agentId, text),
     taken: (agentId) => part.call('chief', () => {
       rung((rings) => rings.acted(agentId))
       fleet?.spokeTo(agentId)
@@ -2737,6 +2758,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const { agentId, requestId } = event
       const row = questionRowId(requestId)
       const far = farOpen.get(agentId)
+      openQuestions.closed(agentId, requestId)
       cableHost.harness.noteCard(agentId, 'question.close')
       inOrder(agentId, () => { void cable.questionClose(agentId, requestId) })
       if (far?.early) {
@@ -2761,6 +2783,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // A command's card as this computer's are (#6063): its own words on the dial, and its answer back in that machine's.
       const questions = dialCommandCard(agentId, requestId, event.questions, event.permission)
       permissionNoted(agentId, requestId, event.permission !== undefined)
+      openQuestions.asked(agentId, { requestId, questions: event.questions, permission: event.permission !== undefined, queued: event.queued === true })
       cableHost.harness.noteCard(agentId, 'question')
       // One ring per agent's turn of queued questions, as this computer's (toCable): the next takes the first's place.
       const row = questionRowId(requestId), queued = event.queued === true
@@ -5511,6 +5534,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // A question, its close and a turn's card each also move the agent on the dial's list with no window (hosts/harness.ts).
     const close = cableQuestionCloseFor(frame as Parameters<typeof cableQuestionCloseFor>[0])
     if (close) {
+      openQuestions.closed(close.agentId, close.requestId)
       cableHost.harness.noteCard(close.agentId, 'question.close')
       inOrder(close.agentId, () => { void cable.questionClose(close.agentId, close.requestId) })
       questionCloseRung(close.agentId, questionRowId(close.requestId))
@@ -5533,6 +5557,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (question?.dialog) {
       const { agentId, requestId, dialog } = question
       questionsOpen.set(agentId, { requestId, queued: false, dialog: true })
+      openQuestions.asked(agentId, { requestId, questions: [], permission: true })
       const { said, rang } = dialogRang(agentId, requestId, dialogLine(dialog), dialog)
       // A wait on the person in a Harness pane, rung as its question is.
       if (rang) questionRang(agentId, questionRowId(requestId), 'harness', true)
@@ -5543,6 +5568,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (question) {
       const { agentId, requestId, questions, queued, permission } = question
       permissionNoted(agentId, requestId, permission === true)
+      openQuestions.asked(agentId, { requestId, questions: questions as unknown[], permission: permission === true, queued: queued === true })
       // One ring per agent's row (#5520, Decision 3): a queued question that follows its agent's open queued one in the
       // same turn takes that row in place. The row keeps its id, so each dial's `told` record holds the first ring, and
       // every dial gets it held, read when its row is opened and never asked, with no alert of its own.

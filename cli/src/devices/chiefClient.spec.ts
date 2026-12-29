@@ -224,20 +224,21 @@ describe('what Chief sends', () => {
     expect(landed.at(-1)).toBe(0)
   })
 
-  const sent = (answer: Awaited<ReturnType<typeof askDevices>>, why?: string) => {
+  const sent = (answer: Awaited<ReturnType<typeof askDevices>>, why?: string, more: { machine?: string } = {}) => {
     const asked: unknown[] = []
     const ask: typeof askDevices = async (_dir, message, options) => {
       asked.push(message, options?.timeoutMs)
       if (why) options?.why?.(why)
       return answer
     }
-    return { asked, result: createChiefClient('/none', { ask }).chiefSend({ agentId: 'a1', text: 'Ship it.' }) }
+    return { asked, result: createChiefClient('/none', { ask }).chiefSend({ agentId: 'a1', text: 'Ship it.', ...more }) }
   }
 
   it('what came of words for an agent is what the devices say', async () => {
     const { asked, result } = sent({ ok: true, held: false })
     expect(await result).toEqual({ ok: true, held: false })
     expect(asked).toEqual([{ type: 'chiefSend', agentId: 'a1', text: 'Ship it.' }, SEND_WAIT_MS])
+    expect(sent({ ok: true }, undefined, { machine: 'm2' }).asked[0]).toEqual({ type: 'chiefSend', agentId: 'a1', text: 'Ship it.', machine: 'm2' })
     expect(await sent({ ok: true, held: true }).result).toEqual({ ok: true, held: true })
     expect(await sent({ ok: false, reason: 'It has a question open.' }).result).toEqual({ ok: false, reason: 'It has a question open.' })
   })

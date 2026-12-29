@@ -1190,7 +1190,8 @@ export interface ChiefActs {
   /** [missed]: what was heard was a sound, no words. */
   end(missed: boolean): void
   keys(ids: string[]): void
-  send(to: { agentId: string; text: string }): Promise<{ ok: true; held: boolean } | { ok: false; reason: string }>
+  /** [machine]: the computer that agent is on, where Chief knows it. */
+  send(words: { agentId: string; text: string; machine?: string }): Promise<{ ok: true; held: boolean } | { ok: false; reason: string }>
 }
 
 const isAgentId = (id: unknown, maxBytes: number): id is string =>
@@ -1239,7 +1240,8 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefLight' | 'chiefSay
       maxBytes: CHIEF_TEXT_MAX_BYTES,
       perSecond,
       answerMs: CHIEF_SEND_MS,
-      handle: ({ agentId, text }) => isAgentId(agentId, 128) && isChiefText(text) ? chief.send({ agentId, text }) : REFUSED,
+      handle: ({ agentId, text, machine }) => isAgentId(agentId, 128) && isChiefText(text) && (machine === undefined || isAgentId(machine, 128))
+        ? chief.send({ agentId, text, ...(machine !== undefined && { machine }) }) : REFUSED,
     },
   }
 }
