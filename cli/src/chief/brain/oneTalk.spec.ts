@@ -772,6 +772,17 @@ describe('the talk', () => {
     expect(devices.sends).toEqual([])
   })
 
+  it('leaves it to the model whether a question is for it: nobody who asks Chief something gets silence from code', async () => {
+    talk.line({ touch: 'talk' })
+    await say('how is Site')
+    mind = () => '<say>[sorry] I only follow your agents, so I do not know.</say>'
+    for (const words of ['When does the ferry leave?', 'is it raining?', 'what is for lunch?']) expect(await say(words), words).toBe('I only follow your agents, so I do not know.')
+    // Of what a person saw or did, it is for a person.
+    const models = asked.length
+    expect(await say('did you see the match last night?')).toBe('')
+    expect(asked).toHaveLength(models)
+  })
+
   it('waits for the rest of what a pause cut in the middle, and hears it as one', async () => {
     talk.line({ touch: 'talk' })
     mind = () => '<say>[happy] Three to one, by its last word.</say>'

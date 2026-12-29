@@ -6,6 +6,7 @@
 import type { ChiefAgent, Decision, Devices, Reader, Trace } from '../types.js'
 import { isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
+import { endingIn, offersToEnd } from './ending.js'
 import { against, agrees, chooses, clauses, content, isAbout, doubts, forbidden, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isYesOrNo, misheard, nearest, optionOf, ordersIt, plain, readsAsAnswer, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysTheRest, saysWhat, shares, takenBack, tellsWhat, theirWords, understood, within, type Put } from './heard.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, SURE } from './names.js'
 import { namesOther } from './other.js'
@@ -88,6 +89,8 @@ export interface Turn {
   onOther?: (decision: Decision) => void
   /** Told when an order rests on a word that may have been heard wrong: it goes once they said yes to it. */
   onShaky?: (order: { agents: string[]; message: string; words: string }) => void
+  /** Told when their words would end a whole project, and nobody had put that to them: they go once they said yes to it. */
+  onEnding?: (order: { agent: string; words: string; decision?: string }) => void
   /** Told when an order is for many: it goes once they said yes to that. */
   onCrowd?: (order: { agents: string[]; message: string; words: string }) => void
 }
@@ -268,6 +271,10 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
         said.turn.onOther?.(d)
         return no(`They name something else than ${d.id} in "${said.turn.heard}". Nothing was sent: they are asked whether it is to that.`)
       }
+      if (!said.turn.isOffered && endingIn(said.turn.heard) && !offersToEnd(d)) {
+        said.turn.onEnding?.({ agent: d.agent, words: said.turn.heard, decision: d.id })
+        return no(`"${said.turn.heard}" ends the whole project, and nobody had put that to them. Nothing was sent: they are asked first.`)
+      }
       if (!said.turn.isOffered && isShaky(said.turn.heard, said.turn.unsure)) {
         said.turn.onUnclear?.(d, picked ?? undefined)
         return no(`One of these words may have been heard wrong: "${said.turn.heard}". Nothing was sent. ${back}`)
@@ -369,7 +376,12 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
         said.turn.onShaky?.({ agents: to.map((agent) => agent.id), message: own, words: aloud })
         return no(`One of these words may have been heard wrong: "${heard}". Nothing was sent: they are asked first.`)
       }
-      if (!input.isSure && to.length > A_FEW) {
+      const isEnding = !input.isSure && !isOffered && (endingIn(own) ?? endingIn(heard)) !== undefined
+      if (isEnding && to.length === 1) {
+        said.turn.onEnding?.({ agent: to[0]!.id, words: own })
+        return no(`"${own}" ends a whole project. Nothing was sent: they are asked first.`)
+      }
+      if (!input.isSure && (isEnding || to.length > A_FEW)) {
         said.turn.onCrowd?.({ agents: to.map((agent) => agent.id), message: own, words: aloud })
         return no(`That is for ${to.length} agents. Nothing was sent: they are asked first whether all of them should have it.`)
       }

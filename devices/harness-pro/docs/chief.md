@@ -280,9 +280,18 @@ Chief to devices:
 - **The clock of a turn** runs from their last word, and a slow model is never stopped for being slow: asked again it stands at
   the end of the same line. Nothing said by the fourth second: a few words by code ("One moment."), as the first piece of the
   answer's clip, so no microphone opens in between, and only where the words were surely for Chief. By the tenth, what code
-  knows of the agent they ask about, or that nobody has said it and whom it could ask. No look after the twelfth, and three at
-  most (`read_agent`, `search`): asked for the token limit it once searched 45 times and never answered. At the twenty-fifth it
-  is over: "I can't think right now." An order still on its way then is told of once it is there.
+  knows of the agent they ask about, or that nobody has said it and whom it could ask. No look after the eighth, and two at most
+  (`read_agent`, `search`): asked for the token limit it once searched 45 times and never answered. At the twenty-fifth it is
+  over: "I can't find that. Which one do you mean?" where it had looked, "I can't think right now." only for a model that gave
+  nothing at all. An order still on its way then is told of once it is there.
+- **What a pause cut in the middle** ("tell Docs to") is not answered: the microphone opens with its 20 s anew, and what comes
+  within 12 s is heard as one with it.
+- **For whom the words are** (`brain/room.ts`). What is plainly somebody else's in the room gets no model, no answer and no 20 s
+  anew; a question is the model's to tell. A hum may be anybody's: it is a yes to "Got a minute?" alone, and what else was asked
+  is asked once more in a few words.
+- **A decision is put in its own words alone**, by code (`brain/near.ts`). Where the model's answer comes near one that waits and
+  nothing is before them, that one is put whole; but a plain question of theirs is answered, and never met with one they did not
+  bring up. An answer that names something else as well is asked back: "No to the welcome letter?" (`brain/other.ts`).
 - **At their pause** the model is asked already what only it can answer. Its answer is made, and said once they are done; when
   they go on, all that the turn changed is put back (`early.spec.ts`).
 - **What was held for a busy agent and never got there** is told once, "Your answer to Docs did not arrive. Send it again?",
@@ -294,7 +303,9 @@ Chief to devices:
   that one who heard nothing of the talk can carry out. With no model, an order goes to one agent alone: named as written, or
   by two words of its name that no other has. By one ordinary word, a sound, or a wish it is asked first: "Shall I tell Coral
   PM: stop?". Two or more are said back with how many. A doubt, a question, how something looks, and words nobody can follow are
-  never sent, whatever the model calls. One that does not run gets nothing, and neither does another in its place.
+  never sent, whatever the model calls. One that does not run gets nothing, and neither does another in its place. What ends a
+  whole project ("scrap the project", "delete everything") is said back first and goes with their yes, unless the question
+  before them was just that (`brain/ending.ts`).
 - **A talk that is over** has no question before them, on no computer: a yes in the next one is to nothing, and what was asked
   last is put to them again.
 - **They come first** (`brain/reason.ts`). While they talk with Chief no look begins, one that runs is stopped and begins again

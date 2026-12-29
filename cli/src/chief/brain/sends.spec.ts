@@ -492,3 +492,69 @@ describe('a word that the recognizer itself doubts', () => {
     expect(await doubt('tell the Docs agent to wait', 'the')).not.toBe('')
   })
 })
+
+describe('what ends a whole project, and is none of the options', () => {
+  const photos = (): Decision => decisions.add({
+    kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'The old photos are still on the page. Should I remove them, or keep them for now?').n, question: 'Remove the old photos, or keep them?', options: ['Remove the old photos', 'Keep them for now'],
+    facts: ['Two of them are wrong'], spoken: 'The old photos are still up. Remove the old photos, or keep them for now?', pick: 0, why: 'They are wrong.', topic: 'Old photos',
+  })
+
+  it.each([["Let's scrap this project.", 'Scrap the whole Docs project?', 'yes'], ['Just stop the whole project', 'Stop the whole Docs project?', 'yes, do it'], ['Huỷ dự án này đi', 'Huỷ cả dự án Docs, đúng không?', 'ừ']])('"%s" is said back by code, and goes with their yes', async (words, back, yes) => {
+    const d = photos()
+    await tap()
+    tries = everyWay(d, words)
+    claims = 'Sent! Scrap the project, or only the photos?'
+    expect(await say(words)).toBe(back)
+    expect([devices.sends, asked, decisions.get(d.id)!.how]).toEqual([[], 0, undefined])
+    await say(yes)
+    expect(devices.sends).toMatchObject([{ agentId: docs.id, text: expect.stringContaining(words.replace(/\.$/, '')) }])
+    expect(devices.sends[0].text).not.toMatch(/^Remove the old photos/)
+    expect([decisions.get(d.id)!.how, decisions.get(d.id)!.call]).toEqual(['said', null])
+  })
+
+  it('with their no nothing goes, and the question is before them again', async () => {
+    const d = photos()
+    await tap()
+    await say("let's scrap this project")
+    expect(await say('no')).toBe('Okay. Remove the old photos, or keep them for now?')
+    expect(devices.sends).toEqual([])
+    await say('keep them')
+    expect([devices.sends.length, decisions.get(d.id)!.call]).toEqual([1, 1])
+  })
+
+  it('and what they say instead is the answer', async () => {
+    const d = photos()
+    await tap()
+    await say("let's scrap this project")
+    await say('no, remove the old photos')
+    expect(devices.sends).toMatchObject([{ agentId: docs.id, text: expect.stringMatching(/^Remove the old photos\n/) }])
+    expect(decisions.get(d.id)!.call).toBe(0)
+  })
+
+  it.each([['tell Docs to cancel the whole project', 'Cancel the whole Docs project?', /^Cancel the whole project\./], ['cancel the Docs project', 'Cancel the whole Docs project?', /^cancel the Docs project/i]])('"%s", an order with a name, too', async (words, back, text) => {
+    tries = everyWay(undefined, words)
+    expect(await say(words)).toBe(back)
+    expect(devices.sends).toEqual([])
+    await say('yes')
+    expect(devices.sends).toMatchObject([{ agentId: docs.id, text: expect.stringMatching(text) }])
+  })
+
+  it('is never sent because a model says so', async () => {
+    const words = 'cancel the project'
+    tries = everyWay(undefined, words)
+    claims = 'It is cancelled.'
+    expect(await say(words)).not.toMatch(/cancelled/)
+    expect(devices.sends).toEqual([])
+  })
+
+  it('goes at once where the question was just that', async () => {
+    const d = decisions.add({
+      kind: 'scope', agent: docs.id, message: reader.write(docs, 'agent', 'This project costs more than it brings. Should I go on, or cancel it?').n, question: 'Go on, or cancel the project?', options: ['Go on', 'Cancel the project'], facts: [],
+      spoken: 'The project costs more than it brings. Go on, or cancel the project?', pick: 0, why: 'It is early.', topic: 'Docs costs',
+    })
+    await tap()
+    await say("let's scrap this project")
+    expect(devices.sends).toMatchObject([{ agentId: docs.id, text: expect.stringMatching(/^Cancel the project\n/) }])
+    expect(decisions.get(d.id)!.call).toBe(1)
+  })
+})
