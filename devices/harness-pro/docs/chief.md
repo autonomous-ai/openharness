@@ -164,7 +164,8 @@ Chief to devices:
   between what the search index knows, half of them within 42 s of the truth.
 - **Presence** (no model, `listen/presence.ts`). They are there for ten minutes after the last thing they did: wrote to an
   agent on any of their computers, spoke to Chief, touched a Pro, unlocked this computer; and not while it is locked. Back
-  is there again after ten minutes without, and then Listen says what is new since they went: what opened, what ended
+  is there again after ten minutes with none of that at any of their computers: who unlocks this one and was at another all
+  along was never away. Then Listen says what is new since they went: what opened, what ended
   without them, and what an agent finished that they had asked it for themselves. Nothing is asked for and nothing looked at.
 - **Accounts** (no model). The person's Claude Code and Codex accounts, as `harness accounts` tells of them: how much of the
   session and the week is used on each, when that resets, and which are at their limit. Read from each computer at the

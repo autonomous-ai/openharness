@@ -57,6 +57,22 @@ describe('whether the person is there', () => {
     expect(told.at(-1)).toEqual({ there: true, since: at(50), lastWord: at(50), wentAt: at(5) })
   })
 
+  it('is away from the last thing they did anywhere: at another computer all along, with this one locked, is no coming back', () => {
+    person.seen()
+    person.locked(true)
+    for (let i = 0; i < 5; i++) { pass(9); person.seen() }
+    pass(5)
+    person.locked(false)
+    expect(told.at(-1)).toEqual({ there: true, since: at(50), lastWord: at(50) })
+    // And from there on away: since they were last at the other, not since the lock.
+    person.locked(true)
+    pass(20)
+    person.seen()
+    pass(40)
+    person.locked(false)
+    expect(told.at(-1)).toEqual({ there: true, since: at(110), lastWord: at(110), wentAt: at(70) })
+  })
+
   it('takes the first word of the lock for what is, not for an unlock', () => {
     person.locked(false)
     expect(told).toEqual([])

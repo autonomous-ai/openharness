@@ -92,7 +92,8 @@ export interface Presence {
   since: string
   /** When they last did any of that, ISO; empty for never. */
   lastWord: string
-  /** They came back, after ten minutes away or more: when they had gone, ISO. */
+  /** They came back, after ten minutes away or more: when they had gone, ISO, as they last did something at any computer of
+   *  theirs or locked this one. */
   wentAt?: string
 }
 

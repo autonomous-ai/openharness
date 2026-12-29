@@ -37,18 +37,21 @@ export function openPresence(changed: (presence: Presence) => void, before?: See
   const knowsBefore = (): boolean => !!before || clock() - openedAt >= THERE_MS
 
   const now = (): Presence => ({ there, since: iso(since), lastWord: iso(seenAt), ...(wentAt ? { wentAt: iso(wentAt) } : {}) })
-  const look = (): void => {
+  /** [lastAt]: when they had done something before what they do now, at this computer or another. */
+  const look = (lastAt = seenAt): void => {
     clearTimeout(timer)
     // The clock may have been set back.
     seenAt = Math.min(seenAt, clock())
     const left = seenAt + THERE_MS - clock(), isThere = !isLocked && seenAt > 0 && left > 0
-    if (isThere) timer = setTimeout(look, left)
+    if (isThere) timer = setTimeout(() => look(), left)
     if (isThere === there) {
       if (!there && !isLocked) since = Math.max(since, seenAt)
       return
     }
     there = isThere
-    wentAt = there && since && seenAt - since >= THERE_MS && clock() - seenAt < JUST_NOW_MS && knowsBefore() ? since : undefined
+    // Gone since the last of it, not since the lock: they may have been at another computer all along.
+    const gone = Math.max(since, lastAt)
+    wentAt = there && gone && seenAt - gone >= THERE_MS && clock() - seenAt < JUST_NOW_MS && knowsBefore() ? gone : undefined
     since = isLocked ? clock() : seenAt
     if (isTold) changed(now())
   }
@@ -58,16 +61,18 @@ export function openPresence(changed: (presence: Presence) => void, before?: See
   return {
     now,
     seen(at = clock()) {
-      if (!isTold || Math.min(at, clock()) <= seenAt) return
+      const lastAt = seenAt
+      if (!isTold || Math.min(at, clock()) <= lastAt) return
       seenAt = at
-      look()
+      look(lastAt)
     },
     locked(locked) {
+      const lastAt = seenAt
       if (!isTold || locked === isLocked) return
       // Unlocked is something they did; that it is not locked, as the devices are first heard, is none.
       if (isLocked && !locked) seenAt = clock()
       isLocked = locked
-      look()
+      look(lastAt)
     },
     known: () => ({ there, since, seenAt, ...(wentAt ? { wentAt } : {}) }),
     close() { clearTimeout(timer); isTold = false },
