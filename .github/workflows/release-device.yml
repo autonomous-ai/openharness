@@ -49,7 +49,7 @@ jobs:
     outputs:
       version: ${{ steps.ref.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The commits only, not their trees: merge-base --is-ancestor walks commits.
           fetch-depth: 0
@@ -100,7 +100,7 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Nothing in the job needs the token, and the build runs third-party code.
           persist-credentials: false
@@ -111,7 +111,7 @@ jobs:
             /.github/actions/macos-signing/
           sparse-checkout-cone-mode: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.22.3
 
@@ -200,7 +200,7 @@ jobs:
           sum="$(shasum -a 256 <"$RUNNER_TEMP/out/sums.json" | cut -d' ' -f1 | sed 's/./&./g')"
           echo "sha256=$sum" >>"$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: harness-device-${{ needs.version.outputs.version }}
           path: ${{ runner.temp }}/out
@@ -226,7 +226,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -248,7 +248,7 @@ jobs:
           $sum = (Get-FileHash -Algorithm SHA256 -LiteralPath tauri/cargo-tauri.exe).Hash.ToLowerInvariant() -replace '.', '$0.'
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "sha256=$sum"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tauri-cli-windows
           path: tauri
@@ -283,7 +283,7 @@ jobs:
       # committed bytes, as on macOS and Linux.
       - run: git config --global core.autocrlf false
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Nothing in the job needs the token, and the build runs third-party code.
           persist-credentials: false
@@ -293,7 +293,7 @@ jobs:
             /.gitignore
           sparse-checkout-cone-mode: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.22.3
 
@@ -315,7 +315,7 @@ jobs:
           $sum = (Get-FileHash -Algorithm SHA256 -LiteralPath unsigned/harness-device.exe).Hash.ToLowerInvariant() -replace '.', '$0.'
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "${{ matrix.arch }}=$sum"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: device-windows-${{ matrix.arch }}-unsigned
           path: unsigned
@@ -343,7 +343,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -458,7 +458,7 @@ jobs:
           sum="$(sha256sum <out/sums.json | cut -d' ' -f1 | sed 's/./&./g')"
           echo "sha256=$sum" >>"$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: harness-device-${{ needs.version.outputs.version }}-windows
           path: out
@@ -481,7 +481,7 @@ jobs:
       # a CR there would match nothing.
       - run: git config --global core.autocrlf false
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -527,7 +527,7 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       ARCH: ${{ matrix.arch }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Nothing in the job needs the token, and the build runs third-party code.
           persist-credentials: false
@@ -539,7 +539,7 @@ jobs:
             /scripts/apt-install.sh
           sparse-checkout-cone-mode: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.22.3
 
@@ -578,7 +578,7 @@ jobs:
           sum="$(sha256sum <"$RUNNER_TEMP/out/sums.json" | cut -d' ' -f1 | sed 's/./&./g')"
           echo "$ARCH=$sum" >>"$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: harness-device-${{ needs.version.outputs.version }}-linux-${{ matrix.arch }}
           path: ${{ runner.temp }}/out
@@ -605,7 +605,7 @@ jobs:
       LINUX_X64_SUMS: ${{ needs.build-linux.outputs.x64 }}
       LINUX_ARM64_SUMS: ${{ needs.build-linux.outputs.arm64 }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
             /device-app/scripts/
@@ -676,7 +676,7 @@ jobs:
           git tag -l --format='%(contents)' "$REF_NAME" > notes.txt
 
       - name: Authenticate to GCP (workload identity federation)
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}

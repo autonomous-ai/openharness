@@ -95,7 +95,7 @@ jobs:
           echo "::error::This workflow has no key fallback — federation is the only path."
           exit 1
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         if: env.WEBSITE_ONLY != 'true'
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -122,13 +122,13 @@ jobs:
       # production-be-build.yaml pushes the backend image with.
       - name: Setup google auth (workload identity federation)
         if: env.HAS_WIF == 'true'
-        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT_GCR }}
 
       - name: Set up Cloud SDK
-        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
+        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2.2.1
         with:
           version: '>= 363.0.0'
 
