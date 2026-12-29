@@ -141,7 +141,8 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
   const turn = async (minute: number) => { go(minute); return think!.turn() }
   return { ...at, go, turn, asked, looked, checked, weighed, beside, resaid, told, compared, busy, made, decisions, rules, notes, logged, steps }
 }
-const agents = (text = '') => [...text.matchAll(/^=== (\w+)/gm)].map((m) => m[1])
+/** One that is called as a word is ("old", "done") is said to be an agent (names.ts). */
+const agents = (text = '') => [...text.matchAll(/^=== (?:agent (?=\w))?(\w+)/gm)].map((m) => m[1])
 
 describe('a look', () => {
   it('is taken at an agent on its own once it stopped, with what it was asked before', async () => {
@@ -1452,7 +1453,7 @@ describe('by itself', () => {
     expect(think!.behind()).toMatchObject({ agents: 0 })
     // What was open is there once, and what was held back is not asked about again.
     expect([first.made.length, second.made.length, second.checked.length]).toEqual([1, 0, 0])
-    expect(second.steps.filter((one) => one.kind === 'look' && one.agent === 'one').at(-1)).toMatchObject({ title: 'Looked at one: 1 of 3 would bring it, before the restart', code: ['Nobody wrote to it since these looks were taken, 29 Dec 14:30, before Chief started again. They hold, and no new ones are taken.', '1 of 3 would bring it, and it takes 2: Think hears of it as news.'] })
+    expect(second.steps.filter((one) => one.kind === 'look' && one.agent === 'one').at(-1)).toMatchObject({ title: 'Looked at agent one: 1 of 3 would bring it, before the restart', code: ['Nobody wrote to it since these looks were taken, 29 Dec 14:30, before Chief started again. They hold, and no new ones are taken.', '1 of 3 would bring it, and it takes 2: Think hears of it as news.'] })
     await vi.advanceTimersByTimeAsync(NEWS_MS)
     // The session hears of each as if it had just been looked at.
     expect(second.asked[0]).toContain('One look of 3 would bring this: a release')

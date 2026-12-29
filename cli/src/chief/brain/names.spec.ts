@@ -143,3 +143,23 @@ it('one word of a name, however often something like it is said, is not the name
   for (const text of ['Đúng rồi, đúng rồi, đúng rồi. Thì chiếc xe là của thằng đó', 'think think think again']) expect(mentioned(all, text).filter(({ score }) => score >= NAMED), text).toEqual([])
   expect(mentioned(all, 'think of the garden').filter(({ score }) => score >= SURE).map((one) => one.agent.name)).toEqual(['Garden think'])
 })
+
+/** The two who got a Pro after its owner had agents of quite other names (2026-12-29). */
+describe('an agent that is called as a word is that they say all day', () => {
+  const all = ['1', '2', 'fix', 'test', 'Yes', 'Later', 'Stop', 'Next', 'Docs'].map((name) => agent(name, { folder: `/w/${name}` })), names = handles(all)
+  const whom = (words: string): string[] => mentioned(all, words).filter((one) => one.score >= NAMED).map((one) => names.get(one.agent.id)!)
+  it('is said to be one', () => { expect([...names.values()]).toEqual(['agent 1', 'agent 2', 'agent fix', 'agent test', 'agent Yes', 'agent Later', 'agent Stop', 'agent Next', 'Docs']) })
+  it.each([
+    ['tell Later to wait', 'agent Later'], ['ask 1 how far it is', 'agent 1'], ['tell one to stop', 'agent 1'], ['how is fix doing', 'agent fix'], ["how's test", 'agent test'], ['what about 2', 'agent 2'], ['tell agent 1 to wait', 'agent 1'], ['the fix agent is stuck', 'agent fix'],
+    ['what is agent Later doing', 'agent Later'], ['bảo Later chờ', 'agent Later'], ['agent 2 xong chưa', 'agent 2'], ['is test done', 'agent test'], ['remind Next to write to me', 'agent Next'],
+  ])('is meant in "%s"', (words, name) => { expect(whom(words)).toEqual([name]) })
+  it.each([
+    'yes', 'Yes, open it', 'yes, but only for the US', 'later', 'not now, later', 'leave that for later', 'stop', 'make it stop', 'one minute', 'the first one', 'that one', 'this one', 'the next one', 'number two', 'what is next', 'next', 'fix it', 'fix it, or leave it', 'test it first',
+    'two of them', 'at two', 'what does the letter say', 'is one enough', 'is later okay', 'what about later', 'and the other one', 'I want to stop this for now', 'open it later today', 'how is the next one',
+  ])('and is not in "%s"', (words) => { expect(whom(words)).toEqual([]) })
+  it('nor does it take an order from the one that is named', () => {
+    expect(whom('tell Docs to stop')).toEqual(['Docs'])
+    expect(whom('tell Docs to fix it later')).toEqual(['Docs'])
+    expect(whom('ask Docs for the next one')).toEqual(['Docs'])
+  })
+})

@@ -6,6 +6,7 @@
  * aloud it has no path, host, date, id or shortcut, and no more than about four words.
  */
 import type { ChiefAgent } from '../types.js'
+import { isEveryday } from './words.js'
 
 /** [say]: in every answer and every list. [full]: the whole title, tidied, to know it by when they say more or other words of it. */
 export interface Name { say: string; full: string }
@@ -108,7 +109,9 @@ export function namesOf(agents: ChiefAgent[]): Map<string, Name> {
   const taken = new Set<string>()
   /** What those that run are called before they are told apart: a closed one of that name is "the old" one. */
   const running = new Set(agents.filter(runs).map((agent) => letters(shorten(full(agent)))))
-  const give = (agent: ChiefAgent, say: string): void => {
+  // "Done, it is with 1." and "Shall I tell Yes: …?" tell nobody whom.
+  const give = (agent: ChiefAgent, its: string): void => {
+    const say = isEveryday(joined(its)) ? `agent ${its}` : its
     let name = say
     for (let n = 1; taken.has(letters(name)); n++) name = `${ORDER[n] ?? `number ${n + 1} of `}${say}`
     taken.add(letters(name))
@@ -274,6 +277,10 @@ const SURELY = 0.85
 const AN_AGENT = new Set('agent agents one session harness guy bot thread'.split(' '))
 const AN_AGENT_IS = new Set('agent con thằng đứa bên'.split(' '))
 const DETERMINERS = new Set('the my our that this'.split(' '))
+/** "What is next?", "what about later?" */
+const WHEN = new Set('later now soon today tonight tomorrow yesterday morning evening night week month next last first second third then again sau mai nay'.split(' '))
+/** Right after these somebody is meant, whatever they are called, and before these somebody was. */
+const TOLD_TO = new Set('tell ask remind message notify bảo nhắn hỏi kêu nhờ dặn'.split(' ')), AS_A_NAME = new Set('doing done ready stuck finished working going up say said think need needs want wants asking waiting writing answer answered agent sao thế xong đang làm'.split(' '))
 
 export interface Mention {
   agent: ChiefAgent
@@ -281,6 +288,8 @@ export interface Mention {
   heard: string
   /** 1: its name, where a name stands. Under SURE it may be a word like any other ("until tomorrow", "Tomorrow list"). */
   score: number
+  /** It is called as a word is that they say all day (words.ts). */
+  isWord?: true
 }
 export const SURE = 0.8
 /** The name, and no word that only sounds like one: "seat" is Site by 0.84, "ducks" is Docs by 0.95. */
@@ -298,12 +307,23 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   const names = namesOf(agents)
   const weigh = weigher(names)
   const best = new Map<string, Mention>()
-  const take = (agent: ChiefAgent, heard: string, score: number): void => {
+  const take = (agent: ChiefAgent, heard: string, score: number, isWord?: true): void => {
     const had = best.get(agent.id)
-    if (!had || score > had.score || (score === had.score && heard.length > had.heard.length)) best.set(agent.id, { agent, heard, score })
+    if (!had || score > had.score || (score === had.score && heard.length > had.heard.length)) best.set(agent.id, { agent, heard, score, ...(isWord && { isWord }) })
   }
   /** A name stands at [at]: after "tell", "tell the". */
   const stands = (at: number): boolean => { const before = DETERMINERS.has(words[at - 1]) ? words[at - 2] : words[at - 1]; return before !== undefined && BEFORE_A_NAME.has(before) }
+
+  /** It is called as a word is that they say all day: only as it is written, and where a name stands, is that the agent. "Tell that one to wait" went
+   *  to one called "1", and "yes, but only for the US" was lost to one called "Yes" (2026-12-29). */
+  const isWord = (agent: ChiefAgent): boolean => isEveryday(joined(names.get(agent.id)!.full))
+  const isMeant = (at: number): boolean => {
+    const [far, before] = [words[at - 2] ?? '', words[at - 1] ?? ''], after = words[at + 1]
+    return TOLD_TO.has(before) || (AN_AGENT_IS.has(before) && before !== 'bên') || (after !== undefined && AN_AGENT.has(after) && !/^ones?$/.test(after))
+      || ((/^(?:is|s|about|does|did|has)$/.test(before) && (before !== 's' || /^(?:how|what|where)$/.test(far))) && (after === undefined ? !WHEN.has(words[at]) : AS_A_NAME.has(after)))
+  }
+  for (const agent of alive.filter(isWord)) for (const [at, word] of words.entries()) if (counted(word) === joined(names.get(agent.id)!.full) && isMeant(at)) take(agent, word, 1, true)
+  const called = alive.filter((agent) => !isWord(agent))
 
   // "The desk agent", "that bakery business one", "agent docs", "con docs": said to be an agent, whatever it is called.
   for (const [at, word] of words.entries()) {
@@ -311,7 +331,7 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
     if (AN_AGENT.has(word)) for (let i = at - 1; i >= 0 && phrase.length < 4 && !DETERMINERS.has(words[i]) && !BEFORE_A_NAME.has(words[i]); i--) phrase.unshift(words[i])
     if (!phrase.length && AN_AGENT_IS.has(word) && words[at + 1]) phrase.push(words[at + 1])
     if (!telling(phrase.join(' ')).length) continue
-    for (const agent of nearest(alive, names, weigh, phrase.join(' '))) take(agent, phrase.join(' '), 0.95)
+    for (const agent of nearest(called, names, weigh, phrase.join(' '))) take(agent, phrase.join(' '), 0.95)
   }
   /** So many words from a place on, as they are compared: the same for every name. */
   type Window = { said: string; heard: string; isNobody: boolean }
@@ -320,7 +340,7 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   const windowAt = (from: number, length: number): Window => windows[from][length] ??= windowOf(words.slice(from, from + length))
   /** So many letters are said one by one from there: "A S D F", as nobody can say asdf. */
   const spelt = words.map((_, at) => { const end = words.findIndex((word, i) => i >= at && counted(word).length > 1); return (end < 0 ? words.length : end) - at })
-  for (const agent of alive) {
+  for (const agent of called) {
     const name = names.get(agent.id)!
     for (const form of new Set([name.say, name.full])) {
       const whole = joined(form), its = tokens(form), size = its.length

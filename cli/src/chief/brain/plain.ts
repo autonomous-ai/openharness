@@ -78,13 +78,15 @@ function namesAt(text: string, agents: ChiefAgent[]): { ids: string[]; rest: str
   const words = wordsOf(text), ids: string[] = []
   let isMaybe = false, areAgents = true
   for (let at = 0; ;) {
-    const isThing = words[at]?.text === 'the'
+    const isThing = words[at]?.text === 'the', begun = at
     while (words[at] && BESIDE.has(words[at].text)) at++
     if (ONE_OF.has(words[at]?.text)) return undefined
     const next = words.slice(at, at + NAME_WORDS).map((word) => word.text).join(' ')
     // After "tell" a name stands, so one that sounds like it counts: clear of any other, as its very name always is.
     const [found, other] = mentioned(agents, `tell ${next}`).filter(({ heard, score }) => score >= SURE && `${next} `.startsWith(`${heard} `))
     if (!found || (other && found.score - other.score < (found.score === 1 ? 0.04 : 0.1))) return undefined
+    // "Tell that one to wait", with an agent called "1".
+    if (found.isWord && at > begun && !AFTER.has(words[at + 1]?.text)) return undefined
     if (!ids.includes(found.agent.id)) ids.push(found.agent.id)
     // By code alone an order goes to a name as it is written, or to two words that are its alone (the lead, 2026-12-29).
     const isWhole = found.score === 1, part = isWhole ? 0 : partOf(found.agent, words.slice(at).map(({ text }) => text), agents)

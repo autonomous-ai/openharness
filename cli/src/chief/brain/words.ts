@@ -21,3 +21,11 @@ export type Kind = keyof typeof KINDS
 
 /** Any number of these, each with the space behind it. [more]: what only that list lets pass. */
 export const led = (kinds: Kind[], more?: string): string => `(?:(?:${[...kinds.map((kind) => KINDS[kind]), ...(more ? [more] : [])].join('|')}) )*`
+
+/** What people say all day. An agent may be called so: "Later", "fix", "1". */
+const EVERYDAY = new Set(('yes yeah yep yup no nope nah ok okay sure right good great fine cool perfect thanks hi hello hey now later soon today tonight tomorrow yesterday morning evening night week month next last first second third then again back more less '
+  + 'stop go start wait hold pause resume restart open close fix test try run build make do done finish help please new old this that it all none both other another up down on off in out here there work call send show tell ask say talk look see read write check '
+  + 'change move add remove delete cut drop keep leave take give get set put use let play merge deploy ship launch update clean '
+  + 'có không ừ vâng dạ được rồi thôi đi mở đóng dừng chờ đợi sửa thử chạy làm gửi xong sau mai nay tiếp xem đọc viết').split(' '))
+/** [name], in small letters and with numbers as digits, is a word like any other. */
+export const isEveryday = (name: string): boolean => EVERYDAY.has(name) || /^\d{1,3}$/.test(name)
