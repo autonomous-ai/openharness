@@ -82,11 +82,11 @@ async function fakeBackend(refusals: number[] = []) {
 }
 
 interface Timeout { fire(): void; ms: number }
-interface Call { pcm: Buffer; signal: AbortSignal; fallback: boolean; resolve(text: string, fallback?: boolean): void; reject(error: unknown): void }
+interface Call { pcm: Buffer; signal: AbortSignal; fallback: boolean; resolve(text: string, fallback?: boolean, unsure?: string[]): void; reject(error: unknown): void }
 
 /** A stream at 16 kHz in English unless told otherwise, against a fake backend; its timers fire when the test says, its
  *  clock moves when the test moves it, and its batch transcriber answers when the test settles `calls[i]`. */
-async function setup(options: { lang?: string; rate?: number; refusals?: number[]; dialUrl?: string; more?: () => void } = {}) {
+async function setup(options: { lang?: string; rate?: number; refusals?: number[]; dialUrl?: string; more?: () => void; terms?: string[] } = {}) {
   const backend = await fakeBackend(options.refusals)
   const tokens = vi.fn(async (opts?: { force?: boolean; failedToken?: string }) => opts?.force ? 'token-2' : 'token-1')
   const timeouts = new Set<Timeout>()
@@ -97,13 +97,13 @@ async function setup(options: { lang?: string; rate?: number; refusals?: number[
   let clock = 1_000
   const calls: Call[] = []
   const transcribe = vi.fn<SegmentTranscriber>((pcm, signal, opts) => new Promise<Transcription>((resolve, reject) => {
-    calls.push({ pcm, signal, fallback: opts?.fallback === true, resolve: (text, fallback = false) => resolve({ transcript: text, fallback }), reject })
+    calls.push({ pcm, signal, fallback: opts?.fallback === true, resolve: (text, fallback = false, unsure) => resolve({ transcript: text, fallback, ...(unsure && { unsure }) }), reject })
   }))
   const lines: string[] = []
   const stream = new VoiceStream({
     rate: options.rate ?? 16_000, lang: options.lang ?? 'en', againByMs: 55_000, timer, now: () => clock, transcribe,
     dial: { url: options.dialUrl ?? `${backend.url}?lang=${options.lang ?? 'en'}&sr=16000&autonomousEnv=prod`, token: tokens },
-    log: (line) => lines.push(line), ...(options.more && { more: options.more }),
+    log: (line) => lines.push(line), ...(options.more && { more: options.more }), ...(options.terms && { terms: options.terms }),
   })
   onTestFinished(() => stream.abort())
   const peer = async (i = 0): Promise<Peer> => {
@@ -228,14 +228,71 @@ describe('VoiceStream: the words while they are still spoken', () => {
     p.partial('open the door', true, 0, 1.25)
     p.partial('and close', false, 1.3, 2.5)
     await heard(2)
-    expect(stream.soFar()).toEqual({ text: 'open the door and close', behindMs: 500, isFinal: false })
+    expect(stream.soFar()).toEqual({ text: 'open the door and close', behindMs: 500, isFinal: false, unsure: [] })
     p.partial('and close it', true, 1.3, 2.75)
     await heard(3)
-    expect(stream.soFar()).toEqual({ text: 'open the door and close it', behindMs: 250, isFinal: true })
+    expect(stream.soFar()).toEqual({ text: 'open the door and close it', behindMs: 250, isFinal: true, unsure: [] })
     expect(more).toHaveBeenCalledTimes(3)
     p.ws.terminate()
     await vi.waitFor(() => expect(stream.soFar()).toBeUndefined())
     stream.abort()
+  })
+})
+
+describe('VoiceStream: the words to expect, and the words it doubts', () => {
+  it('names the words before any audio, to a backend that says it takes them and to no other', async () => {
+    const terms = ['Camera prices', 'lamp arm']
+    const { peer, push, heard, lines, stream } = await setup({ terms })
+    const p = await peer()
+    push(hum(1, 3000))
+    p.say({ type: 'ready', model: 'nova-3', terms: true })
+    p.partial('the', false, 0, 0.5)
+    await heard(1)
+    await vi.waitFor(() => expect(p.pcm()).toHaveLength(SECOND))
+    expect(p.texts).toEqual([{ frame: { type: 'terms', terms }, at: 0 }])
+    stream.abort()
+    expect(streamLine(lines)[0]).toContain('voice stream terms=2 ')
+    // One from before them ends the stream on a frame it does not know.
+    const older = await setup({ terms })
+    const q = await older.peer()
+    q.ready()
+    older.push(hum(1, 3000))
+    await vi.waitFor(() => expect(q.pcm()).toHaveLength(SECOND))
+    expect(q.texts).toEqual([])
+    // Nor is one with no words to name told that there are none.
+    const none = await setup()
+    const r = await none.peer()
+    r.say({ type: 'ready', model: 'nova-3', terms: true })
+    none.push(hum(1, 3000))
+    await vi.waitFor(() => expect(r.pcm()).toHaveLength(SECOND))
+    expect(r.texts).toEqual([])
+  })
+
+  it('says which words are doubted: so far, and of the whole, wherever its rest came from', async () => {
+    const { stream, peer, push, heard, calls } = await setup()
+    const p = await peer()
+    p.ready()
+    push(hum(2, 3000))
+    p.say({ type: 'partial', text: 'Trouble music', final: true, start: 0, end: 1.25, unsure: ['Trouble', 7] })
+    p.say({ type: 'partial', text: 'on block', final: false, start: 1.3, end: 1.75, unsure: ['block'] })
+    await heard(2)
+    expect([stream.soFar()!.unsure, stream.unsure()]).toEqual([['Trouble', 'block'], ['Trouble']])
+    p.ws.terminate()
+    await vi.waitFor(() => expect(stream.counts().segments).toBe(0))
+    const finished = stream.finish()
+    calls[0]!.resolve('on the block page', false, ['page'])
+    await expect(finished).resolves.toBe('Trouble music on the block page')
+    expect(stream.unsure()).toEqual(['Trouble', 'page'])
+
+    const whole = await setup()
+    const q = await whole.peer()
+    q.ready()
+    whole.push(hum(1, 3000))
+    const done = whole.stream.finish()
+    await vi.waitFor(() => expect(q.types()).toContain('finalize'))
+    q.say({ type: 'done', text: 'the lamb arm', ms: 9, unsure: ['lamb'] })
+    await expect(done).resolves.toBe('the lamb arm')
+    expect(whole.stream.unsure()).toEqual(['lamb'])
   })
 })
 

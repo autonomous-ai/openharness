@@ -162,10 +162,12 @@ export type ChiefLine =
   | { speaking: boolean }
   /** They paused, and this may be all they say. It is thought about, and may be answered by its [id]: that is said once they
    *  are done. Nothing is sent, decided or kept on it. A `heard` under the same id: it was all, and what was begun stands.
-   *  `speaking` again, or a `heard` under another id: it was not, and what was begun is dropped. */
-  | { perhaps: { id: string; text: string } }
-  /** [ms]: from the end of their words to the words read. */
-  | { heard: { id: string; text: string; ms?: number } }
+   *  `speaking` again, or a `heard` under another id: it was not, and what was begun is dropped. [unsure]: as in `heard`, whose
+   *  own holds. */
+  | { perhaps: { id: string; text: string; unsure?: string[] } }
+  /** [ms]: from the end of their words to the words read. [unsure]: words of [text] that the recognizer itself doubts. What
+   *  rests on one is asked back, not sent. */
+  | { heard: { id: string; text: string; ms?: number; unsure?: string[] } }
   /** `talk`: a light was tapped. They lead and the microphone is open, so Chief says nothing. `stop`: Chief was cut off, and
    *  listens. */
   | { touch: 'talk' | 'stop' }
@@ -209,8 +211,9 @@ export interface ChiefClip {
   more?: true
 }
 
-/** A row of DECISIONS. [topic]: two to four words. It is cut to what a row holds. */
-export interface ChiefRow { id: string; topic: string; agent: string; urgent?: true }
+/** A row of DECISIONS. [topic]: two to four words. It is cut to what a row holds. [options]: their own words, without a yes or
+ *  no before them, so that the person is heard right when they say one: no Pro shows them. */
+export interface ChiefRow { id: string; topic: string; agent: string; urgent?: true; options?: string[] }
 
 /** The devices process, as the brain uses it. */
 export interface Devices {

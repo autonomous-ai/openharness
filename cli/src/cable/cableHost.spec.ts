@@ -20,6 +20,8 @@ import { toastText, type ToastLine } from './toastLine.js'
 import { observedAgentId } from './hosts/observed.js'
 import type { HostAgent, HostSource, PaneSwitch, SendKind, SendResult } from './hosts/types.js'
 import type { CableAgent, ClarifyOutcome, SendOutcome } from './cableSession.js'
+import type { ChiefRow } from '../chief/types.js'
+import { CHIEF, type ChiefDesk } from './chiefPro.js'
 import type { NeedRow } from './needs.js'
 import type { PinAnswer, ReplyPin } from './notices.js'
 
@@ -523,6 +525,35 @@ function onTab(host: DaemonCableHost, agentIds: string[], id = 't1'): void {
   host.setSwarms({ active: id, swarms: [{ id, name: 'Tab', agentIds, panes: agentIds.length }], tiles: [] })
   host.setDesk(agentIds)
 }
+
+// "Trouble music on block." went to an agent as an answer: the recognizer was told none of their words (2026-12-29).
+describe('DaemonCableHost.voiceTerms', () => {
+  const names: Record<string, string> = { h1: 'feat/shop-checkout: fix the total', h2: 'Lamp arm', h3: 'src/api/login.ts', h4: 'Camera study', h5: 'export KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123' }
+  const hostWith = (chief?: Partial<ChiefDesk>) => {
+    const listed = Object.keys(names).map((agentId) => ({ agentId, engine: 'claude', active: true, terminalAvailable: true, registeredAt: 1 }))
+    const host = new DaemonCableHost(wiring({ sessions: () => listed as unknown as RegisteredSession[], displayName: ({ agentId }) => names[agentId]!, ...(chief && { chief: chief as ChiefDesk }) }))
+    host.setSwarms({ active: 't1', swarms: [{ id: 't1', name: 'Shop', agentIds: ['h1', 'h3', 'h5'], panes: 3 }, { id: 't2', name: 'Lamps', agentIds: ['h2', 'gone'], panes: 2 }], tiles: [] })
+    return host
+  }
+
+  it('to Chief: what waits, with the options of what they talk about, whom they talk about, the tab in front, the computers, and the other options last', () => {
+    const waits: ChiefRow[] = [{ id: 'd2', topic: 'The music', agent: 'site', options: ['Keep the music', 'Drop it'] }, { id: 'd1', topic: 'Camera prices', agent: 'lamp arm', options: ['Take them'] }, { id: 'd3', topic: 'A key', agent: 'site' }]
+    expect(hostWith({ waits, order: ['h4', 'h2'] }).voiceTerms(CHIEF)).toEqual(
+      ['The music', 'site', 'Keep the music', 'Drop it', 'Camera prices', 'lamp arm', 'A key', 'Camera study', 'shop checkout fix', 'login', 'Shop', 'MacbookPro', 'Take them'])
+    expect(hostWith({ waits: [], order: [] }).voiceTerms(CHIEF)).toEqual(['shop checkout fix', 'login', 'Shop', 'MacbookPro'])
+  })
+
+  it('to an agent its own name and its tab\'s, and to whomever the words turn out to be for, the tab in front', () => {
+    const host = hostWith()
+    expect(host.voiceTerms('h2')).toEqual(['Lamp arm', 'Lamps'])
+    expect(host.voiceTerms('h3')).toEqual(['login', 'shop checkout fix', 'Shop'])
+    expect(host.voiceTerms('h4')).toEqual(['Camera study'])
+    expect(host.voiceTerms()).toEqual(['shop checkout fix', 'login', 'Shop'])
+    host.setSwarms(null)
+    expect(host.voiceTerms()).toEqual([])
+    expect(host.voiceTerms('h2')).toEqual(['Lamp arm'])
+  })
+})
 
 describe('DaemonCableHost.listMachines', () => {
   it('names the local row after the machine, and marks it local', async () => {

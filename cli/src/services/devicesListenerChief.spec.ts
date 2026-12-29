@@ -4,10 +4,10 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { request } from 'node:http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefLine, ChiefRow } from '../chief/types.js'
-import { createChiefClient, KEYS_MAX, SEND_WAIT_MS } from '../devices/chiefClient.js'
+import { createChiefClient, KEYS_MAX, OPTION_MAX, OPTIONS_MAX, SEND_WAIT_MS } from '../devices/chiefClient.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
 import {
-  CHIEF_CLIP_ID_MAX, CHIEF_FORGET_MS, CHIEF_ROW_TEXT_MAX, CHIEF_ROWS_MAX, CHIEF_KEYS_MAX, CHIEF_KEYS_MAX_BYTES, CHIEF_LINES_MAX, CHIEF_MAX_BYTES, CHIEF_SEND_MS, CHIEF_TEXT_MAX, CHIEF_TEXT_MAX_BYTES,
+  CHIEF_CLIP_ID_MAX, CHIEF_FORGET_MS, CHIEF_OPTION_MAX, CHIEF_OPTIONS_MAX, CHIEF_ROW_TEXT_MAX, CHIEF_ROWS_MAX, CHIEF_KEYS_MAX, CHIEF_KEYS_MAX_BYTES, CHIEF_LINES_MAX, CHIEF_MAX_BYTES, CHIEF_SEND_MS, CHIEF_TEXT_MAX, CHIEF_TEXT_MAX_BYTES,
   chiefHandlers, chiefStream, NOT_NOW, openDevicesListener, REFUSED, type ChiefActs, type DevicesListener, type ListenerHandler, type ListenerStream, type StreamEnd,
 } from './devicesListener.js'
 
@@ -165,12 +165,15 @@ describe('Chief\'s messages', () => {
   it('the decisions are rows with an id a Pro takes, each handed on as its fields alone', () => {
     const { did, handlers } = acts()
     const row: ChiefRow = { id: 'd142-k3f', topic: 'Camera prices', agent: 'lamp arm' }
-    const longest = Array.from({ length: CHIEF_ROWS_MAX }, (_, i) => ({ id: `${i}`.padStart(24, 'd'), topic: '\u0001'.repeat(CHIEF_ROW_TEXT_MAX - 1) + 'x', agent: 'a'.repeat(CHIEF_ROW_TEXT_MAX), urgent: true as const }))
+    const longest = Array.from({ length: CHIEF_ROWS_MAX }, (_, i) => ({ id: `${i}`.padStart(24, 'd'), topic: '\u0001'.repeat(CHIEF_ROW_TEXT_MAX - 1) + 'x', agent: 'a'.repeat(CHIEF_ROW_TEXT_MAX), urgent: true as const,
+      options: Array.from({ length: CHIEF_OPTIONS_MAX }, () => '\u0001'.repeat(CHIEF_OPTION_MAX - 1) + 'x') }))
     for (const rows of [[], [{ ...row, why: 'x' }, { ...row, urgent: true }], longest]) expect(handle(handlers.chiefList, { type: 'chiefList', rows })).toBeUndefined()
     expect(did.list.mock.calls).toEqual([[[]], [[row, { ...row, urgent: true }]], [longest]])
     expect(Buffer.byteLength(JSON.stringify({ type: 'chiefList', rows: longest }))).toBeLessThanOrEqual(handlers.chiefList.maxBytes)
     for (const bad of [undefined, 7, [...longest, row], [null], [{ ...row, id: 'd'.repeat(25) }], [{ ...row, id: 'd 1' }], [{ ...row, topic: ' ' }], [{ ...row, topic: undefined }],
-      [{ ...row, agent: 'a'.repeat(CHIEF_ROW_TEXT_MAX + 1) }], [{ ...row, urgent: false }]]) expect(handle(handlers.chiefList, { type: 'chiefList', rows: bad })).toBe(REFUSED)
+      [{ ...row, agent: 'a'.repeat(CHIEF_ROW_TEXT_MAX + 1) }], [{ ...row, urgent: false }],
+      [{ ...row, options: 'Yes' }], [{ ...row, options: [' '] }], [{ ...row, options: [7] }], [{ ...row, options: ['a'.repeat(CHIEF_OPTION_MAX + 1)] }],
+      [{ ...row, options: Array.from({ length: CHIEF_OPTIONS_MAX + 1 }, () => 'x') }]]) expect(handle(handlers.chiefList, { type: 'chiefList', rows: bad })).toBe(REFUSED)
     expect(did.list).toHaveBeenCalledTimes(3)
   })
 

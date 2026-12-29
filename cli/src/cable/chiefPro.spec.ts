@@ -962,6 +962,56 @@ describe('a clip that comes in pieces', () => {
   })
 })
 
+describe('what is heard right', () => {
+  it('is what waits, the decision they talk about first: one Chief speaks of, or one they tapped, until the talk is over', async () => {
+    const { desk, plug } = deskOf()
+    const pro = plug()
+    const rows: ChiefRow[] = [{ id: 'd1', topic: 'Camera prices', agent: 'lamp arm', options: ['Take them', 'Ask for less'] }, { id: 'd2', topic: 'The music', agent: 'site', options: ['Keep it'] }]
+    const waits = () => desk.waits.map(({ id }) => id)
+    desk.list(rows)
+    await settled()
+    expect(desk.waits).toEqual(rows)
+    // The options are for hearing alone: a Pro is told of none.
+    expect(pro.sentOf('chief.list').flatMap(({ items }) => items)).toEqual([{ id: 'd1', topic: 'Camera prices', agent: 'lamp arm' }, { id: 'd2', topic: 'The music', agent: 'site' }])
+    desk.say(clip({ about: 'd2' }))
+    await settled()
+    expect(waits()).toEqual(['d2', 'd1'])
+    pro.control('over', { by: 'silence' })
+    expect(waits()).toEqual(['d1', 'd2'])
+    pro.control('next', { decision: 'd2' })
+    expect(waits()).toEqual(['d2', 'd1'])
+  })
+
+  it('and what the transcriber doubts of it is told with the words, at a pause and at the end, where there is any', () => {
+    const { lines, plug } = deskOf()
+    const pro = plug()
+    pro.pro.begun()
+    pro.words = { text: 'Trouble music on block', behindMs: 450, isFinal: true, unsure: ['Trouble', 'block'] }
+    pro.control('pause')
+    const known = pro.pro.ended()
+    const told = lines.length
+    expect(lines.slice(-2)).toEqual([{ perhaps: { id: expect.any(String), text: 'Trouble music on block', unsure: ['Trouble', 'block'] } },
+      { heard: { id: expect.any(String), text: 'Trouble music on block', ms: 0, unsure: ['Trouble', 'block'] } }])
+    pro.pro.heard('Trouble music on block', 300, known, ['block'])
+    expect(lines).toHaveLength(told)
+    pro.pro.heard('Keep the music.', 300, undefined, [])
+    expect(lines.at(-1)).toEqual({ heard: { id: expect.any(String), text: 'Keep the music.', ms: 300 } })
+  })
+
+  it('nor is a word doubted that it was sure of once it had listened on', () => {
+    const { lines, plug } = deskOf()
+    const pro = plug()
+    pro.pro.begun()
+    pro.words = { text: 'Keep the music', behindMs: 450, isFinal: false, unsure: ['music'] }
+    pro.control('pause')
+    pro.words = { text: 'Keep the music.', behindMs: 450, isFinal: true, unsure: [] }
+    pro.pro.listened()
+    pro.pro.ended()
+    expect(lines.slice(-2)).toEqual([{ perhaps: { id: expect.any(String), text: 'Keep the music', unsure: ['music'] } },
+      { heard: { id: expect.any(String), text: 'Keep the music', ms: 0 } }])
+  })
+})
+
 describe('a pause in what they say to Chief', () => {
   const perhaps = (lines: ChiefLine[]) => lines.flatMap((line) => ('perhaps' in line ? [line.perhaps] : []))
   const heard = (lines: ChiefLine[]) => lines.flatMap((line) => ('heard' in line ? [line.heard] : []))
@@ -970,7 +1020,7 @@ describe('a pause in what they say to Chief', () => {
     const all = deskOf(over)
     const pro = all.plug()
     pro.pro.begun()
-    pro.words = { text: words, behindMs: behind, isFinal }
+    pro.words = { text: words, behindMs: behind, isFinal, unsure: [] }
     pro.control('pause')
     return { ...all, pro }
   }
@@ -1025,7 +1075,7 @@ describe('a pause in what they say to Chief', () => {
     await settled()
     expect(more.lines.slice(-2)).toEqual([{ said: { id: 7, ok: false } }, { speaking: true }])
     expect(more.desk.say(clip({ id: 8, answers: id }))).toBe(false)
-    more.pro.words = { text: 'Yes but not Europe', behindMs: 450, isFinal: false }
+    more.pro.words = { text: 'Yes but not Europe', behindMs: 450, isFinal: false, unsure: [] }
     more.pro.control('pause')
     expect(perhaps(more.lines).map(({ text }) => text)).toEqual(['Yes', 'Yes but not Europe'])
     ends(more.pro, 'Yes, but not Europe yet.')
@@ -1045,9 +1095,9 @@ describe('a pause in what they say to Chief', () => {
     await pass(100)
     pro.pro.listened()
     expect(perhaps(lines)).toEqual([])
-    pro.words = { text: 'What waits for me?', behindMs: 500, isFinal: false }
+    pro.words = { text: 'What waits for me?', behindMs: 500, isFinal: false, unsure: [] }
     pro.pro.listened()
-    pro.words = { text: 'What waits for me?', behindMs: 100, isFinal: true }
+    pro.words = { text: 'What waits for me?', behindMs: 100, isFinal: true, unsure: [] }
     pro.pro.listened()
     expect(perhaps(lines).map(({ text }) => text)).toEqual(['What waits for me?'])
     // Sure since: it needs no second look.
@@ -1057,7 +1107,7 @@ describe('a pause in what they say to Chief', () => {
     const talking = deskOf()
     const other = talking.plug()
     other.pro.begun()
-    other.words = { text: 'What', behindMs: 0, isFinal: true }
+    other.words = { text: 'What', behindMs: 0, isFinal: true, unsure: [] }
     other.pro.listened()
     expect(perhaps(talking.lines)).toEqual([])
   })

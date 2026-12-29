@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import type { ServerResponse } from 'node:http'
 import type { ChiefLine } from '../chief/types.js'
 import { listenLocalSocket, type LocalSocketServer } from '../lib/localSocket.js'
-import { createChiefClient, KEYS_MAX, SEND_WAIT_MS, TAKE_WAIT_MS } from './chiefClient.js'
+import { createChiefClient, KEYS_MAX, OPTION_MAX, OPTIONS_MAX, SEND_WAIT_MS, TAKE_WAIT_MS } from './chiefClient.js'
 import type { askDevices, streamDevices, tellDevices } from './listenerClient.js'
 import { devicesListenerPath } from './listenerPath.js'
 
@@ -42,7 +42,7 @@ describe('the stream', () => {
     const { client, opens, lines } = byHand()
     client.openChief((line) => lines.push(line))
     expect(opens[0]!.message).toEqual({ type: 'chief' })
-    const good = [PRO, { speaking: true }, { speaking: false }, { perhaps: { id: 'v1', text: 'Yes' } }, { heard: { id: 'v1', text: 'Yes.' } }, { heard: { id: 'v2', text: '', ms: 640 } }, { speaks: { id: 7, voice: 700, began: 900 } }, { touch: 'talk' },
+    const good = [PRO, { speaking: true }, { speaking: false }, { perhaps: { id: 'v1', text: 'Yes' } }, { heard: { id: 'v1', text: 'Yes.' } }, { heard: { id: 'v2', text: '', ms: 640 } }, { perhaps: { id: 'v3', text: 'Keep the music', unsure: ['music'] } }, { heard: { id: 'v3', text: 'Keep the music', ms: 9, unsure: ['music'] } }, { speaks: { id: 7, voice: 700, began: 900 } }, { touch: 'talk' },
       { touch: 'next', decision: 'd1' }, { touch: 'stop' }, { nothing: true }, { over: 'silence' }, { over: 'tap' }, { over: 'end' }, { over: 'lost' }, { over: 'elsewhere' }, { talks: true }, { talks: false }, { seen: true }, { locked: true }, { locked: false }, { said: { id: 7, ok: true } },
       { sent: { id: 'h1', agentId: 'a1', ok: true } }, { sent: { id: 'h2', agentId: 'a1', ok: false, reason: 'It was closed before it took them.' } },
       { thinks: true, from: '2026-12-29T03:00:00.000Z' }, { thinks: false }, { shared: true }, { taken: 'd1-aaa' }]
@@ -51,6 +51,8 @@ describe('the stream', () => {
       { touch: 'jump' }, { said: { id: '7', ok: true } }, { said: { id: 7 } }, { thinks: 1 }, { shared: false }, { taken: 7 }, [PRO], null, 7, {})
     opens[0]!.raw('not json\n')
     expect(lines).toEqual(good)
+    opens[0]!.say({ heard: { id: 'v4', text: 'Yes.', unsure: 'Yes' } }, { heard: { id: 'v5', text: 'Yes.', unsure: [7] } })
+    expect(lines.slice(good.length)).toEqual([{ heard: { id: 'v4', text: 'Yes.' } }, { heard: { id: 'v5', text: 'Yes.' } }])
   })
 
   it('reads a line that comes in pieces, inside a letter too', () => {
@@ -168,6 +170,13 @@ describe('the stream', () => {
     opens[2]!.end()
     await vi.advanceTimersByTimeAsync(1_000)
     expect(opens[3]!.message).toEqual({ type: 'chief' })
+  })
+
+  // They are for hearing alone: the list is worth more than the end of one.
+  it('says as many of a decision\'s options as the devices take, and as much of each', async () => {
+    const { client, told } = byHand()
+    await client.chiefList([{ ...ROW, options: ['a'.repeat(OPTION_MAX + 5), ' ', ...Array.from({ length: OPTIONS_MAX }, () => 'Keep it')] }, ROW])
+    expect(told).toEqual([{ type: 'chiefList', rows: [{ ...ROW, options: ['a'.repeat(OPTION_MAX), ...Array.from({ length: OPTIONS_MAX - 1 }, () => 'Keep it')] }, ROW] }])
   })
 
   it('says the decisions and Live\'s order again each time it opens, the newest', async () => {

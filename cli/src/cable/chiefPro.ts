@@ -62,7 +62,7 @@ export interface ChiefPort {
   talking(): 'chief' | 'agent' | undefined
   /** What they have said so far of a note to Chief, how much of its sound that does not reach yet, and whether it can still
    *  change; `ChiefPro.listened` is told as there is more. None where the words come at its end alone. */
-  words(): { text: string; behindMs: number; isFinal: boolean } | undefined
+  words(): { text: string; behindMs: number; isFinal: boolean; unsure: string[] } | undefined
   /** This computer is locked, so the glass is dark. */
   asleep: boolean
   log(line: string): void
@@ -149,8 +149,14 @@ export class ChiefDesk {
   // ── from Chief ────────────────────────────────────────────────────────────────────────────────────────────────
 
   list(rows: readonly ChiefRow[]): void {
-    this.rows = rows.slice(0, ROWS_MAX).map(({ id, topic, agent, urgent }) => ({ id, topic: cutToRow(topic), agent: cutToRow(agent), ...(urgent && { urgent }) }))
+    this.rows = rows.slice(0, ROWS_MAX).map((row) => ({ ...row, topic: cutToRow(row.topic), agent: cutToRow(row.agent) }))
     if (this.there) for (const pro of this.pros) void pro.list()
+  }
+
+  /** What waits, the one they talk about first: what they are likely to say. */
+  get waits(): readonly ChiefRow[] {
+    const about = [...this.pros].find((pro) => pro.about !== undefined)?.about
+    return this.rows.toSorted((a, b) => Number(b.id === about) - Number(a.id === about))
   }
 
   keys(ids: readonly string[]): void {
@@ -274,8 +280,8 @@ interface Clip {
   told(ok: boolean): void
 }
 
-/** One talk of the two, from its start until Chief is told that it is over. */
-interface Talk { began: 'they' | 'Chief'; at: number; turns: number; still?: NodeJS.Timeout }
+/** One talk of the two, from its start until Chief is told that it is over. `about`: the decision it came to last. */
+interface Talk { began: 'they' | 'Chief'; at: number; turns: number; still?: NodeJS.Timeout; about?: string }
 
 export class ChiefPro {
   asleep: boolean
@@ -286,7 +292,7 @@ export class ChiefPro {
   private talk: Talk | undefined
   /** Since when they pause in a note to Chief, and what it was told they had said by then. */
   private paused: number | undefined
-  private perhaps: { id: string; text: string; isFinal: boolean } | undefined
+  private perhaps: { id: string; text: string; isFinal: boolean; unsure: string[] } | undefined
   /** Chief was told that the person speaks to it. */
   private speaking = false
   /** Until when an open microphone may be one that has heard nothing yet. */
@@ -301,6 +307,7 @@ export class ChiefPro {
   get thinks(): boolean { return this.thinking !== undefined }
   /** A talk is on at it. */
   get talks(): boolean { return this.talk !== undefined }
+  get about(): string | undefined { return this.talk?.about }
   /** The clip it says, by its id. */
   get says(): number | undefined { return this.clip?.id }
 
@@ -345,7 +352,9 @@ export class ChiefPro {
     for (let at = 0; at === 0 || at < rows.length; at += ROWS_A_FRAME) {
       // Newer rows are on their way: half of these would be drawn for nothing.
       if (this.desk.rows !== rows) return
-      await this.port.send({ t: 'chief.list', total: rows.length, at, items: rows.slice(at, at + ROWS_A_FRAME) })
+      // What it shows of each, and no more: the options are for hearing alone.
+      const items = rows.slice(at, at + ROWS_A_FRAME).map(({ options: _, ...row }) => row)
+      await this.port.send({ t: 'chief.list', total: rows.length, at, items })
     }
   }
 
@@ -437,11 +446,11 @@ export class ChiefPro {
     const words = this.port.words()
     // The pause itself has none: the last word is before it.
     if (!words?.text || words.behindMs > PAUSE_MS + performance.now() - this.paused) return
-    const { text, isFinal } = words
-    if (this.perhaps) this.perhaps.isFinal = isFinal && isSame(text, this.perhaps.text)
+    const { text, isFinal, unsure } = words
+    if (this.perhaps) Object.assign(this.perhaps, { isFinal: isFinal && isSame(text, this.perhaps.text), unsure })
     else {
       const id = randomUUID()
-      if (this.desk.tell({ perhaps: { id, text } })) this.perhaps = { id, text, isFinal }
+      if (this.desk.tell({ perhaps: { id, text, ...doubts(unsure) } })) this.perhaps = { id, text, isFinal, unsure }
     }
   }
 
@@ -459,8 +468,8 @@ export class ChiefPro {
   ended(): string | undefined {
     this.paused = undefined
     if (!this.perhaps?.isFinal) return undefined
-    const { text } = this.perhaps
-    this.heard(text, 0)
+    const { text, unsure } = this.perhaps
+    this.heard(text, 0, undefined, unsure)
     return text
   }
 
@@ -471,8 +480,8 @@ export class ChiefPro {
   }
 
   /** What a note to Chief says, [ms] after its end, '' when nothing was made out of it. Whatever was being said is over: they
-   *  talked. [known]: what `ended` said of it. */
-  heard(text: string, ms?: number, known?: string): void {
+   *  talked. [known]: what `ended` said of it. [unsure]: the words of it that are doubted. */
+  heard(text: string, ms?: number, known?: string, unsure: string[] = []): void {
     if (known !== undefined && isSame(text, known)) return
     const { perhaps } = this
     this.perhaps = undefined
@@ -484,7 +493,7 @@ export class ChiefPro {
     else this.speaks(false)
     this.listens = 0
     const note = isAll ? perhaps.id : randomUUID()
-    const told = this.desk.tell({ heard: { id: note, text, ...(ms !== undefined && { ms: Math.round(ms) }) } })
+    const told = this.desk.tell({ heard: { id: note, text, ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure) } })
     if (text) this.goes('they').turns++
     // They speak on to it already: what they say now is what is answered.
     if (this.port.talking() === 'chief') return this.speaks(true)
@@ -514,7 +523,7 @@ export class ChiefPro {
         return
       case 'next':
         if (!isDecision(decision)) return
-        this.goes('they')
+        this.goes('they').about = decision
         this.desk.soon()
         this.cut()
         this.think()
@@ -670,7 +679,9 @@ export class ChiefPro {
       let first: number | undefined
       const played = await this.play(clip, speech, { answer, about }, (more) => { grew = more }, () => {
         first = performance.now()
-        this.goes('Chief').turns++
+        const talk = this.goes('Chief')
+        talk.turns++
+        talk.about = about ?? talk.about
         this.desk.tell({ speaks: { id: clip.id, voice: since(speech.began ?? first), began: since(first) } })
       }).finally(() => clearTimeout(next))
       if (speech.fault !== undefined && !signal.aborted) this.port.log(`chief: not all said · ${errorKind(speech.fault)}`)
@@ -778,6 +789,7 @@ export class ChiefPro {
   }
 }
 
+const doubts = (unsure: string[]): { unsure?: string[] } => unsure.length > 0 ? { unsure } : {}
 const isDecision = (id: unknown): id is string => typeof id === 'string' && /^[\w-]{1,24}$/.test(id)
 
 /** [text] on one line, at a word's end where it is longer than a row. */

@@ -34,10 +34,11 @@ import type { FleetRouting } from '../services/fleet.js'
 import { ServiceUnavailableError } from '../core/serviceHost.js'
 
 import type { PlayerSession, PlayerStatus } from './playerLibrary.js'
-import type { ChiefDesk } from './chiefPro.js'
+import { CHIEF, type ChiefDesk } from './chiefPro.js'
 import type { ActivitySnapshot, AppSwarms, CableAgent, CableHost, CableMachine, CableMachineSource, CableSwarm, CableTile, ClarifyOutcome, DialAgent, DialStatus, FollowCause, OpenReason, RouteDecision, SendOutcome } from './cableSession.js'
 import type { TranscribeOptions, Transcription } from './voiceSegments.js'
-import { VOICE_STREAM_PATH, type VoiceStreamDial } from './voiceStream.js'
+import { VOICE_STREAM_PATH, wordsOf, type VoiceStreamDial } from './voiceStream.js'
+import { saidName, VOICE_TERMS_HEADER, voiceTerms } from './voiceTerms.js'
 import type { WindowRoute } from './windowRoute.js'
 import type { SelectionCommand, SelectionResult } from './windowSelection.js'
 import type { VisitCommand, VisitResult } from './windowVisit.js'
@@ -1995,6 +1996,8 @@ export class DaemonCableHost implements CableHost {
    *
    * `signal` reaches both posts, so a recording the person cancelled stops uploading instead of spending
    * their voice quota on words nobody will read.
+   *
+   * `options.terms` go with it to the recognizer (voiceTerms.ts); the fallback is another, which takes none.
    */
   async transcribe(pcm: Buffer, sampleRate: number, lang: string, signal?: AbortSignal, options?: TranscribeOptions): Promise<Transcription> {
     if (this.wiring.transcribe) {
@@ -2032,6 +2035,7 @@ export class DaemonCableHost implements CableHost {
           'content-type': `multipart/form-data; boundary=${boundary}`,
           // How the backend counts the dial's voice apart from the rest (Decision 4): a fixed value, never an id.
           [DIAL_VOICE_SURFACE_HEADER]: DIAL_VOICE_SURFACE,
+          ...(options?.terms?.length && !options.fallback && { [VOICE_TERMS_HEADER]: Buffer.from(JSON.stringify(options.terms)).toString('base64url') }),
         },
         body,
         signal,
@@ -2073,7 +2077,7 @@ export class DaemonCableHost implements CableHost {
       throw failure.line
     }
 
-    const json = (await res.json()) as { success?: boolean; data?: { transcript?: string; fallback?: unknown }; error?: { code?: unknown } }
+    const json = (await res.json()) as { success?: boolean; data?: { transcript?: string; fallback?: unknown; unsure?: unknown }; error?: { code?: unknown } }
     if (!json.success) {
       // A 200 that says success:false comes from something in between (a proxy, an older backend): its message is that
       // program's words, so only its code is read, through the known list, and the line is fixed by it (#5352).
@@ -2084,7 +2088,8 @@ export class DaemonCableHost implements CableHost {
         : new DeviceLine('stt_failed')
     }
     // Only a true offers a fallback: an older backend sends no field, and a proxy's other value keeps today's rule (#5574).
-    return { transcript: json.data?.transcript ?? '', fallback: json.data?.fallback === true }
+    const unsure = wordsOf(json.data?.unsure)
+    return { transcript: json.data?.transcript ?? '', fallback: json.data?.fallback === true, ...(unsure.length > 0 && { unsure }) }
   }
 
   /**
@@ -2099,6 +2104,25 @@ export class DaemonCableHost implements CableHost {
     if (this.wiring.transcribe || !accessToken || this.wiring.signedIn?.() === false) return undefined
     const query = new URLSearchParams({ lang, sr: String(sampleRate), autonomousEnv: this.wiring.environment?.() ?? '' })
     return { url: `${env.BACKEND_WS_URL.replace(/\/$/, '')}${VOICE_STREAM_PATH}?${query}`, token: accessToken }
+  }
+
+  /**
+   * The words a note is likely to hold, the likeliest first (voiceTerms.ts). To Chief: what waits, with the options of the
+   * one they talk about, whom they talked with last, the tab in front, the computers, and the other options. To an agent,
+   * or with none to whomever the words turn out to be for: its own name and its tab's.
+   */
+  voiceTerms(to?: string): string[] {
+    const chief = to === CHIEF ? this.chief : undefined, waits = chief?.waits ?? []
+    const isFor = to === undefined || to === CHIEF ? undefined : to
+    const tab = this.swarms?.swarms.find(({ id, agentIds }) => isFor === undefined ? id === this.swarms!.active : agentIds.includes(isFor))
+    const agents = [...(isFor === undefined ? chief?.order ?? [] : [isFor]), ...(tab?.agentIds ?? [])].flatMap((id) => this.describe(id) ?? [])
+    return voiceTerms([
+      ...waits.flatMap(({ topic, agent, options }, i) => [topic, agent, ...(i === 0 && options ? options : [])]),
+      ...agents.map(({ name }) => saidName(name)),
+      tab?.name ?? '',
+      ...(chief ? [this.wiring.machineName(), ...agents.map(({ machine }) => machine)].map((name) => name.replace(/\.local$/i, '')) : []),
+      ...waits.slice(1).flatMap(({ options }) => options ?? []),
+    ])
   }
 
   /** The control plane, derived from the socket URL the daemon already talks to. */

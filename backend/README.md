@@ -185,7 +185,10 @@ manager-owned `agent_nodes`/`managers` (read those via raw queries when status e
 
 Deepgram transcribes voice: every WAV upload, and the device's Wi-Fi voice unless `VOICE_PROVIDER` is set to
 `gemini` (Deepgram is the default). Every Deepgram request sends `mip_opt_out=true`, so Deepgram keeps the audio only
-as long as it needs to process the request and does not use it to improve its models.
+as long as it needs to process the request and does not use it to improve its models. A computer may name the words a
+recording is likely to hold, its person's agents and what waits for them (`src/lib/voiceTerms.ts`): Deepgram gets them as key
+terms, and `redact_usage=true` keeps them out of its usage records. No log of ours has one. The answer names the words Deepgram
+itself doubts (`unsure`).
 
 With `JEV_OPENROUTER_API_KEY` set, `/api/voice/stt` has a second transcriber, scribe-v3 by ElevenLabs through OpenRouter,
 for clips up to 305 s. It gets a clip in which Deepgram heard no words, when the app or daemon asks again, and a clip

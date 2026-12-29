@@ -373,6 +373,34 @@ describe('what the person says to Chief', () => {
   })
 })
 
+describe('the words a note is likely to hold', () => {
+  it('go with it, to Chief or to an agent, and the ones doubted come back to Chief', async () => {
+    const voiceTerms = vi.fn((to?: string) => to === '@chief' ? ['Camera prices'] : ['lamp arm'])
+    const transcribe = vi.fn(async (_pcm: Buffer, _rate: number, _lang: string, _signal?: AbortSignal, _options?: TranscribeOptions): Promise<Transcription> =>
+      ({ transcript: 'Trouble music on block.', fallback: false, unsure: ['Trouble', 'block'] }))
+    const { greet, host, lines, logged, note, notes } = await plugged({ voiceTerms, transcribe } as Partial<CableHost>)
+    await greet()
+    note()
+    await vi.waitFor(() => expect(notes()).toHaveLength(1))
+    expect(lines.find((line) => 'heard' in line)).toEqual({ heard: { id: expect.any(String), text: 'Trouble music on block.', ms: expect.any(Number), unsure: ['Trouble', 'block'] } })
+    note(undefined, { agentId: 'a1' })
+    await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledOnce())
+    expect(voiceTerms.mock.calls).toEqual([['@chief'], ['a1']])
+    expect(transcribe.mock.calls.map(([, , , , options]) => options)).toEqual([{ terms: ['Camera prices'] }, { terms: ['lamp arm'] }])
+    expect(logged.join('\n')).not.toMatch(/Camera|lamp|block/)
+  })
+
+  it('are none of what an answer asked for once more by another transcriber doubts', async () => {
+    const transcribe = vi.fn(async (_pcm: Buffer, _rate: number, _lang: string, _signal?: AbortSignal, options?: TranscribeOptions): Promise<Transcription> =>
+      options?.fallback ? says('Yes.') : { transcript: '', fallback: true, unsure: ['Yes'] })
+    const { greet, lines, note, notes } = await plugged({ transcribe })
+    await greet()
+    note()
+    await vi.waitFor(() => expect(notes()).toEqual(['Yes.']))
+    expect(lines.find((line) => 'heard' in line)).toEqual({ heard: { id: expect.any(String), text: 'Yes.', ms: expect.any(Number) } })
+  })
+})
+
 describe('a note to Chief that pauses', () => {
   it('is told as it stands, and answered as soon as it is over', async () => {
     // The backend's end of a streamed note (backend/src/lib/voiceStreamWs.ts).

@@ -83,6 +83,10 @@ export class VoiceStream implements VoiceRecording {
   /** Those it may still change, after the confirmed ones, and how far into the audio it has listened. */
   private tentative = ''
   private listenedMs = 0
+  /** The words of each that the backend says are doubted. */
+  private doubted: string[] = []
+  private tentativeDoubted: string[] = []
+  private readonly terms: readonly string[]
   private readonly more?: () => void
   private batch?: VoiceSegments
   /** The spent day's words, said at the end. */
@@ -113,7 +117,8 @@ export class VoiceStream implements VoiceRecording {
   constructor(options: { rate: number; lang: string; dial: VoiceStreamDial; transcribe: SegmentTranscriber;
     timer: SegmentTimer; /** From voice.end, how long a second ask may run until. */ againByMs: number;
     /** As VoiceSegments has it, for what a takeover hands it. */ short?: boolean;
-    /** Told as `soFar` may have more. */ more?: () => void; now?: () => number; log(line: string): void }) {
+    /** Told as `soFar` may have more. */ more?: () => void;
+    /** The words the turn is likely to hold (voiceTerms.ts). */ terms?: readonly string[]; now?: () => number; log(line: string): void }) {
     this.rate = recordingRate(options.rate)
     this.lang = options.lang
     // As VoiceSegments joins its texts: Japanese is written without spaces between words.
@@ -124,6 +129,7 @@ export class VoiceStream implements VoiceRecording {
     this.againByMs = options.againByMs
     this.short = options.short === true
     this.more = options.more
+    this.terms = options.terms ?? []
     this.now = options.now ?? (() => performance.now())
     this.log = options.log
     this.startedAt = this.now()
@@ -212,9 +218,11 @@ export class VoiceStream implements VoiceRecording {
     return this.batch?.counts() ?? { segments: 1, early: 0, retries: this.retries }
   }
 
-  soFar(): { text: string; behindMs: number; isFinal: boolean } | undefined {
+  unsure(): string[] { return [...this.doubted, ...this.batch?.unsure() ?? []] }
+
+  soFar(): { text: string; behindMs: number; isFinal: boolean; unsure: string[] } | undefined {
     if (this.phase !== 'live') return undefined
-    return { text: [this.confirmed, this.tentative].filter(Boolean).join(this.joiner), behindMs: this.bytes / 2 / this.rate * 1_000 - this.listenedMs, isFinal: !this.tentative }
+    return { unsure: [...this.doubted, ...this.tentativeDoubted], text: [this.confirmed, this.tentative].filter(Boolean).join(this.joiner), behindMs: this.bytes / 2 / this.rate * 1_000 - this.listenedMs, isFinal: !this.tentative }
   }
 
   /** A URL or token the socket refuses throws as it is made: the batch path, never a rejection left unhandled, which
@@ -269,14 +277,14 @@ export class VoiceStream implements VoiceRecording {
   }
 
   private frame(data: RawData): void {
-    let frame: { type?: unknown; text?: unknown; final?: unknown; end?: unknown; code?: unknown; partial?: unknown }
+    let frame: { type?: unknown; text?: unknown; final?: unknown; end?: unknown; code?: unknown; partial?: unknown; terms?: unknown; unsure?: unknown }
     try {
       frame = JSON.parse(data.toString()) as typeof frame
     } catch {
       return this.takeOver('unknown')
     }
     if (!frame || typeof frame !== 'object') return this.takeOver('unknown')
-    if (frame.type === 'ready' && this.phase === 'opening') return this.ready()
+    if (frame.type === 'ready' && this.phase === 'opening') return this.ready(frame.terms === true)
     if (frame.type === 'partial' && this.phase === 'live') return this.partial(frame)
     if (frame.type === 'done' && this.phase === 'live') {
       if (!this.finishing) return this.takeOver('unknown')
@@ -288,6 +296,7 @@ export class VoiceStream implements VoiceRecording {
       if (!text && !this.level().heard && raisesAny(this.clip(), this.rate)) return this.takeOver('quiet')
       this.phase = 'done'
       this.emptyDone = !text
+      this.doubted = wordsOf(frame.unsure)
       this.end = 'done'
       this.leave()
       return this.settle(text)
@@ -301,16 +310,18 @@ export class VoiceStream implements VoiceRecording {
     }
   }
 
-  private ready(): void {
+  /** [takesTerms]: a backend from before them ends the stream on a frame it does not know. */
+  private ready(takesTerms: boolean): void {
     this.phase = 'live'
     this.clearOpening()
     this.openMs = this.now() - this.startedAt
+    if (takesTerms && this.terms.length) this.send({ type: 'terms', terms: this.terms })
     for (const chunk of this.queue) this.ws?.send(chunk)
     this.queue = []
     if (this.finishing) this.send({ type: 'finalize' })
   }
 
-  private partial(frame: { text?: unknown; final?: unknown; end?: unknown }): void {
+  private partial(frame: { text?: unknown; final?: unknown; end?: unknown; unsure?: unknown }): void {
     this.partials++
     const text = typeof frame.text === 'string' ? frame.text.trim() : ''
     const endMs = typeof frame.end === 'number' && Number.isFinite(frame.end) && frame.end >= 0 ? frame.end * 1000 : undefined
@@ -321,12 +332,15 @@ export class VoiceStream implements VoiceRecording {
     }
     if (endMs !== undefined) this.listenedMs = Math.max(this.listenedMs, endMs)
     this.tentative = frame.final === true ? '' : text
+    this.tentativeDoubted = frame.final === true ? [] : wordsOf(frame.unsure)
     if (frame.final !== true) return this.more?.()
     if (text) this.confirmed = this.confirmed ? this.confirmed + this.joiner + text : text
+    this.doubted.push(...wordsOf(frame.unsure))
     if (this.confirmed.length > CONFIRMED_MAX) {
       // No word of such a stream is trusted, nor where one ends: today's path hears the whole recording.
       this.confirmed = ''
       this.confirmedMs = 0
+      this.doubted = []
       return this.takeOver('unknown')
     }
     if (endMs !== undefined) this.confirmedMs = Math.max(this.confirmedMs, endMs)
@@ -415,7 +429,7 @@ export class VoiceStream implements VoiceRecording {
     }
   }
 
-  private send(frame: { type: string }, ws = this.ws): void {
+  private send(frame: { type: string; terms?: readonly string[] }, ws = this.ws): void {
     try { ws?.send(JSON.stringify(frame)) } catch { /* its close says so */ }
   }
 
@@ -449,8 +463,11 @@ export class VoiceStream implements VoiceRecording {
     this.reported = true
     const ms = (value: number | undefined) => value === undefined ? '-' : String(Math.round(value))
     const lags = [...this.lags].sort((a, b) => a - b)
-    this.log(`cable: voice stream open=${ms(this.openMs)} first=${ms(this.firstMs)} ` +
+    this.log(`cable: voice stream ${this.terms.length ? `terms=${this.terms.length} ` : ''}open=${ms(this.openMs)} first=${ms(this.firstMs)} ` +
       `lag=${ms(lags[Math.floor(lags.length / 2)])} partials=${this.partials} ` +
       `final=${ms(this.finalMs)} end=${this.end ?? 'error'} kind=${this.kind}`)
   }
 }
+
+/** The words a backend's frame says are doubted: an older one says none. */
+export const wordsOf = (unsure: unknown): string[] => Array.isArray(unsure) ? unsure.filter((word) => typeof word === 'string') : []

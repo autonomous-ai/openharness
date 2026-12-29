@@ -1195,8 +1195,11 @@ export const CHIEF_FORGET_MS = 60_000
 /** The decisions a Pro holds, and the longest a topic or a name may come. */
 export const CHIEF_ROWS_MAX = 49
 export const CHIEF_ROW_TEXT_MAX = 200
-/** Two texts a row, six bytes a letter at most once escaped, and its id. */
-const CHIEF_LIST_MAX_BYTES = CHIEF_ROWS_MAX * (2 * 6 * CHIEF_ROW_TEXT_MAX + 128)
+/** Of a decision's options, so many and so much of each: words to be heard by (cable/voiceTerms.ts). */
+export const CHIEF_OPTIONS_MAX = 8
+export const CHIEF_OPTION_MAX = 100
+/** Two texts and the options a row, six bytes a letter at most once escaped, and its id. */
+const CHIEF_LIST_MAX_BYTES = CHIEF_ROWS_MAX * (6 * (2 * CHIEF_ROW_TEXT_MAX + CHIEF_OPTIONS_MAX * CHIEF_OPTION_MAX) + 160)
 /** On a connection. Chief's list changes a few times a minute; a decision several agents wait on goes to each at once. */
 export const CHIEF_MESSAGES_PER_SECOND = 10
 
@@ -1225,10 +1228,11 @@ const CHIEF_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/
 /** As a Pro takes one (cable/chiefPro.ts). */
 const isDecisionId = (id: unknown): id is string => typeof id === 'string' && /^[\w-]{1,24}$/.test(id)
 /** Cut to what a row holds where it is shown. */
-const isRowText = (text: unknown): text is string => typeof text === 'string' && text.trim() !== '' && text.length <= CHIEF_ROW_TEXT_MAX
+const isRowText = (text: unknown, max = CHIEF_ROW_TEXT_MAX): text is string => typeof text === 'string' && text.trim() !== '' && text.length <= max
 const isChiefRow = (row: unknown): row is ChiefRow => {
-  const { id, topic, agent, urgent } = (row ?? {}) as Record<string, unknown>
+  const { id, topic, agent, urgent, options } = (row ?? {}) as Record<string, unknown>
   return isDecisionId(id) && isRowText(topic) && isRowText(agent) && (urgent === undefined || urgent === true)
+    && (options === undefined || (Array.isArray(options) && options.length <= CHIEF_OPTIONS_MAX && options.every((one) => isRowText(one, CHIEF_OPTION_MAX))))
 }
 const isChiefText = (text: unknown): text is string => typeof text === 'string' && text.trim() !== '' && text.length <= CHIEF_TEXT_MAX
 
@@ -1242,7 +1246,7 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefSay'
       perSecond,
       handle: ({ rows }) => {
         if (!Array.isArray(rows) || rows.length > CHIEF_ROWS_MAX || !rows.every(isChiefRow)) return REFUSED
-        chief.list(rows.map(({ id, topic, agent, urgent }) => ({ id, topic, agent, ...(urgent && { urgent }) })))
+        chief.list(rows.map(({ id, topic, agent, urgent, options }) => ({ id, topic, agent, ...(urgent && { urgent }), ...(options && { options }) })))
       },
     },
     chiefSay: {

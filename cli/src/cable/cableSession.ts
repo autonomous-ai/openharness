@@ -712,6 +712,9 @@ export interface CableHost {
   /** Where a dial's Talk turn or a card's Reply streams as it is spoken (#5666, #5916), with the sign-in it carries;
    *  undefined, or absent, and the turn goes in segments, as today. */
   voiceStreamDial?(lang: string, sampleRate: number): VoiceStreamDial | undefined
+  /** The words a note is likely to hold, for whoever makes it out: to Chief, to an agent, or with none to whomever the words
+   *  turn out to be for. */
+  voiceTerms?(to?: string): string[]
   /** Which agent the words belong to. Scored locally first; only a genuine tie should cost a network call. */
   route(transcript: string, agents: CableAgent[]): Promise<RouteDecision>
   /**
@@ -2847,7 +2850,8 @@ export class CableSession {
           (this.voice.selectionId && (!this.voice.agentId || !this.host.selectPassage))
         if (!refusedAtDone) {
           const { rate, lang } = this.voice
-          const transcribe: SegmentTranscriber = (pcm, signal, options) => this.host.transcribe(pcm, rate, lang, signal, options)
+          const terms = this.host.voiceTerms?.(toChief ? CHIEF : agentId) ?? []
+          const transcribe: SegmentTranscriber = (pcm, signal, options) => this.host.transcribe(pcm, rate, lang, signal, terms.length > 0 ? { ...options, terms } : options)
           // A Talk turn, to the agent on the screen or routed, or a card's Reply, which carries no other purpose
           // (`alone`, above): every other purpose keeps the segments (design §5.6, #5804). Widening the set is this one
           // condition. Every dial streams it, the Pro, the Max and the round dial alike, as nothing on the cable differs:
@@ -2856,7 +2860,7 @@ export class CableSession {
             !('selectionId' in msg) && !('cmd' in msg)
           const dial = streams ? this.host.voiceStreamDial?.(lang, rate) : undefined
           this.voiceSegments = dial
-            ? new VoiceStream({ rate, lang, dial, transcribe, timer: realTimer, againByMs: VOICE_RETRY_BY_MS, short: toChief,
+            ? new VoiceStream({ rate, lang, dial, terms, transcribe, timer: realTimer, againByMs: VOICE_RETRY_BY_MS, short: toChief,
               ...(toChief && { more: () => this.chief?.listened() }), log: (line) => this.log(line) })
             : new VoiceSegments({ rate, lang, timer: realTimer, transcribe, short: toChief })
         }
@@ -3630,12 +3634,12 @@ export class CableSession {
       return this.send(frame)
     }
     /** A note to Chief is over on the Pro with no word of it on the glass, and what it says goes to Chief, in the order it was
-     *  said: '' when nothing was made out of it, whatever the reason. */
-    const toChief = async (words: string): Promise<boolean> => {
+     *  said: '' when nothing was made out of it, whatever the reason. [unsure]: the words of it that are doubted. */
+    const toChief = async (words: string, unsure?: string[]): Promise<boolean> => {
       const ms = performance.now() - arrived
       await note?.before
       const sent = await reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })
-      if (current()) chief?.heard(words, ms, note?.known)
+      if (current()) chief?.heard(words, ms, note?.known, unsure)
       return sent
     }
     this.voice = null
@@ -3750,7 +3754,8 @@ export class CableSession {
     }
 
     if (note) {
-      await toChief(transcript)
+      // Asked for once more, they are another transcriber's, which doubts none.
+      await toChief(transcript, retry ? undefined : segments.unsure())
       return
     }
     if (turn.search) {

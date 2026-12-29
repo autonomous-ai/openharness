@@ -42,6 +42,8 @@ one Chief to the person ([One Chief, every computer](#one-chief-every-computer))
    read only when they ask for it. An order goes in the model's words only when each of them was said.
 8. "Nothing needs you" is said only when every agent that stopped was looked at. Until then Chief says how many are left, or
    since when it could not look.
+9. An answer that rests on a word the recognizer itself doubts (`unsure`) is asked back in a few words, and not sent. A sure
+   yes stays one ([Heard right](#heard-right)).
 
 ## A talk, and three screens
 
@@ -126,8 +128,8 @@ Devices to Chief, as lines of the stream `{"type":"chief"}`, one open at a time:
 | `{"seen":true}` | They touched a Pro, in any way, or were at another of their computers: once in 30 s at most. |
 | `{"locked":false}` | Whether this computer's screen is locked. Sent as the stream opens and on each change. A development build, whose Pro stays on, says of no lock. |
 | `{"speaking":true}` | They began to say something to Chief, at `voice.begin`: looks give way. `false` when it ends with nothing to hear; a `heard` with words ends it too. |
-| `{"perhaps":{"id":"<voice>","text":"…"}}` | They paused for half a second, and this may be all they say. Chief thinks about it, and may answer it: a `chiefSay` with that `id` in `answers` is made ready, and said once they are done. Nothing is sent, decided or kept on it ("yes" may go on "but not Europe"). A `heard` under the same `id`: it was all, and what was begun stands. `speaking` again, or a `heard` under another `id`: it was not, what was begun is dropped, and its clip is `said` with `ok` false. |
-| `{"heard":{"id":"<voice>","text":"…","ms":640}}` | What the person said, and how long after its end the words were there. Empty text: nothing was made out, and the devices have ended it on the Pro (`chief.end`): a `chiefSay` for it is 409. |
+| `{"perhaps":{"id":"<voice>","text":"…","unsure":["…"]}}` | They paused for half a second, and this may be all they say. Chief thinks about it, and may answer it: a `chiefSay` with that `id` in `answers` is made ready, and said once they are done. Nothing is sent, decided or kept on it ("yes" may go on "but not Europe"). A `heard` under the same `id`: it was all, and what was begun stands. `speaking` again, or a `heard` under another `id`: it was not, what was begun is dropped, and its clip is `said` with `ok` false. |
+| `{"heard":{"id":"<voice>","text":"…","ms":640,"unsure":["…"]}}` | What the person said, and how long after its end the words were there. `unsure`: the words of it that the recognizer itself doubts, left out when there is none; a `heard`'s own holds, whatever its `perhaps` said. Empty text: nothing was made out, and the devices have ended it on the Pro (`chief.end`): a `chiefSay` for it is 409. |
 | `{"touch":"talk"}`, `{"touch":"next","decision":"d142-k3f"}`, `{"touch":"stop"}` | The controls above. After `talk` Chief says nothing by itself; `next` is answered with that decision. |
 | `{"nothing":true}` | 2.5 s after `talk`, and nobody spoke: what waits first is brought, by a `chiefSay` without `answers`. |
 | `{"over":"silence"}` | The talk is over, told once for each, whoever began it: by `silence`, a `tap`, its `end` (the clip that ends it was spoken), `lost` (the Pro sleeps, was set quiet or is gone), or `elsewhere`: they took it over at another Pro, where it goes on. One begins with `talk`, a `next` with none on, or the first `speaks` of Chief's own. |
@@ -143,7 +145,7 @@ Chief to devices:
 
 | Message | Answer |
 |---|---|
-| `{"type":"chiefList","rows":[{"id":"d142-k3f","topic":"Camera prices","agent":"lamp arm","urgent":true}]}` | DECISIONS as it is now, whole, the most pressing first, 49 at most. The light is amber while it has any. |
+| `{"type":"chiefList","rows":[{"id":"d142-k3f","topic":"Camera prices","agent":"lamp arm","urgent":true,"options":["Take them","Ask for less"]}]}` | DECISIONS as it is now, whole, the most pressing first, 49 at most. The light is amber while it has any. `options`: their own words, without a yes or no before them, 8 of 100 letters at most, so that they are [heard right](#heard-right); the Pro gets none. |
 | `{"type":"chiefSay","id":7,"text":"…","answers":"<voice>","about":"d142-k3f","ends":true,"more":true}` | Whole sentences, spoken from the first on. The microphone opens after it, unless it `ends` the talk. `about`: the decision it is about, whose row is lit. With `more` the clip goes on: the next `chiefSay` under the same `id` adds to it, and the last, without `more`, may have no text; its `ends` is the one that counts. A clip that is over (cut, refused, failed) takes what was still to come with it: 409. 200 taken, and one `said` line tells what came of it all; 409 no Pro, asleep or already speaking. No `answers`: Chief begins a talk, 409 while quiet, where they were not last or while one is on at another computer, or goes on in one, for as long as the open microphone has heard nothing. With it, 409 once the person said something newer. `id` from 1 to 2147483647. |
 | `{"type":"chiefEnd","renews":true}` | Nothing is said to what was heard, and Chief listens on. `renews` when it was for Chief: 20 s anew. Without it, for what was only a sound, or for somebody else, what is left of them. |
 | `{"type":"chiefKeys","ids":["…"]}` | Live's order, the agent the person wrote to last first, on any computer: 100 at most, as a Pro holds. One spoken to from the Pro goes first at once. |
@@ -532,6 +534,7 @@ server has it until a release.
 | What | Goes to | Kept |
 |---|---|---|
 | What agents and the person wrote, keys and tokens taken out; Chief's page, decisions and prompts. Once, of the month before Chief: what the person answered an agent that had asked them something, and the end of what it had said, 280 at most | the Harness server, the relay, our GPUs | nowhere: in the server's memory while the request passes |
+| The words a voice note is likely to hold: names of the person's agents, tabs and computers, and what waits for them, 50 at most | the Harness server and its transcriber | nowhere ([Heard right](#heard-right)) |
 | The words Chief says | the Harness server, the relay, ElevenLabs | nowhere: each request asks ElevenLabs to keep nothing (`enable_logging=false`) |
 | What the person says to the Pro | the Harness server and its transcriber, as every voice note (`backend/README.md`, Voice) | as every voice note |
 | The computer and session Claude Code names in `metadata`, and its headers | the Harness server, which takes them off | nowhere |
@@ -564,6 +567,47 @@ holds 256 MB of them, 16 MB of one person's, by what has come of each and not by
 9. Failure: the light stays and Chief says nothing. The computer's log says once what is missing; the server's names each
    failure of the relay. A broken answer is asked for again by Claude Code; a conversation too long begins a new one.
 10. Platforms: macOS, Linux and Windows the same. The helper is quoted for Windows' `cmd`, which no test has run yet.
+
+## Heard right
+
+A person says mostly the names of their agents and the words of what waits, and the recognizer knew none of them: "Trouble
+music on block." went to an agent as their answer (2026-12-29). So a note goes to it with the words it is likely to hold, and
+comes back with those it doubts. Every dial's voice note does. Built and tested on this branch; no server has it until a
+release.
+
+- **The words** (`cli/src/cable/voiceTerms.ts`), the likeliest first, are read from memory as the microphone opens. To Chief:
+  what waits, each by its topic and its agent, with the options of the one they talk about; the agents they wrote to last
+  (`chiefKeys`); the tab in front and its agents; their computers; then the options of the others. To an agent: its own name,
+  its tab's and those of the agents there. Each as it is said: a title as Chief calls it, a short choice whole, of a longer
+  one the words that say what it is about. 50 at most: Deepgram advises 20 to 50, as with more it hears some where none was
+  said. A text with a key in it is left out whole, by the filter of rule 5; an address, a path and an id are no words.
+- **On the stream** (`/api/voice-stream-ws`): `{"type":"terms","terms":["Camera prices","lamp arm"]}`, once, before any sound,
+  and only when the server's `ready` says `"terms":true`: one from before them ends the stream on a frame it does not know.
+  Deepgram takes them in the open stream (`Configure`), so the note waits for nothing.
+- **With an upload** (`/api/voice/stt`): the header `x-harness-voice-terms`, the list as JSON in base64url. A Vietnamese upload is
+  nova-2's, which takes none; the stream is nova-3's in every language.
+- **The server** checks them again (`backend/src/lib/voiceTerms.ts`): 100 at most and 60 letters each, words alone, 500 tokens in
+  all, which is Deepgram's own limit. What does not fit is left out, and a list that is refused all the same costs the note
+  nothing: it is heard as before.
+- **A word it doubts** has a confidence under 0.65, where Deepgram's own scale says "very likely wrong". It stands in `unsure`: of
+  the server's `partial`, `done` and upload answer, and of `perhaps` and `heard`. The fallback transcriber doubts none.
+
+**The design check** ([rules](../../../docs/feature-design-rules.md)):
+
+1. Growth: nothing is kept. The words live as long as their note.
+2. Concurrency: N/A, as each note has its own.
+3. Read cost: what the devices hold already, 1.6 ms with 49 decisions and 116 agents. 2 KB more a note.
+4. Scale: a thousand agents give the same 50. The server's line for a stream says how many it was given and how many words were
+   doubted, never which.
+5. Compatibility: the two bullets above for an older server. An older computer names none and is answered as before, with an
+   `unsure` it does not read.
+6. Migration and rollback: none, in either order. Taken back, a note is heard as today.
+7. Audience: the server passes them on with the sound they are said in, and neither keeps nor logs them. Deepgram trains on
+   neither (`mip_opt_out`) and writes `[REDACTED]` in its usage records, the one place it keeps terms (`redact_usage`). The
+   fallback transcriber is given none.
+8. Identity: the person's own sign-in, as for every note.
+9. Failure: with no terms, or none taken, a note is heard as before.
+10. Platforms: macOS, Linux and Windows the same.
 
 ## The decision record
 

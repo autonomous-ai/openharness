@@ -6,9 +6,10 @@ import { VoiceLevel } from './voiceLevel.js'
 export const ATTEMPT_TIMEOUT_MS = 120_000
 
 /** A segment's words, and whether the backend has a fallback transcriber to ask when they are none (#5574). */
-export interface Transcription { transcript: string; fallback: boolean }
-/** `fallback` asks the backend's fallback transcriber instead of its first one. */
-export interface TranscribeOptions { fallback?: boolean }
+/** `unsure`: the words of it that the transcriber itself doubts. */
+export interface Transcription { transcript: string; fallback: boolean; unsure?: string[] }
+/** `fallback` asks the backend's fallback transcriber instead of its first one. `terms`: words that it is likely to hold. */
+export interface TranscribeOptions { fallback?: boolean; terms?: readonly string[] }
 
 /** A quiet rest after words shorter than this holds no word: it would spend an upload, and a refusal of it after Done
  *  would fail the turn and its words with it. */
@@ -45,9 +46,11 @@ export interface VoiceRecording {
   level(): RecordingLevel
   again(ms: number): Promise<{ text: string; end: AgainEnd }> | undefined
   counts(): SegmentCounts
+  /** The words of what was made out that the transcriber itself doubts. */
+  unsure(): string[]
   /** The words known while it is still spoken: how much of the audio so far they do not reach yet, and whether none of them
    *  can change any more. Undefined where they are known at its end alone. */
-  soFar?(): { text: string; behindMs: number; isFinal: boolean } | undefined
+  soFar?(): { text: string; behindMs: number; isFinal: boolean; unsure: string[] } | undefined
 }
 
 /** The rate a recording is read at: the backend's WAV range, which also bounds the segment count whatever rate the dial
@@ -133,6 +136,7 @@ export class VoiceSegments implements VoiceRecording {
   private queue: Segment[] = []
   private attempt?: Attempt
   private readonly texts: string[] = []
+  private readonly doubted: string[] = []
   private finishing = false
   private waiting?: { resolve(text: string): void; reject(error: unknown): void }
   /** Set by a failure that is not retried, or by abort(): nothing more is sent. */
@@ -226,6 +230,8 @@ export class VoiceSegments implements VoiceRecording {
     })
   }
 
+  unsure(): string[] { return this.doubted }
+
   counts(): SegmentCounts {
     return { ...this.count }
   }
@@ -293,6 +299,7 @@ export class VoiceSegments implements VoiceRecording {
     this.end(attempt)
     // Not checked to be text here: settle() fails the recording on one that is not.
     this.texts.push(answer.transcript)
+    this.doubted.push(...answer.unsure ?? [])
     this.offered = answer.fallback === true
     this.next()
   }

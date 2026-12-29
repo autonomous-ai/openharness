@@ -24,12 +24,16 @@ export const TAKE_WAIT_MS = 1_000
 export const KEYS_MAX = 100
 /** The decisions a Pro holds (services/devicesListener.ts CHIEF_ROWS_MAX): the same. */
 export const ROWS_MAX = 49
+/** And the options they take with each, and so much of one (CHIEF_OPTIONS_MAX, CHIEF_OPTION_MAX). */
+export const OPTIONS_MAX = 8
+export const OPTION_MAX = 100
 
 export interface ChiefClient {
   /** Hands on each line of the stream until `close`, and opens it again when it ends. While it is not open there is no Pro:
    *  its end is told as the clips on their way, not played, and `{"pro":false}`. */
   openChief(onLine: (line: ChiefLine) => void): { close(): void }
-  /** The decisions that wait, whole, the most pressing first: the first ROWS_MAX, said again each time the stream opens. */
+  /** The decisions that wait, whole, the most pressing first: the first ROWS_MAX, said again each time the stream opens. Of
+   *  their options, as many and as much as the devices take. */
   chiefList(rows: readonly ChiefRow[]): ReturnType<Devices['list']>
   /** True once the devices took it: one `said` line tells what came of it. */
   chiefSay(clip: ChiefClip): ReturnType<Devices['say']>
@@ -51,6 +55,8 @@ export interface ChiefClient {
 }
 
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
+/** The words a line says are doubted, where it says any. */
+const doubted = ({ unsure }: Record<string, unknown>): { unsure?: string[] } => Array.isArray(unsure) && unsure.every((word) => typeof word === 'string') ? { unsure } : {}
 
 /** Only what is exactly one of the devices' lines is one. */
 function lineOf(text: string): ChiefLine | null {
@@ -60,8 +66,8 @@ function lineOf(text: string): ChiefLine | null {
   const { pro, quiet, seen, locked, speaking, perhaps, heard, speaks, touch, decision, nothing, over, sent, said, thinks, from, shared, taken, talks } = value
   if (typeof pro === 'boolean' && typeof quiet === 'boolean') return { pro, quiet }
   if (typeof speaking === 'boolean') return { speaking }
-  if (object(perhaps) && typeof perhaps.id === 'string' && typeof perhaps.text === 'string') return { perhaps: { id: perhaps.id, text: perhaps.text } }
-  if (object(heard) && typeof heard.id === 'string' && typeof heard.text === 'string') return { heard: { id: heard.id, text: heard.text, ...(typeof heard.ms === 'number' && { ms: heard.ms }) } }
+  if (object(perhaps) && typeof perhaps.id === 'string' && typeof perhaps.text === 'string') return { perhaps: { id: perhaps.id, text: perhaps.text, ...doubted(perhaps) } }
+  if (object(heard) && typeof heard.id === 'string' && typeof heard.text === 'string') return { heard: { id: heard.id, text: heard.text, ...(typeof heard.ms === 'number' && { ms: heard.ms }), ...doubted(heard) } }
   if (object(speaks) && typeof speaks.id === 'number' && typeof speaks.voice === 'number' && typeof speaks.began === 'number') return { speaks: { id: speaks.id, voice: speaks.voice, began: speaks.began } }
   if (seen === true) return { seen }
   if (typeof locked === 'boolean') return { locked }
@@ -167,7 +173,9 @@ export function createChiefClient(dataDir: string, deps: {
         },
       }
     },
-    chiefList: (rows) => list.say(rows.slice(0, ROWS_MAX)),
+    // One option too long or too many would cost the whole list.
+    chiefList: (rows) => list.say(rows.slice(0, ROWS_MAX).map((row) => row.options
+      ? { ...row, options: row.options.filter((option) => option.trim()).slice(0, OPTIONS_MAX).map((option) => option.slice(0, OPTION_MAX)) } : row)),
     chiefKeys: (ids) => keys.say(ids.slice(0, KEYS_MAX)),
     chiefWrote: (to) => { void wrote.say(to) },
     async chiefTake(id) {

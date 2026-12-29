@@ -32,7 +32,7 @@ function lastFolder(path: string): string {
   return parts.toReversed().find((part) => !PLAIN_FOLDERS.has(part.toLowerCase())) ?? ''
 }
 
-function tidy(title: string): string {
+export function tidy(title: string): string {
   let text = title.normalize('NFC').trim()
   // A shell's title is who and where it is; only the folder says what for.
   text = /^[\w.-]+@[\w.-]+(?:\s*:\s*|\s+)(\S.*)$/.exec(text)?.[1] ?? text
