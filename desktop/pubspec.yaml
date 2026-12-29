@@ -103,9 +103,11 @@ dependencies:
   re_editor: ^0.10.0
   re_highlight: ^0.0.3
   # The web pane on Windows, through WebView2, behind the same webview_flutter
-  # protocol as the Mac. Keep exact: 3.x registers on Linux as well, where it
-  # would replace webview_all_linux. BSD-3-Clause. See RELEASE.md.
-  webview_win_floating: 2.3.2
+  # protocol as the Mac. 2.3.2 kept in-tree: 3.x registers on Linux as well,
+  # where it would replace webview_all_linux, and the runner needs a page's
+  # keys before the page (#6414). BSD-3-Clause. See RELEASE.md.
+  webview_win_floating:
+    path: third_party/webview_win_floating
 
 dev_dependencies:
   flutter_test:

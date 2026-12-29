@@ -863,10 +863,9 @@ packages:
   webview_win_floating:
     dependency: "direct main"
     description:
-      name: webview_win_floating
-      sha256: "5432b18aec12ad1e3471207dcd249078e423ef0e989c28b4aecd13c6f26e0f97"
-      url: "https://pub.dev"
-    source: hosted
+      path: "third_party/webview_win_floating"
+      relative: true
+    source: path
     version: "2.3.2"
   win32:
     dependency: transitive

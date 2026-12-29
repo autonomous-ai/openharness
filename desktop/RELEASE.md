@@ -624,8 +624,9 @@ sets; look there again when the plugin moves. The pin neither freezes the distri
 WebKitGTK security updates nor establishes that the plugin has been security-audited or endorsed
 by Flutter. It is MIT-licensed; retain its attribution in Flutter's bundled notices.
 
-`webview_win_floating` is deliberately pinned to `2.3.2`, its last release that registers on
-Windows alone: `3.x` registers on Linux too, where it would replace `webview_all_linux`. Its
+`webview_win_floating` is deliberately kept at `2.3.2`, in-tree under `third_party/` (#6414), its
+last release that registers on Windows alone: `3.x` registers on Linux too, where it would replace
+`webview_all_linux`. Its
 `fullscreen_window` dependency still adds that small native plugin to the Linux build. It is
 BSD-3-Clause and one author's work, not endorsed by Flutter. Upgrading it requires reviewing its
 native code and [retesting on Windows](../docs/windows-rules.md#5-testing-on-windows).

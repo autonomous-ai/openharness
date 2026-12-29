@@ -18,6 +18,8 @@ analyzer:
     - windows/**
     - macos/**
     - linux/**
+    # Kept as published, with a native patch only (#6414).
+    - third_party/webview_win_floating/**
 
 linter:
   # The lint rules applied to this project can be customized in the
