@@ -109,6 +109,10 @@ python3 devices/harness-pro/firmware/test/test_fonts.py
   an hour or another seed by hand.
 - `test/stress_pro_app.sh [seconds] [seed]` runs the app under its five real tasks with ThreadSanitizer.
 
+By hand, as it needs cli's packages too (`npm ci` in `cli`): `test/real_cable.sh [minutes] [seed]` puts the same firmware and the computer's
+own cable code (`cli/src/cable`) at the two ends of one wire, and plays chief.md's rules and a day by chance on them. Every other test
+plays one of the two ends itself. Run it after a change to either end of the cable.
+
 It can also check the render time (`test/test_ph_perf.sh`: each screen within 85% of its recorded host time in `test/ph_perf_baseline.txt`). That check is opt-in, because absolute microseconds recorded on a Mac are flaky on shared or Linux CI machines: run it with `PH_PERF=1` (`PH_PERF_RECORD=1` prints fresh numbers).
 
 Golden screens: `firmware/test/golden.sh --check` renders every screen at five instants and compares hashes with
