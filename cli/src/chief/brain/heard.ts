@@ -142,7 +142,7 @@ export const saysWhat = (words: string): boolean => content(words).some((word) =
 
 /** What Chief put forward last of a decision: its own `view`, when they had asked for that; an option it said `back` to them; the
  *  `other` one, after their no to the first. */
-export interface Put { option: number; how: 'view' | 'back' | 'other' }
+export interface Put { /** Undefined: its own view, and nobody can tell which of them that is. */ option?: number; how: 'view' | 'back' | 'other' }
 /** What they chose, as code understands it. Not [sure]: it is said back to them first, and their next yes is to that. */
 export interface Choice {
   option: number
@@ -192,8 +192,10 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
   const offered = offers(d.spoken)
   const other = (option: number | undefined): number | undefined => (options.length === 2 && option !== undefined ? 1 - option : undefined)
   const yes = only(options, (option) => YES_OPTION.test(option)), no = only(options, (option) => NO_OPTION.test(option))
+  // What a yes to that is to, only who said it can tell.
+  if (put && put.option === undefined && isYesOrNo(words)) return undefined
   if (isYes(words)) {
-    if (put) return { option: put.option, sure: true }
+    if (put?.option !== undefined) return { option: put.option, sure: true }
     // "Put a primer first, or skip it?": what is skipped is a primer too, so that one is found first, and the other is to do it.
     const skips = no ?? (offered.orNot && offered.second !== undefined ? fitting(options, offered.second) : undefined)
     const doing = yes ?? other(skips) ?? fitting(options, offered.first, skips)
@@ -274,12 +276,22 @@ export function isTold(d: Pick<Decision, 'kind' | 'options' | 'yes' | 'no'>, cho
   const isSame = (choice.not ? d.no : d.yes) === choice.option && within(plain(option).replace(FINAL, ' '), told)
   return (!isLasting || isSame) && (choice.not === true || !FINAL_KINDS.includes(d.kind))
 }
-/** The option its own view was: its pick, unless what it said names another far more clearly. */
-export function viewOf(options: string[], pick: number, text: string): number {
-  const said = new Set(content(text))
-  const named = options.map((option) => { const words = [...new Set(content(option))]; return words.length ? words.filter((word) => said.has(word)).length / words.length : 0 })
-  const best = named.indexOf(Math.max(...named))
-  return named[best] >= 0.8 && named[best] >= named[pick] + 0.3 ? best : pick
+/** The option its own view was, the way it said it: "I would leave it off" was taken for its pick, "Put it up", and a "do that" sent that
+ *  (2026-12-29). Its pick where it says something of that one alone. Undefined: nobody can tell. */
+export function viewOf(d: Pick<Decision, 'options' | 'pick' | 'spoken'>, text: string): number | undefined {
+  // "Yes" says nothing by itself: it is to do what they are asked.
+  const own = d.options.map((option) => new Set(content(option).length || !YES_OPTION.test(plain(option)) ? content(option) : content(offers(d.spoken).first)))
+  const views = text.split(/[.:;,!?…]+(?:\s+|$)|\s[-–—]\s/u).flatMap((part): Array<number | undefined> => {
+    const said = new Set(content(part)), named = own.map((words) => (words.size ? [...words].filter((word) => said.has(word)).length / words.size : 0)), best = named.indexOf(Math.max(...named))
+    const one = named[best]! >= 0.8 && named[best]! >= named[d.pick]! + 0.3 ? best : named[d.pick]! > 0 ? d.pick : undefined
+    if (one === undefined) return []
+    // A "not" turns what stands right after it, and nobody can tell what one elsewhere is to: "put it up because it does not cost much".
+    const words = plain(part).replace(new RegExp(NEGATES, 'gu'), ' not').trim().split(' '), before = words.slice(0, words.findIndex((word) => content(word).some((it) => own[one]!.has(it))))
+    const isTurned = before.slice(before.findLastIndex((word) => content(word).length > 0) + 1).includes('not')
+    if (!isTurned && words.includes('not')) return [undefined]
+    return [isTurned === saysNot(d.options[one]!) ? one : d.options.length === 2 ? 1 - one : undefined]
+  })
+  return new Set(views).size === 1 ? views[0] : undefined
 }
 
 /**

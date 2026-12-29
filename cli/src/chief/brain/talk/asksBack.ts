@@ -7,7 +7,7 @@ import { endSaid } from '../ending.js'
 import { content, doubts, isQuestion, isYes, saysNot, tongueOf, understood, within, wrongTongue, type Choice, type Put } from '../heard.js'
 import { leaving } from '../letgo.js'
 import { named } from '../names.js'
-import { yesOrNoIn } from '../other.js'
+import { holdsFor, yesOrNoIn } from '../other.js'
 import { inWords } from '../picking.js'
 import { SessionFailed } from '../session.js'
 import { askSaid, asksEither, backSaid, bareOption, bothSaid, heardSaid, offersToAsk, optionsSaid, questionsIn, SAID, sayable, tellSaid, toSaid } from '../speech.js'
@@ -134,7 +134,7 @@ export function openAsksBack(talk: Talking): AsksBack {
   /** They answered, and named something else as well: is it to the one before them? A yes to that sends what they had said. */
   const askWhether = (turn: Answering, d: Decision): Promise<void> => {
     const word = yesOrNoIn(turn.heard), choice = word === undefined ? undefined : understood(d, word), topic = inWords(d.topic ?? `${talk.nameOf(d.agent)}'s question`, talk.tongue)
-    const isAlone = word !== undefined && typeof choice === 'object' && choice.sure
+    const isAlone = word !== undefined && typeof choice === 'object' && choice.sure && holdsFor(turn.heard, word)
     return talk.finish(turn, isAlone ? toSaid(isYes(word), topic, talk.tongue) : tellSaid(talk.nameOf(d.agent), turn.heard, talk.tongue), isAlone ? { put: { option: choice.option, how: 'back' }, asks: d.id } : { offer: { agent: d.agent, words: turn.heard, decision: d.id } })
   }
   /** What would end a whole project is said back first, with its name: it goes with their yes. */

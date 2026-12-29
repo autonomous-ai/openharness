@@ -179,12 +179,11 @@ describe('a yes, as code understands it', () => {
 })
 
 it('its view is its pick, whatever other words that shares', () => {
-  const key = ['You add the key', 'Hardware team adds it', 'Skip it tonight']
-  expect(viewOf(key, 1, "I'd have the hardware team add it - they hold the pump's password, and there's still time before tonight's build.")).toBe(1)
-  expect(viewOf(key, 1, 'Add it, there is time tonight.')).toBe(1)
-  expect(viewOf(key, 1, 'It should wait for them.')).toBe(1)
+  const key = (pick: number) => ({ options: ['You add the key', 'Hardware team adds it', 'Skip it tonight'], pick, spoken: "The pump needs its key before tonight's build. You, the hardware team, or not tonight?" })
+  expect(viewOf(key(1), "I'd have the hardware team add it - they hold the pump's password, and there's still time before tonight's build.")).toBe(1)
+  expect(viewOf(key(1), 'Add it, there is time tonight.')).toBe(1)
   // It said another one outright.
-  expect(viewOf(key, 0, 'I would skip it tonight.')).toBe(2)
+  expect(viewOf(key(0), 'I would skip it tonight.')).toBe(2)
 })
 
 it('they know what they say yes to: what cannot be taken back is done only when they heard it, by its kind and by its words', () => {
@@ -287,4 +286,30 @@ it('whether their word arrived is one question, however they ask it', () => {
 it('a whole sentence that ends in a small word is no half of one, as the recognizer often writes no full stop', () => {
   for (const words of ['keep the label in', 'leave the red label on', 'turn the light on', 'let us keep the light on', 'ask Docs how far it is', 'could you ask Docs how far it is', 'leave it as it is', 'keep the old ones as they are', 'that is how it is', 'I think it is', 'I guess they are', 'tell me where they were', 'let them do what they want to', 'only if you want to', "I don't want to", 'thôi đừng hỏi', 'để anh hỏi', 'đi với', 'thôi về', 'ừ cho', 'cái đó là của con']) expect(stopsShort(words), words).toBe(false)
   for (const words of ['tell Docs to', 'I want to', 'what is the state of', 'the question is', 'it is', 'open it but', 'can you ask', 'how about the', 'hỏi thằng', 'cái vụ', 'nói với', 'anh muốn hỏi về', 'cho con']) expect(stopsShort(words), words).toBe(true)
+})
+
+it('its view is what it said, the way it said it, whatever its pick was; where nobody can tell it is none', () => {
+  const sign = (pick: number) => ({ options: ['Yes, put it up', 'No, leave it off'], pick, spoken: 'The door sticks. Put the warning sign up?' }), beta = (pick: number) => ({ options: ['Open it tonight', 'Keep it closed'], pick, spoken: 'Open the beta tonight, or keep it closed?' })
+  for (const pick of [0, 1]) {
+    for (const view of ['I would leave it off: the door works again.', "I wouldn't put it up: the door works.", 'I would not put the sign up.', 'The door works again. I would leave it off.', 'I would leave it off, not put it up.', "I don't think you should put it up."]) expect(viewOf(sign(pick), view), view).toBe(1)
+    for (const view of ['I would put it up: it does not cost anything.', "I'd put it up, because nobody knows of the door.", 'Put it up. The door still sticks.', 'No question, put it up.']) expect(viewOf(sign(pick), view), view).toBe(0)
+    for (const view of ["I'd keep it closed. Euros are untested.", 'I would not open it tonight: the euros are not tested.', 'Euros are untested, so keep it closed.']) expect(viewOf(beta(pick), view), view).toBe(1)
+    // Which of them that is, nobody can tell: its pick would be a guess, and may be the other way round.
+    for (const view of ['I would wait.', 'Hard to say.', 'It depends on the euros.', 'It does not matter.', 'You could open it tonight, but I would keep it closed.', 'I would open it tonight because it does not cost anything.']) expect(viewOf(beta(pick), view), view).toBeUndefined()
+  }
+  // Options that say only yes and no: what they are asked is what the yes does.
+  const bare = { options: ['Yes', 'No'], pick: 0, spoken: 'The door sticks. Put the warning sign up?' }
+  expect(viewOf(bare, "I'd put it up.")).toBe(0)
+  expect(viewOf(bare, "I wouldn't put it up.")).toBe(1)
+  expect(viewOf({ options: ['Có, dán lên ngay', 'Không, để vậy'], pick: 0, spoken: 'Cửa bị kẹt. Dán biển lên không?' }, 'Em sẽ không dán lên đâu, cửa chạy rồi.')).toBe(1)
+  // Of three, what it would not take is none of the others.
+  expect(viewOf({ options: ['Blue', 'Yellow', 'Green'], pick: 0, spoken: 'Blue, yellow or green?' }, 'I would not take blue.')).toBeUndefined()
+  expect(viewOf({ options: ['Blue', 'Yellow', 'Green'], pick: 0, spoken: 'Blue, yellow or green?' }, 'Green, it stands out.')).toBe(2)
+})
+
+it('a yes or a no to a view that nobody can place chooses nothing by code', () => {
+  const sign = { options: ['Yes, put it up', 'No, leave it off'], spoken: 'The door sticks. Put the warning sign up?', yes: 0, no: 1 }
+  for (const words of ['yes', 'okay, do that', 'sure', 'no']) expect(understood(sign, words, { how: 'view' }), words).toBeUndefined()
+  // What names one is that one all the same.
+  expect(understood(sign, 'leave it off', { how: 'view' })).toEqual({ option: 1, sure: true })
 })

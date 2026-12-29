@@ -102,7 +102,8 @@ export function openByModel(talk: Talking): ByModel {
     const told = talk.brief.compose(turn, talked())
     talk.unheard = []
     const isPicture = asksPicture(heard), isOwners = !acting && !background && !told.view && (isPicture || asksStatus(heard))
-    const itsView: Put | undefined = told.view && asked ? { option: asked.pick, how: 'view' } : undefined
+    /** Its own view, once it has said it: what a "do that" is to. */
+    const itsView = (said: string): Put | undefined => (told.view && asked ? { option: viewOf(asked, said), how: 'view' } : undefined)
     /** [one] may be said before the rest is there: it passes all that the whole would have to. A question is said last. */
     const mayBegin = (one: string): boolean => !one.endsWith('?') && !saysUnseen(one) && one.length <= MOST_LETTERS && (talk.tongue === 'en' ? !wrongTongue(one, 'en') : tongueOf(one) === 'vi') && !(isOwners && notPlain(one, heard))
       && !(background && [asked!.spoken, turn.before].some((said) => said !== '' && saysAgain(one, said, alike, SAME_AGAIN)))
@@ -113,7 +114,7 @@ export function openByModel(talk: Talking): ByModel {
       const first = wholeSoFar(soFar).map((one) => withoutClaims(talk.feelings.words(one), { acting: strict || turn.sent.length > 0, ordered: isStated && !turn.sent.length, sentBefore }).text).find((one) => /\p{L}/u.test(one))
       if (!first || !mayBegin(first)) return
       turn.words = first
-      talk.begin(turn, first, itsView && { put: itsView })
+      talk.begin(turn, first, { put: itsView(first) })
     }
     const ask = async (words: string): Promise<{ text: string; claimed: boolean; isMarked: boolean }> => {
       try {
@@ -222,10 +223,10 @@ export function openByModel(talk: Talking): ByModel {
     }
     if (turn.words) reply.text = inTongue(reply.text, talk.tongue)
     // Its own view is what a "do that" is to: no question comes after it that a "yes" could be to instead.
-    const put: Put | undefined = itsView && !turn.sent.length ? { option: viewOf(asked!.options, asked!.pick, reply.text), how: 'view' } : undefined
+    const put = turn.sent.length ? undefined : itsView(reply.text.replace(questionsIn(reply.text), '').trim() || reply.text || turn.words)
     if (put) {
       reply.text = reply.text.replace(questionsIn(reply.text), '').trim() || reply.text
-      code.push(`its view is "${asked!.options[put.option]}": a "do that" now means this`)
+      code.push(put.option === undefined ? 'its view is none of the options that code can tell: what a "do that" is to, only the model can say' : `its view is "${asked!.options[put.option]}": a "do that" now means this`)
     }
     // The model never puts a decision in its own words: one that its answer comes near is put whole, by code, and is before them
     // from then on. "Can you add it tonight?" had told them nothing of what for. A question of theirs is answered, and never met

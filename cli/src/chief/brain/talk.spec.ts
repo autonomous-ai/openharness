@@ -587,6 +587,8 @@ it('gives its view when they leave it to Chief, and sends it only at their next 
     expect(await say(words)).toMatchObject({ text: view })
     expect(asked.at(-1)).toContain('your own view is "Hardware team adds it"')
     expect(devices.sends).toHaveLength(sends)
+    // In another language than the option's code cannot tell which of them that was: the model says what it had meant.
+    if (yes === 'ừ') mind = async () => { await decide(key.id, yes, 'Hardware team adds it'); return '-' }
     expect((await say(yes)).text).toMatch(said)
     expect(devices.sends.at(-1)!.text).toMatch(/^Hardware team adds it\n/)
     expect(decisions.get(key.id)).toMatchObject({ call: 1 })
@@ -595,6 +597,20 @@ it('gives its view when they leave it to Chief, and sends it only at their next 
   mind = () => 'Nobody waits for you.'
   await say("I don't know")
   expect(asked.at(-1)).not.toContain('They ask what you would do')
+})
+
+it('a yes to a view of its own that is not the one it was given is asked back, and never sent as that one', async () => {
+  const sign = open(site, 'Put the warning sign up?', { kind: 'design', options: ['Yes, put it up', 'No, leave it off'], spoken: 'The door sticks. Put the warning sign up?', pick: 0, why: 'It costs little.' })
+  await tap()
+  await say('what do you think?')
+  mind = () => 'I would wait with it.'
+  // The first time code says its pick; this one the model answers, and nobody else can tell which of the two that is.
+  expect((await say('what do you think about the door on Friday?')).text).toBe('I would wait with it.')
+  mind = async () => { await decide(sign.id, 'okay, do that', 'No, leave it off'); return 'So I leave it off?' }
+  expect((await say('okay, do that')).text).toMatch(/leave it off/i)
+  expect(devices.sends).toEqual([])
+  expect((await say('yes')).text).toMatch(WENT)
+  expect(devices.sends.map((one) => one.text)).toEqual([expect.stringMatching(/^No, leave it off\n/)])
 })
 
 describe('the clock of a turn: a few words by four seconds, and the answer in the same clip until twenty-five', () => {

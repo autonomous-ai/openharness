@@ -82,7 +82,7 @@ const answers = (d: Decision, by: Array<[RegExp, string, string?]>): void => {
     return `<say>${said?.[1] ?? 'Okay.'}</say>`
   }) as unknown as typeof mind
 }
-const UP = /(?:Yes, put it up|^\S+: (?:yes|sure|correct|right|exactly|okay|ok|yep|đúng)\b)/i
+const UP = /(?:Yes, put it up|^\S+: (?:yes|sure|correct|right|exactly|okay|ok|yep|đúng)[.!]*$)/i
 /** Any question of Chief's that offers the thing itself again. */
 const OFFERS = (from: number): string[] => devices.clips.slice(from).map((one) => one.text).filter((text) => /\?\s*$/.test(text) && /(?:put|sign|warning).*up|warning sign\?|yes to/i.test(text) && !/\b(?:no|not|leave|without|off)\b/i.test(text))
 const NOT_NEEDED = ['the door is fixed', 'not needed', 'no need', 'it is not needed any more', 'the door works again, ignore it', 'we do not need that', 'forget the sign, the door is fine', 'that is not necessary', 'it is back to normal', 'ignore it', 'the door is fine now', 'không cần nữa', 'cửa sửa rồi, khỏi cần']
@@ -140,4 +140,28 @@ it.each(['ignore the sign', 'no sign needed', 'the warning sign is not needed'])
   talk.line({ touch: 'talk' }); const from = devices.clips.length
   await say(words); await say('sure')
   expect([OFFERS(from), SENT().filter((one) => UP.test(one))]).toEqual([[], []])
+})
+it.each([0, 1].flatMap((pick) => [['I would leave it off: the door works again.', 0], ["I wouldn't put it up: the door works.", 0], ['No sign. The door works again.', 0], ['Rather not. The door is fine now.', 0], ['I would not put the warning sign up.', 0], ['I would put it up: it does not cost much.', 1], ['I would wait.', 2]].map(([view, way]) => [view, pick, way] as [string, number, number])))('R5 what the model would do is what "do that" means, whatever its pick was: "%s" (pick %i)', async (view, pick, way) => {
+  const d = await put({ pick }); answers(d, [[/what do you think/i, view], [/./, 'Okay.']])
+  // Asked like this the model answers, and not code with its pick: the view itself has to be heard, or this shows nothing.
+  await say('what do you think'); expect(await say('what do you think about the door on Friday')).toContain(view.split(/[.:]/)[0])
+  await say('okay, do that')
+  const sent = SENT().join()
+  if (way !== 1) expect(sent).not.toMatch(/Yes, put it up/)
+  if (way !== 0) expect(sent).not.toMatch(/No, leave it off/)
+})
+it.each(['Yeah no, not needed, Docs has one', 'Yes, but it is not needed, Docs has one', 'Sure, Docs said it is fixed, so no', 'Okay so no, ask Docs'])('R9 a yes that only begins what is a no is not asked back as a yes: "%s"', async (words) => {
+  await put(); const from = devices.clips.length
+  await say(words)
+  expect(OFFERS(from)).toEqual([])
+  await say('sure')
+  expect(SENT().filter((one) => UP.test(one))).toEqual([])
+})
+it.each(NO_SIGN.flatMap((asks) => ['yes', 'Correct.', 'sure'].map((yes) => [asks, yes] as [string, string])))('R11 a yes to "%s" ("%s") settles it, and is neither lost nor put off', async (asks, yes) => {
+  const d = await put()
+  answers(d, [[/^(?:yes|correct|sure)/i, 'Got it, no sign.', 'No, leave it off'], [/./, asks]])
+  await say('hm, the door'); await say(yes)
+  expect(decisions.get(d.id)!.how).not.toBe('later')
+  expect(decisions.open().map((one) => one.id)).not.toContain(d.id)
+  expect(SENT().filter((one) => UP.test(one))).toEqual([])
 })

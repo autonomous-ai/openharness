@@ -7,9 +7,9 @@ import type { ChiefAgent, Decision, Devices, Reader, Trace } from '../types.js'
 import { isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
 import { endsUnasked } from './ending.js'
-import { against, agrees, chooses, clauses, content, isAbout, doubts, forbidden, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isYesOrNo, misheard, optionOf, ordersIt, plain, readsAsAnswer, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysTheRest, saysWhat, shares, takenBack, tellsWhat, theirWords, tongueOf, understood, within, type Put } from './heard.js'
+import { against, agrees, chooses, clauses, content, isAbout, doubts, forbidden, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, optionOf, ordersIt, plain, readsAsAnswer, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysTheRest, saysWhat, shares, takenBack, tellsWhat, theirWords, tongueOf, understood, within, type Put } from './heard.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, SURE } from './names.js'
-import { agrees_, leaving } from './letgo.js'
+import { agrees_, leaving, letsGo } from './letgo.js'
 import { answeredLately, namesOther } from './other.js'
 import { questionsIn, takesYes } from './speech.js'
 import { untraced } from './steps.js'
@@ -272,12 +272,17 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       if (asked && wanted !== undefined && !against(d.options[wanted], words)) said.turn.meant = wanted
       if (asked && question && (isYesOrNo(words) || agrees_(words))) {
         // "So no note is needed?" is the option that leaves it, in other words. The agent reads both: that cannot turn round.
-        const isOff = wanted !== undefined && wanted === off && saysNot(question) && shares(question, `${about} ${d.facts.join(' ')} ${d.topic ?? ''}`)
+        const isOff = wanted !== undefined && wanted === off && ((saysNot(question) && shares(question, `${about} ${d.facts.join(' ')} ${d.topic ?? ''}`)) || letsGo(question.replace(/\?\s*$/, ''), d) !== undefined)
         if (!isNo(words) && takesYes(question) && (isOff || (restates(question, `${about} ${said.turn.wish ?? ''}`) && !(saysNot(question) && wanted !== undefined && wanted !== off)))) {
           return give(said.turn, d, isOff ? wanted : null, { first: `"${question}" ${words}`, heard: said.turn.heard, words, why: input.reason })
         }
         said.turn.onUnclear?.(d, isNo(words) ? undefined : wanted)
         return no(`"${words}" to "${question}" is no choice that the agent could carry out. Nothing was sent. Ask them which they want, with the options.`)
+      }
+      // "Do that", to its own view in words that code could not place, as in another language than the option's: what it says it had
+      // meant goes where that is the view it was given (brief.ts). Another one is said back.
+      if (asked && said.turn.put?.how === 'view' && said.turn.put.option === undefined && isYes(words) && wanted === d.pick && !isShaky(said.turn.heard, said.turn.unsure) && knowsOf(d, { option: wanted, sure: true }, `${d.spoken} ${said.turn.before} ${said.turn.heard}`)) {
+        return give(said.turn, d, wanted, { first: d.options[wanted]!, heard: said.turn.heard, words, why: input.reason })
       }
       // Their very words for one of the options stand over what the model made of them.
       const choice = asked ? understood(d, words, said.turn.put, said.turn.before, said.turn.isBack) : undefined
