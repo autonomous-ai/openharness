@@ -88,6 +88,12 @@ export type ChiefLine =
   | { touch: 'next'; light: number; agent?: string }
   | { touch: 'later' | 'stop' }
   | { said: { id: number; ok: boolean } }
+  /** Whether this computer's Chief is the one that thinks. What is older than [from] was thought about elsewhere. */
+  | { thinks: boolean; from?: string }
+  /** Another computer's lines were written in Chief's files. */
+  | { shared: true }
+  /** This decision is being answered on another computer. */
+  | { taken: string }
 
 export interface ChiefClip {
   id: number

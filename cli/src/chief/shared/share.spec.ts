@@ -1,0 +1,435 @@
+// The person's computers, each with its own folder, Chief or none, on a network that a test can cut: what one Chief
+// remembers is what each remembers, one of them thinks, and a decision is answered once.
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ChiefLine } from '../types.js'
+import { Book } from './book.js'
+import { AGAIN_MS, FIRST_MS, HERE_MS, OVER_MS, PAGE_BYTES, Share, SOON_MS, TAKE_MS, TAKEN_MS } from './share.js'
+
+const root = mkdtempSync(join(tmpdir(), 'chief-share-'))
+afterAll(() => rmSync(root, { recursive: true, force: true }))
+let made = 0
+let net: Computer[] = []
+/** Every request that was made, as what crossed: from, to, bytes. */
+let sent: Array<{ from: string; to: string; bytes: number; text: string }>
+/** Pairs that cannot reach each other. */
+let cut: Set<string>
+let inFlight = 0
+
+class Computer {
+  readonly folder = join(root, `c${++made}`)
+  readonly told: ChiefLine[] = []
+  readonly lines: string[] = []
+  isOn = true
+  isOld = false
+  isKnown = true
+  /** How far its clock is off. */
+  skew = 0
+  /** Chief's own process: its Book, while it runs. */
+  chief: Book | null = null
+  share = this.start()
+  constructor(readonly id: string) { net.push(this) }
+
+  start(): Share {
+    return new Share({
+      folder: () => this.folder, peers: () => (this.isKnown ? net.filter((other) => other !== this && other.isOn).map(({ id }) => id) : null),
+      ask: (to, payload, timeoutMs) => ask(this, net.find(({ id }) => id === to)!, payload, timeoutMs),
+      tell: (line) => { this.told.push(line) }, log: (line) => { this.lines.push(line) }, now: () => Date.now() + this.skew,
+    })
+  }
+  /** A Pro is plugged in, and Chief comes up. */
+  async plug(): Promise<this> {
+    this.share.proCame()
+    await quiet()
+    this.run()
+    await quiet()
+    return this
+  }
+  run(): void { this.chief = new Book(this.folder, () => Date.now() + this.skew); this.chief.news(); this.share.chiefCame() }
+  write(heard: string): void { this.chief!.write('talk', { t: new Date(Date.now()).toISOString(), heard, said: '' }); this.share.wrote() }
+  decide(id: string, more: object = {}): void { this.chief!.write('decisions', { id, t: '', agent: 'a', options: [], ...more }); this.share.wrote() }
+  get talk(): string[] { return this.file('talk').split('\n').filter(Boolean).map((line) => (JSON.parse(line) as { heard: string }).heard).sort() }
+  file(kind: string): string { const path = join(this.folder, `${kind}.jsonl`); return existsSync(path) ? readFileSync(path, 'utf8') : '' }
+  get thinks(): boolean | undefined { return this.told.findLast((line): line is { thinks: boolean } => 'thinks' in line)?.thinks }
+}
+
+/** One sealed request: what crosses is text, and it takes real time, or never comes back. */
+async function ask(from: Computer, to: Computer, payload: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>> {
+  const text = JSON.stringify(payload)
+  sent.push({ from: from.id, to: to.id, bytes: text.length, text })
+  if (!to.isOn || !from.isOn || cut.has(from.id + to.id) || cut.has(to.id + from.id)) {
+    await new Promise((done) => setTimeout(done, timeoutMs))
+    throw new Error('notice_post timed out')
+  }
+  if (to.isOld) throw new Error('BAD_REQUEST')
+  inFlight++
+  try {
+    await new Promise((next) => setImmediate(next))
+    return JSON.parse(JSON.stringify(await to.share.heard(from.id, (JSON.parse(text) as { chief: unknown }).chief))) as Record<string, unknown>
+  } finally { inFlight-- }
+}
+/** Until nothing is on its way: packing and reading take real time, the clock none. */
+async function quiet(): Promise<void> {
+  for (let still = 0; still < 25; still++) {
+    await new Promise((next) => setImmediate(next))
+    await new Promise((next) => process.nextTick(next))
+    if (inFlight) still = 0
+    await Promise.all(net.map(({ share }) => (share as unknown as { working: Promise<unknown> }).working))
+  }
+}
+const pass = async (ms: number): Promise<void> => { await vi.advanceTimersByTimeAsync(ms); await quiet() }
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: Date.parse('2026-12-29T03:00:00.000Z'), toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+  net = []; sent = []; cut = new Set()
+})
+afterEach(() => { for (const { share } of net) share.stop(); vi.useRealTimers() })
+
+describe('what is written on one computer', () => {
+  it('is on every other that is on within half a second, with Chief there or not, in one request each', async () => {
+    const [desk, laptop, mini] = [new Computer('desk'), new Computer('laptop'), new Computer('mini')]
+    await desk.plug()
+    sent = []
+    desk.write('open it tonight')
+    await pass(SOON_MS + 100)
+    for (const one of [laptop, mini]) expect(one.talk).toEqual(['open it tonight'])
+    expect(sent.map(({ to }) => to).sort()).toEqual(['laptop', 'mini'])
+    expect(sent.every(({ bytes }) => bytes < 1_000)).toBe(true)
+    // Neither has a Chief to tell.
+    expect(laptop.told).toEqual([{ shared: true }])
+  })
+
+  it('is known where the Pro is plugged in next before Chief is up there, also when the first computer is off by then', async () => {
+    const [desk, mini] = [new Computer('desk'), new Computer('mini')]
+    await desk.plug()
+    desk.write('one'); desk.decide('d1-aaa', { how: 'said' })
+    await pass(SOON_MS)
+    desk.isOn = false
+    const laptop = new Computer('laptop')
+    laptop.share.proCame()
+    await quiet()
+    expect(laptop.talk).toEqual(['one'])
+    expect(laptop.file('decisions')).toBe(mini.file('decisions'))
+    // Exactly as it was written.
+    expect(laptop.file('decisions')).toBe(desk.file('decisions'))
+  })
+
+  it('reaches a computer that was off when it is back, whoever wrote it', async () => {
+    const [desk, laptop, mini] = [new Computer('desk'), new Computer('laptop'), new Computer('mini')]
+    await desk.plug()
+    mini.isOn = false
+    desk.write('while it was off')
+    await pass(SOON_MS)
+    desk.isOn = false
+    await laptop.plug()
+    laptop.write('and from here')
+    await pass(SOON_MS)
+    expect(mini.talk).toEqual([])
+    mini.isOn = true
+    laptop.share.back('mini')
+    await quiet()
+    expect(mini.talk).toEqual(['and from here', 'while it was off'])
+    desk.isOn = true
+    laptop.share.back('desk')
+    await quiet()
+    expect(desk.talk).toEqual(['and from here', 'while it was off'])
+  })
+
+  it('joins when two wrote apart', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    await desk.plug(); await laptop.plug()
+    cut.add('desklaptop')
+    desk.write('d1'); laptop.write('l1'); desk.write('d2'); laptop.write('l2')
+    await pass(20_000)
+    expect([desk.talk, laptop.talk]).toEqual([['d1', 'd2'], ['l1', 'l2']])
+    cut.clear()
+    await pass(AGAIN_MS)
+    for (const one of [desk, laptop]) expect(one.talk).toEqual(['d1', 'd2', 'l1', 'l2'])
+    expect(desk.told.filter((line) => 'shared' in line)).not.toHaveLength(0)
+  })
+
+  it('goes in pages when it is long, both ways at once', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    cut.add('desklaptop')
+    await desk.plug(); await laptop.plug()
+    // As a year of it lies there.
+    const words = (n: number) => Array.from({ length: 60 }, (_, i) => (n * 7919 + i * 104_729).toString(36)).join(' ')
+    const year = (of: Computer, name: string, count: number) => appendFileSync(join(of.folder, 'talk.jsonl'), Array.from({ length: count }, (_, i) => `{"on":"${of.chief!.me}","n":${i + 1},"w":"2026-12-29T03:00:00.000Z","t":"","heard":"${name}${i} ${words(i)}","said":""}\n`).join(''))
+    year(desk, 'd', 4_000); year(laptop, 'l', 2_000)
+    cut.clear()
+    sent = []
+    // The request from before was lost with the way there, and is not waited for.
+    desk.share.back('laptop')
+    for (let i = 0; i < 40 && laptop.talk.length < 6_000; i++) await quiet()
+    expect(laptop.talk).toHaveLength(6_000)
+    expect(desk.talk).toEqual(laptop.talk)
+    const bytes = desk.file('talk').length
+    expect(sent.length).toBeGreaterThan(2)
+    expect(sent.length).toBeLessThan(bytes / PAGE_BYTES + 5)
+    // A frame between two computers may be half a megabyte.
+    expect(Math.max(...sent.map((one) => one.bytes))).toBeLessThan(512 * 1024)
+  }, 60_000)
+
+  it('is said in no log line', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    await desk.plug()
+    desk.write('SECRET')
+    await pass(SOON_MS)
+    expect(laptop.lines).toEqual(['[chief] share: 1 lines from another computer'])
+    expect([...desk.lines, ...laptop.lines].join()).not.toMatch(/SECRET|desk|laptop/)
+  })
+})
+
+describe('the page', () => {
+  it('goes to a Chief that rests, and one that thinks keeps its own', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    await desk.plug()
+    await pass(1_000)
+    await laptop.plug()
+    laptop.chief!.writePage('from the laptop, which thinks')
+    laptop.share.wrote()
+    await pass(SOON_MS)
+    expect(desk.chief!.page()!.text).toBe('from the laptop, which thinks')
+    await pass(5_000)
+    desk.chief!.writePage('from the desk')
+    desk.share.wrote()
+    await pass(SOON_MS)
+    expect(laptop.chief!.page()!.text).toBe('from the laptop, which thinks')
+  })
+})
+
+describe('the one that thinks', () => {
+  it('is the only one there is, at once', async () => {
+    const desk = new Computer('desk')
+    desk.share.proCame(); desk.run()
+    await quiet()
+    expect(desk.told).toEqual([{ thinks: true }])
+  })
+
+  it('is the one whose Pro came last, from where the one before had thought to, and back again', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    await desk.plug()
+    expect(desk.thinks).toBe(true)
+    desk.share.wrote('2026-12-29T02:59:00.000Z')
+    await pass(60_000)
+    await laptop.plug()
+    expect(laptop.told.filter((line) => 'thinks' in line)).toEqual([{ thinks: true, from: '2026-12-29T02:59:00.000Z' }])
+    expect(desk.thinks).toBe(false)
+    laptop.share.wrote('2026-12-29T03:01:00.000Z')
+    await pass(60_000)
+    desk.share.proCame()
+    await quiet()
+    expect(desk.told.findLast((line) => 'thinks' in line)).toEqual({ thinks: true, from: '2026-12-29T03:01:00.000Z' })
+    expect(laptop.thinks).toBe(false)
+  })
+
+  it('is over at once out of reach, and after 90 s without a word; it is never two that can hear each other', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    await desk.plug()
+    await pass(1_000)
+    await laptop.plug()
+    for (let s = 0; s < 600; s += 30) { await pass(HERE_MS); expect([desk.thinks, laptop.thinks]).toEqual([false, true]) }
+    laptop.isOn = false
+    await pass(OVER_MS - HERE_MS)
+    expect(desk.thinks).toBe(false)
+    await pass(HERE_MS * 2)
+    expect(desk.thinks).toBe(true)
+    laptop.isOn = true
+    desk.share.back('laptop')
+    await quiet()
+    expect([desk.thinks, laptop.thinks]).toEqual([false, true])
+    desk.share.gone('laptop')
+    expect(desk.thinks).toBe(true)
+  })
+
+  it('is the next one as soon as its Chief ends, and none waits for a word of it', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    await desk.plug()
+    await pass(1_000)
+    await laptop.plug()
+    laptop.share.chiefWent()
+    await quiet()
+    expect(desk.thinks).toBe(true)
+  })
+
+  it('is one of two whose Pros came in the same moment', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    desk.share.proCame(); laptop.share.proCame()
+    desk.run(); laptop.run()
+    await quiet(); await pass(HERE_MS)
+    expect([desk.thinks, laptop.thinks].sort()).toEqual([false, true])
+  })
+
+  it('waits for the others\' lines first: for the list of them, and no longer than ten seconds', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    await desk.plug()
+    desk.write('decided')
+    await pass(1_000)
+    laptop.isKnown = false
+    await laptop.plug()
+    expect(laptop.thinks).toBeUndefined()
+    laptop.isKnown = true
+    laptop.share.listed()
+    await quiet()
+    expect([laptop.thinks, laptop.talk]).toEqual([true, ['decided']])
+    const mini = new Computer('mini')
+    for (const other of [desk, laptop]) cut.add(`mini${other.id}`)
+    mini.share.proCame(); mini.run()
+    await pass(FIRST_MS - 100)
+    expect(mini.thinks).toBeUndefined()
+    await pass(200)
+    expect(mini.thinks).toBe(true)
+  })
+
+  it('remembers how far another had thought after its own start, with that computer off', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    await desk.plug()
+    desk.share.wrote('2026-12-29T02:59:00.000Z')
+    await pass(1_000)
+    desk.isOn = false
+    laptop.share.stop()
+    laptop.share = laptop.start()
+    await laptop.plug()
+    expect(laptop.told.findLast((line) => 'thinks' in line)).toEqual({ thinks: true, from: '2026-12-29T02:59:00.000Z' })
+  })
+})
+
+describe('a decision', () => {
+  const two = async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    await desk.plug()
+    await pass(1_000)
+    await laptop.plug()
+    return { desk, laptop }
+  }
+
+  it('is answered on one computer, and the other is told and gives none of its own', async () => {
+    const { desk, laptop } = await two()
+    expect(await desk.share.take('d1-aaa')).toBe(true)
+    expect(laptop.told.at(-1)).toEqual({ taken: 'd1-aaa' })
+    expect(await laptop.share.take('d1-aaa')).toBe(false)
+    expect(await laptop.share.take('d2-aaa')).toBe(true)
+    // The same again from where it was answered: a turn that is asked twice.
+    expect(await desk.share.take('d1-aaa')).toBe(true)
+  })
+
+  it('answered on both in the same moment goes from one, however far apart their clocks are', async () => {
+    for (const skew of [0, 5_000, -5_000]) {
+      const { desk, laptop } = await two()
+      laptop.skew = skew
+      const both = await Promise.all([desk.share.take('d1-aaa'), laptop.share.take('d1-aaa')])
+      expect(both.filter(Boolean)).toHaveLength(1)
+      net = []
+    }
+  })
+
+  it('stays answered for a computer whose clock is behind, and that has not had the line', async () => {
+    const { desk, laptop } = await two()
+    laptop.skew = -60_000
+    expect(await desk.share.take('d1-aaa')).toBe(true)
+    ;(laptop.share as unknown as { taken: Map<string, unknown> }).taken.clear()
+    expect(await laptop.share.take('d1-aaa')).toBe(false)
+  })
+
+  it('may be answered anywhere again when the words did not arrive, and not when they did', async () => {
+    const { desk, laptop } = await two()
+    await desk.share.take('d1-aaa')
+    desk.decide('d1-aaa', { sent: [{ agent: 'a', ok: false }] })
+    await pass(SOON_MS)
+    expect(await laptop.share.take('d1-aaa')).toBe(true)
+    await laptop.share.take('d2-aaa')
+    laptop.decide('d2-aaa', { how: 'said' })
+    await pass(SOON_MS)
+    expect(await desk.share.take('d2-aaa')).toBe(false)
+  })
+
+  it('is not held up by a computer that is not there, and is free again when the one that took it says nothing', async () => {
+    const { desk, laptop } = await two()
+    cut.add('desklaptop')
+    const from = Date.now(), taking = desk.share.take('d1-aaa')
+    await vi.advanceTimersByTimeAsync(TAKE_MS)
+    expect(await taking).toBe(true)
+    expect(Date.now() - from).toBe(TAKE_MS)
+    cut.clear()
+    await laptop.share.take('d3-aaa')
+    laptop.isOn = false
+    expect(await desk.share.take('d3-aaa')).toBe(false)
+    await pass(TAKEN_MS)
+    expect(await desk.share.take('d3-aaa')).toBe(true)
+  })
+
+  it('asks nobody where there is no other Chief at work', async () => {
+    const desk = new Computer('desk')
+    new Computer('mini')
+    await desk.plug()
+    sent = []
+    expect(await desk.share.take('d1-aaa')).toBe(true)
+    expect(sent).toEqual([])
+  })
+})
+
+describe('forget', () => {
+  it('goes to every computer, to one that was off when it is back, and nothing comes again', async () => {
+    const [desk, laptop, mini] = [new Computer('desk'), new Computer('laptop'), new Computer('mini')]
+    await desk.plug()
+    desk.write('SECRET'); desk.chief!.writePage('SECRET')
+    await pass(1_000)
+    mini.isOn = false
+    laptop.run()
+    await quiet()
+    new Book(desk.folder, () => Date.now()).forget()
+    expect(desk.chief!.isOver).toBe(true)
+    desk.share.wrote()
+    await pass(SOON_MS)
+    expect(laptop.talk).toEqual([])
+    expect(laptop.chief!.isOver).toBe(true)
+    expect(laptop.told.at(-1)).toEqual({ shared: true })
+    mini.isOn = true
+    desk.share.back('mini')
+    await quiet(); await pass(AGAIN_MS)
+    for (const one of net) expect(['talk', 'decisions'].map((kind) => one.file(kind)).join() + (new Book(one.folder).page()?.text ?? '')).not.toContain('SECRET')
+  })
+})
+
+describe('what is not a Chief\'s', () => {
+  it('a Harness from before this is asked once, and again when it is next back', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    laptop.isOld = true
+    await desk.plug()
+    desk.write('one')
+    await pass(AGAIN_MS * 2)
+    expect(sent).toHaveLength(1)
+    expect(desk.lines).toEqual(['[chief] share: a computer has no Chief to share with'])
+    laptop.isOld = false
+    desk.share.back('laptop')
+    await quiet()
+    expect(laptop.talk).toEqual(['one'])
+  })
+
+  it.each([
+    ['nothing', undefined], ['a word', 'chief'], ['no letters', { have: {} }], ['letters that are a path', { me: '../../..' }],
+    ['a decision taken with no time', { me: 'aaaaaaaa', take: { id: 'd1' } }], ['a decision with a name too long', { me: 'aaaaaaaa', take: { id: 'd'.repeat(50), w: '2026-12-29T03:00:00.000Z' } }],
+  ])('refuses %s', async (_what, payload) => {
+    const desk = new Computer('desk')
+    expect(await desk.share.heard('laptop', payload)).toEqual({ error: 'BAD_REQUEST' })
+  })
+
+  it('takes nothing out of a pack that is broken, or that opens to more than it may', async () => {
+    const desk = new Computer('desk'), { gzipSync } = await import('node:zlib')
+    for (const pack of ['no pack', gzipSync('no json').toString('base64'), gzipSync(' '.repeat(5 * 1024 * 1024)).toString('base64')]) {
+      expect(await desk.share.heard('laptop', { me: 'aaaaaaaa', have: {}, base: {}, pack })).toEqual({ error: 'NOT_TAKEN' })
+    }
+    expect(await desk.share.heard('laptop', { me: 'aaaaaaaa', pack: gzipSync('{"lines":{"talk":[1,{}]},"page":{"w":1}}').toString('base64') })).toMatchObject({ chief: { me: expect.any(String) } })
+    expect(desk.talk).toEqual([])
+  })
+
+  it('leaves no timer once stopped', async () => {
+    const [desk] = [new Computer('desk'), new Computer('laptop')]
+    await desk.plug()
+    desk.write('one')
+    desk.share.stop()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
