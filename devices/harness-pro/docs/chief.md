@@ -213,6 +213,9 @@ The person marks a step right or wrong; Chief is tested and trained on the marks
   their notices take (`notice_post` with `{"chief":{"watch":…}}`) over the paired relay of the `harness` verbs, sealed. Its
   devices process answers, reads the files while it is asked, and lets them go a minute after. What agents wrote is on no
   server, and is kept on no computer it was not on.
+- **From a complaint to its cause.** Of what the person marks wrong, code finds the step where it went wrong, from the traces
+  each kind leaves and from their note: misheard, not told what an agent had written, held by code, late, and else thought
+  wrong (`cause.ts`). They may say it was another; the mark keeps which, and who said so.
 - **Marks** go out as cases for the score and the training, a line each: `harness chief watch --cases`, or Export on the
   page (`MarkedCase` in `cli/src/chief/watch/protocol.ts`). `bring` there is what should have been.
 - `harness chief watch --json` prints each step whole as it comes, for an agent that follows Chief.

@@ -18,9 +18,17 @@ export function tookOf(heard: Brief, talks: Brief[], said: Brief): Took | null {
     if (had) had.ms += ms; else if (ms > 0) parts.push({ what, ms })
   }
   add('Your words made out', made)
+  // Begun on a pause: what it did before they were done, nobody waited for.
+  const early = Math.max(0, known - Date.parse(talks[0]?.at ?? heard.at))
+  let ahead = talks[0]?.early ? early : 0
   // What is said may be said before the model is done: no more is counted than there was.
   let left = between
-  const part = (what: string, ms: number): void => { const is = Math.min(Math.max(0, ms), left); left -= is; add(what, is) }
+  const part = (what: string, ms: number): void => {
+    const before = Math.min(Math.max(0, ms), ahead), is = Math.min(Math.max(0, ms) - before, left)
+    ahead -= before
+    left -= is
+    add(what, is)
+  }
   let asked = 0
   for (const run of talks.flatMap((talk) => talk.runs ?? [])) {
     if (asked++) { part('The model asked again', (run.waited ?? 0) + run.ms); continue }
@@ -32,5 +40,5 @@ export function tookOf(heard: Brief, talks: Brief[], said: Brief): Took | null {
   }
   add('Chief\'s own code', left)
   for (const { what, ms } of said.spent ?? []) add(what, ms)
-  return { ms: made + between + sum(said.spent ?? []), parts, ...(said.spent ? {} : { without: 'voice' as const }) }
+  return { ms: made + between + sum(said.spent ?? []), parts, ...(talks[0]?.early && early > 0 ? { early } : {}), ...(said.spent ? {} : { without: 'voice' as const }) }
 }

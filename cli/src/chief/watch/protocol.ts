@@ -19,14 +19,21 @@ export interface Brief {
   /** What each time the model was asked came to: for a look, whether it would bring it, and why. [tools]: how long they
    *  took of it. */
   runs?: Array<{ ms: number; waited?: number; first?: number; tokens?: number; failed?: string; bring?: boolean; why?: string; tools?: number }>
-  /** What the person or Chief said, of a step that is that. */
+  /** What the person or Chief said, of a step that is that: without the [tone] Chief says it in. */
   words?: string
+  tone?: string
+  early?: Step['early']
+  /** A look at the same words of an agent as an earlier one, which this names. */
+  again?: string
   spent?: Step['spent']
   /** The last line of what code did with it. */
   code?: string
   /** What the person said of it. */
-  mark?: { right: boolean; note?: string }
+  mark?: { right: boolean; note?: string; cause?: Mark['cause'] }
 }
+
+export type CauseKind = NonNullable<Mark['cause']>['what']
+export type Cause = Omit<NonNullable<Mark['cause']>, 'by'>
 
 export interface Filter { agent?: string; kinds?: StepKind[]; decision?: string; words?: string }
 
@@ -49,6 +56,8 @@ export interface WatchedAgent { id: string; name: string; engine: string; machin
 export interface Took {
   ms: number
   parts: Array<{ what: string; ms: number }>
+  /** What it had thought already, on a pause, before the person was done. */
+  early?: number
   /** How long its voice took is not written down: a step from before it was. */
   without?: 'voice'
 }
@@ -92,7 +101,7 @@ export interface Now {
   loading?: true
 }
 
-export interface MarkedStep extends Pick<Mark, 't' | 'step' | 'right' | 'note'> { brief?: Brief }
+export interface MarkedStep extends Pick<Mark, 't' | 'step' | 'right' | 'note' | 'cause'> { brief?: Brief }
 
 /** A marked step as brain/score.ts and training read it: a line of the export. */
 export interface MarkedCase {
@@ -103,6 +112,8 @@ export interface MarkedCase {
   t: string
   right: boolean
   note?: string
+  /** Where it went wrong. */
+  cause?: Mark['cause']
   /** What the model was told: [prompt] names its standing prompt. */
   prompt?: string
   in?: string
@@ -123,12 +134,13 @@ export type Ask =
   | { get: 'why'; agent: string }
   | { get: 'marks' }
   | { get: 'cases' }
-  | { mark: { step: string; right: boolean; note?: string } }
+  /** [cause]: the person says where it went wrong. */
+  | { mark: { step: string; right: boolean; note?: string; cause?: CauseKind } }
 
 export interface Answers {
   now: Now
   steps: { steps: Brief[]; more: boolean }
-  step: Step & { mark?: Brief['mark']; took?: Took }
+  step: Step & { mark?: Brief['mark']; took?: Took; again?: { step: string; why: string }; causes?: Cause[] }
   story: { decision?: Decision; steps: Brief[] }
   why: { agent: WatchedAgent; message?: { at: string; text: string }; look?: Answers['step'] }
   marks: MarkedStep[]
@@ -138,6 +150,7 @@ export interface Answers {
 export type Answer = Answers[keyof Answers] | { error: string }
 
 const KINDS = ['message', 'look', 'check', 'think', 'decision', 'touch', 'heard', 'talk', 'said', 'sent', 'page', 'rule', 'fault'] as const satisfies readonly StepKind[]
+const CAUSES: readonly CauseKind[] = ['misheard', 'not-told', 'thought', 'code', 'late']
 const WORDS = 500
 const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const short = (value: unknown): value is string => typeof value === 'string' && value.length <= WORDS
@@ -148,8 +161,9 @@ export function askIn(value: unknown): Ask | null {
   if (!object(value)) return null
   const { get, mark, filter = {}, before, limit } = value
   if (object(mark)) {
-    const { step, right, note } = mark
-    return short(step) && typeof right === 'boolean' && (note === undefined || typeof note === 'string') ? { mark: { step, right, ...(note !== undefined ? { note } : {}) } } : null
+    const { step, right, note } = mark, cause = CAUSES.find((one) => one === mark.cause)
+    return short(step) && typeof right === 'boolean' && (note === undefined || typeof note === 'string') && (mark.cause === undefined || cause)
+      ? { mark: { step, right, ...(note !== undefined ? { note } : {}), ...(cause ? { cause } : {}) } } : null
   }
   switch (get) {
     case 'now': case 'marks': case 'cases': return { get }

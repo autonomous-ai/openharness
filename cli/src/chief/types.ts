@@ -262,6 +262,8 @@ export interface Step {
   ms?: number
   /** Where that time went, in order, where the part that took it knows. */
   spent?: Array<{ what: string; ms: number }>
+  /** Of a `talk` begun on a pause, before they were done: `stood`, it was all they said; `dropped`, they went on. */
+  early?: 'begun' | 'stood' | 'dropped'
   kind: 'message' | 'look' | 'check' | 'think' | 'decision' | 'touch' | 'heard' | 'talk' | 'said' | 'sent' | 'page' | 'rule' | 'fault'
   /** What happened, in one plain line. */
   title: string
@@ -289,9 +291,9 @@ export type Trace = (step: (Omit<Step, 'id' | 'at'> & { at?: string; id?: undefi
 /**
  * What the person said of a step, a line of `marks.jsonl`: Chief is tested and trained on it. The newest line of a step
  * stands. The step itself goes after seven days, so the mark keeps it: [of], whole; of a decision also the looks it [came]
- * from and its record as it stood.
+ * from and its record as it stood. [cause]: where something wrong went wrong, as code found it or as the person said.
  */
-export interface Mark { t: string; step: string; right: boolean; note?: string; of?: Step; came?: Step[]; decision?: Decision }
+export interface Mark { t: string; step: string; right: boolean; note?: string; of?: Step; came?: Step[]; decision?: Decision; cause?: { what: 'misheard' | 'not-told' | 'thought' | 'code' | 'late'; step?: string; text: string; by: 'code' | 'person' } }
 
 export interface Brain {
   line(line: ChiefLine): void

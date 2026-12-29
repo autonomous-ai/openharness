@@ -38,6 +38,8 @@ const FILTERS = [
   ['Decisions', ['decision']], ['Looks', ['look', 'check']], ['Agents', ['message']], ['Talk', ['touch', 'heard', 'talk', 'said']], ['Sent', ['sent']], ['Think', ['think', 'page', 'rule']], ['Faults', ['fault']],
 ]
 const WENT_IN = { message: 'What the agent wrote', heard: 'What was heard', said: 'What was said', sent: 'What was sent', page: 'What it wrote down' }
+const EARLY = { begun: 'on a pause', stood: 'began early', dropped: 'dropped, they went on' }
+const CAUSES = { misheard: 'Misheard', 'not-told': 'Not told', thought: 'Thought wrong', code: 'Held by code', late: 'Late' }
 const PERSON = new Set(['touch', 'heard', 'said', 'sent'])
 const MARKABLE = new Set(['look', 'check', 'think', 'decision', 'talk', 'said', 'sent'])
 const PROMPTS = { 'think-look': 'the look', 'think-check': 'the check', 'think-still': 'the check of what still waits', think: 'Think', talk: 'Talk', second: 'the second thought' }
@@ -85,7 +87,7 @@ const bringing = (step) => step.runs?.filter((run) => run.bring).length ?? 0
 const underWay = (step) => (((step.kind === 'look' || step.kind === 'think' || step.kind === 'check' || step.kind === 'talk') && !step.runs && !step.code) || (step.kind === 'heard' && step.words === undefined)) && step.ms === undefined
   && (now?.chief === 'ready' || now?.chief === 'starting') && Date.now() - Date.parse(step.at) < 5 * 60_000
 /** What leaves the person alone: there is a lot of it, and it is told in one line. */
-const leaves = (step) => (step.kind === 'message' || (step.kind === 'heard' && step.words === undefined) || step.kind === 'page' || (step.kind === 'look' && bringing(step) < 2) || (step.kind === 'think' && !step.decision)) && !step.mark && !underWay(step)
+const leaves = (step) => (step.early === 'dropped' || step.kind === 'message' || (step.kind === 'heard' && step.words === undefined) || step.kind === 'page' || (step.kind === 'look' && bringing(step) < 2) || (step.kind === 'think' && !step.decision)) && !step.mark && !underWay(step)
 
 const passes = (step) => (!filter.agent || step.agent === filter.agent) && (!filter.kinds.length || filter.kinds.includes(step.kind)) && (!filter.decision || step.decision === filter.decision)
 
@@ -197,9 +199,10 @@ setInterval(() => { for (const one of document.querySelectorAll('#mind [data-sin
 const and = (names, most = 4) => { const all = [...new Set(names)], shown = all.slice(0, most), left = all.length - shown.length; return left ? `${shown.join(', ')} and ${left} more` : shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0] }
 
 /** How the time to its first word went, the longest first. */
-function tookSaid(took) {
+function tookSaid(took, said) {
   const most = took.parts.filter((one) => one.ms >= 100).sort((a, b) => b.ms - a.ms).slice(0, 3)
-  return h('p.took', h('b', took.without ? `It began to say it after ${took.ms < 1000 ? 'less than a second' : took1(took.ms)}` : `You heard it after ${took1(took.ms)}`), most.length > 0 && `: ${most.map((one) => `${one.what[0].toLowerCase()}${one.what.slice(1)} ${took1(one.ms)}`).join(', ')}`)
+  return h('p.took', h('b', took.without ? `It began to say it after ${took.ms < 1000 ? 'less than a second' : took1(took.ms)}` : `You heard it after ${took1(took.ms)}`), most.length > 0 && `: ${most.map((one) => `${one.what[0].toLowerCase()}${one.what.slice(1)} ${took1(one.ms)}`).join(', ')}`,
+    took.early >= 100 && `. It had begun ${took1(took.early)} before you were done`, '. ', said.mark ? markOf(said) : h('button.link', { id: 'was-wrong', onclick: () => { pressed = said.id; go('step', said.id) } }, 'Was it wrong?'))
 }
 const took1 = (ms) => `${(ms / 1000).toFixed(1)} s`
 
@@ -212,26 +215,31 @@ function drawMind() {
   const listens = doing.find((step) => step.kind === 'heard'), says = doing.find((step) => step.kind === 'said')
   // Its answer is on the other side. A thought that goes on behind one is not.
   const heard = exchange?.heard, answers = !exchange?.said && heard && Date.now() - Date.parse(heard.at) < 90_000
-  const behind = doing.filter((step) => step.kind === 'talk' && !answers)
+  const behind = doing.filter((step) => step.kind === 'talk' && !answers && !step.early)
   const line = (said, step) => h('li', h('span.beat'), h('span', said), ago(step.at))
   const last = thoughts[0]
   const left = h('div', h('h2', looks.length ? `Looking at ${count(looks.length, 'agent')}, three times each` : 'Thinking about'),
     h('ul.doing', looks.length > 0 && line(and(looks.map((step) => nameOf(step.agent))), looks[0]), [...others, ...behind].map((step) => line(step.title, step)),
       !looks.length && !others.length && !behind.length && h('li.idle', now.chief === 'starting' ? 'Reading your agents' : last ? `Nothing this moment. The last look was at ${when(last.at)}.` : 'Nothing yet. It looks when an agent stops.')),
     thoughts.length > 0 && h('ul.made', { 'aria-label': 'What it last made of an agent' }, thoughts.map((step) => h('li', h('button', { onclick: () => go('step', step.id), title: step.title }, pips(step.runs), h('span.name', nameOf(step.agent)), h('span.why', (step.runs.find((run) => run.bring === (bringing(step) >= 2) && run.why) ?? step.runs.find((run) => run.why))?.why ?? step.title))))))
-  const words = (step) => h('button.link', { onclick: () => go('step', step.id), style: { color: 'inherit' } }, `“${step.words ?? step.title}”`)
+  const words = (step) => [step.tone && toneOf(step.tone), h('button.link', { onclick: () => go('step', step.id), style: { color: 'inherit' } }, `“${step.words ?? step.title}”`)]
+  // A pause: these may be all their words, and it thinks on them already.
+  const paused = listens?.title.startsWith('They paused: ') && listens.title.slice('They paused: '.length), begun = doing.some((step) => step.early === 'begun')
   const right = h('div', h('h2', listens || answers || says ? 'Talking' : exchange ? `Last said, ${when((exchange.said ?? heard).at)}` : 'Talk'),
     listens || exchange ? h('dl.last',
-      listens ? [h('dt', 'You'), h('dd.live', h('span.beat.speech'), 'Listening', ' ', ago(listens.at))] : heard && [h('dt', 'You'), h('dd', words(heard))],
+      listens ? [h('dt', 'You'), h('dd.live', h('span.beat.speech'), paused ? `“${paused}” …` : 'Listening', ' ', ago(listens.at))] : heard && [h('dt', 'You'), h('dd', words(heard))],
+      listens && begun && [h('dt', 'Chief'), h('dd.live', h('span.beat'), 'Thinks on it already')],
       !listens && [h('dt', 'Chief'), exchange.said ? h('dd.chief', words(exchange.said)) : answers ? h('dd.live', h('span.beat'), 'Thinking of an answer', ' ', ago(new Date(Date.parse(heard.at) + (heard.ms ?? 0)).toISOString())) : h('dd.live', 'It said nothing.')])
       : h('p.soft', 'Nothing was said yet. Touch the light, or speak to it.'),
-    !listens && says && says.id === exchange?.said?.id ? h('p.took', says.spent ? 'It says it now.' : 'Its voice is being made.') : !listens && exchange?.took && tookSaid(exchange.took))
+    !listens && says && says.id === exchange?.said?.id ? h('p.took', says.spent ? 'It says it now.' : 'Its voice is being made.') : !listens && exchange?.took && tookSaid(exchange.took, exchange.said))
   mind.replaceChildren(left, right)
 }
 
 // --- The stream ---
 
 const markOf = (step) => step.mark && h(`span.marked.${step.mark.right ? 'yes' : 'no'}`, step.mark.right ? 'Right' : 'Wrong')
+/** The tone Chief says it in: for its voice, not a word of it. */
+const toneOf = (tone) => h('span.tone', { title: 'The tone it is said in' }, tone)
 const pips = (runs) => h('span.pips', { role: 'img', 'aria-label': `${runs.filter((run) => run.bring).length} of ${runs.length} would bring it`, title: `${runs.filter((run) => run.bring).length} of ${runs.length} would bring it` },
   runs.map((run) => (run.failed !== undefined ? h('span.pip.failed', '×') : h(run.bring ? 'span.pip.bring' : 'span.pip'))))
 
@@ -241,7 +249,7 @@ function row(step, { inside = false, date = false, open = () => go('step', step.
   return h(`button.row.${step.kind}${PERSON.has(step.kind) ? '.person' : ''}${leaves(step) ? '.quiet' : ''}${inside ? '.inside' : ''}${underWay(step) ? '.under-way' : ''}`,
     { onclick: open, 'data-step': step.id, 'aria-current': shown.step === step.id },
     h('time', { dateTime: step.at, title: new Date(step.at).toLocaleString() }, date ? when(step.at) : clock(step.at)), h('span.kind', KINDS[step.kind] ?? step.kind),
-    h('span.title', title, name && !title.includes(name) && h('span.who', ` · ${name}`)),
+    h('span.title', step.tone && toneOf(step.tone), title, name && !title.includes(name) && h('span.who', ` · ${name}`), step.again && h('span.who', ' · again'), step.early && h('span.who', ` · ${EARLY[step.early]}`)),
     h('span.side', step.kind === 'look' && step.runs?.length ? pips(step.runs) : null, step.ms !== undefined && h('span', took(step.ms)), markOf(step)))
 }
 
@@ -395,6 +403,14 @@ const judged = (run) => { const said = parsed(run.out ?? ''); return { ...run, s
 const ROWS = [
   ['Why', 'why'], ['Left open', 'asks'], ['If you are silent', 'if_silent'], ['Question', 'question'], ['Options', 'options'], ['Why that pick', 'pick_why'], ['Kind', 'kind'], ['It would say', 'spoken'], ['Facts', 'facts'],
 ]
+const SAY = /<\s*say\s*>([^]*?)(?:<\s*\/\s*say\s*>|$)/i
+const toned = (text) => { const found = /^\s*\[([a-z][a-z -]{1,24})\]\s*/i.exec(text); return found ? { tone: found[1].toLowerCase(), text: text.slice(found[0].length) } : { text } }
+/** What of its words is for the ear: what stands between <say> and </say>. The rest it thought, and stands there. */
+function spoken(out) {
+  const said = [...out.matchAll(new RegExp(SAY.source, 'gi'))].map(([, words]) => words.trim()).join(' ')
+  const { tone, text } = toned(said)
+  return text ? h('p', { style: { 'font-size': '18px' } }, tone && toneOf(tone), `“${text}”`) : h('p.faint', 'Nothing to be heard.')
+}
 function compare(runs) {
   const names = runs.map((_, i) => `Look ${i + 1}`)
   const cell = (run, key) => {
@@ -415,25 +431,49 @@ function compare(runs) {
 }
 
 let marksGoing = Promise.resolve()
+/** The step whose Wrong was pressed on another side of the page. */
+let pressed = ''
+
+/** Where something wrong went wrong: what code found first, and the others to choose from. */
+function causeBox(step, choose) {
+  const { mark, causes = [] } = step
+  if (!mark || mark.right) return null
+  const is = mark.cause ?? causes[0]
+  if (!is) return null
+  const of = causes.find((one) => one.what === is.what) ?? is
+  return h('section.cause', { 'aria-label': 'Where it went wrong' },
+    h('p', h('b', CAUSES[is.what]), h('span.soft', is.by === 'person' ? ' · as you say' : ' · as far as code can tell')),
+    h('p', of.text, ' ', of.step && of.step !== step.id && h('button.link', { onclick: () => go('step', of.step) }, 'Show the step')),
+    h('div.choose', { role: 'group', 'aria-label': 'Or was it' }, Object.entries(CAUSES).map(([what, name]) => h('button.chip', { 'aria-pressed': what === is.what, title: causes.find((one) => one.what === what)?.text, onclick: () => choose(what) }, name))))
+}
+
 function marking(step) {
   const { mark } = step
   const note = h('input', { id: 'note', type: 'text', placeholder: 'Why, for whoever fixes it', 'aria-label': 'Note', value: mark?.note ?? '', maxLength: 2000, hidden: !mark })
-  const say = async (right) => {
+  const cause = h('div.why-wrong')
+  const showCause = () => cause.replaceChildren(...[causeBox(step, (what) => say(false, what))].filter(Boolean))
+  const say = async (right, what) => {
     // First: with the person in the note, what comes meanwhile does not draw this again.
     if (note.hidden) { note.hidden = false; note.focus() }
     // As they said it, before the answer is back: the note that follows is about this. And one after another.
-    step.mark = { right, note: note.value }
+    step.mark = { ...step.mark, right, note: note.value }
     yes.setAttribute('aria-pressed', right); no.setAttribute('aria-pressed', !right)
-    const said = { step: step.id, right, note: note.value }
+    const said = { step: step.id, right, note: note.value, ...(what ? { cause: what } : {}) }
     const answer = await (marksGoing = marksGoing.catch(() => {}).then(() => ask({ mark: said }))).catch((error) => ({ error: error.message }))
     told.textContent = answer.error ?? 'Kept'
+    if (answer.error) return
+    const now = await ask({ get: 'step', id: step.id }).catch(() => ({}))
+    if (now.mark) { step.mark = now.mark; step.causes = now.causes }
+    showCause()
   }
   const yes = h('button.button.right', { id: 'right', 'aria-pressed': mark?.right === true, onclick: () => say(true) }, 'Right')
   const no = h('button.button.wrong', { id: 'wrong', 'aria-pressed': mark?.right === false, onclick: () => say(false) }, 'Wrong')
   const told = h('span.soft.small', { role: 'status' }, mark && 'Kept')
   note.addEventListener('change', () => say(step.mark?.right ?? true))
   note.addEventListener('keydown', (event) => { if (event.key === 'Enter') note.blur() })
-  return [yes, no, note, told]
+  showCause()
+  if (pressed === step.id) { pressed = ''; if (mark?.right !== false) setTimeout(() => say(false)) }
+  return { acts: [yes, no, note, told], cause }
 }
 
 function head(step, ...acts) {
@@ -448,16 +488,18 @@ function head(step, ...acts) {
 function parts(step) {
   const runs = (step.runs ?? []).map(judged), looks = runs.length > 1 || runs.some((run) => run.bring !== undefined)
   const out = [], key = step.id
-  if (step.in !== undefined) out.push(part(WENT_IN[step.kind] ?? 'What went in', step.prompt && `with the standing prompt of ${PROMPTS[step.prompt] ?? step.prompt}`, h('.card', whole(step.in, `${key} in`))))
+  const heardIn = step.kind === 'said' ? toned(step.in ?? '') : { text: step.in }
+  if (step.in !== undefined) out.push(part(WENT_IN[step.kind] ?? 'What went in', step.prompt && `with the standing prompt of ${PROMPTS[step.prompt] ?? step.prompt}`, h('.card', heardIn.tone && toneOf(heardIn.tone), whole(heardIn.text, `${key} in`))))
   if (runs.length) {
     const each = (run, i) => (looks && runs.length > 1 ? h('header.soft.small', `Look ${i + 1} · `, run.bring === undefined ? 'no answer' : run.bring ? 'bring it' : 'leave it') : null)
     const thought = runs.some((run) => run.thought)
-    out.push(part('What it thought', !thought && step.kind === 'talk' ? 'It answers at once, with no thinking first.' : 'It gave no thoughts.', thought && h('.columns', { style: { '--of': runs.length } }, runs.map((run, i) => h('.card', each(run, i), run.thought ? whole(run.thought, `${key} thought ${i}`, { raw: false, short: 900 }) : h('span.faint', 'Nothing'))))))
+    out.push(part('What it thought', !thought && (step.kind === 'talk' ? 'It answers at once, with no thinking first.' : 'It gave no thoughts.'), thought && h('.columns', { style: { '--of': runs.length } }, runs.map((run, i) => h('.card', each(run, i), run.thought ? whole(run.thought, `${key} thought ${i}`, { raw: false, short: 900 }) : h('span.faint', 'Nothing'))))))
     const tools = runs.flatMap((run) => run.tools ?? [])
     if (tools.length) out.push(part('What it used', count(tools.length, 'call'), h('.card', tools.map((tool, i) => h('details.tool', { open: openTexts.has(`${key} tool ${i}`), ontoggle: (event) => { if (event.target.open) openTexts.add(`${key} tool ${i}`); else openTexts.delete(`${key} tool ${i}`) } },
       h('summary', h('b', tool.name), ' ', h('span.soft', `${given(tool.in)} · ${took(tool.ms)}`)), h('h4.soft.small', 'Asked'), whole(tool.in, `${key} tool ${i} in`), h('h4.soft.small', 'Got'), whole(tool.out, `${key} tool ${i} out`))))))
-    out.push(part('What it wrote', runs.length === 1 ? runAbout(runs[0]) : null, h('.card', looks ? compare(runs) : runs.map((run, i) => [run.failed !== undefined && h('p', verdict(run)), run.out ? whole(run.out, `${key} out ${i}`) : run.failed === undefined && h('span.faint', 'Nothing')])),
-      looks && h('.more', h('button.link', { onclick: (event) => { const box = h('.columns', { style: { '--of': runs.length } }, runs.map((run) => h('.card.raw', run.out || '(nothing)'))); event.target.parentElement.replaceWith(box) } }, 'As written'))))
+    const speaks = step.kind === 'talk' && runs.some((run) => SAY.test(run.out ?? ''))
+    out.push(part(speaks ? 'What it said' : 'What it wrote', runs.length === 1 ? runAbout(runs[0]) : null, h('.card', looks ? compare(runs) : runs.map((run, i) => [runs.length > 1 && h('p.soft.small', `Asked ${i ? 'again' : 'first'} · ${runAbout(run)}`), run.failed !== undefined && h('p', verdict(run)), speaks ? spoken(run.out) : run.out ? whole(run.out, `${key} out ${i}`) : run.failed === undefined && h('span.faint', 'Nothing')])),
+      (looks || step.kind === 'talk') && h('.more', h('button.link', { onclick: (event) => { const box = h('.columns', { style: { '--of': runs.length } }, runs.map((run) => h('.card.raw', run.out || '(nothing)'))); event.target.parentElement.replaceWith(box) } }, 'As written'))))
   } else if (underWay(step)) out.push(part('What it thought', 'It is at it now.'))
   if (step.took) {
     const most = Math.max(...step.took.parts.map((one) => one.ms))
@@ -478,9 +520,13 @@ async function stepView(id) {
   const [step, story] = await Promise.all([ask({ get: 'step', id }), ask({ get: 'story', of: id })])
   if (step.error) return [h('.empty', h('h2', step.error), h('p', 'Steps are kept for seven days.'))]
   const others = story.steps?.filter((one) => one.id !== id) ?? []
+  const marks = MARKABLE.has(step.kind) && marking(step)
   shown.ids = new Set([id])
   return [
-    head(step, MARKABLE.has(step.kind) && marking(step), story.decision ? h('button.button', { onclick: () => go('story', story.decision.id) }, `Story of ${story.decision.id}`) : others.length > 0 && h('button.button', { onclick: () => go('story', id) }, 'Its story')),
+    head(step, marks && marks.acts, story.decision ? h('button.button', { onclick: () => go('story', story.decision.id) }, `Story of ${story.decision.id}`) : others.length > 0 && h('button.button', { onclick: () => go('story', id) }, 'Its story')),
+    marks && marks.cause,
+    step.again && h('p.began', 'It looks again. ', step.again.why, ' ', h('button.link', { onclick: () => go('step', step.again.step) }, 'The look before')),
+    step.early && h('p.began', { begun: 'It thinks on a pause: these may be all their words.', stood: 'It began on a pause, before they were done. That was all they said, so it stands.', dropped: 'It began on a pause, and they went on: what it made of it is dropped.' }[step.early]),
     ...parts(step),
     others.length > 0 && part('Before and after', null, h('.list', story.steps.slice(-40).map((one) => row(one)))),
   ]
@@ -569,10 +615,10 @@ function allView() {
 async function marksView() {
   const marks = await ask({ get: 'marks' })
   if (!marks.length) return [h('.head', h('h2', 'Marks')), h('.empty', h('h2', 'Nothing marked yet'), h('p', 'Open a look, a decision or an answer and say Right or Wrong. Chief is tested and trained on it.'))]
-  const wrong = marks.filter((mark) => !mark.right).length
+  const wrong = marks.filter((mark) => !mark.right), by = Object.keys(CAUSES).map((what) => [what, wrong.filter((mark) => mark.cause?.what === what).length]).filter(([, n]) => n)
   return [
-    h('.head', h('h2', `${count(marks.length, 'mark')}, ${wrong} wrong`), h('.acts', h('a.button', { href: 'marks.jsonl', download: 'chief-marks.jsonl', style: { 'text-decoration': 'none', color: 'inherit' } }, 'Export'))),
-    h('.list.part', marks.map((mark) => { const line = row({ kind: 'fault', title: 'A step no longer kept', at: mark.t, ...mark.brief, id: mark.step, mark }, { date: true }); if (mark.note) line.append(h('span.note', `“${mark.note}”`)); return line })),
+    h('.head', h('h2', `${count(marks.length, 'mark')}, ${wrong.length} wrong`), by.length > 0 && h('p.soft', by.map(([what, n]) => `${CAUSES[what]} ${n}`).join(' · ')), h('.acts', h('a.button', { href: 'marks.jsonl', download: 'chief-marks.jsonl', style: { 'text-decoration': 'none', color: 'inherit' } }, 'Export'))),
+    h('.list.part', marks.map((mark) => { const line = row({ kind: 'fault', title: 'A step no longer kept', at: mark.t, ...mark.brief, id: mark.step, mark }, { date: true }); if (mark.note || mark.cause) line.append(h('span.note', mark.cause && h('b', `${CAUSES[mark.cause.what]}${mark.note ? ': ' : ''}`), mark.note && `“${mark.note}”`)); return line })),
   ]
 }
 
@@ -583,14 +629,15 @@ const go = (view, id) => { location.hash = view === 'all' ? '#agents' : id ? `#$
 let drawing = 0
 async function drawDetail(again = false) {
   const detail = $('detail')
-  // Not under the person's hands.
-  if (again && (detail.querySelector('#note:focus') || (detail.querySelector('#find') === document.activeElement && document.activeElement) || !getSelection().isCollapsed)) return
+  // Not under the person's hands, also when they began while it was asked for.
+  const isHeld = () => again && (!!detail.querySelector('#note:focus, #find:focus') || !getSelection().isCollapsed)
+  if (isHeld()) return
   const turn = ++drawing, at = again ? detail.scrollTop : 0
   let inside
   try {
     inside = await ({ step: stepView, story: storyView, agent: agentView, marks: marksView }[shown.view] ?? allView)(shown.id)
   } catch (error) { inside = [h('.empty', h('h2', 'This could not be read'), h('p', error.message), h('button.button', { onclick: () => drawDetail() }, 'Try again'))] }
-  if (turn !== drawing) return
+  if (turn !== drawing || isHeld()) return
   detail.replaceChildren(h('button.button.back', { onclick: () => { location.hash = '' } }, 'Back'), ...inside.flat(Infinity).filter(Boolean))
   detail.scrollTop = at
 }

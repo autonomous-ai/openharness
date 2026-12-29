@@ -191,7 +191,7 @@ describe('marks', () => {
     let one = await watcher()
     for (const right of [true, false]) expect(await one.ask({ mark: { step: 'l', right, note: right ? '' : ' it was settled ' } })).toEqual({ ok: true })
     await one.ask({ mark: { step: 'd', right: false } })
-    expect((await ask<'steps'>(one, { get: 'steps' })).steps.find((step) => step.id === 'l')?.mark).toEqual({ right: false, note: 'it was settled' })
+    expect((await ask<'steps'>(one, { get: 'steps' })).steps.find((step) => step.id === 'l')?.mark).toMatchObject({ right: false, note: 'it was settled', cause: { by: 'code' } })
     rmSync(stepsFolder(folder), { recursive: true })
     one = await watcher()
     expect(await ask<'marks'>(one, { get: 'marks' })).toMatchObject([{ step: 'd', right: false }, { step: 'l', right: false, brief: { title: 'Looked' } }])

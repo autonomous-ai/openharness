@@ -59,7 +59,24 @@ export function makeSteps({ count = 300, now = Date.now(), over = 10 * 3_600_000
     }
     if (chance() > 0.995) put({ kind: 'fault', title: 'The model did not answer in time', agent: agent.id, from: [look], code: ['It is asked again in 5 seconds.'] }, 30_000)
   }
+  /** A minute of talk: a pause that was one, one that was not, and an answer that missed what an agent wrote. */
+  const talk = (): void => {
+    const agent = agents[4]!, spent = (spoke: number, made: number) => ({ ms: spoke + made, spent: [{ what: 'They spoke', ms: spoke }, { what: 'Their words made out', ms: made }] })
+    const voice = { ms: 3_900, spent: [{ what: 'Its voice made', ms: 640 }, { what: 'Sent to the Pro', ms: 210 }], code: ['they heard it to its end'] }
+    clock = now - 170_000
+    const wrote = put({ kind: 'message', title: `${agent.name} finished: The French pages go live on Thursday.`, agent: agent.id, in: 'The French pages go live on Thursday, once legal has read them. Nothing else is open.', code: ['It is looked at on its own now, three times side by side.'] })
+    const first = put({ kind: 'look', title: `Stopped looking at ${agent.name}`, agent: agent.id, from: [wrote], prompt: 'think-look', in: 'The French pages go live on Thursday.', ms: 2_100, runs: [], code: ['More was said to the agent in the meantime: it is looked at anew, with that.'] }, 500)
+    put({ kind: 'look', title: `Looked at ${agent.name}: nothing for them`, agent: agent.id, from: [wrote, first], prompt: 'think-look', in: 'The French pages go live on Thursday. The person: fine.', ms: 6_200, runs: [0, 1, 2].map(() => ({ out: '{"bring":false,"why":"The date is set and the person has seen it."}', ms: 6_000, tokens: 700 })), code: ['0 of 3 would bring it: it is left alone.'] }, 2_700)
+    const one = put({ kind: 'heard', title: 'They said: Are you online?', in: 'Are you online?', ...spent(1_300, 500) }, 60_000)
+    const quick = put({ kind: 'talk', title: 'Answered: They ask whether I run. <say>[cheerful] I am, and all twenty four agents answer.</say>', early: 'stood', from: [one], prompt: 'talk', in: 'They said: "Are you online?"\nAnswer in English, between <say> and </say>.', ms: 1_500, runs: [{ thought: 'They ask whether I run.', out: 'They ask whether I run. <say>[cheerful] I am, and all twenty four agents answer.</say>', ms: 1_400, first: 700, tokens: 2_100 }] }, 60_900)
+    put({ kind: 'said', title: 'Said: [cheerful] I am, and all twenty four agents answer.', in: '[cheerful] I am, and all twenty four agents answer.', from: [quick], ...voice }, 62_400)
+    const two = put({ kind: 'heard', title: 'They said: What is going on with the French pages, when do they go live?', in: 'What is going on with the French pages, when do they go live?', ...spent(4_100, 700) }, 90_000)
+    put({ kind: 'talk', title: 'Dropped: What is going on', early: 'dropped', from: [two], prompt: 'talk', in: 'They said: "What is going on"', ms: 900, runs: [{ out: '', ms: 900, failed: 'cancelled' }], code: ['They went on: "with the French pages, when do they go live?"'] }, 91_500)
+    const slow = put({ kind: 'talk', title: 'Answered: <say>[concerned] Nobody has said yet. Shall I ask docs links?</say>', from: [two], prompt: 'talk', in: 'They said: "What is going on with the French pages, when do they go live?"\nAnswer in English, between <say> and </say>.', ms: 5_200, runs: [{ thought: 'No line of the page speaks of a date. I should say that nobody has said.', out: '<say>[concerned] Nobody has said yet. Shall I ask docs links?</say>', ms: 5_100, waited: 60, first: 4_300, tokens: 3_300 }] }, 94_850)
+    put({ kind: 'said', title: 'Said: [concerned] Nobody has said yet. Shall I ask docs links?', in: '[concerned] Nobody has said yet. Shall I ask docs links?', from: [slow], ...voice }, 100_100)
+  }
   while (n < count) { clock += over / (count / 2.9); if (clock > now - 20_000) clock = now - 20_000; round() }
+  talk()
   // One is put off, so that the page has one to show.
   const later = decisions.at(-1)
   if (later) { decisions[decisions.length - 1] = { ...later, call: undefined, words: undefined, called: undefined, sent: undefined, outcome: undefined, how: 'later', until: new Date(now + 2 * 3_600_000).toISOString() } }
