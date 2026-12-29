@@ -18,7 +18,7 @@ import made_up
 import recall
 from dataset import NOW, known, messages, moment, moments, nearest, split, understood
 
-ZONE = "Asia/Ho_Chi_Minh"
+ZONE = "Asia/Tokyo"
 
 
 def person(count=200, seed=1):

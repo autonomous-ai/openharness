@@ -2,7 +2,7 @@
 the same held-out calls, on every card there is at once. It ends by itself, with one table.
 
     sweep.py quick                                             does it all work here: the smallest model, minutes
-    sweep.py sizes --zone Asia/Ho_Chi_Minh < decisions.jsonl   on a person's own, as they stood at three earlier moments
+    sweep.py sizes --zone Asia/Tokyo < decisions.jsonl   on a person's own, as they stood at three earlier moments
     sweep.py sizes | methods | rates | calls                   on three people who do not exist, 200 held out of each
 
 A person's newest fifth has no part in it: nightly.py judges by that, and what is chosen here must not be chosen by it.

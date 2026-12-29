@@ -1,6 +1,6 @@
 """Train an adapter that answers as the person did: a LoRA on an open Qwen, by TRL.
 
-    train.py decisions.jsonl --zone Asia/Ho_Chi_Minh --out adapter
+    train.py decisions.jsonl --zone Asia/Tokyo --out adapter
 """
 
 import argparse
@@ -95,7 +95,7 @@ def train(questions, zone, out, base=BASE, method="sft", rate=RATE, shown=SHOWN)
 def main():
     parser = argparse.ArgumentParser(description="Train an adapter on the older four fifths of a person's decisions.")
     parser.add_argument("decisions")
-    parser.add_argument("--zone", required=True, help="where the person lives, such as Asia/Ho_Chi_Minh")
+    parser.add_argument("--zone", required=True, help="where the person lives, such as Asia/Tokyo")
     parser.add_argument("--out", required=True)
     parser.add_argument("--base", default=BASE)
     parser.add_argument("--method", choices=METHODS, default="sft")

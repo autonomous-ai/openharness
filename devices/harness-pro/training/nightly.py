@@ -1,7 +1,7 @@
 """One person's night: learn from their decisions, and say what Chief's pick is to be made with: recalled, by their past calls
 beside the question, or trained, once that is better on the newest calls, which neither has seen.
 
-    nightly.py people/dee --zone Asia/Ho_Chi_Minh < decisions.jsonl
+    nightly.py people/kim --zone Asia/Tokyo < decisions.jsonl
 
 The folder is that person's alone. It keeps `adapter`, the best that was trained, and `runs.jsonl`, a line for each run. The
 decisions come in by standard input: the run works on its own copy, which is gone when it ends, however it ends. It prints
@@ -171,8 +171,8 @@ def night(folder, zone, base=None, decisions=sys.stdin.buffer, minutes=MINUTES, 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Learn from one person's decisions, given on standard input.")
-    parser.add_argument("folder", type=Path, help="the person's own, such as people/dee")
-    parser.add_argument("--zone", required=True, help="where the person lives, such as Asia/Ho_Chi_Minh")
+    parser.add_argument("folder", type=Path, help="the person's own, such as people/kim")
+    parser.add_argument("--zone", required=True, help="where the person lives, such as Asia/Tokyo")
     parser.add_argument("--base", help="another model than this computer's own")
     given = parser.parse_args()
     sys.exit(night(given.folder.resolve(), given.zone, given.base))

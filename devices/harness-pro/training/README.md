@@ -1,5 +1,9 @@
 # Chief's training
 
+**Chief uses recalling: their past calls beside the question, given to the model it has anyway.** No trained model was ever
+right more often, neither on one person's 51 calls nor on made-up people with 35 to 560 ([both tables](#past-calls-beside-the-question)),
+and it needs no server: so build none for one. This folder is what says so, and what would say when that changes.
+
 What Chief's pick is made with, for one person: by their past calls beside the question from the first day, and by a model
 of their own once that is right more often. The model learns from the decisions they made with
 [Chief](../docs/chief.md#learning): a LoRA adapter for each person on an open Qwen, made with Hugging Face TRL and PEFT. In
@@ -8,7 +12,7 @@ no Harness build.
 ```sh
 ./setup.sh                                          # once: all it installs is in home/
 home/venv/bin/python sweep.py quick                 # does it all work here
-home/venv/bin/python nightly.py people/dee --zone Asia/Ho_Chi_Minh < decisions.jsonl
+home/venv/bin/python nightly.py people/kim --zone Asia/Tokyo < decisions.jsonl
 home/venv/bin/python score.py decisions.jsonl       # how often Chief's own pick is their call; needs no card
 home/venv/bin/python dataset.py decisions.jsonl     # how many there are, and how they divide
 ```

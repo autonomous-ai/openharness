@@ -19,7 +19,7 @@ import sweep
 from dataset import read, split
 from score import CHIEF
 
-ZONE = "Asia/Ho_Chi_Minh"
+ZONE = "Asia/Tokyo"
 
 
 class Sweep(unittest.TestCase):

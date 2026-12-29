@@ -1,8 +1,8 @@
 """The pick with the person's own past calls beside the question, by a model that learned from none of them: asked without
 them, with the 16 most like the question, and with all of them, for the calls that sweep.py holds out.
 
-    recall.py --zone Asia/Ho_Chi_Minh < decisions.jsonl           Chief's own model, by ~/.config/harness/pro-relay.key
-    recall.py --zone Asia/Ho_Chi_Minh --here < decisions.jsonl    this computer's, on its card (model.py)
+    recall.py --zone Asia/Tokyo < decisions.jsonl           Chief's own model, by ~/.config/harness/pro-relay.key
+    recall.py --zone Asia/Tokyo --here < decisions.jsonl    this computer's, on its card (model.py)
     ... --newest                                                  by the newest fifth: once, when the way is chosen
 
 It keeps nothing, and what it prints has none of their words. Chief's own model needs no more than Python 3.12.
@@ -43,7 +43,7 @@ def recall(parts, zone, model, ways=WAYS):
 
 def main():
     parser = argparse.ArgumentParser(description="The pick with the person's own past calls beside the question.")
-    parser.add_argument("--zone", required=True, help="where the person lives, such as Asia/Ho_Chi_Minh")
+    parser.add_argument("--zone", required=True, help="where the person lives, such as Asia/Tokyo")
     parser.add_argument("--here", action="store_true", help="this computer's own model, on its card")
     parser.add_argument("--base", help="another model than this computer's own")
     parser.add_argument("--newest", type=int, nargs="?", const=0, help="by the newest fifth, once the way is chosen; or by so many, of made-up people")

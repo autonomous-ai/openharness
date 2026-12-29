@@ -17,7 +17,7 @@ import made_up
 import nightly
 from score import CHIEF, RECALLED
 
-ZONE = "Asia/Ho_Chi_Minh"
+ZONE = "Asia/Tokyo"
 HERE = Path(__file__).parent
 
 

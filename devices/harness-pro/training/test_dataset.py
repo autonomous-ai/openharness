@@ -11,7 +11,7 @@ from pathlib import Path
 import made_up
 from dataset import ANSWERED, ASKED, LEFT_OUT, messages, orders, read, split
 
-ZONE = "Asia/Ho_Chi_Minh"
+ZONE = "Asia/Tokyo"
 TYPES = Path(__file__).parents[3] / "cli/src/chief/types.ts"
 
 
@@ -162,7 +162,7 @@ class WhatIsRead(unittest.TestCase):
     def test_the_day_is_the_persons_own(self):
         """18:30 on a Thursday in London is Friday morning in Ho Chi Minh City."""
         [question], _ = reading([answered(t="2026-12-17T18:30:00Z")])
-        self.assertIn("When: Friday 01:30", messages(question.asked, ZONE)[1]["content"])
+        self.assertIn("When: Friday 03:30", messages(question.asked, ZONE)[1]["content"])
         self.assertIn("When: Thursday 18:30", messages(question.asked, "Europe/London")[1]["content"])
 
     def test_a_long_decision_stays_short(self):

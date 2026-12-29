@@ -1,7 +1,7 @@
 """How often a pick is the person's call, on decisions it has never seen, beside what needs no model at all.
 
     score.py decisions.jsonl                                                    Chief's own pick
-    score.py decisions.jsonl --zone Asia/Ho_Chi_Minh --adapter adapter          and an adapter's
+    score.py decisions.jsonl --zone Asia/Tokyo --adapter adapter          and an adapter's
 """
 
 import argparse
@@ -106,7 +106,7 @@ def unseen(held, trained):
 def main():
     parser = argparse.ArgumentParser(description="How often a pick is the person's call.")
     parser.add_argument("decisions")
-    parser.add_argument("--zone", help="where the person lives, such as Asia/Ho_Chi_Minh")
+    parser.add_argument("--zone", help="where the person lives, such as Asia/Tokyo")
     parser.add_argument("--adapter", action="append", default=[], help="an adapter to score, or several")
     parser.add_argument("--before", action="store_true", help="and its model without it, as it was before it learned")
     parser.add_argument("--recalled", action="store_true", help="and the pick with their past calls beside the question: Chief's, where it made one so, else this model's before it learned")
