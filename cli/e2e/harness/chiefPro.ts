@@ -10,6 +10,7 @@
  * its own version inside it held to the offer's (firmware/main/sys/fw_update.c), then it starts again on the new one.
  */
 import { createHash } from 'node:crypto'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { heardClip } from '../../src/cable/__fixtures__/heardClip.js'
 import { CableType } from '../../src/cable/cableFrame.js'
 import { until } from './daemon.js'
@@ -27,6 +28,10 @@ const MAX_CLIP = 16 * 32_000
 /** Sound in hand from which the speaker begins, a quarter of a second, and how long it stands still for more before the clip is over. */
 const BEGINS = 8_000
 const DRY_MS = 3_000
+/** A pause this long ends what the person says to Chief, and one of the first length is told, as it may (firmware/main/app/pro_app.c
+ *  CHIEF_PAUSE_MS, CHIEF_HUSH_MS). */
+const PAUSE_MS = 1_050
+const HUSH_MS = 450
 
 export interface Heard {
   id: number
@@ -77,7 +82,7 @@ export class ChiefPro {
   private readonly over = new Set<number>()
   /** When the person's last words ended, until an answer to them begins. */
   private asked = 0
-  /** For each answer, how long the person waited: from the end of their words to its first sound, in ms. */
+  /** For each answer, how long the person waited: from their last word to its first sound, in ms. */
   readonly waits: number[] = []
   private uploads = 0
   private isNumbered = false
@@ -164,6 +169,28 @@ export class ChiefPro {
     this.release(uploadId)
     return uploadId
   }
+  /** As `speak`, and as long as a real Pro takes: only a pause tells it that a word was their last, and the microphone is open
+   *  through it. [stops]: how long they stop on the way, for each time they do. */
+  async speakOut(...stops: number[]): Promise<string> {
+    const uploadId = this.press()
+    let last = Date.now()
+    for (const stop of [...stops, PAUSE_MS]) {
+      let isTold = false
+      for (let ms = 50; ms <= stop; ms += 50) {
+        await sleep(Math.max(0, last + ms - Date.now()))
+        this.dial.audio(Buffer.alloc(50 * 32))
+        if (ms < HUSH_MS || isTold) continue
+        isTold = true
+        this.dial.send({ t: 'chief.control', op: 'pause', id: 0 })
+      }
+      if (stop === PAUSE_MS) break
+      for (const frame of heardClip()) this.dial.audio(frame)
+      if (isTold) this.dial.send({ t: 'chief.control', op: 'resume', id: 0 })
+      last = Date.now()
+    }
+    this.release(uploadId, last)
+    return uploadId
+  }
   /** The microphone opens, and what it hears goes out. */
   press(): string {
     const uploadId = `chief-${++this.uploads}`
@@ -172,10 +199,11 @@ export class ChiefPro {
     for (const frame of heardClip()) this.dial.audio(frame)
     return uploadId
   }
-  release(uploadId: string): void {
+  /** The note ends. [last]: when their last word was. */
+  release(uploadId: string, last = Date.now()): void {
     this.recording = false
     this.thinking = 'voice'
-    this.asked = Date.now()
+    this.asked = last
     this.dial.send({ t: 'voice.end', uploadId })
   }
 
@@ -236,7 +264,7 @@ export class ChiefPro {
     const { id, answer, listen } = message
     if (!Number.isSafeInteger(id) || (id as number) <= 0) { this.broken.push(`chief.say id ${JSON.stringify(id)}`); return }
     // The same clip once more, before its last frame: only whether the microphone opens after it is new.
-    if (this.clip?.id === id) {
+    if (this.clip && this.clip.id === id) {
       if (this.clip.landed) this.broken.push(`chief.say ${id as number} once more, after its last frame`)
       this.clip.listen = listen === true
       return
