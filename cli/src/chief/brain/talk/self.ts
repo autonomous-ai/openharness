@@ -11,7 +11,7 @@ import { isNear } from '../opening.js'
 import { inWords } from '../picking.js'
 import { aloud, backSaid_, SAID, saysUnseen, sayable, withoutClaims } from '../speech.js'
 import type { Stands } from '../brief.js'
-import type { Answering, Talking } from './talking.js'
+import { heardFirst, type Answering, type Talking } from './talking.js'
 
 /** What they asked is old after an hour. */
 const OLD_MS = 60 * 60_000
@@ -64,7 +64,7 @@ export function openSelf(talk: Talking): Self {
     const { text: told } = talk.brief.compose(turn, { past: talk.past, unheard: talk.unheard, tongue, behind: talk.behind() })
     const step = talk.trace({ kind: 'talk', title: `The model answers again, and they had asked: ${heard}`, prompt: 'talk', in: told })
     try {
-      const reply = await talk.session.ask(told, { timeoutMs: talk.limits.answer, signal: stop.signal })
+      const reply = await talk.session.ask(told, { timeoutMs: talk.limits.answer, signal: stop.signal, begins: heardFirst(tongue) })
       const said = sayable(withoutClaims(talk.feelings.words(aloud(reply.run?.out ?? reply.text).said ?? '')).text, 240), isNews = said !== '' && !saysUnseen(said)
       asked = undefined
       if (isNews) late = { heard, said, tongue }

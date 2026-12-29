@@ -4,7 +4,8 @@
  * question says what happens. `say X` answers X, `slow` begins and waits to be interrupted, `deaf` hears no interrupt,
  * `die` ends the process, `fail` is a model's error, `long` a conversation past its room, `holds N` counts N tokens,
  * `env NAME` and `args` show how it was started, `use X` thinks, uses a tool that answers X, and says so, `both X` says X in
- * the same breath as it calls a tool.
+ * the same breath as it calls a tool. `muse X` writes X, then a thousand tokens of its thoughts, seventy a second, until it is
+ * interrupted: what it had written stands in the conversation then, as with 2.1.358.
  */
 import { createInterface } from 'node:readline'
 
@@ -13,6 +14,8 @@ const event = (one) => out({ type: 'stream_event', event: one })
 const result = (more) => out({ type: 'result', subtype: 'success', is_error: false, terminal_reason: 'completed', ...more })
 let open = false
 let asked = 0
+let musing
+const THOUGHT = 'They said that somebody else decides this. That is an answer to what waits, so I should think about which tool to call. '
 
 const answer = (text, tokens = 10) => {
   event({ type: 'message_start', message: { usage: { input_tokens: tokens, output_tokens: 1 } } })
@@ -25,9 +28,15 @@ const answer = (text, tokens = 10) => {
 createInterface({ input: process.stdin }).on('line', (line) => {
   const message = JSON.parse(line)
   if (message.type === 'control_request') {
-    if (open !== 'slow') return
+    if (open !== 'slow' && !musing) return
     open = false
     out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id } })
+    if (musing) {
+      clearInterval(musing.timer)
+      out({ type: 'assistant', message: { content: [{ type: 'text', text: musing.wrote }] } })
+      out({ type: 'user', message: { content: [{ type: 'text', text: '[Request interrupted by user]' }] } })
+      musing = undefined
+    }
     out({ type: 'result', subtype: 'error_during_execution', is_error: true, terminal_reason: 'aborted_streaming' })
     return
   }
@@ -58,6 +67,21 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     event({ type: 'content_block_delta', delta: { type: 'text_delta', text } })
     event({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 5 } })
     answer('It said no.')
+  } else if (word === 'muse') {
+    const parts = `${text}${text && ' '}${THOUGHT.repeat(34)}`.match(/[^]{1,4}/g).slice(0, 1_000)
+    event({ type: 'message_start', message: { usage: { input_tokens: 10, output_tokens: 1 } } })
+    musing = { wrote: '', timer: setInterval(() => {
+      const part = parts.shift()
+      if (part === undefined) {
+        const { wrote } = musing
+        clearInterval(musing.timer)
+        musing = undefined
+        out({ type: 'assistant', message: { content: [{ type: 'text', text: wrote }] } })
+        return result({ result: wrote })
+      }
+      musing.wrote += part
+      event({ type: 'content_block_delta', delta: { type: 'text_delta', text: part } })
+    }, 14) }
   } else if (word === 'die') process.exitCode = 3, process.stdin.destroy()
   // As 2.1.358 tells it, 2.3 s after the ask: then two tries more, and its end after five seconds.
   else if (word === 'refused') out({ type: 'system', subtype: 'api_retry', attempt: 2, max_retries: 2, retry_delay_ms: 1146, error_status: 401, error: 'authentication_failed' })

@@ -49,6 +49,8 @@ export function sayable(text: string, most = MOST_LETTERS): string {
 
 const SAY = /<\s*say\s*>([^]*?)(?:<\s*\/\s*say\s*>|$)/giu
 const TAG = /<\s*\/?\s*say\s*\/?\s*>/giu
+/** Its thinking may name the marks themselves. */
+const NAMES_MARKS = /(?:between|inside|in|within|giữa) <\s*say\s*>[^<]{0,12}<\s*\/\s*say\s*>/giu
 /** A sentence that tells what to do, or what they may have meant: the model talks to itself. */
 const TO_ITSELF = /^(?:(?:ok(?:ay)?|so|hmm|well|wait|now)[,.]? )?(?:(?:i|we) (?:need|have|want|ought) to (?:ask|clarify|check|call|find|look|respond|answer|confirm|say|decide|determine|use)|(?:i|we) (?:should|must|could|can|will|['’]ll) (?:ask|clarify|call|respond|answer|use|probably|just|not)|let me (?:ask|check|look|think|see|clarify|call|search|find|confirm|try)|the (?:user|person|human)\b)|\bthe (?:user|person) (?:is|said|says|asked|asks|wants?|means?|might|may|could|seems)\b|\b(?:could|might|may) (?:just )?mean\b|\bclarifying question\b|\b(?:call|calling|use|using) (?:the )?(?:tool|decide|tell|search|read_agent|later|remember)\b|người dùng|(?:mình|tôi|em) (?:cần|phải|nên) (?:hỏi|kiểm tra|xem|gọi|trả lời)|^để (?:tôi|mình|em) (?:hỏi|kiểm tra|xem|tìm|nghĩ)/iu
 /** It has no marks, and begins with a feeling: then all of it is the answer. Its thinking never begins so (Qwen, 2026-12-29). */
@@ -62,10 +64,21 @@ const isSentence = (words: string): boolean => /\p{L}/u.test(words) && (/[.!?…
 export function aloud(text: string): { said?: string; aside: string } {
   if (isFelt(text)) return aloud(`<say>${text}</say>`)
   // Its thinking may name the marks themselves ("between <say> and </say>"): what stands between those is no sentence.
-  const marked = [...text.replace(/(?:between|inside|in|within|giữa) <\s*say\s*>[^<]{0,12}<\s*\/\s*say\s*>/giu, ' ').matchAll(SAY)].map(([, words]) => words.replace(TAG, ' ').trim()).filter((words) => words === '' || isSentence(words))
+  const marked = [...text.replace(NAMES_MARKS, ' ').matchAll(SAY)].map(([, words]) => words.replace(TAG, ' ').trim()).filter((words) => words === '' || isSentence(words))
   const all = sentences(marked.join(' '))
   const itself = all.filter((one) => TO_ITSELF.test(one.replace(/^\[[^\]]*\]\s*/, '')) && !one.endsWith('?'))
   return { ...(marked.length > 0 && { said: itself.length ? all.filter((one) => !itself.includes(one)).join(' ') : marked.join(' ').trim() }), aside: [text.replace(SAY, '\n').replace(TAG, ' ').trim(), ...itself].filter(Boolean).join('\n').replace(/\n{3,}/g, '\n\n') }
+}
+
+/** Some forty tokens, half a second of its writing. */
+const ASIDE_LETTERS = 160
+/** No answer is as long as that. */
+const SAID_LETTERS = 500
+/** What it has written so far is what it thinks, and not what they hear: `before` any of that, or `after` it. */
+export function strays(text: string): 'before' | 'after' | undefined {
+  if (isFelt(text)) return undefined
+  const its = text.replace(NAMES_MARKS, ' '), around = its.replace(SAY, (all) => (all.length > SAID_LETTERS ? all : ' ')).trim()
+  return around.length <= ASIDE_LETTERS ? undefined : /<\s*say\s*>[^]*?<\s*\/\s*say\s*>/iu.test(its) ? 'after' : 'before'
 }
 
 /** The sentences that stand whole between the marks while it is still writing: the last one may go on until the mark is closed. */

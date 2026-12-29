@@ -10,7 +10,7 @@ import { named } from '../names.js'
 import { inWords } from '../picking.js'
 import { SessionFailed } from '../session.js'
 import { askSaid, asksEither, backSaid, bareOption, bothSaid, heardSaid, offersToAsk, optionsSaid, questionsIn, SAID, sayable, tellSaid } from '../speech.js'
-import { BACK_LETTERS, inSay, type Talking, type Answering } from './talking.js'
+import { BACK_LETTERS, heardFirst, inSay, type Talking, type Answering } from './talking.js'
 
 /** A fact that is said by itself is no longer than this. */
 const FACT_LETTERS = 80
@@ -72,7 +72,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     const asking = `They were just asked: "${d.spoken}" They said: "${turn.heard}" ${what} At most ten words. Call no tool. Write it ${inSay(talk.tongue)}`
     const step = talk.trace({ kind: 'talk', title, from: [turn.step], prompt: 'talk', in: asking, decision: d.id })
     try {
-      const { said = '', run } = talk.hearRun(undefined, (await talk.session.ask(asking, { timeoutMs: talk.limits.quick, signal: turn.signal })).run)
+      const { said = '', run } = talk.hearRun(undefined, (await talk.session.ask(asking, { timeoutMs: talk.limits.quick, signal: turn.signal, begins: heardFirst(talk.tongue, undefined, 'write only the question') })).run)
       const question = questionsIn(sayable(talk.feelings.words(said)))
       const fits = question !== '' && question.length <= 2 * BACK_LETTERS && !wrongTongue(question, talk.tongue)
       talk.trace({ id: step, ...(run && { runs: [run], ms: run.ms }), code: [fits ? 'one short question: it is said' : 'no short question in their language: code says it'] })

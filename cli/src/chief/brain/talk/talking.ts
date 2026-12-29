@@ -10,8 +10,8 @@ import type { Notes } from '../notes.js'
 import type { Begun, Opening, Raised } from '../opening.js'
 import type { Reports } from '../report.js'
 import type { Reason, Second } from '../second.js'
-import type { Run, Session } from '../session.js'
-import type { Behind } from '../speech.js'
+import type { Begins, Run, Session } from '../session.js'
+import { strays, type Behind } from '../speech.js'
 import type { Clip, Voice } from '../voice.js'
 import type { StandsOn } from './stands.js'
 import type { Says } from './says.js'
@@ -40,6 +40,9 @@ export interface Limits {
 export const LIMITS: Limits = { word: 4_000, known: 10_000, looks: 8_000, answer: 25_000, quick: 2_500 }
 /** What every ask of the model ends in: nothing else of what it writes is spoken. */
 export const inSay = (tongue: Tongue): string => `in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, as <say>[feeling] …</say>.`
+/** What it writes begins with what they hear, or with a tool. Its thoughts are stopped, and it is told [what] to write instead. */
+export const heardFirst = (tongue: Tongue, told?: () => void, what = 'call a tool if they decided or gave an order, else answer'): Begins =>
+  ({ strays, else: `They hear none of that, and they are waiting. No more thoughts: ${what} ${inSay(tongue)}`, told })
 /** An option no longer than this is said back as it is. */
 export const BACK_LETTERS = 60
 /** Whether a decision still waits is asked of a model where something was written since, and for no longer than this. */

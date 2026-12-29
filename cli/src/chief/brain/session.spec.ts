@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openSession, SessionFailed, type Session, type SessionOptions } from './session.js'
+import { strays } from './speech.js'
 import { folder } from './testing/fakes.js'
 
 const CLAUDE = fileURLToPath(new URL('./testing/fakeClaude.mjs', import.meta.url))
@@ -37,6 +38,54 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     expect(second.text).toBe('2')
     expect(first.tokens).toBeGreaterThan(0)
     expect(fresh).toBe(0)
+  })
+
+  describe('that thinks in writing instead of answering', () => {
+    // "You want ...?" came sixteen seconds after they had spoken: a thousand tokens of its thoughts stood before it (2026-12-29).
+    const begins = (other: string, told?: () => void) => ({ strays, else: other, told })
+    it('is stopped after some forty tokens and answers within the same turn, a second later', async () => {
+      open()
+      await session.ask('say hi')
+      const since = Date.now(), heard: string[] = []
+      let first = 0, cut = 0
+      const { text, run } = await session.ask('muse', { begins: begins('say <say>[calm] Kim decides.</say>', () => { cut++ }), onText: (soFar) => { heard.push(soFar); if (soFar.startsWith('<say>')) first ||= Date.now() - since } })
+      expect([text, cut]).toEqual(['<say>[calm] Kim decides.</say>', 1])
+      expect(first).toBeGreaterThan(0)
+      expect(first).toBeLessThan(2_500)
+      // Whoever watches sees all of it, and how long the answer took from the ask on.
+      expect(run!.out).toMatch(/^They said that somebody else decides this[^]*<say>\[calm\] Kim decides\.<\/say>$/)
+      expect(run!.first).toBeGreaterThan(300)
+      expect((await session.ask('count')).text).toBe('4')
+      expect(logged.join()).toMatch(/talk: it thought in writing, and was stopped after \d+ ms/)
+      expect(logged.join()).not.toContain('somebody else')
+    })
+    it('gives nothing when it does so again: nobody waits a third time for it', async () => {
+      open()
+      const since = Date.now(), { text, run } = await session.ask('muse', { begins: begins('muse') })
+      expect([text, run!.strayed]).toEqual(['', true])
+      expect(Date.now() - since).toBeLessThan(4_000)
+      expect((await session.ask('say still here')).text).toBe('still here')
+    })
+    it('has its answer where the thoughts come after it', async () => {
+      open()
+      const since = Date.now(), { text } = await session.ask('muse <say>[calm] Kim decides.</say>', { begins: begins('say never') })
+      expect(text).toMatch(/^<say>\[calm\] Kim decides\.<\/say> They said/)
+      expect(Date.now() - since).toBeLessThan(2_500)
+      expect((await session.ask('count')).text).toBe('2')
+    })
+    it('is stopped as any other when it is no longer wanted, or takes too long', async () => {
+      open()
+      const over = new AbortController(), asked = failure(session.ask('muse', { begins: begins('slow', () => setTimeout(() => over.abort(), 50)), signal: over.signal }))
+      expect((await asked).kind).toBe('cancelled')
+      expect((await failure(session.ask('muse', { begins: begins('slow'), timeoutMs: 1_500 }))).kind).toBe('timeout')
+      expect((await session.ask('say still here')).text).toBe('still here')
+    })
+    it('writes on where nothing is said of how it begins, as Think does', async () => {
+      open()
+      const parts: string[] = [], cut = new AbortController()
+      await failure(session.ask('muse', { signal: cut.signal, onText: (soFar) => { parts.push(soFar); if (soFar.length > 400) cut.abort() } }))
+      expect(parts.at(-1)!.length).toBeGreaterThan(400)
+    })
   })
 
   it('tells whoever watches all it has written so far, over its tools', async () => {

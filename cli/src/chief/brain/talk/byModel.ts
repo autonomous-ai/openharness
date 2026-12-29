@@ -9,7 +9,7 @@ import { inWords } from '../picking.js'
 import { SessionFailed, type Run } from '../session.js'
 import { aloud, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, MORE, MOST_LETTERS, notPlain, offersToAsk, once, optionsSaid, plainest, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, tellSaid, tellsNothingNew, whichSaid, wholeSoFar, withoutClaims } from '../speech.js'
 import { loudness } from '../volume.js'
-import { BACK_LETTERS, inSay, STILL_MS, type Talking, type Answering } from './talking.js'
+import { BACK_LETTERS, heardFirst, inSay, STILL_MS, type Talking, type Answering } from './talking.js'
 
 /** Past the devices' own bound on a delivery: an agent that is slow to take it is waited for. */
 const DELIVERY_MS = 130_000
@@ -117,13 +117,17 @@ export function openByModel(talk: Talking): ByModel {
       turn.words = first
       talk.begin(turn, first, { put: itsView(first) })
     }
-    const ask = async (words: string): Promise<{ text: string; claimed: boolean; isMarked: boolean }> => {
+    const ask = async (words: string): Promise<{ text: string; claimed: boolean; isMarked: boolean; isLost?: boolean }> => {
+      const begins = heardFirst(talk.tongue, () => {
+        turn.isWriting = false
+        code.push('it wrote what it thought instead of an answer: it was stopped, and told to answer')
+      })
       try {
-        const reply = await talk.session.ask(words, { timeoutMs: DELIVERY_MS, signal: AbortSignal.any([signal, turn.over.signal]), onText: (soFar, besideTool) => { turn.isWriting ||= soFar.trim() !== ''; early(soFar, besideTool) }, onWords: talk.trace.words?.(turn.step) })
+        const reply = await talk.session.ask(words, { begins, timeoutMs: DELIVERY_MS, signal: AbortSignal.any([signal, turn.over.signal]), onText: (soFar, besideTool) => { turn.isWriting ||= soFar.trim() !== ''; early(soFar, besideTool) }, onWords: talk.trace.words?.(turn.step) })
         const heardOf = reply.run ? hearRun(turn, reply.run).said : aloud(reply.text).said
         const said = withoutClaims(sayable(talk.feelings.words(heardOf ?? ''), 1_000), { acting: strict || turn.sent.length > 0, ordered: isStated && !turn.sent.length, sentBefore })
         for (const claim of said.out) code.push(`took out "${claim}": ${turn.sent.length ? 'what became of it is said by code' : 'nothing was sent or done'}`)
-        return { claimed: said.claimed, text: /^[\s.–—-]*$/.test(said.text) ? '' : said.text, isMarked: heardOf !== undefined }
+        return { claimed: said.claimed, text: /^[\s.–—-]*$/.test(said.text) ? '' : said.text, isMarked: heardOf !== undefined, isLost: reply.run?.strayed }
       } catch (error) {
         if (error instanceof SessionFailed) hearRun(turn, error.run)
         if (turn.over.signal.aborted && !signal.aborted && error instanceof SessionFailed && error.kind === 'cancelled') throw new SessionFailed('timeout', error.given, error.run)
@@ -150,7 +154,8 @@ export function openByModel(talk: Talking): ByModel {
       code.push('Claude Code ended in the middle: a new one was told everything, and asked again')
       reply = await ask(talk.brief.compose(turn, { ...talked(), unheard: talk.past.slice(-EXCHANGES) }).text)
     }
-    if (!reply.isMarked && !turn.spoken && !did() && !acting) {
+    // Told so already, it only thought on: what code knows comes sooner.
+    if (!reply.isMarked && !reply.isLost && !turn.spoken && !did() && !acting) {
       talk.log('talk: the model marked nothing to be heard')
       code.push('it marked nothing to be heard, so nothing of it is: it is asked once more')
       reply = await ask(`They heard nothing: only what is written as <say>[feeling] …</say> is spoken. Write your answer again ${inSay(talk.tongue)}`)

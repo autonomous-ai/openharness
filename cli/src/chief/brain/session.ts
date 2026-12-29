@@ -6,7 +6,8 @@
  * - `--bare` reads no keychain, hooks, plugins or CLAUDE.md, and leaves out the block about this computer ("# Environment",
  *   how to use curl) that otherwise goes to the model in the middle of the conversation. Start to first request: 110 ms.
  * - A turn costs 3 to 5 ms beyond the model's own time, so a session held open is as fast as the API.
- * - `interrupt` on stdin ends a turn within 2 ms, in the middle of an answer or of a tool, and the conversation goes on.
+ * - `interrupt` on stdin ends a turn within 2 ms, in the middle of an answer or of a tool, and the conversation goes on. What it
+ *   had written stays in it, and the next question is at the model 17 ms later.
  */
 import type { ChildProcess } from 'node:child_process'
 import { readdirSync, rmSync, statSync } from 'node:fs'
@@ -50,11 +51,26 @@ export interface AskOptions {
   timeoutMs?: number
   /** Aborted, the turn is stopped and `ask` rejects at once. */
   signal?: AbortSignal
+  /** How its answer has to begin. */
+  begins?: Begins
   /** What it has written so far, each time it writes more. [besideTool]: it calls a tool in the same breath, whose answer it
    *  has not seen yet: "Sent. Site opens it now." */
   onText?: (soFar: string, besideTool: boolean) => void
   /** All it has thought and written so far in this answer, for someone who watches. */
   onWords?: (soFar: string) => void
+}
+
+/**
+ * It thinks in writing where it is not given room to think, up to the 1,000 tokens it may write, and is then told to go on: in six of
+ * the 68 answers of a day, "Let me look." and up to sixteen seconds of nothing (2026-12-29).
+ */
+export interface Begins {
+  /** Whether what it wrote so far is what it thinks: `before` any answer, or `after` it. */
+  strays(soFar: string): 'before' | 'after' | undefined
+  /** What it is told then, once: the answer alone. */
+  else: string
+  /** It was stopped, and told so. */
+  told?: () => void
 }
 
 /** A turn as the person may watch it (Step): all the model thought, called and wrote, not its last words alone. */
@@ -176,6 +192,10 @@ interface Turn {
   text: string
   onText?: AskOptions['onText']
   onWords?: (soFar: string) => void
+  begins?: Begins
+  /** It thought in writing, and is stopped for that; and how often it was. */
+  strays?: 'before' | 'after'
+  strayed: number
   /** All it thought and wrote so far, kept for [onWords] alone. */
   live: string
   isNew?: boolean
@@ -306,11 +326,18 @@ export function openSession(options: SessionOptions): Session {
         from.tokens += event.usage?.output_tokens ?? 0
       } else if (event?.type === 'content_block_start' && event.content_block?.type === 'tool_use') {
         if (turn) turn.usesTool = true
-      } else if (event?.type === 'content_block_delta' && event.delta?.type === 'text_delta' && turn && !turn.settled) {
+      } else if (event?.type === 'content_block_delta' && event.delta?.type === 'text_delta' && turn && !turn.settled && !turn.strays) {
         turn.first ??= Date.now()
         turn.said += event.delta.text
         turn.onText?.(turn.said, turn.usesTool)
         grew(turn, event.delta.text)
+        // Beside a tool it has done something: that is heard whole.
+        const strays = turn.settled || turn.usesTool ? undefined : turn.begins?.strays(turn.said)
+        if (strays) {
+          log(`${name}: it thought in writing, and was stopped after ${Date.now() - turn.since} ms`)
+          turn.strays = strays
+          interrupt(from)
+        }
       } else if (event?.delta?.type === 'thinking_delta' && turn && !turn.settled) grew(turn, event.delta.thinking)
     } else if (message.type === 'assistant' || message.type === 'user') {
       from.letters += JSON.stringify(message.message?.content ?? '').length
@@ -356,6 +383,21 @@ export function openSession(options: SessionOptions): Session {
     // A server that counts no tokens still fills: about three letters each, in any language.
     const tokens = Math.max(from.tokens, Math.round(from.letters / 3))
     const took = Date.now() - done.since
+    if (done.strays && !done.settled) {
+      const { strays, begins } = done
+      if (strays === 'before' && done.strayed++ === 0 && claude === from) {
+        Object.assign(done, { strays: undefined, said: '', usesTool: false, first: undefined })
+        turn = done
+        begins!.told?.()
+        // What is told may have ended it.
+        if (!done.settled) give(from, begins!.else)
+        else turn = null
+        return turn ? undefined : next()
+      }
+      failures = 0
+      options.took?.(true)
+      done.settle({ text: strays === 'after' ? done.said : '', tokens, run: runOf(done, { tokens, ...(strays === 'before' && { strayed: true }) }) })
+    }
     if (!done.settled) {
       const failed = result.is_error === true || typeof result.result !== 'string'
       failures = failed ? failures + 1 : 0
@@ -383,32 +425,41 @@ export function openSession(options: SessionOptions): Session {
     }
     turn = asked
     asked.since = Date.now()
-    claude!.letters += asked.text.length
-    write(claude!, { type: 'user', message: { role: 'user', content: asked.text } })
+    give(claude!, asked.text)
+  }
+  const give = (to: Claude, text: string): void => {
+    to.letters += text.length
+    write(to, { type: 'user', message: { role: 'user', content: text } })
+  }
+  /** What it writes is not wanted: Claude Code is told to stop, and has a moment to. */
+  const interrupt = (at: Claude): void => {
+    write(at, { type: 'control_request', request_id: `stop-${Date.now()}`, request: { subtype: 'interrupt' } })
+    clearTimeout(stuck)
+    stuck = setTimeout(() => {
+      log(`${name}: a stopped turn did not end; Claude Code is started again`)
+      const lost = turn
+      turn = null
+      if (claude === at) replace()
+      lost?.settle('crashed')
+      next()
+    }, STOP_MS)
   }
 
-  /** Its reply is no longer wanted: Claude Code is told to stop, and has a moment to. */
+  /** Its reply is no longer wanted. */
   const stop = (asked: Turn, why: SessionFailure): void => {
     if (asked.settled) return
     asked.settle(why)
-    if (turn !== asked || !claude) return
-    const at = claude
-    write(at, { type: 'control_request', request_id: `stop-${Date.now()}`, request: { subtype: 'interrupt' } })
-    stuck = setTimeout(() => {
-      log(`${name}: a stopped turn did not end; Claude Code is started again`)
-      turn = null
-      if (claude === at) replace()
-      next()
-    }, STOP_MS)
+    // One that is stopped for what it wrote ends by that.
+    if (turn === asked && claude && !asked.strays) interrupt(claude)
   }
 
   start()
 
   return {
-    ask(text, { timeoutMs = ASK_MS, signal, onText, onWords } = {}) {
+    ask(text, { timeoutMs = ASK_MS, signal, onText, onWords, begins } = {}) {
       return new Promise<Reply>((resolve, reject) => {
         const asked: Turn = {
-          text, onText, onWords, live: '', usesTool: false, settled: false, since: 0, at: Date.now(), said: '', thought: [], wrote: [], tools: [], calls: new Map(),
+          text, onText, onWords, begins, strayed: 0, live: '', usesTool: false, settled: false, since: 0, at: Date.now(), said: '', thought: [], wrote: [], tools: [], calls: new Map(),
           settle(outcome) {
             if (asked.settled) return
             asked.settled = true
