@@ -94,10 +94,19 @@ export class FakeDevices implements Devices {
   }
   /** Whether the Pro takes a clip. */
   takes: (clip: ChiefClip) => boolean = () => true
+  /** Each piece as it came. [clips] has them whole, once their last piece is there. */
+  readonly pieces: ChiefClip[] = []
+  private going?: ChiefClip
   async say(clip: ChiefClip): Promise<boolean> {
     if (!this.takes(clip)) return false
-    this.clips.push(clip)
-    this.loud.push(this.level)
+    this.pieces.push(clip)
+    const { more, ...piece } = clip
+    const whole = this.going?.id === clip.id ? { ...piece, text: [this.going.text, piece.text].filter(Boolean).join(' ') } : piece
+    this.going = more ? whole : undefined
+    if (!more) {
+      this.clips.push(whole)
+      this.loud.push(this.level)
+    }
     this.wake()
     return true
   }

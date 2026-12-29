@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { behindSaid, countSaid, firstSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, withoutClaims, type Behind } from './speech.js'
+import { behindSaid, countSaid, firstSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, withoutClaims, type Behind, takesYes } from './speech.js'
+
+it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
+  for (const question of ['For the US only?', 'Drop the music?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhạc đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
+  for (const question of ['What would you like instead?', 'Which one, Site or Docs?', 'So which one?', 'If not that, what then?', 'How loud?', 'Keep it, or drop it?', 'Vậy muốn thế nào?', 'Cái nào?', 'Giữ hay bỏ?', 'What would you like to hear?']) expect(takesYes(question), question).toBe(false)
+})
 
 describe('what an agent took is said by code alone', () => {
   const always = ["I'm sending PM the go-ahead.", "I'll let the team know.", 'Got it, sending it now.', 'Will do.', 'Consider it done.', 'I am telling Docs now.', "Sure, I'll tell them.", "I'll stop it now.",

@@ -73,6 +73,21 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     console.log(`first sound ${after} ms after the end of speech, of our own making`)
   })
 
+  it('begins to speak with its first sentence, while the model still writes the rest', async () => {
+    failure(world)
+    const words = 'The page is live. Two checks still fail on phones, and both are about the keyboard there.'
+    story.hears.push({ when: /how is the page/i, answer: [words] })
+    // As slow as the real one: its first word, then a few letters at a time.
+    world.relay.pace = { firstMs: 500, lettersMs: 400 }
+    try {
+      const { text, after } = await answered('How is the page?')
+      expect(text).toBe(words)
+      const whole = 500 + Math.ceil(`<say>${words}</say>`.length / 24) * 400
+      console.log(`first sound ${after} ms after the end of speech, with an answer that took the model ${whole} ms to write`)
+      expect(after).toBeLessThan(whole - 500)
+    } finally { world.relay.pace = { firstMs: 0, lettersMs: 0 } }
+  })
+
   it('brings one decision, answers a question about it, and gives the agent the call once', async () => {
     failure(world)
     await asks(site, 'All 31 checks pass. The beta is ready. Should I open it tonight?', BETA)

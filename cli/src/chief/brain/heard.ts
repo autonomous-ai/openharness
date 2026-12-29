@@ -27,7 +27,8 @@ export function tongueOf(text: string, before: Tongue = 'en'): Tongue {
 export function wrongTongue(answer: string, tongue: Tongue): boolean {
   const words = plain(answer).split(' ').filter((word) => /\p{L}/u.test(word))
   const theirs = words.filter((word) => VIETNAMESE.test(word)).length
-  return words.length >= 4 && (tongue === 'en' ? theirs / words.length > 0.4 : theirs === 0)
+  // A few Vietnamese words can have no mark at all ("Site xong"); no English one has any.
+  return tongue === 'en' ? words.length >= 2 && theirs / words.length > 0.4 : words.length >= 4 && theirs === 0
 }
 
 const SOUNDS = set('uh um uhm umm hmm hm hmmm mm mmm ah oh er erm eh huh ờ à ơ ừm hừm ờm')
@@ -218,12 +219,14 @@ const BEGINS = new Set(('add allow always ask before begin bring build buy call 
   + 'để đợi chờ làm dùng bỏ giữ chỉ không đừng mở đóng xoá xóa thêm sửa đổi chuyển gửi bật tắt dừng chạy thử nhưng nếu khi sau trước cho cả lấy chọn hoãn dời viết đăng tạm cứ thôi').split(' '))
 const ALONE = /(?:^| )(?:today|tonight|tomorrow|now|later|morning|evening|noon|night|week|weekend|month|year|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december|\d+|one|two|three|four|five|six|seven|eight|nine|ten|twenty|hundred|thousand|percent|euros?|dollars?|hôm nay|tối nay|ngày mai|mai|tuần|tháng|năm|sáng|trưa|chiều|tối|thứ)(?= |$)/u
 /**
- * These words can be an answer to the question in one's own words. [about]: the question, its options, its facts, what its agent
- * works on. Without a word in common, and not begun as an answer or an order is, they were heard wrong or meant for another.
+ * Whether these words can be an answer to the question in one's own words. `plain`: they begin as an answer or an order does
+ * ("open it, but not in Europe"). `maybe`: they have a word in common with [about] (the question, its options, its facts, what its
+ * agent works on), or are a time or a number. Else they were heard wrong, or meant for another.
  */
-export function readsAsAnswer(words: string, about: string): boolean {
+export function readsAsAnswer(words: string, about: string): 'plain' | 'maybe' | undefined {
   const said = meant(words)
-  return said.length > 0 && (shares(words, about) || BEGINS.has(said[0]) || ALONE.test(` ${said.join(' ')}`))
+  if (!said.length) return undefined
+  return BEGINS.has(said[0]) ? 'plain' : shares(words, about) || ALONE.test(` ${said.join(' ')}`) ? 'maybe' : undefined
 }
 const FINAL = /(?:^| )(?:delete|drop|remove|erase|wipe|destroy|discard|overwrite|reset|pay|buy|spend|order|charge|refund|publish|ship|release|deploy|launch|merge|push|send|email|grant|revoke|share|sign|xoá|xóa|huỷ|hủy|mua|trả|thanh toán|phát hành|triển khai|công bố|gửi|đăng|cấp)(?= |$)/u
 /** It cannot be taken back, by its kind or by what the option says: it is done only when they heard all of it. */
@@ -363,6 +366,9 @@ const MORE = whole([
 ].join('|'))
 /** They want more of what was just said. */
 export const asksMore = (text: string): boolean => MORE.test(meant(text).join(' ')) || MORE.test(plain(text))
+const LONG = /\b(?:in (?:more |full )?detail|explain|walk me through|tell me everything|the whole (?:story|thing)|read (?:me |it |them |the )?(?:all|out|whole)|every (?:single )?one|list (?:them|all)|long version|elaborate)\b|(?:chi tiết|giải thích|kỹ hơn|rõ hơn|kể hết|đọc hết|tất cả|từng cái)/iu
+/** They asked for more than the sentence or two that an answer is. */
+export const wantsMore = (text: string): boolean => asksMore(text) || LONG.test(text.normalize('NFC'))
 /** What only those who build it say. */
 const BUILDERS = /\b(?:specs?|unit tests?|e2e|test suites?|branch(?:es)?|commits?|committed|merged?|merging|rebas(?:ed?|ing)|refactor(?:s|ed|ing)?|pull requests?|PRs?|repos?|repositor(?:y|ies)|CI|lint(?:er|ing)?|endpoints?|payloads?|schemas?|stack traces?|push(?:ed|ing)|TypeScript|APIs?|SDK|JSON|HTTP|regex|codebase)\b/g
 /** The words of [text] that only those who build it say, but for those the person says themselves. */

@@ -8,6 +8,7 @@ import { isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
 import { against, chooses, isBare, isRetry, isYesOrNo, misheard, nearest, optionOf, plain, readsAsAnswer, saysWhat, shares, theirWords, understood, within, type Put } from './heard.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, SURE } from './names.js'
+import { takesYes } from './speech.js'
 import { untraced } from './steps.js'
 
 export interface Sent {
@@ -158,6 +159,10 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       // "Try again" is about what they answered before, when no agent took it.
       if (asked && isRetry(words) && d.words !== undefined && d.sent !== undefined) return give(said.turn, d, d.call ?? null, { first: typeof d.call === 'number' ? d.options[d.call] : d.words, heard: d.words, words })
       // "Yes" to a question of Chief's own is that, whatever option the model takes it for: the agent gets both.
+      if (asked && said.turn.question && isYesOrNo(words) && !takesYes(said.turn.question)) {
+        said.turn.onUnclear?.(d)
+        return no(`"${words}" does not answer "${said.turn.question}" Nothing was sent. Ask them which they want, with the options.`)
+      }
       if (asked && said.turn.question && isYesOrNo(words)) return give(said.turn, d, null, { first: `"${said.turn.question}" ${words}`, heard: said.turn.heard, words, why: input.reason })
       // Their very words for one of the options stand over what the model made of them.
       const choice = asked ? understood(d, words, said.turn.put, said.turn.before, said.turn.isBack) : undefined
@@ -171,7 +176,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
         // The owner said "Drop the music", it was heard as "Trouble music on block", and that went to the agent (2026-12-29).
         const other = misheard(d.options, words)
         const near = async (): Promise<string> => (await reader.read(d.agent, { before: d.message + 1, limit: 6 })).map((message) => message.text.slice(0, 2_000)).join(' ')
-        if (other !== undefined || input.clear === false || !(readsAsAnswer(words, `${about} ${d.facts.join(' ')}`) || shares(words, await near()))) {
+        // A clear choice with a limit of theirs is clear, whatever the model doubts: "open it, but not in Europe".
+        const reads = readsAsAnswer(words, `${about} ${d.facts.join(' ')}`) ?? (shares(words, await near()) ? 'maybe' : undefined)
+        if (other !== undefined || reads === undefined || (reads === 'maybe' && input.clear === false)) {
           const option = other ?? nearest(d.options, words)
           said.turn.onUnclear?.(d, option)
           return no(`"${words}" is no answer that anyone can follow: it may have been heard wrong. Nothing was sent. ${option === undefined ? 'Ask them which they want.' : `Ask whether they mean "${d.options[option]}", as one short yes-or-no question in their language.`}`)

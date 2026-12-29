@@ -7,7 +7,7 @@ import { errorKind } from '../../lib/log.js'
 import type { ChiefAgent, Decision, Log, Reader } from '../types.js'
 import type { Decisions } from './decisions.js'
 import type { Turn } from './deliver.js'
-import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, content, leavesIt, type Tongue } from './heard.js'
+import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, content, leavesIt, wantsMore, type Tongue } from './heard.js'
 import { letters, named, namesOf, type Name } from './names.js'
 import type { Notes } from './notes.js'
 import { isBehind, type Behind } from './speech.js'
@@ -206,7 +206,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         const words = new Set(content(turn.heard))
         const [its] = projects.map((part) => { const own = content(/^## (.*)/.exec(part)?.[1] ?? ''); return { part, all: own.length, shared: own.filter((word) => words.has(word)).length } })
           .filter(({ shared, all }) => shared > 0 && shared * 2 >= all).sort((a, b) => b.shared - a.shared)
-        text += 'They ask how this stands, and they own it: they do not build it. In at most two short sentences, 30 words in all: what is new that they can use or see, then what comes next and when, or what is stuck. '
+        text += 'They ask how this stands, and they own it: they do not build it. In two short sentences, 20 words in all: what is new that they can use or see, then what comes next and when, or what is stuck. '
           + `Leave out what nobody has said. ${EVERYDAY}\n${its ? `Your page on it:\n${its.part.trim()}\n` : ''}`
       } else if (asksMore(turn.heard) && !asked && turn.before) {
         text += `They want more of what you said last: "${turn.before}" Two or three more short sentences on that same work, 35 words in all, and nothing you have said already. ${EVERYDAY}\n`
@@ -235,7 +235,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         ...either.map((group) => `"${group[0].heard}" could be ${group.map(({ agent }) => nameOf(agent.id)).join(' or ')}: ask which, with both names.`),
       ]
       if (meant.length) text += `${meant.join(' ')}\n`
-      return { text: `${text}They said: "${turn.heard}"\nAnswer in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, between <say> and </say>.`, view: viewed.length > 0 }
+      return { text: `${text}They said: "${turn.heard}"\nAnswer in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, ${wantsMore(turn.heard) ? 'in up to four short sentences' : background ? 'in three short sentences' : isStatus ? 'in two short sentences' : 'in one short sentence'}, between <say> and </say>.`, view: viewed.length > 0 }
     },
     fresh() { told.clear() },
     close: unfollow,

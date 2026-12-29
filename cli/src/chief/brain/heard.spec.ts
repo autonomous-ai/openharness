@@ -19,6 +19,9 @@ describe('the language', () => {
     expect(wrongTongue('Site has finished the page.', 'vi')).toBe(true)
     expect(wrongTongue('Site xong trang giá rồi.', 'vi')).toBe(false)
     expect(wrongTongue('Site.', 'vi')).toBe(false)
+    expect(wrongTongue('Site đang chạy.', 'en')).toBe(true)
+    expect(wrongTongue('Đà Nẵng is next.', 'en')).toBe(true)
+    expect(wrongTongue('Site xong.', 'vi')).toBe(false)
   })
 })
 
@@ -36,10 +39,14 @@ describe('words that a transcriber got wrong', () => {
     expect(nearest(music, 'Trouble music on block')).toBe(1)
     expect(nearest(music, 'Purple monkey dishwasher')).toBeUndefined()
   })
+  it('are plain when they begin as an answer does, whatever limit comes with it', () => {
+    for (const words of ['open it but not in Europe', 'mở đi nhưng đừng mở cho châu Âu', 'yes but only for the US', "don't, wait for the euros"]) expect(readsAsAnswer(words, ''), words).toBe('plain')
+    expect(readsAsAnswer('the music of the neighbours', 'Drop the music?')).toBe('maybe')
+  })
   it('read as no answer when they share nothing with the question and do not begin as one', () => {
     const about = 'Did you mean for the music to go? Keep the music in Drop the music The test plays spoken stops'
-    for (const words of ['only play it in the evening', 'wait until Monday', 'use the birds', 'nine euros', 'on Friday', 'chỉ buổi tối thôi', 'để mai', 'the music at half volume', "don't touch it"]) expect(readsAsAnswer(words, about), words).toBe(true)
-    for (const words of ['Purple monkey dishwasher', 'chuckle on the table', 'bầu trời xanh ngắt', '']) expect(readsAsAnswer(words, about), words).toBe(false)
+    for (const words of ['only play it in the evening', 'wait until Monday', 'use the birds', 'nine euros', 'on Friday', 'chỉ buổi tối thôi', 'để mai', 'the music at half volume', "don't touch it"]) expect(readsAsAnswer(words, about), words).toBeDefined()
+    for (const words of ['Purple monkey dishwasher', 'chuckle on the table', 'bầu trời xanh ngắt', '']) expect(readsAsAnswer(words, about), words).toBeUndefined()
   })
 })
 

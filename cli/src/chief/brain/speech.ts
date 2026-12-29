@@ -4,7 +4,7 @@
  * no tool to send with).
  */
 import type { ChiefState } from '../types.js'
-import { buildersWords, type Tongue } from './heard.js'
+import { buildersWords, plain, wrongTongue, type Tongue } from './heard.js'
 
 /** What came of words for one agent, with the name the person knows it by. */
 export interface Told { who: string; ok: boolean; held?: boolean; reason?: string; name?: true }
@@ -56,6 +56,33 @@ export function aloud(text: string): { said?: string; aside: string } {
   const all = sentences(marked.join(' '))
   const itself = all.filter((one) => TO_ITSELF.test(one) && !one.endsWith('?'))
   return { ...(marked.length > 0 && { said: itself.length ? all.filter((one) => !itself.includes(one)).join(' ') : marked.join(' ').trim() }), aside: [text.replace(SAY, '\n').replace(TAG, ' ').trim(), ...itself].filter(Boolean).join('\n').replace(/\n{3,}/g, '\n\n') }
+}
+
+/** The sentences that stand whole between the marks while it is still writing: the last one may go on until the mark is closed. */
+export function wholeSoFar(text: string): string[] {
+  const at = text.search(/<\s*say\s*>/iu)
+  if (at < 0) return []
+  const isClosed = /<\s*\/\s*say\s*>/iu.test(text.slice(at))
+  const all = sentences(sayable(aloud(text.replace(/<[^<>]*$/, '')).said ?? '', 1_000))
+  return isClosed ? all : all.slice(0, -1)
+}
+
+/** What they listen to: a sentence, two at most, and about so many letters together. More only when they ask for more. */
+export const FEW = { sentences: 2, letters: 110 }
+export const MORE = { sentences: 4, letters: MOST_LETTERS }
+/** What of [text] is said after [said]: its first sentence, others while there is room, and always the question it ends in. */
+export function few(text: string, most: typeof FEW, said = ''): string {
+  const before = sentences(said), all = sentences(text).filter((one) => !before.includes(one))
+  const asks = all.at(-1)?.endsWith('?') ? all.pop()! : ''
+  let count = before.length + (asks ? 1 : 0), letters = said.length + asks.length
+  const kept: string[] = []
+  for (const one of all) {
+    if ((before.length || kept.length) && (count >= most.sentences || letters + one.length + 1 > most.letters)) break
+    kept.push(one)
+    count++
+    letters += one.length + 1
+  }
+  return [...kept, asks].filter(Boolean).join(' ')
 }
 
 const TELLS = '(?:sen[dt]|told|tell|pass(?:ed)?|let|relay(?:ed)?|forward(?:ed)?|notif(?:y|ied)|inform(?:ed)?|deliver(?:ed)?|messaged?|instruct(?:ed)?|record(?:ed)?|answer(?:ed)?|repl(?:y|ied)|asked|g[ai]ven?|approved?|put)'
@@ -186,6 +213,14 @@ export function bothSaid(options: string[], tongue: Tongue): string | undefined 
 }
 /** [question] puts more than one thing to them. */
 export const asksEither = (question: string): boolean => /[^\p{L}](?:or|hay|hoặc)[^\p{L}]/iu.test(question)
+const OPEN = /^(?:(?:so|and|then|okay|ok|well|but|vậy|thế|rồi) )*(?:what|which|who|whom|whose|when|where|why|how)(?= |$)/u
+const OPEN_VI = /(?:^| )(?:gì|nào|sao|ai|đâu|mấy|bao giờ|bao nhiêu)(?= |$)/u
+const YES_NO_VI = /(?:^| )(?:không|chưa|chứ|nhé|nha|à|hả|đúng không|phải không)$/u
+/** A yes or a no answers [question]. One that asks what, which or how, or one thing or the other, is answered by neither. */
+export function takesYes(question: string): boolean {
+  const clause = plain(question.split(/[,;:–—]\s+/).at(-1) ?? ''), all = plain(question)
+  return !asksEither(question) && !OPEN.test(clause) && !OPEN.test(all) && (YES_NO_VI.test(all) || !OPEN_VI.test(all))
+}
 /** All of them, for when they ask what they can choose from. */
 export const optionsSaid = (options: string[], tongue: Tongue): string => {
   const each = options.map(bareOption)
@@ -208,20 +243,20 @@ const UNSEEN = /^(?:(?:I|we) (?:have not|haven['’]t|have) (?:seen|heard|read) 
 /** [text] is that nobody has said it, and asks nothing. */
 export const saysUnseen = (text: string): boolean => UNSEEN.test(text) && !text.includes('?')
 
-/** What an owner listens to when they ask how work stands: two sentences, and time to say how many decisions wait before it. */
-const STATUS = { sentences: 2, letters: 165 }
-/** How work stands, when it is more than they listen to or in the words of those who build it: what is wrong with it. */
-export function tooMuch(text: string, heard: string): string | undefined {
+/** How work stands, told to its owner in the words of those who build it: what is wrong with that. */
+export function notPlain(text: string, heard: string): string | undefined {
   const builders = buildersWords(text, heard)
-  if (builders.length) return `They do not know what ${builders.slice(0, 3).map((word) => `"${word}"`).join(', ')} means.`
-  return text.length > STATUS.letters || sentences(text).length > STATUS.sentences ? 'That is too long to listen to.' : undefined
+  return builders.length ? `They do not know what ${builders.slice(0, 3).map((word) => `"${word}"`).join(', ')} means.` : undefined
 }
-/** What is left of it when the model does not get it right: the first sentences that are plain, if any is. */
-export function plainest(text: string, heard: string): string {
-  const all = sentences(text)
-  const plain = all.filter((one) => !buildersWords(one, heard).length)
-  return sayable((plain.length ? plain : all).slice(0, STATUS.sentences).join(' '), STATUS.letters)
+/** Its sentences that are plain, if any is; else all of them, when nothing was said yet. */
+export function plainest(text: string, heard: string, said = ''): string {
+  const plain = sentences(text).filter((one) => !buildersWords(one, heard).length).join(' ')
+  return plain || (said ? '' : text)
 }
+/** Those of its sentences that are in their language. */
+export const inTongue = (text: string, tongue: Tongue): string => sentences(text).filter((one) => !wrongTongue(one, tongue)).join(' ')
+/** One of the sentences of [text] is [one] again, or nearly. */
+export const saysAgain = (one: string, text: string, alike: (a: string, b: string) => number, most: number): boolean => sentences(text).some((other) => alike(other, one) >= most)
 
 /** One agent in a sentence of code's own, when the model's does not come at once: [words] is the last thing it wrote. */
 export function glanceSaid({ name, state, at, words }: { name: string; state: ChiefState; at: string; words: string }, tongue: Tongue): string {

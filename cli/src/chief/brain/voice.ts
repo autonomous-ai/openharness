@@ -1,0 +1,83 @@
+/**
+ * What Chief says, clip by clip. A clip has a number, one step for whoever watches, and may come in pieces: it begins with its
+ * first sentence while the rest is still being written. From their last word to its first sound it took 3 to 7 s when each
+ * answer was waited for whole (the owner's first half hour, 2026-12-29).
+ */
+import { randomInt } from 'node:crypto'
+import type { ChiefLine, Devices, Trace } from '../types.js'
+
+export interface Clip {
+  readonly id: number
+  readonly step: string
+  /** All that was said in it so far. */
+  text: string
+  /** Nothing more of it is heard: cut off, not taken, or it ran dry. */
+  isOver: boolean
+}
+export interface Piece {
+  text: string
+  listen: boolean
+  /** The voice note this answers. */
+  answers?: string
+  from: string[]
+  decision?: string
+  code?: string[]
+  /** The clip goes on after this. */
+  more?: boolean
+}
+export interface Voice {
+  /** Says a clip, or what comes next in [on]. `taken`: whether the Pro has it. */
+  say(piece: Piece, on?: Clip): { clip: Clip; taken: Promise<boolean> }
+  line(line: Extract<ChiefLine, { said: unknown } | { speaks: unknown }>): void
+}
+
+const NOT_TAKEN = 'the Pro did not take it: it is away, quiet, speaking, or they had gone on'
+
+export function openVoice({ devices, trace }: { devices: Devices; trace: Trace }): Voice {
+  // Anywhere: a Pro still holds the clips of a Chief that ended a moment ago, and refuses another by one of their numbers.
+  let number = randomInt(2_000_000_000)
+  /** Those that are not over: what code did for each, and whether all of it so far is with the Pro. */
+  const going = new Map<number, { clip: Clip; at: number; code: string[]; answers?: string; taken: Promise<boolean> }>()
+
+  return {
+    say({ text, listen, answers, from, decision, code = [], more }, on) {
+      const lines = [...code, ...(listen ? ['the microphone opens after it'] : [])]
+      let one = on && going.get(on.id)
+      if (on && !one) return { clip: on, taken: Promise.resolve(false) }
+      if (!one) {
+        number = (number % 2_147_483_647) + 1
+        const step = trace({ kind: 'said', title: `Said: ${text}`, in: text, from, ...(decision && { decision }), ...(lines.length && { code: lines }) })
+        one = { clip: { id: number, step, text, isOver: false }, at: Date.now(), code: lines, answers, taken: Promise.resolve(true) }
+        going.set(number, one)
+      } else {
+        one.clip.text = [one.clip.text, text].filter(Boolean).join(' ')
+        one.code.push(...lines)
+        trace({ id: one.clip.step, title: `Said: ${one.clip.text}`, in: one.clip.text, ...(one.code.length && { code: one.code }) })
+      }
+      const { clip } = one, its = one
+      const give = async (): Promise<boolean> => {
+        if (clip.isOver) return false
+        const took = await devices.say({ id: clip.id, text, listen, ...(its.answers !== undefined && { answers: its.answers }), ...(more && { more }) })
+        if (took) return true
+        clip.isOver = true
+        going.delete(clip.id)
+        trace({ id: clip.step, ...(on ? {} : { title: `Not said: ${text}` }), code: [...its.code, on ? 'what came after was not taken: the clip was over' : NOT_TAKEN] })
+        return false
+      }
+      // In the order they come: each waits until the one before it is there.
+      its.taken = on ? its.taken.then((ok) => ok && give()) : give()
+      return { clip, taken: its.taken }
+    },
+    line(line) {
+      const one = going.get('said' in line ? line.said.id : line.speaks.id)
+      if (!one) return
+      if ('speaks' in line) {
+        const { voice, began } = line.speaks
+        return void trace({ id: one.clip.step, spent: [{ what: 'Its voice made', ms: voice }, { what: 'Sent to the Pro', ms: Math.max(0, began - voice) }] })
+      }
+      one.clip.isOver = true
+      going.delete(one.clip.id)
+      trace({ id: one.clip.step, ms: Date.now() - one.at, code: [...one.code, line.said.ok ? 'they heard it to its end' : 'it did not come to its end: they cut it off, or the voice failed'] })
+    },
+  }
+}
