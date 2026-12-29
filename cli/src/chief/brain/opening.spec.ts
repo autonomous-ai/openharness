@@ -154,3 +154,21 @@ describe('the words it begins with', () => {
     for (const words of ['how is Site', 'tell Docs to wait', 'hmm']) { expect(wantsIt(words), words).toBe(false); expect(isBusy(words), words).toBe(false) }
   })
 })
+
+describe('an answer to "Got a minute?", as people speak', () => {
+  const GO = [
+    'hi', 'Hi.', 'hello', 'hey', 'yo', 'hey there', 'hi chief', 'yeah?', 'yes?', 'yeah', 'yep', 'sure', 'ok', 'okay go', 'alright', 'mhm', 'uh-huh', 'huh?', 'hm?', 'what', 'what is it', "what's up", 'what now', 'what about it', 'about what', 'go', 'go on', 'go ahead', 'shoot', 'tell me', 'talk to me', "I'm here", "I'm listening", 'all ears', "let's hear it", 'say it',
+    'make it quick', 'quickly', 'fine', 'come on', 'good morning', 'hi how are you', 'yeah what is it', 'hello yeah go ahead', 'sure what have you got', 'I have a minute', 'one minute, go', 'now is good', 'why not', 'oh hi', 'oh yeah?', 'what do you need', 'what happened', 'yes chief', 'okay okay go on', 'speak', "I'm back", 'right here', 'sup', 'im here now',
+    'alo', 'a lô', 'ơi', 'gì', 'gì đó', 'gì vậy', 'gì thế em', 'sao', 'sao em', 'có gì không', 'có chuyện gì', 'chuyện gì đó', 'nói đi', 'nói đi em', 'nói nghe', 'nói lẹ đi', 'nghe nè', 'anh nghe', 'anh nghe đây', 'anh đây', 'dạ', 'ừ', 'ừ nói đi', 'ờ', 'được', 'rảnh', 'rảnh nè', 'có', 'kể đi', 'chào em', 'hả', 'vụ gì', 'về cái gì', 'cái gì đó', 'ơi gì vậy em', 'ok nói luôn đi', 'alo nghe nè', 'anh về rồi', 'anh về rồi nè',
+  ]
+  const NOT = [
+    'later', 'not now', 'maybe later', 'not right now', "I'm busy", 'busy', 'kind of busy right now', 'in a meeting', "I'm in a meeting", "sorry I'm on a call", 'on the phone', "I'm driving", "can't talk", "I can't right now", 'no time', 'no', 'nope', 'no thanks', 'not a good time', 'bad time', 'another time', 'come back later', 'ask me later', 'give me ten minutes', 'in an hour', 'after lunch', 'not today', 'tomorrow', 'hi not now', 'yeah later', 'no not now', 'leave me alone', 'be quiet', 'stop', 'shh', "I'm eating",
+    'để sau', 'để sau đi', 'lát nữa', 'lát nữa nha em', 'chút nữa', 'bận', 'đang bận', 'anh đang bận', 'bận rồi', 'đang họp', 'anh đang họp', 'đang nghe điện thoại', 'đang lái xe', 'không', 'không rảnh', 'chưa rảnh', 'thôi', 'khỏi', 'để mai', 'mai đi', 'khi khác', 'lúc khác', 'im đi', 'giờ không được', 'chưa được', 'alo đang bận', 'đang ăn',
+  ]
+  it.each(GO)('"%s" is to go on', (words) => { expect([wantsIt(words), isBusy(words)]).toEqual([true, false]) })
+  it.each(NOT)('"%s" is not now', (words) => { expect([wantsIt(words), isBusy(words)]).toEqual([false, true]) })
+  it.each([
+    'is Shelf busy', 'how is Porch', 'tell Porch to wait', 'hmm', 'uh', '', 'the later version', 'what is the weather', 'what is it about the price that is wrong', 'who is there', 'stop Porch', 'no go on', 'he is in a meeting', 'hello this is about the printer', 'go to the shop', 'one second', 'hold on', 'what is waiting', 'yes and tell Porch to stop',
+    'Shelf bận không', 'nó đang làm gì', 'có gì chờ không', 'bảo Porch dừng', 'chờ chút', 'mai trời mưa', 'nói Porch dừng lại', 'gì mà lâu vậy',
+  ])('"%s" is neither', (words) => { expect([wantsIt(words), isBusy(words)]).toEqual([false, false]) })
+})
