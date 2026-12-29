@@ -125,6 +125,11 @@ void main() {
       await open(tester, pub: 'p1', device: listed(waits: true));
       expect(find.text('Build box'), findsOneWidget);
       expect(find.text('Build box needs a new sign-in'), findsOneWidget);
+      // By the name Machines has for it, never by what the key calls itself.
+      expect(
+        find.textContaining('then remove Build box in Machines and sign in'),
+        findsOneWidget,
+      );
       expect(find.textContaining('build-box.local'), findsNothing);
 
       app.devices = AccountDevices(devices: [listed(waits: false)]);
@@ -152,7 +157,7 @@ void main() {
   ];
 
   testWidgets(
-    'a computer that can’t be opened: the words and buttons of its page, after a failed delete too',
+    'a computer that can’t be opened: the words and buttons of its page; once its key is gone, after a failed delete too',
     (tester) async {
       const id = 'abcdef0123456789';
       final edits = MachineApi()
@@ -182,6 +187,16 @@ void main() {
       );
       expect(find.text('M2 needs a new sign-in'), findsOneWidget);
       expect(buttons(tester), ['Close', 'Your devices', 'Remove']);
+      await tester.tap(find.byKey(const Key('device-detail-remove')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('account-device-confirm')));
+      await tester.pumpAndSettle();
+      expect(app.removed, ['p1']);
+      expect(edits.deletes, isEmpty);
+      expect(find.byType(AlertDialog), findsNothing);
+      // Its key is off the list, its record is not.
+      app.localFailureForTest(id, 4404, 'MACHINE_REMOVED');
+      await open(tester, pub: 'p1', machineId: id);
       for (var press = 0; press < 2; press++) {
         await tester.tap(find.byKey(const Key('device-detail-remove')));
         await tester.pumpAndSettle();
@@ -192,7 +207,7 @@ void main() {
         expect(find.text('M2'), findsOneWidget);
         expect(
           find.text(
-            'M2 was removed from your account. Remove it here, then sign in to Harness on it again.',
+            'M2 was removed from your account. Sign in to Harness on it again, or remove it here.',
           ),
           findsOneWidget,
         );
@@ -382,7 +397,7 @@ void main() {
 
   for (final record in [true, false]) {
     testWidgets(
-      'Remove on a computer ${record ? 'with' : 'without'} a machine record: the one question, never by Return',
+      'Remove on a computer ${record ? 'with' : 'without'} a machine record: its key goes alone, never by Return',
       (tester) async {
         final edits = MachineApi();
         app.api = edits;
@@ -399,11 +414,16 @@ void main() {
         await open(tester, pub: 'p1', device: device);
         await tester.tap(find.byKey(const Key('device-detail-remove')));
         await tester.pumpAndSettle();
-        expect(find.text('Remove M2?'), findsOneWidget);
-        expect(find.text(removeComputerQuestion('M2').text), findsOneWidget);
-        final confirm = find.byKey(
-          Key(record ? 'machine-remove-confirm' : 'account-device-confirm'),
+        expect(find.text('Remove this key?'), findsOneWidget);
+        expect(
+          find.text(
+            'Only this key goes. If M2 still uses it, M2 is signed out.'
+            '${record ? ' To remove the whole computer, use Machines.' : ''}',
+          ),
+          findsOneWidget,
         );
+        expect(find.byKey(const Key('machine-remove-confirm')), findsNothing);
+        final confirm = find.byKey(const Key('account-device-confirm'));
         Focus.of(
           tester.element(
             find.descendant(of: confirm, matching: find.text('Remove')),
@@ -418,7 +438,8 @@ void main() {
         await tester.tap(confirm);
         await tester.pumpAndSettle();
         expect(app.removed, ['p1']);
-        expect(edits.deletes, record ? [device.machineId] : isEmpty);
+        expect(edits.deletes, isEmpty);
+        expect(app.stateOf(device.machineId), record ? isNotNull : isNull);
         expect(find.byKey(const Key('device-detail-remove')), findsNothing);
       },
     );
@@ -447,6 +468,71 @@ void main() {
     return device;
   }
 
+  for (final (what, held) in [
+    ('answers with another key', true),
+    ('is off, and why it can’t be opened is not known', false),
+  ]) {
+    testWidgets(
+      'a computer set up again, its earlier key still on the list, $what: that key goes alone and the computer stays',
+      (tester) async {
+        final edits = MachineApi();
+        app.api = edits;
+        final device = book('old');
+        final machine = app.stateOf(device.machineId)!;
+        if (held) {
+          machine
+            ..needsLink = true
+            ..linkAsk = LinkAsk.otherCode;
+        } else {
+          machine.nodeOnline = false;
+        }
+        await open(tester, pub: 'old', device: device);
+        await tester.tap(find.byKey(const Key('device-detail-remove')));
+        await tester.pumpAndSettle();
+        expect(find.text('Remove this key?'), findsOneWidget);
+        expect(find.textContaining('It leaves your tabs'), findsNothing);
+        await tester.tap(find.byKey(const Key('account-device-confirm')));
+        await tester.pumpAndSettle();
+        expect(app.removed, ['old']);
+        expect(edits.deletes, isEmpty);
+        expect(app.stateOf(device.machineId), same(machine));
+        expect(machine.removedHere, isFalse);
+      },
+    );
+  }
+
+  for (final (what, otherKey, way) in [
+    (
+      'taken out by a device not confirmed',
+      false,
+      'remove Book in Machines and sign in on it again.',
+    ),
+    ('another key in its place', true, 'remove that key.'),
+  ]) {
+    testWidgets(
+      'a computer held back, $what: its key’s page names the way that lets it in, and takes that key alone',
+      (tester) async {
+        final edits = MachineApi();
+        app.api = edits;
+        await open(
+          tester,
+          pub: 'p1',
+          device: book('p1', waits: true, otherKey: otherKey),
+        );
+        expect(
+          find.textContaining('Check your devices, then $way'),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('device-detail-remove')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('account-device-confirm')));
+        await tester.pumpAndSettle();
+        expect(app.removed, ['p1']);
+        expect(edits.deletes, isEmpty);
+      },
+    );
+  }
+
   testWidgets(
     'an older key of a computer goes alone, and the question says so',
     (tester) async {
@@ -459,7 +545,8 @@ void main() {
       expect(find.text('Remove this key?'), findsOneWidget);
       expect(
         find.text(
-          'Only this key goes. If Book still uses it, Book is signed out.',
+          'Only this key goes. If Book still uses it, Book is signed out. '
+          'To remove the whole computer, use Machines.',
         ),
         findsOneWidget,
       );
@@ -506,25 +593,30 @@ void main() {
   );
 
   for (final (what, now) in [
-    ('the list has another key for it', () => book('new')),
-    ('its key is an older one', () => book('old', otherKey: true)),
+    ('another key for it', 'new'),
+    ('that key, on a list not read before', 'old'),
   ]) {
     testWidgets(
-      'a computer’s page is up and by now $what: Remove takes nothing and says so',
+      'the record a gone key left, and by now the list has $what: Remove takes nothing and says so',
       (tester) async {
         final edits = MachineApi();
         app.api = edits;
-        await open(tester, pub: 'old', device: book('old'));
+        book('old');
+        app.stateOf('abcdef0123456789')!
+          ..needsLink = true
+          ..linkAsk = LinkAsk.removed;
+        app.devices = const AccountDevices(devices: []);
+        await open(tester, pub: 'old', machineId: 'abcdef0123456789');
         await tester.tap(find.byKey(const Key('device-detail-remove')));
         await tester.pumpAndSettle();
         expect(find.text(removeComputerQuestion('Book').text), findsOneWidget);
-        app.devices = AccountDevices(devices: [now()]);
+        app.devices = AccountDevices(devices: [book(now)]);
         await tester.tap(find.byKey(const Key('machine-remove-confirm')));
         await tester.pumpAndSettle();
         expect(app.removed, isEmpty);
         expect(edits.deletes, isEmpty);
         expect(
-          find.text('Book has another key now. Nothing was removed.'),
+          find.text('Book is on your account. Nothing was removed.'),
           findsOneWidget,
         );
       },
@@ -601,8 +693,8 @@ void main() {
       await tester.pump();
       final said = find.text('Asked to remove iPad. Not confirmed yet.');
       expect(said, findsOneWidget);
-      // Whose it was, for its record in Machines.
-      expect(app.computersAsked, {'abcdef0123456789': 'p1'});
+      // The key alone was asked for: its computer is not taken for removed.
+      expect(app.computersAsked, isEmpty);
       // Not a failure: amber.
       expect(tester.widget<Text>(said).style?.color, grid.AppPalette.warn);
       expect(find.textContaining('Try again'), findsNothing);
