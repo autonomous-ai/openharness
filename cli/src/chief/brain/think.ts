@@ -424,7 +424,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
     await Promise.race([checking, sure])
     if (l.over || signal.aborted) return
     l.over = true
-    const it: Seen = { agent, name: nameOf(agent), message: l.message, answers: [...l.answers], numbers: [...l.numbers] }
+    const it: Seen = { agent, name: nameOf(agent), message: l.message, answers: [...l.answers], numbers: [...l.numbers], again: l.why === 'again' }
     const code = [`${would(l).length} of ${l.answers.length} looks would bring it${l.isWhole ? '' : `, and ${AGREE} are enough: the third is not waited for`}, so it is theirs to decide.`]
     const write = (title: string, id: string | undefined, more: string[] = []) => trace({ kind: 'decision', title, agent: agent.id, ...(id && { decision: id }), ...from(l.step, found?.step), code: [...code, ...more] })
     try {
@@ -442,7 +442,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
       if (!d) {
         log('[chief] think: one no longer waits, or waits already')
         l.note = rules.at(-1)
-        return void write(`Not opened for ${it.name}: nobody waits for it now, or the person has it already`, undefined, rules)
+        return void write(`Not opened for ${it.name}: nobody waits for it now, or the person has it or answered it already`, undefined, rules)
       }
       log(`[chief] think: ${d.id} opened, ${d.kind}`)
       const step = write(`Opened ${d.id} for ${it.name}: ${d.question}`, d.id, [...rules, `They hear: "${d.spoken}"`, `They can answer: ${d.options.join(' / ')}`, `Chief would choose "${d.options[d.pick]}": ${d.why}`])

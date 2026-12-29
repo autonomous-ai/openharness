@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Decision } from '../types.js'
-import { answers, bring, join, onScreen, shorter, wordings, type Desk, type Seen } from './bring.js'
+import { answers, bring, join, onScreen, repeats, shorter, wordings, type Desk, type Seen } from './bring.js'
 import { unspeakable } from './check.js'
 import type { Decisions, NewDecision } from './decisions.js'
 import { clock, type Kept } from './kept.js'
@@ -130,4 +130,21 @@ describe('bringing it', () => {
     const other = { ...yes, question: 'Stop the other agent?', options: ['Yes, stop it', 'No'], spoken: 'Old phones are logged out again. Stop the other agent?', facts: [] }
     expect(await join(seen(at, 'phone', [other]), d!, at)).toMatchObject({ decision: { agent: 'clean', also: [{ agent: 'phone' }] }, code: [expect.stringContaining('both write of /v1/profile')] })
   })
+})
+
+describe('a question that comes again', () => {
+  it.each([
+    ['The page is done. Should it go live today?', 'The page is done. Should it go live today?', true],
+    ['The page is done. Should it go live today?', 'Should it go live today?', true],
+    ['The page is done. Should it go live today?', 'I have no answer yet. Should it go live, today?', true],
+    ['Merge the login fix to main?', 'Merge the billing fix to main?', false],
+    ['Login and billing are ready. Merge the login fix to main?', 'Merge the billing fix to main?', false],
+    ['Merge the login fix? Merge the billing fix?', 'Merge the billing fix?', false],
+    ['Merge the login fix? Merge the billing fix?', 'Merge the login fix? Merge the billing fix?', true],
+    ['Release build 41?', 'Release build 42?', false],
+    ['Should it go live today in Europe and in the US, with the old prices?', 'Should it go live today?', false],
+    ['Should it go live today?', 'Should it go live today, also in Europe?', false],
+    ['Nothing is asked here.', 'Something else is said there.', false],
+    ['Should it go live?', '', false],
+  ])('%s / %s: %s', (before, later, same) => expect(repeats(before, later)).toBe(same))
 })

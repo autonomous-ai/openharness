@@ -342,6 +342,34 @@ describe('what two of three looks would bring', () => {
     }
   })
 
+  it('is not asked again right after the person answered it, and is once the agent has stood with it for half an hour', async () => {
+    const text = 'It is ready. Live tonight, or after the sale?'
+    const ask = (more: Said[]) => kept({ shop: [[-9, 'person', 'Build it'], [0, 'agent', text], [2, 'person', 'After the sale'], ...more] })
+    const answered = async (of: Kept) => {
+      const it = open(of, { looks: () => three(3) })
+      await it.turn(0)
+      Object.assign(it.made[0]!, { how: 'typed', words: 'After the sale', called: new Date(START + 2 * MINUTE).toISOString() })
+      return it
+    }
+    const again = await answered(ask([[3, 'agent', text]]))
+    await again.turn(3)
+    expect(again.made).toHaveLength(1)
+    expect(again.steps.findLast((one) => one.kind === 'decision')!.code!.at(-1)).toBe('Not opened: the person answered this in d1, "After the sale", and shop asks the same again without having done anything since. If it still stands so in half an hour, it is looked at again.')
+    expect(again.asked.at(-1)).toContain('It has a choice for the person, which was not opened. Not opened: the person answered this in d1')
+    await again.turn(34)
+    expect(again.made).toHaveLength(2)
+    expect(again.made[1]).toMatchObject({ agent: 'shop', message: 4 })
+    await think!.close()
+
+    // What it asks after it worked on is something new, in the same words too; and so are other words, and another hour.
+    for (const more of [[[3, 'tool', 'Bash: npm run release'], [4, 'agent', text]], [[4, 'agent', 'And the prices: live tonight too, or later?']], [[70, 'agent', text]]] as Said[][]) {
+      const next = await answered(ask(more))
+      await next.turn(more.at(-1)![0])
+      expect(next.made).toHaveLength(2)
+      await think!.close()
+    }
+  })
+
   it('is not opened once the person answered, or for the question they have already', async () => {
     const answered = open(kept({ shop: [...shop, [1, 'person', 'After it']], lead }), { looks: (text) => three(text.includes('=== shop') ? 2 : 0), check: () => { answered.go(1); return same('') } })
     await answered.turn(0)

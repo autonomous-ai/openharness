@@ -11,6 +11,8 @@ import { findAgent, handles } from './names.js'
 
 /** The same choice in other words. */
 const SAME = 0.6
+/** How long after its answer a question that comes again is that question, and not a new one like it. */
+const ANSWERED_MS = 60 * 60_000
 
 export interface Desk { reader: Reader; decisions: Decisions; now(): number }
 /** What came of it, and the rules that led there, for whoever watches. */
@@ -23,6 +25,8 @@ export interface Seen {
   answers: Answer[]
   /** Which of the three looks each answer is, from 1: one that failed is counted too. */
   numbers?: number[]
+  /** It has stood so for half an hour, and was looked at again. */
+  again?: boolean
 }
 
 const choice = (d: { question: string; options: string[] }) => `${d.question} ${d.options.join(' ')}`
@@ -93,11 +97,43 @@ export function wordings({ name, answers: looks, numbers, screen = [] }: Pick<Se
   })
 }
 
+/** The questions of a text, each by its words; all of it as one when it asks nothing. */
+function questions(text: string): Set<string>[] {
+  const asks = (text.match(/[^.!?\n]+[.!?]*/g) ?? []).map((s) => s.trim()).filter((s) => s.endsWith('?'))
+  return (asks.length ? asks : [text]).map((s) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])).filter((words) => words.size > 0)
+}
+/** Whether [later] asks all that [before] asked, in its words, and nothing else. "Merge the billing fix?" is not "merge the
+ *  login fix?" again, and the second of two questions is not both. */
+export function repeats(before: string, later: string): boolean {
+  const [had, has] = [questions(before), questions(later)]
+  const same = (a: Set<string>, b: Set<string>) => [...b].every((w) => a.has(w)) && b.size / a.size >= 0.8
+  return has.length > 0 && has.every((b) => had.some((a) => same(a, b))) && had.every((a) => has.some((b) => same(a, b)))
+}
+
+/**
+ * The decision an agent asks for again although the person answered it: it did not read the answer, or was cut off. It did
+ * nothing since, for one that worked on asks about something new, also in the same words.
+ */
+async function answeredBefore({ agent, message }: Seen, { reader, decisions, now }: Desk): Promise<Decision | undefined> {
+  const at = (d: Decision) => (d.agent === agent.id ? d.message : d.also?.find((a) => a.agent === agent.id)?.message)
+  const last = decisions.all().filter((d) => (d.how === 'said' || d.how === 'typed') && at(d) !== undefined)
+    .sort((a, b) => Date.parse(b.called ?? b.t) - Date.parse(a.called ?? a.t))[0]
+  if (!last || now() - Date.parse(last.called ?? last.t) > ANSWERED_MS) return undefined
+  const since = await reader.read(agent.id, { after: at(last)! - 1, before: message + 1, limit: 100 })
+  const [asked, asks] = [since.find((m) => m.n === at(last)), since.find((m) => m.n === message)]
+  return asked && asks && !since.some((m) => m.from === 'tool') && repeats(asked.text, asks.text) ? last : undefined
+}
+
 /** Opens it. No decision when nobody waits for it any more, or it waits for the person already. */
 export async function bring(seen: Seen, desk: Desk): Promise<Brought> {
   const { reader, decisions, now } = desk
   const { agent, name, message } = seen
   const code: string[] = []
+  // Asked at once again, the person would think that nobody listened. In half an hour it is stuck, and they should know.
+  const before = seen.again ? undefined : await answeredBefore(seen, desk)
+  if (before) {
+    return { code: [`Not opened: the person answered this in ${before.id}, "${flat(before.words || before.options[before.call ?? -1] || 'at the keyboard', 200)}", and ${name} asks the same again without having done anything since. If it still stands so in half an hour, it is looked at again.`] }
+  }
   const despite = new Set<string>()
   const screen = agent.state === 'asking' ? agent.question?.options : undefined
   for (const [i, a] of seen.answers.entries()) {
