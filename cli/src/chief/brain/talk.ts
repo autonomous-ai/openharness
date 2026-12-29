@@ -30,6 +30,9 @@ export interface Talk {
   close(): Promise<void>
 }
 
+/** Our server reads a conversation again whole at each turn, and the person waits for that: 1.0 to 1.4 s to the first word at
+ *  6,000 tokens, 1.7 s at 20,000, 3.7 s at 60,000 (measured 2026-12-29). So its session is a new one past this many. */
+export const TALK_HOLDS = 10_000
 /** The Pro waits 65 s for an answer, and the speech takes its share. */
 const ANSWER_MS = 45_000
 /** What was just asked is what a "yes" is about, for this long. */
@@ -103,7 +106,8 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
   }
   const keepWords = (agent: string, messages: Array<{ from: string; text: string; at: string }>): void => {
     const last = messages.findLast((message) => message.from === 'agent' && message.text.trim())
-    if (last) lastWords.set(agent, { text: oneLine(last.text, LAST_WORDS), at: last.at })
+    // What was written before Chief ran comes in behind what is new.
+    if (last && last.at >= (lastWords.get(agent)?.at ?? '')) lastWords.set(agent, { text: oneLine(last.text, LAST_WORDS), at: last.at })
   }
   const listed = (): ChiefAgent[] => reader.agents().filter((agent) => agent.state !== 'gone' && agent.state !== 'stopped').sort((a, b) => (a.at < b.at ? 1 : -1))
   const unfollow = reader.follow(({ agent, messages }) => keepWords(agent.id, messages))

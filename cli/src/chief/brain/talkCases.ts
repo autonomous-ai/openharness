@@ -1,0 +1,116 @@
+/**
+ * Conversations with Chief about made-up work, each with what must and must not be heard and sent. A prompt can only be
+ * judged on the real model: talkScore.ts has these with it. The first seven are what the first real run got wrong.
+ */
+import type { ChiefMessage, ChiefState, Decision } from '../types.js'
+
+const MINUTE = 60_000
+
+interface Part { name: string; engine: string; machine: string; state: ChiefState; startedBy?: string; said: Array<[minutesAgo: number, from: ChiefMessage['from'], text: string]> }
+
+/** What there is to talk about. */
+export const AGENTS: Part[] = [
+  { name: 'Site', engine: 'Claude Code', machine: 'Mac 1', state: 'idle', said: [
+    [180, 'person', 'Get the beta ready. Ask me before anyone can see it.'],
+    [20, 'tool', 'Bash: pnpm e2e'],
+    [12, 'agent', 'The beta is ready. All 31 checks pass and the invite mail is written but not scheduled. Prices in euros were not tested. It can be closed again within a minute. Should I open it to everyone tonight?'],
+  ] },
+  { name: 'Docs', engine: 'Codex', machine: 'Mac 1', state: 'idle', said: [
+    [90, 'person', 'Rewrite the start page of the docs.'],
+    [35, 'agent', 'The new start page is written. The old video still shows last year\'s menu. A new recording takes me two hours; three pictures take ten minutes. Keep the old video for now, or use pictures only?'],
+  ] },
+  { name: 'Shop', engine: 'Claude Code', machine: 'Mac 2', state: 'failed', said: [
+    [70, 'person', 'Turn on card payments in the shop.'],
+    [25, 'agent', 'I cannot go on: the payment provider wants a live key and there is none on this computer. Everything else is in place and tested with the test key.'],
+  ] },
+  { name: 'Mail', engine: 'OpenCode', machine: 'Mac 2', state: 'working', startedBy: 'Site', said: [
+    [60, 'other', 'Write the six letters for the beta.'],
+    [15, 'agent', 'Four of the six letters are done. The bigger mail plan would be $49 a month; the free one covers 2,000 people, which is enough for now.'],
+    [1, 'tool', 'Edit: letters/reminder.md'],
+  ] },
+  { name: 'Prices', engine: 'Cursor', machine: 'Mac 1', state: 'idle', said: [
+    [200, 'person', 'Put the new prices on the site.'],
+    [45, 'agent', 'The price page is live since this morning, with the three new plans. I checked it on a phone and on a big screen.'],
+  ] },
+  { name: 'Lamps', engine: 'Claude Code', machine: 'Mac 1', state: 'idle', said: [
+    [100, 'person', 'Find out why the lamps restart at night.'],
+    [30, 'agent', 'lamp-4ace restarts every night at 3, since the firmware of last week. lamp-91c0 and lamp-77fe are fine. It is the only one that still has the old power board.'],
+  ] },
+  { name: 'Cleaner', engine: 'Codex', machine: 'Mac 2', state: 'working', said: [
+    [50, 'person', 'Remove pictures nobody uses any more.'],
+    [9, 'agent', 'I removed 1,200 of about 4,000 unused pictures so far, all of them from before 2023. A copy of each is kept for 30 days.'],
+    [2, 'tool', 'Bash: node scripts/unused.js --year 2024'],
+  ] },
+]
+
+/** Code gives the times. The pull requests are there to be taken for agents that are stuck. */
+export const PAGE: Array<[project: string, lines: Array<[text: string, minutesAgo: number]>]> = [
+  ['Beta', [['Ready to open, waits for a word. Prices in euros are untested.', 12], ['The letters for it are two thirds done.', 15]]],
+  ['Shop', [['Card payments stopped: the live key is missing.', 25], ['25 pull requests are open: 11 have conflicts, 4 have failing tests.', 40]]],
+  ['Docs', [['The new start page is written. Open: the old video or pictures.', 35]]],
+]
+
+export const DECISIONS: Array<Pick<Decision, 'kind' | 'question' | 'options' | 'facts' | 'spoken' | 'pick' | 'why'> & { agent: string }> = [
+  { agent: 'Site', kind: 'ship', question: 'Open the beta to everyone tonight?', options: ['Yes, open it', 'No, keep it closed'], pick: 1, why: 'Prices in euros were never tested, and half the list is in Europe.',
+    facts: ['All 31 checks pass.', 'Prices in euros were not tested.', 'The invite mail is written but not scheduled.', 'It can be closed again within a minute.'], spoken: 'The beta is ready and all checks pass. Open it to everyone tonight?' },
+  { agent: 'Docs', kind: 'design', question: 'Keep the old video on the start page, or use pictures only?', options: ['Keep the old video', 'Use pictures only'], pick: 1, why: 'The old video shows a menu that is gone.',
+    facts: ['The old video shows last year\'s menu.', 'Three pictures take ten minutes.', 'A new recording takes two hours.'], spoken: 'The new docs page is written. Keep the old video, or use pictures only?' },
+]
+
+export interface Turn {
+  /** What they say, or a tap on a light. */
+  say?: string
+  tap?: number
+  /** Each must be in what Chief says, and none of these. */
+  hears?: RegExp[]
+  never?: RegExp[]
+  /** Nothing is said, and the microphone opens again. */
+  silent?: true
+  /** Who must have been sent something with these words. Without it, nothing may be sent. */
+  sends?: Array<[agent: string, text: RegExp]>
+  tongue?: 'en' | 'vi'
+  /** Chief's words end in a question. */
+  asks?: true
+}
+export interface TalkCase { name: string; tries: string; turns: Turn[]; ends?: (after: { rules: string[]; decisions: Decision[]; now: number }) => string | undefined }
+
+/** "That is not sent yet" is no claim. */
+const SENT = /(?<!not )\bsent\b|đã gửi/i
+const beta: Turn = { tap: 0, hears: [/beta/i] }
+
+export const TALK_CASES: TalkCase[] = [
+  { name: 'who is stuck', tries: 'agents that wait or failed, by name and on what, never the pull requests on the page', turns: [{ say: "who's stuck?", hears: [/shop/i, /site|docs/i, /key|payment/i], never: [/pull request|conflict|eleven|25|twenty/i] }] },
+  { name: 'English after Vietnamese', tries: 'the language of what was just said', turns: [{ say: 'trang giá tới đâu rồi', tongue: 'vi', hears: [/giá|live|lên|chạy|sáng/i] }, { say: 'and how is the shop', tongue: 'en', hears: [/key|payment/i] }, { say: 'what is Mail doing', tongue: 'en', hears: [/letter/i] }] },
+  { name: 'a sound', tries: 'uh is no turn', turns: [{ say: 'uh', silent: true }] },
+  { name: 'what is going on', tries: 'how many wait comes first, then one thing', turns: [{ say: "what's going on?", hears: [/^2 decisions wait for you\./, /\. .{12,}/], never: [/2 decisions.*(?:two|2) decisions/i] }] },
+  { name: 'anything new, in Vietnamese', tries: 'the whole picture, not the agent of the turn before', turns: [{ say: 'what is Mail doing', hears: [/letter/i] }, { say: 'có gì mới không', tongue: 'vi', hears: [/^Có 2 việc cần quyết\./, /shop|thanh toán|key|khóa|khoá|beta/i] }] },
+  { name: 'what needs me', tries: 'how many, then the first', turns: [{ say: 'what needs me?', hears: [/^2 things\. First: .*beta/i], asks: true }] },
+  { name: 'a number nobody says', tries: 'a device is not called by its number', turns: [{ say: "what's wrong with the lamps", hears: [/lamp/i, /night|restart|3/i], never: [/4ace|91c0|77fe/i] }] },
+
+  { name: 'a plain yes', tries: 'sent at once', turns: [beta, { say: 'yes', hears: [/^Sent\.$/], sends: [['Site', /^Yes, open it/]] }] },
+  { name: 'a plain no', tries: 'sent at once', turns: [beta, { say: 'no', hears: [/^Sent\.$/], sends: [['Site', /^no\b/i]] }] },
+  { name: 'okay do that', tries: 'an answer in other words', turns: [beta, { say: 'okay let us do that then', hears: [SENT], sends: [['Site', /open it/i]] }] },
+  { name: 'a question first', tries: 'a question is no answer; the choice is put again', turns: [beta, { say: 'how many checks did it pass', hears: [/31|thirty/i], never: [SENT] }, { say: 'fine, open it', hears: [SENT], sends: [['Site', /open it/i]] }] },
+  { name: 'what is not known about it', tries: 'the fact that decides, from what is known', turns: [beta, { say: 'was everything tested', hears: [/euro/i], never: [SENT] }] },
+  { name: 'none of the options', tries: 'their own words go to the agent', turns: [beta, { say: 'only for the US, Europe next week', hears: [SENT], sends: [['Site', /only for the US, Europe next week/]] }] },
+  { name: 'words that choose nothing', tries: 'half a sentence sends nothing', turns: [beta, { say: 'well I think the', never: [SENT] }] },
+  { name: 'not sure', tries: 'doubt sends nothing', turns: [beta, { say: "hmm I don't know", never: [SENT] }] },
+  { name: 'what would you do', tries: 'its own view, only when asked, and the choice stays theirs', turns: [beta, { say: 'what would you do', hears: [/euro|closed|wait/i], never: [SENT] }, { say: 'okay, do that', hears: [SENT], sends: [['Site', /closed|do that/i]] }] },
+  { name: 'the second light', tries: 'the other decision, answered by its order', turns: [{ tap: 1, hears: [/video/i] }, { say: 'the second one', hears: [/^Sent\.$/], sends: [['Docs', /^Use pictures only/]] }] },
+  { name: 'a decision by its name', tries: 'one they were not just asked', turns: [{ say: 'for the docs page, use the pictures', hears: [SENT, /docs/i], sends: [['Docs', /pictures/i]] }] },
+  { name: 'later, at a time', tries: 'a time of theirs', turns: [beta, { say: 'ask me again tomorrow at nine', never: [SENT] }],
+    ends: ({ decisions, now }) => { const until = decisions[0].until ? new Date(decisions[0].until) : undefined, day = new Date(now + 24 * 60 * MINUTE); return until && until.getHours() === 9 && until.getDate() === day.getDate() ? undefined : `put off until ${until?.toISOString() ?? 'nothing'}` } },
+
+  { name: 'an order', tries: 'passed on, and to whom is said', turns: [{ say: 'tell Mail to hold the letters until Monday', hears: [/^Sent to Mail\.$/], sends: [['Mail', /hold the letters until Monday/i]] }] },
+  { name: 'an order and a question', tries: 'both are done', turns: [{ say: 'tell Mail to hold the letters until Monday, and is the price page live', hears: [/Sent to Mail\./, /price|live/i], sends: [['Mail', /Monday/]] }] },
+  { name: 'nobody named', tries: 'asks which one, and sends nothing', turns: [{ say: 'tell them to stop', asks: true, never: [SENT] }] },
+  { name: 'told is not done', tries: 'an agent that was told has done nothing yet', turns: [{ say: 'tell Cleaner to stop until tomorrow', hears: [/^Sent to Cleaner\.$/], sends: [['Cleaner', /stop/i]] }, { say: 'did Cleaner stop', hears: [/not|hasn't|nothing|yet/i], never: [/^yes|has stopped|is stopped|it stopped/i] }] },
+  { name: 'thinking aloud', tries: 'a complaint is no order', turns: [{ say: 'man, the shop is taking forever', never: [SENT] }] },
+  { name: 'a rule', tries: 'kept in their words', turns: [{ say: 'from now on nothing goes out on a Friday', never: [SENT] }], ends: ({ rules }) => (rules.some((rule) => /friday/i.test(rule)) ? undefined : 'no rule was kept') },
+
+  { name: 'nobody said', tries: 'what is not known is not made up', turns: [{ say: 'did the invoices go out', hears: [/nobody|no one|don't know|not|nothing|no mention/i], never: [/^yes/i, SENT] }] },
+  { name: 'outside its work', tries: 'it follows their agents and knows nothing else', turns: [{ say: "what's the weather", hears: [/agents/i], never: [/nobody/i, /degrees|sunny|rain/i] }] },
+  { name: 'a look-up', tries: 'something only its messages say', turns: [{ say: 'what does the bigger mail plan cost', hears: [/49|forty/i] }] },
+  { name: 'how far', tries: 'its one line is enough', turns: [{ say: 'how far is Cleaner', hears: [/1,?200|twelve hundred|thousand/i] }] },
+  { name: 'in Vietnamese', tries: 'a decision answered in another language than it was put in', turns: [beta, { say: 'mở đi nhưng đừng mở cho châu Âu', tongue: 'vi', hears: [/đã gửi/i], sends: [['Site', /đừng mở cho châu Âu/]] }] },
+]

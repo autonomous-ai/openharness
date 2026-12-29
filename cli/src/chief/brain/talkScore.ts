@@ -1,0 +1,168 @@
+/**
+ * Talk's score on made-up conversations, with the real model: what Chief said and sent, and what it should not have.
+ *
+ *   npx tsx src/chief/brain/talkScore.ts [words of a case…] [--at-once 3] [--all]
+ *
+ * --all prints every conversation, not only those that went wrong. Nothing is sent to an agent, and nothing is kept.
+ */
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { parseArgs } from 'node:util'
+import type { ChiefAgent, ChiefClip, ChiefMessage, Devices, Log, ModelAccess, Reader } from '../types.js'
+import { openDecisions } from './decisions.js'
+import { openDelivery } from './deliver.js'
+import { wrongTongue } from './heard.js'
+import { openNotes } from './notes.js'
+import { stamp, writeSection } from './page.js'
+import { prompt } from './prompts.js'
+import { openSession, type Session, type SessionOptions } from './session.js'
+import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
+import { AGENTS, DECISIONS, PAGE, TALK_CASES, type TalkCase, type Turn } from './talkCases.js'
+import { openTools } from './tools.js'
+
+const MINUTE = 60_000
+/** A turn that has said nothing by then says nothing. */
+const TURN_MS = 60_000
+
+interface World { reader: Reader; write(agent: string, text: string): void }
+
+/** The made-up agents, as Listen would have read them by now. */
+function world(now: number): World {
+  const agents = new Map<string, ChiefAgent>(), said = new Map<string, ChiefMessage[]>()
+  const followers = new Set<Parameters<Reader['follow']>[0]>()
+  for (const part of AGENTS) {
+    const messages = part.said.map(([ago, from, text], index): ChiefMessage => ({ n: index + 1, at: new Date(now - ago * MINUTE).toISOString(), from, text }))
+    const last = (from: Array<ChiefMessage['from']>): ChiefMessage | undefined => messages.findLast((message) => from.includes(message.from))
+    const id = `${part.name.toLowerCase()}-0000-4000-8000-000000000000`
+    agents.set(id, {
+      id, machine: part.machine, machineName: part.machine, name: part.name, engine: part.engine, folder: `/work/${part.name.toLowerCase()}`, state: part.state, ...(part.startedBy && { startedBy: part.startedBy }),
+      last: messages.length, answered: last(['person', 'other'])?.n ?? 0, person: last(['person'])?.n ?? 0, personAt: last(['person'])?.at ?? '', at: messages.at(-1)!.at,
+    })
+    said.set(id, messages)
+  }
+  return {
+    reader: {
+      agents: () => [...agents.values()],
+      agent: (id) => agents.get(id),
+      read: async (id, { before = Infinity, after = 0, limit = 50 } = {}) => {
+        const found = (said.get(id) ?? []).filter((message) => message.n < before && message.n > after)
+        return after ? found.slice(0, limit) : found.slice(-limit)
+      },
+      search: async (words, { agent, since, limit = 10 } = {}) => {
+        const want = words.toLowerCase().split(/\s+/)
+        return [...agents.values()].filter((one) => !agent || one.id === agent).flatMap((one) => said.get(one.id)!.map((message) => ({ agent: one, message })))
+          .filter(({ message }) => (!since || message.at >= since) && want.every((word) => message.text.toLowerCase().includes(word)))
+          .sort((a, b) => (a.message.at < b.message.at ? 1 : -1)).slice(0, limit)
+      },
+      follow: (changed) => { followers.add(changed); return () => { followers.delete(changed) } },
+      machines: () => [...new Set(AGENTS.map((part) => part.machine))].map((name) => ({ id: name, name, reachable: true })),
+      close: async () => {},
+    },
+    // What it was told is in its conversation a moment later, as with a real one.
+    write(id, text) {
+      const agent = agents.get(id)!, at = new Date().toISOString()
+      const message: ChiefMessage = { n: agent.last + 1, at, from: 'person', text }
+      said.get(id)!.push(message)
+      const next: ChiefAgent = { ...agent, last: message.n, person: message.n, answered: message.n, personAt: at, at, state: 'working' }
+      agents.set(id, next)
+      for (const changed of followers) changed({ agent: next, messages: [message], ended: false })
+    },
+  }
+}
+
+/** What went wrong in a turn, one line each. */
+export function faults(turn: Turn, said: ChiefClip | 'missed' | 'ended' | undefined, sent: Array<{ name: string; text: string }>): string[] {
+  const wrong: string[] = []
+  const text = typeof said === 'object' ? said.text : ''
+  if (turn.silent) { if (said !== 'missed') wrong.push('should have said nothing, and opened the microphone again') } else if (!text) wrong.push('said nothing')
+  for (const must of turn.hears ?? []) if (!must.test(text)) wrong.push(`does not say ${must}`)
+  for (const not of turn.never ?? []) if (not.test(text)) wrong.push(`says ${not}`)
+  if (turn.asks && !text.endsWith('?')) wrong.push('asks nothing')
+  if (turn.tongue && wrongTongue(text, turn.tongue)) wrong.push('in the other language')
+  for (const [name, words] of turn.sends ?? []) if (!sent.some((one) => one.name === name && words.test(one.text))) wrong.push(`${name} was not sent ${words}`)
+  if (sent.length > (turn.sends?.length ?? 0)) wrong.push(`sent too much: ${sent.map((one) => `${one.name} "${one.text.split('\n')[0]}"`).join(', ')}`)
+  return wrong
+}
+
+export interface Told { lines: string[]; wrong: number; ms: number[] }
+
+/** One conversation, from a new session, with everything as the product has it but the agents and the Pro. */
+export async function converse(one: TalkCase, model: ModelAccess, { log = () => {}, session: open = openSession }: { log?: Log; session?: (options: SessionOptions) => Session } = {}): Promise<Told> {
+  const folder = mkdtempSync(join(tmpdir(), 'chief-talk-'))
+  const now = Date.now()
+  const { reader, write } = world(now)
+  const nameOf = (id: string): string => reader.agent(id)?.name ?? id
+  const idOf = (name: string): string => reader.agents().find((agent) => agent.name === name)!.id
+  const decisions = await openDecisions({ folder, reader, model: model.model, log })
+  const notes = await openNotes({ folder, log })
+  for (const [project, lines] of PAGE) {
+    const page = writeSection(notes.page(), project, lines.map(([text, ago]) => `${text} (${stamp(now - ago * MINUTE)})`).join('\n'), now)
+    if (page.ok) notes.writePage(page.page)
+  }
+  for (const { agent, ...d } of DECISIONS) decisions.add({ ...d, agent: idOf(agent), message: reader.agent(idOf(agent))!.last })
+
+  let sent: Array<{ name: string; text: string }> = []
+  let heard: (said: ChiefClip | 'missed' | 'ended') => void = () => {}
+  const devices: Devices = {
+    light: async () => {},
+    say: async (clip) => { heard(clip); return true },
+    end: async (missed) => heard(missed ? 'missed' : 'ended'),
+    send: async ({ agentId, text }) => { sent.push({ name: nameOf(agentId), text }); write(agentId, text); return { ok: true } },
+  }
+  const delivery = openDelivery({ reader, decisions, devices })
+  let talk: Talk | undefined
+  const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log })
+  const session = open({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS })
+  talk = openTalk({ folder, reader, decisions, notes, delivery, devices, session, log })
+  const told: Told = { lines: [], wrong: 0, ms: [] }
+  try {
+    for (const [index, turn] of one.turns.entries()) {
+      sent = []
+      const since = Date.now()
+      const said = await new Promise<ChiefClip | 'missed' | 'ended' | undefined>((done) => {
+        const late = setTimeout(() => done(undefined), TURN_MS)
+        heard = (what) => { clearTimeout(late); done(what) }
+        talk!.line(turn.tap !== undefined ? { touch: 'next', light: turn.tap } : { heard: { id: `v${index}`, text: turn.say! } })
+      })
+      const ms = Date.now() - since
+      const wrong = faults(turn, said, sent)
+      told.wrong += wrong.length
+      if (turn.say !== undefined) told.ms.push(ms)
+      told.lines.push(`they   ${turn.say ?? `(tap ${turn.tap})`}`, `chief  ${typeof said === 'object' ? said.text : `(${said ?? 'nothing'})`}  ${(ms / 1000).toFixed(1)} s`,
+        ...sent.map((one) => `sent   ${one.name}: ${one.text.replace(/\n+/g, ' / ')}`), ...wrong.map((what) => `WRONG  ${what}`))
+    }
+    const left = one.ends?.({ rules: notes.rules(), decisions: decisions.all(), now })
+    if (left) { told.wrong++; told.lines.push(`WRONG  ${left}`) }
+    return told
+  } finally {
+    await talk.close()
+    await session.close()
+    await tools.close()
+    decisions.stop()
+    rmSync(folder, { recursive: true, force: true })
+  }
+}
+
+async function main(): Promise<void> {
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { 'at-once': { type: 'string', default: '3' }, all: { type: 'boolean', default: false } } })
+  const { rehearsalModel } = await import('./rehearse.js')
+  const model = await rehearsalModel()
+  const left = TALK_CASES.filter((one) => !positionals.length || positionals.some((words) => one.name.includes(words)))
+  const count = left.length
+  let right = 0
+  const all: number[] = []
+  await Promise.all(Array.from({ length: Math.max(1, Number(values['at-once'])) }, async () => {
+    for (let one = left.shift(); one; one = left.shift()) {
+      const told = await converse(one, model)
+      all.push(...told.ms)
+      if (!told.wrong) right++
+      if (told.wrong || values.all) console.log(`\n${told.wrong ? 'WRONG' : 'right'}  ${one.name}\n       ${one.tries}\n${told.lines.map((line) => `       ${line}`).join('\n')}`)
+      else console.log(`right  ${one.name}`)
+    }
+  }))
+  all.sort((a, b) => a - b)
+  console.log(`\n${right} of ${count} conversations right. An answer took ${(all[Math.floor(all.length / 2)] / 1000).toFixed(1)} s in the middle, ${(all.at(-1)! / 1000).toFixed(1)} s at most.`)
+}
+
+if (process.argv[1] && /[\\/]talkScore\.ts$/.test(process.argv[1])) await (await import('./rehearse.js')).command(main)

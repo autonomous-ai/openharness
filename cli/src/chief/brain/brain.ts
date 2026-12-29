@@ -6,13 +6,9 @@ import { lookAt } from './look.js'
 import { openNotes } from './notes.js'
 import { prompt } from './prompts.js'
 import { openSession } from './session.js'
-import { openTalk, type Talk } from './talk.js'
+import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { openThink, THINKS, type Think } from './think.js'
 import { openTools } from './tools.js'
-
-/** Our server reads a conversation again whole at each turn, and the person waits for that: 1.0 to 1.4 s to the first word at
- *  6,000 tokens, 1.7 s at 20,000, 3.7 s at 60,000 (measured 2026-12-29). A new one starts at about 6,000. */
-const TALK_HOLDS = 10_000
 
 export const openBrain: OpenBrain = async ({ folder, reader, devices, model, log }) => {
   const [decisions, notes] = await Promise.all([openDecisions({ folder, reader, model: model.model, log }), openNotes({ folder, log })])
