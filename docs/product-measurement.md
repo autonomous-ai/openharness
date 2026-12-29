@@ -135,8 +135,8 @@ linked to the account so the switch works everywhere.
 
 ## Daily counts by account
 
-Off until the backend's switch for them is on. The combined totals name nobody and go on unchanged. Beside them,
-while an account shares product usage, Harness will keep:
+On unless the backend's switch for them is off. They start with the first CLI that sends them. The combined totals name
+nobody and go on unchanged. Beside them, while an account shares product usage, Harness keeps:
 
 - a row for each account, computer and UTC day, only for computers that have had a dial, kept 10 weeks;
 - a record of each dial, kept until 13 months after its last day: its made-up id, its model, its first and last day,
@@ -202,6 +202,7 @@ Reading the dial's counts:
   product names only from the fixed lists. No cross products: engine, host and the release and OS margins are separate
   one-way splits.
 - `dial_file_unreadable_installation_days`: the gateway found the devices' file too large or misshapen, once a day.
+- `dial_account_send_failed`: a send of the days by account that failed, each one.
 - Each dial computer's day close sends a report for the past day, which adds `health_cli_report_late` once or twice a
   day for each.
 - Testers and the team stay apart under `testing:` and `staff:` as elsewhere; voice has no channel, so the team's voice
@@ -419,6 +420,27 @@ mtime or size changed, after a size check (`cli/src/gateway/dialUsage.ts`); it k
 and logs nothing of what it drops. It remembers per day what it sent and the file's series, so a restart of either
 side, or a file made again, sends no flag twice. No new endpoint, sender or timer. The voice counts add to the
 backend's existing totals write once a clip is transcribed, never awaited by the answer.
+
+Beside it, the devices keep the day by account and dial in `account-usage.json` (`cli/src/cable/accountUsage.ts`),
+also their one writer: each account's days under this computer's record id for it, at most 14 UTC days, 3 accounts, 4
+dials a day and 512 KiB. It is kept only while `account-usage-choice.json`, which the gateway writes, names the record
+signed in now and its start day has come; without that file nothing is counted, kept in memory or written. The choice
+is read at most once a minute as something is counted (5 s after a read that failed), and at each write. To switch it
+off, the gateway deletes the choice first and the counts after it. A dial has an id made up for the account from its
+address and a secret kept in the file, so neither its address nor its serial is there. A guest's agents are not
+counted, nor the end of a ring or a sent voice that began under another account than the one signed in as it ends.
+No agent, email, name or hour is kept. Turns are counted with or without a dial attached, but for agents
+known only from a listing that runs while one is (herdr, OpenCode).
+
+The gateway sends them (`cli/src/gateway/accountUsage.ts`) to `POST /api/product-usage/days`, only for the account signed
+in now. The settings answer it reads anyway, hourly, says whether counts by account are on. The first time it asks with no
+days, at the gateway's next tick, whose moment is random, and the backend answers with the account's start day; after a
+choice saved anew or another account's sign-in it asks at once, and after a refusal within half an hour. Then every six hours, from a random moment the choice file keeps, it sends the
+days that changed, and only those counted from that start day. A failed send is one log line and one
+`dial_account_send_failed`, and is tried again within half an hour; days refused as wrong are then sent one at a time, and
+the wrong one is given up. Sharing off, the backend's switch off, or a computer that is no longer the account's removes both
+files; a refused deletion is tried again each minute. A file nobody has written for a day loses its days past the fourteen,
+signed in or not.
 
 Stopping the gateway writes the collector's final, clean state synchronously before it returns
 (a temporary file and a rename, at most the 256 KiB queue), and its process stops the gateway before
@@ -645,8 +667,10 @@ are written); release desktop, phone and CLI with the updated "See what's shared
 later. Rotating the key: delete every `product_usage_activity` document first. Losing the key while
 marks live prevents deleting a person's marks when they turn sharing off.
 
-The daily counts by account roll out words first: release desktop and CLI with their text, then turn the backend's
-switch on; the phone follows in its next release. The conditions are on #6375.
+The daily counts by account are on in the backend by default, so the CLI's release starts them: an account's first day
+is the UTC day one of its computers first asks, from that moment on; after sharing was turned off or the rows were
+erased, the next whole UTC day. Tim and the phone show the new text once they are
+updated, and the old text until then. The conditions are on #6375.
 
 Suggested visible release note:
 
@@ -659,9 +683,8 @@ Suggested visible release note:
 
 For the release that carries the daily counts by account:
 
-> Usage counts are now kept with your account, not only as totals. A few people at Autonomous can read them, and
-> each reading is logged. Never your prompts, code or files. Turn it off in Settings, or with
-> `harness privacy off`.
+> Usage counts are now kept with your account, not only as totals. A few people at Autonomous can read them.
+> Never your prompts, code or files. Turn it off in Settings, or with `harness privacy off`.
 
 Sharing off prevents subsequent admission of new reports and clears local queues at the next
 successful preference check. An already admitted operation may finish. Combined totals cannot be
