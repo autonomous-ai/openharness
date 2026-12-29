@@ -393,6 +393,17 @@ describe('the words a note is likely to hold', () => {
     expect(logged.join('\n')).not.toMatch(/Phone|plants|clock/)
   })
 
+  // How a soft voice is heard is told by the log of a day: how loud it was, and whether its words came at the first try or the second.
+  it('are in the log as numbers, by the first try and the second, of a note that says it was to Chief', async () => {
+    const transcribe = vi.fn(async (_pcm: Buffer, _rate: number, _lang: string, _signal?: AbortSignal, options?: TranscribeOptions) => options?.fallback ? says('Not yet.') : says('', true))
+    const { greet, logged, note, notes } = await plugged({ transcribe })
+    await greet()
+    note()
+    await vi.waitFor(() => expect(notes()).toEqual(['Not yet.']))
+    const line = /^cable: voice (?:turn agent=@chief .* voice=\d+ floor=\d+ .* transcript=0|retry · transcript=8)$/
+    expect(logged.filter((one) => line.test(one))).toHaveLength(2)
+  })
+
   it('are none of what an answer asked for once more by another transcriber doubts', async () => {
     const transcribe = vi.fn(async (_pcm: Buffer, _rate: number, _lang: string, _signal?: AbortSignal, options?: TranscribeOptions): Promise<Transcription> =>
       options?.fallback ? says('Yes.') : { transcript: '', fallback: true, unsure: ['Yes'] })

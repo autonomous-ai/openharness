@@ -3856,7 +3856,7 @@ export class CableSession {
     // transcriber missed, and for which agent (OPENHARNES-18); and whether it went to transcription at all, as a short
     // recording with no speech in it does not (voiceSegments.ts). No audio and no text. The level is read once the
     // words are in: a stream that failed after the end reads today's path's (voiceStream.ts).
-    const logTurn = (level: RecordingLevel, transcript: string) => this.log(`cable: voice turn agent=${turn.agentId ?? 'none'} ` +
+    const logTurn = (level: RecordingLevel, transcript: string) => this.log(`cable: voice turn agent=${turn.chief ? CHIEF : turn.agentId ?? 'none'} ` +
       `cmd=${turn.cmd || 'none'} lang=${turn.lang} sr=${turn.rate} peak=${level.peak} rms=${level.rms} ` +
       `clip=${level.clip} heard=${level.heard ? 1 : 0} speech=${level.speech ? 1 : 0} ` +
       `voice=${level.voice} floor=${level.floor} gain=${level.gain} ` +
