@@ -237,10 +237,24 @@ describe('RfbShaper', () => {
 
     it('refused: the text goes as KeyEvents, then the held messages', async () => {
       const r = opened()
-      r.push(textMessage('é\tữ\n\b'), key)
+      r.push(textMessage('é ữ'), key)
       r.texts[0]!.answer('refused')
       await settled()
-      expect(r.out).toEqual([...keysOf([0xe9, 0xff09, 0x01001eef, 0xff0d, 0xff08]), key])
+      expect(r.out).toEqual([...keysOf([0xe9, 0x20, 0x01001eef]), key])
+    })
+
+    // The viewer sends Enter, Tab and BackSpace as keys around a text, never inside one; a byte order mark is text.
+    it('a text holding a control character closes the stream; a byte order mark is kept', () => {
+      for (const control of [0x00, 0x09, 0x0a, 0x1f, 0x7f]) {
+        const r = opened()
+        r.push(textMessage([0x61, control, 0x62]), key)
+        expect(r.closes).toEqual([['closed', 'RFB text message holds a control character']])
+        expect(r.texts).toEqual([])
+        expect(r.out).toEqual([])
+      }
+      const bom = opened()
+      bom.push(textMessage('\ufeffchào'))
+      expect(bom.texts.map(asked => asked.text)).toEqual(['\ufeffchào'])
     })
 
     // Once asked, only the service's refusal sends the keys: any other end may come with the text inserted, so the
