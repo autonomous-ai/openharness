@@ -185,11 +185,12 @@ const FIND_STRIP = 64
  */
 const BORDERS = 16
 /**
- * How tall the bars above the page may be: Chrome's three rows at most (the tab strip, the toolbar and the bookmarks
- * bar), each no taller than the find box's 48 px that FIND_STRIP covers. DevTools docked below adds its own height,
- * as do an infobar and a download bar: refused, the text goes as keys.
+ * How tall the bars above the page may be: the image's Chrome measured 91 px (the tab strip and the toolbar) and 125
+ * with the bookmarks bar (#6424), and a few px more. DevTools docked below adds its own height, at least 72 px
+ * (chrome/browser/devtools/devtools_contents_resizing_strategy.cc, kMinDevToolsHeight), as do an infobar and a
+ * download bar: refused, the text goes as keys.
  */
-const TOOLBARS_MAX = 3 * 48
+const TOOLBARS_MAX = 132
 
 /**
  * Run in the tab's isolated world, where nothing the page defines reaches: how tall Chrome's toolbars are above the
