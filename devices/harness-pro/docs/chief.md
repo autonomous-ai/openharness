@@ -105,14 +105,22 @@ The owner's words, 2026-12-29.
 agent to agent to see what waits, is what it is there for (the owner, 2026-12-29: "proactively reaching out is gonna be the
 biggest feature"). `brain/opening.ts`:
 
-- To who has never said a word to it, first of all who it is (`introSaid`): "Hi, I'm Chief. I've read your 30 agents. Three things
-  need you, phone prices first. Got a minute?" Once all of them are read, or after three minutes; in the language they write to
+- To who has never said a word to it, first of all who it is (`introSaid`), two seconds after the Pro is there: "Hi, I'm Chief. I've
+  read your 30 agents. Three things need you, phone prices first. Got a minute?" Where it has not read them all by then, after five
+  seconds at the latest: "Hi, I'm Chief. I'm reading your 30 agents. Give me a minute." (`helloSaid`), and what it found once it
+  has, or after three minutes: "I've read all 30. Three things need you, …" (`restOfFirst`). That comes in the same talk where they
+  said nothing to the first, else once their talk is over, and not where they asked for it meanwhile. In the language they write to
   their agents in; once more as they come back where nobody had answered. A tap with no word, or "hello?", gets it too. Of more
-  than five things it asks for a minute for the first three, and the others come an hour later.
+  than five things it asks for a minute for the first three, says after the last of these how many are on DECISIONS, and the others
+  come an hour later.
 - As a decision opens: it waits 20 s for others, and opens once for all. One that waited while Chief was not running, and that
   they never heard of, counts as opened.
 - Again, for as long as it waits: an hour after it was last put to them, then two, four and so on up to a day. "Later" and
-  "not now" are an hour, a time they say is that time ("one second" is two minutes): then it comes back by itself.
+  "not now" are an hour, a time they say is that time ("one second" is two minutes): then it comes back by itself. Of several that
+  they gave a minute for, "later" is to the one before them, and the next comes with it.
+- "Enough for now", "I have to go", "the rest later" and "not now" in the middle of several (`saysEnough`, words.ts) end the talk: nothing
+  is answered, sent or put off, and they hear how many wait on their screen. Chief begins none for an hour, "for today" until the
+  morning. "Yes. Enough for now." is the answer, and then the end. Where the question is whether it is enough, it is their answer.
 - As they come back after ten minutes away: at once, with what is new and with what nobody had answered.
 - To whoever did something at any of their computers within the hour. After ten minutes without a word to an agent they were
   "away", so whoever sat at their desk with other work was never called. What is said to an empty room is not lost.
@@ -774,6 +782,7 @@ server has it until a release.
 |---|---|---|
 | What agents and the person wrote, keys and tokens taken out; Chief's page, decisions and prompts. Once, of the month before Chief: what the person answered an agent that had asked them something, and the end of what it had said, 280 at most | the Harness server, the relay, our GPUs | nowhere: in the server's memory while the request passes |
 | The words a voice note is likely to hold: names of the person's agents, tabs and computers, and what waits for them, 50 at most | the Harness server and its transcriber | nowhere ([Heard right](#heard-right)) |
+| Where a model of their own is named in the key file: a question that opened, with its options and facts, what the agent proposes, what Chief says of it, its kind, day and hour. Never their page or a past answer | the address written there, with that person's key: `training/serve.py` on their own computer, or reached through ssh | nowhere: what is asked is neither kept nor logged, and where it fails the kind of the failure alone |
 | The words Chief says | the Harness server, the relay, ElevenLabs | nowhere: each request asks ElevenLabs to keep nothing (`enable_logging=false`) |
 | What the person says to the Pro | the Harness server and its transcriber, as every voice note (`backend/README.md`, Voice) | as every voice note |
 | The computer and session Claude Code names in `metadata`, and its headers | the Harness server, which takes them off | nowhere |
