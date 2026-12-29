@@ -42,8 +42,10 @@ const COMMON = set('to of in on at for from by with and or but is are was were b
   + 'cho là và của với một các những thì mà ở để tôi em anh chị bạn mình nó họ gì sao nào khi nếu đã đang sẽ rồi còn cũng thôi nữa lại ra vào lên xuống cái con chiếc việc hãy xin cứ giúp '
   + 'cần phải nên đó này kia đây ấy vậy nghĩ biết thấy muốn')
 const BARE = set('yes yeah yep yup no nope nah sure go ahead first second third last option right correct exactly fine good approve approved có không ừ được đúng đồng ý duyệt làm đầu tiên thứ nhất hai ba chọn lấy')
-/** The words that carry a meaning of their own, each by its first letters so "opens" and "opening" meet; numbers whole. */
-export const content = (text: string): string[] => meant(text).filter((word) => word.length > 1 && !COMMON.has(word) && !BARE.has(word)).map((word) => (/\d/.test(word) ? word : word.slice(0, 5)))
+/** "Adds", "adding" and "added" are "add": a choice was refused over that s. */
+const stem = (word: string): string => word.replace(/(?<=[a-z]{3})(?:ing|ed|es|s)$/, '').slice(0, 5)
+/** The words that carry a meaning of their own, by what they begin with, so "opens" and "opening" meet; numbers whole. */
+export const content = (text: string): string[] => meant(text).filter((word) => word.length > 1 && !COMMON.has(word) && !BARE.has(word)).map((word) => (/\d/.test(word) ? word : stem(word)))
 export const shares = (a: string, b: string): boolean => { const known = new Set(content(b)); return content(a).some((word) => known.has(word)) }
 const numbers = (text: string): string[] => text.match(/\d+(?:[.,:]\d+)*/g) ?? []
 /** [text] says nothing that is not in [source]: no word that means something, and no number. */
@@ -94,38 +96,76 @@ const isYes = (words: string): boolean => forms(words).some((form) => SAID_YES.t
 const isNo = (words: string): boolean => forms(words).some((form) => SAID_NO.test(form))
 /** Nothing but a yes or a no: it is about what was just put to them, and says nothing by itself. */
 export const isYesOrNo = (words: string): boolean => !isQuestion(words) && (isYes(words) || isNo(words))
-/** The one option [text] puts forward, by most of its words. A question that names two puts none forward; "I would hold the four
- *  and merge the rest" is not "merge all". */
-export function putForward(options: string[], text: string): number | undefined {
-  const said = new Set(content(text))
-  const found = options.flatMap((option, index) => {
-    const words = content(option), there = words.filter((word) => said.has(word)).length
-    return words.length && there / words.length >= 0.6 ? [{ index, there }] : []
-  }).sort((a, b) => b.there - a.there)
-  return found.length === 1 || (found.length > 1 && !text.includes('?') && found[0].there > found[1].there) ? found[0].index : undefined
-}
 /** Words about the talk itself: "your idea", "the other one". Who did not hear it cannot follow them. */
 const TALK = new Set(content('idea pick choice suggestion suggested advice view plan way option other others same else instead recommendation recommend opinion ý kiến gợi khác kia').concat(['other', 'same', 'else']))
 /** The words say what is wanted by themselves, to one who knows only the question. */
 export const saysWhat = (words: string): boolean => content(words).some((word) => !TALK.has(word))
 
+/** What Chief put forward last of a decision: its own `view`, when they had asked for that; an option it said `back` to them; the
+ *  `other` one, after their no to the first. */
+export interface Put { option: number; how: 'view' | 'back' | 'other' }
+/** What they chose, as code understands it. Not [sure]: it is said back to them first, and their next yes is to that. */
+export interface Choice { option: number; sure: boolean; how?: 'other'; /** Not to do it: nothing that has to be taken back. */ not?: true }
+
+/** The question [spoken] ends in: what it offers first, and second. "Do this, or not?" offers one thing. */
+function offers(spoken: string): { first: string; second?: string; orNot: boolean } {
+  const asks = spoken.split(/(?<=[.!?…])\s+/).findLast((sentence) => sentence.endsWith('?')) ?? spoken
+  const [first, ...more] = asks.replace(/\?+$/, '').split(/,?\s+(?:or|hay(?: là)?|hoặc)\s+/iu)
+  const second = more.length === 1 ? more[0] : undefined
+  return { first, ...(second !== undefined && { second }), orNot: more.length === 0 || (second !== undefined && OR_NOT.test(plain(second))) }
+}
+const OR_NOT = /^(?:not|no|skip|leave|wait|hold|keep|drop|stop|don t|later|never|cancel|không|chưa|thôi|bỏ|để|khoan|đợi|chờ|giữ)(?= |$)/u
+/** The one option that says most of what [clause] says. */
+function fitting(options: string[], clause: string): number | undefined {
+  const said = new Set(content(clause))
+  const [best, next] = options.map((option, index) => ({ index, there: new Set(content(option).filter((word) => said.has(word))).size })).sort((a, b) => b.there - a.there)
+  return best && best.there > 0 && best.there > (next?.there ?? 0) ? best.index : undefined
+}
+
 /**
- * The option they chose of a decision they were just asked, when code can tell: its own words, a yes or a no where one option
- * begins so, "the second one" where they heard the options in that order. [forward] is the one Chief put forward last, its own
- * view among them: a yes is to that, and a no is then no answer. [before]: what Chief said last, which may have named them all
- * again. Anything more is for the model.
+ * What they chose of a decision they were just asked, when code can tell. [put]: what Chief put forward last. [before]: what it
+ * said last, which may have named the options again.
+ *
+ * Sure: an option's own words; "the second one", where they heard them in that order; a yes to what was put forward last, or
+ * to an option that begins so; a yes to "do this, or not?", which is to do it. A yes to "this, or that?" is not: the first is
+ * said back. `neither`: a no, and nothing says what instead. Undefined: for the model.
  */
-export function choiceOf(d: Pick<Decision, 'options' | 'spoken'>, words: string, forward?: number, before = ''): number | undefined {
+export function understood(d: Pick<Decision, 'options' | 'spoken'>, words: string, put?: Put, before = ''): Choice | 'neither' | undefined {
+  const { options } = d
   for (const form of forms(words)) {
-    const exact = optionOf(d.options, form)
-    if (exact !== undefined) return exact
+    const exact = optionOf(options, form)
+    if (exact !== undefined) return { option: exact, sure: true }
   }
   if (isQuestion(words)) return undefined
-  if (isYes(words)) return forward ?? only(d.options, (option) => YES_OPTION.test(option))
-  if (isNo(words)) return forward === undefined ? only(d.options, (option) => NO_OPTION.test(option)) : undefined
+  const offered = offers(d.spoken)
+  const other = (option: number): number | undefined => (options.length === 2 ? 1 - option : undefined)
+  const yes = only(options, (option) => YES_OPTION.test(option)), no = only(options, (option) => NO_OPTION.test(option))
+  const doing = yes ?? (no === undefined ? undefined : other(no)) ?? fitting(options, offered.first)
+  if (isYes(words)) {
+    if (put) return { option: put.option, sure: true }
+    return doing === undefined ? { option: 0, sure: false } : { option: doing, sure: yes !== undefined || offered.orNot }
+  }
+  if (isNo(words)) {
+    // A no to what was put forward leaves the other one, when there is one other.
+    const left = put && other(put.option)
+    if (put) return left === undefined || put.how === 'other' ? 'neither' : { option: left, sure: false, how: 'other' }
+    if (no !== undefined) return { option: no, sure: true, not: true }
+    const not = offered.orNot ? (offered.second === undefined ? undefined : fitting(options, offered.second)) ?? (doing === undefined ? undefined : other(doing)) : undefined
+    return not === undefined ? 'neither' : { option: not, sure: true, not: true }
+  }
   const nth = NTH.findIndex((one) => forms(words).some((form) => one.test(form)))
-  const inOrder = [before, d.spoken].some((said) => { const at = d.options.map((option) => plain(said).indexOf(plain(option))); return at.every((one, i) => one >= 0 && (i === 0 || one > at[i - 1])) })
-  return nth >= 0 && nth < d.options.length && inOrder ? nth : undefined
+  const inOrder = [before, d.spoken].some((said) => { const at = options.map((option) => plain(said).indexOf(plain(option))); return at.every((one, i) => one >= 0 && (i === 0 || one > at[i - 1])) })
+  return nth >= 0 && nth < options.length && inOrder ? { option: nth, sure: true } : undefined
+}
+const FINAL = /(?:^| )(?:delete|drop|remove|erase|wipe|destroy|discard|overwrite|reset|pay|buy|spend|order|charge|refund|publish|ship|release|deploy|launch|merge|push|send|email|grant|revoke|share|sign|xoá|xóa|huỷ|hủy|mua|trả|thanh toán|phát hành|triển khai|công bố|gửi|đăng|cấp)(?= |$)/u
+/** It cannot be taken back, by its kind or by what the option says: it is done only when they heard all of it. */
+export const isFinal = (d: Pick<Decision, 'kind' | 'options'>, choice: Choice): boolean => (!choice.not && ['delete', 'spend', 'ship', 'access'].includes(d.kind)) || FINAL.test(plain(d.options[choice.option]))
+/** The option its own view was: its pick, unless what it said names another far more clearly. */
+export function viewOf(options: string[], pick: number, text: string): number {
+  const said = new Set(content(text))
+  const named = options.map((option) => { const words = [...new Set(content(option))]; return words.length ? words.filter((word) => said.has(word)).length / words.length : 0 })
+  const best = named.indexOf(Math.max(...named))
+  return named[best] >= 0.8 && named[best] >= named[pick] + 0.3 ? best : pick
 }
 
 /**
@@ -234,6 +274,9 @@ export function asksSent(text: string, names: string[]): { of?: string } | undef
   }
   return undefined
 }
+const OPTIONS = /\bwhat (?:are|were) (?:my|the|our) (?:options|choices)\b|\bwhat can i (?:choose|pick|say|answer)\b|\b(?:which|what) (?:options|choices)\b|\b(?:read|list|give|tell) (?:me )?(?:the|my) (?:options|choices)\b|(?:lựa chọn|phương án) (?:nào|gì)|(?:những|các) (?:lựa chọn|phương án)/iu
+/** They ask what they can choose from: only then are the options read to them. */
+export const asksOptions = (text: string): boolean => OPTIONS.test(text.normalize('NFC'))
 const DECIDED = /\bwhat (?:did|have) (?:i|we) (?:decide|decided|say|said|choose|chosen|chose|pick|picked|order|ordered|answer|answered|tell|told)\b|\bmy (?:last|latest) (?:decision|answer|order)s?\b|(?:tôi|mình|anh|em|chị)?\s*(?:đã )?(?:quyết|chọn|trả lời|dặn|bảo)(?: định)? (?:gì|cái gì|sao|thế nào)/iu
 /** They ask what they decided or ordered themselves. */
 export const asksDecided = (text: string): boolean => DECIDED.test(text.normalize('NFC'))

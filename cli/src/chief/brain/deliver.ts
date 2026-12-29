@@ -6,9 +6,8 @@
 import type { ChiefAgent, Decision, Devices, Reader, Trace } from '../types.js'
 import { isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
-import { against, choiceOf, chooses, isBare, isRetry, isYesOrNo, optionOf, plain, saysWhat, shares, theirWords, within } from './heard.js'
+import { against, chooses, isBare, isRetry, isYesOrNo, optionOf, plain, saysWhat, shares, theirWords, understood, within, type Put } from './heard.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, SURE } from './names.js'
-import { whichSaid } from './speech.js'
 import { untraced } from './steps.js'
 
 export interface Sent {
@@ -30,8 +29,8 @@ export interface Turn {
   earlier?: string
   /** The decision Chief had just put to them. */
   table?: string
-  /** The option of it that Chief put forward last, its own view when they had asked for that. */
-  forward?: number
+  /** The option of it that Chief put forward last. */
+  put?: Put
   /** Aborted by a cut-in: nothing more is sent. */
   signal: AbortSignal
   /** What the deliveries of this turn answered, in order. */
@@ -50,6 +49,9 @@ export interface Turn {
 export type Delivered = { ok: true; sent: Sent[] } | { ok: false; why: string }
 
 export interface Delivery {
+  /** What code understood them to choose of what they were just asked: the agent gets that option in full. */
+  choose(turn: Turn, option: number): Promise<Delivered>
+  /** What the model says they chose, held to what they said. */
   decide(turn: Turn | undefined, input: { decision: string; option?: string | number; words: string; reason?: string }): Promise<Delivered>
   tell(turn: Turn | undefined, input: { agents: string[]; message: string; words: string }): Promise<Delivered>
 }
@@ -101,14 +103,38 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
     return running
   }
 
+  const onScreen = (agent: string): boolean => reader.agent(agent)?.state === 'asking'
+  /** Gives the answer to every agent that waits on it, once: [first] is the choice, in full or in their words; [words] the part of
+   *  what they said that made it. */
+  const give = (turn: Turn, d: Decision, picked: number | null, { first, heard, words, why }: { first: string; heard: string; words: string; why?: string }): Promise<Delivered> => once(turn, `decide ${d.id}`, async () => {
+    const release = decisions.answering(d.id)
+    try {
+      // A question on a screen is answered by one of its options, word for word. When they said more than that, all of it goes
+      // into its free answer.
+      const alone = picked !== null && first === d.options[picked] && (isYesOrNo(heard) || within(heard, `${first} ${d.spoken}`))
+      const asked = turn.table === d.id
+      const sent = await Promise.all([d.agent, ...d.also?.map((side) => side.agent) ?? []]
+        .map((agent) => send(turn, agent, onScreen(agent) && alone ? first : answerText(d, first, heard), { decision: d.id, ...(!asked && { name: true as const }) })))
+      const reason = why ? theirWords(turn.heard, why) : undefined
+      decisions.called(d.id, { call: picked, words: heard, ...(reason && { reason }), sent: sent.map(({ name: _, ...one }) => one) })
+      turn.onSent?.(words)
+      return { ok: true, sent }
+    } finally { release() }
+  })
+
   return {
+    async choose(turn, option) {
+      const d = turn.table === undefined ? undefined : decisions.get(turn.table)
+      if (turn.signal.aborted || !d || !isOpen(d) || d.options[option] === undefined) return no('It is not open any more. Nothing was sent.')
+      return give(turn, d, option, { first: d.options[option], heard: turn.heard, words: turn.heard })
+    },
     async decide(turn, input) {
       const said = theirs(turn, input.words)
       if (!said.ok) return said
       const { words } = said
       const id = String(input.decision ?? '').trim()
-      const known = said.turn.done.get(`decide ${id}`)
-      if (known) return known
+      const before = said.turn.done.get(`decide ${id}`)
+      if (before) return before
       const d = decisions.get(id)
       if (!d) return no(`No decision is called "${id.slice(0, 20)}". Use an id from <waiting>, or tell for anything else.`)
       if (!isOpen(d)) return no(d.how === 'typed' ? `${d.id} is closed: they answered it at the keyboard.` : `${d.id} is closed: ${d.how === 'said' ? 'they have already decided it' : 'its agent moved on without it'}. Use tell to say something else to the agent.`)
@@ -120,44 +146,29 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
         return no(`They have not been asked ${d.id} yet, and "${words}" does not say it is about that. Nothing was sent. Put it to them first, in its own words.`)
       }
       // "Try again" is about what they answered before, when no agent took it.
-      const retry = asked && isRetry(words) && d.words !== undefined && d.sent !== undefined
+      if (asked && isRetry(words) && d.words !== undefined && d.sent !== undefined) return give(said.turn, d, d.call ?? null, { first: typeof d.call === 'number' ? d.options[d.call] : d.words, heard: d.words, words })
       // Their very words for one of the options stand over what the model made of them.
-      const exact = asked ? choiceOf(d, words, said.turn.forward, said.turn.before) : optionOf(d.options, words)
+      const choice = asked ? understood(d, words, said.turn.put, said.turn.before) : undefined
+      const exact = typeof choice === 'object' && choice.sure ? choice.option : optionOf(d.options, words)
       const given = input.option
-      const picked = retry ? d.call ?? null : exact ?? (given === undefined || given === null || given === '' ? null
+      const picked = exact ?? (given === undefined || given === null || given === '' ? null
         : optionOf(d.options, String(given)) ?? (/^\d$/.test(String(given)) && d.options[Number(given) - 1] !== undefined ? Number(given) - 1 : undefined))
-      const which = `ask them: "${whichSaid(d.options, 'en')}"`
+      const back = 'In their language, say back the one they most likely mean as one short yes-or-no question.'
       if (picked === undefined) return no(`option is one of: ${d.options.map((option) => `"${option}"`).join(', ')}. Leave it out when they want something else. Nothing was sent.`)
-      if (!retry && exact === undefined) {
-        // "Okay, do that" is to what was put forward. With nothing put forward, which one the model thinks it was is a guess.
-        if (isYesOrNo(words)) return no(`"${words}" does not say which, so nothing was sent. In their language, ${which}`)
-        if (!chooses(d, picked, words)) return no(`"${words}" does not choose anything, so nothing was sent. Answer what they said, or ${which}`)
-        if (picked !== null && against(d.options[picked], words)) return no(`They said "${words}", which is not "${d.options[picked]}". Nothing was sent. If you are not sure what they want, ${which}`)
+      if (exact === undefined) {
+        // A yes to "this, or that?" could be to either. Which one the model thinks it was is a guess.
+        if (isYesOrNo(words)) return no(`"${words}" does not say which, so nothing was sent. ${back}`)
+        if (!chooses(d, picked, words)) return no(`"${words}" does not choose anything, so nothing was sent. Answer what they said. If they did choose, ${back.charAt(0).toLowerCase()}${back.slice(1)}`)
+        if (picked !== null && against(d.options[picked], words)) return no(`They said "${words}", which is not "${d.options[picked]}". Nothing was sent. If you are not sure what they want, ask.`)
       }
-      const heard = retry ? d.words! : said.turn.heard
-      // An option may say more than they were told ("Yes, and drop the old tables"). Then a yes or a no goes as the word it
-      // is, which answers the question by itself, and other words go when they say what is wanted.
+      // An option may say more than they were told ("Yes, and drop the old tables"). Then their own words go, when they say it.
       const option = picked === null ? undefined : d.options[picked]
-      const own = retry ? heard : words
-      const first = option !== undefined && within(option, `${d.spoken} ${said.turn.before} ${heard} ${retry ? option : ''}`) ? option
-        : (option !== undefined && isYesOrNo(own) && /^(?:yes|no|có|không|đồng ý|đừng)(?= |$)/u.test(plain(option))) || saysWhat(own) ? own : undefined
-      // A question on a screen is answered by one of its options, word for word. When they said more than that, all of it goes
-      // into its free answer.
-      const onScreen = (agent: string): boolean => reader.agent(agent)?.state === 'asking'
-      if (first === undefined || (option !== undefined && first !== option && onScreen(d.agent))) return no(`"${words}" would tell the agent nothing, so nothing was sent. In their language, ${which}`)
-
-      return once(said.turn, `decide ${id}`, async () => {
-        const release = decisions.answering(d.id)
-        try {
-          const all = first === option && (isYesOrNo(heard) || within(heard, `${option} ${d.spoken}`))
-          const text = (agent: string): string => (onScreen(agent) && all ? first : answerText(d, first, heard))
-          const sent = await Promise.all([d.agent, ...d.also?.map((side) => side.agent) ?? []].map((agent) => send(said.turn, agent, text(agent), { decision: d.id, ...(!asked && { name: true as const }) })))
-          const reason = input.reason ? theirWords(said.turn.heard, input.reason) : undefined
-          decisions.called(d.id, { call: picked, words: heard, ...(reason && { reason }), sent: sent.map(({ name: _, ...one }) => one) })
-          said.turn.onSent?.(words)
-          return { ok: true, sent }
-        } finally { release() }
-      })
+      const heard = `${d.spoken} ${said.turn.before} ${said.turn.heard}`
+      const isTold = option === undefined || within(option, heard)
+      const all = { heard: said.turn.heard, words, why: input.reason }
+      if (isTold && option !== undefined) return give(said.turn, d, picked, { first: option, ...all })
+      if (!saysWhat(words) || (option !== undefined && onScreen(d.agent))) return no(`"${option ?? words}" is more than they were told, or tells the agent nothing. Nothing was sent. ${back}`)
+      return give(said.turn, d, picked, { first: words, ...all })
     },
     async tell(turn, input) {
       const said = theirs(turn, input.words)

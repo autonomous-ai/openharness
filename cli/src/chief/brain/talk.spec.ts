@@ -191,22 +191,84 @@ describe('a decision', () => {
     expect(decisions.get(merge.id)).toMatchObject({ call: 0, words: 'okay do that', how: 'said' })
   })
 
-  it('asks which when nothing was put forward, and sends nothing', async () => {
-    open(site, 'Hold the four, or merge all?', { options: ['Hold the four and merge the rest', 'Merge all of them'], spoken: 'Four of the changes clash. Hold them, or merge all?', pick: 0, why: 'They undo each other.' })
-    for (const words of ['okay do that', 'yes', 'no', 'làm vậy đi']) {
-      await tap()
-      const which = await say(words)
-      expect(which, words).toMatchObject({ text: expect.stringMatching(/Hold the four and merge the rest.*Merge all of them\?$/), listen: true })
-    }
+  it('says one option back when a yes could be to either, and sends it at the next yes', async () => {
+    const merge = open(site, 'Hold the four, or merge all?', { options: ['Hold the four and merge the rest', 'Merge all of them'], spoken: 'Four of the changes clash. Hold them, or merge all?', pick: 1, why: 'They are small.' })
+    await tap()
+    expect(await say('okay do that')).toMatchObject({ text: 'Hold the four and merge the rest, yes?', listen: true })
+    expect(devices.sends).toEqual([])
+    expect((await say('yes')).text).toBe('Sent.')
+    expect(devices.sends[0].text).toMatch(/^Hold the four and merge the rest\n/)
+    expect(decisions.get(merge.id)).toMatchObject({ call: 0 })
+  })
+
+  it('goes to the other one after a no, and then asks what they want instead', async () => {
+    open(site, 'Hold the four, or merge all?', { options: ['Hold the four and merge the rest', 'Merge all of them'], spoken: 'Four of the changes clash. Hold them, or merge all?', pick: 1, why: 'They are small.' })
+    await tap()
+    await say('yes')
+    expect((await say('no')).text).toBe('Merge all of them, yes?')
+    expect(await say('no')).toMatchObject({ text: 'What would you like instead?', listen: true })
+    expect(devices.sends).toEqual([])
     // Nor does the model get to guess which.
     await tap()
     mind = async () => {
       const answer = await decide(decisions.open()[0].id, 'go with your idea', 'Merge all of them')
-      return answer.ok ? '-' : 'Hold them, or merge all?'
+      return answer.ok ? '-' : 'Merge all of them, yes?'
     }
-    expect((await say('well go with your idea I think')).text).toBe('Hold them, or merge all?')
+    expect((await say('well go with your idea I think')).text).toBe('Merge all of them, yes?')
     expect(devices.sends).toEqual([])
     expect(await say('hold the four and merge the rest')).toMatchObject({ text: 'Sent.' })
+  })
+
+  it('says back what cannot be undone when it is more than they were told', async () => {
+    open(docs, 'Publish?', { kind: 'ship', options: ['Yes, publish and drop the old tables', 'No'], spoken: 'The docs are ready. Publish them now?', pick: 0 })
+    await tap()
+    expect(await say('yes')).toMatchObject({ text: 'Publish and drop the old tables, yes?', listen: true })
+    expect(devices.sends).toEqual([])
+    expect((await say('yeah')).text).toBe('Sent.')
+    expect(devices.sends[0].text).toMatch(/^Yes, publish and drop the old tables\n/)
+  })
+
+  it('says a long option back short, in the language they speak, by the model or without it', async () => {
+    const ros = { kind: 'ship' as const, options: ['Approve as proposed: one-screen primer up front, depth at the back', 'Move the full concepts section to the front', 'Skip the primer'], spoken: 'ROS keeps theory at the back. Put a one-screen primer before the first command, or skip it?', pick: 0 }
+    open(site, 'Approve the primer?', ros)
+    await tap()
+    mind = () => 'Phần mở đầu lên trước, đúng không?'
+    expect(await say('ừ làm đi')).toMatchObject({ text: 'Phần mở đầu lên trước, đúng không?', listen: true })
+    expect(asked[0]).toContain('in Vietnamese')
+    expect((await say('ừ')).text).toBe('Đã gửi.')
+    expect(devices.sends[0].text).toMatch(/^Approve as proposed: one-screen primer up front, depth at the back\n/)
+    open(docs, 'Approve the other primer?', ros)
+    for (const answer of ['The primer up front, yes?', 'Vâng.', () => { throw new SessionFailed('timeout', true) }] as const) {
+      await tap()
+      mind = () => (typeof answer === 'string' ? answer : answer())
+      // Not in their language, no question, or not at once: code has words of its own.
+      expect((await say('ừ làm đi')).text).toBe('Approve as proposed, đúng không?')
+    }
+    expect(devices.sends).toHaveLength(1)
+  })
+
+  it('reads the options only when they ask for them', async () => {
+    open(site, 'Which logo?', { kind: 'design', options: ['Blue', 'White', 'The old one'], spoken: 'The logo is drawn in two colours. Which shall it be?' })
+    await tap()
+    expect(await say('what are my options?')).toMatchObject({ text: 'Blue, White, or The old one?', listen: true })
+    expect((await say('white')).text).toBe('Sent.')
+    expect(asked).toEqual([])
+  })
+
+  it('takes "okay do that" for its view, whatever other words that shares (the owner\'s first try)', async () => {
+    open(site, 'Who adds the key to the lamp?', { kind: 'access', options: ['You add the key', 'Hardware team adds it', 'Skip it tonight'], spoken: "The lamp needs its key before tonight's build. You, the hardware team, or not tonight?", pick: 1, why: 'They hold its password.' })
+    await tap()
+    mind = () => "I'd have the hardware team add it - they hold the lamp's password, and there's still time before tonight's build."
+    expect(await say('what do you think?')).toMatchObject({ listen: true })
+    expect((await say('okay do that')).text).toBe('Sent.')
+    expect(devices.sends[0].text).toMatch(/^Hardware team adds it\n/)
+  })
+
+  it('takes a yes to "do this, or not?" for doing it (the owner\'s first try)', async () => {
+    open(site, 'Approve the primer?', { kind: 'design', options: ['Approve as proposed: one-screen primer up front, depth at the back', 'Move the full concepts section to the front', 'Skip the primer'], spoken: 'ROS keeps theory at the back. Put a one-screen primer before the first command, or skip it?', pick: 0 })
+    await tap()
+    expect((await say('ừ làm đi')).text).toBe('Đã gửi.')
+    expect(devices.sends[0].text).toMatch(/^Approve as proposed: one-screen primer up front, depth at the back\n/)
   })
 
   it('is put off by a touch or a word, and nothing else happens', async () => {
@@ -631,7 +693,7 @@ describe('an order Chief asked back about', () => {
   it('takes "the first one" after it named the options', async () => {
     const merge = open(site, 'Hold the four, or merge all?', { options: ['Hold the four', 'Merge all of them'], spoken: 'Four of them clash. What shall we do?' })
     await tap()
-    expect((await say('okay do that')).text).toBe('Which one: Hold the four, or Merge all of them?')
+    expect((await say('what can I choose')).text).toBe('Hold the four, or Merge all of them?')
     expect((await say('the first one')).text).toBe('Sent.')
     expect(decisions.get(merge.id)).toMatchObject({ call: 0 })
   })

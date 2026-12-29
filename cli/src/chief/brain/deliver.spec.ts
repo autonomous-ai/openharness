@@ -173,12 +173,24 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     expect(devices.sends).toEqual([])
   })
 
-  it('gives the agent the question they heard, and no part of an option they did not', async () => {
+  it('gives the agent the question they heard, and never an option that says more than they were told', async () => {
     const pages = open(docs, 'Delete the production database?', ['Yes, publish and drop the old tables', 'No'])
     const heard = decisions.add({ ...pages, message: pages.message, spoken: 'The docs are ready. Publish them now?' })
-    await delivery.decide(turn('yes', { table: heard.id }), { decision: heard.id, option: 'Yes, publish and drop the old tables', words: 'yes' })
-    expect(devices.sends[0].text).toBe('yes\n\nThat is my answer to "The docs are ready. Publish them now?"')
-    expect(decisions.get(heard.id)).toMatchObject({ call: 0 })
+    // The model is told to say it back; code does so itself before any model is asked (talk.ts).
+    expect(await delivery.decide(turn('yes and thanks for that', { table: heard.id }), { decision: heard.id, option: 'Yes, publish and drop the old tables', words: 'yes' })).toMatchObject({ ok: false, why: expect.stringContaining('say back the one they most likely mean') })
+    expect(devices.sends).toEqual([])
+    await delivery.decide(turn('no', { table: heard.id }), { decision: heard.id, option: 'No', words: 'no' })
+    expect(devices.sends[0].text).toBe('No\n\nThat is my answer to "The docs are ready. Publish them now?"')
+  })
+
+  it('gives the option in full when code understood which, and only while it is open', async () => {
+    const said = turn('ừ làm đi', { table: beta.id })
+    expect(await delivery.choose(said, 1)).toMatchObject({ ok: true })
+    expect(devices.sends[0].text).toBe('Keep it closed\n\nThat is my answer to "Open the beta to everyone tonight?" What I said aloud to Chief: "ừ làm đi"')
+    expect(decisions.get(beta.id)).toMatchObject({ call: 1, words: 'ừ làm đi', how: 'said' })
+    expect(await delivery.choose(turn('yes', { table: beta.id }), 0)).toMatchObject({ ok: false })
+    expect(await delivery.choose(turn('yes'), 0)).toMatchObject({ ok: false })
+    expect(devices.sends).toHaveLength(1)
   })
 })
 

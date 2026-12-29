@@ -149,10 +149,14 @@ export function firstSaid(n: number, b: Behind, tongue: Tongue): string {
   return isBehind(b) ? `${n === 1 ? 'One' : n} so far, ${left}. First:` : n === 1 ? 'One thing.' : `${n} things. First:`
 }
 
-/** Which of the options they mean, when "do that" could be any. */
-export const whichSaid = (options: string[], tongue: Tongue): string => {
-  const each = options.map((option) => option.replace(/[.!?]+$/, ''))
-  return sayable(tongue === 'vi' ? `Cái nào: ${each.slice(0, -1).join(', ')}, hay ${each.at(-1)}?` : `Which one: ${each.slice(0, -1).join(', ')}, or ${each.at(-1)}?`)
+/** An option without the yes or no it begins with, as it is said back. */
+export const bareOption = (option: string): string => option.replace(/^(?:yes|no|có|không)\s*[,:–-]\s*(?=\S)/iu, '').replace(/[.!?…]+$/, '').replace(/^\p{Ll}/u, (first) => first.toUpperCase())
+/** One option said back, as a question that a yes answers. */
+export const backSaid = (option: string, tongue: Tongue): string => `${bareOption(option)}, ${tongue === 'vi' ? 'đúng không' : 'yes'}?`
+/** All of them, for when they ask what they can choose from. */
+export const optionsSaid = (options: string[], tongue: Tongue): string => {
+  const each = options.map(bareOption)
+  return sayable(`${each.slice(0, -1).join(', ')}, ${tongue === 'vi' ? 'hay' : 'or'} ${each.at(-1)}?`)
 }
 /** Whether their last word arrived, from what the delivery answered and what is in the agent's conversation since. */
 export function arrivedSaid(last: { who: string[]; how: 'has' | 'held' | 'not' } | undefined, tongue: Tongue): string {
@@ -169,6 +173,7 @@ export const SAID = {
   later: { en: 'Later, then.', vi: 'Để sau vậy.' },
   sorry: { en: 'Say that once more?', vi: 'Nói lại giúp nhé?' },
   okay: { en: 'Okay.', vi: 'Rồi nhé.' },
+  neither: { en: 'What would you like instead?', vi: 'Vậy muốn thế nào?' },
   unsent: { en: 'That is not sent yet. Say it once more?', vi: 'Chưa gửi được gì. Nói lại giúp nhé?' },
   down: { en: 'I cannot think right now. Try again in a minute.', vi: 'Giờ chưa trả lời được. Thử lại sau một phút nhé.' },
   missing: { en: 'I need Claude Code on this computer to answer.', vi: 'Máy này cần có Claude Code thì mới trả lời được.' },
