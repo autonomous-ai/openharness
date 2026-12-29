@@ -10,7 +10,7 @@ import { named } from '../names.js'
 import { inWords } from '../picking.js'
 import type { Way } from '../reads.js'
 import { SessionFailed } from '../session.js'
-import { askSaid, asksEither, backSaid, bareOption, bothSaid, heardSaid, offersToAsk, optionsSaid, questionsIn, SAID, sayable, tellSaid } from '../speech.js'
+import { askSaid, asksEither, backSaid, bareOption, bothSaid, heardSaid, needlessSaid, offersToAsk, optionsSaid, questionsIn, SAID, sayable, tellSaid } from '../speech.js'
 import { BACK_LETTERS, heardFirst, inSay, type Talking, type Answering } from './talking.js'
 
 /** A fact that is said by itself is no longer than this. */
@@ -114,7 +114,11 @@ export function openAsksBack(talk: Talking): AsksBack {
     const isTheirs = d.options.every((one) => tongueOf(one) === talk.tongue), both = typeof is !== 'number' || !isTheirs ? undefined : d.options.length === 2 ? bothSaid(d.options, talk.tongue) : d.options.map(bareOption).join().length <= 2 * BACK_LETTERS ? optionsSaid(d.options, talk.tongue) : undefined
     return both ? talk.finish(turn, both, { asks: d.id, isBack: true, heardBySession: true }) : askWhether(turn, d)
   }
-  const askNeeded = (turn: Answering, d: Decision): Promise<void> => talk.finish(turn, SAID.needless[talk.tongue], { leaves: d.id, asks: d.id, heardBySession: true })
+  const askNeeded = (turn: Answering, d: Decision): Promise<void> => {
+    const { before, put, isBack, stands } = turn
+    const isJustSaid = put !== undefined || isBack === true || [stands.leaves, stands.later, stands.offer?.decision].includes(d.id) || plain(before).includes(plain(questionsIn(d.spoken) || d.spoken))
+    return talk.finish(turn, needlessSaid(isJustSaid ? undefined : d.topic, talk.tongue), { leaves: d.id, asks: d.id, heardBySession: true })
+  }
   /** Asks them which. What the model meant, or the way of what they said, is said back; else all there is to choose from is put to
    *  them, and none of it put forward: of two the first one was, and it was the opposite (2026-12-29). */
   const askOptions = async (turn: Answering, d: Decision): Promise<void> => {

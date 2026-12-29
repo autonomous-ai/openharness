@@ -107,6 +107,20 @@ it('what only sounds solved is asked about once, and closes at a yes or as they 
   expect(devices.sends).toHaveLength(1)
 })
 
+it.each(['forget it', 'Never mind.', 'not needed', 'I said, it is back to normal'])('with something else in between, they are asked by its name what they let go of: "%s"', async (words) => {
+  await say('how is Shelf')
+  expect(await say(words)).toBe('Gate note: not needed any more?')
+  expect(devices.sends).toEqual([])
+  expect(await say('yes')).toBe("Okay, I'll leave it.")
+  isRight()
+  expect(devices.sends).toHaveLength(1)
+})
+it('and not where they name it themselves', async () => {
+  await say('how is Shelf')
+  expect(await say('forget the note')).toBe("Okay, I'll leave it.")
+  expect(devices.sends).toHaveLength(1)
+})
+
 it('and with their no it is still needed, and is put to them again', async () => {
   await say('it is back to normal')
   expect(await say('no')).toBe(note.spoken)

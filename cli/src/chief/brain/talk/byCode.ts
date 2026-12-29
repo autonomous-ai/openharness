@@ -246,10 +246,12 @@ export function openByCode(talk: Talking): ByCode {
     const goes = left && optionOf(left.options, heard) === undefined && (!isFirst || shares(heard, left.topic ?? '')) ? letsGo(heard, left, isAgreed) : undefined
     if (left && goes) {
       const isTold = talk.lean.has(left.id), another = !isTold && saysDone(heard) && takenFor({ ...left, topic: left.topic ?? left.question }, left.agent, talk.decisions.all(), talk.now()) ? anotherSaid(left.spoken, talk.tongue) : undefined
-      if (!another && (goes === 'now' || isTold)) return did('they let go of it: it closes, and its agent is told that it is not needed, or settled already', () => letGo(turn, left.id))
+      // Something else came in between, and they name nothing: they are asked by its name.
+      const isFar = asked !== undefined && !isTold && isAt(turn, asked) === undefined && !shares(heard, `${left.topic ?? ''} ${left.question}`)
+      if (!another && !isFar && (goes === 'now' || isTold)) return did('they let go of it: it closes, and its agent is told that it is not needed, or settled already', () => letGo(turn, left.id))
       talk.lean.add(left.id)
       if (another) return did('they take it for the one like it that they settled: what this one is comes once more', () => talk.finish(turn, another, { asks: left.id }))
-      return did('it sounds solved: they are asked once whether it is still needed', () => talk.askNeeded(turn, left))
+      return did(isFar ? 'they let go of something, and it was asked a while ago: they are asked about it by name' : 'it sounds solved: they are asked once whether it is still needed', () => talk.askNeeded(turn, left))
     }
     // "Okay", "great", with nothing asked: they heard it.
     const isNote = TAKES_NOTE.test(plain(heard)), at = asked && isAt(turn, asked)
