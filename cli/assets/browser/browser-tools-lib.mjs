@@ -95,6 +95,30 @@ export async function answer(message, { call, window, text, cancel }) {
 }
 
 /**
+ * The texts being inserted, by their line's id, and the daemon's cancels of them. Its ids only grow, so the highest
+ * cancelled counts for every text at or below it, one still in its look included. A cancel is answered once its text
+ * settled, an insert on its way to Chrome included, so nothing of it lands after that answer; one for a text not
+ * running is answered at once. `type(id, typing)` runs `typing(cancelled)`.
+ */
+export function texts() {
+  let cancelledTo = 0
+  const running = new Map()
+  return {
+    type(id, typing) {
+      const typed = typing(() => id <= cancelledTo)
+      running.set(id, typed)
+      const settled = () => running.delete(id)
+      typed.then(settled, settled)
+      return typed
+    },
+    cancel(id) {
+      if (Number.isInteger(id)) cancelledTo = Math.max(cancelledTo, id)
+      return Promise.resolve(running.get(id)).then(() => true, () => true)
+    },
+  }
+}
+
+/**
  * Chrome's window at 0,0 with this size, not maximized, through CDP rather than the window manager. Chrome keeps the
  * window inside the screen, so the answer is the size Chrome reports after, not the one asked for. `send(method,
  * params)` is the page's CDP session.

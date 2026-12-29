@@ -49,8 +49,9 @@ export const WINDOW_MS = TOOL_MS + 5_000
  * when Chrome applies an insert it sent: no word in time is unknown, never refused.
  */
 export const TEXT_MS = 1_500
-/** How long a tool server has to answer a text's cancel before it is ended: until then no next text is written. */
-const CANCEL_MS = 500
+/** How long a tool server has to answer a text's cancel before it is ended: until then no next text is written. It
+ *  answers once the text settled, which its own bound on a text (500 ms, browser-tools.mjs) ends. */
+export const CANCEL_MS = 1_000
 /** Past this much the tool server has not read, a text is refused unwritten: one that stopped reading holds no more. */
 const TEXT_BACKLOG_BYTES = 1024 * 1024
 /** JSON-RPC's method not found, which an image from before `text` answers before doing anything (browser-tools.mjs). */
