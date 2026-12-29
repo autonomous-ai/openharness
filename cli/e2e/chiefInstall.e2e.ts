@@ -11,8 +11,7 @@
  * devices/harness-pro/scripts/test_chief_install.sh.
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -31,27 +30,16 @@ const MACHINE: FakeMachine = { machineId: 'a1'.repeat(16), computerId: 'e2e-comp
 const RELEASED_FW = '0.1.63'
 const TEST_FW = '0.1.6401'
 
-/** An app image esptool takes for one: an ESP32-P4's of revision 3.0 and up, one segment that says the product and the
- *  version, and whether it has Chief, then its checksum and its hash. */
+/** An app image as its header says it: an ESP32-P4's (18), the version and the product, and whether it has Chief. */
 function app(version: string, chief: boolean): Buffer {
-  const [header, segment, data] = [Buffer.alloc(24), Buffer.alloc(8), Buffer.alloc(200_000)]
-  Buffer.from([0xe9, 1, 2, 0x4f]).copy(header)
-  header[12] = 18
-  header[14] = 3
-  header.writeUInt16LE(300, 15)
-  header.writeUInt16LE(399, 17)
-  header[23] = 1
-  segment.writeUInt32LE(0x40000020, 0)
-  segment.writeUInt32LE(data.length, 4)
-  Buffer.from('3254cdab', 'hex').copy(data)
-  data.write(version, 0x10, 'latin1')
-  data.write('harness_pro', 0x30, 'latin1')
-  if (chief) data.write('chief.say', 0x1000, 'latin1')
-  const body = Buffer.concat([header, segment, data])
-  const end = Buffer.alloc(16 - body.length % 16)
-  end[end.length - 1] = data.reduce((sum, byte) => sum ^ byte, 0xef)
-  const whole = Buffer.concat([body, end])
-  return Buffer.concat([whole, createHash('sha256').update(whole).digest()])
+  const image = Buffer.alloc(200_000)
+  image[0] = 0xe9
+  image[12] = 18
+  Buffer.from('3254cdab', 'hex').copy(image, 0x20)
+  image.write(version, 0x30, 'latin1')
+  image.write('harness_pro', 0x50, 'latin1')
+  if (chief) image.write('chief.say', 0x1000, 'latin1')
+  return image
 }
 
 describe.skipIf(process.platform !== 'darwin')('a tester installs Chief, and goes back', () => {
@@ -115,9 +103,6 @@ describe.skipIf(process.platform !== 'darwin')('a tester installs Chief, and goe
     symlinkSync(resolveBinaryOnPath('npm', process.env)!, join(daemon.binDir, 'npm'))
     // The one wait in the scripts is the minute a Pro takes to trust its image.
     writeFileSync(join(daemon.binDir, 'sleep'), '#!/bin/sh\n[ "$1" = 75 ] && exec /bin/sleep 3\nexec /bin/sleep "$@"\n', { mode: 0o755 })
-    // esptool, to read an image alone: the flasher takes it from its cache, its archive held to the pin.
-    const cached = process.env.CHIEF_ESPTOOL_CACHE
-    if (cached) cpSync(cached, daemon.env.HARNESS_FLASHER_CACHE!, { recursive: true })
     mkdirSync(join(home, '.config', 'harness'), { recursive: true, mode: 0o700 })
     writeFileSync(join(home, '.config', 'harness', 'pro-relay.key'), JSON.stringify({ key: KEY, url: 'https://127.0.0.1:9' }), { mode: 0o600 })
     mkdirSync(cliDir())

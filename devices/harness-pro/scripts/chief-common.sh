@@ -42,12 +42,15 @@ for host in json.load(sys.stdin)["hosts"]:
 # newer A B: whether version A is above B.
 newer() { python3 -I -c 'import sys; a, b = ([int(n) for n in v.split(".")] for v in sys.argv[1:]); sys.exit(not a > b)' "$1" "$2" 2>/dev/null; }
 
-# Whether FILE is an update for a Harness Pro, by the release's own checks: the chip, the product, a plain X.Y.Z version.
-# IMAGE_VERSION is the version it says it is, which the Pro holds an offer to.
+# Whether FILE is an app for a Harness Pro, by its own header: the chip, the product, a plain X.Y.Z version, IMAGE_VERSION.
+# The Pro checks it again once it has it, and holds it to the version it was offered as.
 read_image() {
-    local said
     [ -f "$1" ] || { refuse "no such file: $1"; return; }
-    said="$(bash "$FIRMWARE/scripts/upload-firmware.sh" --check-only "$1" 2>&1)" \
-        || { refuse "$(basename "$1") is no Harness Pro update ($(printf '%s\n' "$said" | sed -n 's/^refused: //p' | head -n 1))"; return; }
-    IMAGE_VERSION="$(printf '%s\n' "$said" | sed -n 's/^ok: .* is harness_pro \([0-9.]*\),.*/\1/p')"
+    IMAGE_VERSION="$(python3 -I -c '
+import re, sys
+head = open(sys.argv[1], "rb").read(0x70)
+text = lambda at: head[at:at + 32].split(b"\0")[0].decode("ascii", "replace")
+is_app = head[:1] == b"\xe9" and head[12:14] == b"\x12\0" and head[0x20:0x24] == b"\x32\x54\xcd\xab" and text(0x50) == "harness_pro"
+print(text(0x30) if is_app and re.fullmatch(r"\d+\.\d+\.\d+", text(0x30)) else "")' "$1")"
+    [ -n "$IMAGE_VERSION" ] || refuse "$(basename "$1") is no Harness Pro update"
 }

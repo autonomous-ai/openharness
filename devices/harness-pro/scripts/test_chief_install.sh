@@ -29,10 +29,7 @@ build=macos-arm64; [ "$(uname -m)" = arm64 ] || build=macos-amd64
 mkdir -p "$T/src/esptool-$build" "$T/cache"
 cat > "$T/src/esptool-$build/esptool" <<'SH'
 #!/bin/sh
-case "$*" in
-    *image-info*) echo "Chip ID: 18 (ESP32-P4)"; echo "Minimal chip revision: v3.0,"; exit 0 ;;
-    *chip-id*) echo "Chip is $FAKE_CHIP"; echo "MAC: $FAKE_MAC" ;;
-esac
+case "$*" in *chip-id*) echo "Chip is $FAKE_CHIP"; echo "MAC: $FAKE_MAC" ;; esac
 echo "esptool $*" >> "$LOG"
 SH
 chmod +x "$T/bin/"* "$T/home/.local/bin/harness" "$T/src/esptool-$build/esptool"
@@ -43,13 +40,14 @@ printf '%s %s\n' "$("$REAL_SHASUM" -a 256 "$T/cache/esptool-v5.3.1-$build.tar.gz
 printf '#!/bin/sh\n"%s" "$@" | awk '"'"'NR == FNR { pin[$1] = $2; next } $1 in pin { $1 = pin[$1] } { print }'"'"' "%s/pins" -\n' "$REAL_SHASUM" "$T" > "$T/bin/shasum"
 chmod +x "$T/bin/shasum"
 
-# app FILE VERSION [WORDS]: an image that says it is a Harness Pro's, of VERSION.
+# app FILE VERSION [WORDS] [PROJECT] [CHIP]: an app image that says what it is, an ESP32-P4's (18) Harness Pro app.
 app() {
-    python3 -I - "$@" <<'PY'
+    python3 -I - "$1" "$2" "${3:-}" "${4:-harness_pro}" "${5:-18}" <<'PY'
 import sys
 b = bytearray(0x200)
+b[0], b[12] = 0xE9, int(sys.argv[5])
 b[0x20:0x24] = bytes.fromhex("3254cdab")
-for at, text in ((0x30, sys.argv[2]), (0x50, "harness_pro"), (0x100, sys.argv[3] if len(sys.argv) > 3 else "")): b[at:at + len(text)] = text.encode()
+for at, text in ((0x30, sys.argv[2]), (0x50, sys.argv[4]), (0x100, sys.argv[3])): b[at:at + len(text)] = text.encode()
 open(sys.argv[1], "wb").write(b)
 PY
 }
@@ -57,6 +55,9 @@ app "$T/release.bin" 0.1.63
 app "$T/chief.bin" 0.1.6401 chief.say
 app "$T/other.bin" 0.1.6401
 app "$T/old.bin" 0.1.62 chief.say
+app "$T/dial.bin" 0.1.6401 chief.say harness_dial 9
+app "$T/max.bin" 0.1.6401 chief.say harness_max
+app "$T/dev.bin" 0.0.99-pod chief.say
 published() { printf '{"harness-pro":{"version":"0.1.63","url":"file://%s","sha256":"%s","size":%s}}' "$T/release.bin" "${1:-$("$REAL_SHASUM" -a 256 "$T/release.bin" | awk '{print $1}')}" 512 > "$T/metadata.json"; }
 
 unset ADAPTER_CLI_DIR ADAPTER_DATA_DIR HARNESS_BIN_DIR ESPTOOL_VERSION GCS_BUCKET GCS_PUBLIC_BASE_URL
@@ -91,6 +92,7 @@ key '{"key":"zzzzzzzzzzzzzzzzzzzzzzzz","url":"http://relay.example"}' 600; check
 key "$GOOD" 644; check "a key others can read" 1 "refused: others can read your key" $TRY; untouched "a readable key"
 key "$GOOD" 600
 check "no such image" 1 "refused: no such file" chief-try.sh --firmware "$T/none.bin"
+for other in dial max dev; do check "the $other image" 1 "refused: $other.bin is no Harness Pro update" chief-try.sh --firmware "$T/$other.bin"; done
 check "a file that is no image" 1 "is no Harness Pro update" chief-try.sh --firmware chief-try.sh
 check "an image with no Chief" 1 "refused: other.bin has no Chief of this version" chief-try.sh --firmware "$T/other.bin"
 check "an image older than the Pro's" 1 "refused: your Pro runs 0.1.63, which 0.1.62 would not replace" chief-try.sh --firmware "$T/old.bin"
