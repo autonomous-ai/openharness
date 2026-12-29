@@ -1,10 +1,11 @@
 /** An hour without a model, as the person has it: from the first refusal to "I'm back.", and the first word of a new version. */
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
+import { ofItselfSaid } from './opening.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
@@ -196,4 +197,64 @@ it('a new version brings what waits in the same breath, and a yes opens it', asy
   await pass(9 * 60_000)
   expect(devices.clips).toHaveLength(2)
   expect(decisions.get(roof.id)?.how).toBeUndefined()
+})
+
+// "The new version is on.", and everybody asks "What's new?": it told news of another agent's product (heard on the real model, 2026-12-30).
+describe('what is new in a new version', () => {
+  const NEW = ofItselfSaid('new', 'en').replace(/\[\w+\] /, ''), NEW_VI = ofItselfSaid('new', 'vi').replace(/\[\w+\] /, '')
+  const comes = async (): Promise<void> => { talk.isNew('0.1.6-dev.aaa', () => {}); await pass(30_000); heard(); await pass(1_000) }
+  const BARE = ["What's new?", 'what is new', "So what's new?", 'What changed?', "What's different?", 'Anything new?', 'What does it do?'], BARE_VI = ['Có gì mới?', 'có gì mới không', 'Khác gì vậy?']
+  const NAMED = ["What's new in this version?", "What's new in the update?", 'What changed in the new version?', 'What did the update change?', "What's in the new version?", 'What has this version brought?', 'Tell me about the update.', "Okay, what's new with the latest version?"], NAMED_VI = ['Bản này có gì mới?', 'Bản mới có gì khác không?', 'Có gì mới trong bản này?', 'Bản cập nhật này thay đổi gì vậy?']
+  const OWN = ['What did you change?', 'What have you improved?', "What's new with you?", 'What can you do now?'], OWN_VI = ['Em mới thay đổi gì vậy?']
+  it.each([...BARE, ...NAMED, ...OWN].map((words) => [words, NEW]).concat([...BARE_VI, ...NAMED_VI, ...OWN_VI].map((words) => [words, NEW_VI])))('"%s" right after "The new version is on." has it, with no model', async (words, said) => {
+    await comes()
+    expect(devices.clips.at(-1)!.text).toBe('The new version is on. Ready when you are.')
+    expect(await say(words!)).toBe(said)
+    expect([asked, devices.sends]).toEqual([[], []])
+  })
+  it('also where they are slow, and tap for it a few minutes later: nothing else was said since', async () => {
+    await comes()
+    talk.line({ over: 'silence' })
+    await pass(4 * 60_000)
+    talk.line({ touch: 'talk' })
+    expect(await say("What's new?")).toBe(NEW)
+    // Asked once more it is how everything goes, as ever.
+    expect(await say("What's new?")).not.toBe(NEW)
+  })
+  it('and where something else was said since a bare one is how everything goes', async () => {
+    await comes()
+    await say('how is Docs?')
+    expect(await say("What's new?")).not.toBe(NEW)
+  })
+  it.each([...BARE, ...BARE_VI])('"%s" with no new version is not of Chief', async (words) => {
+    talk.line({ touch: 'talk' })
+    expect([NEW, NEW_VI]).not.toContain(await say(words))
+  })
+  it.each([...NAMED.map((words) => [words, NEW]), ...NAMED_VI.map((words) => [words, NEW_VI])])('"%s" is at any time, and a question before them stands', async (words, said) => {
+    const d = waits('roof garden')
+    talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    expect(await say(words!)).toBe(said)
+    expect([asked, devices.sends, decisions.get(d.id)!.how]).toEqual([[], [], undefined])
+  })
+  it.each(OWN)('"%s" with a question before them may be of that', async (words) => {
+    const d = waits('roof garden')
+    talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    expect(await say(words)).not.toBe(NEW)
+  })
+  it.each(OWN)('"%s" where nothing else was spoken of is of Chief', async (words) => {
+    talk.line({ touch: 'talk' })
+    expect(await say(words)).toBe(NEW)
+  })
+  it('what waits still waits for their yes, where it came with that', async () => {
+    waits('van colour')
+    waits('roof garden')
+    await comes()
+    expect(devices.clips.at(-1)!.text).toBe('The new version is on. And two things need you, the van colour first. Got a minute?')
+    expect(await say("What's new?")).toBe(`${NEW} Got a minute?`)
+    expect(await say('yes')).toMatch(/^The van colour/)
+  })
+  it.each(['What is new in the shop?', "What's new with Docs?", 'What changed on the page?', 'What did Docs change?', 'Tell Docs to update the version.', 'Which version is the page on?', 'Docs có gì mới?', 'Trang này có gì mới?'])('"%s" is of their work, right after it too', async (words) => {
+    await comes()
+    expect([NEW, NEW_VI]).not.toContain(await say(words))
+  })
 })

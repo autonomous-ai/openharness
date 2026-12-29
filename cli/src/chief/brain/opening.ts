@@ -9,7 +9,7 @@
  * news and asks for nothing: it is told once, and once more as they come back where nobody had answered.
  */
 import { hadEnough, isHum, isNo, isYes, plain, type Tongue } from './heard.js'
-import { COUNTS } from './speech.js'
+import { COUNTS, SAID } from './speech.js'
 import { timeIn } from './when.js'
 import { inWords, isMany, type Waits } from './picking.js'
 import type { Presence } from '../types.js'
@@ -262,8 +262,9 @@ export function introSaid(topics: string[], { agents, isReading, asks, tongue }:
 }
 
 /** What they ask of Chief itself. `there`: whether it hears them now. `off`: how to have it quiet. `hears`: when its microphone is open.
- *  `light`: to have its light otherwise. `near`: who hears them. `kept`: whether that is private, where it goes, and what is kept of it. */
-export type OfItself = 'there' | 'test' | 'this' | 'who' | 'how' | 'off' | 'hears' | 'light' | 'near' | 'kept'
+ *  `light`: to have its light otherwise. `near`: who hears them. `kept`: whether that is private, where it goes, and what is kept of it.
+ *  `new`: what this version of it brings. */
+export type OfItself = 'there' | 'test' | 'this' | 'who' | 'how' | 'off' | 'hears' | 'light' | 'near' | 'kept' | 'new'
 const YOU = '(?:you|chief|this(?: thing)?)', EVER = '(?:always|ever|still|really|also)', ALL_THE_TIME = '(?:all (?:the time|day)|every ?thing|always|constantly|when i m not talking to you|to (?:me|us)|me|us|now|right now)'
 const THERE = '(?:is )?any(?:one|body) (?:there|here|home)|are you (?:still )?(?:there|on|awake|listening|alive)|(?:can|do) you hear (?:me|us)(?: now)?|(?:có )?ai (?:đó|ở đó) không|(?:em |chief )?(?:có )?nghe (?:(?:rõ|thấy) )?(?:gì )?(?:không|chưa)'
   + '|is (?:this|it)(?: thing)? (?:on|working|alive|awake)|does (?:this|it)(?: thing)? work|is (?:some(?:one|body)|any(?:one|body)) (?:there|here|home)|(?:hello )?is any(?:one|body) there'
@@ -272,6 +273,11 @@ const ANYBODY = '(?:any(?:one|body)|some(?:one|body)|other people|others|the oth
 const SAID_HERE = '(?:(?:all |everything |anything |any )?(?:of )?(?:what (?:i|we) (?:say|said)(?: (?:here|to you))?|my (?:voice|words|data)|our (?:talks?|conversations?)|this (?:talk|conversation|chat)|the (?:audio|sound|recordings?|data)|recordings)|(?:everything|anything) (?:i|we) say|(?:all )?(?:this|that|it)(?: all)?)'
 /** Said only to hear whether it hears: with a question before them "testing" may be the answer. */
 const A_TEST = '(?:(?:testing|test|mic check|one two(?: three)?|1 2(?: 3)?|a lô|alo|thử mic|một hai(?: ba)?)(?: |$))+'
+const VERSION = '(?:this|the|that|your|its) (?:(?:new|latest|last|newest) )?(?:version|update|release|upgrade)', BAN = '(?:bản|phiên bản|bản cập nhật)(?: (?:cập nhật|này|mới|vừa rồi|lần này))*', OR_SO = '(?: (?:mới|hay|khác|hơn|vậy|thế|không|nhỉ|à|hả))*'
+/** What changed in Chief, said of "you": of an agent as well, where something else was spoken of. */
+const YOU_CHANGED = ['what (?:did|have) you (?:change|changed|improve|improved|update|updated)(?: (?:about|in) (?:you|yourself))?', 'what(?: s| is) (?:new|different|better) (?:with|about|in) (?:you|chief)', 'what can you do now(?: that you couldn t(?: do)?(?: before)?)?', `(?:em|chief) (?:mới |vừa |có )*(?:đổi|thay đổi|cải tiến|khác) (?:gì|cái gì|những gì)${OR_SO}`]
+/** And by itself: how everything goes, but right after "The new version is on." it is of that. */
+const IS_NEW = ['what(?: s| is) (?:new|different|better|changed|in it)', 'what(?: has)? changed', 'anything new', 'what does it (?:do|bring|change)', `(?:có )?(?:gì|cái gì) (?:mới|khác|thay đổi)${OR_SO}`, `(?:khác|đổi|thay đổi) (?:gì|cái gì|chỗ nào|sao)${OR_SO}`]
 const OF_ITSELF: Array<[OfItself, string[]]> = [
   ['there', [THERE]],
   ['test', [A_TEST]],
@@ -286,6 +292,8 @@ const OF_ITSELF: Array<[OfItself, string[]]> = [
     `who (?:else )?(?:(?:can|could) )?(?:sees?|reads?|gets?|has access to) ${SAID_HERE}`, `(?:can|could|does|do|will) ${ANYBODY} (?:see|read|get) ${SAID_HERE}`,
     '(?:(?:cái|chuyện|cuộc nói chuyện) này|nói chuyện(?: ở đây| này)?|ở đây)(?: (?:có|được|là))* (?:riêng tư|bảo mật|bí mật|kín|ghi âm|thu âm|ghi lại|lưu lại)(?: (?:không|à|hả|vậy))*', '(?:em |chief )?có (?:bị )?(?:ghi âm|thu âm)(?: (?:không|à|hả|vậy))*',
     '(?:em |chief )?(?:có )?(?:lưu|giữ|ghi)(?: lại)? (?:lời|giọng|tiếng|những gì|gì)(?: (?:của|anh|chị|tôi|mình|nói|lại))* (?:không|à|hả)', '(?:dữ liệu|giọng|tiếng|lời)(?: (?:nói|này|của|anh|chị|tôi|mình))* (?:(?:được|bị|thì|sẽ) )*(?:đi|gửi|lưu|giữ|chuyển)(?: (?:đi|về|ở|tới|lại))* đâu(?: (?:vậy|thế))*']],
+  ['new', [`what(?: s| is| was)? (?:new|different|changed|better|improved) (?:in|with|about|on|since) ${VERSION}`, `what(?: s| is) (?:in|inside) ${VERSION}`, `what (?:did|does|has|have) ${VERSION} (?:change|changed|bring|brought|do|done|add|added|fix|fixed|improve|improved)`, `what(?: has)? changed (?:in|with) ${VERSION}`, `(?:tell me |say something |more )?about ${VERSION}`, `what(?: s| is) ${VERSION}(?: (?:about|for))?`,
+    `(?:trong )?${BAN} (?:(?:có|thì|nó|đã) )*(?:(?:gì|cái gì|những gì) (?:mới|khác|hay)|(?:khác|đổi|thay đổi|cải tiến|thêm)(?: (?:gì|cái gì|những gì))?)${OR_SO}`, `(?:có )?(?:gì|cái gì|những gì) (?:mới|khác|thay đổi|hay) (?:trong|ở|so với) ${BAN}${OR_SO}`]],
   ['off', [`(?:how|where) (?:do|can|would|should) (?:i|we|you) (?:turn|switch|shut) ${YOU} (?:off|down|up)`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:turn|switch|shut) (?:off|down|up) ${YOU}`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:mute|silence|stop|pause|disable|quiet) ${YOU}`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:make|get|have) ${YOU} (?:to )?(?:be |keep |stay )?(?:quiet|silent|shut up|stop(?: talking| speaking)?)`, `can (?:i|we) (?:turn|switch) ${YOU} off`, `can (?:i|we) (?:mute|silence|pause) ${YOU}`,
     `(?:làm sao|làm thế nào|cách nào)(?: để)? (?:tắt|cho|bắt) (?:em|chief|cái này|nó)(?: im)?`, `(?:tắt|ngắt) (?:em|chief|cái này) (?:sao|thế nào|như thế nào|kiểu gì)`]],
   // "Blue light, did you mean something else?", after seven seconds (2026-12-30). "Your": the light is what some of their agents build.
@@ -294,10 +302,17 @@ const OF_ITSELF: Array<[OfItself, string[]]> = [
   ['who', ['(?:who|what) (?:exactly )?(?:are|r) you(?: (?:anyway|again|exactly|then))?', 'what(?: s| is) your name', 'do you have a name', 'who am i (?:talking|speaking) (?:to|with)', '(?:are|r) you (?:a |an )?(?:siri|alexa|chatgpt|chat gpt|gpt|gemini|copilot|claude|codex|cortana|robot|bot|ai|human|person|real|assistant|agent|computer|machine)(?: or (?:a |an )?\\p{L}+)?', '(?:em|bạn|mày|chief)(?: tên)? (?:tên )?(?:là )?gì', '(?:who|what) (?:is|s) (?:chief|this(?: thing)? for)', 'what (?:can|could) (?:you|i|we) (?:do|ask|say|tell)(?: (?:you|for me|here|with (?:you|this|it)|all|to you|for us))*', 'what (?:do|are) you (?:do|doing here|for|good for|here for|there for)(?: (?:here|all day|exactly))?', 'help(?: me)?(?: please)?',
     '(?:(?:em|chief|mày|bạn|đây) )?là (?:ai|gì|cái gì)(?: (?:vậy|thế|đấy|đó))*', '(?:(?:em|chief|bạn|cái này) )?(?:làm|giúp|biết làm)(?: được)? (?:được )?(?:những )?gì(?: (?:cho (?:anh|chị|tôi|mình)|vậy|thế|được))*']],
 ]
-const ITSELF = OF_ITSELF.map(([what, ways]): [OfItself, RegExp] => [what, new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays'])}(?:${ways.join('|')})$`, 'u')])
+const itself = (ways: string[]): RegExp => new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays'])}(?:${ways.join('|')})$`, 'u')
+const ITSELF = OF_ITSELF.map(([what, ways]): [OfItself, RegExp] => [what, itself(ways)]), OF_YOU = itself(YOU_CHANGED), NEW_ALONE = itself(IS_NEW)
 /** They ask what Chief is, how to use it, how to have it quiet, or when it listens. */
 export const asksOfItself = (words: string): OfItself | undefined => { const said = plain(words); return ITSELF.find(([, way]) => way.test(said))?.[0] }
+/** What the newest version brings, for who asks after "The new version is on.": a thing or two that they see or hear. Set anew with each release (chief.md, "A new version"). */
+const WHATS_NEW: Record<Tongue, string> = {
+  en: '[cheerful] One light for both of us now: it swells with whoever talks. And what I suggest goes by what you decided before.',
+  vi: '[cheerful] Giờ hai bên chung một đèn: ai nói thì đèn sáng theo giọng người đó. Còn gợi ý thì dựa vào những gì mình đã quyết trước đây.',
+}
 const ITS_OWN: Record<OfItself, Record<Tongue, string>> = {
+  new: WHATS_NEW,
   there: { en: '[cheerful] Loud and clear.', vi: '[cheerful] Nghe rõ nhé.' },
   test: { en: '[cheerful] Loud and clear.', vi: '[cheerful] Nghe rõ nhé.' },
   who: { en: "[cheerful] I'm Chief. I read along with your agents, and tell you when one needs you. Ask me how things stand, or say what to tell one of them.", vi: '[cheerful] Chief đây. Các agent làm gì đều đọc cả, cái nào cần quyết là báo ngay. Cứ hỏi tình hình, hoặc nhờ nhắn cho một agent.' },
@@ -322,6 +337,13 @@ export function isOfTheTalk(words: string, asked: string | undefined, before: st
   if (asked === undefined) return own.length > 0 || before === '' || saysItself(before) || /(?:^|[\s,])(?:I['’]m Chief|Chief đây)\b/u.test(before)
   const its = plain(asked).split(' '), has = (word: string): boolean => its.some((one) => one.slice(0, 5) === word.slice(0, 5)) || (word === 'private' && its.includes('public'))
   return own.length > 0 && !own.some(has)
+}
+
+const SAYS_NEW = Object.values(SAID.isNew).map((one) => plain(one.replace(/\[\w+\] /g, '')))
+/** They ask what is new in Chief, and do not name its version. [asked]: a question is before them. [last]: what Chief said last, '' for nothing in this talk. */
+export function asksWhatsNew(words: string, isAsked: boolean, last: string): boolean {
+  const said = plain(words), isAfter = SAYS_NEW.some((one) => plain(last).startsWith(one))
+  return !isAsked && ((isAfter && NEW_ALONE.test(said)) || ((isAfter || last === '' || saysItself(last)) && OF_YOU.test(said)))
 }
 
 const HI: Record<Tongue, string[]> = { en: ['[happy] Hi!', '[cheerful] Hey!', '[happy] Hello!'], vi: ['[happy] Chào!', '[cheerful] Đây rồi!'] }
