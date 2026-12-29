@@ -52,6 +52,22 @@ describe('Chief says who it is, once', () => {
     await pass(21_000)
     expect(last()).toBe("Hi, I'm Chief. I've read your 30 agents. One thing needs you: phone prices. Got a minute?")
   })
+  it('of many the first three alone, and the rest an hour later', async () => {
+    const all = ['Phone prices', 'Button edges', 'Shop colours', 'Door signs', 'Lamp shades', 'Radio songs', 'Menu photos'].map((topic, n) => waits(topic, n))
+    await pass(21_000)
+    expect(last()).toBe("Hi, I'm Chief. I've read your 30 agents, and seven things need you. Got a minute for the first three?")
+    expect(await say('yes')).toBe('The phone prices are ready. Take them?')
+    expect(await say('yes')).toMatch(/(?:Sent|have it).* The button edges are ready\. Take them\?$/)
+    expect(await say('yes')).toMatch(/(?:Sent|have it).* The shop colours are ready\. Take them\?$/)
+    expect(await say('yes')).toMatch(/^[^?]*$/)
+    talk.line({ over: 'silence' })
+    const { length } = devices.clips
+    await pass(30 * 60_000)
+    expect(devices.clips).toHaveLength(length)
+    await pass(31 * 60_000)
+    expect(last()).toMatch(/four things/i)
+    expect(all.filter((d) => decisions.get(d.id)!.how === 'said')).toHaveLength(3)
+  })
   it('and where nothing does, that as well: by itself, and it asks for nothing', async () => {
     await pass(25_000)
     expect(devices.clips.map((clip) => clip.text)).toEqual(["Hi, I'm Chief. I've read your 30 agents, and nothing needs you right now. I speak up when something does."])
@@ -122,17 +138,35 @@ describe('and where they come first', () => {
   })
 })
 
-it.each(['what can you do?', 'What can you do for me?', 'who are you?', 'what are you?', 'What do you do?', 'how does this work?', 'what can I ask you?', 'what can I say?', 'how do I use this?', 'help'])('"%s" is answered at once, by code, whenever they ask', async (words) => {
+it.each(['what can you do?', 'What can you do for me?', 'who are you?', 'what are you?', 'What do you do?', 'what can I ask you?', 'what can I say?', 'help'])('"%s" is answered at once, by code, whenever they ask', async (words) => {
   talk.line({ touch: 'talk' })
   await say('how is Site')
   const from = asked.length
   expect(await say(words)).toBe("I'm Chief. I read along with your agents, and tell you when one needs you. Ask me how things stand, or say what to tell one of them.")
   expect(asked).toHaveLength(from)
 })
-it.each(['em làm được gì?', 'Chief là ai vậy?', 'cái này dùng sao?', 'em giúp được gì?'])('"%s", in Vietnamese', async (words) => {
+it.each(['em làm được gì?', 'Chief là ai vậy?', 'em giúp được gì?'])('"%s", in Vietnamese', async (words) => {
   talk.line({ touch: 'talk' })
   await say('Site sao rồi')
   expect(await say(words)).toBe('Chief đây. Các agent làm gì đều đọc cả, cái nào cần quyết là báo ngay. Cứ hỏi tình hình, hoặc nhờ nhắn cho một agent.')
+})
+const HOW = 'Tap the light and just talk. Swipe for what waits on you, or for your agents. Hold the light to keep me quiet.'
+const OFF = 'Hold the light, and I stay quiet until you hold it again. Or say "be quiet", and you have ten minutes.'
+const HEARS = 'Only while the light is green: after a tap, and for twenty seconds after I speak.'
+it.each([
+  ['how does this work?', HOW], ['How do I use this?', HOW], ['What do I do with this?', HOW], ['how do I use you', HOW], ['how do I talk to you?', HOW], ['how does this thing work?', HOW],
+  ['How do I turn you off?', OFF], ['how can I mute you?', OFF], ['can I turn you off?', OFF], ['how do I make you stop talking?', OFF], ['how do I shut this thing up?', OFF], ['how do I turn this off?', OFF],
+  ['Are you always listening?', HEARS], ['do you listen to me all the time?', HEARS], ['are you recording me?', HEARS], ['do you hear everything?', HEARS], ['when do you listen?', HEARS],
+  ['cái này dùng sao?', 'Chạm vào đèn rồi cứ nói. Vuốt sang để xem việc đang chờ, hoặc các agent. Giữ đèn là Chief im.'], ['làm sao tắt em?', 'Giữ đèn là im, giữ lần nữa thì nói lại. Hoặc nói "im lặng" để yên mười phút.'], ['em có nghe suốt không?', 'Chỉ khi đèn xanh lá: sau một cái chạm, và hai mươi giây sau khi Chief nói.'],
+])('"%s"', async (words, text) => {
+  talk.line({ touch: 'talk' })
+  await say(/[ăâđêôơưàảãáạèẻẽéẹìỉĩíịòỏõóọùủũúụỳỷỹýỵắặấầậềếệốồộớờợứừự]/u.test(words) ? 'Site sao rồi' : 'how is Site')
+  expect(await say(words)).toBe(text)
+})
+it.each(['how do I turn the shop off?', 'can you turn the lamp off?', 'how does the shop work?', 'are you listening to Docs?', 'is Site recording it?', 'how do I use the new menu?'])('and "%s" asks of something else', async (words) => {
+  talk.line({ touch: 'talk' })
+  const text = await say(words)
+  for (const own of [HOW, OFF, HEARS]) expect(text).not.toBe(own)
 })
 it.each(['what can Site do?', 'who are you talking about?', 'what are you talking about?', 'how does the shop work?', 'what do you think?', 'can you help Docs?'])('and "%s" asks something else', async (words) => {
   talk.line({ touch: 'talk' })

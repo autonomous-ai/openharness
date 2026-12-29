@@ -22,6 +22,14 @@ it('has what is urgent first, then what an agent stands still on, then what it w
   expect(inOrder([decision('d2', 'idle', at(9)), decision('d1', 'idle', at(9))], reader.agent, NOW).map((d) => d.id)).toEqual(['d1', 'd2'])
 })
 
+// Somebody new had twelve rows a minute old, and the first that Chief said was asked twenty hours before (chiefFirst.e2e.ts, 2026-12-29).
+it('has what was asked while Chief was not there after the rest, the newest of it first, and says when it was asked', () => {
+  const asked = (id: string, hours: number, more: Partial<Decision> = {}): Decision => decision(id, 'idle', at(13, 59), { saw: { at: at(hours), text: id }, ...more })
+  const all = [asked('morning', 6), asked('noon', 12), asked('night', 1), decision('since', 'idle', at(13, 58), { saw: { at: at(13, 57), text: 's' } }), asked('tonight', 2, { due: at(21) })]
+  expect(inOrder(all, reader.agent, NOW).map((d) => d.id)).toEqual(['tonight', 'since', 'noon', 'morning', 'night'])
+  expect(rowsOf([all[0]!, all[3]!], reader, NOW).map((row) => row.since)).toEqual([Date.parse(at(6)) / 1_000, Date.parse(at(13, 58)) / 1_000])
+})
+
 it('is urgent while its time is ahead, and for an hour after it', () => {
   const of = (due: string) => isUrgent(decision('d1', 'idle', at(9), { due }), reader.agent, NOW)
   expect([of(at(17)), of(at(13, 30)), of(at(12, 30)), of(new Date(2026, 11, 31, 9).toISOString())]).toEqual([true, true, false, false])

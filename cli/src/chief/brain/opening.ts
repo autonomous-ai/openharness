@@ -224,28 +224,47 @@ export function newsAndSaid(news: string, all: Waits[], { isBack, tongue }: { is
   return `${isBack ? 'Welcome back. ' : ''}${news}${n ? n === 1 ? ` And ${topic} ${isMany(topic) ? 'need' : 'needs'} you. Got a minute?` : ` And ${count(n, tongue)} things need you, ${topic} first. Got a minute?` : ''}`
 }
 
+/** Of more than this somebody new hears how many there are, and is asked for a minute for the first three. */
+const MANY_FIRST = 5
+/** What somebody new is asked for, of all that waits. */
+export const firstOf = (ids: string[]): string[] => (ids.length > MANY_FIRST ? ids.slice(0, 3) : ids)
 /** The first words somebody hears who has never spoken with Chief: who it is, that it has read their agents, and what needs them. [asks]: Chief
  *  begins with it; else what waits comes right behind it, or they had begun. */
 export function introSaid(topics: string[], { agents, isReading, asks, tongue }: { agents: number; isReading: boolean; asks?: boolean; tongue: Tongue }): string {
-  const n = topics.length, topic = n ? inWords(topics[0], tongue) : ''
+  const n = topics.length, isMuch = n > MANY_FIRST, topic = n ? inWords(topics[0], tongue) : ''
   if (tongue === 'vi') {
-    const read = !agents ? ' Chưa thấy agent nào.' : isReading ? ` Đang đọc ${agents} agent.` : ` Đọc xong ${agents} agent rồi.`
-    const waits = !n ? isReading || !agents ? ' Cái nào cần quyết là báo ngay.' : ' Hiện không có gì cần quyết, có là báo ngay.' : n === 1 ? ` ${isReading ? 'Mới có' : 'Có'} một việc cần quyết${asks ? `: ${topic}` : ''}.` : ` ${isReading ? 'Mới có' : 'Có'} ${count(n, tongue)} việc cần quyết, ${topic} trước.`
-    return `[happy] Chào, Chief đây.${read}${waits}${asks && n ? ' Rảnh một phút không?' : ''}`
+    const read = !agents ? ' Chưa thấy agent nào.' : isReading ? ` Đang đọc ${agents} agent.` : ` Đọc xong ${agents} agent rồi.`, there = isReading ? 'Mới có' : 'Có'
+    const waits = !n ? isReading || !agents ? ' Cái nào cần quyết là báo ngay.' : ' Hiện không có gì cần quyết, có là báo ngay.' : n === 1 ? ` ${there} một việc cần quyết${asks ? `: ${topic}` : ''}.` : ` ${there} ${count(n, tongue)} việc cần quyết${isMuch ? '' : `, ${topic} trước`}.`
+    return `[happy] Chào, Chief đây.${read}${waits}${asks && n ? isMuch ? ' Rảnh một phút cho ba việc đầu không?' : ' Rảnh một phút không?' : ''}`
   }
   const yours = agents === 1 ? 'your agent' : `your ${agents} agents`, far = isReading ? ' so far' : ''
-  const read = !agents ? " I haven't seen any of your agents yet." : isReading ? ` I'm still reading ${yours}.` : ` I've read ${yours}${n ? '.' : ', and nothing needs you right now.'}`
-  const waits = !n ? isReading || !agents ? ' I speak up when one needs you.' : ' I speak up when something does.' : n === 1 ? ` One thing needs you${far}${asks ? `: ${topic}` : ''}.` : ` ${upper(count(n, tongue))} things need you${far}, ${topic} first.`
-  return `[happy] Hi, I'm Chief.${read}${waits}${asks && n ? ' Got a minute?' : ''}`
+  const read = !agents ? " I haven't seen any of your agents yet." : isReading ? ` I'm still reading ${yours}.` : ` I've read ${yours}${n ? isMuch ? `, and ${count(n, tongue)} things need you.` : '.' : ', and nothing needs you right now.'}`
+  const waits = !n ? isReading || !agents ? ' I speak up when one needs you.' : ' I speak up when something does.' : n === 1 ? ` One thing needs you${far}${asks ? `: ${topic}` : ''}.` : isMuch ? isReading || !agents ? ` ${upper(count(n, tongue))} things need you${far}.` : '' : ` ${upper(count(n, tongue))} things need you${far}, ${topic} first.`
+  return `[happy] Hi, I'm Chief.${read}${waits}${asks && n ? isMuch ? ' Got a minute for the first three?' : ' Got a minute?' : ''}`
 }
-/** What it is for, to who asks. */
-export const isForSaid = (tongue: Tongue): string => (tongue === 'vi' ? '[cheerful] Chief đây. Các agent làm gì đều đọc cả, cái nào cần quyết là báo ngay. Cứ hỏi tình hình, hoặc nhờ nhắn cho một agent.' : "[cheerful] I'm Chief. I read along with your agents, and tell you when one needs you. Ask me how things stand, or say what to tell one of them.")
-const WHO_IS_IT = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays'])}(?:${[
-  '(?:who|what) (?:exactly )?(?:are|r) you(?: (?:anyway|again|exactly|then))?', '(?:who|what) (?:is|s) (?:chief|this(?: thing)? for)', 'what (?:can|could) (?:you|i|we) (?:do|ask|say|tell)(?: (?:you|for me|here|with (?:you|this|it)|all|to you|for us))*', 'what (?:do|are) you (?:do|doing here|for|good for|here for|there for)(?: (?:here|all day|exactly))?',
-  'how (?:do|does|can) (?:this|it|you|i|we) (?:thing )?(?:work|use (?:this|you|it)|talk to you)', 'how do you work', 'help(?: me)?(?: please)?', '(?:(?:em|chief|mày|bạn|đây) )?là (?:ai|gì|cái gì)(?: (?:vậy|thế|đấy|đó))*', '(?:(?:em|chief|bạn|cái này) )?(?:làm|giúp|biết làm)(?: được)? (?:được )?(?:những )?gì(?: (?:cho (?:anh|chị|tôi|mình)|vậy|thế|được))*', '(?:cái này |chief )?(?:dùng|xài|sử dụng) (?:sao|thế nào|như thế nào|làm sao)(?: (?:vậy|thế))*',
-].join('|')})$`, 'u')
-/** They ask what Chief is, or what it can do. */
-export const asksWhoIsIt = (words: string): boolean => WHO_IS_IT.test(plain(words))
+
+/** What they ask of Chief itself. `off`: how to have it quiet. `hears`: when its microphone is open. */
+export type OfItself = 'who' | 'how' | 'off' | 'hears'
+const YOU = '(?:you|chief|this(?: thing)?)', EVER = '(?:always|ever|still|really|also)', ALL_THE_TIME = '(?:all (?:the time|day)|every ?thing|always|constantly|when i m not talking to you|to (?:me|us)|me|us|now|right now)'
+const OF_ITSELF: Array<[OfItself, string[]]> = [
+  ['hears', [`(?:are|r) you ${EVER} (?:listening|recording)(?: ${ALL_THE_TIME})*`, `(?:are|r) you recording(?: ${ALL_THE_TIME})*`, `(?:are|r) you listening ${ALL_THE_TIME}(?: ${ALL_THE_TIME})*`, `(?:do|can) you (?:${EVER} )?(?:listen|hear|record)(?: ${ALL_THE_TIME})+`, 'when (?:do|are|can) you (?:listen|listening|hear me|record|recording)(?: to me)?', 'is the (?:microphone|mic) (?:always )?(?:on|open)(?: all the time)?',
+    '(?:em |chief )?(?:có )?(?:nghe|ghi âm|thu âm)(?: (?:suốt|lén|hết|cả ngày|liên tục|anh|chị|tôi|mình))+(?: (?:không|à|hả|ngày|luôn))*', '(?:em |chief )?(?:khi nào|lúc nào) (?:thì )?(?:em |chief )?nghe']],
+  ['off', [`(?:how|where) (?:do|can|would|should) (?:i|we|you) (?:turn|switch|shut) ${YOU} (?:off|down|up)`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:turn|switch|shut) (?:off|down|up) ${YOU}`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:mute|silence|stop|pause|disable|quiet) ${YOU}`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:make|get|have) ${YOU} (?:to )?(?:be |keep |stay )?(?:quiet|silent|shut up|stop(?: talking| speaking)?)`, `can (?:i|we) (?:turn|switch) ${YOU} off`, `can (?:i|we) (?:mute|silence|pause) ${YOU}`,
+    `(?:làm sao|làm thế nào|cách nào)(?: để)? (?:tắt|cho|bắt) (?:em|chief|cái này|nó)(?: im)?`, `(?:tắt|ngắt) (?:em|chief|cái này) (?:sao|thế nào|như thế nào|kiểu gì)`]],
+  ['how', [`how (?:do|does|can|should) (?:this|it|you|i|we) (?:thing )?(?:work|(?:use|talk to|speak to|start with) ${YOU})`, `what (?:do|can|should) (?:i|we) do with ${YOU}`, 'how do you work', 'how do i (?:start|begin)', '(?:cái này |chief )?(?:dùng|xài|sử dụng) (?:sao|thế nào|như thế nào|làm sao)(?: (?:vậy|thế))*']],
+  ['who', ['(?:who|what) (?:exactly )?(?:are|r) you(?: (?:anyway|again|exactly|then))?', '(?:who|what) (?:is|s) (?:chief|this(?: thing)? for)', 'what (?:can|could) (?:you|i|we) (?:do|ask|say|tell)(?: (?:you|for me|here|with (?:you|this|it)|all|to you|for us))*', 'what (?:do|are) you (?:do|doing here|for|good for|here for|there for)(?: (?:here|all day|exactly))?', 'help(?: me)?(?: please)?',
+    '(?:(?:em|chief|mày|bạn|đây) )?là (?:ai|gì|cái gì)(?: (?:vậy|thế|đấy|đó))*', '(?:(?:em|chief|bạn|cái này) )?(?:làm|giúp|biết làm)(?: được)? (?:được )?(?:những )?gì(?: (?:cho (?:anh|chị|tôi|mình)|vậy|thế|được))*']],
+]
+const ITSELF = OF_ITSELF.map(([what, ways]): [OfItself, RegExp] => [what, new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays'])}(?:${ways.join('|')})$`, 'u')])
+/** They ask what Chief is, how to use it, how to have it quiet, or when it listens. */
+export const asksOfItself = (words: string): OfItself | undefined => { const said = plain(words); return ITSELF.find(([, way]) => way.test(said))?.[0] }
+const ITS_OWN: Record<OfItself, Record<Tongue, string>> = {
+  who: { en: "[cheerful] I'm Chief. I read along with your agents, and tell you when one needs you. Ask me how things stand, or say what to tell one of them.", vi: '[cheerful] Chief đây. Các agent làm gì đều đọc cả, cái nào cần quyết là báo ngay. Cứ hỏi tình hình, hoặc nhờ nhắn cho một agent.' },
+  how: { en: '[cheerful] Tap the light and just talk. Swipe for what waits on you, or for your agents. Hold the light to keep me quiet.', vi: '[cheerful] Chạm vào đèn rồi cứ nói. Vuốt sang để xem việc đang chờ, hoặc các agent. Giữ đèn là Chief im.' },
+  off: { en: '[calm] Hold the light, and I stay quiet until you hold it again. Or say "be quiet", and you have ten minutes.', vi: '[calm] Giữ đèn là im, giữ lần nữa thì nói lại. Hoặc nói "im lặng" để yên mười phút.' },
+  hears: { en: '[calm] Only while the light is green: after a tap, and for twenty seconds after I speak.', vi: '[calm] Chỉ khi đèn xanh lá: sau một cái chạm, và hai mươi giây sau khi Chief nói.' },
+}
+export const ofItselfSaid = (what: OfItself, tongue: Tongue): string => ITS_OWN[what][tongue]
 
 const HI: Record<Tongue, string[]> = { en: ['[happy] Hi!', '[cheerful] Hey!', '[happy] Hello!'], vi: ['[happy] Chào!', '[cheerful] Đây rồi!'] }
 /** Back to a greeting, when they began: what waits comes after it. [topic]: of the first. */

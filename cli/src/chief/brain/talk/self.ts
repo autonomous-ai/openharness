@@ -7,7 +7,7 @@
 import type { Turn } from '../deliver.js'
 import { asksPicture, asksStatus, isForChief, isQuestion, type Tongue, tongueOf } from '../heard.js'
 import { namedIn } from '../names.js'
-import { introSaid, isNear, newsAndSaid } from '../opening.js'
+import { firstOf, introSaid, isNear, newsAndSaid } from '../opening.js'
 import { inWords } from '../picking.js'
 import { aloud, backSaid_, isBehind, SAID, saysUnseen, sayable, withoutClaims } from '../speech.js'
 import type { Stands } from '../brief.js'
@@ -139,7 +139,7 @@ export function openSelf(talk: Talking): Self {
         // To somebody new no version is news.
         version?.done()
         version = undefined
-        return { id: FIRST, text: intro(true)!, stands: ids.length ? { opens: ids } : { tells: true }, ids }
+        return { id: FIRST, text: intro(true)!, stands: ids.length ? { opens: firstOf(ids) } : { tells: true }, ids }
       }
       if (back) {
         const agent = late && namedIn(talk.reader.agents(), late.heard)[0], tongue = late?.tongue ?? talk.tongue

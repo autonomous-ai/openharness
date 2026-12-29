@@ -1,6 +1,7 @@
 /**
  * DECISIONS in its order, for the Pro's list, for "what's waiting?" and for "next" alike: first what is urgent, then what an
- * agent stands still on, then what its agent works on beside; of each the older first.
+ * agent stands still on, then what its agent works on beside; of each the older first. What was asked while no Chief was there comes
+ * after the rest of each, the newest of it first: somebody new would begin with what they had let lie since yesterday.
  */
 import type { ChiefAgent, ChiefRow, Decision, Reader } from '../types.js'
 import { topicFor } from './sound.js'
@@ -28,11 +29,19 @@ const byWhen = (due: number, now: number): string => {
   return due <= now ? `was due ${time}` : at.getDate() === new Date(now).getDate() ? `by ${time}` : `by ${time} tomorrow`
 }
 
+/** Opened so long after it was asked, nobody was there to open it. */
+const MISSED_MS = 30 * 60_000
+/** When it was asked, where that was before Chief was there. */
+const askedBefore = (d: Decision): number | undefined => { const asked = Date.parse(d.saw?.at ?? ''); return Date.parse(d.t) - asked > MISSED_MS ? asked : undefined }
+
 const rank = (d: Decision, agentOf: AgentOf, now: number): number => (isUrgent(d, agentOf, now) ? 0 : standsStill(d, agentOf) ? 1 : 2)
 
 export function inOrder(open: Decision[], agentOf: AgentOf, now: number): Decision[] {
   const ranks = new Map(open.map((d) => [d, rank(d, agentOf, now)]))
-  return [...open].sort((a, b) => ranks.get(a)! - ranks.get(b)! || Date.parse(a.t) - Date.parse(b.t) || (a.id < b.id ? -1 : 1))
+  return [...open].sort((a, b) => {
+    const [before, other] = [askedBefore(a), askedBefore(b)]
+    return ranks.get(a)! - ranks.get(b)! || Number(before !== undefined) - Number(other !== undefined) || (before !== undefined && other !== undefined ? other - before : Date.parse(a.t) - Date.parse(b.t)) || (a.id < b.id ? -1 : 1)
+  })
 }
 
 /** Those that wait, which are in their order already, as rows. [why]: why each stands where it does, for whoever watches. */
@@ -43,6 +52,6 @@ export function rowsOf(open: Decision[], reader: Pick<Reader, 'agents' | 'agent'
     const urgent = isUrgent(d, agentOf, now)
     const why = urgent ? `its agent stands still, and it has to be settled by ${stamp(d.due!)}` : standsStill(d, agentOf) ? 'its agent stands still on it' : 'its agent works on beside it'
     const agent = names.get(d.agent) ?? reader.agent(d.agent)?.name ?? ''
-    return { id: d.id, topic: topicFor(d, agent), agent, since: Math.floor(Date.parse(d.t) / 1_000), ...(urgent && { urgent: byWhen(Date.parse(d.due!), now) }), why: `${why}, open since ${stamp(d.t)}` }
+    return { id: d.id, topic: topicFor(d, agent), agent, since: Math.floor((askedBefore(d) ?? Date.parse(d.t)) / 1_000), ...(urgent && { urgent: byWhen(Date.parse(d.due!), now) }), why: `${why}, open since ${stamp(d.t)}` }
   })
 }

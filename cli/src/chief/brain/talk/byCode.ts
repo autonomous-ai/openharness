@@ -16,7 +16,7 @@ import { agrees_, agreesTo, leaving, letsGo, saysDone } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
 import { type Mention, mentioned, NAMED, named, namedIn, whichOf } from '../names.js'
 import { nearTo } from '../near.js'
-import { asksWhoIsIt, greetSaid, isForSaid, isGreeting, quietSaid, whenIn } from '../opening.js'
+import { asksOfItself, greetSaid, ofItselfSaid, isGreeting, quietSaid, whenIn } from '../opening.js'
 import { couldDo } from '../could.js'
 import { answeredLately, CHANGE_MS, namesOther, yesOrNoIn } from '../other.js'
 import { inWords, moreWaits, offSaid, wantsTopic } from '../picking.js'
@@ -315,7 +315,8 @@ export function openByCode(talk: Talking): ByCode {
     // "Chào" is both: a hello at the beginning, and a goodbye once they have talked.
     if (wantsQuiet(heard)) return did('they tell Chief to stop: the talk is over, and it begins none for ten minutes', () => talk.finish(turn, SAID.okay[talk.tongue], { ends: true, busy: talk.now() + TABLE_MS }))
     if (saysBye(heard) || (!turn.isFresh && turn.before && !turn.stands.opens && /^(?:(?:thôi|em|rồi|ừ) )*chào(?: (?:nhé|nha|em|chief|bạn))*$/u.test(plain(heard)))) return did('they end the talk', () => talk.finish(turn, BYES[talk.tongue][talk.byes++ % BYES[talk.tongue].length], { ends: true }))
-    if (asksWhoIsIt(heard) && !(asked && (asksBackground(heard) || asksWhatFor(heard)))) return did('they ask what Chief is, or can do', () => talk.finish(turn, isForSaid(talk.tongue), { asks: asked?.id }))
+    const ofItself = asked && (asksBackground(heard) || asksWhatFor(heard)) ? undefined : asksOfItself(heard)
+    if (ofItself) return did('they ask what Chief is, how to use it, or when it listens', () => talk.finish(turn, ofItselfSaid(ofItself, talk.tongue), { asks: asked?.id }))
     const intro = isGreeting(heard) && !turn.stands.opens ? talk.intro() : undefined
     if (intro) {
       const open = talk.decisions.open()
