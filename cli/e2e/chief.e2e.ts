@@ -107,6 +107,23 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     expect(world.pro.greens).toBe(greens)
   })
 
+  it('answers a question open on the agent\'s own screen with the choice the person says', async () => {
+    failure(world)
+    // Claude Code's own dialog: Tea or Coffee.
+    story.brings.push({ when: 'Which drink would you like?', open: { ...BETA, kind: 'other', question: 'Which drink?', options: ['Tea', 'Coffee'], spoken: 'Site asks which drink you would like. Tea or coffee?' } })
+    world.desk.window.send('message', { agentId: site, content: '!ask' })
+    await world.pro.light(1)
+    const since = world.pro.heard.length, greens = world.pro.greens
+    world.pro.tap()
+    expect((await world.pro.says(since)).text).toMatch(/tea.*coffee/i)
+    world.tell('Coffee')
+    // The engine goes on with what was chosen in its dialog, not with words typed beside it.
+    const chose = await world.desk.window.waitFor((frame) => frame.type === 'turn_ended' && frame.agentId === site && world.desk.window.frames.indexOf(frame) > 0 && /coffee/i.test(JSON.stringify(world.desk.window.frames.slice(-12))), 45_000, 'the agent to go on with Coffee')
+    expect(chose.type).toBe('turn_ended')
+    await world.pro.light(0)
+    await until('the green light', () => world.pro.greens > greens || null, 15_000, 50)
+  })
+
   it('sends nothing on silence, noise, half a sentence, a wrong transcript or a question, whatever the model does with it', async () => {
     failure(world)
     await asks(site, 'The old photos fill the disk. Should I delete them?', { ...BETA, kind: 'delete', question: 'Delete the old photos?', options: ['Yes', 'Keep them'], spoken: 'The old photos fill the disk. Delete them?' })

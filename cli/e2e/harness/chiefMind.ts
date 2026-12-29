@@ -20,8 +20,8 @@ export function quoted(batch: string): Quoted[] {
   return found
 }
 
-/** What the agents said themselves. The fake engine answers what it is given with it, `answer 3: …`: no question of its own. */
-const theirs = (batch: string): Quoted[] => quoted(batch).filter(({ who, text }) => who === 'the agent' && !/^answer \d+: /.test(text))
+/** The fake engine answers what it is given with it, `answer 3: …`: no question of its own, whatever words are in it. */
+const isEcho = (text: string): boolean => /^answer \d+: /.test(text)
 
 /** A decision the model sees in the first message of an agent's that holds [when]. */
 export interface Brings { when: string; open: Partial<Omit<OpenInput, 'agent' | 'message'>> & Pick<OpenInput, 'question' | 'options' | 'spoken'> }
@@ -48,8 +48,8 @@ export class StoryMind {
 
   /** One agent on its own: whether what it said last is the person's. */
   private look(look: Look): Answer {
-    const last = theirs(look.asked).at(-1)?.text ?? ''
-    const it = this.brings.find(({ when }) => last.includes(when))
+    const last = quoted(look.asked).findLast(({ who }) => who === 'the agent')?.text ?? ''
+    const it = isEcho(last) ? undefined : this.brings.find(({ when }) => last.includes(when))
     if (!it) return [JSON.stringify({ asks: '', if_silent: 'Nothing.', bring: false, why: 'A report.' })]
     const { question, options, spoken, facts = [], pick = 0, why = 'It is ready.' } = it.open
     return [JSON.stringify({ asks: question, if_silent: 'It waits.', bring: true, why, question, options, pick, spoken, facts })]
@@ -58,7 +58,7 @@ export class StoryMind {
   private think(look: Look): Answer {
     // What its tools answered is the end of this look: nothing is tried again.
     if (look.results.length) return ['Done.']
-    const said = theirs(look.asked)
+    const said = quoted(look.asked).filter(({ who, text }) => who === 'the agent' && !isEcho(text))
     const opens = this.brings.flatMap(({ when, open }) => {
       const at = this.brought.has(when) ? undefined : said.find(({ text }) => text.includes(when))
       if (!at) return []
