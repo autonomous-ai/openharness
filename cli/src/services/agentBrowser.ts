@@ -286,6 +286,7 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
       return !!encoded && (core.clients.browserBytes?.(encoded) ?? false)
     },
     measure: count,
+    typeText: (agentId, text) => toolServers.typeText(agentId, text),
     pacing: { bytesPerSecond: BROWSER_PACING_BYTES_PER_SECOND },
     window: BROWSER_WINDOW,
     chunkBytes: BROWSER_CHUNK_BYTES,

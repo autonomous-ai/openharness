@@ -18,7 +18,7 @@
  */
 import type { ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { RfbShaper, type StreamProfile } from './rfbShaper.js'
+import { RfbShaper, type StreamProfile, type TextOutcome } from './rfbShaper.js'
 import { errorKind, sid } from '../../lib/log.js'
 import type { AGENT_BROWSER_CLOSE_REASONS, ProductUsageMetric } from '../../lib/productUsageContract.js'
 import { TERMINAL_BINARY_HEADER_BYTES, TerminalBinaryKind, type TerminalBinaryClear } from '../../lib/terminalBinary.js'
@@ -93,6 +93,8 @@ export interface BrowserStreamDeps {
    *  viewer's transport refuses after it is told later (`refused`). */
   sendBinaryTarget: (connId: string, frame: TerminalBinaryClear) => boolean
   measure: (metric: ProductUsageMetric) => void
+  /** Inserts a viewer's committed text into the agent's browser (#6424), or refuses, and the shaper sends it as keys. */
+  typeText: (agentId: string, text: string) => Promise<TextOutcome>
   pacing: { bytesPerSecond: number }
   window: { pauseBytes: number; resumeBytes: number }
   chunkBytes: number
@@ -138,6 +140,7 @@ export class BrowserStreamManager {
       console.warn(`[agent-browser] stream ${sid(stream.id)} closed: ${violation}`)
       this.end(stream, reason)
     })
+    stream.shaper.onText(text => this.deps.typeText(agentId, text))
     child.stdout?.on('data', (data: Buffer) => this.output(stream, data))
     child.stderr?.on('data', (data: Buffer) => { stream.stderrBytes += data.length })
     // A child that died closes its stdin under a write: the exit below is what ends the stream.
@@ -151,7 +154,8 @@ export class BrowserStreamManager {
       console.warn(`[agent-browser] stream ${sid(stream.id)} exec exited (${code ?? signal}): stderr ${stream.stderrBytes} B`)
       this.end(stream, 'agent')
     })
-    this.deps.sendTarget(connId, 'agent_browser_open_result', { requestId, streamId: stream.id })
+    // `text`: the viewer may send its committed text as the shaper's text message rather than as keys.
+    this.deps.sendTarget(connId, 'agent_browser_open_result', { requestId, streamId: stream.id, text: true })
     this.deps.measure('agent_browser_stream_opened')
   }
 

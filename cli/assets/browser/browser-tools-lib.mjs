@@ -81,13 +81,14 @@ export function navigable(url) {
 }
 
 /**
- * The answer to one line from the daemon: `tools/call` is `call(params)`, `window` is `window(params)`, anything else
- * null, which the script answers as an unknown method. There is no MCP handshake: the daemon writes calls only, so a
+ * The answer to one line from the daemon: `tools/call` is `call(params)`, `window` is `window(params)`, `text` is
+ * `text(params)`, anything else null, which the script answers as an unknown method. There is no MCP handshake: the daemon writes calls only, so a
  * relay that still runs and sends `initialize`, `tools/list` or `ping` is told the method is unknown.
  */
-export async function answer(message, { call, window }) {
+export async function answer(message, { call, window, text }) {
   if (message.method === 'tools/call') return await call(message.params ?? {})
   if (message.method === 'window') return await window(message.params ?? {})
+  if (message.method === 'text') return await text(message.params ?? {})
   return null
 }
 
@@ -137,4 +138,45 @@ export async function windowWithin(open, size, ms) {
   } finally {
     over = true
   }
+}
+
+/** In the page: whether the person sees this tab and the focus is in it, or in one of its frames. False when Chrome's
+ *  own address bar or find box, or another window, has the focus. */
+const SEEN = () => document.visibilityState === 'visible' && document.hasFocus()
+
+/**
+ * A viewer's committed text (#6424), inserted with CDP Input.insertText on the tab the person sees through a session
+ * `open(page)` gives, which ends with it: 'typed', or 'refused' so the daemon sends the text as keys into whatever has
+ * the focus. Chrome sends a page session's insertText to the focused widget of its page, a cross-site frame's included
+ * (InputHandler::InsertText). Past `ms` before the insert is sent, it is refused and nothing more is sent: the keys may
+ * have gone. Its words are never said: what fails is only refused.
+ */
+export function typeWithin(pages, open, text, ms) {
+  let state = 'waiting'
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      if (state !== 'waiting') return
+      state = 'over'
+      resolve('refused')
+    }, ms)
+    const done = (outcome) => {
+      clearTimeout(timer)
+      if (state !== 'over') resolve(outcome)
+    }
+    ;(async () => {
+      const all = await pages()
+      const seen = await Promise.all(all.map(page => page.evaluate(SEEN).catch(() => false)))
+      const page = all[seen.indexOf(true)]
+      if (!page || state !== 'waiting') return 'refused'
+      const session = await open(page)
+      try {
+        if (state !== 'waiting') return 'refused'
+        state = 'sent'
+        await session.send('Input.insertText', { text })
+        return 'typed'
+      } finally {
+        await session.detach().catch(() => {})
+      }
+    })().then(done, () => done('refused'))
+  })
 }

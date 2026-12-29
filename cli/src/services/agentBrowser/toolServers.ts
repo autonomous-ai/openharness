@@ -4,11 +4,12 @@
  * window, started again after it exits, ended when the browser stops. Held here, it
  * keeps the current tab and the snapshot's refs between two `harness browser` commands, and the order of commands and
  * the person's Stop are decided in one place. One JSON-RPC message per line, and no MCP handshake: the tool server
- * answers `tools/call` and `window` only.
+ * answers `tools/call`, `window` and `text` only.
  */
 import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
 import { errorKind } from '../../lib/log.js'
+import type { TextOutcome } from './rfbShaper.js'
 
 export interface ToolChild {
   stdin: Writable
@@ -42,6 +43,11 @@ const TOOL_MS = 20_000
  * a few times, then at its next resize.
  */
 export const WINDOW_MS = TOOL_MS + 5_000
+/**
+ * The tool server inserts a viewer's text within its own 1 s or refuses (browser-tools.mjs); an answer later than this
+ * is the stream's shaper's no more, whose wait is as long, so its keys go and the text is refused here.
+ */
+export const TEXT_MS = 1_500
 const OWN_MS: Record<string, number> = { browser_navigate: 60_000, browser_wait: 30_000 }
 const GRACE_MS = 10_000
 
@@ -120,6 +126,25 @@ export class ToolServers {
         // An image from before has no `window` method, and answers an error.
         const size = reply?.result as { width?: unknown; height?: unknown } | undefined
         resolve(typeof size?.width === 'number' && typeof size.height === 'number' ? { width: size.width, height: size.height } : WINDOW_FAILED)
+      })
+    })
+  }
+
+  /**
+   * A viewer's committed text, inserted on the tab the person sees (#6424): written at once, like the window, never
+   * behind or as a command, so it is no agent's event. Anything but `typed` is `refused`, and the shaper sends keys.
+   */
+  typeText(agentId: string, text: string): Promise<TextOutcome> {
+    return new Promise((resolve) => {
+      const child = this.childOf(agentId, this.serverOf(agentId))
+      if (!child) return resolve('refused')
+      const timer = setTimeout(() => {
+        child.pending.delete(id)
+        resolve('refused')
+      }, TEXT_MS)
+      const id = this.write(child, 'text', { text }, (reply) => {
+        clearTimeout(timer)
+        resolve(reply?.result === 'typed' ? 'typed' : 'refused')
       })
     })
   }

@@ -364,6 +364,7 @@ describe('RfbShaper', () => {
       const r = opened()
       r.push(textMessage('bí mật'))
       r.texts[0]!.answer('refused')
+      await settled()
       r.push(textMessage('bí mật'))
       r.texts[1]!.fail(new Error('bí mật'))
       await settled()
@@ -371,7 +372,8 @@ describe('RfbShaper', () => {
       r.advance(1500)
       r.push(textMessage([0xff]))
       for (const spy of said) expect(spy).not.toHaveBeenCalled()
-      expect(r.closes.flat().join(' ')).not.toMatch(/bí|mật|\d/)
+      // No number at all, beyond the encoding's name.
+      expect(r.closes.flat().join(' ').replace('UTF-8', '')).not.toMatch(/bí|mật|\d/)
     })
   })
 })

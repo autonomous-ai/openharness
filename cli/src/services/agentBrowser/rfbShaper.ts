@@ -9,6 +9,9 @@
  * (github.com/rfbproto/rfbproto), checked against what noVNC 1.7.0's `RFB.messages` writes.
  */
 
+/** What the service did with a viewer's text: inserted it, or left it to be sent as keys. */
+export type TextOutcome = 'typed' | 'refused'
+
 export interface StreamProfile {
   quality: number
   compression: number
@@ -21,6 +24,21 @@ export interface StreamProfile {
  * buffering.
  */
 const MAX_MESSAGE = 8 + 256 * 1024
+
+/**
+ * The viewer's committed input-method text (#6424), one message of a private type: u8 type, u8 padding, u16 length,
+ * then that many bytes of UTF-8. Xvnc puts a keysym it lacks on a spare keycode and reuses the oldest once none is
+ * left, and Chrome reads a reused keycode by its old symbol, so text it can insert never goes as keys. No client
+ * message in rfbproto's registry uses 200 (github.com/rfbproto/rfbproto, "Client to Server Messages"). It never reaches
+ * Xvnc, which would close on a type it does not know.
+ */
+const TEXT = 200
+const TEXT_MAX = 4096
+/** How long the text waits for the service's word, and what may wait behind it meanwhile. Past any of them it goes as
+ *  keys. The tool server's own deadline (1 s) is shorter, so it never inserts once the keys went. */
+const TEXT_WAIT_MS = 1_500
+const HELD_MESSAGES_MAX = 256
+const HELD_BYTES_MAX = 64 * 1024
 
 const QUALITY_0 = -32 // pseudo-encodings -32 to -23, RFC 6143 § 7.8 (JPEG quality level)
 const COMPRESSION_0 = -256 // pseudo-encodings -256 to -247 (compression level)
@@ -56,6 +74,7 @@ function messageLength(b: Uint8Array): number | undefined {
     // ClientCutText, § 7.5.6; a negative length is rfbproto's extended clipboard, whose payload is -length bytes.
     case 6: return b.length < 8 ? -1 : 8 + Math.abs(view.getInt32(4))
     case 248: return b.length < 9 ? -1 : 9 + b[8] // rfbproto ClientFence: 8 header bytes, a length byte, payload
+    case TEXT: return b.length < 4 ? -1 : 4 + view.getUint16(2)
     case 250: return 4 // rfbproto xvp
     case 251: return b.length < 8 ? -1 : 8 + 16 * b[6] // rfbproto SetDesktopSize: 8 header bytes, 16 per screen
     // rfbproto QEMU client message: sub-type 0 is the 12-byte QEMU Extended Key Event, the only one noVNC sends.
@@ -65,6 +84,24 @@ function messageLength(b: Uint8Array): number | undefined {
   }
 }
 
+/** The X keysym of a code point, as the viewer's keys would send it: Latin-1 as itself, any other 0x01000000 above
+ *  it, and BackSpace, Tab and Return as their own. */
+function keysym(codePoint: number): number {
+  if (codePoint === 0x08) return 0xff08
+  if (codePoint === 0x09) return 0xff09
+  if (codePoint === 0x0a || codePoint === 0x0d) return 0xff0d
+  if ((codePoint >= 0x20 && codePoint <= 0x7e) || (codePoint >= 0xa0 && codePoint <= 0xff)) return codePoint
+  return 0x01000000 + codePoint
+}
+
+function keyEvent(down: boolean, sym: number): Uint8Array {
+  const message = new Uint8Array(8)
+  message[0] = 4
+  message[1] = down ? 1 : 0
+  new DataView(message.buffer).setUint32(4, sym)
+  return message
+}
+
 function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
   if (a.length === 0) return b
   const joined = new Uint8Array(a.length + b.length)
@@ -72,6 +109,8 @@ function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
   joined.set(b, a.length)
   return joined
 }
+
+interface Waiting { text: string; held: Uint8Array[]; heldBytes: number }
 
 export class RfbShaper {
   private profile: StreamProfile
@@ -87,6 +126,9 @@ export class RfbShaper {
   private heldRequest: Uint8Array | undefined
   /** The encodings of the last SetEncodings the viewer sent, less those the profile owns. */
   private encodings: number[] | undefined
+  private typeText: (text: string) => Promise<TextOutcome> = () => Promise.resolve('refused')
+  /** The text waiting for the service's word, and the messages that came after it, in order. */
+  private waiting: Waiting | undefined
 
   constructor(
     profile: StreamProfile,
@@ -106,6 +148,11 @@ export class RfbShaper {
    *  length, never its content, so the caller's log line says it as it is. */
   onClose(fn: (reason: 'closed', violation: string) => void): void {
     this.close = fn
+  }
+
+  /** Who inserts a viewer's text; until told, every text goes as keys. */
+  onText(fn: (text: string) => Promise<TextOutcome>): void {
+    this.typeText = fn
   }
 
   setProfile(profile: StreamProfile): void {
@@ -139,15 +186,21 @@ export class RfbShaper {
         const type = rest[0] === 255 ? `255.${rest[1]}` : String(rest[0])
         return this.shut(`unknown RFB client message type ${type}`)
       }
+      // Neither the text nor its length is said: a length tells how much someone typed.
+      if (rest[0] === TEXT && (length === 4 || length > 4 + TEXT_MAX)) return this.shut('RFB text message out of bounds')
       if (length > MAX_MESSAGE) return this.shut(`RFB client message type ${rest[0]} is ${length} bytes`)
       if (length < 0 || rest.length < length) break
-      this.handle(rest.subarray(0, length))
+      // A copy: a held message outlives this push's buffer.
+      this.handle(rest.slice(0, length))
+      if (this.closed) return
       at += length
     }
     this.pending = this.pending.slice(at)
   }
 
   private handle(message: Uint8Array): void {
+    if (this.waiting) return this.hold(message)
+    if (message[0] === TEXT) return this.text(message)
     if (message[0] === 2) {
       const view = new DataView(message.buffer, message.byteOffset, message.byteLength)
       const encodings: number[] = []
@@ -160,6 +213,60 @@ export class RfbShaper {
     }
     if (message[0] === 3) return this.request(message)
     this.output(message)
+  }
+
+  /** Hands the text on and holds what follows until it is typed, or sent as keys. */
+  private text(message: Uint8Array): void {
+    let text: string
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(message.subarray(4))
+    } catch {
+      return this.shut('RFB text message is not UTF-8')
+    }
+    const waiting: Waiting = { text, held: [], heldBytes: 0 }
+    this.waiting = waiting
+    // Whatever answers first ends the wait; a later answer finds it over and does nothing.
+    const done = (outcome: TextOutcome) => { if (this.waiting === waiting) this.release(outcome) }
+    this.schedule(TEXT_WAIT_MS, () => done('refused'))
+    let asked: Promise<TextOutcome>
+    try {
+      asked = this.typeText(text)
+    } catch {
+      asked = Promise.resolve('refused')
+    }
+    asked.then(done, () => done('refused'))
+  }
+
+  private hold(message: Uint8Array): void {
+    const waiting = this.waiting!
+    waiting.held.push(message)
+    waiting.heldBytes += message.length
+    if (waiting.held.length > HELD_MESSAGES_MAX || waiting.heldBytes > HELD_BYTES_MAX) this.release('refused')
+  }
+
+  /** Ends the wait: a text not typed goes as a press and release per code point, then what was held, in order. A held
+   *  text starts its own wait, and what came after it stays held behind it. */
+  private release(outcome: TextOutcome): void {
+    const { text, held } = this.waiting!
+    this.waiting = undefined
+    if (this.closed) return
+    if (outcome !== 'typed') {
+      for (const char of text) {
+        const sym = keysym(char.codePointAt(0)!)
+        this.output(keyEvent(true, sym))
+        this.output(keyEvent(false, sym))
+      }
+    }
+    for (let next = held.shift(); next && !this.closed; next = held.shift()) {
+      this.handle(next)
+      // handle() may have started another wait: TypeScript cannot see it.
+      const again = this.waiting as Waiting | undefined
+      if (again) {
+        again.held.push(...held)
+        again.heldBytes += held.reduce((sum, message) => sum + message.length, 0)
+        return
+      }
+    }
   }
 
   private setEncodings(encodings: number[]): Uint8Array {
@@ -201,6 +308,7 @@ export class RfbShaper {
     this.closed = true
     this.heldRequest = undefined
     this.encodings = undefined
+    this.waiting = undefined
     this.pending = new Uint8Array(0)
     this.close('closed', violation)
   }

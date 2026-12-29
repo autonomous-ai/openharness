@@ -1,10 +1,10 @@
 // The agent's browser tools: a line server (one JSON-RPC message per line, no MCP handshake) that runs inside the
 // browser's container as `node /opt/harness-browser/browser-tools.mjs`, started by the daemon's `podman exec -i`. It
-// answers `tools/call`, one per command the agent runs, and `window`, which sizes Chrome's window to the person's
-// panel. It drives the Chrome the person also sees, over CDP, with public playwright-core API only.
+// answers `tools/call`, one per command the agent runs, `window`, which sizes Chrome's window to the person's
+// panel, and `text`, which inserts the person's committed text where they type. It drives the Chrome the person also sees, over CDP, with public playwright-core API only.
 import { createInterface } from 'node:readline'
 import { chromium } from 'playwright-core'
-import { answer, connectWithRetry, navigable, roleSnapshot, windowWithin, withTimeout } from './browser-tools-lib.mjs'
+import { answer, connectWithRetry, navigable, roleSnapshot, typeWithin, windowWithin, withTimeout } from './browser-tools-lib.mjs'
 import { CHALLENGE_ELEMENTS, detectChallenge, frameKind, withChallenge } from './challenge.mjs'
 import { humanInput, modeOf } from './human-input.mjs'
 
@@ -14,6 +14,8 @@ const TOOL_MS = 20_000
 const NAVIGATE_MS = 60_000
 const WAIT_MAX_MS = 30_000
 const CHALLENGE_MS = 3_000
+// A person's text is inserted within this or refused, so the daemon's keys never follow an insert (toolServers.ts).
+const TEXT_MS = 1_000
 const STALE = 'Element not found; take a new snapshot'
 // The tools after which the page may be asking for a person.
 const CHECKED = new Set(['browser_navigate', 'browser_click', 'browser_type', 'browser_snapshot'])
@@ -172,6 +174,20 @@ async function window({ width, height }) {
   }, { width, height }, TOOL_MS)
 }
 
+/**
+ * The person's committed text, on the tab they see, never the agent's current one: beside any running call, and no
+ * event of the agent's. The answer is 'typed' or 'refused', never an error, so no line holds the text.
+ */
+async function text({ text: value }) {
+  if (typeof value !== 'string' || !value) return 'refused'
+  return typeWithin(
+    async () => (browser ?? await connectWithRetry(connect, sleep)).contexts()[0]?.pages() ?? [],
+    p => p.context().newCDPSession(p),
+    value,
+    TEXT_MS,
+  )
+}
+
 const send = message => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
 
 createInterface({ input: process.stdin })
@@ -182,7 +198,7 @@ createInterface({ input: process.stdin })
     if (message.id === undefined) return
     let result
     try {
-      result = await answer(message, { call, window })
+      result = await answer(message, { call, window, text })
     } catch (error) {
       // Only `window` throws (a call answers its failure as isError): the daemon reads an error as the window not set.
       return send({ id: message.id, error: { code: -32000, message: error instanceof Error ? error.message.split('\n')[0] : String(error) } })

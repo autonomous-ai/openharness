@@ -170,7 +170,7 @@ describe('the text a viewer commits (#6424)', () => {
     expect(h.closes()).toEqual([['local:w', streamId, 'closed']])
     const said = warn.mock.calls.flat().join(' ')
     expect(said).toContain(`stream ${streamId.slice(0, 8)} closed: RFB text message is not UTF-8`)
-    expect(said.replace(streamId.slice(0, 8), '')).not.toMatch(/\d/)
+    expect(said.replace(streamId.slice(0, 8), '').replace('UTF-8', '')).not.toMatch(/\d/)
     expect(h.typeText).not.toHaveBeenCalled()
   })
 })
@@ -324,6 +324,7 @@ describe('the bytes of a browser stream', () => {
     const children: FakeChild[] = []
     const manager = new BrowserStreamManager({
       exec: () => ({ spawn }),
+      typeText: () => Promise.resolve('refused'),
       sendTarget: (connId, type, payload) => {
         // Each viewer answers the server's banner, as noVNC does.
         if (type === 'agent_browser_open_result') queueMicrotask(() => manager.input(payload.streamId as string, new TextEncoder().encode('RFB 003.008\n')))
