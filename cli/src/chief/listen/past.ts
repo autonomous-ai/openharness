@@ -5,7 +5,7 @@
  */
 import type { PastAnswer } from '../types.js'
 import { authorOf } from './authors.js'
-import { SAID_ONCE, type Turn } from './dates.js'
+import { SAID_AGAIN, type Turn } from './dates.js'
 import { redact } from './redact.js'
 
 /** The turns gone through for one agent: a busy one has some 50 a day. */
@@ -28,7 +28,7 @@ export async function answersIn(turns: { at(index: number): Promise<Turn | null>
   }
   // The same long words more than once are a schedule's (dates.ts).
   const times = new Map<string, number>()
-  for (const { ask } of rows) if (flat(ask).length >= SAID_ONCE) times.set(flat(ask), (times.get(flat(ask)) ?? 0) + 1)
+  for (const { ask } of rows) if (flat(ask).length >= SAID_AGAIN) times.set(flat(ask), (times.get(flat(ask)) ?? 0) + 1)
   return rows.flatMap((row, i) => {
     const author = row.at < until && row.ask ? authorOf(row.ask) : null, words = flat(row.ask)
     if (author?.from !== 'person' || (times.get(words) ?? 0) > 1 || isReply(words)) return []
