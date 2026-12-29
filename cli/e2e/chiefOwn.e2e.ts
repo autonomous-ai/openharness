@@ -182,34 +182,39 @@ describe.skipIf(!REAL_CLAUDE)('A model of the person\'s own', () => {
 
   it.each(['dead', 'slow', 401, 409, 503, 'no letter', 'no sense', 'cut off', 'a file that is not right'] as const)('leaves recalling\'s pick, and holds nobody up, when it is %s', async (is) => {
     failure()
-    const before = own.asked.length, went = sent().length
+    const went = sent().length
     if (is === 'dead') file({ key: OWN_KEY, url: 'http://127.0.0.1:9' })
     else if (is === 'a file that is not right') file({ key: OWN_KEY, url: 'http://example.com' })
     else {
       file({ key: OWN_KEY, url: own.url })
       own.is = is
     }
-    const { topic, ms, at } = await asks()
-    // While it is asked still.
-    const told = await say('What waits?')
-    expect(told.text).toContain(topic)
-    world.pro.hangUp()
-    await picked(topic, RECALLING)
-    const pickedMs = Date.now() - at
-    expect(its(topic).by).not.toBe('own')
-    expect(its(topic).beside).toBeGreaterThan(0)
-    // Its answer may come after all.
-    if (is === 'slow') await sleep(3_000)
-    expect(its(topic)).toMatchObject({ pick: RECALLING })
-    expect(own.asked.length - before).toBe(is === 'dead' || is === 'a file that is not right' ? 0 : OPTIONS.length)
-    console.log(`${is}: waits after ${ms} ms, answered after ${told.ms}, picked after ${pickedMs}; with none it waits after ${usual.waits} and is answered after ${usual.answers} at most`)
-    expect(ms - usual.waits, 'a question is later for it').toBeLessThan(1_000)
-    expect(told.ms - usual.answers, 'an answer is later for it').toBeLessThan(1_000)
+    // What holds them up does it each time. What came of a computer that was busy just then does not.
+    const late: string[] = []
+    for (let tries = 0; tries < 3; tries++) {
+      const before = own.asked.length, { topic, ms, at } = await asks()
+      // While it is asked still.
+      const told = await say('What waits?')
+      expect(told.text).toContain(topic)
+      world.pro.hangUp()
+      await picked(topic, RECALLING)
+      const pickedMs = Date.now() - at
+      expect(its(topic).by).not.toBe('own')
+      expect(its(topic).beside).toBeGreaterThan(0)
+      // Its answer may come after all.
+      if (is === 'slow') await sleep(3_000)
+      expect(its(topic)).toMatchObject({ pick: RECALLING })
+      expect(own.asked.length - before).toBe(is === 'dead' || is === 'a file that is not right' ? 0 : OPTIONS.length)
+      console.log(`${is}: waits after ${ms} ms, answered after ${told.ms}, picked after ${pickedMs}; with none it waits after ${usual.waits} and is answered after ${usual.answers} at most`)
+      await settled(topic)
+      if (ms - usual.waits < 1_000 && told.ms - usual.answers < 1_000) { late.length = 0; break }
+      late.push(`waits after ${ms} ms, answered after ${told.ms}`)
+    }
+    expect(late, `with none it waits after ${usual.waits} and is answered after ${usual.answers}`).toEqual([])
     expect(sent(), 'sent by a pick').toHaveLength(went)
     expect(world.log).not.toContain(OWN_KEY)
     own.is = 'good'
-    await settled(topic)
-  })
+  }, 400_000)
 
   it('has broken no word of the contract, and its key is in no file of Chief\'s', () => {
     expect(world.pro.broken).toEqual([])

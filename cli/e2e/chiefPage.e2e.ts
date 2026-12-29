@@ -20,7 +20,7 @@ describe.skipIf(!REAL_CLAUDE)('What is going on', () => {
     world.relay.mind = mind.mind
     world.relay.bears = () => 0.99
     // Where nothing was written to be said, the model that talks is asked, and has the notes.
-    mind.hears.push({ when: /the garden/i, answer: ['The plants are listed.'] })
+    mind.hears.push({ when: /the garden/i, answer: ['The plants are listed.'] }, { when: /going on/i, answer: ['A few orders got lost in the shop.'] })
     for (const [project, { wrote, note, says }] of [['Shop', SHOP], ['Garden', GARDEN]] as const) mind.writes.push({ when: wrote, project, text: note, en: says })
     try {
       await tell(world, async (words) => { const since = world.pro.heard.length; world.tell(words); return (await world.pro.says(since)).text })
@@ -65,8 +65,11 @@ describe.skipIf(!REAL_CLAUDE)('What is going on', () => {
     await work(world)
     await new Promise((done) => setTimeout(done, 5_000))
     expect(page(world), 'said of it with nobody to bear it out').not.toContain(SHOP.says[0])
-    // By code, from the notes: not as well, and never with silence.
-    expect(await ask("What's going on?")).toMatch(/shop/i)
+    // Notes full of figures are not read out by code: the model that talks has them, and answers.
+    const going = await ask("What's going on?")
+    expect(going).toContain('A few orders got lost in the shop.')
+    expect(going).not.toMatch(NOTES)
+    expect(world.relay.of('talk').at(-1)!.text, 'what the model that talks goes by').toContain(SHOP.note)
     expect(await ask('And the garden?')).toContain('The plants are listed.')
     expect(world.relay.of('talk').at(-1)!.text, 'what the model that talks goes by').toContain(GARDEN.note)
     expect(page(world)).toContain(SHOP.note)
