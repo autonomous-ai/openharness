@@ -133,14 +133,14 @@ const GONE = /closed|crashed|detached|no session/i
  * (measured in Chrome 159). `open(page)` makes a page's session on first need; every later ask shares it, and with it
  * its isolated world. A tab that closes takes its session along: it leaves the cache, detached by nobody here; a tab
  * already closed is refused, never cached. One open at a time per tab: an ask while it is out waits on it, each ask
- * bounded on its own at LOOK_MS, so a session that opens late is still the tab's one session; one that fails to open
+ * bounded on its own at `ms` (a text's LOOK_MS unless named), so a session that opens late is still the tab's one session; one that fails to open
  * is tried again on the next ask. One whose send rejects as GONE, Chrome having detached it under a live tab (a
  * prerendered page swapped in), is dropped, so the next ask opens a fresh one; an ordinary error (a look that fails
  * on a navigation) keeps it, so no error leaves another session attached. What is given out has `send` only.
  */
 export function keptSessions(open) {
   const kept = new Map()
-  return (page) => {
+  return (page, ms = LOOK_MS) => {
     if (page.isClosed()) return Promise.reject(new Error('The tab is closed'))
     if (!kept.has(page)) page.once('close', () => kept.delete(page))
     let entry = kept.get(page)
@@ -154,7 +154,7 @@ export function keptSessions(open) {
       opened.catch(() => { if (kept.get(page) === opened) kept.set(page, null) })
       kept.set(page, entry = opened)
     }
-    return withTimeout(entry, LOOK_MS, 'Opening a session')
+    return withTimeout(entry, ms, 'Opening a session')
   }
 }
 

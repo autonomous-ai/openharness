@@ -178,9 +178,9 @@ async function call({ name, arguments: args = {}, _harness }) {
 /** Chrome's window takes the panel's size, through the tab's kept CDP session. */
 async function window({ width, height }) {
   return windowWithin(async () => {
-    // Read once connected: the cache is the connection's (connect).
+    // Read once connected: the cache is the connection's (connect). A window waits as long as its call may.
     const p = await page()
-    return sessionOf(p)
+    return sessionOf(p, TOOL_MS)
   }, { width, height }, TOOL_MS)
 }
 
