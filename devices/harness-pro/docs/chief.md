@@ -95,7 +95,10 @@ terminal to see.
   themselves they are looking at: that stays for "Welcome back". A newer order to the same agent takes its place.
 - It begins a talk under the rules above, together with what opened meanwhile: "Shelf is done: the new photo is up. And the
   logo needs you. Got a minute?" It asks for nothing, so it is told once, and once more as they come back where nobody had
-  said a word; after a day it is no news. Several are one: "Two are done. Shelf: … Porch: …". "Good" is met with silence.
+  said a word; after a day it is no news, and so is what they have just heard as they asked about that agent. Several are
+  one: "Two are done. Shelf: … Porch: …". "Good" is met with silence.
+- As they come back, what they had typed themselves is an answer, in the agent's own words: "You have one answer. Want to
+  hear?" Whether it is done nobody has said.
 - The sentence is the model's, held to the agent's own words by code: its numbers and names stand there, it hides nothing
   that was left undone, and it holds no file, id or builders' word. Only the model says that something is done: code knows
   that a turn is over. With no sentence in 20 s it is the agent's own about the order, "Shelf says: The new photo is up.",
