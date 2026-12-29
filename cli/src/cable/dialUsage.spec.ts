@@ -614,9 +614,9 @@ describe('createDialUsage', () => {
     usage.voiceEnded({ outcome: 'cancelled' })
     expect(count('dial_voice_cancelled')).toBe(2)
     expect(count('dial_voice_host_tmux_cancelled')).toBe(1)
-    usage.voiceEnded({ outcome: 'failed', code: 'no_speech' })
+    usage.voiceEnded({ outcome: 'failed', code: 'too_short' })
     expect(count('dial_voice_failed')).toBe(1)
-    expect(count('dial_voice_failed_no_speech')).toBe(1)
+    expect(count('dial_voice_failed_too_short')).toBe(1)
     expect(count('dial_voice_installation_days')).toBe(3)
     const before = prefixed('dial_voice_').length
     usage.voiceEnded({ outcome: 'other' })

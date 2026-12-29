@@ -231,6 +231,18 @@ it('a send refused because on was saved again keeps what waits and the dial\'s i
   expect(readFileSync(file(), 'utf8')).toBe(before)
 })
 
+it('a send refused as changed under the choice the settings still give waits up to half an hour at random, however often', async () => {
+  await going([aDay('2026-12-20')])
+  answer = () => ({ status: 200, body: { data: { accepted: false, reason: 'CHOICE_CHANGED', enabled: true, revision: 3 } } })
+  for (let i = 0; i < 3; i++) {
+    await sender.tick(); expect(bodies).toHaveLength(i + 1); expect(reread).toBe(i + 1)
+    sender.choice(ON); now += 15 * 60_000 - 1; await sender.tick(); expect(bodies).toHaveLength(i + 1)
+    now += 1
+  }
+  answer = accepted('2026-12-01'); await sender.tick()
+  expect(bodies.at(-1)!.days.map(({ day }) => day)).toEqual(['2026-12-20'])
+})
+
 it('a send refused because of off and on again: the new start day drops what waits', async () => {
   await going([aDay('2026-12-19')])
   answer = () => ({ status: 200, body: { data: { accepted: false, reason: 'CHOICE_CHANGED', enabled: true, revision: 5 } } })

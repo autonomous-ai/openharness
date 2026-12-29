@@ -12,7 +12,7 @@
  */
 
 import type { LiveEvent } from '../../lib/normalize.js'
-import { oversizeRow, readStorePages, type StorePage } from '../../lib/sqlitePage.js'
+import { oversizeRow, readStorePages, unseededLog, type StorePage, type UnseededLog } from '../../lib/sqlitePage.js'
 import { HERMES_HISTORY_ID_RE, HERMES_SOURCE } from './contract.js'
 import { isInteractiveSource, storeSessionSource } from '../kit/storeSource.js'
 import {
@@ -117,8 +117,9 @@ export class HermesReader {
   /** Whether the session's rows were read once and seeded; until then nothing is emitted (#4065). */
   private hydrated = false
   private state: HermesTurnState = newHermesTurnState()
+  private readonly unseeded: UnseededLog
 
-  constructor(private readonly deps: HermesReaderDeps) {}
+  constructor(private readonly deps: HermesReaderDeps) { this.unseeded = unseededLog('hermes', deps.sessionId) }
 
   get turnOpen(): boolean { return this.state.open }
   closeTurn(): void { this.state.open = false; this.state.pendingTools.clear() }
@@ -146,8 +147,9 @@ export class HermesReader {
    */
   private async seed(): Promise<void> {
     const all = await loadHermesMessages(this.deps.dbPath, this.deps.sessionId)
-    if (!all) return
+    if (!all) { this.unseeded.unanswered(); return }
     this.hydrated = true
+    this.unseeded.seeded()
     this.hydrate(all)
   }
 
