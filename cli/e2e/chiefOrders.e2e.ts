@@ -244,7 +244,7 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
   // "Delete it?" "My boss has to say that." "Take your time." "Yes.", and it was gone: whatever they had said of themselves in between, a yes was to
   // the question still (2026-12-30). It is where they had only asked about it.
   it.each([
-    ['My boss has to say that.', 'Take your time.', 'Yes.', false], ["I'm eating.", 'Enjoy it.', 'Do it.', false], ['Did you watch the game last night?', 'I did not.', 'Yes.', false],
+    ['My boss has to say that.', 'Take your time.', 'Yes.', false], ['I had noodles for lunch.', 'Good choice.', 'Do it.', false], ['Did you watch the game last night?', 'I did not.', 'Yes.', false],
     ['What does it cost?', 'Forty a month.', 'Yes.', true], ['Who asked for that?', 'The shop did.', 'Yes.', true],
   ] as const)('is one to the question only while they talk about that: “%s” “%s” “%s”', async (words, answer, yes, isIt) => {
     failure()
