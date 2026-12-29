@@ -11,6 +11,7 @@
 #include "max_app_icons.h"
 #include "max_fonts.h"
 #include "max_view.h"
+#include "pod/pod_apps.h"   // POD_APP_HARNESS
 #include "pod_pet.h"
 #include "pod_view.h"
 #include "pod_view_shared.h"   // pod_wrap: a letter with no word too long for a line wraps as M2's text

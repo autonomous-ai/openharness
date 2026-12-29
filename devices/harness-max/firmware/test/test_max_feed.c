@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "max_feed.h"
+#include "pod/pod_apps.h"    // POD_APP_HARNESS
 #include "pod/pod_view.h"   // POD_TOAST_MS
 
 static int checks;
