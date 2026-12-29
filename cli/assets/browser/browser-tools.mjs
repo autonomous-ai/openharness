@@ -1,7 +1,8 @@
 // The agent's browser tools: a line server (one JSON-RPC message per line, no MCP handshake) that runs inside the
 // browser's container as `node /opt/harness-browser/browser-tools.mjs`, started by the daemon's `podman exec -i`. It
-// answers `tools/call`, one per command the agent runs, `window`, which sizes Chrome's window to the person's
-// panel, and `text`, which inserts the person's committed text where they type. It drives the Chrome the person also sees, over CDP, with public playwright-core API only.
+// answers `tools/call`, one per command the agent runs, `window`, which sizes Chrome's window to the person's panel,
+// and `text`, which inserts the person's committed text where they type. It drives the Chrome the person also sees,
+// over CDP, with public playwright-core API only.
 import { createInterface } from 'node:readline'
 import { chromium } from 'playwright-core'
 import { answer, connectWithRetry, navigable, roleSnapshot, typeWithin, windowWithin, withTimeout } from './browser-tools-lib.mjs'

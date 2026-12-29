@@ -138,10 +138,10 @@ export class ToolServers {
   }
 
   /**
-   * A viewer's committed text, inserted on the tab the person sees (#6424): written at once, like the window, never
-   * behind or as a command, so it is no agent's event. `refused` only when the text surely did not go in, and the
-   * shaper sends keys: no tool server, its refusal, or an error, which it answers only for a method it lacks. A tool
-   * server that goes first or says nothing in time may have inserted it: `unknown`.
+   * A viewer's committed text, inserted on the tab in front where the person pressed (#6424): written at once, like the
+   * window, never behind or as a command, so it is no agent's event. `refused` only when the text surely did not go in,
+   * and the shaper sends keys: no tool server, its refusal, or an error, which it answers only for a method it lacks. A
+   * tool server that goes first or says nothing in time may have inserted it: `unknown`.
    */
   typeText(agentId: string, text: string, at: TextAt): Promise<TextOutcome> {
     return new Promise((resolve) => {
