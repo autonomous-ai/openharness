@@ -9,6 +9,7 @@ import { goesAhead } from './choice.js'
 import type { Decisions } from './decisions.js'
 import { endsUnasked } from './ending.js'
 import { against, agrees, answersIt, asksOfChief, chooses, clauses, content, doubts, forbidden, isAbout, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, ordersIt, plain, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysTheRest, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, understood, wantsForMe, within, type Put } from './heard.js'
+import { asSaid } from './lead.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, SURE } from './names.js'
 import { isSame, readingSaid, type Reading } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
@@ -246,7 +247,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       const alone = picked !== null && first === d.options[picked] && (isYesOrNo(heard) || within(heard, `${first} ${d.spoken}`))
       const asked = turn.table === d.id
       // All of it, with what led up to it (lead.ts).
-      const said = turn.whole !== undefined && heard === turn.heard ? turn.whole : heard
+      const said = asSaid({ heard, whole: turn.whole })
       // Its yes is to what they heard: one that joined since then waits on, and is asked for in one breath (decisions.ts).
       const heardOf = (side: { since?: string }): boolean => !asked || turn.tableAt === undefined || side.since === undefined || Date.parse(side.since) <= turn.tableAt
       const sent = await Promise.all([d.agent, ...d.also?.filter(heardOf).map((side) => side.agent) ?? []]

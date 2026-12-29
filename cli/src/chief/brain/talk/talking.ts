@@ -229,7 +229,7 @@ export interface State {
   /** Their orders and answers of the last day that reached an agent, the newest last. */
   ordered(): Order[]
   /** What they had begun to say when a pause cut it. */
-  short?: { text: string; at: number; unsure?: string[]; loud?: number }
+  short?: { text: string; said: string; at: number; unsure?: string[]; loud?: number }
   /** What was finished while they were away, until they were told. */
   finished: NewSince['finished']
   byes: number
@@ -273,7 +273,7 @@ export interface Turns {
   /** Their order that Chief asked back about, when these words answer that. */
   unfinished(): string | undefined
   /** Begins to answer [heard]. */
-  open(id: string, heard: string, ms?: number, unsure?: string[], isGuess?: boolean): { turn: Answering; done: Promise<void> }
+  open(id: string, heard: string, ms?: number, unsure?: string[], isGuess?: boolean, loud?: number, whole?: string): { turn: Answering; done: Promise<void> }
   go(doing: Promise<unknown>): void
   talkBegins(began: 'person' | 'chief', why: string, from?: string[], isFresh?: boolean): void
   spoke(): (() => void) | undefined

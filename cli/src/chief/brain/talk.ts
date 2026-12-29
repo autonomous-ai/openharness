@@ -22,7 +22,7 @@ import type { Again, Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
 import { handsTo } from './hands.js'
 import { asksAgain, asksAPerson, asksBackground, asksDecided, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, content, doubts, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYesOrNo, letsItBe, namesThing, onlyAnswers, optionOf, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, stopsShort, type Tongue, tongueOf, usualTongue, wantsMore, wantsQuiet } from './heard.js'
-import { withoutLead } from './lead.js'
+import { bareWords, callsChief, withoutLead } from './lead.js'
 import { agrees_, letsGo } from './letgo.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn } from './names.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
@@ -362,6 +362,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return sure >= 0
   }
 
+  const afterWhat = (): 'question' | undefined => talk.recent()?.text.endsWith('?') ? 'question' : undefined
   const answer = (id: string, heard: string, ms?: number, unsure?: string[], loud?: number, whole?: string): Promise<void> => open(id, heard, ms, unsure, false, loud, whole).done
   /** Begins to answer [heard]. [whole]: what they said, where something only led up to that (lead.ts). */
   const open = (id: string, heard: string, ms?: number, unsure?: string[], isGuess = false, loud?: number, whole?: string): { turn: Answering; done: Promise<void> } => {
@@ -375,7 +376,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       talkBegins('person', 'they spoke')
       stayOn()
     }
-    const isFresh = talk.talking?.isFresh === true, isCalled = whole !== undefined && /(?:^| )chief(?= |$)/.test(plain(whole)), looks = looksLike(heard, asked, earlier)
+    const isFresh = talk.talking?.isFresh === true, isCalled = callsChief(heard, whole), looks = looksLike(heard, asked, earlier)
     const tongueWas = talk.tongue
     talk.tongue = tongueOf(heard, talk.tongue)
     const isAfterStop = talk.talking?.isStopped
@@ -570,12 +571,12 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       } else if ('nothing' in line) {
         go(lead())
       } else if ('perhaps' in line) {
-        const heard = withoutLead(redact(line.perhaps.text.trim()))
+        const said = redact(line.perhaps.text.trim()), heard = bareWords(said, afterWhat())
         talk.drop()
-        if (heard) talk.guessAt(line.perhaps.id, heard)
+        if (heard) talk.guessAt(line.perhaps.id, heard, said === heard ? undefined : said)
       } else if ('heard' in line) {
-        const said = redact(line.heard.text.trim()), heard = withoutLead(said)
-        if (talk.guess && talk.guess.id === line.heard.id && heard) return talk.stand(heard, line.heard.ms, line.heard.unsure, line.heard.loud)
+        const said = redact(line.heard.text.trim()), heard = bareWords(said, afterWhat())
+        if (talk.guess && talk.guess.id === line.heard.id && heard) return talk.stand(heard, line.heard.ms, line.heard.unsure, line.heard.loud, said === heard ? undefined : said)
         talk.drop()
         // Nothing made out of it: the devices have told the Pro so. A microphone that closed on silence is no new talk.
         if (!heard) { heardNothing(); return void spoke()?.() }
@@ -586,18 +587,18 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         // A pause cut it in the middle: what comes next belongs to it, and is heard as one with it. What stands by itself does not:
         // "tell Docs to", "tell Shop to stop" was an order for Docs.
         const isWhole = isYesOrNo(heard) || isOrder(heard) || isQuestion(heard) || isForChief(heard) || shortOf(heard) === 'nothing' || isRooms(heard)
-        const cutOff = talk.short && talk.now() - talk.short.at < JOIN_MS && !isWhole ? talk.short : undefined, whole = cutOff ? `${cutOff.text} ${heard}` : heard
+        const cutOff = talk.short && talk.now() - talk.short.at < JOIN_MS && !isWhole ? talk.short : undefined, whole = cutOff ? `${cutOff.text} ${bareWords(said, 'half')}` : heard, all = cutOff ? `${cutOff.said} ${said}` : said
         talk.short = undefined
         if (!talk.talking?.isShut && !isHum(heard) && !isNoise(heard) && stopsShort(whole, talk.before?.text.endsWith('?') ? [] : namesIn(whole)) && !isRooms(whole)) {
           // "But" adds nothing to what comes next, and with it that would be no answer in their very words.
-          if (!isBegun(whole)) talk.short = { text: whole, at: talk.now(), ...(line.heard.unsure && { unsure: line.heard.unsure }), ...(line.heard.loud !== undefined && { loud: line.heard.loud }) }
+          if (!isBegun(whole)) talk.short = { text: whole, said: all, at: talk.now(), ...(line.heard.unsure && { unsure: line.heard.unsure }), ...(line.heard.loud !== undefined && { loud: line.heard.loud }) }
           spoke()?.()
           heardStep({ title: `They said: ${whole}`, in: whole, code: ['it stops in the middle: nothing is answered, and what they say next belongs to it'] }, line.heard.ms)
           return go(talk.listenOn(true))
         }
         if (isAnswering || !(isHum(heard) || isNoise(heard))) {
           // Put together from two recordings it is doubted as a whole: what would be sent of it is asked first.
-          return go(answer(line.heard.id, whole, line.heard.ms, cutOff ? whole.split(/\s+/) : line.heard.unsure, cutOff?.loud !== undefined && line.heard.loud !== undefined ? Math.max(cutOff.loud, line.heard.loud) : line.heard.loud ?? cutOff?.loud, said === heard ? undefined : cutOff ? `${cutOff.text} ${said}` : said))
+          return go(answer(line.heard.id, whole, line.heard.ms, cutOff ? whole.split(/\s+/) : line.heard.unsure, cutOff?.loud !== undefined && line.heard.loud !== undefined ? Math.max(cutOff.loud, line.heard.loud) : line.heard.loud ?? cutOff?.loud, all === whole ? undefined : all))
         }
         spoke()?.()
         if (isHum(heard)) {

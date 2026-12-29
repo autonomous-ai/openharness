@@ -8,7 +8,6 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
-import { withoutLead } from './lead.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
@@ -102,7 +101,7 @@ it.each(['đang bận', 'lúc khác nhé', 'mười phút nữa', 'sau bữa tr�
 it('what is long is not dropped for that: the model tells whom it is for', async () => {
   await say('what is Shelf doing')
   mind = () => '<say></say>'
-  for (const words of ['from now on nothing goes out to anybody on a Friday', 'so I told him it was on the second floor and he went up']) { await say(words); expect(asked).toContain(withoutLead(words)) }
+  for (const words of ['from now on nothing goes out to anybody on a Friday', 'so I told him it was on the second floor and he went up']) { await say(words); expect(asked).toContain(words) }
 })
 
 it('a call beside the Pro, in another language than they talk to Chief in, is no answer, however often "right" comes in it', async () => {
