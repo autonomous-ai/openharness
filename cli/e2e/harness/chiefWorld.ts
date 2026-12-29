@@ -12,6 +12,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { b64e, newIdentity } from '../../src/lib/e2ee/core.js'
 import { resolveBinaryOnPath } from '../../src/lib/binaryOnPath.js'
+import { outweighs } from '../../src/chief/brain/decisions.js'
 import type { Decision } from '../../src/chief/types.js'
 import { ChiefPro } from './chiefPro.js'
 import { ChiefRelay } from './chiefRelay.js'
@@ -130,10 +131,18 @@ export class ChiefWorld {
       throw error
     }
   }
+  /** The Pro is pulled, and its computer has seen it go: its next cable may have the name of the last. */
   async unplug(pro = this.pro): Promise<void> {
     this.unplugged.add(pro)
-    for (const desk of [this.desk, this.second]) if (desk && readFileSync(desk.dials, 'utf8').includes(pro.path)) writeFileSync(desk.dials, '[]')
+    const from = [this.desk, this.second].filter((desk): desk is Desk => !!desk && readFileSync(desk.dials, 'utf8').includes(pro.path))
+    for (const desk of from) writeFileSync(desk.dials, '[]')
     await pro.lose()
+    for (const { window } of from) {
+      await until('the computer to let the Pro go', async () => {
+        const status = await window.request<{ status?: { attached?: boolean } }>('harness_devices_list', {}, 10_000).catch(() => null)
+        return status?.status?.attached !== true || null
+      }, 15_000, 50)
+    }
   }
   /** The person has another Pro. */
   async anotherPro(): Promise<ChiefPro> {
@@ -215,13 +224,16 @@ export class ChiefWorld {
     if (accounts.length !== 1) throw new Error(`Chief's folder holds ${accounts.join(', ') || 'nothing'}`)
     return join(root, accounts[0])
   }
-  /** Each decision as it stands: the last line of its id. */
+  /** Each decision as it stands: what the person said to Chief, else the line that was written last. */
   decisions(desk = this.desk): Decision[] {
     let text = ''
     try { text = readFileSync(join(this.folderOn(desk), 'decisions.jsonl'), 'utf8') } catch { return [] }
-    const last = new Map<string, Decision>()
-    for (const line of text.split('\n')) if (line) { const one = JSON.parse(line) as Decision; last.set(one.id, one) }
-    return [...last.values()]
+    const stands = new Map<string, Decision>()
+    for (const line of text.split('\n').filter(Boolean)) {
+      const one = JSON.parse(line) as Decision, had = stands.get(one.id)
+      if (!had || outweighs(one, had)) stands.set(one.id, one)
+    }
+    return [...stands.values()]
   }
   /** Every file Chief keeps on [desk], and its mode: name, permissions, text. */
   files(desk = this.desk): Array<{ path: string; mode: number; text: string }> {
