@@ -45,11 +45,13 @@ export function createKeyTarget(win, sendKey, sendText) {
   // closes it; an empty one (a press elsewhere commits "" before the text)
   // leaves it open.
   let open = false;
-  // The window has lost the focus. WebKitGTK commits a word cut short by
-  // leaving the pane, then the input method commits it again with no
-  // compositionstart: a commit with none open is dropped while away. With the
-  // focus, it is the input method committing with no preedit (Pinyin's '，').
-  let away = false;
+  // The text of the composition the last commit closed; null once anything
+  // else is typed. WebKitGTK commits a word cut short by leaving the pane, then
+  // the input method commits it again with no compositionstart, before or after
+  // the window's blur: a commit with none open that repeats it is dropped. Any
+  // other commit with none open is the input method committing with no preedit
+  // (Pinyin's '，', also twice in a row).
+  let closed = null;
   // The remote went away during this composition: its text goes nowhere.
   let gone = false;
   // The text an insertFromComposition committed and put in the textarea, ahead
@@ -75,15 +77,17 @@ export function createKeyTarget(win, sendKey, sendText) {
   // none is left, and Chrome can read a reused keycode by its old letter: a
   // non-ASCII text goes whole where the remote can type it.
   function type(text) {
+    if (text) closed = null;
     if (/[^\x00-\x7f]/.test(text) && sendText(text)) return;
     for (const character of text) press(keysymOf(character.codePointAt(0)));
   }
   function commit(text) {
     if (!text) return;
-    const repeated = !open && away;
-    open = false;
+    const repeated = !open && text === closed;
     if (gone) gone = false;
     else if (!repeated) type(text);
+    closed = open ? text : null;
+    open = false;
   }
   function empty() {
     area.value = '';
@@ -101,6 +105,7 @@ export function createKeyTarget(win, sendKey, sendText) {
       return;
     }
     claimed.delete(e.code);
+    closed = null;
     empty();
   }, true);
   area.addEventListener('keyup', (e) => {
@@ -157,13 +162,6 @@ export function createKeyTarget(win, sendKey, sendText) {
     for (let i = same; i < before.length; i++) press(XK_BackSpace);
     type(after.slice(same).join(''));
     last = area.value;
-  });
-
-  win.addEventListener('blur', () => {
-    away = true;
-  });
-  win.addEventListener('focus', () => {
-    away = false;
   });
 
   // A press ends a composition where it was typed (the webview commits or
