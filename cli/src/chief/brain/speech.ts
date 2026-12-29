@@ -5,6 +5,7 @@
  */
 import type { ChiefState } from '../types.js'
 import { FEELINGS } from './feeling.js'
+import { AWAY, SHORT, WENT } from '../standby.js'
 import { buildersWords, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
 
 /** What came of words for one agent, with the name the person knows it by. */
@@ -155,7 +156,6 @@ const some = (names: string[], and: string, others: (n: number) => string): stri
   names.length <= 3 ? list(names, and) : `${names.slice(0, 2).join(', ')} ${and} ${others(names.length - 2)}`
 
 /** A few ways to say that an agent has it: the same word every time is dull. "On its way" is said of what nobody has yet. */
-const WENT = { en: ['Sent!', 'Done, they have it.', 'They have it now.'], vi: ['Gửi rồi nhé!', 'Xong, bên đó nhận rồi.', 'Bên đó có rồi nhé.'] }
 const WENT_TO: Record<Tongue, Array<(who: string) => string>> = {
   en: [(who) => `Sent to ${who}!`, (who) => `Done, it is with ${who}.`, (who) => `It is with ${who} now.`],
   vi: [(who) => `Gửi cho ${who} rồi nhé!`, (who) => `Xong, ${who} nhận rồi.`, (who) => `${who} có rồi nhé.`],
@@ -351,13 +351,6 @@ export function glanceSaid({ name, state, at, words }: { name: string; state: Ch
   return told ? `${is} It last said: ${told}` : is
 }
 
-/** Said when the answer takes long, the first of the same clip that it comes in. Never the same twice in a row. */
-export const MOMENTS: Record<Tongue, { asked: string[]; told: string[] }> = {
-  en: { asked: ['[calm] Let me look.', '[calm] One moment.', '[calm] Let me see.', '[calm] Just a second.'], told: ['[calm] One moment.', '[calm] Just a second.'] },
-  vi: { asked: ['[calm] Để xem đã.', '[calm] Chờ chút nhé.', '[calm] Để xem nào.'], told: ['[calm] Chờ chút nhé.', '[calm] Chờ tí nhé.'] },
-}
-/** The ways to say goodbye: another each time. */
-export const BYES: Record<Tongue, string[]> = { en: ['[cheerful] Bye!', '[happy] Talk soon.', '[cheerful] Okay, bye!'], vi: ['[cheerful] Chào nhé!', '[happy] Hẹn gặp sau.', '[cheerful] Ừ, chào nhé!'] }
 /** What was answered while they were away to what they had asked for themselves: [says], in the agent's own words, or what it is about. */
 export function answersSaid(all: Array<{ who: string; asked: string; says?: string }>, tongue: Tongue): string {
   const isVi = tongue === 'vi'
@@ -365,27 +358,10 @@ export function answersSaid(all: Array<{ who: string; asked: string; says?: stri
 }
 /** What is said when there is no answer to give. */
 export const SAID = {
-  nothing: { en: '[cheerful] Nothing needs you right now.', vi: '[cheerful] Hiện không có gì cần quyết.' },
-  noneLeft: { en: '[cheerful] Nothing is left.', vi: '[cheerful] Hết việc rồi.' },
-  noMore: { en: '[calm] That was all.', vi: '[calm] Hết rồi.' },
-  later: { en: '[calm] Later, then.', vi: '[calm] Để sau vậy.' },
-  sorry: { en: '[curious] Say that once more?', vi: '[curious] Nói lại giúp nhé?' },
-  stays: { en: '[cheerful] Okay, it stays in the list.', vi: '[cheerful] Ừ, vẫn để trong danh sách.' },
-  okay: { en: '[cheerful] Okay.', vi: '[cheerful] Rồi nhé.' },
-  unsaid: { en: '[cheerful] Okay, that is not sent.', vi: '[cheerful] Ừ, chưa gửi gì cả.' },
+  ...AWAY, ...SHORT,
   unseen: { en: '[sorry] I have not seen anything about that.', vi: '[sorry] Chưa thấy gì về việc đó.' },
-  wait: { en: '[curious] Leave it for later?', vi: '[curious] Để sau nhé?' },
-  underway: { en: '[calm] It is on its way.', vi: '[calm] Đang gửi rồi.' },
-  settled: { en: '[happy] That one is settled.', vi: '[happy] Việc đó xong rồi.' },
-  sure: { en: '[calm] Sure.', vi: '[calm] Ừ nhé.' },
-  busy: { en: '[calm] Okay, later.', vi: '[calm] Ừ, để sau nhé.' },
-  welcome: { en: '[happy] Anytime.', vi: '[happy] Có gì đâu.' },
   worksOn: { en: 'It works on meanwhile.', vi: 'Trong lúc đó nó vẫn làm tiếp.' },
-  neither: { en: '[curious] What would you like instead?', vi: '[curious] Vậy muốn thế nào?' },
-  unsent: { en: '[sorry] That is not sent yet. Say it once more?', vi: '[sorry] Chưa gửi được gì. Nói lại giúp nhé?' },
   again: { en: '[curious] Send it again?', vi: '[curious] Gửi lại nhé?' },
   elsewhere: { en: '[calm] You have answered that at your other computer.', vi: '[calm] Cái này đã trả lời ở máy kia rồi.' },
-  which: { en: "[sorry] I can't find that. Which one do you mean?", vi: '[sorry] Chưa tìm thấy. Ý là cái nào?' },
-  down: { en: "[sorry] I can't think right now. Ask me again in a minute.", vi: '[sorry] Giờ chưa trả lời được. Một phút nữa hỏi lại nhé.' },
   missing: { en: '[concerned] I need Claude Code on this computer to answer.', vi: '[concerned] Máy này cần có Claude Code thì mới trả lời được.' },
 } as const satisfies Record<string, Record<Tongue, string>>
