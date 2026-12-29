@@ -136,3 +136,12 @@ it('P11 and so is the question itself, where their yes may have been to somethin
   expect(GOT().slice(sent).filter((one) => /ship it/i.test(one)).length === 0 || /đã|gửi rồi|xong/i.test(text)).toBe(true)
   expect(text).not.toMatch(/Ship it to customers/)
 })
+it('P12 where two agents wait on the answer, both are named before it goes to both', async () => {
+  await talk.close(); const shelf = reader.add('Shelf')
+  const d = waits('Lamp update', { ...LAMPS, spoken: 'Two agents ask this. The lamp update has four fixes. Ship it to customers tomorrow at 8?', also: [{ agent: shelf.id, message: reader.write(shelf, 'agent', 'Ship the lamps?').n }] } as Partial<Decision>)
+  await start(); talk.line({ touch: 'next', decision: d.id }); await pass(50); mind = () => 'Which one?'
+  const text = await say('okay, Docs can do it'), first = reader.agent(d.agent)!.name
+  expect(text).toMatch(new RegExp(`Shall I tell ${first} and Shelf: okay, Docs can do it\\?`))
+  await say('yes')
+  expect(GOT().map((one) => one.split(':')[0]).sort()).toEqual([first, 'Shelf'].sort())
+})

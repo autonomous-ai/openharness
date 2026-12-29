@@ -195,7 +195,7 @@ export function openByModel(talk: Talking): ByModel {
       const one = maybe && !reply.text ? talk.saidOfOne(heard, asked) : undefined
       if (one) {
         code.push('it called no tool, so nothing went: they are asked whether that is for the agent')
-        return await talk.finish(turn, tellSaid(talk.nameOf(one.d.agent), one.words, talk.tongue), { offer: { agent: one.d.agent, words: one.words, decision: one.d.id }, heardBySession: true })
+        return await talk.finish(turn, tellSaid(talk.whoHas(one.d.id), one.words, talk.tongue), { offer: { agent: one.d.agent, words: one.words, decision: one.d.id }, heardBySession: true })
       }
       if (!reply.text) {
         talk.log('talk: the model did nothing with an answer or an order, or said it had done what it had not')

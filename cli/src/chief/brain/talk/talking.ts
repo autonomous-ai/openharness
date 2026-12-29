@@ -228,6 +228,8 @@ export interface State {
 export interface Turns {
   raise(id: string, at: number, isMissed?: true): void
   nameOf(id: string): string
+  /** Every agent that an answer to this decision goes to, by name: "Shall I tell Site?" had gone to both that waited on it. */
+  whoHas(id: string): string
   stayOn(): void
   iso(at: number): string
   /** What came of this order they were not told, or not when it was said to an empty room: that once more (opening.ts). */

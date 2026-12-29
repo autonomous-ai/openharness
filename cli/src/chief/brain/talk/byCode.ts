@@ -199,7 +199,7 @@ export function openByCode(talk: Talking): ByCode {
     }
     const { again } = turn.stands, shaky = isShaky(heard, turn.unsure)
     /** They are asked whether these words go to [agent], as the answer to [decision] where they are one. */
-    const askFirst = (agent: string, words: string, decision?: string, why = 'one of these words may have been heard wrong'): Promise<true> => did(`${why}: they are asked, and nothing is sent`, () => talk.finish(turn, tellSaid(talk.nameOf(agent), words, talk.tongue), { offer: { agent, words, ...(decision && { decision }) } }))
+    const askFirst = (agent: string, words: string, decision?: string, why = 'one of these words may have been heard wrong'): Promise<true> => did(`${why}: they are asked, and nothing is sent`, () => talk.finish(turn, tellSaid(decision ? talk.whoHas(decision) : talk.nameOf(agent), words, talk.tongue), { offer: { agent, words, ...(decision && { decision }) } }))
     // A yes that the recognizer doubts is no yes yet: what it was to is asked again.
     if (shaky && isYesOrNo(heard) && (again || turn.stands.rest || turn.stands.crowd || turn.stands.offer || turn.stands.later) && questionsIn(turn.before)) return did('that yes or no may have been heard wrong: they are asked again', () => talk.finish(turn, questionsIn(turn.before), turn.stands))
     if (again && (isYes(heard) || isRetry(heard))) {
@@ -459,7 +459,9 @@ export function openByCode(talk: Talking): ByCode {
     const { heard } = turn, now = talk.now(), at = whenIn(heard, now), asks = asksLater(heard)
     if (at === undefined || isQuestion(heard) || mentioned(talk.reader.agents(), heard).length) return false
     const off = talk.decisions.all().findLast((d) => d.how === 'later' && now - Date.parse(d.called ?? d.t) < TABLE_MS)
-    if (!asks && !(off && ONLY_WHEN.test(plain(heard)))) return false
+    // Since an order went, a time is that order's: "at nine tonight" had moved what they had put off before it.
+    const last = talk.past.findLast((one) => one.heard !== ''), isSince = off !== undefined && last !== undefined && took(last).length > 0 && last.t > (off.called ?? off.t)
+    if (!asks && !(off && !isSince && ONLY_WHEN.test(plain(heard)))) return false
     const d = off ?? talk.decisions.open()[0]
     if (!d) return did('they want Chief back then, and nothing waits', () => talk.finish(turn, `${nothingSaid(talk.behind(), talk.tongue)} ${SAID.speaksUp[talk.tongue]}`))
     const rows = talk.waits()

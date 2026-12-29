@@ -132,6 +132,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
 
   const iso = (at: number): string => new Date(at).toISOString()
   const nameOf = (id: string): string => handles(talk.reader.agents()).get(id) ?? 'it'
+  const whoHas = (id: string): string => {
+    const d = talk.decisions.get(id), all = d ? [d.agent, ...d.also?.map(({ agent }) => agent) ?? []].map(nameOf) : []
+    return all.length > 1 ? `${all.slice(0, -1).join(', ')} ${talk.tongue === 'vi' ? 'và' : 'and'} ${all.at(-1)}` : all[0] ?? 'it'
+  }
 
   const talkBegins = (began: 'person' | 'chief', why: string, from: string[] = [], isFresh = false): void => {
     talk.talking ??= { isFresh, step: talk.write({ kind: 'conversation', title: began === 'person' ? 'They began to talk' : 'Chief began to talk', began, code: [why], ...(from.length && { from }) }), at: talk.now() }
@@ -340,7 +344,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return talk.trace({ id: heard.step, ...step, ms: all, spent: [{ what: 'They spoke', ms: all - made }, { what: 'Their words made out', ms: made }] })
   }
 
-  Object.assign(talk, openStandsOn(talk), openSays(talk), openAsksBack(talk), openByList(talk), openByCode(talk), openByModel(talk), openEarly(talk), openLost(talk), openSelf(talk), { raise, nameOf, stayOn, iso, isNews, namesIn, looksLike, unfinished, open, go, talkBegins, spoke, heardStep })
+  Object.assign(talk, openStandsOn(talk), openSays(talk), openAsksBack(talk), openByList(talk), openByCode(talk), openByModel(talk), openEarly(talk), openLost(talk), openSelf(talk), { raise, nameOf, whoHas, stayOn, iso, isNews, namesIn, looksLike, unfinished, open, go, talkBegins, spoke, heardStep })
   talk.trace = Object.assign((step: Parameters<Trace>[0]) => talk.write({ ...(talk.talking && step.kind !== 'conversation' && { talk: talk.talking.step }), ...step }), { words: talk.write.words })
   talk.brief = openBrief({ reader: talk.reader, decisions: talk.decisions, notes: talk.notes, log: talk.log, now: talk.now })
   talk.reports = openReports({ reader: talk.reader, waits: () => talk.decisions.open(), ...(talk.report && { reason: talk.report }), log: talk.log, now: talk.now, trace: talk.trace, changed: () => talk.opening.changed() })

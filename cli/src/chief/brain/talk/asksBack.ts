@@ -138,7 +138,7 @@ export function openAsksBack(talk: Talking): AsksBack {
    *  put once more, and it is that they answer. "Yes to the lamps?" had come of an "Okay" somewhere in it, and the "Sure" to that sent an
    *  option that nobody had said (2026-12-29). */
   const askWhether = async (turn: Answering, d: Decision): Promise<void> => {
-    if (!isYesOrNo(turn.heard) && !agrees_(turn.heard)) return await talk.finish(turn, tellSaid(talk.nameOf(d.agent), turn.heard, talk.tongue), { offer: { agent: d.agent, words: turn.heard, decision: d.id } })
+    if (!isYesOrNo(turn.heard) && !agrees_(turn.heard)) return await talk.finish(turn, tellSaid(talk.whoHas(d.id), turn.heard, talk.tongue), { offer: { agent: d.agent, words: turn.heard, decision: d.id } })
     const again = tongueOf(d.spoken) === talk.tongue ? undefined : await askShort(turn, d, 'The question once more, in their language', `Ask them this once more, as one question: "${questionsIn(d.spoken) || d.spoken}"`)
     await talk.finish(turn, again ?? d.spoken, { asks: d.id })
   }

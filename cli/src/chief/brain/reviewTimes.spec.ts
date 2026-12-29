@@ -101,3 +101,15 @@ it.each([['no, open it'], ['yeah, close it'], ['no, do open it']])('W5 a yes or 
   const text = await say(words)
   expect(OUT().filter((one) => /: (?:Yes, open it|Keep it closed)$/.test(one))).toEqual([]); expect(OUT().length ? 'own words' : text).toMatch(/own words|\?$/)
 })
+/** The model takes it for that option. */
+const takesIt = (option: string): void => { mind = (async () => { const turn = talk.turn(), d = decisions.open()[0]; if (turn && d) await openDelivery({ reader, decisions, devices, trace }).decide(turn, { decision: d.id, option, words: turn.heard, clear: true } as never); return '<say>[calm] I see.</say>' }) as unknown as typeof mind }
+it.each(['they want it open', 'they opened the beta', 'the beta is open', 'he said open it', 'she wants to open it', 'everybody wants it open', "it's open", 'somebody opened it tonight', 'the team is happy to open it', 'họ muốn mở', 'they said yes'])('W6 what is told of others is no answer, whatever the model takes it for: "%s"', async (words) => {
+  await asks_('Open the beta tonight?', ['Yes, open it', 'Keep it closed'], 0, 1, 'The beta is ready. Open it tonight?'); takesIt('Yes, open it')
+  const text = await say(words)
+  expect(OUT()).toEqual([]); expect(text).toMatch(/\?$/)
+})
+it.each(["that's fine with me", 'it is fine, open it', 'they want it, so open it', 'the euros are tested, open it', 'I said open it', "it's okay to open it", 'it is good to go', 'yes, they want it too', 'they are right, open it', 'I want it open', "let's open it", 'okay, that is fine'])('W7 and what is theirs goes, with others in it as well: "%s"', async (words) => {
+  await asks_('Open the beta tonight?', ['Yes, open it', 'Keep it closed'], 0, 1, 'The beta is ready. Open it tonight?'); takesIt('Yes, open it')
+  const text = await say(words); if (!OUT().length && /\?$/.test(text)) await say('yes')
+  expect(OUT()).toHaveLength(1)
+})

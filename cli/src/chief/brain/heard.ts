@@ -174,6 +174,10 @@ const DOES = whole(`(?:(?:${YES}|alright|all right|fine|great|right|then|rồi|t
 
 /** They tell how it is, or what others do or want: "it's closed" and "they want it open" went as their own answer (2026-12-29). */
 export const tellsOf = (words: string): boolean => TELLS_OF.test(plain(words))
+/** All of it does, and none of it is a wish or an assent of theirs: "they want it, so open it" is one, "hold it until the euros are
+ *  tested", and "that's fine with me". */
+export const tellsOfOthers = (words: string): boolean => words.split(/(?<=[.;!?…])\s+|\s*[,–—]\s+|\s+(?:so|but|and|nên|nhưng|và)\s+/iu).filter((one) => plain(one) !== '').every((one) => tellsOf(one) && !isYesOrNo(one) && !ASSENTS.test(plain(one)) && readsAsAnswer(one, '') !== 'plain')
+const ASSENTS = has('fine|good|ok|okay|great|right|perfect|correct|alright|better|best|enough|i said|i told you|with me|to me|được|ổn|đúng|tốt')
 const TELLS_OF = has('it s|it is|is|are|was|were|he|she|they|somebody|someone|everybody|everyone|people|said|says|told|thought|nó đang|nó bị|họ|tụi nó|người ta|ai đó|nghe nói|đã')
 
 /**

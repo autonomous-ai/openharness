@@ -77,6 +77,16 @@ it('"Thôi." to a question is a no, and is said back; with nothing asked they wa
   expect(devices.sends).toEqual([])
 })
 
+it.each(['at nine tonight', 'tomorrow morning', 'in ten minutes'])('"%s" right after an order that went moves nothing that they had put off before it', async (words) => {
+  const [d] = await there('Beta'); mind = () => '<say>[curious] What is that for?</say>'
+  talk.line({ touch: 'next', decision: d!.id }); await pass(50); await say('later')
+  const { until } = decisions.get(d!.id)!
+  await say('tell Docs to print the menus')
+  expect(devices.sends).toHaveLength(1)
+  expect(await say(words)).toBe('[curious] What is that for?'.replace('[curious] ', ''))
+  expect(decisions.get(d!.id)).toMatchObject({ how: 'later', until })
+})
+
 describe('they begin', () => {
   it('with a tap: Chief says nothing, and brings the first that waits when they say nothing', async () => {
     const [first] = await there('Phone prices', 'Button edges')
