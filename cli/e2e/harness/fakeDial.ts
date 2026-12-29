@@ -66,6 +66,10 @@ export interface FakeDialOptions {
   keepsSettings?: boolean
   /** The capabilities its greeting names (`stats: 'turn-v1'`, …), as a firmware that speaks them does. */
   capabilities?: Record<string, string>
+  /** A Pro that has Chief (harness/chiefPro.ts) hears each frame as it lands: speech, which any other dial drops, and
+   *  JSON, once it is in `messages`. */
+  bytes?: (type: number, payload: Uint8Array) => void
+  json?: (message: DialMessage) => void
 }
 
 /** The dial's end of the cable: what carries its bytes to the daemon, and what lets the cable go. */
@@ -83,6 +87,8 @@ export class FakeDial {
   private readonly settings?: Record<string, unknown>
   private readonly keepsSettings: boolean
   private readonly capabilities: Record<string, string>
+  private readonly bytes: FakeDialOptions['bytes']
+  private readonly json: FakeDialOptions['json']
   /** When the daemon last said anything, and whether it has welcomed this dial since it last went quiet. */
   private heardAt = 0
   private welcomed = false
@@ -97,6 +103,8 @@ export class FakeDial {
     this.settings = options.settings && { ...options.settings }
     this.keepsSettings = options.keepsSettings ?? false
     this.capabilities = options.capabilities ?? {}
+    this.bytes = options.bytes
+    this.json = options.json
     this.refreshing = setInterval(() => this.model.refresh(), CAROUSEL_REFRESH_MS)
   }
 
@@ -104,7 +112,7 @@ export class FakeDial {
    *  never joined to the next connection's bytes. */
   private hear(decoder: CableDecoder, chunk: Buffer): void {
     decoder.feed(chunk, (frame) => {
-      if (frame.type !== CableType.Json) return
+      if (frame.type !== CableType.Json) { this.bytes?.(frame.type, frame.payload); return }
       let message: DialMessage
       try { message = JSON.parse(Buffer.from(frame.payload).toString('utf8')) as DialMessage } catch { return }
       this.messages.push(message)
@@ -115,6 +123,7 @@ export class FakeDial {
       // A dial that stops answering for 20 seconds is taken as unplugged (cableSession SILENCE_MS).
       if (message.t === 'ping') this.send({ t: 'pong' })
       if (message.t === 'settings.set' && this.keepsSettings && this.settings) this.keep(message)
+      this.json?.(message)
     })
   }
 

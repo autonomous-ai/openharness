@@ -1,0 +1,173 @@
+/**
+ * A Harness Pro that has Chief, on a pseudo-terminal: the firmware's side of devices/harness-pro/docs/chief.md. It
+ * keeps the light as the glass would show it, takes a clip byte by byte as the board does (each frame acknowledged with
+ * what it now holds, one out of place refused), plays it, and says so. What it heard is words, not sound: the fake voice
+ * (harness/chiefRelay.ts) writes the text it was asked to speak into the sound, so a test reads what reached the
+ * speaker, never what a log says was sent.
+ */
+import { heardClip } from '../../src/cable/__fixtures__/heardClip.js'
+import { CableType } from '../../src/cable/cableFrame.js'
+import { until } from './daemon.js'
+import { SETTINGS } from './desk.js'
+import { FakeDial, type DialMessage } from './fakeDial.js'
+import { wordsIn } from './chiefRelay.js'
+
+/** What a Pro with Chief greets with (devices/harness-pro/docs/cable.md section 1), and Chief's own key. */
+const PRO = {
+  board: 'pro', swarms: 'members-v1', recap: 'long-v1', activity: 'steps-v1', stats: 'turn-v1', player: 'library-v1', appFilter: 'v1',
+  questionTier: 'v1', appCards: 'v1', needs: 'v1', clock: 'v1', wake: 'v1', glass: 'v1', chief: 'v3',
+}
+/** The longest clip the board has room for: 16 s of 16 kHz mono PCM16. */
+const MAX_CLIP = 16 * 32_000
+
+export interface Heard {
+  id: number
+  text: string
+  answer: boolean
+  listen: boolean
+  bytes: number
+  /** When its last byte landed. */
+  at: number
+}
+
+export class ChiefPro {
+  /** Every clip that played to its end, in order. */
+  readonly heard: Heard[] = []
+  /** Clips it refused, and why. */
+  readonly refused: Array<{ id: number; why: string }> = []
+  /** What broke the contract: a frame no firmware would take. A test ends by finding this empty. */
+  readonly broken: string[] = []
+  /** `hold`: a clip that has landed is still being spoken until `finish` or `touch`. */
+  hold = false
+  private quiet = false
+  private recording = false
+  private clip: { id: number; total: number; parts: Buffer[]; held: number; answer: boolean; listen: boolean; landed: boolean } | null = null
+  private uploads = 0
+
+  private constructor(readonly dial: FakeDial) {}
+
+  static async open(options: { mac?: string; chief?: string | null } = {}): Promise<ChiefPro> {
+    let pro: ChiefPro | undefined
+    const { chief, ...board } = PRO
+    const dial = await FakeDial.open({
+      mac: options.mac ?? 'e2:e0:00:00:00:0c', settings: SETTINGS,
+      capabilities: { ...board, ...(options.chief === null ? {} : { chief: options.chief ?? chief }) },
+      bytes: (type, payload) => pro?.sound(type, payload),
+      json: (message) => pro?.told(message),
+    })
+    return pro = new ChiefPro(dial)
+  }
+
+  get path(): string { return this.dial.path }
+  /** How many decisions the light says wait, or null before it was told. */
+  get waiting(): number | null {
+    const last = this.dial.messages.findLast((m) => m.t === 'chief.light')
+    return last ? last.waiting as number : null
+  }
+  /** How many times the light turned green. */
+  get greens(): number { return this.dial.messages.filter((m) => m.t === 'chief.sent').length }
+  get speaking(): boolean { return this.clip !== null }
+
+  async light(waiting: number, ms = 45_000): Promise<void> {
+    await until(`the light to say ${waiting} (it says ${this.waiting})`, () => this.waiting === waiting || null, ms, 50)
+  }
+  /** A touch of the light: 0 the big one, 1 to 5 a small one. */
+  tap(light = 0): void { this.dial.send({ t: 'chief.control', op: 'next', id: light }) }
+  later(): void { this.dial.send({ t: 'chief.control', op: 'later', id: 0 }) }
+  setQuiet(quiet: boolean): void {
+    this.quiet = quiet
+    this.dial.send({ t: 'chief.control', op: quiet ? 'quiet' : 'voice', id: 0 })
+  }
+  /** A touch while Chief talks: it stops, there. */
+  cut(): void {
+    const { clip } = this
+    this.dial.send({ t: 'chief.control', op: 'stop', id: clip?.id ?? 0 })
+    if (!clip) return
+    this.clip = null
+    if (clip.landed) this.dial.send({ t: 'chief.played', id: clip.id, ok: false })
+  }
+  /** The held clip reaches its end. */
+  finish(): void {
+    const { clip } = this
+    if (!clip?.landed) throw new Error('no clip to finish')
+    this.clip = null
+    this.play(clip)
+  }
+
+  /** The person speaks to Chief. What they say is what the fake backend's speech to text is set to by the test. */
+  speak(): string {
+    const uploadId = this.press()
+    this.release(uploadId)
+    return uploadId
+  }
+  /** The microphone opens, and what it hears goes out. */
+  press(): string {
+    const uploadId = `chief-${++this.uploads}`
+    this.recording = true
+    this.dial.send({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId })
+    for (const frame of heardClip()) this.dial.audio(frame)
+    return uploadId
+  }
+  release(uploadId: string): void {
+    this.recording = false
+    this.dial.send({ t: 'voice.end', uploadId })
+  }
+
+  /** The next clip played whole since [since] (an index of `heard`). */
+  async says(since = this.heard.length, ms = 45_000, what = 'Chief to speak'): Promise<Heard> {
+    return until(`${what} (played: ${JSON.stringify(this.heard.map((h) => h.text))}, refused: ${JSON.stringify(this.refused)})`, () => this.heard[since] ?? null, ms, 50)
+  }
+
+  close(): Promise<void> { return this.dial.close() }
+
+  private told(message: DialMessage): void {
+    if (message.t === 'chief.light') {
+      const n = message.waiting
+      if (!Number.isInteger(n) || (n as number) < 0 || (n as number) > 49) this.broken.push(`chief.light ${JSON.stringify(n)}`)
+    }
+    // Words for the glass are in no frame of Chief's.
+    if (typeof message.t === 'string' && message.t.startsWith('chief.') && ['text', 'say', 'question'].some((key) => key in message)) this.broken.push(`${message.t} carries text`)
+    if (message.t !== 'chief.say') return
+    const { id, answer, listen } = message
+    if (!Number.isSafeInteger(id) || (id as number) <= 0) { this.broken.push(`chief.say id ${JSON.stringify(id)}`); return }
+    const refuse = (why: string) => {
+      this.refused.push({ id: id as number, why })
+      this.dial.send({ t: 'chief.ack', id: id as number, offset: -1 })
+    }
+    if (this.clip) return refuse('already speaking')
+    if (this.recording) return refuse('the person is talking')
+    if (this.quiet && !answer) return refuse('quiet')
+    this.clip = { id: id as number, total: 0, parts: [], held: 0, answer: answer === true, listen: listen === true, landed: false }
+  }
+
+  private sound(type: number, payload: Uint8Array): void {
+    if (type !== CableType.Pcm) return
+    const frame = Buffer.from(payload)
+    if (frame.length <= 12 || frame.length > 4_108) { this.broken.push(`speech frame of ${frame.length} bytes`); return }
+    const [id, offset, total] = [frame.readUInt32LE(0), frame.readUInt32LE(4), frame.readUInt32LE(8)]
+    const ack = (at: number) => this.dial.send({ t: 'chief.ack', id, offset: at })
+    const { clip } = this
+    if (!clip || clip.id !== id || clip.landed) return ack(-1)
+    if (total > MAX_CLIP || total % 2 || offset > clip.held || (clip.total && clip.total !== total)) {
+      this.broken.push(`speech ${id} offset ${offset} total ${total} held ${clip.held}`)
+      this.clip = null
+      return ack(-1)
+    }
+    clip.total = total
+    if (offset === clip.held) {
+      clip.parts.push(frame.subarray(12))
+      clip.held += frame.length - 12
+    }
+    ack(clip.held)
+    if (clip.held < total) return
+    clip.landed = true
+    if (this.hold) return
+    this.clip = null
+    this.play(clip)
+  }
+
+  private play(clip: NonNullable<ChiefPro['clip']>): void {
+    this.heard.push({ id: clip.id, text: wordsIn(Buffer.concat(clip.parts)), answer: clip.answer, listen: clip.listen, bytes: clip.total, at: Date.now() })
+    this.dial.send({ t: 'chief.played', id: clip.id, ok: true })
+  }
+}
