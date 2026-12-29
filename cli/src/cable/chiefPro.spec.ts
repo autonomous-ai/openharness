@@ -1070,7 +1070,11 @@ describe('a voice or a model that is out', () => {
       expect([await says(), await says()]).toEqual([1, 1])
       expect(pro.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: expect.any(Number), answer: false, ends: true }])
       await pass(60_000)
+      pro.spoken = undefined
       expect(await says()).toBe(2)
+      // It is another clip: the Pro takes one whose number it has for that same one, and says nothing.
+      expect(new Set(pro.sentOf('chief.say').map(({ id }) => id)).size).toBe(2)
+      expect(pro.spoken).toBeDefined()
       expect(pro.sentOf('chief.gone')).toHaveLength(1)
       expect(pro.pro.talks).toBe(false)
     })
