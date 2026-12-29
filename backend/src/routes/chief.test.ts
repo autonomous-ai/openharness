@@ -478,6 +478,77 @@ describe('POST /api/chief/v1/messages', () => {
   })
 })
 
+describe('POST /api/chief/v1/chat/completions', () => {
+  /** As the computer asks it (cli/src/chief/brain/reason.ts `chancesOf`). */
+  const QUESTION = { model: 'claude-any', max_tokens: 1, temperature: 0, logprobs: true, top_logprobs: 12, chat_template_kwargs: { enable_thinking: false },
+    messages: [{ role: 'system', content: 'S' }, { role: 'user', content: PROMPT }] }
+  const askWord = (token: string | undefined, over: Record<string, unknown> = {}) => post('/api/chief/v1/chat/completions', token, { ...QUESTION, ...over }, { 'anthropic-version': '2023-06-01' })
+  const word = { choices: [{ message: { role: 'assistant', content: ANSWER }, logprobs: { content: [{ token: ANSWER, logprob: -0.1, top_logprobs: [{ token: ANSWER, logprob: -0.1 }, { token: 'room', logprob: -2.4 }] }] } }],
+    usage: { prompt_tokens: 900, completion_tokens: 1, total_tokens: 901, prompt_tokens_details: { cached_tokens: 800 } } }
+  const says = (res: ServerResponse) => { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(word)) }
+  beforeEach(() => { relay.answer = says })
+
+  it('gives the relay the question as it was asked, of our model and with our key, and its answer back as it came', async () => {
+    const token = await chiefToken(), answer = await askWord(token)
+    expect([answer.status, await answer.json()]).toEqual([200, word])
+    const [asked] = relay.asked
+    expect([asked!.method, asked!.url, asked!.headers.authorization]).toEqual(['POST', '/root/qwen/v1/chat/completions', `Bearer ${KEY}`])
+    expect(JSON.parse(asked!.body)).toEqual({ ...QUESTION, model: 'qwen/qwen4-35b-a3b' })
+    expect(JSON.stringify(asked)).not.toContain(token)
+  })
+
+  it('is one word whatever a caller asks for, and refuses what is not of words alone', async () => {
+    const token = await chiefToken()
+    expect((await askWord(token, { max_tokens: 9_000, stream: true, top_logprobs: 0, tools: [{}], chat_template: '{{ x }}', chat_template_kwargs: { chat_template: '{{ x }}' } })).status).toBe(200)
+    expect(JSON.parse(relay.asked[0]!.body)).toEqual({ ...QUESTION, model: 'qwen/qwen4-35b-a3b' })
+    for (const messages of [undefined, 'hi', [null], [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'http://10.0.0.1/' } }] }]]) {
+      const answer = await askWord(token, { messages })
+      expect([JSON.stringify(messages), answer.status, (await answer.json() as any).error.type]).toEqual([JSON.stringify(messages), 400, 'invalid_request_error'])
+    }
+    expect(relay.asked).toHaveLength(1)
+  })
+
+  it('takes Chief\'s token alone, until the person signs out', async () => {
+    const computer = signIn(), token = await chiefToken(computer)
+    for (const wrong of [undefined, computer.token, 'sso-token']) expect((await askWord(wrong)).status).toBe(401)
+    expect((await askWord(token)).status).toBe(200)
+    await revokeHarnessSession(computer.refreshToken)
+    expect((await askWord(token)).status).toBe(401)
+    expect(relay.asked).toHaveLength(1)
+  })
+
+  it('is of the same day as all that the model reads, and stops with it', async () => {
+    const token = await chiefToken()
+    await (await askWord(token)).text()
+    await vi.waitFor(() => expect(today('tokens')).toBe(100 + 80 + 1))
+    fakes.redis.set([...fakes.redis.keys()].find((key) => key.startsWith('chief:tokens:'))!, String(TOKENS_A_DAY))
+    const over = await askWord(token)
+    expect([over.status, over.headers.get('x-should-retry')]).toEqual([429, 'false'])
+    expect((await ask(token)).status).toBe(429)
+    expect(relay.asked).toHaveLength(1)
+  })
+
+  it('has its place among the 32 at once', async () => {
+    const token = await chiefToken(), waiting: ServerResponse[] = [], full = gate()
+    relay.answer = (res) => { waiting.push(res); if (waiting.length === MODEL_AT_ONCE) full.open() }
+    const running = [askWord(token), ...Array.from({ length: MODEL_AT_ONCE - 1 }, () => ask(token))]
+    await full.opened
+    const over = await askWord(token)
+    expect([over.status, over.headers.get('retry-after')]).toEqual([429, '1'])
+    for (const res of waiting) res.writeHead(500).end()
+    for (const answer of await Promise.all(running)) expect(answer.status).toBe(502)
+  })
+
+  it.each([[500, 502], [401, 502], [429, 529], [400, 400]])('says in its own words that the relay answered %i, and by a name of its own in the log', async (status, answered) => {
+    relay.answer = (res) => { res.writeHead(status, { 'content-type': 'application/json' }).end(COMPLAINT) }
+    const answer = await askWord(await chiefToken())
+    expect(answer.status).toBe(answered)
+    expect(await answer.text()).not.toContain(COMPLAINT)
+    expect(written.filter((line) => line.includes('"what":"word","outcome":"refused"'))).toHaveLength(1)
+    await vi.waitFor(() => expect(today('tokens')).toBe(0))
+  })
+})
+
 describe('POST /api/chief/speech', () => {
   const speak = (token: string | undefined, text: unknown, signal?: AbortSignal) => post('/api/chief/speech', token, { text }, {}, signal)
   const pcm = Buffer.from(Array.from({ length: 40_000 }, (_, i) => i % 251))
@@ -565,9 +636,14 @@ describe('a server with no relay', () => {
 
 describe('what is measured', () => {
   it('is counts and times, for everyone together', async () => {
-    await (await ask(await chiefToken())).text()
+    const token = await chiefToken()
+    await (await ask(token)).text()
+    relay.answer = (res) => { res.writeHead(200, { 'content-type': 'application/json' }).end('{}') }
+    await (await post('/api/chief/v1/chat/completions', token, { messages: [{ role: 'user', content: PROMPT }] })).text()
     await vi.waitFor(async () => {
       const text = await metrics.registry.metrics()
+      // The person waits for one word, and for no more than that: its time is not lost among the answers'.
+      expect(text).toMatch(/chief_first_byte_seconds_count\{what="word"\} \d+/)
       expect(text).toMatch(/chief_answers_total\{what="model",outcome="ok"\} \d+/)
       expect(text).toMatch(/chief_first_byte_seconds_count\{what="model"\} \d+/)
       expect(text).toMatch(/chief_used_total\{unit="input"\} \d+/)

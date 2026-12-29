@@ -2,7 +2,7 @@
 import { EventEmitter } from 'node:events'
 import type { ServerResponse } from 'node:http'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { modelRequest, openWait, refusalOf, tokensOf, usageReader } from './chiefRelay.js'
+import { modelRequest, openWait, refusalOf, tokensOf, usageReader, wordRequest } from './chiefRelay.js'
 import { endEvents, event, startEvent, wordEvent } from './chiefRelay.test-support.js'
 
 const bytes = (text: string) => Buffer.from(text, 'utf8')
@@ -58,6 +58,15 @@ describe('what an answer used', () => {
     huge.read(bytes(',"usage":{"input_tokens":12}}'))
     expect(huge.used()).toBeNull()
   })
+
+  it.each([
+    ['what it had read before among them', { prompt_tokens: 900, completion_tokens: 1, total_tokens: 901, prompt_tokens_details: { cached_tokens: 800 } }, { input: 100, cached: 800, output: 1 }],
+    ['nothing of what it had read before', { prompt_tokens: 900, completion_tokens: 1, prompt_tokens_details: null }, { input: 900, cached: 0, output: 1 }],
+  ])('is read by the names an answer of one word has for it, with %s', (_what, said, used) => {
+    const usage = usageReader(false)
+    usage.read(bytes(JSON.stringify({ choices: [{ message: { content: 'yes' } }], usage: said })))
+    expect(usage.used()).toEqual(used)
+  })
 })
 
 describe('a request, as the relay gets it', () => {
@@ -71,6 +80,21 @@ describe('a request, as the relay gets it', () => {
     expect(modelRequest(says([{ type: 'tool_result', tool_use_id: 't', content: 'ok' }, { type: 'text', text: 'and?' }]))).not.toBeNull()
     for (const body of [says([{ type: 'document', source: { type: 'url', url: 'http://10.0.0.1/' } }]), says([{ type: 'tool_result', content: [{ type: 'image' }] }]), says(7), { messages: {} },
       { ...says('hi'), system: [{ type: 'image' }] }, { ...says('hi'), tools: [{ type: 'bash_20250124', name: 'bash' }] }]) expect(modelRequest(body as Record<string, unknown>)).toBeNull()
+  })
+})
+
+describe('a question of one word, as the relay gets it', () => {
+  const messages = [{ role: 'system', content: 'S' }, { role: 'user', content: 'hi' }]
+
+  it('has its words from the caller, and nothing else', () => {
+    const sent = wordRequest({ model: 'gpt', user: 'device_1', stream: true, n: 8, max_tokens: 4_000, top_logprobs: 0, tools: [{ type: 'function' }], chat_template: '{{ x }}',
+      chat_template_kwargs: { enable_thinking: true, chat_template: '{{ x }}' }, messages: messages.map((one) => ({ ...one, name: 'device_1' })) })
+    expect(JSON.parse(sent!)).toEqual({ model: 'qwen/qwen4-35b-a3b', max_tokens: 1, temperature: 0, logprobs: true, top_logprobs: 12, chat_template_kwargs: { enable_thinking: false }, messages })
+  })
+
+  it('is none that is not of words alone', () => {
+    for (const content of [[{ type: 'text', text: 'hi' }], [{ type: 'image_url', image_url: { url: 'http://10.0.0.1/' } }], undefined, null, 7]) expect(wordRequest({ messages: [{ role: 'user', content }] })).toBeNull()
+    for (const none of [undefined, 'hi', {}, [null], ['hi']]) expect(wordRequest({ messages: none })).toBeNull()
   })
 })
 

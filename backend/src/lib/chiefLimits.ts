@@ -9,8 +9,8 @@ import { logger } from '../utils/logger.js'
  * is no outage in which refusing here is what stops Chief.
  */
 
-/** Think asks up to 24 things at once, three of each agent that stops, and Talk one, whose person is waiting: it always has
- *  room beside a Think that is full. */
+/** Think asks up to 24 things at once, three of each agent that stops, and Talk its answer and the one word or two it needs for that,
+ *  whose person is waiting: they always have room beside a Think that is full. */
 export const MODEL_AT_ONCE = 32
 /** A computer says one thing at a time: four computers. */
 export const SPEECH_AT_ONCE = 4

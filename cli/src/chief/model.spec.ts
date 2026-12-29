@@ -12,6 +12,9 @@ import { env } from '../config/env.js'
 import { accountHome } from '../lib/accountHome.js'
 import { AuthSessionError, clearAuthSession, readAuthSession, writeAuthSession } from '../lib/authSession.js'
 import { errorKind } from '../lib/log.js'
+import { asking } from './brain/look.js'
+import { readsAs } from './brain/reads.js'
+import { toWhom } from './brain/toWhom.js'
 import { keyHelper, modelAccess, NoKey, printModelKey, VoiceFailed, voiceAccess, type AccessToken } from './model.js'
 
 interface Asked { path: string; headers: IncomingMessage['headers']; body: any }
@@ -126,6 +129,29 @@ describe('with the sign-in', () => {
     expect(await printed()).toEqual({ code: 0, out: 'hnc_2\n', err: '' })
     expect(await printed()).toEqual({ code: 0, out: 'hnc_3\n', err: '' })
     expect(lines).toEqual([])
+  })
+
+  it('is asked there too for one word: whom words were for, what a second reader takes them for, whether notes bear a sentence out', async () => {
+    const access = (await modelAccess(log))!, { signal } = new AbortController()
+    const answers = (word: string): void => {
+      backend.reply = (res, asked) => asked.path === '/api/chief/v1/chat/completions'
+        ? json(res, 200, { choices: [{ logprobs: { content: [{ top_logprobs: [{ token: word, logprob: -0.1 }] }] } }] }) : withChief(res, asked)
+    }
+    answers('chief')
+    expect(await toWhom({ heard: 'And the desk plants?', past: [] }, access, signal)).toBeGreaterThan(0)
+    answers('2')
+    const d = { question: 'Which lamp for the porch?', options: ['The small one', 'The tall one'], spoken: 'The small lamp, or the tall one?' }
+    expect((await readsAs({ d, before: d.spoken, heard: 'The tall one.' }, access, signal))!.options).toEqual([0, 1])
+    answers('yes')
+    expect(await asking(access).borne('The notes: the porch lamp is up.\n\nThe sentence: "The porch has its lamp."', signal)).toBeGreaterThan(0)
+    expect(backend.asked.map(({ path, headers }) => [path, headers.authorization])).toEqual([
+      ['/api/chief/token', 'Bearer access-1'], ...Array.from({ length: 3 }, () => ['/api/chief/v1/chat/completions', 'Bearer hnc_1'])])
+    // As the server asks it, which takes nothing but the words from here (backend/src/lib/chiefRelay.ts `ONE_WORD`).
+    for (const { body } of backend.asked.slice(1)) {
+      expect(body).toEqual({ model: 'the-model', max_tokens: 1, temperature: 0, logprobs: true, top_logprobs: 12, chat_template_kwargs: { enable_thinking: false },
+        messages: [{ role: 'system', content: expect.any(String) }, { role: 'user', content: expect.any(String) }] })
+    }
+    expect(relay.asked).toEqual([])
   })
 
   it.each([[401, 'UNAUTHORIZED'], [403, 'COMPUTER_SESSION_REQUIRED']] as const)('renews a sign-in the server answers %i %s, once, and asks again', async (status, code) => {

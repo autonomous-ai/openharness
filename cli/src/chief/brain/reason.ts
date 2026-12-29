@@ -216,7 +216,8 @@ const failed = (error: unknown, signal: AbortSignal): LookFailed => error instan
   : new LookFailed(!signal.aborted ? 'unreachable' : signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError' ? 'timeout' : 'cancelled')
 
 /** How likely each of [words] is, of these alone, where the model is asked for one of them: 0 to 1, in their order. For what the person
- *  waits for: it takes no place in the line. Rejects with LookFailed. */
+ *  waits for: it takes no place in the line. Behind the sign-in the server takes the messages alone, and says the rest itself, as it is said
+ *  here (backend/src/lib/chiefRelay.ts `ONE_WORD`). Rejects with LookFailed. */
 export async function chancesOf({ system, text, access, words, timeoutMs, signal }: Pick<Reasoned, 'system' | 'text' | 'access' | 'timeoutMs'> & { words: readonly string[]; signal: AbortSignal }): Promise<number[]> {
   const until = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
   try {

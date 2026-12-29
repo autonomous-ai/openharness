@@ -699,6 +699,7 @@ server has it until a release.
 |---|---|---|
 | `POST /api/chief/token` | a computer's sign-in | `{token, expiresIn, model}`: a token for 30 minutes |
 | `POST /api/chief/v1/messages` | that token, Anthropic's Messages format | the model's answer, streamed through |
+| `POST /api/chief/v1/chat/completions` | that token, `{messages}`, each of words alone | one word of the model, and how likely each of the others was (`logprobs`) |
 | `POST /api/chief/speech` | a sign-in, `{text}` of at most 1,000 letters | 16 kHz mono PCM16, streamed through |
 
 - **The token** opens Chief's model and nothing else of the account's: Claude Code holds it for days beside other agents'
@@ -708,6 +709,11 @@ server has it until a release.
   file goes the same two ways.
 - **The relay is asked for words alone.** Only the format's own fields go on, words and the caller's own tools in them. A field
   or a picture that names an address would be an order to the relay: a server to call, a thing to fetch.
+- **One word** (`cli/src/chief/brain/reason.ts` `chancesOf`) says for whom something was said, what a second reader takes an answer
+  for, and whether the page bears a sentence out. Only the messages are the caller's. One token, no thought before it and the twelve
+  likeliest beside it are the server's: what a caller says of the template goes into one that the relay runs. It has its place, its
+  room and its share of the day among the model's answers, and a name of its own in the measures (`word`), as the person waits for
+  it. Without this route each of the three gives no answer, and code decides alone.
 - **The server chooses** the model and the voice, and alone holds the relay's address and key (`CHIEF_RELAY_URL`,
   `CHIEF_RELAY_KEY`). The voice is one of ElevenLabs', with a key file too. A feeling is a tag in the words
   (`[cheerful]`): she plays it and does not say it.

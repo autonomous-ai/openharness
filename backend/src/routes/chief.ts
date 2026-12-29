@@ -1,9 +1,10 @@
 /**
  * Chief's model and voice behind the Harness sign-in (devices/harness-pro/docs/chief.md, "Behind the sign-in").
  *
- *   POST /api/chief/token         a computer's sign-in → { token, expiresIn, model }
- *   POST /api/chief/v1/messages   that token, Anthropic's Messages format → the relay's answer, streamed through
- *   POST /api/chief/speech        a sign-in, { text } → 16 kHz mono PCM16, streamed through
+ *   POST /api/chief/token                 a computer's sign-in → { token, expiresIn, model }
+ *   POST /api/chief/v1/messages           that token, Anthropic's Messages format → the relay's answer, streamed through
+ *   POST /api/chief/v1/chat/completions   that token, { messages } → one word, and how likely each of the others was
+ *   POST /api/chief/speech                a sign-in, { text } → 16 kHz mono PCM16, streamed through
  *
  * WHY A TOKEN OF ITS OWN. The model is called by Claude Code, which holds what it calls with for days, in a process that
  * reads other agents' words. So it holds a token that opens this model and nothing else of the account's, lives 30
@@ -24,8 +25,8 @@ import { finished } from 'node:stream/promises'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import {
-  askModel, askVoice, CHIEF_MODEL, chiefRelayConfigured, drop, modelRequest, openWait, refusalOf, tokensOf, usageReader,
-  type Refusal,
+  askModel, askVoice, CHIEF_MODEL, chiefRelayConfigured, drop, MODEL_PATHS, modelRequest, openWait, refusalOf, tokensOf, usageReader,
+  wordRequest, type Refusal,
 } from '../lib/chiefRelay.js'
 import {
   CHARACTERS_A_DAY, MODEL_AT_ONCE, openRoom, secondsLeftToday, takeModelSlot, takeSpeechSlot, takeToday, TOKENS_A_DAY, type Room,
@@ -138,7 +139,11 @@ const REFUSED: Record<Refusal, (reply: FastifyReply) => FastifyReply> = {
   down: (reply) => refuse(reply, 502, 'api_error', DID_NOT_ANSWER),
 }
 
-/** What Claude Code calls, under `ANTHROPIC_BASE_URL` = <backend>/api/chief: everything here takes Chief's token alone. */
+const WORD_URL = `/api/chief${MODEL_PATHS.word}`
+const whatOf = (req: FastifyRequest): 'model' | 'word' => (req.routeOptions.url === WORD_URL ? 'word' : 'model')
+
+/** What Claude Code calls, under `ANTHROPIC_BASE_URL` = <backend>/api/chief, and Chief's own process: everything here takes Chief's
+ *  token alone. */
 async function modelRoutes(app: FastifyInstance): Promise<void> {
   app.setErrorHandler(async (error: Error & { statusCode?: number; code?: string }, req, reply) => {
     const status = error.statusCode ?? 500
@@ -147,7 +152,7 @@ async function modelRoutes(app: FastifyInstance): Promise<void> {
       req.raw.unpipe().resume()
       await finished(req.raw).catch(() => { /* its caller left */ })
       // Not the format's 413, which Claude Code takes for too many pictures.
-      return status === 413 ? REFUSED.too_long(reply) : noRoom(reply)
+      return status === 413 ? REFUSED.too_long(reply) : noRoom(req, reply)
     }
     if (status >= 400 && status < 500) return refuse(reply, 400, 'invalid_request_error', 'That request could not be read.')
     return errorHandler(error as Parameters<typeof errorHandler>[0], req, reply)
@@ -164,14 +169,16 @@ async function modelRoutes(app: FastifyInstance): Promise<void> {
   })
 
   // What Claude Code may ask for beside the messages (counting tokens, a list of models): it does without each on a 404.
-  app.route({ method: ['GET', 'POST'], url: '/api/chief/v1/*', handler: async (_req, reply) => refuse(reply, 404, 'not_found_error', 'Chief has only its messages.') })
+  app.route({ method: ['GET', 'POST'], url: '/api/chief/v1/*', handler: async (_req, reply) => refuse(reply, 404, 'not_found_error', 'Chief has no such request.') })
 
   const rooms = new WeakMap<FastifyRequest, Room>()
-  app.post('/api/chief/v1/messages', { bodyLimit: MODEL_MAX_BYTES, onRequest: place, preParsing: counted }, async (req, reply) => {
-    const userId = req.user!.sub
+  // One word (for whom something was said, what a second reader takes an answer for, whether notes bear a sentence out) has its place, its
+  // room and its share of the day among the answers.
+  for (const path of Object.values(MODEL_PATHS)) app.post(`/api/chief${path}`, { bodyLimit: MODEL_MAX_BYTES, onRequest: place, preParsing: counted }, async (req, reply) => {
+    const userId = req.user!.sub, what = whatOf(req)
     const body = req.body as Record<string, unknown> | null | undefined
     if (!body || typeof body !== 'object' || !Array.isArray(body.messages)) return refuse(reply, 400, 'invalid_request_error', 'A request needs its messages.')
-    const sent = modelRequest(body)
+    const sent = what === 'word' ? wordRequest(body) : modelRequest(body)
     if (sent === null) return refuse(reply, 400, 'invalid_request_error', 'Chief\'s model takes words and the caller\'s own tools.')
     // It can be megabytes: held as it is sent, and not a second time as it was read, for the minutes an answer may take.
     req.body = undefined
@@ -180,17 +187,17 @@ async function modelRoutes(app: FastifyInstance): Promise<void> {
       // About four letters to a token, until the relay says what it was.
       settle = await takeToday('tokens', userId, Math.ceil(sent.length / 4), TOKENS_A_DAY)
     } catch (err) {
-      logger.error('chief: the day\'s count could not be read', undefined, { user: userId, what: 'model', error: err instanceof Error ? err.name : 'unknown' })
+      logger.error('chief: the day\'s count could not be read', undefined, { user: userId, what, error: err instanceof Error ? err.name : 'unknown' })
       return refuse(reply, 503, 'api_error', DID_NOT_ANSWER)
     }
     if (!settle) {
       return refuse(reply, 429, 'rate_limit_error', 'Chief has read all it can today. It starts again at midnight UTC.', { retryAfter: secondsLeftToday(), again: false })
     }
-    const stream = body.stream === true
+    const stream = what === 'model' && body.stream === true
     const usage = usageReader(stream)
     const took = await relayed(req, reply, {
-      what: 'model', waits: MODEL_WAITS, type: stream ? 'text/event-stream' : 'application/json',
-      ask: (signal) => askModel(sent, formatHeaders(req), signal),
+      what, waits: MODEL_WAITS, type: stream ? 'text/event-stream' : 'application/json',
+      ask: (signal) => askModel(what, sent, formatHeaders(req), signal),
       heard: (piece) => { usage.read(piece) },
       refused: async (answer) => { REFUSED[answer ? await refusalOf(answer) : 'down'](reply) },
       used: () => ({ ...usage.used() }),
@@ -212,12 +219,12 @@ async function modelRoutes(app: FastifyInstance): Promise<void> {
     if (!release) return refuse(reply, 429, 'rate_limit_error', 'Chief is already asking as much as it can at once.', { retryAfter: 1 })
     afterwards(reply, release)
     const room = openRoom(userId)
-    if (!room.fits(Math.min(Number(req.headers['content-length']) || 0, MODEL_MAX_BYTES))) return noRoom(reply)
+    if (!room.fits(Math.min(Number(req.headers['content-length']) || 0, MODEL_MAX_BYTES))) return noRoom(req, reply)
     rooms.set(req, room)
     afterwards(reply, () => { room.letGo() })
     const late = setTimeout(() => {
       logger.warn('chief: a request did not arrive in time', { user: userId })
-      metrics.chief('model', 'late_request', undefined, {})
+      metrics.chief(whatOf(req), 'late_request', undefined, {})
       req.raw.destroy()
     }, MODEL_COMES_MS)
     req.raw.once('end', () => { clearTimeout(late) })
@@ -239,8 +246,8 @@ async function modelRoutes(app: FastifyInstance): Promise<void> {
 }
 
 const NO_ROOM = 529
-const noRoom = (reply: FastifyReply): FastifyReply => {
-  metrics.chief('model', 'no_room', undefined, {})
+const noRoom = (req: FastifyRequest, reply: FastifyReply): FastifyReply => {
+  metrics.chief(whatOf(req), 'no_room', undefined, {})
   return refuse(reply, NO_ROOM, 'overloaded_error', 'Harness is busy.', { retryAfter: 2 })
 }
 
@@ -253,7 +260,7 @@ function formatHeaders(req: FastifyRequest): Record<string, string> {
 }
 
 interface Relayed {
-  what: 'model' | 'speech'
+  what: 'model' | 'word' | 'speech'
   waits: Parameters<typeof openWait>[1]
   /** What a real answer says it is: a proxy's page, with its own 200, is none. */
   type: string

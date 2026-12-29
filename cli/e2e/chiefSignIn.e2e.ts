@@ -11,7 +11,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { mostly, readsAs } from '../src/chief/brain/reads.js'
 import { openSession, type Session } from '../src/chief/brain/session.js'
+import { toWhom } from '../src/chief/brain/toWhom.js'
 import { KEY_COMMAND, keyHelper, modelAccess, voiceAccess } from '../src/chief/model.js'
 import { env } from '../src/config/env.js'
 import { AuthSessionManager } from '../src/lib/authRefresh.js'
@@ -75,6 +77,15 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR || !claude)('Chief behind 
     expect(JSON.stringify(relay.looks.at(-1)!.request.messages)).toContain(PROMPT)
     expect(lines.filter((line) => /ended|started again|failed/.test(line))).toEqual([])
 
+    // Whom words were for, and what a second reader takes them for: each one word, from the same model by the same way.
+    const { signal } = new AbortController()
+    relay.whom = () => 0.9
+    relay.reads = () => '2'
+    expect(await toWhom({ heard: 'And the PINEAPPLE one?', past: [] }, access, signal)).toBeGreaterThan(0)
+    const d = { question: 'Which beta goes first?', options: ['The small one', 'The PINEAPPLE one'], spoken: 'The small one first, or PINEAPPLE?' }
+    expect(mostly((await readsAs({ d, before: d.spoken, heard: 'PINEAPPLE.' }, access, signal))!)).toBe(1)
+    expect(relay.judged).toEqual(['And the PINEAPPLE one?'])
+
     const signIn = new AuthSessionManager(backend.url)
     const voice = (await voiceAccess(log, (options) => signIn.accessToken(options)))!
     const heard: Buffer[] = []
@@ -83,7 +94,7 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR || !claude)('Chief behind 
 
     expect((await backend.api({ ...dee, token: '' }, '/api/auth/revoke', 'POST', { refreshToken })).status).toBe(200)
     const before = relay.sent.length
-    await expect(session.ask('Still there?')).rejects.toMatchObject({ kind: 'model' })
+    await expect(session.ask('Still there?')).rejects.toMatchObject({ kind: 'refused' })
     expect(await modelAccess(log)).toBeNull()
     expect(lines.at(-1)).toBe('[chief] no model: sign in to Harness on this computer (harness login)')
     expect(relay.sent.length).toBe(before)

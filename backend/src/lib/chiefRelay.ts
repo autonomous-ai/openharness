@@ -41,9 +41,22 @@ export function modelRequest(body: Record<string, unknown>): string | null {
   return JSON.stringify({ model: CHIEF_MODEL, ...Object.fromEntries(FIELDS.map((field) => [field, body[field]])) })
 }
 
+/** How a question of one word is answered: with one token and no thought before it, and with it how likely each of the others was. Fixed here,
+ *  whatever a caller names beside its words: `chat_template_kwargs` goes into a template that the relay runs. */
+const ONE_WORD = { max_tokens: 1, temperature: 0, logprobs: true, top_logprobs: 12, chat_template_kwargs: { enable_thinking: false } }
+
+/** A question of one word as the relay gets it (cli/src/chief/brain/reason.ts `chancesOf`). Null for one that is not of words alone. */
+export function wordRequest({ messages }: Record<string, unknown>): string | null {
+  if (!Array.isArray(messages) || !messages.every((message: Part) => typeof message?.content === 'string')) return null
+  return JSON.stringify({ model: CHIEF_MODEL, ...ONE_WORD, messages: messages.map(({ role, content }) => ({ role, content })) })
+}
+
+/** What Chief asks the model for, by the path it has for that: an answer, or one word and how sure it is of it. */
+export const MODEL_PATHS = { model: '/v1/messages', word: '/v1/chat/completions' } as const
+
 /** [headers] are the format's own (`anthropic-version`, `anthropic-beta`). A redirect would carry the key elsewhere. */
-export const askModel = (body: string, headers: Record<string, string>, signal: AbortSignal): Promise<Response> =>
-  fetch(relay('/qwen/v1/messages'), {
+export const askModel = (what: keyof typeof MODEL_PATHS, body: string, headers: Record<string, string>, signal: AbortSignal): Promise<Response> =>
+  fetch(relay(`/qwen${MODEL_PATHS[what]}`), {
     method: 'POST', redirect: 'error', signal, body,
     headers: { ...headers, 'content-type': 'application/json', authorization: `Bearer ${env.CHIEF_RELAY_KEY}` },
   })
@@ -149,11 +162,13 @@ export function usageReader(stream: boolean): { read(piece: Uint8Array): void; u
     try { event = JSON.parse(json) } catch { return }
     const said = (event?.message?.usage ?? event?.usage) as Record<string, unknown> | null | undefined
     if (!said || typeof said !== 'object') return
+    // An answer of one word has names of its own for them, and what the relay had read before is among its `prompt_tokens`.
+    const had = count((said.prompt_tokens_details as Record<string, unknown> | null | undefined)?.cached_tokens)
     // A stream says its counts twice, the later as large or larger.
     usage = {
-      input: Math.max(usage?.input ?? 0, count(said.input_tokens) + count(said.cache_creation_input_tokens)),
-      cached: Math.max(usage?.cached ?? 0, count(said.cache_read_input_tokens)),
-      output: Math.max(usage?.output ?? 0, count(said.output_tokens)),
+      input: Math.max(usage?.input ?? 0, count(said.input_tokens) + count(said.cache_creation_input_tokens) + count(said.prompt_tokens) - had),
+      cached: Math.max(usage?.cached ?? 0, count(said.cache_read_input_tokens) + had),
+      output: Math.max(usage?.output ?? 0, count(said.output_tokens) + count(said.completion_tokens)),
     }
   }
   return {

@@ -82,7 +82,7 @@ export function createMetrics(hour: LastHour = createLastHour()) {
       hour.busy(window)
     },
     /** One request to Chief's relay (routes/chief.ts): counts and times alone, for everyone's together. */
-    chief(what: 'model' | 'speech', outcome: string, firstMs: number | undefined, used: Record<string, number>) {
+    chief(what: 'model' | 'word' | 'speech', outcome: string, firstMs: number | undefined, used: Record<string, number>) {
       chiefAnswers.inc({ what, outcome })
       if (firstMs !== undefined) chiefFirstByte.observe({ what }, firstMs / 1000)
       for (const [unit, n] of Object.entries(used)) chiefUsed.inc({ unit }, n)
