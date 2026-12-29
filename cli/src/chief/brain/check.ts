@@ -5,10 +5,10 @@
 import { sawOf } from '../shared/saw.js'
 import { DECISION_KINDS, type ChiefAgent, type ChiefMessage, type Decision, type DecisionKind, type Reader } from '../types.js'
 import type { NewDecision } from './decisions.js'
-import { plain, tongueOf } from './heard.js'
+import { content, isSameWay, plain, tongueOf } from './heard.js'
 import { findAgent, handles } from './names.js'
 import { stamp } from './page.js'
-import { amounts, asDigits, asSaid, dueToday, namesTwoWays, ownTopic, reasonOf, toneOf, topicFor } from './sound.js'
+import { amounts, asDigits, asSaid, dueToday, namesTwoWays, ownTopic, questionOf, reasonOf, toneOf, topicFor } from './sound.js'
 
 /** What the model gives `open_decision`. */
 export interface OpenInput {
@@ -160,12 +160,20 @@ export function unspeakable(spoken: string): string | undefined {
   return undefined
 }
 
-/** The options a bare yes and a bare no to [spoken] take: only where that is a question of yes and no, and never one for both. */
+/** The options a bare yes and a bare no to [spoken] take: only where that is a question of yes and no, and never one for both. Neither
+ *  where they were counted from one, or where the words speak against them: "Drop the label?" is not answered yes by "Keep the label
+ *  in". Turned round, every yes to it would be a no; with neither it is asked back. */
 export function yesAndNo(said: { yes?: unknown; no?: unknown }, spoken: string, options: string[]): Pick<Decision, 'yes' | 'no'> {
-  const takes = (n: unknown) => (Number.isInteger(n) && options[n as number] !== undefined && !namesTwoWays(spoken) && said.yes !== said.no ? n as number : undefined)
-  const [yes, never] = [takes(said.yes), takes(said.no)]
+  if (namesTwoWays(spoken) || said.yes === said.no || [said.yes, said.no].includes(options.length)) return {}
+  const [yes, never] = [said.yes, said.no].map((n) => (Number.isInteger(n) && options[n as number] !== undefined ? n as number : undefined))
+  // What it asks to do: the first of its words that an option has.
+  const asks = questionOf(spoken) || spoken, own = options.map(content), does = content(asks).find((word) => own.some((words) => words.includes(word)))
+  const isIt = (n: number): boolean => own[n]![0] === does && isSameWay(options[n]!, asks) && !SAYS_NO.test(options[n]!), has = yes !== undefined && own[yes]!.includes(does ?? '')
+  const isTurned = does !== undefined && !has && ((yes !== undefined && !SAYS_YES.test(options[yes]!) && options.some((_, n) => n !== yes && isIt(n))) || (never !== undefined && isIt(never)))
+  if (isTurned || (yes !== undefined && SAYS_NO.test(options[yes]!)) || (never !== undefined && SAYS_YES.test(options[never]!))) return {}
   return { ...(yes !== undefined && { yes }), ...(never !== undefined && { no: never }) }
 }
+const SAYS_YES = /^(?:yes|có)(?=[\s,.:;–-]|$)/iu, SAYS_NO = /^(?:no|không)(?=[\s,.:;–-]|$)/iu
 
 /** The first number [spoken] says that none of [texts] has. One said in words may be rounded: "about seventy" for 71. */
 export function invented(spoken: string, texts: string[]): string | undefined {

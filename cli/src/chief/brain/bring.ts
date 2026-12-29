@@ -4,7 +4,7 @@
  */
 import { sawOf } from '../shared/saw.js'
 import type { ChiefAgent, ChiefMessage, Decision, Reader } from '../types.js'
-import { alike, checkOpen, isOpen, SPOKEN_CHARS, terms, unspeakable, words, type OpenInput } from './check.js'
+import { alike, checkOpen, isOpen, SPOKEN_CHARS, terms, unspeakable, words, type OpenInput, yesAndNo } from './check.js'
 import type { Decisions } from './decisions.js'
 import { flat } from './describe.js'
 import type { Answer } from './look.js'
@@ -114,9 +114,9 @@ export function wordings({ name, answers: looks, numbers, theirs, tongue, screen
     const { options, at } = screen.length > 1 ? onScreen(screen, a.options) : { options: said, at: (index: number) => (said.length === a.options.length && index < said.length ? index : -1) }
     // A yes to another question than the look's own is a yes to something else.
     const isItsOwn = spoken.endsWith(shorter(a.spoken).match(/[^.!?]+\?$/)?.[0].trim() ?? '\n')
-    const [yes, never] = [a.yes, a.no].map((index) => (isItsOwn && index !== undefined && at(index) >= 0 ? at(index) : undefined))
+    const takes = Object.fromEntries(Object.entries(isItsOwn ? yesAndNo(a, spoken, a.options) : {}).map(([word, index]) => [word, at(index)] as const).filter(([, index]) => index >= 0))
     return {
-      by, kind: a.kind, question: a.question || a.asks || spoken, options, spoken, pick: Math.max(0, at(a.pick)), ...(yes !== undefined && { yes }), ...(never !== undefined && { no: never }),
+      by, kind: a.kind, question: a.question || a.asks || spoken, options, spoken, pick: Math.max(0, at(a.pick)), ...takes,
       // Another look that would take the same way has a reason for it as good.
       why: reasonOf([a, ...best.filter((b) => b !== a && alike(b.options[b.pick] ?? '', a.options[a.pick] ?? '') >= SAME)].map((b) => b.pick_why), 'pick', tongue ?? tongueOf(spoken)),
       because: reasonOf([a, ...best.filter((b) => b !== a)].map((b) => b.why), a.need, tongue ?? tongueOf(spoken)),

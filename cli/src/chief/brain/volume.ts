@@ -3,7 +3,7 @@
  * so the answer is heard at the new level.
  */
 import type { Decision, Devices } from '../types.js'
-import { plain, type Tongue } from './heard.js'
+import { plain, saysNot, type Tongue } from './heard.js'
 
 /** `unheard`: they want the last thing again, louder. */
 export type Loudness = 'louder' | 'quieter' | 'most' | 'least' | 'unheard' | { level: number }
@@ -59,7 +59,9 @@ export function loudness(text: string, asked?: Pick<Decision, 'kind'>, isForAgen
   }
   const lists = [VOICE, ...(asked?.kind === 'design' ? [] : [SIZE])]
   for (const list of lists) for (const [kind, words] of list) if (forms.some((form) => words.test(form))) return kind
-  return asked || isForAgent || said.split(' ').length > 16 ? undefined : LONGER.find(([, words]) => words.test(said))?.[0]
+  const longer = asked || isForAgent || said.split(' ').length > 16 ? undefined : LONGER.find(([, words]) => words.test(said))?.[0]
+  // "Don't turn it up" and "you're not too loud" want none of it.
+  return longer !== 'unheard' && saysNot(bare) ? undefined : longer
 }
 
 /** What is said of it, once it is so. */

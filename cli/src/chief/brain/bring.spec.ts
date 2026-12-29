@@ -58,6 +58,9 @@ describe('the words for a decision', () => {
     expect(of({ ...label, options: ['Drop it', 'Keep the label in', 'drop it'] })).toEqual([undefined, undefined])
     // What is said in its place is another question.
     expect(of({ ...label, spoken: 'Merge feat/label_cut now?' })).toEqual([undefined, undefined])
+    // Counted from one, or the wrong way round: every yes would be a no.
+    for (const [y, n] of [[1, 2], [2, 1], [0, 1]]) expect(of({ ...label, spoken: 'The label covers the lens. Drop the label?', yes: y, no: n }), `${y} ${n}`).toEqual([undefined, undefined])
+    expect(of({ ...label, spoken: 'The label covers the lens. Drop the label?' })).toEqual([1, 0])
   })
 
   it('are cut to the question and what fits before it', () => {

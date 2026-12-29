@@ -85,6 +85,8 @@ const ASKED_LATER = /^(?:(?:ok|okay|no|nope|not now|hmm|well|please|yeah|just|ma
 /** They want it brought to them again, at a time of theirs or in a while; undefined: they do not. [isOffered]: Chief had just
  *  offered to wait, so that a time alone says when. */
 export function laterAt(text: string, now: number, aWhile: number, isOffered = false): number | undefined {
+  // "No later than Monday" is a last day for it, and puts nothing off.
+  if (/(?:^| )(?:no|not) later than /.test(plain(text))) return undefined
   if (!ASKED_LATER.test(plain(text)) && !(isOffered && timeIn(text, now) !== undefined)) return undefined
   const time = timeIn(text, now)
   return time !== undefined && time > now ? time : now + aWhile

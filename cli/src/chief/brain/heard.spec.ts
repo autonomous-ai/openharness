@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { against, agrees, asksAgain, asksAPerson, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, chosenOf, forbidden, isAbout, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, doubts, isHum, leavesIt, letsItBe, misheard, nearest, readsAsAnswer, optionOf, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isTold, type Put } from './heard.js'
+import { against, agrees, asksAgain, asksAPerson, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, chosenOf, forbidden, isAbout, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, doubts, isHum, leavesIt, letsItBe, misheard, readsAsAnswer, optionOf, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isTold, type Put } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -34,10 +34,8 @@ describe('words that a transcriber got wrong', () => {
     for (const [words, option] of [['Trouble label on rock.', 1], ['Drug the label', 1], ['drop the labour', 1], ['Keeper label in', 0]] as const) expect(misheard(label, words), words).toBe(option)
     for (const words of ['drop the label', 'only play it in the evening', 'the label at half the volume', 'turn the label down', 'is the label too loud', 'Purple monkey dishwasher', 'wait until Monday']) expect(misheard(label, words), words).toBeUndefined()
     expect(misheard(['Hold the four and merge the rest', 'Merge all of them'], 'hold two of them')).toBeUndefined()
-  })
-  it('are nearest to the one that sounds clearly more like them, or to none', () => {
-    expect(nearest(label, 'Trouble label on rock')).toBe(1)
-    expect(nearest(label, 'Purple monkey dishwasher')).toBeUndefined()
+    // With a "not" before it they are none of it.
+    for (const words of ["don't trop the label", 'do not drob the label', 'never drug the label']) expect(misheard(label, words), words).toBeUndefined()
   })
   it('are plain when they begin as an answer does, whatever limit comes with it', () => {
     for (const words of ['open it but not in Europe', 'mở đi nhưng đừng mở cho châu Âu', 'yes but only for the US', "don't, wait for the euros"]) expect(readsAsAnswer(words, ''), words).toBe('plain')

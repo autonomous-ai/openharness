@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { sawOf } from '../shared/saw.js'
 import type { ChiefAgent, ChiefMessage, Decision, Reader } from '../types.js'
-import { alike, checkClose, checkOpen, factHolds, unspeakable, type OpenInput } from './check.js'
+import { alike, checkClose, checkOpen, factHolds, unspeakable, type OpenInput, yesAndNo } from './check.js'
 import { namesTwoWays } from './sound.js'
 
 const now = Date.parse('2026-12-29T14:30:00Z')
@@ -260,4 +260,22 @@ describe('a bare yes, or a bare no', () => {
   it.each([
     ['Put it live tonight, or after the sale?', true], ['Put it live tonight?', false], ['Put it live, or not?', false], ['It is this or that. Put it live?', false], ['Mở tối nay hay để mai?', true], ['Mở tối nay hay không?', false],
   ])('%s: names two ways: %s', (spoken, two) => expect(namesTwoWays(spoken)).toBe(two))
+})
+
+it('what a bare yes and a bare no take is the model\'s word only where nothing speaks against it: turned round, every yes to it would be a no', () => {
+  const label = ['Keep the label in', 'Drop the label'], beta = ['Open it tonight', 'Keep it closed'], sign = ['Yes, put it up', 'No, leave it off']
+  for (const [spoken, options, yes, no] of [['The label covers the lens. Drop it?', label, 1, 0], ['Did you mean for the label to go?', label, 1, 0], ['The beta is ready. Open it tonight?', beta, 0, 1], ['The door sticks. Put the sign up?', sign, 0, 1], ['Go on with the launch?', ['Go on', 'Stop the launch'], 0, 1],
+    ['Keep the old banner?', ['Keep it', 'Replace the old banner'], 0, 1], ['Put the new rule on your Pro?', ['Yes', 'No, leave the rule'], 0, 1], ['Move the launch to Monday?', ['Monday', 'Keep the launch on Friday'], 0, 1], ['Shall I leave the sign off?', ['Put it up', 'Leave it off'], 1, 0]] as const) {
+    expect(yesAndNo({ yes, no }, spoken, [...options]), spoken).toEqual({ yes, no })
+    // Turned round, as far as the words can tell it.
+    if (spoken !== 'Did you mean for the label to go?' && spoken !== 'Go on with the launch?' && !spoken.startsWith('Move')) expect(yesAndNo({ yes: no, no: yes }, spoken, [...options]), `turned: ${spoken}`).toEqual({})
+  }
+  // Counted from one: "yes" would be the second, and there is no third.
+  expect(yesAndNo({ yes: 1, no: 2 }, 'The beta is ready. Open it tonight?', beta)).toEqual({})
+  expect(yesAndNo({ yes: 2, no: 1 }, 'The beta is ready. Open it tonight?', beta)).toEqual({})
+  // One of them alone, where it says nothing of the other.
+  expect(yesAndNo({ yes: 0, no: null }, 'The beta is ready. Open it tonight?', beta)).toEqual({ yes: 0 })
+  expect([yesAndNo({ yes: 1, no: null }, 'The beta is ready. Open it tonight?', beta), yesAndNo({ yes: null, no: 0 }, 'The beta is ready. Open it tonight?', beta)]).toEqual([{}, {}])
+  expect(yesAndNo({ yes: 0, no: 0 }, 'The beta is ready. Open it tonight?', beta)).toEqual({})
+  expect(yesAndNo({ yes: 0, no: 1 }, 'Open it tonight, or keep it closed?', beta)).toEqual({})
 })

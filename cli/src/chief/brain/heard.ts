@@ -2,7 +2,7 @@
  * What the person said, as far as a program can tell: the language, whether it chose, ordered, asked or was only a sound.
  * What is plain here needs no model, and what a model makes of the rest is held to it (deliver.ts, talk.ts).
  */
-import { soundsLike, soundsNear } from './names.js'
+import { soundsLike } from './names.js'
 import type { Decision } from '../types.js'
 
 export type Tongue = 'en' | 'vi'
@@ -223,23 +223,18 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
 /** The words that carry a meaning, whole. */
 const telling = (text: string): string[] => meant(text).filter((word) => word.length > 1 && !COMMON.has(word))
 /** The option these words were before a transcriber took them for others ("Trouble label on rock" was "Drop the label"): every
- *  word of it is there, and one at least only by its sound. "Turn the label down" is an order of its own: "turn" is no "drop". */
+ *  word of it is there, and one at least only by its sound. "Turn the label down" is an order of its own: "turn" is no "drop", and
+ *  "don't trop the label" is none of it. */
 export function misheard(options: string[], words: string): number | undefined {
   const heard = telling(words)
   const found = options.flatMap((option, index) => {
     const own = telling(option)
     const literal = own.filter((word) => heard.some((one) => stem(one) === stem(word)))
     const bySound = own.filter((word) => !literal.includes(word) && heard.some((one) => !BEGINS.has(one) && soundsLike(word, one)))
-    return bySound.length && literal.length + bySound.length === own.length && heard.length <= own.length + 2 ? [index] : []
+    return bySound.length && literal.length + bySound.length === own.length && heard.length <= own.length + 2 && isSameWay(option, words) ? [index] : []
   })
   return found.length === 1 ? found[0] : undefined
 }
-/** The option that sounds most like these words, when one does clearly more than the others. */
-export function nearest(options: string[], words: string): number | undefined {
-  const [best, next] = options.map((option, index) => ({ index, near: soundsNear(option, words) })).sort((a, b) => b.near - a.near)
-  return best && best.near >= 0.45 && best.near - (next?.near ?? 0) >= 0.1 ? best.index : undefined
-}
-
 /** How an answer or an order in one's own words begins, and what it may be alone: a time, a number, "the green one". */
 const BEGINS = new Set(('add allow always ask before begin bring build buy call cancel change check choose clean close come continue copy create cut delay delete deploy do don double drop finish fix follow get give go hide hold increase just keep leave let limit '
   + 'lower make merge move never not only open pause pay pick play post publish put raise reduce release remove rename replace restart return roll run save say send set share ship show skip start stop swap switch take tell test try turn undo update use wait write yes no but if when once until unless after with without for '
@@ -316,8 +311,10 @@ const WHY = whole('(?:(?:but|and|so|ok|okay|hmm|well|wait|chief|mà|ủa|ơ) )*(
 export const asksWhy = (words: string): boolean => WHY.test(plain(words))
 /** They ask for Chief's own view, and of nothing but [about], which is before them. */
 export const asksViewOf = (words: string, about: string): boolean => asksView(words) && within(words, `${about} think recommend suggest prefer advise pick choose choice opinion view advice take yourself idea better best gut`)
-/** They want what did not arrive tried again. */
-export const isRetry = (words: string): boolean => /(?:^| )(?:again|retry|resend|once more|gửi lại|thử lại|lần nữa)(?= |$)/u.test(plain(words)) && !isQuestion(words)
+const RETRY = has('again|retry|resend|once more|gửi lại|thử lại|lần nữa')
+/** They want what did not arrive tried again, or do not: "don't send it again" had sent it again (2026-12-29). */
+export const isRetry = (words: string): boolean => RETRY.test(plain(words)) && !isQuestion(words) && !saysNot(words)
+export const isNoRetry = (words: string): boolean => isNo(words) || (RETRY.test(plain(words)) && !isQuestion(words) && saysNot(words))
 const FIRST_YES = new RegExp(`^(?:${YES}|go|let s)(?= |$)`, 'u')
 const FIRST_NO = new RegExp(`^(?:${NO}|not|never)(?= |$)`, 'u')
 const UNSURE = /^(?:(?:i |i m |tôi |em |mình )?(?:no idea|no clue|not sure|don t know|dunno|không biết|chưa biết|không chắc|không rõ))(?= |$)/u

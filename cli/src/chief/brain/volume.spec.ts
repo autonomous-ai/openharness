@@ -49,3 +49,8 @@ it('goes two levels at a time, to the end, and says what is so', async () => {
   devices.level = undefined
   expect(await setLoudness(devices, 'most', 'en')).toEqual({ said: '[sorry] I could not change how loud I am.', clear: false })
 })
+
+it('a "not" before it wants none of it', () => {
+  for (const words of ["don't turn it up", "please don't turn it up again", "don't turn it down", "you're not too loud", "don't speak so quietly", 'đừng nói to lên']) expect(loudness(words), words).toBeUndefined()
+  for (const [words, kind] of [['no, turn it up', 'louder'], ['no turn it up a bit', 'louder'], ["I can't hear you", 'unheard'], ["you're way too loud", 'quieter']] as const) expect(loudness(words), words).toBe(kind)
+})
