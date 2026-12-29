@@ -46,6 +46,8 @@ class Question:
     imported: bool
     """What they said as they chose, and why. Shown of a call that is past, and never of the one that is asked."""
     words: str = ""
+    """How many of their past calls were beside the question when Chief made that pick: 0 for a look's."""
+    beside: int = 0
 
 
 def moment(text):
@@ -119,6 +121,7 @@ def understood(text):
                 at=moment(last.get("called") or last["t"]),
                 imported=bool(last.get("imported")),
                 words="; ".join(clip(last[field], 300) for field in ("words", "reason") if last.get(field)),
+                beside=first.get("beside") or 0,
             ))
     return sorted(questions, key=lambda question: (question.at, question.id)), aside
 

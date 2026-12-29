@@ -1,8 +1,9 @@
 # Chief's training
 
-A model of one person's calls. Each night it learns from the decisions they made with [Chief](../docs/chief.md#learning),
-and it is used only once it is right more often than what it replaces. It is a LoRA adapter for each person on an open
-Qwen, made with Hugging Face TRL and PEFT. In no Harness build.
+What Chief's pick is made with, for one person: by their past calls beside the question from the first day, and by a model
+of their own once that is right more often. The model learns from the decisions they made with
+[Chief](../docs/chief.md#learning): a LoRA adapter for each person on an open Qwen, made with Hugging Face TRL and PEFT. In
+no Harness build.
 
 ```sh
 ./setup.sh                                          # once: all it installs is in home/
@@ -13,7 +14,8 @@ home/venv/bin/python dataset.py decisions.jsonl     # how many there are, and ho
 ```
 
 From the person's own computer, `./night.sh root@server:/path/to/training` does a night there: their decisions go over ssh,
-the numbers come back, and the decisions are removed there, also when it fails, is stopped or is killed.
+the line comes back and is kept in `night.log` beside them, and the decisions are removed there, also when it fails, is
+stopped or is killed.
 
 `--zone` is where the person lives: a habit of a Friday is one of their Fridays, and the log's times are UTC.
 
@@ -22,13 +24,14 @@ the numbers come back, and the decisions are removed there, also when it fails, 
 1. The decisions come in on standard input. The run works on a copy in the person's folder, which only its owner can open,
    and removes it when it ends, also when it fails or is stopped. It has no way out to the network.
 2. The newest fifth of their calls is held out. Under 20 of those (100 calls) it says "not enough yet" and trains nothing.
-3. It trains a new adapter on the newest 400 of the rest. It asks that, the adapter in use, and three things that need no
-   model (Chief's pick, always the first option, the most common one) for the held-out calls.
-4. The new adapter takes the place of the one in use only when it is right more often than each of them.
-5. It writes a line to `runs.jsonl`: numbers, and none of their words. The same decisions again are "nothing new".
+3. It trains a new adapter on the newest 400 of the rest, and asks for the held-out calls: that one, the best from before,
+   and recalling: Chief's own pick where it was made with past calls beside it, else the untrained model with the same.
+4. The best that was trained is kept. It is used only when it had more of those calls right than recalling, by the paired
+   test (p 0.05 or less): recalling needs no server, and knows a call the moment it is made.
+5. It prints one line, "recalled 20, trained 26 of the same 40 calls (6 to 0, p 0.03): trained is used", and writes its
+   numbers to `runs.jsonl`. None of their words are in either. The same decisions again are "nothing new".
 
-One night at a time on a computer, three hours at most, one adapter a person. With 40 held out, a new adapter that is truly
-10 points worse than what it replaces gets through 1 night in 25, and one 10 points better 9 in 10.
+One night at a time on a computer, three hours at most, one adapter a person.
 
 ## What the model is asked
 
@@ -63,9 +66,22 @@ They learn as much; SFT is the quicker one, and asks for no rate of its own.
 
 ## Past calls beside the question
 
-`recall.py` learns nothing: it asks a large model the same question with the person's own past calls beside it, each with
-what they chose and said, the 16 most like it or all of them. A question is shown only what was answered before it was
-opened. `recall.py` asks Chief's own model on the relay; with `--here`, this computer's.
+It learns nothing: a large model is asked the same question with the person's own past calls beside it, each with what they
+chose and said. A question is shown only what was answered before it was opened. On 51 of one person's real calls, held out
+at three earlier moments of 133 (2026-12-29):
+
+| | Right | Only it, to only Chief's pick |
+|---|---|---|
+| Chief's pick, as its looks make it | 24 | |
+| Chief's model, asked alone | 22 | |
+| Chief's model, with the 16 nearest | **35** | 14 to 3, p 0.01 |
+| Chief's model, with all of them | 34 | |
+| Qwen3.5 9B, with the 16 nearest | 32 | 13 to 5, p 0.10 |
+| Qwen3.5 4B, trained | 32 | 12 to 4, p 0.08 |
+| Qwen3.8 27B in 4 bits, trained | 33 | 14 to 5, p 0.06 |
+
+So it is what Chief does (`cli/src/chief/brain/recall.ts`; `test_recall.py` and `recall.spec.ts` hold the two to the same
+words). `recall.py` measures it: Chief's own model on the relay, or with `--here` this computer's.
 
 ## What they ask for with it
 

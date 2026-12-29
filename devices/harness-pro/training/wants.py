@@ -36,7 +36,10 @@ Write one line for each and nothing else: the thing in three to eight words, the
 
 Write "none" if nothing comes back."""
 
-SAME = "One person asks for things with what they choose. Say whether these two come to the same: whoever does the one has done what the other asks. Answer with its letter and nothing else."
+# With no examples a small model called 15 of 24 different things the same; with them none.
+SAME = """One person asks for things with what they choose. Say whether these two come to the same: whoever does the one has done what the other asks. Answer with its letter and nothing else.
+
+For example, "keep the old one for now" and "do not remove it yet" come to the same. "Keep the old one for now" and "ask the lawyer first" are two different things, and so are most."""
 
 READ = "One person took an option and said something with it. Say which of these things they asked for with it, in whatever words. Answer with its letter and nothing else."
 

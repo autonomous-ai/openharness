@@ -10,7 +10,7 @@ from collections import Counter
 from math import comb, sqrt
 from pathlib import Path
 
-from dataset import moment, read, split
+from dataset import known, messages, moment, nearest, read, split
 
 # Below this a share says nothing: 14 right of 20 may be anything from 48% to 85%.
 ENOUGH = 20
@@ -49,7 +49,7 @@ def beside(ours, theirs):
     return f"{only_ours} to {only_theirs}, p {luck(only_ours, only_theirs):.2f}"
 
 
-CHIEF = "Chief's pick"
+CHIEF, RECALLED = "Chief's pick", "recalled"
 
 
 def without_a_model(train, held):
@@ -109,6 +109,7 @@ def main():
     parser.add_argument("--zone", help="where the person lives, such as Asia/Ho_Chi_Minh")
     parser.add_argument("--adapter", action="append", default=[], help="an adapter to score, or several")
     parser.add_argument("--before", action="store_true", help="and its model without it, as it was before it learned")
+    parser.add_argument("--recalled", action="store_true", help="and the pick with their past calls beside the question: Chief's, where it made one so, else this model's before it learned")
     parser.add_argument("--newest", type=int, help="how many are held out, in place of a fifth: of made-up people")
     parser.add_argument("--json", action="store_true", help="how many each had right, for nightly.py and sweep.py")
     given = parser.parse_args()
@@ -122,9 +123,13 @@ def main():
         for adapter, one in zip(given.adapter, trained):
             learned, tokenizer = model.load(one["base"], adapter)
             picks[adapter] = model.answers(learned, tokenizer, held, given.zone)
-            if given.before:
-                with learned.disable_adapter():
+            with learned.disable_adapter():
+                if given.before:
                     picks[f"{adapter} before"] = model.answers(learned, tokenizer, held, given.zone)
+                if given.recalled and RECALLED not in picks:
+                    asked = [(messages(one.asked, given.zone, past=nearest(one, known(one, train), given.zone)), len(one.asked["options"])) for one in held if not one.beside]
+                    here = iter(model.likeliest(learned, tokenizer, asked))
+                    picks[RECALLED] = [one.pick if one.beside else next(here) for one in held]
     print(numbers(held, picks) if given.json else table(held, picks))
 
 

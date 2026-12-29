@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # A night by hand, from the person's own computer: their decisions go to the server over ssh and are learned from there
-# (nightly.py), and its numbers come back. The server keeps their adapter and the numbers. The decisions are removed there
-# when it ends, also when it fails, is stopped here or is killed there.
+# (nightly.py), and one line comes back: how often recalling had their call, how often what was trained, and which is used.
+# The server keeps their adapter and the numbers. The decisions are removed there when it ends, also when it fails, is
+# stopped here or is killed there.
 #
 #   night.sh root@server:/root/chief/devices/harness-pro/training [decisions.jsonl]
+#
+# With no file it takes Chief's own, and keeps the line beside it, in night.log: a line a night, and none of their words.
 set -euo pipefail
+umask 077
 
 stop() { echo "night: $1" >&2; exit 1; }
 
@@ -37,7 +41,11 @@ trap cut_short EXIT
 trap 'exit 130' INT TERM HUP
 
 ended=0
-there "home/venv/bin/python nightly.py people/$person --zone '$zone' ; ended=\$? ; rm -rf people/$person/work ; exit \$ended" < "$decisions" || ended=$?
+line=$(there "home/venv/bin/python nightly.py people/$person --zone '$zone' ; ended=\$? ; rm -rf people/$person/work ; exit \$ended" < "$decisions") || ended=$?
+if [ -n "$line" ]; then
+  echo "$line"
+  [ -n "${2:-}" ] || echo "$(date +%F) $line" >> "$(dirname "$decisions")/night.log"
+fi
 # 255 is ssh's own: it may be running there still.
 [ "$ended" -eq 255 ] && exit 255
 trap - EXIT

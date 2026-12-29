@@ -308,6 +308,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `rules.md`: the rules that hold, for the person to read and change; `rules.was`: how Chief wrote it last | with each | 8 KB | replaced |
 | `settings.jsonl`: each Pro's loudness, by a digest of its mac | as they ask for another | 120 bytes each | kept |
 | `decisions.jsonl`: each decision, the pick, the person's call and what came of it | as it opens, is made and ends | about 3.5 KB each | kept: Chief learns from it. `harness chief forget` |
+| `night.log`: how often recalling and the trained model had the person's call, and which is used | by `training/night.sh`, each night | 100 bytes a night | kept: it has none of their words |
 | `talk.jsonl`: what was said, both ways | each turn of talk | 1 KB a turn | 30 days |
 | `steps/<day>.jsonl`, past 50 MB `<day>.1.jsonl` and on: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken | about 100 MB a busy day | 7 days, and the oldest first past 500 MB |
 | `marks.jsonl`: the steps the person marked right or wrong, and why, each with the step itself | when they do | about 20 KB each | kept, with `decisions.jsonl` |
@@ -552,16 +553,15 @@ times of 51, and the look's pick 24: 14 calls that only it had right, against 3 
 - Every decision they take is one more, through Chief or at a keyboard, on every computer of theirs.
 
 **Each night**, by hand for now, a model of their own learns to give their call: a LoRA adapter per person, never mixed
-([how](../training/README.md)). It is what the pick is made with once it is right more often than recalling is.
+([how](../training/README.md)). It is held against recalling on the newest calls, which neither has seen, and is what the
+pick is made with only once it is surely better there (the exact paired test, p 0.05 or less). `night.log` has a line of each.
 
 - It is asked with what was known when the decision opened, as it stood before they answered: kind, day and hour,
   question, options, facts, and what Chief said. Never with `pick`, which it would copy.
 - It answers with `call`. `later`, `moved_on` and an answer that is none of the options teach it nothing.
 - The newest fifth is never trained on. A call from before Chief, brought in, says `"imported": true`: it trains, and is
   never in that fifth.
-- A new adapter is used only when it is right more often on that fifth than the one in use, than the same model with the 16
-  past calls beside each question, than `pick`, and than always the first or the most common option. Under 20 decisions
-  there, nothing is trained and no share is told.
+- Under 20 decisions in that fifth nothing is trained, and recalling goes on.
 
 ## Trying it
 

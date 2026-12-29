@@ -19,7 +19,10 @@ with open({asked!r}, "a") as file:
     file.write(json.dumps(sys.argv[1:]) + chr(10))
 if os.path.exists({off!r}):
     sys.exit(255)
-sys.exit(subprocess.Popen(["bash", "-c", sys.argv[-1]], start_new_session=True).wait())
+there = subprocess.Popen(["bash", "-c", sys.argv[-1]], start_new_session=True, stdout=subprocess.PIPE)
+for line in there.stdout:
+    sys.stdout.buffer.write(line)
+sys.exit(there.wait())
 """
 # As nightly.py does it: a copy of its own, one line at its end, and gone also when it is told to stop.
 NIGHTLY = """
@@ -80,8 +83,21 @@ class Night(unittest.TestCase):
         self.assertRegex(told["asked"][2], r"^[A-Z]\w+(/\w+)*$")
         self.assertFalse((self.theirs / "work").exists())
         self.assertEqual(self.log.read_bytes(), before)
+        kept = self.log.with_name("night.log")
+        self.assertRegex(kept.read_text(), r"^\d{4}-\d\d-\d\d \{.*\}\n$")
+        self.assertEqual(kept.stat().st_mode & 0o077, 0)
+        self.night("again")
+        self.assertEqual(len(kept.read_text().splitlines()), 2)
         # Their words are in no command: a server lists those to everyone on it.
         self.assertNotIn("Lantern", self.asked.read_text())
+
+    def test_a_file_of_ones_own_gets_no_line_beside_it(self):
+        calls = self.root / "calls" / "calls.jsonl"
+        calls.parent.mkdir()
+        made_up.write(calls, count=5)
+        code, out, _ = self.night("recalled", f"root@server:{self.server}", str(calls))
+        self.assertEqual((code, json.loads(out)["did"], [path.name for path in calls.parent.iterdir()]), (0, "recalled", ["calls.jsonl"]))
+        self.assertFalse(self.log.with_name("night.log").exists())
 
     def test_a_night_that_fails_is_a_failure_here(self):
         code, out, _ = self.night("failed")

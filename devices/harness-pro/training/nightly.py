@@ -1,9 +1,11 @@
-"""One person's night: learn from their decisions, and use what was learned only where it is right more often.
+"""One person's night: learn from their decisions, and say what Chief's pick is to be made with: recalled, by their past calls
+beside the question, or trained, once that is better on the newest calls, which neither has seen.
 
     nightly.py people/dee --zone Asia/Ho_Chi_Minh < decisions.jsonl
 
-The folder is that person's alone. It keeps `adapter`, the one in use, and `runs.jsonl`, a line for each run. The
-decisions come in by standard input: the run works on its own copy, which is gone when it ends, however it ends.
+The folder is that person's alone. It keeps `adapter`, the best that was trained, and `runs.jsonl`, a line for each run. The
+decisions come in by standard input: the run works on its own copy, which is gone when it ends, however it ends. It prints
+one line, with none of their words.
 """
 
 import argparse
@@ -21,10 +23,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from dataset import read, split
-from score import ENOUGH
+from score import CHIEF, ENOUGH, RECALLED, beside, luck
 
 HERE = Path(__file__).parent
 MINUTES = 180
+# How sure the paired test has to be that trained is better: what is used now needs no server and is always up to date.
+SURE = 0.05
 FREE_GB = 5
 
 
@@ -87,17 +91,23 @@ def use(new, folder):
             shutil.rmtree(old)
 
 
+def is_better(ours, theirs):
+    """By the calls that only one of them had right."""
+    only_ours, only_theirs = (sum(pair == kind for pair in zip(ours, theirs)) for kind in (("1", "0"), ("0", "1")))
+    return only_ours > only_theirs and luck(only_ours, only_theirs) <= SURE
+
+
 def learn(folder, zone, base, run=script):
     """What was done, and its numbers."""
     work, adapter = folder / "work", folder / "adapter"
-    decisions = work / "decisions.jsonl"
+    decisions, before = work / "decisions.jsonl", last(folder / "runs.jsonl")
     questions, _ = read(decisions)
     train, held = split(questions)
-    did = {"answered": len(questions), "trained": len(train), "held": len(held)}
+    did = {"answered": len(questions), "learned": len(train), "held": len(held), "used": before.get("used", RECALLED)}
     if len(held) < ENOUGH:
-        return {"did": f"not enough yet, {len(held)} of {ENOUGH} held out", **did}
+        return {"did": f"not enough yet, {len(held)} of {ENOUGH} calls held out", **did}
     did["of"] = hashlib.sha256(json.dumps([base, [(question.id, question.call) for question in questions]]).encode()).hexdigest()[:16]
-    if last(folder / "runs.jsonl").get("of") == did["of"]:
+    if before.get("of") == did["of"]:
         return {"did": "nothing new", **did}
     if shutil.disk_usage(folder).free < FREE_GB * 1e9:
         raise Stopped(f"less than {FREE_GB} GB free")
@@ -106,13 +116,19 @@ def learn(folder, zone, base, run=script):
     options = ["--base", base] if base else []
     run("train.py", decisions, "--zone", zone, "--out", new, *options, work=work)
     adapters = [new, *([adapter] if adapter.exists() else [])]
-    scored = json.loads(run("score.py", decisions, "--zone", zone, "--json", *(part for one in adapters for part in ("--adapter", one)), work=work).splitlines()[-1])
-    right = {"new": scored["right"].pop(str(new)), "in use": scored["right"].pop(str(adapter), None), **scored["right"]}
-    did |= {"held": scored["held"], "right": right}
-    if scored["held"] >= ENOUGH and right["new"] > max(count for name, count in right.items() if name != "new" and count is not None):
+    scored = json.loads(run("score.py", decisions, "--zone", zone, "--recalled", "--json", *(part for one in adapters for part in ("--adapter", one)), work=work).splitlines()[-1])
+    marks = {"new": scored["marks"].pop(str(new)), "before": scored["marks"].pop(str(adapter), None), **scored["marks"]}
+    right = {name: mark.count("1") for name, mark in marks.items() if mark is not None}
+    if scored["held"] < ENOUGH:
+        return {"did": f"not enough yet, {scored['held']} of {ENOUGH} calls that no adapter has seen", **did}
+    # The best that was trained is kept, whether it is used or not. Always the first and the most common option need no model.
+    is_kept = right["new"] > max(count for name, count in right.items() if name not in ("new", CHIEF, RECALLED))
+    if is_kept:
         use(new, folder)
-        return {"did": "the new one is in use", **did}
-    return {"did": "nothing changed: the new one is not right more often", **did}
+    trained = "new" if is_kept or not marks["before"] else "before"
+    used = "trained" if (is_kept or marks["before"]) and is_better(marks[trained], marks[RECALLED]) else RECALLED
+    compared = f"{RECALLED} {right[RECALLED]}, trained {right[trained]} of the same {scored['held']} calls ({beside(marks[trained], marks[RECALLED])})"
+    return {**did, "did": compared, "held": scored["held"], "right": right, "kept": is_kept, "used": used}
 
 
 def night(folder, zone, base=None, decisions=sys.stdin.buffer, minutes=MINUTES, run=script):
@@ -138,17 +154,18 @@ def night(folder, zone, base=None, decisions=sys.stdin.buffer, minutes=MINUTES, 
                 signal.signal(signal.SIGTERM, signal.SIG_IGN)
                 shutil.rmtree(work, ignore_errors=True)
     except (Stopped, KeyboardInterrupt) as why:
-        did, failed = {"did": f"nothing changed: {why or 'stopped'}"}, True
+        did, failed = {"did": f"nothing changed, {why or 'stopped'}"}, True
     except Exception as error:
         # Its name and place alone: its message may hold a person's words.
         at = error.__traceback__
         while at.tb_next:
             at = at.tb_next
-        did, failed = {"did": f"nothing changed: {type(error).__name__} at {Path(at.tb_frame.f_code.co_filename).name}:{at.tb_lineno}"}, True
-    line = json.dumps({"at": f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}", **did, "minutes": round((time.monotonic() - began) / 60, 1)})
+        did, failed = {"did": f"nothing changed, {type(error).__name__} at {Path(at.tb_frame.f_code.co_filename).name}:{at.tb_lineno}"}, True
+    # A night that failed changes nothing: what was used is used.
+    did.setdefault("used", last(folder / "runs.jsonl").get("used", RECALLED))
     with open(folder / "runs.jsonl", "a") as runs:
-        runs.write(line + "\n")
-    print(line)
+        runs.write(json.dumps({"at": f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}", **did, "minutes": round((time.monotonic() - began) / 60, 1)}) + "\n")
+    print(f"{did['did']}: {did['used']} is used")
     return 1 if failed else 0
 
 
