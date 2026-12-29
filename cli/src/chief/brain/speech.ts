@@ -273,7 +273,7 @@ export function whichSaid(names: string[], tongue: Tongue): string {
 export function crowdSaid(n: number, order: string, tongue: Tongue): string {
   const what = order.trim().replace(/[.!?…]+$/, '').replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase()), count = COUNTS[tongue][n] ?? String(n)
   const short = what.length <= 80 ? what : ''
-  return tongue === 'vi' ? `Cả ${count}, ${short || 'gửi luôn'} nhé?` : `All ${count}, ${short || 'send it'}?`
+  return tongue === 'vi' ? `Cả ${count}, ${short || 'gửi luôn'} nhé?` : `${n === 2 ? 'Both' : `All ${count}`}, ${short || 'send it'}?`
 }
 /** The agent that may know, offered: a yes to this asks it. */
 export const askSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `Hỏi ${who} nhé?` : `Shall I ask ${who}?`
@@ -283,7 +283,7 @@ export function lostSaid(who: string[], isAnswer: boolean, tongue: Tongue): stri
   return tongue === 'vi' ? `[sorry] ${isAnswer ? 'Câu trả lời' : 'Lời nhắn'} cho ${names} chưa tới nơi. Gửi lại nhé?` : `[sorry] Your ${isAnswer ? 'answer' : 'word'} to ${names} did not arrive. Send it again?`
 }
 /** Whether they want that told to [who], in their own words where those are short. */
-export const tellSaid = (who: string, words: string, tongue: Tongue): string => { const what = words.replace(/[.!?…]+$/, ''), short = what.length <= 60 ? `: ${what}` : ''; return tongue === 'vi' ? `[curious] Nói ${who}${short} nhé?` : `[curious] Shall I tell ${who}${short}?` }
+export const tellSaid = (who: string, words: string, tongue: Tongue): string => { const what = words.replace(/[.!?…]+$/, '').replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase()), short = what.length <= 60 ? `: ${what}` : ''; return tongue === 'vi' ? `[curious] Nói ${who}${short} nhé?` : `[curious] Shall I tell ${who}${short}?` }
 const VERB = /^(?:add|allow|ask|begin|bring|build|buy|change|check|clean|close|continue|copy|cut|delay|delete|deploy|do|double|drop|finish|fix|give|go|hold|keep|leave|let|make|merge|move|open|pause|pay|pick|play|post|publish|put|raise|remove|rename|replace|restart|run|save|send|set|share|ship|show|skip|start|stay|stop|swap|switch|take|test|try|turn|use|wait|write)(?= |$)/i
 /** Chief's own view, by code: what it would pick, and why. Both were written as the decision was opened. Undefined when they are in
  *  another language than theirs. */

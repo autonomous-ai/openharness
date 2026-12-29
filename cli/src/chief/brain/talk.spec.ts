@@ -1317,8 +1317,10 @@ describe('how loud it is', () => {
     expect((await say('louder')).text).toBe('Louder now.')
     expect((await say('get louder')).text).toBe('Louder now.')
     expect(devices.level).toBe(8)
-    mind = async () => ((await delivery.tell(talk.turn(), { agents: [loader.name], message: 'Turn it up a bit.', words: 'tell the loader to turn it up a bit' })).ok ? '-' : 'Which one?')
-    expect((await say('tell the loader to turn it up a bit')).text).toMatch(wentTo('Loader'))
+    // "The loader" may be a thing: they are asked.
+    expect((await say('tell the loader to turn it up a bit')).text).toBe('Shall I tell Loader: turn it up a bit?')
+    expect((await say('yes')).text).toMatch(wentTo('Loader'))
+    expect(devices.sends).toMatchObject([{ agentId: loader.id, text: expect.stringMatching(/^Turn it up a bit\./) }])
     expect(devices.level).toBe(8)
   })
 

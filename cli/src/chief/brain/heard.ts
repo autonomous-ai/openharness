@@ -238,7 +238,7 @@ export function nearest(options: string[], words: string): number | undefined {
 const BEGINS = new Set(('add allow always ask before begin bring build buy call cancel change check choose clean close come continue copy create cut delay delete deploy do don double drop finish fix follow get give go hide hold increase just keep leave let limit '
   + 'lower make merge move never not only open pause pay pick play post publish put raise reduce release remove rename replace restart return roll run save say send set share ship show skip start stop swap switch take tell test try turn undo update use wait write yes no but if when once until unless after with without for '
   + 'instead rather either neither both all none half except '
-  + 'để đợi chờ làm dùng bỏ giữ chỉ không đừng mở đóng xoá xóa thêm sửa đổi chuyển gửi bật tắt dừng chạy thử nhưng nếu khi sau trước cho cả lấy chọn hoãn dời viết đăng tạm cứ thôi').split(' '))
+  + 'ừ vâng dạ được để đợi chờ làm dùng bỏ giữ chỉ không đừng mở đóng xoá xóa thêm sửa đổi chuyển gửi bật tắt dừng chạy thử nhưng nếu khi sau trước cho cả lấy chọn hoãn dời viết đăng tạm cứ thôi').split(' '))
 /** "I'd rather wait", "we should keep it": said of oneself, and a choice all the same. */
 const WANTS = /^(?:(?:i|we) (?:want|d rather|would rather|rather|d prefer|prefer|need|d like|would like|say|choose|pick|ll take|vote for|should|d (?:keep|wait|leave|open|go|do))|let s|(?:anh|em|chị|tôi|mình) (?:muốn|chọn|thích)) /u
 /** It says how something is, and not what should be done with it. */

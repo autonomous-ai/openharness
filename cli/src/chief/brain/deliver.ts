@@ -53,6 +53,8 @@ export interface Turn {
   wish?: string
   /** Aborted by a cut-in: nothing more is sent. */
   signal: AbortSignal
+  /** They only paused, and may go on: nothing is sent, decided or kept on it. */
+  isGuess?: boolean
   /** What the deliveries of this turn answered, in order. */
   sent: Sent[]
   /** The same thing asked for twice in a turn is done once (a session that died and was asked again). */
@@ -136,6 +138,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
   /** Why nothing may be sent now, or the person's own words for it. */
   const theirs = (turn: Turn | undefined, words: string): { ok: true; turn: Turn; words: string } | { ok: false; why: string } => {
     if (!turn || turn.signal.aborted) return { ok: false, why: 'Nobody is talking to you now, so nothing was sent.' }
+    if (turn.isGuess) return { ok: false, why: 'They have not finished speaking, so nothing was sent.' }
     if (takenBack(turn.heard)) return { ok: false, why: `They took it back: "${turn.heard}". Nothing was sent.` }
     const quoted = theirWords(turn.heard, words) ?? (turn.earlier ? theirWords(turn.earlier, words) : undefined)
     return quoted === undefined ? { ok: false, why: `They did not say that, so nothing was sent. words is a part of what they just said: "${turn.heard}"` } : { ok: true, turn, words: quoted }
@@ -194,8 +197,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
         .map((agent) => send(turn, agent, same?.find((one) => one.agent === agent)?.text ?? (onScreen(agent) && alone ? first : answerText(d, first, heard)), { decision: d.id, ...(!asked && { name: true as const }) })))
       const reason = why ? theirWords(turn.heard, why) : undefined
       // "Yes, but not on Friday" goes in their own words, and is the yes all the same to who counts what they chose.
-      const led = picked === null && asked ? /^\s*(\p{L}+)[\s,.!–-]/u.exec(heard)?.[1] : undefined, choice = led && isYesOrNo(led) ? understood(d, led, turn.put, turn.before, turn.isBack) : undefined
-      const call = picked ?? (typeof choice === 'object' && choice.sure ? choice.option : null)
+      const led = picked === null && asked && !turn.question ? [/^[^,.;!?…]+/u.exec(heard)?.[0] ?? '', /^\s*(\p{L}+)(?=[\s,.!–-])/u.exec(heard)?.[1] ?? ''] : []
+      const call = picked ?? led.flatMap((words, at) => { const choice = words && (at === 0 || isYesOrNo(words)) ? understood(d, words, turn.put, turn.before, turn.isBack) : undefined; return typeof choice === 'object' && choice.sure ? [choice.option] : [] })[0] ?? null
       decisions.called(d.id, { call, words: heard, ...(reason && { reason }), sent: sent.map(({ name: _, text: __, decision: ___, id: ____, ...one }) => one) })
       turn.onSent?.(words)
       return { ok: true, sent }

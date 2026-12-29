@@ -390,12 +390,38 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
     expect(await say('did Mail stop')).toMatch(/Mail/)
     expect(await say('did Lamps get it')).toBe('Yes, Lamps has it.')
     expect(await say('did Lamps wait')).toBe("Lamps has it, and hasn't written since.")
-    // Of three at once they are asked first.
+    // Of two or more at once they are asked first.
+    expect(await say('tell Site and Docs to stop until tomorrow')).toBe('Both, stop until tomorrow?')
+    expect(await say('no')).toBe('Okay.')
     expect(await say('tell Site, Docs and Shop to stop until tomorrow')).toBe('All three, stop until tomorrow?')
     expect(devices.sends).toHaveLength(2)
     expect(await say('yes')).toMatch(/^(?:Sent|Done|It is)/)
     expect(devices.sends).toHaveLength(5)
     expect(asked).toBe(1)
+  })
+
+  it('an order for one that is only heard alike, or that is only a wish, is asked about first', async () => {
+    reader.add('Mirror PM')
+    claims = 'The price page is live since ten.'
+    expect(await say('ask Mira to stop, and is the price page live')).toBe('Shall I tell Mirror PM: stop?')
+    expect(devices.sends).toEqual([])
+    expect(await say('yes')).toMatch(/Mirror PM.*The price page is live since ten\.$/)
+    expect(firsts()).toEqual(['Mirror PM: Stop.'])
+    expect(await say('I want Docs to stop')).toBe('Shall I tell Docs: stop?')
+    expect(await say('no')).toBe('Okay.')
+    for (const words of ['tell them to wait', 'ask them to stop', 'tell the team to stop']) await say(words)
+    expect(devices.sends).toHaveLength(1)
+  })
+
+  it('a choice with a limit goes in their own words, and is that choice to who counts them', async () => {
+    for (const [words, options, call] of [['Yes, but not on Friday.', ['Yes, open it', 'Keep it closed'], 0], ['Ừ mở đi, nhưng đừng mở vào thứ Sáu.', ['Mở', 'Chưa mở'], 0], ['No, not before the euros are tested.', ['Yes, open it', 'Keep it closed'], 1], ['Wait until Monday.', ['Yes, open it', 'Keep it closed'], null]] as const) {
+      const d = decisions.add({ kind: 'design', agent: site.id, message: reader.write(site, 'agent', 'Open it?').n, question: 'Open it?', options: [...options], facts: [], spoken: options[0] === 'Mở' ? 'Mở luôn chứ?' : 'Open it?', pick: 0, why: 'x', yes: 0, no: 1 })
+      talk.line({ touch: 'next', decision: d.id })
+      await devices.says()
+      await say(words)
+      expect(decisions.get(d.id), words).toMatchObject({ how: 'said', call })
+      expect(devices.sends.at(-1)!.text.startsWith(`${words.replace(/\.$/, '')}`), words).toBe(true)
+    }
   })
 
   it('and what they decided is told by code: their last call', async () => {
