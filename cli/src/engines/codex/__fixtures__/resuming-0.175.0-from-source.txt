@@ -1,0 +1,8 @@
+
+  >_ OpenAI Codex (v0.175.0)
+     loading
+  [2mResuming session…[0m
+
+[1m›[0m [2mAsk Codex to do anything[0m
+
+  ? for shortcuts

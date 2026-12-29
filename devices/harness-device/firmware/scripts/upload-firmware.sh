@@ -4,10 +4,16 @@
 # (cli/src/cable/fwPush.ts).
 #
 # Usage:
+#   bash scripts/upload-firmware.sh --dry-run    # build into a fresh build-dryrun/, print the version and sha256,
+#                                                # and record them for the publish; nothing is uploaded
 #   bash scripts/upload-firmware.sh              # auto-bump (0.1.2 -> 0.1.3; 0.1.99 -> 0.2.1)
 #   bash scripts/upload-firmware.sh 0.2.0        # release an explicit version, higher than the published one
 #   bash scripts/upload-firmware.sh --no-build   # skip the build, upload build-prod/'s image
 #   bash scripts/upload-firmware.sh --no-commit  # deprecated no-op (version is no longer git-tracked)
+#   bash scripts/upload-firmware.sh --repoint X.Y.Z [--dry-run] [--sha256 HEX]
+#       # for a bad release: point the commander entry back at an image this dial published earlier, checked and read
+#       # back (devices/firmware-release/repoint.py, the Pro's tool's too). It stops more dials from taking the bad
+#       # version; one already on it stays. The next release then bumps from the highest image in harness/esp32/bin/.
 #   GCS_BUCKET=other-bucket bash scripts/upload-firmware.sh   # env overrides (see below)
 #
 # The CURRENT version is read from the remote metadata.json on GCS (single source of truth) and the
@@ -17,17 +23,25 @@
 # the published one stops the upload. Steps: (1) resolve+bump version, (2) idf.py build, (3) upload .bin +
 # merge metadata.json to GCS. Built or --no-build, the upload stops unless the image's app version is the one
 # being published.
+# The upload sends only what its build dry run built (#5524, devices/firmware-release/dry_run_record.py): builds are
+# reproducible (CONFIG_APP_REPRODUCIBLE_BUILD), a build --dry-run from a clean tree records {board, version, commit,
+# sha256, at}, the commit and time from before its build, and the upload, from a clean tree, built or --no-build,
+# refuses unless that record is of this version and commit, made since HEAD last moved, with this image's sha256.
+# --dry-run --no-build records nothing. No flag skips it.
 # Prereqs: `gcloud storage` authenticated (gcloud auth) with WRITE access to the bucket; the bucket/objects
-# must be public-read so devices can download without credentials. `idf.py` on PATH (or IDF_PATH set).
+# must be public-read so devices can download without credentials. ESP-IDF 5.5.4 at ~/esp/esp-idf-5.5.4 (IDF_DIR).
 set -euo pipefail
 
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"    # devices/harness-device/firmware
+# The real path, never one through a symlink (macOS's /tmp is one): IDF maps only the build's real paths out of the
+# image (-fdebug-prefix-map), so a build at a linked path keeps that path in it, and one commit builds other bytes.
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"    # devices/harness-device/firmware
 VER_FILE="$HERE/version.txt"
 # A DEDICATED release build dir, so publishing never clobbers the interactive `build/` dir — both stay
 # warm (with ccache, near-instant rebuilds). Override BUILD_DIR via env if needed.
-BUILD_DIR_FROM_ENV="${BUILD_DIR:-}"
 BUILD_DIR="${BUILD_DIR:-$HERE/build-prod}"
 BIN="$BUILD_DIR/interns_commander.bin"
+# The toolchain, as the Pro's script pins it: one commit builds one image only with one ESP-IDF.
+IDF_DIR="${IDF_DIR:-$HOME/esp/esp-idf-5.5.4}"
 
 # --- GCS config (all overridable via env) ---
 GCS_BUCKET="${GCS_BUCKET:-s3-autonomous-upgrade-3}"
@@ -76,14 +90,45 @@ next_firmware_version() {
 NEW_VER=""
 DO_BUILD=1
 DO_COMMIT=1
-for arg in "$@"; do
-  case "$arg" in
+DRY=0
+REPOINT=""; REPOINT_ARGS=(); NEXT_TEST=""
+while [ $# -gt 0 ]; do
+  case "$1" in
     --no-build)  DO_BUILD=0 ;;
     --no-commit) DO_COMMIT=0 ;;   # deprecated no-op: version.txt is no longer committed
-    -*)          echo "error: unknown flag '$arg'" >&2; exit 1 ;;
-    *)           NEW_VER="$arg" ;;
+    --repoint)   [ -n "${2:-}" ] && [ -z "$REPOINT" ] || { echo "error: --repoint takes one X.Y.Z" >&2; exit 1; }
+                 REPOINT="$2"; shift ;;
+    --dry-run)   DRY=1 ;;
+    --sha256)    [ -n "${2:-}" ] && ! printf '%s\n' ${REPOINT_ARGS[@]+"${REPOINT_ARGS[@]}"} | grep -qx -- --sha256 \
+                   || { echo "error: --sha256 takes one sha256" >&2; exit 1; }
+                 REPOINT_ARGS+=(--sha256 "$2"); shift ;;
+    --next-test) [ -n "${2:-}" ] || exit 1; NEXT_TEST="$2"; shift ;;   # hidden, offline tests: the next version
+    -*)          echo "error: unknown flag '$1'" >&2; exit 1 ;;
+    *)           NEW_VER="$1" ;;
   esac
+  shift
 done
+# The one helper both boards' tools share for the repoint and for the highest version published in a board's bin/.
+REPOINT_PY="$HERE/../../firmware-release/repoint.py"
+# The one check before each versioned upload (#5413): the same bytes already there skip, other bytes stop.
+PUT_ONCE="$HERE/../../../scripts/gcs_put_once.py"
+# And the one that ties the upload to its build dry run (#5524), the Pro's tool's too.
+RECORD_PY="$HERE/../../firmware-release/dry_run_record.py"
+if [ -z "$REPOINT" ] && [ ${#REPOINT_ARGS[@]} -gt 0 ]; then
+  echo "error: --sha256 goes with --repoint" >&2; exit 1
+fi
+[ -z "$REPOINT" ] || [ "$DRY" -eq 0 ] || REPOINT_ARGS+=(--dry-run)
+if [ -n "$REPOINT" ] && { [ -n "$NEW_VER$NEXT_TEST" ] || [ "$DO_BUILD" -eq 0 ]; }; then
+  echo "error: --repoint takes only --dry-run and --sha256" >&2; exit 1
+fi
+# The helper writes the one manifest and key, and lists the one folder, of its own table: never a staging copy named
+# by an override, so a repoint with one set stops rather than rewrite production.
+if [ -n "$REPOINT" ]; then
+  [ "${METADATA_PATH:-harness/esp32/ota/metadata.json}" = harness/esp32/ota/metadata.json ] \
+    || { echo "error: --repoint ignores METADATA_PATH: unset it" >&2; exit 1; }
+  [ "${OTA_KEY:-commander}" = commander ] || { echo "error: --repoint ignores OTA_KEY: unset it" >&2; exit 1; }
+  [ -z "${GCS_PATH:-}" ] || { echo "error: --repoint ignores GCS_PATH: unset it" >&2; exit 1; }
+fi
 
 # --- GCS client: `gcloud storage`, and only `gcloud storage` ---
 # gsutil was retired from this repo on 2026-09-17. It is a standalone Python tool that only
@@ -94,28 +139,36 @@ done
 command -v gcloud >/dev/null 2>&1 || { echo "error: gcloud not found — install/authenticate the gcloud SDK" >&2; exit 1; }
 gcloud storage --help >/dev/null 2>&1 || { echo "error: this gcloud is too old for 'gcloud storage' — update the gcloud SDK" >&2; exit 1; }
 
-# Restore version.txt (if we bumped it) and clean temp files when the release doesn't finish — so a
-# failed or interrupted run (e.g. build error, Ctrl-C) doesn't leave version.txt advanced with nothing published.
-# It gets back the exact bytes it held before the run (#5110), not the published version bumped from: a stale
-# local one stays stale, and its newline or CRLF stay as they were. One the run created is removed.
+# A repoint builds, writes and uploads no image, and never reads version.txt: the helper does all of it.
+if [ -n "$REPOINT" ]; then
+  exec python3 -I "$REPOINT_PY" repoint circle "$REPOINT" ${REPOINT_ARGS[@]+"${REPOINT_ARGS[@]}"}
+fi
+
+# Restore version.txt (if we bumped it), clean temp files and give back the release lock at the end of every run.
+# version.txt only stamps the build: a failed or interrupted run (e.g. build error, Ctrl-C) never leaves it advanced
+# with nothing published, and a published one leaves the tree clean for the next publish (#5524). It gets back the
+# exact bytes it held before the run (#5110), not the published version bumped from: a stale local one stays stale,
+# and its newline or CRLF stay as they were. One the run created is removed.
 # Every name it reads is set here first: one exported in the caller's shell is not the run's to restore or delete.
-VER_SAVED=""; VER_SNAP=""; PUBLISHED=0; SRC=""; DST=""; REMOTE_BIN=""; DESCRIBE_ERR=""; BUILD_LOG=""
+VER_SAVED=""; VER_SNAP=""; ENTRY=""; BUILD_LOG=""; LOCKED=0; DONE=0
 cleanup() {
   local rc=$?
   # Only a change is undone: a stop before the bump's write, or a write refused (a read-only version.txt, whose
-  # put-back would fail too and end cleanup() under set -e), leaves version.txt unwritten.
-  if [ -n "${VER_SAVED:-}" ] && [ "${PUBLISHED:-0}" -ne 1 ]; then
+  # put-back would fail too and end cleanup() under set -e), leaves version.txt unwritten. Said unless the run got
+  # to its end (DONE): a stop, a failure or an interrupt.
+  if [ -n "${VER_SAVED:-}" ]; then
     if [ "$VER_SAVED" = absent ]; then
       if [ -e "$VER_FILE" ]; then
         rm -f "$VER_FILE"
-        echo ">> removed version.txt, which the run created (release did not complete)" >&2
+        [ "$DONE" -eq 1 ] || echo ">> removed version.txt, which the run created (release did not complete)" >&2
       fi
     elif ! cmp -s "$VER_SAVED" "$VER_FILE"; then
       cat "$VER_SAVED" > "$VER_FILE"
-      echo ">> restored version.txt as it was before the run (release did not complete)" >&2
+      [ "$DONE" -eq 1 ] || echo ">> restored version.txt as it was before the run (release did not complete)" >&2
     fi
   fi
-  rm -f "${VER_SNAP:-}" "${SRC:-}" "${DST:-}" "${REMOTE_BIN:-}" "${DESCRIBE_ERR:-}" "${BUILD_LOG:-}"
+  rm -f "${VER_SNAP:-}" "${ENTRY:-}" "${BUILD_LOG:-}"
+  [ "$LOCKED" -eq 0 ] || python3 -I "$RECORD_PY" unlock circle $$ || true
   return $rc
 }
 trap cleanup EXIT
@@ -153,9 +206,17 @@ print(cur)'
 # Cache-Control: no-cache, as devices/harness-pro's script reads it: a cached copy names an older version, and
 # step 3's generation check guards only the manifest write, not the version bumped from here.
 META_URL="${GCS_PUBLIC_BASE_URL%/}/${METADATA_PATH#/}"
-MANIFEST="$(curl -q -fsSL -H 'Cache-Control: no-cache' "$META_URL")" \
-  || { echo "abort: cannot read $META_URL: curl failed (its error is above)" >&2; exit 1; }
+if [ -n "$NEXT_TEST" ]; then MANIFEST="$(cat "$NEXT_TEST")"
+else
+  MANIFEST="$(curl -q -fsSL -H 'Cache-Control: no-cache' "$META_URL")" \
+    || { echo "abort: cannot read $META_URL: curl failed (its error is above)" >&2; exit 1; }
+fi
 CUR="$(printf '%s' "$MANIFEST" | python3 -I -c "$CUR_PY" "$OTA_KEY" "$META_URL")" || exit 1
+# The version a repoint stepped back from (#5361), "" when there is none: no release takes it again.
+WITHDRAWN="$(printf '%s' "$MANIFEST" | python3 -I -c 'import json,re,sys
+e=(json.load(sys.stdin).get(sys.argv[1]) or {}); w=e.get("withdrawn", [])
+if not isinstance(w,list) or not all(isinstance(v,str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",v) for v in w): sys.exit("abort: %s withdrawn %r is not a list of X.Y.Z" % (sys.argv[1], w))
+print(max(w, key=lambda v: tuple(map(int, v.split(".")))) if w else "")' "$OTA_KEY")" || exit 1
 PREV="$CUR"   # the published entry's version, empty when absent: step 3 checks the bucket still says it
 if [ -n "$CUR" ]; then
   echo ">> current published version (from metadata.json): $CUR"
@@ -166,7 +227,13 @@ fi
 if [ -n "$NEW_VER" ]; then
   VER="$NEW_VER"                                   # explicit version wins
 else
-  VER="$(next_firmware_version "$CUR")"
+  # Bumped from the highest of CUR and the version a repoint withdrew (#5361), so a build folder still holding the bad
+  # image never publishes it again; a build also counts the highest image in the bucket's bin/, where the bad version
+  # stays published and is never built or overwritten again. A --no-build run does not list bin/: it publishes the image
+  # a lost manifest race left there, under its own version (#5051).
+  LIST=(--no-list); [ "$DO_BUILD" -eq 0 ] || LIST=()
+  BASE="$(python3 -I "$REPOINT_PY" next-base circle ${LIST[@]+"${LIST[@]}"} "$CUR" "$WITHDRAWN")" || exit 1
+  VER="$(next_firmware_version "$BASE")"
 fi
 
 [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "error: version '$VER' must look like X.Y.Z" >&2; exit 1; }
@@ -177,6 +244,20 @@ fi
 if [ -n "$PREV" ] && ! python3 -I -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); sys.exit(v(sys.argv[1]) <= v(sys.argv[2]))' "$VER" "$PREV"; then
   echo "abort: version $VER is not higher than the published $PREV; to roll back, publish the older code under a higher version" >&2
   exit 1
+fi
+if [ -n "$WITHDRAWN" ] && ! python3 -I -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); sys.exit(v(sys.argv[1]) <= v(sys.argv[2]))' "$VER" "$WITHDRAWN"; then
+  echo "abort: $VER is not above $WITHDRAWN, and $WITHDRAWN was withdrawn by a repoint: release a higher version" >&2
+  exit 1
+fi
+if [ -n "$NEXT_TEST" ]; then echo ">> next version: $VER"; exit 0; fi
+# A run that builds or uploads holds the dial's release lock to its exit, taken first, so a run started meanwhile in
+# this checkout (whose version.txt a build changes) is named as such; the lock notes HEAD and the time, which a dry
+# run's record keeps. Then the tree must be committed (#5524): what is built is a commit, and what is published only
+# the build of one. Both before version.txt is written.
+if [ "$DRY" -eq 0 ] || [ "$DO_BUILD" -eq 1 ]; then
+  python3 -I "$RECORD_PY" lock circle $$ || exit 1
+  LOCKED=1
+  python3 -I "$RECORD_PY" clean || exit 1
 fi
 if [ "$VER" != "$CUR" ]; then
   echo ">> version: $CUR -> $VER"
@@ -198,30 +279,37 @@ else
 fi
 
 # --- Step 2: build ---
+# A build dry run builds into a fresh folder of its own, so what it records is a clean build of the commit; the
+# publish rebuilds in BUILD_DIR, warm, and must come to the same bytes.
+if [ "$DRY" -eq 1 ] && [ "$DO_BUILD" -eq 1 ]; then
+  BUILD_DIR="$HERE/build-dryrun"
+  BIN="$BUILD_DIR/interns_commander.bin"
+  rm -rf "$BUILD_DIR"
+fi
 if [ "$DO_BUILD" -eq 1 ]; then
-  if ! command -v idf.py >/dev/null 2>&1; then
-    # Auto-source the ESP-IDF env from IDF_PATH or common install locations.
-    for cand in "${IDF_PATH:+$IDF_PATH/export.sh}" "$HOME/esp/esp-idf/export.sh" "$HOME/esp/v5.5/esp-idf/export.sh"; do
-      if [ -n "$cand" ] && [ -f "$cand" ]; then
-        export_log="$(mktemp)"
-        # shellcheck disable=SC1091
-        set +u
-        if . "$cand" >"$export_log" 2>&1; then
-          set -u
-          rm -f "$export_log"
-          break
-        fi
-        set -u
-        echo ">> warning: failed to source ESP-IDF env from $cand" >&2
-        sed 's/^/   /' "$export_log" >&2
-        rm -f "$export_log"
-      fi
-    done
-  fi
-  command -v idf.py >/dev/null 2>&1 || {
-    echo "error: idf.py not found. Source the ESP-IDF env first (. \$IDF_PATH/export.sh) or pass --no-build" >&2
+  # ESP-IDF 5.5.4 (IDF_DIR) only, by its own version file, as the Pro's script: one commit builds one image only with
+  # one toolchain, so an idf.py that happens to be on PATH, or another release at IDF_DIR, never builds a release.
+  python3 -I "$RECORD_PY" idf "$IDF_DIR" || exit 1
+  export_log="$(mktemp)"
+  # shellcheck disable=SC1091
+  set +u
+  if . "$IDF_DIR/export.sh" >"$export_log" 2>&1; then
+    set -u
+  else
+    set -u
+    echo "error: cannot source the ESP-IDF env from $IDF_DIR/export.sh:" >&2
+    sed 's/^/   /' "$export_log" >&2
+    rm -f "$export_log"
     exit 1
-  }
+  fi
+  rm -f "$export_log"
+  # The builds are reproducible (sdkconfig.defaults); a tool that reads it stamps the commit's time, not the clock's.
+  SOURCE_DATE_EPOCH="$(git -C "$HERE" log -1 --format=%ct)"
+  export SOURCE_DATE_EPOCH
+  # The build folder at its real path too, as HERE is: a BUILD_DIR given through a symlink is resolved.
+  mkdir -p "$BUILD_DIR"
+  BUILD_DIR="$(cd "$BUILD_DIR" && pwd -P)"
+  BIN="$BUILD_DIR/interns_commander.bin"
   # Build against a THROWAWAY sdkconfig, regenerated from sdkconfig.defaults on every release.
   #
   # A release must not inherit whatever config this machine happens to have. `sdkconfig` is gitignored and
@@ -248,6 +336,9 @@ if [ "$DO_BUILD" -eq 1 ]; then
   fi
   rm -f "$BUILD_LOG"
   BUILD_LOG=""
+  # Clean again, but the version.txt step 1 bumped: a file edited while it built may be in the image, and a restore
+  # after it leaves no reflog entry for the publish's check to see, so its record would pass a --no-build publish.
+  python3 -I "$RECORD_PY" built "$VER_FILE" || exit 1
 fi
 
 [ -f "$BIN" ] || { echo "error: $BIN not found — build first (drop --no-build)" >&2; exit 1; }
@@ -290,87 +381,45 @@ URL="${GCS_PUBLIC_BASE_URL%/}/${GCS_PATH#/}"
 NOCACHE='--cache-control=no-cache, no-store, must-revalidate'
 BIN_GS="gs://${GCS_BUCKET}/${GCS_PATH}"; META_GS="gs://${GCS_BUCKET}/${METADATA_PATH}"
 
-# Published the way devices/harness-pro's script does (#5051). The manifest is shared by every board, so
-# one that cannot be read stops the upload instead of starting from {} (which dropped the other boards'
-# keys and stopped their cable updates), and the write lands only on the generation it was read at. A
-# published <ver>.bin is never overwritten: identical bytes are accepted, so a rerun after a lost manifest
-# race finishes; different bytes stop the upload. This script's own copy: devices/ has no shared folder.
-# MERGE_PY: SRC -> DST with only data[key] set. CHECK_PY: every other key of SRC must be unchanged in DST.
-MERGE_PY='import json,sys
-src,dst,key,version,url,sha,size=sys.argv[1:8]
-try: data=json.load(open(src))
-except (OSError,ValueError) as e: sys.exit("abort: manifest is not valid JSON: %s" % e)
-if not isinstance(data,dict): sys.exit("abort: manifest is not a JSON object")
-data[key]={"version":version,"url":url,"sha256":sha,"size":int(size)}
-json.dump(data,open(dst,"w"),indent=2); open(dst,"a").write("\n")'
-CHECK_PY='import json,sys
-src,dst,key=sys.argv[1:4]
-a,b=json.load(open(src)),json.load(open(dst))
-if not isinstance(b,dict) or any(k != key and (k not in b or b[k] != v) for k,v in a.items()):
-    sys.exit("abort: merge changed or dropped a key other than %s" % key)'
-# SAME_PY SRC KEY PREV: the bucket copy's KEY version must be PREV, the one step 1 read publicly (#5068), as
-# devices/harness-pro's script checks: the generation match guards only against a write after our read, so
-# someone who published between step 1 and that read (an explicit higher version mid-build) would otherwise
-# be rolled back. Absent equals absent only (an empty PREV, a manifest without KEY, or none: {}).
-SAME_PY='import json,sys
-src,key,prev=sys.argv[1:4]
-v=json.load(open(src)).get(key)
-got=None if v is None else (v.get("version") if isinstance(v,dict) else v)
-show=lambda x: "absent" if x is None else "%r" % str(x)
-if got!=(prev or None):
-    sys.exit("abort: %s is %s in the bucket but %s publicly; someone published meanwhile. Re-run." % (key, show(got), show(prev or None)))'
+if [ "$DRY" -eq 1 ]; then
+  echo ">> DRY RUN: nothing is uploaded. $VER (sha256=$SHA, $SIZE bytes) would go to $BIN_GS"
+  [ "$DO_BUILD" -eq 0 ] || python3 -I "$RECORD_PY" write circle $$ "$VER" "$SHA"
+  DONE=1
+  exit 0
+fi
+# Only the image the build dry run built, before any bucket call.
+python3 -I "$RECORD_PY" check circle "$VER" "$SHA" || exit 1
 
-# gcs_generation gs://obj -> prints the generation, or 0 when the object does not exist; any other failure aborts.
-# Not-found is gcloud's own 404 only ("gs://<object> not found: 404.", or "HTTPError 404:" without a URL), never
-# any message that merely says "not found" or holds "404". stderr is kept apart: gcloud may print a notice
-# there after a describe that succeeded, and it is not part of the generation.
-gcs_generation() {
-  local out
-  if out="$(gcloud storage objects describe "$1" --format='value(generation)' 2>"$DESCRIBE_ERR")"; then
-    [[ "$out" =~ ^[0-9]+$ ]] || { echo "abort: cannot describe $1: generation '$out' is not a number" >&2; return 1; }
-    printf '%s' "$out"
-  elif grep -qE 'not found: 404\.|HTTPError 404:' "$DESCRIBE_ERR"; then echo 0
-  else echo "abort: cannot describe $1: $(cat "$DESCRIBE_ERR")" >&2; return 1; fi
-}
+# Published the way devices/harness-pro's script does (#5051, #5421). The manifest is shared by every board: it is
+# written only through scripts/gcs_manifest.py, which reads it at a generation, merges this board's entry, checks that
+# every other key is as read, and writes over that generation; another board's write in between is read again and kept.
+# One that cannot be read stops the upload instead of starting from {}. --held: the bucket's KEY must still be PREV,
+# the version step 1 read publicly (#5068), so someone who published meanwhile is never rolled back. A published
+# <ver>.bin is never overwritten: identical bytes are accepted, so a rerun after a stopped manifest write finishes;
+# different bytes stop the upload.
+MANIFEST_PY="$HERE/../../../scripts/gcs_manifest.py"
 
 echo ">> uploading firmware $VER ($SIZE bytes, sha256=$SHA)"
 echo "   dest: $BIN_GS"
-SRC="$(mktemp)"; DST="$(mktemp)"; REMOTE_BIN="$(mktemp)"; DESCRIBE_ERR="$(mktemp)"   # removed by cleanup() on EXIT
-BIN_GEN="$(gcs_generation "$BIN_GS")" || exit 1
-if [ "$BIN_GEN" != 0 ]; then
-  gcloud storage cp "$BIN_GS#$BIN_GEN" "$REMOTE_BIN" || { echo "abort: cannot fetch $BIN_GS#$BIN_GEN to compare" >&2; exit 1; }
-  REMOTE_SHA="$(shasum -a 256 "$REMOTE_BIN" | awk '{print $1}')"
-  REMOTE_SIZE="$(wc -c < "$REMOTE_BIN" | tr -d ' ')"
-  if [ "$REMOTE_SIZE" != "$SIZE" ] || [ "$REMOTE_SHA" != "$SHA" ]; then
-    echo "abort: $BIN_GS already exists with different bytes (bucket: $REMOTE_SIZE bytes, sha256=$REMOTE_SHA; local: $SIZE bytes, sha256=$SHA); a published image is never overwritten" >&2
-    exit 1
-  fi
-  echo "   $BIN_GS already exists with the same size and sha256: accepted, nothing uploaded"
-fi
+ENTRY="$(mktemp)"   # removed by cleanup() on EXIT
+# The board's entry, a fields change: these four are set and the versions repoints withdrew (#5361) stay.
+python3 -I -c 'import json,sys; v,u,h,n,f=sys.argv[1:6]; json.dump({"version":v,"url":u,"sha256":h,"size":int(n)},open(f,"w"))' \
+  "$VER" "$URL" "$SHA" "$SIZE" "$ENTRY"
 
 echo ">> merging manifest: $META_GS  (${OTA_KEY} = {version,url,sha256,size})"
-GEN="$(gcs_generation "$META_GS")" || exit 1
-if [ "$GEN" = 0 ]; then
-  echo "   (no existing metadata.json — creating a new one)"
-  printf '{}' > "$SRC"
-else
-  gcloud storage cp "$META_GS#$GEN" "$SRC" || { echo "abort: cannot fetch $META_GS#$GEN" >&2; exit 1; }
-fi
-python3 -I -c "$MERGE_PY" "$SRC" "$DST" "$OTA_KEY" "$VER" "$URL" "$SHA" "$SIZE" || exit 1
-python3 -I -c "$CHECK_PY" "$SRC" "$DST" "$OTA_KEY" || exit 1
-python3 -I -c "$SAME_PY" "$SRC" "$OTA_KEY" "$PREV" || exit 1   # after MERGE_PY has checked SRC is a JSON object
-if [ "$BIN_GEN" = 0 ]; then
-  # Generation 0 = create only. Not --no-clobber: it skips an object someone uploaded since our check and
-  # exits 0, and the manifest would then name their bytes with our sha256 (gcloud refuses both together).
-  gcloud storage cp --if-generation-match=0 "$NOCACHE" "$BIN" "$BIN_GS" \
-    || { echo "abort: cannot upload $BIN_GS (another upload may have created it since it was checked); the manifest is unchanged. Re-run with --no-build: identical bytes are accepted, different bytes stop the upload." >&2; exit 1; }
-fi
-gcloud storage cp --if-generation-match="$GEN" --content-type=application/json "$NOCACHE" "$DST" "$META_GS" \
-  || { echo "abort: manifest changed since it was read (generation $GEN); someone else published. Re-run with --no-build: the uploaded image stays and is accepted." >&2; exit 1; }
-PUBLISHED=1   # release completed — cleanup() must NOT revert version.txt
-
+# Read, merged and checked first, so a manifest that cannot be written stops before the image goes up.
+python3 -I "$MANIFEST_PY" --check "$META_GS" fields "$OTA_KEY" "$ENTRY" --held "$OTA_KEY" "$PREV" \
+  || { echo "abort: cannot publish to $META_GS (the reason is above); nothing was uploaded" >&2; exit 1; }
+# A published <ver>.bin is never overwritten (#5051), through the one check (scripts/gcs_put_once.py): nothing there
+# uploads create-only; the same bytes already there are accepted, so a --no-build rerun after a lost manifest race
+# finishes, and so does a lost race on the image itself; other bytes stop the upload. The manifest names only bytes the
+# bucket holds.
+python3 -I "$PUT_ONCE" "$BIN" "$BIN_GS" --sha256 "$SHA" "$NOCACHE" \
+  || { echo "abort: cannot upload $BIN_GS (the reason is above); the manifest is unchanged. After a lost race, re-run with --no-build: the same bytes are accepted. Other bytes there need a new version." >&2; exit 1; }
+python3 -I "$MANIFEST_PY" "$META_GS" fields "$OTA_KEY" "$ENTRY" --held "$OTA_KEY" "$PREV" \
+  || { echo "abort: the manifest was not written (the reason is above). Re-run with --no-build: the uploaded image stays and is accepted. If $OTA_KEY was published meanwhile, a re-run stops again: find who published it before a new release." >&2; exit 1; }
 # The version is tracked by the remote metadata.json (single source of truth) — we do NOT git-commit
-# or push version.txt. It stays modified locally (used only to stamp the firmware at build time).
+# or push version.txt: cleanup() puts it back (it only stamps the firmware at build time).
 
 echo ""
 echo ">> published firmware $VER"
@@ -378,3 +427,4 @@ echo "   url:      $URL"
 echo "   sha256:   $SHA"
 echo "   manifest: ${GCS_PUBLIC_BASE_URL%/}/${METADATA_PATH#/}"
 echo "   devices will update to $VER on their next boot or within ~6h."
+DONE=1

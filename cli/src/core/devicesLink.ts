@@ -33,6 +33,8 @@ export interface DevicesState {
   focus: WindowFocus
   engines: string[]
   commanders: boolean
+  /** What this computer's agents still ask the person, each as the card that asked it (core/questions.ts). */
+  questions: Record<string, unknown>[]
 }
 
 export interface DevicesLinkDeps {
@@ -129,7 +131,10 @@ export function createDevicesLink(deps: DevicesLinkDeps) {
     usageFresh: async ({ agentId }) => ({ usage: await core.usageFresh?.(text(agentId)) ?? null }),
     recent: async ({ agentId, n }) => ({ turns: await core.turns.recent(text(agentId), typeof n === 'number' ? n : 3) }),
     asks: async ({ agentId }) => ({ asks: await core.turns.asks(text(agentId)) }),
+    // The devices' Stops are the dials' presses (#6252).
+    stop: async ({ agentId }) => ({ ok: await core.turns.stop(text(agentId), 'device') }),
     answerReviewed: async ({ answer }) => ({ ok: await core.questions.answerReviewed(answer as ReviewedAnswer) }),
+    openQuestion: async ({ agentId }) => ({ open: await core.questions.open(text(agentId)) }),
     models: async ({ agentId }) => ({ models: await core.agents.runtimeModels(text(agentId)) }),
     fork: async ({ agentId }) => ({ ...await core.agents.fork(text(agentId)) }),
     machines: () => core.account.machines(),
@@ -146,7 +151,6 @@ export function createDevicesLink(deps: DevicesLinkDeps) {
   /** What the devices tell the core without asking (`service_notice`), by kind. */
   const notices: Record<string, (payload: Record<string, unknown>) => void> = {
     turn: ({ agentId, text: said }) => core.turns.send(text(agentId), text(said)),
-    stop: ({ agentId }) => core.turns.stop(text(agentId)),
     answer: ({ agentId, requestId, answers }) => core.questions.answer(text(agentId), text(requestId), (answers && typeof answers === 'object' ? answers : {}) as Record<string, string>),
     setRuntime: ({ agentId, model, effort }) => core.agents.setRuntime(text(agentId), typeof model === 'string' ? model : undefined, typeof effort === 'string' ? effort : undefined),
     sendLocal: ({ frame }) => {
@@ -173,12 +177,14 @@ export function createDevicesLink(deps: DevicesLinkDeps) {
       if (!tell) { log(`[services] devices said ${kind.slice(0, 40) || 'nothing'}, which the core does not hear`); return }
       tell(payload)
     },
-    /** The devices connected (again): told everything the windows said meanwhile, and what the machine runs. */
+    /** The devices connected (again): told everything the windows said meanwhile, what the machine runs, and what its
+     *  agents still ask, whose cards went out with no devices to hear them. */
     connected(): void {
       // A new connection has said nothing yet: the status was the one it replaced.
       toldDialStatus = false
-      const state = deps.state()
-      event('state', { ...state })
+      const { questions, ...state } = deps.state()
+      event('state', state)
+      for (const frame of questions) port.card(frame)
     },
     /** Their process is gone, and every dial with it: no cards are made for a dial that is not there. */
     disconnected(): void {
@@ -198,6 +204,7 @@ export function createDevicesLink(deps: DevicesLinkDeps) {
       started.windowFocus(state.focus)
       started.engines(state.engines)
       started.commanders(state.commanders)
+      for (const frame of state.questions) started.card(frame)
     },
   }
 }

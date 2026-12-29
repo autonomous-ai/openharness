@@ -28,7 +28,30 @@ class _Pane {
   late final press = ElicitationPress(read: () => view, send: keys.add);
 }
 
+/// One as the pane draws it, whose server says [words].
+QuestionPaneView _form(String words, {required bool accept}) =>
+    parseQuestionLines([
+      '─' * 40,
+      '  MCP server “db” requests your input',
+      '  $words',
+      '',
+      accept ? '  ❯ Accept    Decline' : '    Accept  ❯ Decline',
+      '',
+      '  Esc to cancel · ↑/↓ to navigate',
+    ], QuestionEngine.claude)!;
+
 void main() {
+  test('another form of the same server gets no Enter', () {
+    fakeAsync((async) {
+      final pane = _Pane()..view = _form('Keep it?', accept: true);
+      expect(pane.press.press('2'), isTrue);
+      pane.view = _form('Drop it?', accept: false);
+      async.elapse(const Duration(seconds: 3));
+      expect(pane.keys, [TerminalKey.arrowRight]);
+      expect(pane.press.busy, isFalse);
+    });
+  });
+
   test('the caret already on it: Enter, and nothing else', () {
     final pane = _Pane()..view = _dialog('1');
     expect(pane.press.press('1'), isTrue);

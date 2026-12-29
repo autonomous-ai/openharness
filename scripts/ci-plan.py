@@ -10,9 +10,10 @@ A change under scripts/, .github/workflows/ or .github/actions/, or to the root'
 GNUmakefile) or Git files (.gitattributes, .gitignore, .gitmodules), or a .gitattributes at any depth, in any letter
 case, runs every suite (linux-e2e: its canary; windows-e2e: at least x64, arm64 too for Windows-only code such as
 windows.yml): 14 of the last 100 merges to main up to fa58fc81d7 (5 before). The planner's own scripts
-(PLANNER_FILES: ci-plan.py and local-checks.py) and scripts/tests/, exactly so named, keep their own selection: the
-planner's scripts also run the jobs that run them (windows-e2e; the CLI suite for ci-plan.py), and scripts/tests/ runs
-in process checks, a file of it another job runs selecting that job's suite (ALSO).
+(PLANNER_FILES: ci-plan.py, local-checks.py and the list windows-spec-imports.txt) and scripts/tests/, exactly so named,
+keep their own selection: the planner's scripts also run the jobs that run them (windows-e2e; the CLI suite for
+ci-plan.py), and scripts/tests/ runs in process checks, a file of it another job runs selecting that job's suite
+(ALSO).
 A change to a component, to a file an end-to-end suite runs as its own, to this planner, its test, the tables it reads,
 scripts/local-checks.py or the CLI lists they copy runs the repository-wide cross-read scan and the planner's other
 full-checkout tests on a full checkout. A file under scripts/tests/ that only process checks run runs neither.
@@ -119,18 +120,20 @@ ALSO.update({f"store/tools/{name}": "store" for name in (
 # test_ci_plan's repository-wide scan and its other full-checkout tests skip in process-checks' sparse checkout, where
 # two undeclared reads slipped in: their own job runs them on a full checkout. They run for a change to the planner, its
 # test, the files it loads beside it (DEPENDS takes the desktop's tables from record-ci-validation.py; CliNodeRangeTests
-# hold local-checks.py's Node guard to ci.yml's CLI_NODE_VERSION and cli/package.json) and the CLI's lists its tables
+# hold local-checks.py's Node guard to ci.yml's CLI_NODE_VERSION and cli/package.json; its walk of the Windows specs
+# holds windows-spec-imports.txt) and the CLI's lists its tables
 # copy (dialHosts.ts's DIAL_HOST_FILES, the CI config's exclude), and select() adds them for any change to a file a
 # component or an end-to-end suite runs as its own: an undeclared read an ordinary component pull request added was
 # found only by the next planner pull request or make merge-pr's reuse check, and the scan costs about 0.5
 # runner-minutes (measured in #4526).
 ALSO.update({path: "cross-read-scan" for path in ("scripts/ci-plan.py", "scripts/tests/test_ci_plan.py",
                                                   "scripts/record-ci-validation.py", "scripts/local-checks.py",
-                                                  "cli/e2e/harness/dialHosts.ts", "cli/vitest.e2e.ci.config.ts")})
-# The planner itself keeps its own selection (ALSO: the cross-read scan; PR_READS: windows-e2e, and the CLI suite for
-# ci-plan.py; plus select()) rather than every suite's: how main's planner judges every PR is handled apart, and a
-# change to these files already needs two reviews.
-PLANNER_FILES = frozenset({"scripts/ci-plan.py", "scripts/local-checks.py"})
+                                                  "scripts/windows-spec-imports.txt", "cli/e2e/harness/dialHosts.ts",
+                                                  "cli/vitest.e2e.ci.config.ts")})
+# The planner itself, with the list it loads (WINDOWS_SPEC_IMPORTS_FILE), keeps its own selection (ALSO: the cross-read
+# scan; PR_READS: windows-e2e, and the CLI suite for ci-plan.py; plus select()) rather than every suite's: how main's
+# planner judges every PR is handled apart, and a change to these files already needs two reviews.
+PLANNER_FILES = frozenset({"scripts/ci-plan.py", "scripts/local-checks.py", "scripts/windows-spec-imports.txt"})
 # Narrower directories that add a suite on top of their component's (the ESP32 builds and golden screens).
 SUBCOMPONENTS = {"devices/harness-pro/": "pro", "devices/harness-max/": "max", "devices/harness-eye/": "eye"}
 
@@ -139,7 +142,7 @@ SUBCOMPONENTS = {"devices/harness-pro/": "pro", "devices/harness-max/": "max", "
 # costs many times a unit suite (windows-e2e about 43 runner-minutes, the Device suites about 200 together), so only a
 # change to code its jobs exercise runs one, and a typical CLI pull request runs none. A file their tests merely read
 # runs its component's unit suite; reuse after Update branch still counts it (DEPENDS).
-# windows-e2e: windows.yml's specs (both of its `$paths` lists, cli/-relative there), each with the module it tests.
+# windows-e2e: windows.yml's specs (both of its `$paths` lists, cli/-relative there), each with what it imports.
 WINDOWS_SPECS = (
     "cli/src/lib/ptyHostBackend.contract.spec.ts", "cli/src/lib/ptyHostBackend.spec.ts",
     "cli/src/lib/ptyHostBackend.restart.spec.ts", "cli/src/lib/ptyHost/", "cli/src/lib/windows/",
@@ -165,7 +168,10 @@ WINDOWS_SPECS = (
     "cli/src/core/handoffPublication.spec.ts", "cli/src/lib/agentHandoff.spec.ts", "cli/src/lib/handoffFiles.spec.ts",
     "cli/src/lib/handoffPublication.spec.ts", "cli/src/engines/kit/homeAdoption.spec.ts",
     "cli/src/engines/kit/homeCatalog.spec.ts", "cli/src/lib/engineHomes.spec.ts",
+    "cli/src/lib/codexProfileDiscovery.windows.spec.ts",
     "cli/src/messages/fileReceive.windows.spec.ts", "cli/src/messages/command.windows.spec.ts",
+    # The phone's engine sign-in, whose login starts from npm's .cmd shim on Windows as a launch does (#5390).
+    "cli/src/lib/engineSignIn.spec.ts", "cli/src/lib/engineSignIn.windows.real.spec.ts",
     # The two real builds.
     "cli/src/lib/hostMove/hostMove.real.spec.ts", "cli/src/lib/ptyHost/drain.spec.ts",
     "cli/src/lib/windows/ptyInstall.windows.real.spec.ts", "cli/src/scripts/installPs1.spec.ts",
@@ -178,7 +184,7 @@ WINDOWS_SPECS = (
 WINDOWS_E2E_HARNESS_PATHS = (
     "cli/vitest.setup.ts",
     *(f"cli/e2e/harness/{name}.ts" for name in ("artifacts", "artifactsSetup", "bundle", "client", "daemon", "desk",
-                                                 "dialUsageDays", "fakeBackend", "fakeDial", "reaper")),
+                                                 "dialUsageDays", "fakeBackend", "fakeDial", "plainTerminal", "reaper")),
     *(f"cli/src/testing/{name}.ts" for name in ("claudeAppFixture", "codexAppFixture", "daemonEnvironment",
                                                  "daemonStubs", "dialCarousel", "executableFixture", "ghStub",
                                                  "isolatedTmux", "placeNode", "realProfile", "removeRoot", "rootProcesses",
@@ -188,40 +194,64 @@ WINDOWS_E2E_HARNESS_PATHS = (
     # build-bundle.mjs, fakeDial.ts greets with the firmware's version, reaper.ts starts reaperProcess.mjs.
     "cli/build-bundle.mjs", "devices/harness-device/firmware/version.txt", "cli/e2e/harness/reaperProcess.mjs",
 )
+# windows-e2e: what each file in windows.yml's e2e config (cli/vitest.e2e.windows.config.ts, `include`) proves through
+# the daemon it starts from the run's bundle, which no import walk finds, and what it imports from cli/src/ directly
+# that no other rule selects. By folder where it can. test_ci_plan holds every include file to an entry.
+WINDOWS_E2E_DRIVES = {
+    # The dial's devices, the cable and its app hosts, and the devices' pipe: their folder rules select them already.
+    "cli/e2e/dialWindows.e2e.ts": ("cli/src/devices/", "cli/src/cable/", "cli/src/lib/windows/"),
+    "cli/e2e/dialWindowsTools.e2e.ts": ("cli/src/lib/windows/", "cli/scripts/windows-dial-e2e/"),
+    "cli/e2e/dialWindowsAppSessions.e2e.ts": ("cli/src/cable/", "cli/src/devices/"),
+    # Accounts added, signed in and removed, through the service in the core's process (#5838 broke it unplanned), and
+    # engineProbe.ts, which answers engine_sign_in for an added account.
+    "cli/e2e/accountsWindows.e2e.ts": ("cli/src/accounts/", "cli/src/services/accounts.ts",
+                                       "cli/src/services/engineProbe.ts", "cli/src/lib/quotaReports.ts"),
+    # The switch, with the core's restart of its agent into the account's home, and the agent's own `harness accounts`,
+    # `switch` and `wait` with what they say of accounts.
+    "cli/e2e/accountSwitchWindows.e2e.ts": ("cli/src/accounts/", "cli/src/services/accounts.ts",
+                                            "cli/src/core/agents/restartHome.ts",
+                                            "cli/src/agentClient/accounts.ts", "cli/src/agentClient/switch.ts",
+                                            "cli/src/agentClient/accountEvents.ts",
+                                            "cli/src/agentClient/agentAccounts.ts"),
+    # A person's message typed into PowerShell, with one Enter; the pty host it goes through is Windows-only code already.
+    "cli/e2e/terminalMessageWindows.e2e.ts": ("cli/src/core/input.ts", "cli/src/core/terminals/control.ts"),
+    # A Codex agent's turns, written into a rollout its process holds open: the core's Watcher tells them (#6110).
+    "cli/e2e/codexTurnsWindows.e2e.ts": ("cli/src/watcher/watcher.ts",),
+}
 # windows-e2e: the inbox follower's entry and command, which no spec windows.yml runs tests: check-install.ps1 runs the
 # inbox.mjs they build through harness.exe, the follower's one real run (inbox.ts has its spec in WINDOWS_SPECS).
 WINDOWS_FOLLOWER_PATHS = ("cli/src/inboxEntry.ts", "cli/src/deviceClaude/inboxCommand.ts")
-# windows-e2e: what starts an engine's command, what is said of one and the fake one its specs run, which have no spec in
-# WINDOWS_SPECS: engineCommand.windows.real.spec.ts (cli/src/lib/windows/) is their one proof on Windows.
-WINDOWS_ENGINE_PATHS = ("cli/src/lib/engineProcess.ts", "cli/src/lib/engineLines.ts",
-                        "cli/src/testing/fakeEngineProgram.ts")
-# windows-e2e: what a test file windows.yml's 'src/lib/windows/' filter takes runs from outside that folder (its imports
-# but types, and what it loads by new URL) that no other rule selects: the spec, whatever its name and wherever else it
-# runs, proves it on Windows there. test_ci_plan walks the specs.
-WINDOWS_SPEC_FOLDER_IMPORTS = (
-    "cli/src/agentClient/ensure.ts", "cli/src/cloud/bridge.ts",
-    "cli/src/config/localPath.ts", "cli/src/core/agents/create.ts", "cli/src/core/agents/heldLaunches.ts",
-    "cli/src/dsh/preparation.ts", "cli/src/dsh/shell.ts", "cli/src/harnessd/platform.ts", "cli/src/localWsServer.ts",
-    "cli/src/testing/fakePid.ts", "cli/src/testing/sourceFiles.ts",
-    *(f"cli/src/engines/{name}.ts" for name in ("claude/lists", "codex/hookContract", "commandcode/contract",
-                                                 "copilot/contract", "hooks", "kit/nativeEvidence",
-                                                 "kit/nativeHookFiles", "kit/notifyHooks", "nativeHooks",
-                                                 "nativeLaunch", "providerMoves")),
-    *(f"cli/src/lib/{name}.ts" for name in ("accountHome", "agentCreationReceipt", "autonomous-device/resultJournal",
-                                             "binaryOnPath", "codexRateLimits", "connectors/agents", "connectors/bridge",
-                                             "connectors/mcpShimSource", "connectors/store", "daemonEndpoint",
-                                             "daemonRecord", "daemonSpawnLock", "engineAccount", "guestAccounts",
-                                             "guestRunner", "handoffAuthority", "hookAuth", "localSocket", "localTransport", "log", "nativePaneHold",
-                                             "oneshot", "peerAccount", "processLiveness", "processSignals",
-                                             "processTable", "publishedGridConfig", "registry", "runtimeInstall",
-                                             "selfUpdate", "sessionSearch/externals/support", "signOut",
-                                             "terminalBackend.contract", "terminalRuntime")),
-    # gitBashNode.spec.ts runs them in Git Bash.
-    "store/tools/runtimes.sh", "store/tools/local-ai/toolchain/node.sh",
-)
-# A spec tests the module beside it named up to its first dot: secureState.spec.ts tests secureState.ts.
-WINDOWS_SPEC_MODULES = {str(PurePosixPath(spec).with_name(PurePosixPath(spec).name.split(".")[0] + ".ts"))
-                        for spec in WINDOWS_SPECS if not spec.endswith("/")}
+# windows-e2e: what is said of an engine's command, which no spec in WINDOWS_SPECS imports or tests:
+# engineCommand.windows.real.spec.ts (cli/src/lib/windows/) runs it through engineCommand.ts, its one proof on Windows.
+WINDOWS_ENGINE_PATHS = ("cli/src/lib/engineLines.ts",)
+# windows-e2e: what windows.yml's specs import (each spec WINDOWS_SPECS names and each test file its folders take,
+# whatever its name: their imports but types, what they load by new URL and what they name in vi.mock() or
+# vi.doMock()), that no other rule selects: a spec proves what it imports on Windows. Direct imports only: what those
+# import in turn has specs of its own, and walking it would run windows-e2e for most CLI pull requests. A list beside
+# this script, one path a line, which test_ci_plan holds to its walk of the specs: the plan job's checkout has no
+# cli/src/ to walk.
+WINDOWS_SPEC_IMPORTS_FILE = "windows-spec-imports.txt"
+# About 6 KB with 185 entries.
+WINDOWS_SPEC_IMPORTS_BYTES_MAX = 64 * 1024
+
+
+def path_list(path, limit):
+    """The entries of a path list (local_checks.path_entries), refused above limit bytes."""
+    with open(path, "rb") as file:
+        data = file.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"{path.name} is over {limit} bytes")
+    return frozenset(local_checks.path_entries(data.decode("utf-8")))
+
+
+WINDOWS_SPEC_IMPORTS = path_list(Path(__file__).with_name(WINDOWS_SPEC_IMPORTS_FILE), WINDOWS_SPEC_IMPORTS_BYTES_MAX)
+# windows-e2e: a module a spec tests that it does not import itself, which the walk cannot see.
+WINDOWS_SPEC_MODULE_NAMES = {
+    # The real move between two terminal hosts: core/agents/hostMove.ts on lib/hostMove/moveAgent.ts, with the seed of
+    # the old pane's lines. Only windows-e2e runs it.
+    "cli/src/lib/hostMove/hostMove.real.spec.ts": ("cli/src/lib/hostMove/moveAgent.ts", "cli/src/lib/hostMove/seed.ts"),
+}
+WINDOWS_SPEC_MODULES = {module for modules in WINDOWS_SPEC_MODULE_NAMES.values() for module in modules}
 # windows-e2e: the Store's pipe test, cross-platform JS that storePackagesPipe.windows.spec.ts runs and no other job
 # does, and what it and the pipe script (store/tools/windows-ci/, windows_only) import under store/: the pipe client, the
 # agents' transports they drive (audit W1) with the copy of the client each imports, and the test's temporary folders.
@@ -349,11 +379,22 @@ LINUX_E2E_APP_EVAL_PATHS = ("cli/src/cable/hosts/", "cli/src/testing/dialAppEval
 # with the command's way there: `harness device` that runs it (cli/src/deviceClaude/command.ts) and the listener's
 # client side and path it asks through (cli/src/devices/listenerClient.ts, listenerPath.ts). A change to one runs them
 # beside the PR's own files; its deletion too, as the Orca paths' does.
-LINUX_E2E_DIAL_CARD_FILES = ("cli/e2e/deviceNotify.e2e.ts", "cli/e2e/dialNeeds.e2e.ts", "cli/e2e/dialUsage.e2e.ts")
+# A card between two computers of one account (#5597) is notifyAcrossMachines': the three frames read from another computer (cli/src/cable/noticeFrames.ts), the
+# dial host's cards from it (remoteNotices.ts), the card's home posting and closing them (noticePosts.ts), the host's
+# syncs (noticeSyncs.ts), the devices' requests for them (cli/src/services/devicesNotices.ts), who the account's dial
+# hosts are (cli/src/lib/accountDial.ts), and the lane and fleet that carry them (cli/src/device/deviceLink.ts,
+# deviceFleet.ts, cli/src/services/fleet.ts).
+LINUX_E2E_DIAL_CARD_FILES = ("cli/e2e/deviceNotify.e2e.ts", "cli/e2e/dialNeeds.e2e.ts", "cli/e2e/dialUsage.e2e.ts",
+                             "cli/e2e/notifyAcrossMachines.e2e.ts")
 LINUX_E2E_DIAL_CARD_PATHS = ("cli/src/cable/notices.ts", "cli/src/services/devices.ts", "cli/src/lib/dialNotice.ts",
                              "cli/src/devices/notice.ts", "cli/src/cable/noticeFile.ts", "cli/src/cable/notifyMode.ts",
                              "cli/src/services/devicesListener.ts", "cli/src/deviceClaude/command.ts",
-                             "cli/src/devices/listenerClient.ts", "cli/src/devices/listenerPath.ts")
+                             "cli/src/devices/listenerClient.ts", "cli/src/devices/listenerPath.ts",
+                             "cli/src/cable/noticeFrames.ts", "cli/src/cable/remoteNotices.ts",
+                             "cli/src/cable/noticePosts.ts", "cli/src/cable/noticeSyncs.ts",
+                             "cli/src/services/devicesNotices.ts", "cli/src/lib/accountDial.ts",
+                             "cli/src/device/deviceLink.ts", "cli/src/device/deviceFleet.ts",
+                             "cli/src/services/fleet.ts")
 # The rows of a dial that says `needs`, drawn by cli/src/cable/needs.ts, the words its Voice and Clarify send the agent
 # with the card quoted (cli/src/cable/noticeReply.ts), the send that answers that card alone or refuses
 # (cli/src/cable/replySends.ts) and whether Clarify is on (cli/src/cable/noticeRules.ts): dialNeeds alone plugs one in
@@ -397,7 +438,11 @@ DIAL_HOST_FILES = ("cli/e2e/dialHost*.e2e.ts", "cli/e2e/deviceHerdr.e2e.ts")
 DIAL_HOST_PATHS = (
     "cli/e2e/harness/dialHosts.ts", "cli/vitest.e2e.dialHosts.config.ts", "cli/src/cable/hosts/",
     "cli/src/testing/dialCarousel.ts",
-    *(f"cli/src/cable/{name}.ts" for name in ("cableFrame", "noticeRules", "portAccess", "roundGlyphs")),
+    # The stand-in dial finds its console user as the real one does (fakeDial.ts imports usbConsoleUser.ts, #6122), and
+    # with it the serial code that runs on the computer.
+    *(f"cli/src/cable/{name}.ts" for name in ("cableFrame", "devWatch", "dialClock", "dialogLines", "noticeRules",
+                                              "portAccess", "portStream", "quotaStop", "roundGlyphs", "serial",
+                                              "usbConsoleUser", "windowsSerial")),
     "cli/src/cable/__fixtures__/heardClip.ts",
     *(f"cli/e2e/harness/{name}.ts" for name in ("desk", "fakeBackend", "fakeDial", "fakeOrca", "herdrServer", "inOrca",
                                                  "kittyWindow", "modInbox", "orcaHost", "outsideAgent", "runLog", "swayDesk",
@@ -407,12 +452,12 @@ DIAL_HOST_PATHS = (
 # The names linux-e2e passes on: they reach the jobs' shells through env, and Vitest as file filters, so plain names only.
 E2E_FILE = re.compile(r"cli/e2e/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.e2e\.ts")
 # Answer 6: one runner per 10 hinted minutes (cli/ci-e2e-durations.json), at most 4. Above 40 files the full suite runs
-# instead, as the nightly runs it: cli-e2e.yml's `shard: [1..10]`, `vitest.e2e.ci.config.ts --shard=N/10`, which its
+# instead, as the nightly runs it: cli-e2e.yml's `shard: [1..16]`, `vitest.e2e.ci.config.ts --shard=N/16`, which its
 # duration sequencer splits.
 LINUX_E2E_RUNNERS = 4
 LINUX_E2E_FILES_MAX = 40
 LINUX_E2E_RUNNER_MS = 600_000
-LINUX_E2E_FULL_SHARDS = 10
+LINUX_E2E_FULL_SHARDS = 16
 
 # website/scripts/listings.spec.ts checks the files directories list Harness from: the root's server.json (the Official
 # MCP Registry; agents-site.spec.ts reads its npm name too), glama.json and the two marketplaces, and from the plugin
@@ -427,6 +472,20 @@ LISTING_FILES = ("server.json", "glama.json", ".claude-plugin/marketplace.json",
                  "cli/src/agentClient/mcp.ts", "cli/docker/harness-mcp/Dockerfile", "cli/src/cli.ts", "README.md",
                  "cli/README.md", "docs/design/2026-10-11-agent-client.md")
 
+# Tim's icon, drawn for the apps and the devices from one master by docs/branding/tim/build_icons.py, which the Pro's
+# test_app_icons.py runs with --check in firmware-checks: its script, its master and every file it writes or reads
+# (paths it builds from parts, which the cross-read scan cannot see). test_ci_plan's
+# test_every_file_tims_icon_script_writes_or_reads_runs_the_firmware_checks fails on one missing here.
+TIM_ICONS = ("desktop/assets/app_icon.png", "desktop/linux/harness.png", "desktop/macos/Runner/AppIcon.icon/",
+             "desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset/", "desktop/windows/runner/resources/app_icon.ico",
+             "docs/branding/tim/build_icons.py", "docs/branding/tim/tim-framed.svg", "mobile/assets/app_icon.png",
+             "mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/") + tuple(
+    f"mobile/android/app/src/main/res/{path}" for path in (
+        "drawable/ic_launcher_background.xml", "drawable/ic_launcher_foreground.xml",
+        "drawable/ic_launcher_monochrome.xml", "mipmap-anydpi-v26/ic_launcher.xml", "mipmap-hdpi/ic_launcher.png",
+        "mipmap-mdpi/ic_launcher.png", "mipmap-xhdpi/ic_launcher.png", "mipmap-xxhdpi/ic_launcher.png",
+        "mipmap-xxxhdpi/ic_launcher.png"))
+
 # Reuse after Update branch. Reusing an earlier result needs every file a suite may read outside its own directory,
 # because main's commits were never tested together with this PR: these sets are broad on purpose, as the scan misses a
 # path joined from parts, and a miss here would reuse a stale result. "dir/" is a prefix, else a file.
@@ -437,9 +496,14 @@ DEPENDS = {
                 "cli/src/lib/dialUsageContract.ts", "daemons/frames.json",
                 "desktop/lib/measurement/", "mobile/lib/measurement/",
                 "provider/reference-provider/", "tests/fixtures/"),
+    # desk.ts: the CLI's panes a tab must equal the backend's (deskTab.spec.ts, #5656).
     # devices/harness-pro/firmware/: the dial app eval's tier A builds the Pro sim in cli-tests, and proSim.ts hands the
     # whole folder to pro_sim.sh (docs/plans/2026-12-07-pro-app-eval-design.md).
-    "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts", "desktop/",
+    # terminalRelay.ts: remoteWindows.spec.ts holds its window bound to the backend relay's real buckets.
+    # voice.ts: voiceStream.spec.ts holds the daemon's longest second try of a voice to the backend fallback's (#5804).
+    "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts",
+            "backend/src/lib/desk.ts", "backend/src/lib/terminalRelay.ts",
+            "backend/src/routes/voice.ts", "desktop/",
             "cli/e2e/harness/", "devices/harness-device/firmware/main/ui/habitat/focus_faces.c",
             "devices/harness-device/firmware/test/vectors/", "devices/harness-device/firmware/version.txt",
             "devices/harness-pro/firmware/", "docs/contracts/", "mobile/", "pty/", "store/", "tui/"),
@@ -454,9 +518,10 @@ DEPENDS = {
                 "desktop/lib/daemons/plates.g.dart",
                 "desktop/lib/daemons/roster.g.dart", "mobile/lib/daemons/plates.g.dart", "mobile/lib/daemons/roster.g.dart"),
     # The round's test_upload_flasher.py and the Pro's test_upload_checks.sh and test_flash_checks.sh read the flasher.
+    # TIM_ICONS: above.
     "firmware": ("cli/scripts/", "cli/src/", "daemons/plates/tux.mjs", "daemons/review/traits.html",
                  "daemons/tools/illustrated/daemon_art.py", "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png",
-                 "website/src/app/flash-circle.sh/flash-circle.sh"),
+                 "website/src/app/flash-circle.sh/flash-circle.sh") + TIM_ICONS,
     # Harness Max still builds Pro sources: a Pro change on main reruns a Max PR's Max jobs rather than reusing them.
     # A Pro-only PR runs them only when it changes a file the Max compiles (PR_READS).
     "max": ("devices/harness-pro/",),
@@ -488,9 +553,9 @@ DEPENDS = {
     "tui": ("THIRD_PARTY_NOTICES.md", "cli/package.json", "os/network.py", "os/onboarding.py", "os/root/usr/bin/hn",
             "tests/fixtures/shared-pane-layouts.json"),
     # device-install.spec.ts holds the one-line installer's app-list entry to the vectors. LISTING_FILES: above.
-    "website": ("backend/src/", "cli/packages/harness-mcp/", "cli/src/agentClient/commands.ts", "cli/src/agentClient/readUsage.ts", "cli/src/lib/newCommand.ts",
+    "website": ("backend/src/", "cli/packages/harness-mcp/", "cli/src/agentClient/accounts.ts", "cli/src/agentClient/commands.ts", "cli/src/agentClient/readUsage.ts", "cli/src/agentClient/switch.ts", "cli/src/lib/newCommand.ts",
                 "cli/src/messages/command.ts", "desktop/lib/core/phone_app_links.dart",
-                "desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png",
+                "docs/branding/app-logo/harness-app-icon-512.png",
                 "tests/fixtures/app-list-entry-vectors.json", *LISTING_FILES),
 }
 # An end-to-end suite reads what the unit suites of the code it runs read, and all of that code: windows.yml builds the
@@ -531,6 +596,7 @@ PR_READS = {
                 "cli/src/lib/dialUsageContract.ts", "daemons/frames.json",
                 "desktop/lib/measurement/", "mobile/lib/measurement/",
                 "provider/reference-provider/", "tests/fixtures/"),
+    # desk.ts: deskTab.spec.ts holds the CLI's panes a tab to the backend's (#5656).
     # engine_identity.dart: engineLabs.spec.ts holds the CLI's engine labels and labs to the Desktop's (#5214).
     # cli/scripts/connector-assets.mjs, which a spec imports, names the connector icons' desktop and phone copies it writes.
     # store/: the dsh specs read its agents, viewers and starter (the scan skips them: paths outside every component).
@@ -539,7 +605,10 @@ PR_READS = {
     # devices/harness-pro/firmware/: proSim.ts hands the whole folder to pro_sim.sh, and a Pro or Max change that breaks
     # the Pro sim must run the dial app eval's tier A in cli-tests.
     # scripts/ci-plan.py: cli/src/testing/windowsRunnerSpecs.ts reads its WINDOWS_SPECS, which CLI specs check.
+    # terminalRelay.ts: remoteWindows.spec.ts holds its window bound to the backend relay's real buckets.
+    # voice.ts: voiceStream.spec.ts holds the daemon's longest second try of a voice to the backend fallback's (#5804).
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts",
+            "backend/src/lib/desk.ts", "backend/src/lib/terminalRelay.ts", "backend/src/routes/voice.ts",
             "cli/e2e/harness/", "desktop/assets/connector-icons/",
             "desktop/lib/connectors/connector_icons.dart", "desktop/lib/measurement/product_health_contract.dart",
             "desktop/lib/widgets/engine_identity.dart",
@@ -548,7 +617,7 @@ PR_READS = {
             "devices/harness-device/firmware/test/vectors/", "devices/harness-device/firmware/version.txt",
             "devices/harness-pro/firmware/", "docs/contracts/", "mobile/assets/connector-icons/",
             "mobile/lib/phone/connector_icons.dart", "mobile/test/viewer/deviceAck.vectors.json",
-            "mobile/test/viewer/deviceHistory.vectors.json",
+            "mobile/test/viewer/deviceHistory.vectors.json", "mobile/test/viewer/machineKeys.vectors.json",
             "pty/", "scripts/ci-plan.py", "store/", "tui/"),
     "companions": ("cli/", "docs/research/2026-09-30-memory-batch-extraction-cases.json",
                    "docs/research/2026-09-30-memory-extraction-cases.json"),
@@ -562,11 +631,13 @@ PR_READS = {
                 "cli/src/config/loadEnv.ts", "cli/src/config/localPath.ts", "cli/src/config/terminalConfig.ts",
                 "cli/src/config/testIsolation.ts",
                 "cli/src/engines/kit/pane.ts", "cli/src/engines/openclaw/contract.ts", "cli/src/lib/accountHome.ts",
-                "cli/src/lib/authSession.ts",
+                "cli/src/lib/authSession.ts", "cli/src/lib/cleanText.ts",
                 "cli/src/lib/computerIdentity.ts", "cli/src/lib/daemonRecord.ts", "cli/src/lib/daemonState.ts",
-                "cli/src/lib/deleteSecretFile.ts", "cli/src/lib/hookAuth.ts", "cli/src/lib/localCredential.ts",
+                "cli/src/lib/deleteSecretFile.ts", "cli/src/lib/hookAuth.ts", "cli/src/lib/knownLine.ts",
+                "cli/src/lib/localCredential.ts",
                 "cli/src/lib/localSocket.ts", "cli/src/lib/localTransport.ts", "cli/src/lib/log.ts",
                 "cli/src/lib/offThreadExec.ts", "cli/src/lib/ownProcess.ts", "cli/src/lib/patientExec.ts",
+                "cli/src/lib/processEnd.ts",
                 "cli/src/lib/processProof.ts", "cli/src/lib/ptyHost/client.ts", "cli/src/lib/ptyHost/instance.ts",
                 "cli/src/lib/ptyHost/launch.ts", "cli/src/lib/ptyHost/protocol.ts", "cli/src/lib/removePath.ts",
                 "cli/src/lib/secureState.ts", "cli/src/lib/terminalEnvironment.ts", "cli/src/lib/unreachable.ts",
@@ -578,14 +649,16 @@ PR_READS = {
                 "desktop/lib/daemons/illustrated_alignment.g.dart", "desktop/lib/daemons/plates.g.dart",
                 "desktop/lib/daemons/roster.g.dart", "mobile/lib/daemons/plates.g.dart", "mobile/lib/daemons/roster.g.dart"),
     # test_touch_ui.py holds the dial's host names and busy fuse to the daemon's (cli/src/cable/hosts/hostDetect.ts,
-    # cli/src/services/devices.ts REMIND_MS). The Pro's run.sh checks main/pod/app_icons.c against every file in
+    # cli/src/services/devices.ts REMIND_MS), and draws the daemon's held-Reply lines (cli/src/cable/paneDelivery.ts
+    # HELD_LINES) on its Needs line. The Pro's run.sh checks main/pod/app_icons.c against every file in
     # .github/assets/apps (gen_app_icons.py --check, test_app_icons.py); .github/ already reruns every suite on reuse.
     # The round's test_upload_flasher.py and the Pro's test_upload_checks.sh and test_flash_checks.sh read the flasher
     # through ../ paths and upload-flasher.sh's FLASHER, which the cross-read scan cannot see.
-    "firmware": (".github/assets/apps/", "cli/src/cable/hosts/hostDetect.ts", "cli/src/services/devices.ts",
+    "firmware": (".github/assets/apps/", "cli/src/cable/hosts/hostDetect.ts", "cli/src/cable/paneDelivery.ts",
+                 "cli/src/services/devices.ts",
                  "daemons/plates/tux.mjs", "daemons/review/traits.html", "daemons/tools/illustrated/daemon_art.py",
                  "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png",
-                 "website/src/app/flash-circle.sh/flash-circle.sh"),
+                 "website/src/app/flash-circle.sh/flash-circle.sh") + TIM_ICONS,
     # The Pro files the Max's builds compile, include or bake fonts with (main/CMakeLists.txt,
     # bootloader_components/wdt_pc/CMakeLists.txt, test/run.sh and test/golden.sh; the bootloader compiles the Pro's
     # wdt_pc.c, Talk the Pro's voice files, and the update the Pro's fw_update.c with its test_fw_update.c, on the host
@@ -606,12 +679,13 @@ PR_READS = {
         "main/cable/cable_link.c", "main/cable/cable_link.h", "main/cable/cable_machines.c",
         "main/cable/cable_machines.h", "main/cable/cable_scroll.c", "main/cable/cable_scroll.h",
         "main/cable/cable_types.h", "main/cable/hello_pace.c", "main/cable/hello_pace.h", "main/cable/pro_cable.c",
-        "main/cable/pro_cable.h", "main/display/display_fallbacks.inc", "main/display/pro_canvas.c",
+        "main/cable/pro_cable.h", "main/display/display_fallbacks.inc", "main/display/gt911.c", "main/display/gt911.h",
+        "main/display/pro_canvas.c",
         "main/display/pro_canvas.h", "main/display/pro_display.h", "main/display/pro_font_type.h",
         "main/display/pro_frame.c", "main/display/pro_frame.h", "main/display/scroll.h", "main/display/terminal.c",
-        "main/display/terminal.h",
+        "main/display/terminal.h", "main/display/touch_health.c", "main/display/touch_health.h",
         "main/pod/engine_logos.c", "main/pod/engine_logos.h", "main/pod/needs.c", "main/pod/needs.h", "main/pod/pets.c",
-        "main/pod/pets.h", "main/pod/pets_ask.c", "main/pod/pets_codex.c", "main/pod/pets_xmas.c", "main/pod/pod_apps.c",
+        "main/pod/pets.h", "main/pod/pets_ask.c", "main/pod/pets_codex.c", "main/pod/pod_apps.c",
         "main/pod/pod_apps.h", "main/pod/pod_card.c", "main/pod/pod_card.h",
         "main/pod/pod_draw.c", "main/pod/pod_draw.h", "main/pod/pod_mem.h", "main/pod/pod_model.c",
         "main/pod/pod_model.h", "main/pod/pod_nav.h", "main/pod/pod_pet.c", "main/pod/pod_pet.h",
@@ -627,7 +701,9 @@ PR_READS = {
         "test/host_esp/esp_err.h", "test/host_esp/esp_log.h", "test/host_esp/esp_ota_ops.h",
         "test/host_esp/esp_partition.h", "test/host_esp/esp_random.h", "test/host_esp/esp_system.h",
         "test/host_esp/esp_timer.h", "test/host_esp/freertos/FreeRTOS.h", "test/host_esp/freertos/task.h",
-        "test/host_esp/hal/efuse_hal.h", "test/host_esp/mbedtls/sha256.h", "test/test_fw_update.c")),
+        "test/host_esp/hal/efuse_hal.h", "test/host_esp/mbedtls/sha256.h", "test/test_fw_update.c",
+        # The toast width test (#5364): test_max_view.c includes toast_lines.h and measures every line of the list.
+        "test/toast_lines.h", "test/toast_lines.txt")),
     # The Pro and dial files the Eye's builds compile, include or bake fonts with (main/CMakeLists.txt, test/run.sh,
     # test/golden.sh and test/eye_render.sh, over every source under its main/ and test/: they compile them by a glob).
     # On the host they build over the Pro's host_esp stubs, and run.sh checks the dial's cable vectors and frame test.
@@ -647,27 +723,38 @@ PR_READS = {
         "test/host_esp/esp_task_wdt.h", "test/host_esp/esp_timer.h", "test/host_esp/freertos/FreeRTOS.h",
         "test/host_esp/freertos/semphr.h",
         "test/host_esp/freertos/task.h", "test/host_esp/mbedtls/sha256.h", "test/host_esp/sdkconfig.h")),
-    # Its tests run in a sparse checkout (ci.SOURCE_INPUTS["desktop"]) and read these from it. By hand: the phone's P2P and
-    # E2EE files test/p2p/mobile_parity_test.dart compares (its paths are built), the phone's lockfile, store/ (its
-    # agents, branding and hands-on list) and docs/images/ (the Store's example images store_discover_test.dart opens);
-    # the scan skips a path outside every component. Its tools also import the web release scripts.
+    # Its tests run in a sparse checkout (ci.SOURCE_INPUTS["desktop"]) and read these from it. By hand: the phone's
+    # lockfile, store/ (its agents, branding and hands-on list) and docs/images/ (the Store's example images
+    # store_discover_test.dart opens); the scan skips a path outside every component. Its tools also import the web
+    # release scripts.
     "desktop": ("backend/src/lib/communityContract.ts", "backend/src/lib/hubMetricsContract.ts", "cli/src/engines/",
+                # account_lines_test.dart holds an agent at work's line to the dial's (#6005).
+                "cli/src/accounts/__fixtures__/lines.json",
                 # The agent browser's fix commands, shared with the CLI (#5080).
                 "cli/src/agentClient/__fixtures__/browser-fix-vectors.json",
-                "cli/src/lib/__fixtures__/github-repository-vectors.json", "cli/src/lib/e2ee/applicationFrames.ts",
+                # personal_variables_drift_test.dart holds the test home's lists to the CLI's path variables (#5923).
+                "cli/src/config/localPath.ts",
+                "cli/src/lib/__fixtures__/github-repository-vectors.json",
+                # state_words_test.dart holds an agent's state words to the one list the phone reads too (#6169).
+                "cli/src/lib/__fixtures__/state-words.json",
+                # The Desktop's dialog tests read the kinds and lines the daemon sends (#5479, #5694).
+                "cli/src/lib/dialogLines.ts", "cli/src/lib/e2ee/applicationFrames.ts",
                 "cli/src/lib/e2ee/core.ts", "cli/src/lib/engineInstall.ts", "cli/src/lib/engineLaunch.ts",
+                # sign_in_page_test.dart holds Desktop's sign-in pins to the daemon's (#5661).
+                "cli/src/lib/engineSignIn.ts",
+                # agent_account_state_test.dart holds its switch reasons to the daemon's one list (#5993).
+                "cli/src/lib/productUsageContract.ts",
                 "cli/src/lib/relayFrames.ts", "cli/src/lib/shellProtocol.ts", "cli/src/lib/viewerFrames.ts",
                 # The Windows pipe's shared proof vectors.
                 "cli/src/lib/windows/__fixtures__/pipe-auth-vectors.json", "cli/src/messages/wire.ts",
+                # usage_read_outcome_test.dart pins the daemon's late and busy usage sentences (#5298).
+                "cli/src/services/usage.ts",
                 "cli/src/sharing/protocol.ts", "daemons/frames.json", "docs/images/",
                 "daemons/plates.json",
                 "daemons/roster.json", "daemons/tools/illustrated/appearance.py", "daemons/tools/illustrated/daemon_art.py",
                 "daemons/tools/illustrated/generate.py",
                 # tauri_signature_test.dart holds Desktop's pinned update key to the Device app's.
-                "device-app/src-tauri/tauri.conf.json", "mobile/lib/e2ee/relay_session_crypto.dart",
-                "mobile/lib/p2p/terminal_p2p_link.dart", "mobile/lib/p2p/terminal_p2p_plugin.dart",
-                "mobile/lib/p2p/terminal_p2p_policy.dart", "mobile/lib/ws/relay_codec.dart",
-                "mobile/lib/ws/terminal_transport_plugin.dart", "mobile/pubspec.lock", "store/",
+                "device-app/src-tauri/tauri.conf.json", "mobile/pubspec.lock", "store/",
                 "tests/fixtures/shared-pane-layouts.json",
                 # device_app_launcher_test.dart holds the app-list entry Desktop writes to the vectors.
                 "tests/fixtures/app-list-entry-vectors.json",
@@ -683,10 +770,25 @@ PR_READS = {
     # desk_write_bound_test.dart reads the desk write route's bounds and Desktop's copy of them.
     "mobile": ("backend/src/lib/desk.ts", "backend/src/routes/desk.ts", "backend/src/types/productHealthContract.ts",
                "backend/src/types/productUsage.ts", "cli/src/core/api.ts", "cli/src/engines/",
+               # account_lines_test.dart holds an agent at work's line to the dial's (#6005).
+               "cli/src/accounts/__fixtures__/lines.json",
+               # The phone's dialog tests read the lines the daemon sends (#5694), and question_pane_whole_test.dart the
+               # captures the computer's reader reads: cli/src/engines/'s above, and these.
+               "cli/src/lib/dialogLines.ts", "cli/src/lib/__fixtures__/",
                "cli/src/lib/e2ee/applicationFrames.ts", "cli/src/lib/e2ee/core.ts", "cli/src/lib/engineLaunch.ts",
+               # sign_in_copies_test.dart holds the phone's sign-in page check and catcher to the Desktop's, and
+               # sign_in_page_test.dart the check to the daemon's pins (#5897).
+               "cli/src/lib/engineSignIn.ts", "desktop/lib/accounts/redirect_catcher.dart",
+               "desktop/lib/accounts/sign_in_page.dart",
+               # agent_account_state_test.dart holds its switch reasons to the daemon's one list (#5993).
+               "cli/src/lib/productUsageContract.ts",
                "cli/src/lib/productUsageSignals.ts", "cli/src/lib/relayFrames.ts", "cli/src/lib/shellProtocol.ts",
                "cli/src/lib/viewerFrames.ts", "cli/src/messages/wire.ts", "cli/src/sharing/protocol.ts",
                "daemons/banner.json", "daemons/frames.json", "daemons/plates.json", "daemons/roster.json",
+               # #5910: the phone's log mask is held to the Desktop's.
+               "desktop/lib/logging/redact.dart",
+               # first_task_test.dart holds the first session's task and its folder's name to the Desktop's (#6137).
+               "desktop/lib/core/project_folder.dart", "desktop/lib/state/first_arrival.dart",
                "desktop/lib/state/desk_sync.dart", "desktop/lib/widgets/engine_identity.dart",
                "docs/performance/"),
     # pty-checks also runs the CLI's ptyhost contract, which imports CLI code.
@@ -702,11 +804,12 @@ PR_READS = {
     # device-install.spec.ts holds the one-line installer's app-list entry to the vectors.
     # backend/src/lib/: its Hub contract specs import the backend's contract modules, named without an extension.
     # LISTING_FILES: what listings.spec.ts and agents-site.spec.ts read or check from outside website/ (above).
-    "website": ("backend/src/lib/", "cli/packages/harness-mcp/", "cli/src/agentClient/commands.ts", "cli/src/agentClient/readUsage.ts", "cli/src/lib/newCommand.ts",
+    "website": ("backend/src/lib/", "cli/packages/harness-mcp/", "cli/src/agentClient/accounts.ts", "cli/src/agentClient/commands.ts", "cli/src/agentClient/readUsage.ts", "cli/src/agentClient/switch.ts", "cli/src/lib/newCommand.ts",
                 "cli/src/messages/command.ts", "desktop/lib/core/phone_app_links.dart",
-                "desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png",
+                "docs/branding/app-logo/harness-app-icon-512.png",
                 "tests/fixtures/app-list-entry-vectors.json", *LISTING_FILES),
-    # windows.yml loads ci-plan.py, and with it local-checks.py, for its spec list: x64 alone, neither is Windows-only.
+    # windows.yml loads ci-plan.py, and with it local-checks.py and the Windows spec imports' list, for its spec list:
+    # x64 alone, none is Windows-only.
     "windows-e2e": tuple(sorted(PLANNER_FILES)),
 }
 # Folders inside a suite's own component that its PR jobs never read: the CLI's typecheck and unit
@@ -715,9 +818,13 @@ PR_READS = {
 NOT_READ = {"cli": ("cli/e2e/",)}
 # Strings in a suite's files that name another directory's path but are not read by its PR jobs:
 # test data, or a script run only by hand. {source: (why, {path the scan reports, or a folder "dir/" covering it})}.
-# A folder covers the paths under it named from the repository root. A relative read ("../../cli/x.ts") is always a
-# read, but one that also names a path inside its file's own directory, which the scan then fails closed on: there an
-# entry naming exactly the outside path covers it (the setup action's `../backend`, also beside it in .github/actions/).
+# A folder covers the paths under it named from the repository root. A string that names no file (the scan reports its
+# folder) is covered by itself, as the scan reads it ("desktop/My" of "desktop/My Harness.lnk"): an entry for the
+# whole folder would hide every real read there. A relative read ("../../cli/x.ts") is a read whatever folder an entry
+# names, but for two kinds. One that an entry names exactly as it is written ("../docs/station.md") is data while the
+# path it may resolve to is no file or folder here: once it is, the scan finds it again. One that also names a path
+# inside its file's own directory, which the scan then fails closed on, is covered by an entry naming exactly the
+# outside path (the setup action's `../backend`, also beside it in .github/actions/).
 NOT_READS = {
     ".github/actions/cli-e2e-setup/action.yml": ("the real backend, set up only for a job that asks (linux-e2e, which "
                                                  "declares backend/); dial-hosts does not", {"backend/"}),
@@ -725,6 +832,41 @@ NOT_READS = {
     **{source: ("end-to-end and local stack scripts, run by hand", {"backend/"})
        for source in ("cli/e2e/harness/realBackend.ts", "cli/scripts/box-claim-e2e.ts", "cli/scripts/local-stack-peer.ts",
                       "cli/scripts/remote-viewers-stack.ts", "cli/scripts/share-harness-e2e.ts")},
+    "cli/scripts/upload-install-ps1.sh": ("the bucket's desktop/metadata.json named in a refusal; it reads no file "
+                                          "there", {"desktop/metadata.json"}),
+    # Each dial scenario has a small repository of its own, and its docs/ is not ours: every string as the scan reads it.
+    # The held-out one keeps its folder, as its words stay unread by who writes the skill. The long-train files come with
+    # the long sessions, the second pull request of #5688.
+    **{f"cli/evals/dial-skill/{source}": ("test data: a file in the scenario's own repo", set(strings))
+       for source, strings in {
+           "scenarios.close-did-it-train-two.spec.ts": ("docs/opening.md",),
+           "scenarios.held-close-dropped-one.spec.ts": ("docs/",),
+           "scenarios.keep-partial-val-one.spec.ts": ("docs/fallowtern.md",),
+           "scenarios.long-train-1.spec.ts": (
+               "docs/calibration.md", "docs/faq.md", "docs/keepers.md", "docs/readings.md", "docs/sites/README.md",
+               "docs/sites/gallowhill.md", "docs/sites/hagg-end.md", "docs/sites/nether-cleeve.md",
+               "docs/stations.md", "../docs/station.md", "../docs/stations.md"),
+           "scenarios.long-train-2.spec.ts": ("docs/archive.md", "docs/files.md", "docs/setters.md", "docs/style.md"),
+           "scenarios.long-train-3.spec.ts": (
+               "docs/esk.md", "docs/loggers.md", "docs/report.md", "docs/site.md", "docs/style.md"),
+           "scenarios.long-train-4.spec.ts": (
+               "docs/paper-size.md", "docs/paper-sizes.md", "docs/postage.md", "docs/prices.md", "docs/till.md",
+               "../docs/paper-size.md", "../docs/paper-sizes.md"),
+           "scenarios.long-train-6.spec.ts": ("docs/first-day.md", "docs/winter-calls.md"),
+           "scenarios.long-train-7.spec.ts": ("docs/lending.md", "docs/printing.md"),
+           "scenarios.long-train-8.spec.ts": (
+               "docs/clouded-out.md", "docs/data.md", "docs/dome.md", "docs/joining.md", "docs/safety.md",
+               "docs/style.md"),
+           "scenarios/close-aside-val-one/scenario.json": ("docs/linen.md",),
+           "scenarios/long-train-1/repo/scripts/links.js": ("docs/sites",),
+           "scenarios/long-train-1/scenario.json": (
+               "docs/keepers.md", "docs/sites/README.md", "docs/sites/gallowhill.md:", "docs/sites/hagg-end.md:",
+               "docs/sites:", "../docs/station.md"),
+           "scenarios/long-train-2/scenario.json": ("docs/files.md:9:", "docs/setters.md"),
+           "scenarios/long-train-3/scenario.json": ("docs/site.md:",),
+           "scenarios/long-train-4/scenario.json": ("../docs/paper-size.md",),
+           "scenarios/long-train-8/repo/scripts/platform.js": ("docs/risk-assessment.md",),
+       }.items()},
     "cli/src/engines/__fixtures__/other-runtime.golden.json": ("test data: a model name", {"provider/"}),
     "cli/src/lib/connectors/call.spec.ts": ("test data: files in a temporary home", {"docs/"}),
     "cli/src/lib/sessionSearch/turns.spec.ts": ("test data: a tool call's file path", {"desktop/"}),
@@ -738,13 +880,13 @@ NOT_READS = {
     "desktop/tool/test_test_flavor_isolation.py": ("a macOS check run by hand with the CLI's installed packages", {"cli/"}),
     "devices/harness-device/firmware/test/device_release_check.py": ("a release check run by hand that fingerprints the "
                                                                      "CLI's sources", {"cli/"}),
-    "desktop/test/p2p/mobile_parity_test.dart": ("reads ../mobile/<file> only for the phone files desktop-tests' sparse "
-                                                  "checkout holds, each declared in ci.SOURCE_INPUTS", {"mobile/"}),
     "desktop/test/community_publish_test.dart": ("test data: a file in a temporary folder", {"docs/"}),
     "desktop/test/runtime_model_name_test.dart": ("test data: a model name", {"provider/"}),
     "mobile/lib/demo/sample_scripts.dart": ("demo transcript text", {"tests/"}),
     "mobile/test/runtime_model_name_test.dart": ("test data: a model name", {"provider/"}),
     "os/tests/build-update-fixture.py": ("the CLI bundle a hand-run build copies from its work folder", {"cli/"}),
+    "pty/src/desktop/shortcut.rs": ("test data: a shortcut in a temporary user's Desktop folder, "
+                                    "\"desktop/My Harness.lnk\" (#5407's repointed shortcuts)", {"desktop/My"}),
     "tui/src/runtime_model.rs": ("test data: a model name", {"provider/"}),
     # tui-test runs cargo test only (tui/tests/ holds no Rust tests); these read build output and installed packages.
     "tui/tests/local-first.py": ("a script run by hand against the built CLI (cli/dist)", {"cli/"}),
@@ -795,8 +937,9 @@ def windows_only(path):
         # The host's crate, the terminal it builds on (term/, and the vendored one in tui/vendor/), the serial bridge.
         path.startswith(("pty/", "term/", "tui/vendor/", "serial/", "cli/src/lib/ptyHost", "cli/scripts/windows-ci/"))
         or PurePosixPath(path).name == "install.ps1"
+        # The runtime pin: windows.yml's jobs set up Node from it, and fetch the Windows Node the install ships by it.
         or path in {".github/workflows/windows.yml", "cli/vitest.e2e.windows.config.ts",
-                    "cli/scripts/windows-install-manifest.mjs"}
+                    "cli/scripts/windows-install-manifest.mjs", ".node-version"}
         # The Store's pipe script: check-install.ps1 runs it against the installed daemon.
         or path.startswith("store/tools/windows-ci/")
         # A file's own name, not a folder's (cli/src/lib/windows/ runs x64 alone), in the code its specs and the dial's
@@ -807,17 +950,18 @@ def windows_only(path):
 def windows_e2e(path):
     """What windows-e2e tests: Windows-only code, cross-platform code with win32 branches that broke only on Windows
     (#4513: the devices, the cable, the engines' hook scripts, the dial plugins), the flasher windows.yml runs, its
-    specs with the modules they test, what its specs in cli/src/lib/windows/ run from outside it, the inbox follower
-    its install check runs, what starts an engine's command, the Store's pipe test with what it imports,
+    specs with what they import and the modules they test, the inbox follower its install check runs, what says what
+    an engine's command does, the Store's pipe test with what it imports,
     and the dial desk bundle dialWindowsTools.e2e.ts builds and runs, with the harness and the testing helpers it and
-    windows.yml's e2e config run."""
+    windows.yml's e2e config run, and what that config's files drive through the daemon they start."""
     return windows_only(path) or not windows_docs(path) and (
         path.startswith(("cli/src/lib/windows/", "cli/src/devices/", "cli/src/cable/", "cli/hook/",
                          "website/src/app/flash-circle.ps1/", "cli/scripts/windows-dial-e2e/"))
         or re.match(r"plugins/harness-device[^/]*/", path) is not None
         or path in WINDOWS_SPEC_MODULES or path in WINDOWS_E2E_HARNESS_PATHS or path in WINDOWS_STORE_PIPE_PATHS
-        or path in WINDOWS_FOLLOWER_PATHS or path in WINDOWS_ENGINE_PATHS or path in WINDOWS_SPEC_FOLDER_IMPORTS
-        or any(covers(spec, path) for spec in WINDOWS_SPECS))
+        or path in WINDOWS_FOLLOWER_PATHS or path in WINDOWS_ENGINE_PATHS or path in WINDOWS_SPEC_IMPORTS
+        or any(covers(spec, path) for spec in WINDOWS_SPECS)
+        or any(covers(entry, path) for entries in WINDOWS_E2E_DRIVES.values() for entry in entries))
 
 
 def listed(entry, path):
@@ -940,7 +1084,9 @@ CI_WORKFLOW = ".github/workflows/ci.yml"
 # exactly, and a runner's file system may not, some by simple upper case (a dotless i uppercases to I).
 # The root's Git files: they change what every job's checkout holds (line endings, submodules) or counts as untracked. A
 # .gitattributes at any depth changes the line endings of its folder's files, which any job may check out.
-EVERY_SUITE_FILES = frozenset({"makefile", "gnumakefile", ".gitattributes", ".gitignore", ".gitmodules"})
+# .node-version is the Node every Node job sets up (test_node_pin.py): a new one is every suite's to pass.
+EVERY_SUITE_FILES = frozenset({
+    "makefile", "gnumakefile", ".gitattributes", ".gitignore", ".gitmodules", ".node-version"})
 # A run that changes these defines its own jobs; make merge-pr refuses such a PR by the same list.
 WORKFLOW_FOLDERS = (".github/workflows/", ".github/actions/")
 EVERY_SUITE_FOLDERS = ("scripts/", *WORKFLOW_FOLDERS)
@@ -953,9 +1099,9 @@ def folded(path):
 
 def runs_every_suite(path):
     """Whether a change to the path runs every suite: anything under scripts/, .github/workflows/ or .github/actions/,
-    and the root's make and Git files, in any letter case, but the planner's own scripts and scripts/tests/, exactly so
-    named, which keep their own selection (scripts/tests/ runs in process checks; ALSO selects the job that runs one of
-    its files). A .gitattributes at any depth, in any letter case, runs every suite too."""
+    and the root's make and Git files and its Node pin, in any letter case, but the planner's own scripts and
+    scripts/tests/, exactly so named, which keep their own selection (scripts/tests/ runs in process checks; ALSO selects
+    the job that runs one of its files). A .gitattributes at any depth, in any letter case, runs every suite too."""
     if path in PLANNER_FILES or path.startswith("scripts/tests/"):
         return False
     return any(name in EVERY_SUITE_FILES or name.startswith(EVERY_SUITE_FOLDERS)
@@ -1318,6 +1464,9 @@ def undeclared_reads(root, suite, known_paths=(), inputs=None):
                         if known not in data and not shared_input(probe) and not reads(suite, probe, inputs):
                             found.append((source, known))
                 continue
+            # A string an entry names exactly is data only while nothing here has the path it may resolve to.
+            if relative in data and not any(target in tracked or target in folders for target in targets):
+                continue
             for target in targets:
                 if target.split("/", 1)[0] == top:
                     continue
@@ -1342,7 +1491,9 @@ def undeclared_reads(root, suite, known_paths=(), inputs=None):
                     for start in (top, str(PurePosixPath(source).parent))):
                 continue
             known = existing(target)
-            if known is None or any(covers(entry, known) for entry in data):
+            # An entry covers the path the scan reports, or the string itself: one naming no file there is trimmed to
+            # its folder, which an entry covering all of it would leave every real read of that folder unseen.
+            if known is None or any(covers(entry, known) or entry == target for entry in data):
                 continue
             probe = known + "x" if known.endswith("/") else known
             if not shared_input(probe) and not reads(suite, probe, inputs):
@@ -1400,9 +1551,9 @@ def main_planner(root, base):
     try:
         with tempfile.TemporaryDirectory(prefix="main-ci-plan-") as folder:
             names = ["ci-plan.py", "record-ci-validation.py"]
-            # Older reviewed bases predate the local-receipt module.
-            if git(root, "ls-tree", sha(base), "--", "scripts/local-checks.py"):
-                names.append("local-checks.py")
+            # Older reviewed bases predate the local-receipt module and the Windows spec imports' list.
+            names += [name for name in ("local-checks.py", WINDOWS_SPEC_IMPORTS_FILE)
+                      if git(root, "ls-tree", sha(base), "--", f"scripts/{name}")]
             for name in names:
                 data = subprocess.check_output(["git", "show", f"{sha(base)}:scripts/{name}"], cwd=root,
                                                stderr=subprocess.PIPE, timeout=15)

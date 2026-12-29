@@ -113,6 +113,20 @@ d('KiloReader attaching mid-turn', () => {
     expect(await attach(db([]))).toEqual([])
   })
 
+  // Esc pressed in its terminal ends a turn with no `step-finish`: the row's error alone says so (7.11.3, #6216).
+  it('ends a turn the person stopped in the terminal, once, and opens none for it at a later attach', async () => {
+    const path = db([userMsg('hi'), working]), seen: LiveEvent[] = []
+    const reader = new KiloReader({ dbPath: path, sessionId: SESSION, onEvents: (e) => seen.push(...e), pollMs: 600_000 })
+    await reader.start()
+    const ended = JSON.stringify({ role: 'assistant', time: { completed: 5 }, error: { name: 'MessageAbortedError' } })
+    execFileSync('sqlite3', [path, `UPDATE message SET data = '${ended}' WHERE id = 'msg_1';`])
+    await reader.poll()
+    await reader.poll()
+    reader.stop()
+    expect(seen).toEqual([{ type: 'turn_started', payload: { userMessage: 'hi' } }, { type: 'turn_ended', payload: { aborted: true } }])
+    expect(await attach(path)).toEqual([])
+  })
+
   /**
    * The backstop must not double-fire. Every user row present at attach is seeded into `seenUser`, so
    * the first poll that re-reads the same rows has nothing new to open.

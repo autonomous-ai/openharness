@@ -40,7 +40,7 @@ class MemoryExperimentalTransport implements ExperimentalSettingsTransport {
 /// binding's timeout instead of failing. Built inside the test body, everything stays in one zone.
 class MemoryExperimentalFeaturesStore extends ExperimentalFeaturesStore {
   MemoryExperimentalFeaturesStore({required LocalKeyValueStore storage})
-    : super(pollInterval: Duration.zero) {
+    : super(retryDelays: const []) {
     bind('u1', transport: MemoryExperimentalTransport(storage));
   }
 

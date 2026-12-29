@@ -258,7 +258,8 @@ describe('the edge host: several services in one process of their own', () => {
     const d = await fresh({ HARNESSD_TEST_HOLD_CONNECT: `engineProbe:${hold}` })
     const client = await LocalClient.connect(d)
     const connected = () => d.log().split('[services] engineProbe connected').length - 1
-    await until('the engine probe to connect to the core', () => connected() >= 1 || null, 30_000, 200)
+    // The others too: one killed before it ever connected would never be seen to connect again.
+    await until('the engine probe and every edge service to connect to the core', () => (connected() >= 1 && edgeConnections(d) >= 1) || null, 30_000, 200)
     const probe = () => client.request('engines_probe', { engines: ['claude', 'codex'] }, 60_000)
     const installed = (answer: Record<string, any>) => {
       expect(answer.error, JSON.stringify(answer)).toBeUndefined()
@@ -734,7 +735,9 @@ describe('models in its own process', () => {
     const client = await LocalClient.connect(d)
     const agent = await create(d, client, 'codex', 'models-crash-loop')
     await until('the master to park models', () => d.log().includes('[harnessd] service models ended 3 times') || null, 60_000, 250)
-    expect(await client.request('grid_fleet_models_list', {}, 10_000)).toMatchObject({ error: 'SERVICE_UNAVAILABLE', service: 'models', retryable: true })
+    // It may have crashed each time before it connected: the core then gives the first ask its start wait (20 s,
+    // core/serviceLinks.ts `ON_DEMAND_START_MS`), and answers every one after it at once.
+    expect(await client.request('grid_fleet_models_list', {}, 45_000)).toMatchObject({ error: 'SERVICE_UNAVAILABLE', service: 'models', retryable: true })
     expect(await client.request('models_list', { agentId: agent.id }, 10_000)).toMatchObject({ error: 'SERVICE_UNAVAILABLE', service: 'models', retryable: true })
     expect(await createOnGrid(client, d)).toMatchObject({ error: 'GRID_UNAVAILABLE' })
     // The handshake is the core's: the Grid harness is told its command was refused, not to update Harness.

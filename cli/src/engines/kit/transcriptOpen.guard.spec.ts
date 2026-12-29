@@ -21,7 +21,8 @@ const SRC = join(__dirname, '../..')
 /** No open of its own anywhere in the file. */
 const WHOLE = ['engines/worker/liveFiles.ts', 'lib/transcriptTail.ts', 'lib/transcriptPages.ts', 'lib/transcriptLines.ts',
   'lib/transcriptActivity.ts', 'lib/transcriptBoundary.ts', 'lib/attachTranscript.ts', 'watcher/watcher.ts',
-  'engines/kit/projectFolder.ts', 'engines/kit/hookRules.ts', 'engines/kit/continuation.ts']
+  'engines/kit/projectFolder.ts', 'engines/kit/hookRules.ts', 'engines/kit/continuation.ts',
+  'accounts/watch.ts', 'engines/claude/restartProfile.ts', 'engines/codex/restartProfile.ts']
 
 /** No open of its own in the function: its file opens other files too. */
 const FUNCTIONS = [
@@ -38,6 +39,9 @@ const FUNCTIONS = [
   ['services/sessionMigrate.ts', 'migrate'],
   ['cable/hosts/record.ts', 'readRecord'],
   ['lib/agentTokenUsage.ts', 'refresh'],
+  ['accounts/files.ts', 'writePart'],
+  ['accounts/files.ts', 'sameFor'],
+  ['accounts/files.ts', 'linesFrom'],
 ] as const
 
 /** An open of its own, which checks more than the opener does or cannot load it: but to create a file, it names O_NONBLOCK. */
@@ -46,6 +50,8 @@ const OWN_FLAGS = [
   ['engines/kit/resumeRepair.ts', 'repairHistory'],
   ['lib/handoffFiles.ts', 'verifyHandoffVersion'],
   ['../hook/notify.mjs', 'isCodexSubagent'],
+  // Never through a link, and the very file it looked at (#5900).
+  ['accounts/codexHistory.ts', 'openSame'],
 ] as const
 
 const OPENS = new Set(['open', 'openSync', 'openFile', 'readFile', 'readFileSync', 'createReadStream'])

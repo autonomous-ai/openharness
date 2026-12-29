@@ -1,8 +1,11 @@
 /// Data models mirroring the backend/web types.
 library;
 
+import '../accounts/accounts_models.dart' show AgentAccountState;
 import 'agent_output_stats.dart';
 import 'agent_git_context.dart';
+import 'runtime_model_name.dart';
+import 'shared_text.dart';
 
 enum MachineAuthMode { managed, remote, self, provider }
 
@@ -64,6 +67,46 @@ class CurrentUserProfile {
   }
 }
 
+/// One harness another account shares with this one, on its owner's machine (a grant of
+/// `GET /api/harness-shares`), as the desktop reads it.
+class SharedHarness {
+  const SharedHarness({
+    required this.id,
+    required this.agentId,
+    required this.name,
+    this.engine,
+    this.ownerPublicKey,
+    this.permission = 'read',
+  });
+
+  final String id, agentId, name;
+  final String? engine;
+  final String? ownerPublicKey;
+
+  /// `'write'` when the owner let this account control the harness, else `'read'` (#5035).
+  final String permission;
+
+  bool get canWrite => permission == 'write';
+
+  /// Null for a grant missing what opening it needs; its name and engine made plain, being another
+  /// account's.
+  static SharedHarness? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id'], agentId = raw['agentId'], name = raw['name'];
+    if (id is! String || agentId is! String || name is! String) return null;
+    final engine = raw['engine'], ownerPublicKey = raw['ownerPublicKey'];
+    return SharedHarness(
+      id: id,
+      agentId: agentId,
+      name: plainSharedText(name),
+      engine: engine is String ? plainSharedText(engine) : null,
+      ownerPublicKey: ownerPublicKey is String ? ownerPublicKey : null,
+      // Anything but an explicit write is read: an older backend names none.
+      permission: raw['permission'] == 'write' ? 'write' : 'read',
+    );
+  }
+}
+
 /// Control-plane machine (GET /api/machines).
 class Machine {
   final String machineId;
@@ -81,9 +124,17 @@ class Machine {
   /// `share`).
   final bool shared;
 
+  /// Who owns a [shared] machine, and the harnesses on it shared with this account
+  /// (`GET /api/harness-shares`); null and none for the account's own.
+  final String? ownerName;
+  final List<SharedHarness> shares;
+
   /// How its computer signed in on its last connect: `team` for a Harness
   /// Team account, whose agents are not this person's own.
   final String? sessionKind;
+
+  /// One of the person's own computers, whose Claude Code and Codex accounts are theirs.
+  bool get isOwn => !shared && sessionKind != 'team';
 
   const Machine({
     required this.machineId,
@@ -95,6 +146,8 @@ class Machine {
     this.hostname,
     this.status,
     this.shared = false,
+    this.ownerName,
+    this.shares = const [],
     this.sessionKind,
   });
 
@@ -102,23 +155,33 @@ class Machine {
       ? name!
       : 'machine-${machineId.length > 8 ? machineId.substring(0, 8) : machineId}';
 
-  factory Machine.fromJson(Map<String, dynamic> j) => Machine(
-    machineId: j['machineId'] as String,
-    apiKey: j['apiKey'] as String? ?? '',
-    computerId: j['computerId'] as String?,
-    authMode: MachineAuthMode.values.firstWhere(
-      (m) => m.name == j['authMode'],
-      orElse: () => MachineAuthMode.managed,
-    ),
-    engine: j['engine'] as String?,
-    name: j['name'] as String?,
-    hostname: j['hostname'] as String?,
-    status: j['status'] as String?,
-    shared: j['shared'] == true || j['share'] is Map,
-    sessionKind: j['sessionKind'] as String?,
-  );
+  factory Machine.fromJson(Map<String, dynamic> j) {
+    final shared = j['shared'] == true || j['share'] is Map;
+    final name = j['name'] as String?, ownerName = j['ownerName'];
+    return Machine(
+      machineId: j['machineId'] as String,
+      apiKey: j['apiKey'] as String? ?? '',
+      computerId: j['computerId'] as String?,
+      authMode: MachineAuthMode.values.firstWhere(
+        (m) => m.name == j['authMode'],
+        orElse: () => MachineAuthMode.managed,
+      ),
+      engine: j['engine'] as String?,
+      // Another account's names are made plain before anything keeps them.
+      name: shared && name != null ? plainSharedText(name) : name,
+      hostname: j['hostname'] as String?,
+      status: j['status'] as String?,
+      shared: shared,
+      ownerName: ownerName is String ? plainSharedText(ownerName) : null,
+      shares: [
+        if (j['shares'] case final List rows)
+          for (final row in rows) ?SharedHarness.fromJson(row),
+      ],
+      sessionKind: j['sessionKind'] as String?,
+    );
+  }
 
-  Machine copyWith({String? name}) => Machine(
+  Machine copyWith({String? name, List<SharedHarness>? shares}) => Machine(
     machineId: machineId,
     apiKey: apiKey,
     computerId: computerId,
@@ -128,6 +191,8 @@ class Machine {
     hostname: hostname,
     status: status,
     shared: shared,
+    ownerName: ownerName,
+    shares: shares ?? this.shares,
     sessionKind: sessionKind,
   );
 }
@@ -143,6 +208,32 @@ final _automaticHarnessName = RegExp(
 /// Whether [name] is one the CLI made up rather than one somebody chose — the desktop's rule.
 bool isAutomaticHarnessName(String name) =>
     _automaticHarnessName.hasMatch(name);
+
+/// The commands an agent's ended turn left running (`background` on its frame). The desktop's
+/// `AgentBackground`, read the same way.
+class AgentBackground {
+  const AgentBackground(this.count, {this.waits = false});
+
+  final int count;
+
+  /// Its engine still holds the turn open, only to wait for them.
+  final bool waits;
+
+  /// Null for a count that says nothing runs, or is no count.
+  static AgentBackground? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final count = value['count'];
+    if (count is! int || count < 1) return null;
+    return AgentBackground(count, waits: value['waits'] == true);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is AgentBackground && count == other.count && waits == other.waits;
+
+  @override
+  int get hashCode => Object.hash(count, waits);
+}
 
 class Agent {
   final String id;
@@ -182,6 +273,9 @@ class Agent {
   final String? engineIconHint;
   final String? codexHome;
 
+  /// The same for a Claude Code agent: the folder of its account. Null on System default.
+  final String? claudeHome;
+
   /// The model a grid launch pinned (`qwen3-coder`, a llama.cpp GGUF), null when
   /// the agent is on its engine's own login or the engine chose.
   final String? gridModel;
@@ -196,6 +290,17 @@ class Agent {
   /// The runtime profile's model for this session (`gpt-5-codex`, `opus`), null
   /// when the daemon has none to report.
   final String? selectedModel;
+
+  /// Model observed in this session by the daemon, when available, as people know it — the desktop's `Agent.modelName`.
+  /// Independent of [gridModel], which determines subscription versus local-model routing.
+  final String? modelName;
+
+  /// Effort reported with [modelName], never inferred from a model default: the frame's `modelEffort` where
+  /// `selectedModel` says auto (#6271).
+  final String? modelEffort;
+
+  /// [modelName] as the engine names it (`claude-opus-5-6`): the frame's `modelId`, else `selectedModel`'s (#6271).
+  final String? modelId;
 
   /// The domain-specific harness this agent was made from (`autonomous/kicad`), null for a plain
   /// engine — the desktop's `Agent.dsh`, read the same way ([_safeDsh]).
@@ -224,6 +329,14 @@ class Agent {
   /// `OpenClaw Gateway is not running. Start it with openclaw gateway.`). Null when nothing does,
   /// and from an older daemon.
   final String? namedState;
+
+  /// What the accounts service of its computer says of its account (`accountState`): a switch that is offered at a usage
+  /// limit, under way, or how it ended. Null: nothing, and from an older computer.
+  final AgentAccountState? accountState;
+
+  /// The commands its ended turn left running; null when none do, and from an older computer.
+  /// `phoneActivityOf` (`phone/phone_status.dart`) makes the word of it.
+  final AgentBackground? background;
 
   /// The conversation's token count as its machine last measured it — input, output and cached
   /// input together. Null from a daemon that does not report usage.
@@ -284,9 +397,13 @@ class Agent {
     this.engineDisplayName,
     this.engineIconHint,
     this.codexHome,
+    this.claudeHome,
     this.gridModel,
     this.gridWebSearch,
     this.selectedModel,
+    this.modelName,
+    this.modelEffort,
+    this.modelId,
     this.dsh,
     this.dshName,
     this.parentAgentId,
@@ -299,6 +416,8 @@ class Agent {
     this.terminalAvailable = false,
     this.terminalUnavailableReason,
     this.namedState,
+    this.accountState,
+    this.background,
     this.tokensUsed,
     this.tokensUpdatedAt,
     this.outputStats,
@@ -342,6 +461,13 @@ class Agent {
     // JavaScript number could have held.
     final usage = j['tokenUsage'];
     final tokens = usage is Map ? wireCount(usage['totalTokens']) : null;
+    final model = runtimeModelDetails(
+      j['selectedModel'],
+      agentId: j['id'] as String,
+      engine: _safeEngine(j['engine']),
+    );
+    // The full id the engine named (#6271); absent or null, `selectedModel`'s, as an older CLI sends.
+    final modelId = runtimeModelId(j['modelId']) ?? model?.id;
     return Agent(
       id: j['id'] as String,
       sessionId: _safeLabel(j['sessionId']),
@@ -353,11 +479,19 @@ class Agent {
       engineDisplayName: _safeLabel(j['engineDisplayName']),
       engineIconHint: _safeLabel(j['engineIconHint']),
       codexHome: j['engine'] == 'codex' ? _safeCodexHome(j['codexHome']) : null,
+      claudeHome: j['engine'] == 'claude'
+          ? _safeCodexHome(j['claudeHome'])
+          : null,
       gridModel: grid is Map ? _safeLabel(grid['model']) : null,
       gridWebSearch: grid is Map
           ? GridWebSearch.fromWire(grid['webSearch'])
           : null,
       selectedModel: _safeModel(j['selectedModel']),
+      modelName: modelId == null ? null : modelDisplayName(modelId),
+      modelEffort: model?.effort == null || model?.effort == 'auto'
+          ? runtimeEffort(j['modelEffort'])
+          : runtimeEffort(model?.effort),
+      modelId: modelId,
       dsh: _safeDsh(j['dsh']),
       dshName: _safeLabel(j['dshName']),
       parentAgentId: _safeLabel(j['parentAgentId'] ?? j['parentId']),
@@ -375,6 +509,8 @@ class Agent {
           : _safeLabel(terminalMap['reason']) ??
                 'terminal unavailable (no verified terminal pane)',
       namedState: _safeDetail(j['namedState']),
+      accountState: AgentAccountState.read(j['accountState']),
+      background: AgentBackground.fromJson(j['background']),
       tokensUsed: tokens,
       tokensUpdatedAt: tokens != null && usage is Map
           ? _safeTime(usage['updatedAt'])
@@ -416,9 +552,13 @@ class Agent {
     engineDisplayName: engineDisplayName,
     engineIconHint: engineIconHint,
     codexHome: codexHome,
+    claudeHome: claudeHome,
     gridModel: gridModel,
     gridWebSearch: gridWebSearch,
     selectedModel: selectedModel,
+    modelName: modelName,
+    modelEffort: modelEffort,
+    modelId: modelId,
     dsh: dsh,
     dshName: dshName,
     parentAgentId: parentAgentId,
@@ -431,6 +571,8 @@ class Agent {
     terminalAvailable: terminalAvailable,
     terminalUnavailableReason: terminalUnavailableReason,
     namedState: namedState,
+    accountState: accountState,
+    background: background,
     tokensUsed: tokensUsed,
     tokensUpdatedAt: tokensUpdatedAt,
     outputStats: outputStats,
@@ -554,7 +696,7 @@ class Agent {
 
   static String? _safeCodexHome(Object? raw) {
     if (raw is! String ||
-        !raw.startsWith('/') ||
+        !(raw.startsWith('/') || RegExp(r'^[A-Za-z]:\\').hasMatch(raw)) ||
         raw.length > 4096 ||
         RegExp(r'[\x00-\x1f\x7f]').hasMatch(raw)) {
       return null;
@@ -578,7 +720,8 @@ class Agent {
 
   static String? _safeLabel(Object? raw) {
     if (raw is! String || raw.isEmpty) return null;
-    return raw.length <= 80 ? raw : raw.substring(0, 80);
+    // Cut by characters: a cut by UTF-16 units can leave half of a pair, which draws as a box.
+    return raw.length <= 80 ? raw : String.fromCharCodes(raw.runes.take(80));
   }
 
   static DateTime? _safeTime(Object? raw) =>

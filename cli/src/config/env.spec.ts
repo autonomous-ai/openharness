@@ -13,7 +13,7 @@ const module = fileURLToPath(new URL('./env.ts', import.meta.url))
 const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 
-const READ = ['NODE_ENV', 'PORT', 'WEB_URL', 'HARNESS_STORE_REF', 'HARNESS_STORE_CATALOG_URL', 'HOOK_INSTALL_ENGINES', 'TERMINAL_BACKENDS', 'RECAP_WITHOUT_DEVICE', 'DISABLE_HOOK_INSTALL', 'TERMINAL_RECONCILE_INTERVAL_MS', 'ADAPTER_DATA_DIR', 'OPENCLAW_STATE_DIR']
+const READ = ['NODE_ENV', 'PORT', 'WEB_URL', 'HARNESS_STORE_REF', 'HARNESS_STORE_CATALOG_URL', 'HOOK_INSTALL_ENGINES', 'TERMINAL_BACKENDS', 'RECAP_WITHOUT_DEVICE', 'DISABLE_HOOK_INSTALL', 'TERMINAL_RECONCILE_INTERVAL_MS', 'TMUX_REAP_INTERVAL_MS', 'ADAPTER_DATA_DIR', 'OPENCLAW_STATE_DIR']
 
 function folder(): string {
   const root = mkdtempSync(join(tmpdir(), 'harness-env-'))
@@ -36,7 +36,7 @@ describe('the environment, as env.ts reads it', () => {
     expect(plain.env).toEqual({
       NODE_ENV: 'development', PORT: 18473, WEB_URL: 'https://harness.autonomous.ai', HARNESS_STORE_REF: null, HARNESS_STORE_CATALOG_URL: null,
       HOOK_INSTALL_ENGINES: null, TERMINAL_BACKENDS: null, RECAP_WITHOUT_DEVICE: true, DISABLE_HOOK_INSTALL: false,
-      TERMINAL_RECONCILE_INTERVAL_MS: null, ADAPTER_DATA_DIR: join(plain.home, 'data'), OPENCLAW_STATE_DIR: join(plain.home, '.openclaw'),
+      TERMINAL_RECONCILE_INTERVAL_MS: null, TMUX_REAP_INTERVAL_MS: 30000, ADAPTER_DATA_DIR: join(plain.home, 'data'), OPENCLAW_STATE_DIR: join(plain.home, '.openclaw'),
     })
     const set = load({
       NODE_ENV: 'test', PORT: '9123', BACKEND_WS_URL: 'ws://localhost:8090', HARNESS_STORE_REF: 'feature/x', HARNESS_STORE_CATALOG_URL: ' http://127.0.0.1:9/c ',

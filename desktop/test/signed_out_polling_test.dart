@@ -242,7 +242,7 @@ void main() {
       expect(
         asked.agentReads,
         greaterThan(agents),
-        reason: 'the minute agent sync runs once signed in',
+        reason: 'the agent sync runs once signed in',
       );
       async.elapse(AppNotifier.machineListSafetyNetInterval);
       async.flushMicrotasks();

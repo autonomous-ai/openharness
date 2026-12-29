@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/finder/finder_availability.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/desk_sync.dart' show deskMaxPanes;
 import 'package:harness/state/new_harness.dart';
 import 'package:harness/state/pane_arrangement.dart';
 import 'package:harness/state/terminal_pane.dart';
@@ -200,7 +201,7 @@ void main() {
 
   test('a full tab starts the chat and says the Finder did not open', () async {
     final tab = app.activeSwarm;
-    for (var i = 1; i < AppNotifier.maxPanes; i++) {
+    for (var i = 1; i < deskMaxPanes; i++) {
       tab.panes.add(TerminalPane(id: 100 + i, machineId: 'm', agentId: 'b$i'));
     }
     final finder = box();

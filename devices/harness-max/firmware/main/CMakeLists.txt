@@ -42,7 +42,9 @@ idf_component_register(
         "${PRO_MAIN}/cable/cable_scroll.c"
         "${PRO_MAIN}/cable/hello_pace.c"
         "${PRO_MAIN}/cable/pro_cable.c"
+        "${PRO_MAIN}/display/gt911.c"
         "${PRO_MAIN}/display/terminal.c"
+        "${PRO_MAIN}/display/touch_health.c"
         "${PRO_MAIN}/display/pro_canvas.c"
         "${PRO_MAIN}/display/pro_frame.c"
         "${PRO_MAIN}/pod/engine_logos.c"
@@ -50,7 +52,6 @@ idf_component_register(
         "${PRO_MAIN}/pod/pets.c"
         "${PRO_MAIN}/pod/pets_ask.c"
         "${PRO_MAIN}/pod/pets_codex.c"
-        "${PRO_MAIN}/pod/pets_xmas.c"
         "${PRO_MAIN}/pod/pod_apps.c"
         "${PRO_MAIN}/pod/pod_card.c"
         "${PRO_MAIN}/pod/pod_draw.c"
@@ -82,8 +83,8 @@ idf_component_register(
         esp_driver_i2c
         esp_driver_i2s
         esp_driver_ppa
+        esp_driver_tsens
         esp_lcd
-        esp_lcd_touch
         esp_timer
         esp_psram
         esp_hw_support
@@ -102,15 +103,17 @@ idf_component_register(
 # The compositor at the Max's glass. The Pro's build sets none of these, so its own sizes stay 720 x 720 and 24 lines.
 target_compile_definitions(${COMPONENT_LIB} PRIVATE HT_WIDTH=1920 HT_HEIGHT=480 PRO_STRIP_LINES=12)
 # needs.c and the card view agree on the letter (needs.h)
-target_compile_definitions(${COMPONENT_LIB} PRIVATE HT_NEEDS_PITCH=48 HT_NEEDS_WINDOW=240 HT_NEEDS_WINDOW_LINE=192)
+target_compile_definitions(${COMPONENT_LIB} PRIVATE HT_NEEDS_PITCH=48 HT_NEEDS_WINDOW=336 HT_NEEDS_WINDOW_LINE=288)
 # The Pro's hello says it is a Max and offers updates (ota "v1"; max_app.c takes an offer behind the voice gate). The
 # daemon offers a Max the `harness-max` manifest key, and nothing while that key is absent from the manifest.
-# The Max has no Inbox mode: no `screen` setting, and no `clock` or `recents` asked for or read.
-# The Pro's build sets none of these.
-target_compile_definitions(${COMPONENT_LIB} PRIVATE "CABLE_BOARD=\"max\"" CABLE_HELLO_OTA=1 CABLE_SCREEN_MODES=0)
+# The Pro's build sets neither.
+target_compile_definitions(${COMPONENT_LIB} PRIVATE "CABLE_BOARD=\"max\"" CABLE_HELLO_OTA=1)
 
 # As the Pro: snprintf() truncates safely, and -O2's format-truncation analysis errors on same-size copies.
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-format-truncation)
+# As the Pro: IDF's two panic entry points pass through last_words.c first, which records the panic's start in RTC memory
+# and restarts at once after a fault in the USB-Serial-JTAG block (#4851, #6131).
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=panicHandler" "-Wl,--wrap=xt_unhandled_exception")
 
 # Text atlases are baked at build time by the Pro's generator from the Pro's fonts (never committed). The text font is
 # fixed to the bundled Liberation Sans, so every machine bakes the same atlases; the pets draw with its faces.

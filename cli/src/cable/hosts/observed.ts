@@ -2,10 +2,12 @@ import { createHash } from 'node:crypto'
 import { basename, dirname, join, resolve } from 'node:path'
 // Types only: the devices process must not load core code.
 import type { ObservedAsked, ObservedEvent, ObservedHookEvent } from '../../core/observedHook.js'
+import { RunningSubagents, SUBAGENT_TIMEOUT_MS, SUBAGENTS_MAX } from '../../engines/kit/runningSubagents.js'
 import { windowsShape } from '../../engines/kit/transcriptOpen.js'
 import type { TrustedCodexHome } from '../../lib/codexProfiles.js'
 import { truncateUtf8 } from '../../lib/deviceRecentTrim.js'
-import type { DialOtherApp } from '../../lib/dialUsageContract.js'
+import type { DialOtherApp, DialWaitCleared } from '../../lib/dialUsageContract.js'
+import { agentCommandOwnershipSnapshot, type AgentCommandOwnershipSnapshot } from '../../lib/engineBin.js'
 import { externalEvidence } from '../../lib/sessionSearch/evidence.js'
 import type { OpenSessions, SessionOwner, SessionRows } from '../../lib/sessionSearch/external.js'
 import { type fileStamp, within } from '../../lib/sessionSearch/externals/support.js'
@@ -14,15 +16,19 @@ import { errorKind } from '../../lib/log.js'
 import { maskSecrets } from '../../lib/secretMask.js'
 import { cutMasked, maskCut } from '../../lib/secretMaskCut.js'
 import { clarifies } from '../noticeRules.js'
+import { QUOTA_TEXT_MAX } from '../quotaStop.js'
 import { roundDrawable } from '../roundGlyphs.js'
 import type { HostAdapter, Outer, Pane, Place } from './adapter.js'
+import { approves, hasCapturedForm, wholeSummary } from './approvedCommand.js'
 import { homeOf } from './claudeRenderer.js'
 import { type ClarifySent, ClarifyTurns, isClarifyStart } from './clarifyTurn.js'
 import { CODEX_THREAD, type CodexQueue, type CodexQueueFailure, type CodexRan } from './codexQueue.js'
 import type { Served, ServedAsk, ServedClient } from './codexServed.js'
+import { enginePlace, type Place as RanIn, type PlaceRow, underPlace } from './enginePlace.js'
 import { agentPlaceName, APP_BUNDLES, detectApp, detectHost, EXTENSION_TAB, inOrca, otherProduct, ownHints, UNKNOWN_APP } from './hostDetect.js'
 import type { Delivery } from './inbox.js'
-import { answerEngine, type AnswerEngine } from './lastAnswer.js'
+import type { KeptPlaces, Starts } from './keptPlaces.js'
+import { answerEngine, type AnswerEngine, type CodexFailure, type TurnUnread } from './lastAnswer.js'
 import { MAX_TITLE } from './observedTitle.js'
 import { bundleOf, type OpenTarget } from './open.js'
 import { MAX_TEXT } from './orca.js'
@@ -30,13 +36,16 @@ import { FRESH_WITHIN_MS, type Nested, type NestedLookup, type NestedPlace, type
 import type { SessionRecord } from './record.js'
 import { parentChain, type ProcessName, scanLearnsApps } from './scannedApp.js'
 import { isTabApp, type TabTty } from './tabs.js'
-import { type Caps, type HostAgent, type HostAgentState, type HostSource, isTabsReason, type Nest, type PaneSwitch, type SendKind,
-  type SendResult, type TabsReason, type TypeResult } from './types.js'
+import { type Caps, type HostAgent, type HostAgentState, type HostSource, isAdapterRefusal, isTabsReason, type Nest, type PaneSwitch,
+  type SendKind, type PaneTell, type SendResult, type TabsReason, type TypeResult } from './types.js'
 
 export { detectHost, hostDisplayName } from './hostDetect.js'
 
 const NAMESPACE = '6f1d0c3e-5b7a-4c92-8e41-3a9d7b2f60c8'
 const MAX_SESSIONS = 50
+/** How long a look's process table stands for the next while every process judged runs: just under a minute, as looks come
+ *  every 30 s and with each open scan, once a minute. */
+const TABLE_FRESH_MS = 59_000
 const END_DELAY_MS = 10_000
 const NO_GENERATION_TTL_MS = 12 * 60 * 60 * 1000
 /** The dial's card is small; keep what it can show. */
@@ -56,10 +65,6 @@ export const REPORT_WAIT_MS = 6_000
  *  decision 12). */
 export const CONTINUE_QUIET_MS = 10_000
 export const CONTINUE_MAX_MS = 120_000
-/** A lead's subagents counted at most, as the core counts a pane's (SUBAGENTS_MAX, core/turns/turnHooks.ts). */
-const SUBAGENTS_MAX = 64
-/** A lead heard nothing of for this long lost a SubagentStop: none is counted, as the core does (SUBAGENT_TIMEOUT_MS). */
-const SUBAGENT_TIMEOUT_MS = 600_000
 /** A turn's hook runs before the engine marks the turn begun in its record: a turn younger than this may still read idle. */
 const TURN_SETTLE_MS = 2_000
 /** The tool call's line reaches the transcript just after its permission hook ran, and nobody answers a prompt sooner than
@@ -72,6 +77,12 @@ const STAMP_WAIT_MS = 1_000
  *  says the person gave one: the same tool and line asked again in the session rings no dial that opened no dialog
  *  (harness-pm, 2026-11-27). At most this many a session, the oldest forgotten first. */
 const CODEX_ASKS_KEPT = 64
+/** The tool Codex queues a question with and works on past (deviceClaude/codexAsked.ts, #5621): its rollout grows while
+ *  the question waits, so only its turn's own end closes the wait. */
+const QUEUED_ASK = 'request_user_input_async'
+/** The outside agents kept unlisted for their stop mid-turn, so a tap on its row reaches their place: past it, the oldest
+ *  goes, as Needs you keeps at most as many stopped rows (FAILED_KEPT, #5545). */
+export const STOPS_KEPT = 64
 /** The firmware's activity line, `activity[100]` (ui_habitat.c), less its terminating zero: it cuts a longer one there. */
 const LINE_BYTES = 99
 /** A tty read that failed (`ps` timed out under load, or did not run) is tried again on a later event, no sooner than this:
@@ -145,12 +156,31 @@ function folderName(cwd: string | undefined, engine: string): string {
   return (cwd && basename(cwd)) || engine
 }
 
+/** The engines whose place is noted: a stop mid-turn is told of these alone (#5545). */
+const placed = (engine: string): engine is 'claude' | 'codex' => engine === 'claude' || engine === 'codex'
+
 export interface ObservedDeps {
   now(): number
   /** Only macOS gives a process an inherited bundle id (__CFBundleIdentifier): elsewhere the hook works it out (ownHints). */
   platform: NodeJS.Platform
-  /** The machine's processes, read once for every session (externals/support.ts listProcesses); none when unreadable. */
-  processes(): Promise<readonly Pick<RunningProcess, 'pid' | 'generation'>[]>
+  /** The machine's processes, read once for every session (externals/support.ts listProcesses); none when unreadable. Each
+   *  one's parent and command line tell the place an engine ran in (enginePlace.ts), never kept or logged. The 3 s check
+   *  reads their parents, command lines (on Windows the PTY host's argv of each) and starts too, only while an agent waits
+   *  on a shell prompt its own hook told of (clearByProcess). */
+  processes(): Promise<readonly (PlaceRow & Pick<RunningProcess, 'started'> & { nativeArgv?: readonly string[] })[]>
+  /** Which files each engine's commands are (externals/support.ts engineFiles), read in line when absent. */
+  ownership?(): Promise<AgentCommandOwnershipSnapshot>
+  /** Whether a transcript shows its last turn under way (lastAnswer.ts readTurnOpen), read once for a Claude Code or Codex
+   *  whose process died mid-turn by its hooks, or why it could not tell. Absent, no stop is told. */
+  turnOpen?(engine: 'claude' | 'codex', path: string): Promise<boolean | TurnUnread>
+  /** Codex's failure on its rollout's newest task end (lastAnswer.ts readCodexFailure), or why it could not tell: read once
+   *  as its owner reads a Codex turn over, as Codex runs no Stop for a turn that fails (#5547). Absent, no failure is read. */
+  turnFailure?(path: string): Promise<CodexFailure | null | TurnUnread>
+  /** That agent died mid-turn, its place alive, and is listed no more (#5545): told once, after the read. */
+  stopped?(agent: HostAgent): void
+  /** A stop kept for that agent is over: its place closed, or a session started under it (`place`); or it was the oldest
+   *  past STOPS_KEPT (`kept`). */
+  stopClosed?(agentId: string, why: 'place' | 'kept'): void
   /** Whether a pid is running: for a session whose process has no generation to read (a start the table could not give), and
    *  for a session's process when a hook other than its session-start comes from another (ingest). */
   alive(pid: number): boolean
@@ -160,6 +190,9 @@ export interface ObservedDeps {
   lastAnswer(engine: AnswerEngine, path: string): Promise<string | undefined>
   /** A transcript's last change (externals/support.ts fileStamp): one that grew while its agent waited was answered. */
   fileStamp: typeof fileStamp
+  /** When any of these subagents of a Claude Code session last wrote to its transcript (engines/kit/runningSubagents.ts
+   *  newestWrite). Absent, one heard nothing of for 10 minutes runs no more. */
+  subagentsWroteAt?(transcriptPath: string, ids: string[]): Promise<number | undefined>
   /** Folders whose sessions are Harness's own (its data folder), as the external sessions are given them: never observed. */
   excluded: readonly string[]
   log(line: string): void
@@ -206,6 +239,10 @@ export interface ObservedDeps {
    *  the app holding that multiplexer's client, the client's tty and its process, `{}` when none was found, never
    *  rejected; the multiplexer is told first, once the maker's read confirms it. Absent, nothing is learned. */
   outer?: OuterLookup
+  /** The hints kept over a restart of each agent's very process (keptPlaces.ts). Absent, none are. */
+  kept?: KeptPlaces
+  /** When each process of the scan's last look started, from the list that look read. Absent, no kept hints are used. */
+  starts?(): Promise<Starts>
 }
 
 /** The hints of the panes that take words only on the terminal their host made (Place.ptyOwner): no other caller's
@@ -255,7 +292,8 @@ export interface ObservedActions {
   /** Codex's own queue (codexQueue.ts): a thread runs its words as its next turn, and no terminal is typed into. */
   codexQueue: Pick<CodexQueue, 'can' | 'send'>
   /** The Codex homes Harness trusts, asked at each look, deepest first (lib/codexProfiles.ts trustedCodexHomes): its own
-   *  (env.CODEX_HOME), the ones it adopted and the profiles the person linked. `codex queue` loads a home's config, so a
+   *  (env.CODEX_HOME), the ones it adopted and the profiles the person linked, those a start took off their list too
+   *  (accounts/store.ts readFormerCodexHomes). `codex queue` loads a home's config, so a
    *  hook's path never names one: it only picks among these. `orca` marks an Orca account's home, which Orca's own
    *  `orca account list` names (devices/orcaHomes.ts): queued under only where no pane types the session (queueHome). */
   codexHomes(): readonly (TrustedCodexHome & { orca?: boolean })[]
@@ -337,6 +375,9 @@ interface Entry {
   otherApp?: DialOtherApp
   /** The process its latest event came from: none for a session the scan found, until its first. */
   caller?: number
+  /** The Codex home its latest hook said it runs under, null for the default: none for a session the scan found, nor one an
+   *  older hook told of (queueHome). */
+  codexHome?: string | null
   /** The hc terminal a session the scan found runs in, until its first hook, and the app and multiplexer the scan gave
    *  it, which a pairing that no longer holds puts back. No hook's hints: only locate() reads it. */
   paired?: { address: string; app: string; appPending?: true; nest?: Nest }
@@ -377,6 +418,9 @@ interface Entry {
   /** The multiplexer's pane the scan's lookup placed a session found nested at, until its first hook: a rest and a tap
    *  show it (placeIn), and it is never one of its panes, so no words reach it before a hook names the pane. */
   placed?: Pane
+  /** The panes the hints kept of its very process name (keptPlaces.ts), for a session the scan found, until its first
+   *  hook: a rest and a tap show them (placeIn), and they are never its panes, so no words reach them. */
+  kept?: readonly Pane[]
   /** Its parents below the server of the multiplexer that made its terminal, from the scan's table: its pane's shell is
    *  one (foundNested). Read only until its first hook. */
   nestParents?: readonly number[]
@@ -396,14 +440,27 @@ interface Entry {
    *  daemon, true for one), and the latest hook of that caller, placed by its hints should the lookup say no daemon (none
    *  for the scan's). While `is` is not false, no hint, tty or process of that caller places it. */
   served?: { pid: number; is?: boolean | null; hook?: ObservedHookEvent }
-  /** When several TUIs all in one app placed a Codex server's session at that app with no tab (Served.clients), their
-   *  processes: the tick takes it off that app once one of them exits, as that one may have been its client. */
+  /** The TUIs that may be a Codex server's session's client (Served.clients): several all in one app that placed it at
+   *  that app with no tab, the one in a multiplexer, those found with no app, or those still running when one exited.
+   *  Placed at an app by them, the tick takes it off that app once one of them exits, as that one may have been its
+   *  client; the dialog look reads none of them (listedPids). */
   servedClients?: readonly ServedClient[]
   /** The multiplexer's pane a Codex server's answer placed its TUI at (Served.pane): a daemon answered is not asked
    *  again, while each hook clears the place a rest and a tap show (ingest), so it is put back from here (askServed). */
   servedPane?: Pane
   /** What the permission prompt it waits on asks, from its hook (deviceClaude/asked.ts): '' when it names nothing. */
   asked?: string
+  /** The tool of that prompt, from its hook: only a `Bash` prompt's approved command runs as a process that can say the
+   *  person answered it (clearByProcess). */
+  askedTool?: string
+  /** That prompt was asked while an earlier one still waited (parallel subagents): the person may answer either first,
+   *  so a process cannot be told for this one (clearByProcess). */
+  askedOverOpen?: true
+  /** The line of the first question Codex queued in this wait's turn (#5621): an ask over it takes the row, and once the
+   *  3 s check ends that ask, this is the row again, as Codex holds the question until its turn ends. */
+  queued?: string
+  /** How the 3 s check ended its last wait, until the devices take it to count (takeCleared): never set by a hook's end. */
+  cleared?: DialWaitCleared
   /** Each permission ask Codex hooked in this session, by its tool and line, oldest first (CODEX_ASKS_KEPT). */
   codexAsks?: Set<string>
   /** The name the session gives itself, from its session-start or turn-start, or, for a session the scan found, the one
@@ -412,14 +469,25 @@ interface Entry {
    *  says none. */
   title?: string
   generation?: string
+  /** The place its process ran in (enginePlace.ts), for Claude Code and Codex: read with that process's generation, at the
+   *  first look that saw one, as each read looks the engines up on PATH. Whether it outlived the process tells a stop. */
+  place?: RanIn
+  /** By its hooks a turn is under way: a turn-start heard, and no turn-stop, turn-error, turn-aborted or session-end since. */
+  turnUnderWay?: true
+  /** The error its Codex rollout ended its turn on (checkOnce), masked, then cut to QUOTA_TEXT_MAX characters and `…`, in
+   *  memory only, until its next turn-start or session-end: never logged, counted or put on the agent. */
+  failure?: string
+  /** The turn of the last failure its rollout told (CodexFailure.turn), in memory, gone with the entry: the same failed
+   *  end read again, as the next turn's start comes before Codex writes its own, is no new failure to ring (#5547). */
+  toldFailure?: string | number
   endAt?: number
   /** Its Stop, waiting out the grace before it is told as done and its answer is read, or waiting for its report, or
    *  held for the turn a yes keeps going (secondLook). */
   heldStop?: ReturnType<typeof setTimeout>
   /** What the plugin's Stop hook reported of its stops (stopReported), in memory only: it goes with the entry. */
   secondLook: SecondLook
-  /** How many of Claude Code's subagents run for it, the lead: its Stop while one runs does not end its turn. */
-  subagents: number
+  /** Which of Claude Code's subagents run for it, the lead: its Stop while one runs does not end its turn. */
+  subagents: RunningSubagents
   /** It sent a Stop in this run: its Finished comes from that, so its owner reading idle with none is a turn stopped. */
   sentStop?: boolean
   /** The dial's words that reached it, oldest first, each until a turn starts for it. */
@@ -429,6 +497,11 @@ interface Entry {
   /** When its latest start was heard, a session's or a turn's, in the order of all of the source's (replaced). None heard
    *  yet is before every one. */
   begun: number
+  /** `begun` at its latest session-start: a kept stop's place is taken again by a session started there after it. */
+  startSeq?: number
+  /** The starts heard (ObservedSource.begins) by the latest look that saw its process run with its generation: a session
+   *  started under its place after them came after its stop, should it die before the next look. */
+  seenSeq?: number
   /** What was heard of it, counted: each hook, each prompt it asked and each yes to a stop of it. */
   heard: number
   /** The prompts its hook asked (asked), the same one again too: a new one brings back a wait the dial's ✕ hid. Not
@@ -474,17 +547,33 @@ export interface PaneName {
   renamed: boolean
 }
 
-/** A Codex TUI still runs while the table holds its pid with the start it had then: Windows gives a freed pid to a later
- *  process soon. A start the table could not read this time tells nothing, as the session's own does not (tick). */
-function running({ pid, generation }: ServedClient, table: ReadonlyMap<number, string | undefined>): boolean {
+/** A Codex TUI, or the place an engine ran in, still runs while the table holds its pid with the start it had then:
+ *  Windows gives a freed pid to a later process soon. A start the table could not read this time tells nothing, as the
+ *  session's own does not (tick). */
+function running({ pid, generation }: ServedClient | RanIn, table: ReadonlyMap<number, PlaceRow>): boolean {
   if (!table.has(pid)) return false
-  const now = table.get(pid)
+  const now = table.get(pid)!.generation
   return generation === undefined || now === undefined || now === generation
+}
+
+/** An outside agent kept unlisted for its stop mid-turn, the place that outlived it, and the starts heard by the last
+ *  look that saw it run (Entry.seenSeq). */
+interface Stop {
+  entry: Entry
+  place: RanIn
+  seq: number
+  /** Its row closed (forgetStop): watched no more, and gone at the next look. */
+  forgotten?: true
 }
 
 export class ObservedSource implements HostSource {
   readonly id = 'observed'
   private readonly entries = new Map<string, Entry>()
+  /** When `tick` last read the machine's processes. */
+  private tableAt = -Infinity
+  /** The agents that died mid-turn, unlisted, by agent id, oldest first: kept until their place closes or a session
+   *  starts under it, at most STOPS_KEPT (#5545). */
+  private readonly stops = new Map<string, Stop>()
   private readonly listeners = new Set<() => void>()
   /** Each adapter's names for its panes, by pane id, as its app shows them, and the pane its caller placed each agent
    *  with none of that adapter's at, by agent id. */
@@ -530,9 +619,61 @@ export class ObservedSource implements HostSource {
     })
   }
 
+  /** Every listed agent's process, its latest hook's caller, and the client it is seen through, an ended one's too, as a
+   *  process whose session ended may start the next: the dialog look reads none of them, so a listed agent costs no read
+   *  of its screen (#5624). A session Codex's daemon runs names the daemon alone, so its client TUI, on the terminal, is
+   *  its: the one TUI, the TUIs all in one app, one in tmux or herdr and the multiplexer's client it is seen through, or
+   *  the TUIs that may be it, found with no app or running on once one exited (Entry.servedClients). */
+  listedPids(): ReadonlySet<number> {
+    const pids = new Set<number>()
+    for (const e of this.entries.values()) {
+      pids.add(e.pid)
+      if (e.caller !== undefined) pids.add(e.caller)
+      if (e.outer?.pid !== undefined) pids.add(e.outer.pid)
+      for (const client of e.servedClients ?? []) pids.add(client.pid)
+    }
+    return pids
+  }
+
+  /** A Codex session whose caller's first served lookup runs: it may be one Codex's daemon runs, whose client TUI is not
+   *  known yet, so any Codex on a terminal may be that listed agent, and the dialog look reads none while one is (#5624).
+   *  Bound to the lookup: its answer gives the TUIs it found (codexServed), and an idle session may send no hook to ask
+   *  again, so one that failed or found none is not waited on: its TUI may be read as an outside Codex then. */
+  codexClientUnknown(): boolean {
+    for (const e of this.entries.values()) if (e.served && e.served.is === undefined) return true
+    return false
+  }
+
   onChange(listener: () => void): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
+  }
+
+  /** An agent that died mid-turn, listed no more, kept while its place lives so a tap on its Needs you row reaches it
+   *  (#5545). Never listed, sent words or given capabilities: its process is gone. */
+  kept(agentId: string): HostAgent | undefined {
+    const stop = this.stops.get(agentId)
+    return stop && { ...stop.entry.agent }
+  }
+
+  /** A kept stop whose Needs you row the person opened or cleared (#5545): its place is watched no more and its end tells
+   *  nothing, as the row is gone already. It goes at the next look, not now: the devices close a row as its tap comes,
+   *  before that tap reaches it here (cableHost.ts openAgent). */
+  forgetStop(agentId: string): void {
+    const stop = this.stops.get(agentId)
+    if (stop) stop.forgotten = true
+  }
+
+  /** Whether a stop is watched: the tick watches its place, with no agent listed too. */
+  holdsStops(): boolean {
+    return [...this.stops.values()].some((stop) => !stop.forgotten)
+  }
+
+  /** What a tap reaches: a listed agent whose session lives, or one kept for its stop. */
+  private reachable(agentId: string): Entry | undefined {
+    const e = this.entries.get(agentId)
+    if (e) return this.live(e) ? e : undefined
+    return this.stops.get(agentId)?.entry
   }
 
   capabilities(agent?: HostAgent): Caps {
@@ -606,6 +747,15 @@ export class ObservedSource implements HostSource {
   /** Whether the prompt the agent waits on was asked in Clarify's turn: until that prompt is over, whatever the turn does. */
   askedQuietly(agentId: string): boolean {
     return this.entries.get(agentId)?.askedQuiet === true
+  }
+
+  /** How the 3 s check ended the agent's last wait, its approved command's process or its transcript, once: the mark goes
+   *  as it is taken. None when a hook or its agent's leaving ended it. */
+  takeCleared(agentId: string): DialWaitCleared | undefined {
+    const entry = this.entries.get(agentId)
+    const cleared = entry?.cleared
+    if (entry) entry.cleared = undefined
+    return cleared
   }
 
   /**
@@ -750,7 +900,7 @@ export class ObservedSource implements HostSource {
   /**
    * The Codex home a live session's words are queued under, when Codex's queue takes them: a Codex session whose rollout
    * is in a home Harness trusts, its session id the thread id. The home comes only from Harness's lists, and the hook's
-   * path only picks among them: the first listed whose sessions folder holds the rollout, the deepest (a home may lie
+   * own home, or else the path, only picks among them: the first listed whose sessions folder holds the rollout, the deepest (a home may lie
    * inside another's sessions folder), and the spelling that matched the one codex runs under. Whether codex is there is
    * asked last: it looks for the binary.
    *
@@ -761,8 +911,12 @@ export class ObservedSource implements HostSource {
   private queueHome(e: Entry, actions: ObservedActions, what: SendKind): string | undefined {
     const rollout = e.transcriptPath
     if (e.agent.engine !== 'codex' || !rollout || !CODEX_THREAD.test(e.agent.sessionId!)) return undefined
-    const trusted = actions.codexHomes().find(({ sessions }) => within(sessions, rollout))
+    // An added account's conversations are System default's by a link (#5900), so a rollout's path names no account: the
+    // hook's own CODEX_HOME does, and with none named, a folder several homes share is no home's to queue under.
+    const named = e.codexHome, homes = actions.codexHomes()
+    const trusted = typeof named === 'string' ? homes.find(({ home }) => home === named) : homes.find(({ sessions }) => within(sessions, rollout))
     if (trusted === undefined || (trusted.orca && !this.servedBy(e) && this.typerFor(e, what))) return undefined
+    if (named === undefined && trusted.shared) return undefined
     return actions.codexQueue.can(this.inCodexApp(e)) ? trusted.home : undefined
   }
 
@@ -1012,7 +1166,8 @@ export class ObservedSource implements HostSource {
         actions.count({ notSent: typer.adapter, reason: typed.notSent })
         return { ok: false, reason: `${name} did not answer.` }
       }
-      if (typeof typed.refused !== 'string') return saysNothing()
+      // Only a sentence of the adapters' list: words beyond it may be an app's own, and they would reach the device.
+      if (!isAdapterRefusal(typed.refused)) return saysNothing()
       actions.count({ refused: typer.adapter })
       return { ok: false, reason: typed.refused }
     }
@@ -1116,14 +1271,14 @@ export class ObservedSource implements HostSource {
 
   async focus(agent: HostAgent, latest: () => boolean): Promise<boolean | 'superseded'> {
     ++this.acted
-    const e = this.entries.get(agent.id)
+    const e = this.reachable(agent.id)
     const actions = this.deps.actions
-    if (!e || !actions || !this.live(e)) return false
+    if (!e || !actions) return false
     const waiting = this.waitFresh(e)
     if (waiting) {
       await waiting
       if (!latest()) return 'superseded'
-      if (!this.live(e)) return false
+      if (this.reachable(agent.id) !== e) return false
     }
     const target = this.target(e)
     if (!actions.canOpen(e.agent.id, target)) return false
@@ -1133,7 +1288,7 @@ export class ObservedSource implements HostSource {
       // line says so, by the adapter's fixed id alone. A refusal its adapter has logged.
       if ((await tab.adapter.focus(tab.pane)) === false) this.deps.log(`[observed] open · ${tab.adapter.id} · placed pane not shown`)
       if (!latest()) return 'superseded'
-      if (!this.live(e)) return false
+      if (this.reachable(agent.id) !== e) return false
     }
     const opened = await actions.open(e.agent.id, target)
     if (opened) await this.raiseAfter(agent)
@@ -1156,13 +1311,14 @@ export class ObservedSource implements HostSource {
    *  it: one shown only while its app is in front would be skipped while the front report lags the open. Its placed tab
    *  in an app that switches before its own was switched to before the open (placedTab). */
   private async raiseAfter(agent: HostAgent): Promise<void> {
-    const e = this.entries.get(agent.id)
-    if (e?.outer && this.live(e)) {
+    const e = this.reachable(agent.id)
+    if (!e) return
+    if (e.outer) {
       const tab = this.shownOnly(e).find(({ adapter, pane }) => adapter.tap === 'after' && adapter.canFocus(pane))
       if (tab) await tab.adapter.focus(tab.pane)
       return
     }
-    const tab = this.shown(agent).find(({ adapter }) => adapter.tap === 'after')
+    const tab = this.restPanes(e).find(({ adapter }) => adapter.tap === 'after')
     if (tab?.adapter.canFocus(tab.pane)) await tab.adapter.focus(tab.pane)
   }
 
@@ -1246,7 +1402,7 @@ export class ObservedSource implements HostSource {
 
   /** Each pane a rest shows, in turn: a tab first, as the pane inside it is seen only once its tab is. Busy if one was
    *  busy, failed only if every one failed. */
-  async showPane(agent: HostAgent): Promise<PaneSwitch | 'superseded'> {
+  async showPane(agent: HostAgent, tell?: PaneTell): Promise<PaneSwitch | 'superseded'> {
     const mine = ++this.acted
     const e = this.entries.get(agent.id)
     const waiting = e && this.live(e) ? this.waitFresh(e) : undefined
@@ -1255,7 +1411,7 @@ export class ObservedSource implements HostSource {
       if (this.acted !== mine) return 'superseded'
     }
     const said: PaneSwitch[] = []
-    for (const { adapter, pane } of this.shown(agent)) said.push(await adapter.show!(pane, agent.id))
+    for (const { adapter, pane } of this.shown(agent)) said.push(await adapter.show!(pane, agent.id, tell))
     return said.includes('busy') ? 'busy' : said.includes('ok') ? 'ok' : 'failed'
   }
 
@@ -1266,7 +1422,11 @@ export class ObservedSource implements HostSource {
    *  a watch comes and goes. */
   private shown(agent: HostAgent): Located[] {
     const e = this.entries.get(agent.id)
-    if (!e || !this.live(e)) return []
+    return e && this.live(e) ? this.restPanes(e) : []
+  }
+
+  /** shown's panes of [e], whether it lives or not. */
+  private restPanes(e: Entry): Located[] {
     const panes = this.shownOnly(e).filter(({ adapter, pane }) => rest(adapter, pane))
     if (!e.outer) return panes.slice(0, 1)
     const tab = panes.find(({ adapter }) => adapter.tap === 'after')
@@ -1302,14 +1462,15 @@ export class ObservedSource implements HostSource {
   }
 
   /** Its pane in that adapter as a rest, a tap and its name read it: its own; else the one the scan's lookup placed it
-   *  at (Entry.placed); else the one its caller placed it at; else its held one. A held pane counts as none for paneOf,
+   *  at (Entry.placed); else the one its caller placed it at; else its held one; else the one its kept hints name
+   *  (Entry.kept), as whatever is known now is newer. A held pane counts as none for paneOf,
    *  which the devices read to place the agent where it runs, while the held pane shows only where it was started from. */
   private placeIn(e: Entry, adapter: string): Pane | undefined {
     const own = e.panes.find(({ pane }) => pane.adapter === adapter)?.pane
     if (own && !own.held) return own
     if (e.placed?.adapter === adapter) return e.placed
     const at = this.paneNames.get(adapter)?.placed.get(e.agent.id)
-    return at === undefined ? own : { adapter, id: at }
+    return at === undefined ? own ?? e.kept?.find((pane) => pane.adapter === adapter) : { adapter, id: at }
   }
 
   /** Every pane its adapters know it by, afresh: a session resumed elsewhere keeps none it left. One paired with an hc
@@ -1405,12 +1566,14 @@ export class ObservedSource implements HostSource {
    *  the pid is the outer answer's: only such a pid is raised on Windows (open.ts), as the agent's own process there is
    *  under herdr's server. */
   windowOf(agentId: string): { pid: number; app: string; outer?: true } | undefined {
-    const e = this.entries.get(agentId)
-    if (!e || !this.live(e)) return undefined
+    const e = this.reachable(agentId)
+    if (!e) return undefined
     const client = e.outer?.pid ?? e.outerPid
     if (client !== undefined) return { pid: client, app: e.agent.app, outer: true }
     // A Codex server's window is whichever TUI's started it, or none: never its session's.
-    return this.servedBy(e) ? undefined : { pid: e.caller ?? e.pid, app: e.agent.app }
+    if (this.servedBy(e)) return undefined
+    // A kept stop's process is gone: the window is the one holding the place it ran in.
+    return { pid: this.entries.has(agentId) ? e.caller ?? e.pid : this.stops.get(agentId)!.place.pid, app: e.agent.app }
   }
 
   /** A live agent's tab, the tty byTab reads: its own in a tab app, its multiplexer client's when nested (a hook's
@@ -1740,6 +1903,7 @@ export class ObservedSource implements HostSource {
     else {
       const nested = this.placeHooked(entry, ask.hook)
       this.locate(entry)
+      this.keepPlace(entry)
       if (!nested) this.learnTty(entry, ask.pid)
     }
     entry.agent.name = this.nameOf(entry)
@@ -1763,6 +1927,38 @@ export class ObservedSource implements HostSource {
     delete entry.agent.appPending
     entry.bundle = client && APP_BUNDLES[client.app]
     this.locate(entry)
+  }
+
+  /**
+   * Keeps its latest hook's hints for the next start of the daemon (keptPlaces.ts), once a look gave its process's start:
+   * at each hook, and at that look (tick). Only hints of the very process it runs in: none before its first hook, nor of
+   * a caller that is not that process. A Codex server runs every hook with the first TUI's hints, so askServed leaves it
+   * none, and none kept.
+   */
+  private keepPlace(entry: Entry): void {
+    if (entry.generation === undefined || entry.caller !== entry.pid) return
+    this.deps.kept?.keep(entry.agent.engine, entry.pid, entry.generation, entry.hints)
+  }
+
+  /** The panes the hints kept of its very process name, in the adapters' order, each held to its form as a hook's is. */
+  private keptPanes(entry: Entry, starts: Starts): readonly Pane[] | undefined {
+    const start = starts.get(entry.pid)
+    const hints = start === undefined ? undefined : this.deps.kept?.hintsOf(entry.agent.engine, entry.pid, start)
+    if (!hints) return undefined
+    const place = { ...this.placeOf(entry), host: detectHost(hints), hints }
+    return (this.deps.actions?.adapters ?? []).flatMap((adapter) => adapter.paneOf(place) ?? [])
+  }
+
+  /** When each of the look's processes started, asked only when hints of one of [pids] are kept. */
+  private async startsOf(pids: readonly number[]): Promise<Starts> {
+    if (!this.deps.starts || !this.deps.kept?.names(pids)) return new Map()
+    try {
+      return await this.deps.starts()
+    } catch (error) {
+      // Its kind only: each waits for its next hook.
+      this.deps.log(`[observed] scan · starts not read · ${errorKind(error)}`)
+      return new Map()
+    }
   }
 
   /** Its latest hook's caller is a Codex server, or may be while its first ask runs (askServed). */
@@ -1814,6 +2010,17 @@ export class ObservedSource implements HostSource {
   /** What the permission prompt the agent waits on asks, while it waits; '' for a prompt that names nothing. */
   waitingOn(agentId: string): string | undefined {
     return this.entries.get(agentId)?.asked
+  }
+
+  /** Whether the agent waits on a question Codex queued (#5621): its ring counts as a pane's queued question's. */
+  waitsOnQueued(agentId: string): boolean {
+    return this.entries.get(agentId)?.askedTool === QUEUED_ASK
+  }
+
+  /** The error an outside Codex's rollout ended its turn on, masked, while that agent is listed error by it (Entry.failure). */
+  failureOf(agentId: string): string | undefined {
+    const e = this.entries.get(agentId)
+    return e?.agent.state === 'error' ? e.failure : undefined
   }
 
   /** How many prompts the agent's hook asked; 0 for an agent it does not list. */
@@ -1904,6 +2111,7 @@ export class ObservedSource implements HostSource {
     entry.hostSession = undefined
     // From its first hook, its panes are the hook's: the scan's pane goes, as the hook names the pane it runs in.
     entry.placed = undefined
+    entry.kept = undefined
     const served = this.askServed(entry, e)
     const nested = !served && this.placeHooked(entry, e)
     // Before locate: learnTty returns early for a caller it already read, so nothing places the session again at this
@@ -1921,8 +2129,12 @@ export class ObservedSource implements HostSource {
     }
     a.name = this.nameOf(entry)
     if (e.transcriptPath) entry.transcriptPath = e.transcriptPath
+    // Each hook says its own: a resume can run under another account.
+    if (e.engine === 'codex') entry.codexHome = e.codexHome
     if (e.event === 'session-end') {
       entry.endAt = now
+      entry.turnUnderWay = undefined
+      entry.failure = undefined
       // No turn goes on in an ended session: one whose Stop waits out the grace (`claude -p` ends at once), a lead's whose
       // subagents ran, or one cut short, at its prompt too, is over, told as nothing. One left waiting would read working
       // once the interrupt reached its transcript (checkWorking).
@@ -1945,13 +2157,17 @@ export class ObservedSource implements HostSource {
     if (e.callerPid !== entry.pid && (e.event === 'session-start' || !this.deps.alive(entry.pid))) {
       entry.pid = e.callerPid
       entry.generation = undefined
+      // The place the old one ran in is not this one's: read again with its generation.
+      entry.place = undefined
     }
+    this.keepPlace(entry)
     if (!served && !nested) this.learnTty(entry, e.callerPid)
     let source: PromptSource | undefined
     switch (e.event) {
       case 'session-start':
         this.clarifyTurns.over(a.id)
         entry.begun = ++this.begins
+        entry.startSeq = entry.begun
         // Where cursor-agent's idle is read until a turn starts (idleKnown); a turn already under way stays busy by its
         // state.
         entry.startedAtPrompt = true
@@ -1960,13 +2176,14 @@ export class ObservedSource implements HostSource {
       case 'turn-start':
         entry.begun = ++this.begins
         entry.startedAtPrompt = undefined
+        entry.turnUnderWay = true
+        entry.failure = undefined
         this.dropStop(entry)
         this.setState(entry, 'working', now)
         a.unseenDone = false
         // The last turn's answer is not this one's: cleared, the same answer at this turn's end is a change the dial hears.
         a.lastAnswer = undefined
-        // A SubagentStop that was lost keeps the count no longer, as the core's pane turns (core/turns/turnHooks.ts).
-        entry.subagents = 0
+        entry.subagents.prompt()
         this.clarifyTurns.over(a.id)
         source = this.promptSource(entry, e, now, heard)
         if (source !== 'relayed') this.wordsStarted(a.id)
@@ -1982,31 +2199,37 @@ export class ObservedSource implements HostSource {
         // Claude Code sends it in a Stop's place, which nothing reports: one after Clarify's Stop is of what came since.
         this.clarifyTurns.wentOn(a.id)
         this.clarifyTurns.reported(a.id)
+        entry.turnUnderWay = undefined
         this.dropStop(entry)
         this.setState(entry, 'error', now)
         break
       case 'turn-aborted':
         // Codex's Interrupt: the person stopped the turn, and nothing is told as done, as a Claude turn stopped with Esc.
+        entry.turnUnderWay = undefined
         this.dropStop(entry)
         this.setState(entry, 'idle', now)
         a.unseenDone = false
         break
       case 'turn-stop':
+        // Codex runs no Stop for a turn that fails, and its rollout already ended this one as error (checkOnce): one for it
+        // is no second end, to be told done.
+        if (entry.failure !== undefined) break
+        // Its end heard, though the Stop may yet be held (its grace, its report, a yes) or a lead's subagents run.
+        entry.turnUnderWay = undefined
         entry.sentStop = true
         entry.movedAt = now
         this.clarifyTurns.stopped(a.id)
+        if (e.running) entry.subagents.list(e.running, e.firedAt)
         this.stopHeard(entry, now)
         break
       case 'subagent-start':
         // One that starts after a stop says the turn goes on (finish).
         this.clarifyTurns.wentOn(a.id)
-        if (entry.subagents < SUBAGENTS_MAX) entry.subagents++
         // Fixed words: never the session.
-        else this.deps.log(`[observed] subagent not counted · ${SUBAGENTS_MAX} running`)
+        if (!entry.subagents.start(e.subagentId, e.firedAt)) this.deps.log(`[observed] subagent not counted · ${SUBAGENTS_MAX} running`)
         break
       case 'subagent-stop':
-        // One started before the devices did can stop now.
-        if (entry.subagents) entry.subagents--
+        entry.subagents.stop(e.subagentId, e.firedAt)
         break
     }
     this.emit()
@@ -2042,7 +2265,7 @@ export class ObservedSource implements HostSource {
     if (goesOn) {
       // A second yes moves neither the hold's start nor its last activity.
       if (look.continuing) return true
-      if (!held && (entry.agent.state !== 'working' || entry.subagents)) return false
+      if (!held && (entry.agent.state !== 'working' || entry.subagents.size)) return false
       this.dropStop(entry)
       this.holdOn(entry, { phase: held ? 'heard' : 'awaited', since: now, lastActive: now, counts: true })
       return true
@@ -2052,7 +2275,7 @@ export class ObservedSource implements HostSource {
       this.dropStop(entry)
       if (left > 0) this.holdStop(entry, left, () => { this.finish(entry) })
       else this.finish(entry)
-    } else if (!held && !entry.subagents) look.earlyReport = now
+    } else if (!held && !entry.subagents.size) look.earlyReport = now
     return true
   }
 
@@ -2084,7 +2307,7 @@ export class ObservedSource implements HostSource {
     this.dropStop(entry)
     // A lead whose subagents run has not finished, though they stop within the grace: its wrap-up after the last one
     // is still to come, and its own Stop ends the turn, as a pane's does (engines/kit/stopHook.ts).
-    if (entry.subagents) return
+    if (entry.subagents.size) return
     if (look.reported && (early === undefined || now - early >= REPORT_WAIT_MS)) {
       look.stopWait = { at: now }
       this.holdStop(entry, REPORT_WAIT_MS, () => { this.reportMissed(entry) })
@@ -2171,7 +2394,7 @@ export class ObservedSource implements HostSource {
     entry.heldStop = undefined
     entry.secondLook.stopWait = undefined
     entry.secondLook.continuing = undefined
-    if (entry.subagents) return
+    if (entry.subagents.size) return
     this.setState(entry, 'done', this.deps.now())
     entry.agent.unseenDone = true
     this.emit()
@@ -2222,6 +2445,9 @@ export class ObservedSource implements HostSource {
     const entry = this.entries.get(observedAgentId(e.engine, e.sessionId))
     if (!entry || !this.live(entry)) return
     if (this.codexAskedBefore(entry, e)) return
+    // The first question queued keeps its place, as in a pane (#5583): one queued after it in the turn changes nothing,
+    // while an ask over the first holds the row too.
+    if (e.tool === QUEUED_ASK && entry.queued !== undefined) return
     const now = this.deps.now()
     entry.heard++
     entry.prompts++
@@ -2234,16 +2460,23 @@ export class ObservedSource implements HostSource {
     // A new prompt, though the agent may still read needs-you for the last one: what was written before is not its answer.
     entry.since = now
     entry.agent.lastActivityAt = now
+    // Only the newer prompt is kept: an earlier one still waiting may be the one the person answers. Not a question Codex
+    // queued, which it works on past: the newer one is what it waits on (#5621).
+    entry.askedOverOpen = (entry.asked !== undefined && entry.askedTool !== QUEUED_ASK) || undefined
     entry.asked = e.summary || e.tool || ''
+    entry.askedTool = e.tool
+    if (e.tool === QUEUED_ASK) entry.queued = entry.asked
+    // A new wait: how an earlier one ended is not this one's.
+    entry.cleared = undefined
     // Counts only: never the prompt, the tool or the session.
     this.deps.log('[observed] waiting prompt · shown')
     this.emit()
   }
 
   /** Whether Codex hooked this permission ask in the session before; kept for the next time if not. A question form is
-   *  asked anew each time, as no answer stops Codex asking it. */
+   *  asked anew each time, as no answer stops Codex asking it, and so is a queued question, whose row its turn holds. */
   private codexAskedBefore(entry: Entry, e: ObservedAsked): boolean {
-    if (e.engine !== 'codex' || e.tool === 'request_user_input') return false
+    if (e.engine !== 'codex' || e.tool === 'request_user_input' || e.tool === QUEUED_ASK) return false
     const ask = `${e.tool ?? ''}\n${e.summary ?? ''}`
     entry.codexAsks ??= new Set()
     if (entry.codexAsks.has(ask)) return true
@@ -2252,12 +2485,25 @@ export class ObservedSource implements HostSource {
     return false
   }
 
-  /** The prompt it waited on is over. */
-  private clearAsked(entry: Entry): void {
+  /** An ask over a queued question was answered, by its transcript or its approved command's process, and Codex holds that
+   *  question until its turn ends: it is the row again, as a pane's queued row comes back once the dialog over it closes
+   *  (#5583). The wait goes on: no clear. */
+  private queuedAgain(e: Entry): void {
+    e.asked = e.queued
+    e.askedTool = QUEUED_ASK
+    e.askedOverOpen = undefined
+  }
+
+  /** The prompt it waited on is over; [byProcess] when its approved command's process said so (clearByProcess). */
+  private clearAsked(entry: Entry, byProcess = false): void {
     if (entry.asked === undefined) return
     entry.asked = undefined
+    entry.askedTool = undefined
+    entry.askedOverOpen = undefined
     entry.askedQuiet = undefined
-    this.deps.log('[observed] waiting prompt · cleared')
+    entry.queued = undefined
+    // Fixed words: never the prompt, its command or its process.
+    this.deps.log(byProcess ? '[observed] waiting prompt · cleared · by process' : '[observed] waiting prompt · cleared')
   }
 
   private setState(entry: Entry, state: HostAgentState, now: number): void {
@@ -2315,7 +2561,7 @@ export class ObservedSource implements HostSource {
       prompts: 0,
       movedAt: 0,
       dialPrompts: [],
-      subagents: 0,
+      subagents: new RunningSubagents(this.deps.now),
       secondLook: {},
       ...(init.transcriptPath ? { transcriptPath: init.transcriptPath } : {}),
       ...(init.cwd ? { startedIn: init.cwd } : {}),
@@ -2391,6 +2637,7 @@ export class ObservedSource implements HostSource {
     const records = await this.recordsOf(listing, owners)
     const busy = await this.busyOf(listing, owners)
     const answers = await this.answersOf(listing, rows, busy, owners)
+    const starts = await this.startsOf(pids)
     let listed = 0
     let known = 0
     let named = 0
@@ -2452,7 +2699,11 @@ export class ObservedSource implements HostSource {
         entry.nestParents = server < 0 ? parents : parents.slice(0, server)
         this.locate(entry)
         asks.push([entry, nest])
-      } else this.learnTty(entry, owner.pid)
+      } else {
+        this.learnTty(entry, owner.pid)
+        // One that may be a Codex server's is at its client's, wherever its process started.
+        if (!unread) entry.kept = this.keptPanes(entry, starts)
+      }
       // Once its panes are known.
       entry.agent.name = this.nameOf(entry)
       // A turn it is in when found reads working, as checkWorking reads it, which ends it once its owner reads idle: listed
@@ -2707,45 +2958,139 @@ export class ObservedSource implements HostSource {
    *  it is asked again (askServed), as the daemon runs on. One placed at an app by several TUIs there leaves that app
    *  once one of them exited, as that one may have been its client (Entry.servedClients). One whose TUI runs in tmux or
    *  herdr leaves its app once either the TUI or the multiplexer's client exited: a detach, or a re-attach in another
-   *  app, is seen, not left on the app's page with a dead tty. Called every 30 s by the owner. */
-  async tick(): Promise<void> {
-    if (!this.entries.size) return
+   *  app, is seen, not left on the app's page with a dead tty. A Claude Code or Codex whose process died mid-turn while the
+   *  place it ran in lives is told as stopped and kept unlisted (#5545), and each stop kept is watched for its place's
+   *  end. Called every 30 s by the owner, and as each open scan begins ([withScan]), whose process list it shares. */
+  async tick(withScan = false): Promise<void> {
+    for (const [id, stop] of this.stops) if (stop.forgotten) this.stops.delete(id)
+    if (!this.entries.size && !this.stops.size) return
     // Only the sessions known as the read begins, each in the process it ran in then, and at the client it had then: one
     // first heard of, brought back in a new process (ingest) or at a client found while `ps` runs may have a process it
     // did not see.
     const judged = [...this.entries].map(([id, e]) =>
       [id, e, e.pid, e.outer, [...(e.outer?.pid !== undefined ? [{ pid: e.outer.pid }] : []), ...(e.servedClients ?? [])]] as const)
+    // At idle every process judged still runs, and all a table would add is that one of them is another by now, its pid
+    // reused: every other look reads it for that, and any look that misses a process (45 ms a `ps`, #5683).
+    const settled = !this.stops.size && judged.every(([, e, pid, , clients]) => e.generation !== undefined && e.endAt === undefined
+      && this.deps.alive(pid) && clients.every((client) => this.deps.alive(client.pid)))
+    if (!withScan && settled && this.deps.now() - this.tableAt < TABLE_FRESH_MS) return
+    this.tableAt = this.deps.now()
     // One read of the machine's processes for every session: a `ps` each blocked the loop for seconds with 50 of them.
     // A table that cannot be read is empty: it always holds the process reading it.
-    const table = new Map((await this.deps.processes()).map((p) => [p.pid, p.generation]))
+    const table = new Map((await this.deps.processes()).map((p) => [p.pid, p]))
+    // A kept place is its process's, not its session's: it goes with the process, whichever session ran there last.
+    if (table.size) this.deps.kept?.prune(new Map([...table].map(([pid, row]) => [pid, row.generation])))
     const now = this.deps.now()
+    // The starts heard as the table was read: one heard while PATH is read may have a process it did not see.
+    const seen = this.begins
+    const died: Stop[] = []
     let changed = false
+    // The engines on PATH, which a place's walk tells the launchers by: read once a look, and only when a place is to be
+    // read, as each read walks PATH (7.7 ms on a Mac, 2026-12-16: 50 sessions first seen at once blocked the loop 385 ms).
+    // Only then is anything waited for: an agent gone leaves the dial's list at once.
+    const unplaced = judged.some(([, e, pid]) => e.generation === undefined && placed(e.agent.engine) && table.get(pid)?.generation)
+    let ownership = unplaced ? await this.deps.ownership?.() : undefined
     for (const [id, e, pid, outer, clients] of judged) {
       if (this.entries.get(id) !== e || e.pid !== pid) continue
-      // Its process's generation, noted at the first look that sees it.
-      const gen = table.get(e.pid)
-      if (gen) e.generation ??= gen
+      // Its process's generation, and the place it runs in, noted at the first look that sees one; the starts heard, at
+      // each look that sees it run.
+      const gen = table.get(e.pid)?.generation
+      if (gen && e.generation === undefined) {
+        e.generation = gen
+        if (placed(e.agent.engine)) {
+          e.place = enginePlace(e.pid, table, e.agent.engine, ownership ??= agentCommandOwnershipSnapshot())
+        }
+        this.keepPlace(e)
+      }
+      if (gen && gen === e.generation) e.seenSeq = seen
       let gone: boolean
+      // Its process's end seen in the table: only such an end may be a stop mid-turn.
+      let dead = false
       if (e.endAt !== undefined && now - e.endAt >= END_DELAY_MS) gone = true
-      else if (table.size && !table.has(e.pid)) gone = true
-      else if (gen) gone = gen !== e.generation
+      else if (table.size && !table.has(e.pid)) gone = dead = true
+      else if (gen) gone = dead = gen !== e.generation
       // No generation to tell a reused pid by: running, and heard from in the last 12 h.
       else gone = !this.deps.alive(e.pid) || now - e.agent.lastActivityAt >= NO_GENERATION_TTL_MS
-      if (gone) { this.remove(e); changed = true }
-      else if (outer && e.outer === outer && this.servedBy(e) && table.size && clients.some((client) => !running(client, table))) {
-        this.placeServed(e, {})
+      if (gone) {
+        // Judged by the table its death was seen in, before its Stop held is dropped with it.
+        // seenSeq is noted at the look that noted its place.
+        if (dead && this.diedMidTurn(e, table)) died.push({ entry: e, place: e.place!, seq: e.seenSeq! })
+        this.remove(e)
+        changed = true
+      } else if (outer && e.outer === outer && this.servedBy(e) && table.size && clients.some((client) => !running(client, table))) {
+        // Those still running may be its client yet: kept, so the dialog look reads none of them (#5624).
+        this.placeServed(e, { clients: clients.filter((client) => running(client, table)) })
         changed = true
       }
     }
     if (changed) this.emit()
+    // A table that cannot be read is empty, and says nothing of a place.
+    if (table.size && this.stops.size) this.closeStops(table)
+    // One read at a time: each may read up to 4 MiB of a transcript.
+    for (const stop of died) await this.tellStop(stop)
   }
 
   /**
-   * The turns no hook moves, every 3 s. A person who answers a prompt in their own terminal sends no hook: the transcript
-   * growing past the moment the agent began waiting says the turn goes on. An older Codex sends no end-of-turn hook, and a
-   * turn stopped with Esc gets no Stop: the owner's record reading idle says each is over. A Stop held (its grace, its
-   * report, a yes's hold), and a lead's subagents, are the hooks' word that the turn goes on, whatever the record reads.
-   * One pass at a time.
+   * Whether a session whose process the table saw end was mid-turn, with the place it ran in still running (#5545). By
+   * its hooks a turn was under way (session-end clears it), no Stop of it held (its grace, its report, a yes before
+   * it), and its owner's record did not read it over (checkWorking): it works or waits on a prompt. Only Claude Code and
+   * Codex have a place; one with no transcript to read last, or no read to ask, is no stop. Nor is a Codex session its
+   * daemon serves, or may serve while its ask runs (servedBy): the process judged is the daemon, whose parents are the
+   * first TUI's, any of its sessions' place. Nor is one whose place a session took since a look last saw it run: the
+   * person went on in that shell between its death and the look that sees it.
+   */
+  private diedMidTurn(e: Entry, table: ReadonlyMap<number, PlaceRow>): boolean {
+    const { state } = e.agent
+    return this.deps.turnOpen !== undefined && e.turnUnderWay === true && e.heldStop === undefined
+      && (state === 'working' || state === 'needs-you') && e.transcriptPath !== undefined && !this.servedBy(e)
+      && e.place !== undefined && running(e.place, table) && !this.takenSince(e.place, e.seenSeq!, table)
+  }
+
+  /** Whether a session started under [place] once [seq] starts were heard (Entry.startSeq): the place is taken again. */
+  private takenSince(place: RanIn, seq: number, table: ReadonlyMap<number, PlaceRow>): boolean {
+    return [...this.entries.values()].some((e) => e.startSeq !== undefined && e.startSeq > seq && underPlace(e.pid, table, place))
+  }
+
+  /** Each kept stop whose place closed, or was taken again by a session started under it since the stop, is over. */
+  private closeStops(table: ReadonlyMap<number, PlaceRow>): void {
+    for (const [id, { place, seq }] of this.stops) {
+      if (running(place, table) && !this.takenSince(place, seq, table)) continue
+      this.stops.delete(id)
+      this.deps.stopClosed?.(id, 'place')
+    }
+  }
+
+  /** One last read of its transcript, as its hooks may not tell its turn's end (Codex sends none for Ctrl-C twice): a turn
+   *  it shows open is told and kept, unless the session was listed again meanwhile, resumed in a new process. A read that
+   *  could not tell tells nothing, and says why in the log. */
+  private async tellStop(stop: Stop): Promise<void> {
+    const { agent, transcriptPath } = stop.entry
+    // Only Claude Code's and Codex's sessions have a place (tick).
+    const open = await this.deps.turnOpen!(agent.engine as 'claude' | 'codex', transcriptPath!).catch((): TurnUnread => 'unread')
+    if (typeof open === 'string') {
+      // Fixed words alone: never the path, the session or the error, whose text names the account.
+      this.deps.log(`[observed] stop · not told · ${open}`)
+      return
+    }
+    if (!open || this.entries.has(agent.id)) return
+    this.stops.delete(agent.id)
+    this.stops.set(agent.id, stop)
+    // The oldest's row goes with it: kept, it would stay with nothing a tap reaches and no place's end to close it. Before
+    // the new one is told, so Needs you has its room and drops no other row for it.
+    if (this.stops.size > STOPS_KEPT) {
+      const oldest = this.stops.keys().next().value!
+      this.stops.delete(oldest)
+      this.deps.stopClosed?.(oldest, 'kept')
+    }
+    this.deps.stopped?.({ ...agent })
+  }
+
+  /**
+   * The turns no hook moves, every 3 s. A person who answers a prompt in their own terminal sends no hook: the approved
+   * shell command's process starting (clearByProcess), or the transcript growing past the moment the agent began waiting,
+   * says the turn goes on. An older Codex sends no end-of-turn hook, and a turn stopped with Esc gets no Stop: the
+   * owner's record reading idle says each is over. A Stop held (its grace, its report, a yes's hold), and a lead's
+   * subagents, are the hooks' word that the turn goes on, whatever the record reads. One pass at a time.
    */
   checkWorking(): Promise<void> {
     this.checking ??= this.checkOnce().finally(() => { this.checking = null })
@@ -2754,39 +3099,69 @@ export class ObservedSource implements HostSource {
 
   private async checkOnce(): Promise<void> {
     const all = [...this.entries.values()]
+    await this.clearByProcess(all)
     // A prompt its hook told of writes a line of its own as it asks.
     const answeredAfter = (e: Entry): number => e.since + (e.asked === undefined ? 0 : ASK_SETTLE_MS)
     const by = this.deps.now() + STAMP_WAIT_MS
     for (const e of all) {
-      if (e.agent.state !== 'needs-you' || !e.transcriptPath) continue
+      // A queued question's turn writes on as it works: its own end closes the wait.
+      if (e.agent.state !== 'needs-you' || !e.transcriptPath || e.askedTool === QUEUED_ASK) continue
       // A read that lost is no stamp: the next pass reads again.
       const stamp = await this.stampBefore(e.transcriptPath, by)
       if (!stamp || stamp.mtime <= answeredAfter(e) || e.agent.state !== 'needs-you' || this.entries.get(e.agent.id) !== e) continue
       const now = this.deps.now()
-      this.setState(e, 'working', now)
+      if (e.queued !== undefined) this.queuedAgain(e)
+      else {
+        // A prompt its hook told of: its transcript ended that wait (a needs-input alone opens none).
+        if (e.asked !== undefined) e.cleared = 'transcript'
+        this.setState(e, 'working', now)
+      }
       e.agent.lastActivityAt = now
       this.emit()
     }
     const at = this.deps.now()
     for (const e of all) {
-      if (!e.subagents || at - e.agent.lastActivityAt < SUBAGENT_TIMEOUT_MS) continue
-      e.subagents = 0
-      // Fixed words: never the session.
-      this.deps.log('[observed] subagent count reset · no event in 10 min')
+      const { transcriptPath: path, heard } = e, { lastActivityAt } = e.agent, wroteAt = this.deps.subagentsWroteAt
+      if (!e.subagents.size || at - lastActivityAt < SUBAGENT_TIMEOUT_MS) continue
+      e.subagents.atLimit(path && wroteAt ? (ids) => wroteAt(path, ids) : undefined, (wrote) => {
+        // Heard of during the read: what it found is older than that.
+        if (e.heard !== heard || e.agent.lastActivityAt !== lastActivityAt) return
+        if (wrote !== undefined) { e.agent.lastActivityAt = Math.max(lastActivityAt, wrote); return }
+        e.subagents.clear()
+        // Fixed words: never the session.
+        this.deps.log('[observed] subagent count reset · no event in 10 min')
+      })
     }
-    const ownerEnds = (e: Entry): boolean => e.agent.state === 'working' && e.heldStop === undefined && !e.subagents
+    // A queued question waits only within its turn, and a turn that fails runs no Stop: its owner reading idle ends it, and
+    // the question with it, or its row stood until the next prompt and the failure never rang (#5621).
+    const ownerEnds = (e: Entry): boolean => (e.agent.state === 'working' || e.askedTool === QUEUED_ASK)
+      && e.heldStop === undefined && !e.subagents.size
+    // Each with its latest start as the reads begin: a start heard while they run is the next turn's, left to it.
     const turns = all.filter((e) => (e.agent.engine === 'codex' || e.agent.engine === 'claude')
-      && ownerEnds(e) && at - e.since >= TURN_SETTLE_MS)
+      && ownerEnds(e) && at - e.since >= TURN_SETTLE_MS).map((e) => ({ e, begun: e.begun }))
     if (!turns.length) return
     const owners = await this.deps.openSessions.owners()
-    for (const e of turns) {
+    for (const { e, begun } of turns) {
+      const still = (): boolean => ownerEnds(e) && this.entries.get(e.agent.id) === e && e.begun === begun
       // Not found says nothing (a process read that timed out finds nobody): only an owner that reads idle ends a turn.
       const owner = owners.get(e.agent.sessionId ?? '')
-      if (!owner || await this.deps.openSessions.busy(owner)) continue
-      if (!ownerEnds(e) || this.entries.get(e.agent.id) !== e) continue
+      if (!owner || await this.deps.openSessions.busy(owner) || !still()) continue
+      const failure = await this.failureRead(e)
+      if (!still()) continue
       const now = this.deps.now()
       e.agent.lastActivityAt = now
-      // Only an older Codex, which sends no Stop, is told done here.
+      if (failure && failure.turn !== e.toldFailure) {
+        // Ended as a turn-error ends one: no answer to read, nothing told as done. Masked whole before the cut: a key the
+        // cut fell in would match no shape. Cut by character, never inside a `[secret]`.
+        e.toldFailure = failure.turn
+        e.failure = cutMasked(maskSecrets(failure.failure).text, QUOTA_TEXT_MAX + 1, '…')
+        e.turnUnderWay = undefined
+        this.setState(e, 'error', now)
+        this.emit()
+        continue
+      }
+      // A failure told already is the last turn's: this one ends as one with none. Only an older Codex, which sends no
+      // Stop, is told done here.
       if (e.agent.engine === 'claude' || e.sentStop) {
         // Stopped with Esc: no answer, nothing to tell as done.
         this.setState(e, 'idle', now)
@@ -2798,6 +3173,72 @@ export class ObservedSource implements HostSource {
       this.emit()
       await this.readAnswer(e)
     }
+  }
+
+  /** The error a Codex turn its owner read over ended on, by its rollout, with its turn; null for none, or for a read that
+   *  could not tell, which ends the turn as one with none and says why in fixed words. */
+  private async failureRead(e: Entry): Promise<CodexFailure | null> {
+    if (e.agent.engine !== 'codex' || !e.transcriptPath || !this.deps.turnFailure) return null
+    const read = await this.deps.turnFailure(e.transcriptPath).catch((): TurnUnread => 'unread')
+    if (typeof read === 'string') {
+      // Never the path or the error, whose text may name the account.
+      this.deps.log(`[observed] turn failure · not read · ${read}`)
+      return null
+    }
+    return read
+  }
+
+  /**
+   * A shell prompt its hook told of, answered yes in the person's own terminal: the engine starts the approved command
+   * as a child of its process about 1 s later, while its transcript says nothing until that command ends, minutes on for
+   * a long one (#5548). That child, matched exactly (approvedCommand.ts), ends the wait as the transcript would. The table
+   * is read once for every such wait, and only while one is open; nothing read is kept or logged.
+   */
+  private async clearByProcess(all: readonly Entry[]): Promise<void> {
+    const waits = this.processWaits(all).map((e) => ({ e, pid: e.pid, asked: e.asked!, since: e.since }))
+    if (!waits.length) return
+    let table: Awaited<ReturnType<ObservedDeps['processes']>>
+    try {
+      table = await this.deps.processes()
+    } catch {
+      // Nothing is cleared: the transcript pass runs, and the next check reads again.
+      return
+    }
+    // A direct child alone: every captured command is one. Deeper processes may repeat its line (a pipeline's subshells,
+    // Git Bash's launcher fork), and one under another child is no answer to this prompt.
+    const pids = new Set(waits.map(({ pid }) => pid))
+    const children = table.filter((row) => pids.has(row.ppid))
+    // Each wait as it is now: during the read a hook may have asked a new prompt (the first's child is no answer to it),
+    // ended it, or moved the session, or another session may have come to its process.
+    const still = new Set(this.processWaits(this.entries.values()))
+    for (const { e, pid, asked, since } of waits) {
+      if (!still.has(e) || e.pid !== pid || e.asked !== asked || e.since !== since) continue
+      // Started surely at or after the prompt: a child started before it answered an earlier one. `ps` gives a start as
+      // its second's first moment, so a child of the prompt's own second may be before it, an earlier approval's
+      // process of the same words; Windows gives the millisecond.
+      if (!children.some((row) => row.ppid === pid && row.started !== undefined && row.started >= since
+        && approves(e.agent.engine, this.deps.platform, row, asked))) continue
+      const now = this.deps.now()
+      if (e.queued !== undefined) this.queuedAgain(e)
+      else {
+        e.cleared = 'process'
+        this.clearAsked(e, true)
+        this.setState(e, 'working', now)
+      }
+      e.agent.lastActivityAt = now
+      this.emit()
+    }
+  }
+
+  /** The live entries waiting on a whole shell prompt their hook told of, its session's one prompt open, of an engine
+   *  and platform whose approved command's line was captured, each in a process of its own: a session a server runs,
+   *  or may (servedBy), and two live sessions in one process cannot tell their children from another session's. */
+  private processWaits(entries: Iterable<Entry>): Entry[] {
+    const live = [...entries].filter((e) => this.live(e))
+    return live.filter((e) => e.agent.state === 'needs-you' && e.askedTool === 'Bash' && e.asked !== undefined
+      && !e.askedOverOpen && wholeSummary(e.asked) && hasCapturedForm(e.agent.engine, this.deps.platform)
+      && !this.servedBy(e)
+      && !live.some((other) => other !== e && other.pid === e.pid))
   }
 
   markSeen(agentId: string): void {

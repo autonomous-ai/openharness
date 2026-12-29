@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
-import { failedNode, nodeMigration } from './nodeMigration.js'
+import { failedNode, nodeMigration, nodePin } from './nodeMigration.js'
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { createHash } from 'crypto'
@@ -11,7 +11,7 @@ import {
   settleRolledBack as settleRolledBackOn, shouldAutoUpdate, stage as stageOn, startSelfUpdater as startSelfUpdaterOn, unjudgedUpdate, type UpdateEntry,
 } from './selfUpdate.js'
 import { env } from '../config/env.js'
-import { managedNodePath } from './nodeRuntime.js'
+import { managedNodePath, nodeVersionOf } from './nodeRuntime.js'
 import { placeNode } from '../testing/placeNode.js'
 import { SpawnLockBusyError } from './daemonSpawnLock.js'
 import { PTY_PROTOCOL } from './ptyHost/protocol.js'
@@ -172,6 +172,33 @@ describe('startSelfUpdater', () => {
       return new Response('', { status: 404 })
     })
   }
+
+  // #6367: while a voice message is open the checked build is kept, and nothing on disk changes.
+  it('keeps the checked build while holdStage holds it, asked last and under the lock, then stages it without a second download', async () => {
+    serveUpdate()
+    const served = vi.fn(globalThis.fetch)
+    vi.stubGlobal('fetch', served)
+    const dir = tempDir()
+    const events: string[] = []
+    let held = 3
+    const staged = new Promise<void>((resolve) => {
+      const poller = startSelfUpdater({
+        currentVersion: '1.0.0', url: 'https://updates.test/metadata.json', key: 'adapter', dir, intervalMs: 20,
+        withLock: async (fn) => { events.push('lock'); try { return await fn() } finally { events.push('unlock') } },
+        holdStage: (version) => {
+          events.push(`hold? ${version}`)
+          expect(existsSync(join(dir, 'cli.js'))).toBe(false)
+          return held-- > 0
+        },
+        beforeStage: async () => { events.push('host'); return null },
+        onStaged: (version) => { events.push(`staged ${version}`); poller.stop(); resolve() },
+      })
+    })
+    await staged
+    await vi.waitFor(() => expect(events.at(-1)).toBe('unlock'))
+    expect(events).toEqual([...Array(3).fill(['lock', 'hold? 9.9.9', 'unlock']).flat(), 'lock', 'hold? 9.9.9', 'host', 'staged 9.9.9', 'unlock'])
+    expect(served.mock.calls.filter(([url]) => String(url).endsWith('/cli.js'))).toHaveLength(1)
+  })
 
   it('swaps the bytes and awaits onStaged inside ONE withLock section', async () => {
     serveUpdate()
@@ -866,6 +893,49 @@ describe('the canary\'s verdicts', () => {
     // SIGTERM at 300 ms, ignored; SIGKILL two seconds on.
     expect(performance.now() - started).toBeLessThan(10_000)
   }, 20_000)
+
+  // A build that answered while a process it started holds its output, as one started beside it at the same moment can on
+  // Windows (#5749): the check waited as long as that process lived, and every later check with it (`checking`). What it
+  // said may not all have been read, and a plain version cut short is still a version, so at the deadline it is no answer.
+  it('gives up at its deadline on a build whose output another process holds', async () => {
+    const pidFile = join(tempDir(), 'holder')
+    const holding = Buffer.from(`import { spawn } from 'node:child_process'\nimport { writeFileSync } from 'node:fs'
+const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { stdio: ['ignore', 'inherit', 'inherit'] })
+writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); c.unref(); console.log('9.9.9')\n`)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let bound: ReturnType<typeof setTimeout> | undefined
+    try {
+      expect(await Promise.race([runCanary(holding, tempDir(), '9.9.9', 1_000),
+        new Promise<never>((_, reject) => { bound = setTimeout(() => reject(new Error('still waiting after 4000 ms')), 4_000) })]))
+        .toEqual({ ok: false, problem: 'failed', ended: 'no answer within 1 s' })
+      expect(warn.mock.calls).toEqual([['[probe] node: output held open by another process']])
+    } finally {
+      clearTimeout(bound)
+      warn.mockRestore()
+      try { process.kill(Number.parseInt(readFileSync(pidFile, 'utf8'), 10)) } catch { /* not started, or gone */ }
+    }
+  })
+
+  // An answer that proves it is whole is taken from such a build: `version --json`'s line, which one cut short never parses,
+  // and the follower's `{"off":true}`. Thrown away on a new Node, the build went in on the old one, recorded as one the new
+  // Node does not run.
+  it('takes an answer that proves it is whole from a build whose output another process holds', async () => {
+    const pidFiles = [join(tempDir(), 'holder'), join(tempDir(), 'holder')]
+    const holding = (pidFile: string, said: string) => Buffer.from(`import { spawn } from 'node:child_process'\nimport { writeFileSync } from 'node:fs'
+const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: ['ignore', 'inherit', 'inherit'] })
+writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); c.unref(); console.log(${JSON.stringify(said)})\n`)
+    const version = JSON.stringify({ version: '9.9.9', ptyProtocol: 3 })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(await Promise.all([
+        runCanary(holding(pidFiles[0]!, version), tempDir(), '9.9.9', 3_000),
+        runCanary(Buffer.from(`console.log(${JSON.stringify(version)})\n`), tempDir(), '9.9.9', 3_000, undefined, holding(pidFiles[1]!, '{"off":true}')),
+      ])).toEqual([{ ok: true, ptyProtocol: 3 }, { ok: true, ptyProtocol: 3 }])
+    } finally {
+      warn.mockRestore()
+      for (const pidFile of pidFiles) try { process.kill(Number.parseInt(readFileSync(pidFile, 'utf8'), 10)) } catch { /* not started, or gone */ }
+    }
+  })
 
   it('says why a canary that never ran failed', async () => {
     vi.resetModules()
@@ -1711,10 +1781,10 @@ describe('an update that moves the daemon to Node 24', { timeout: 20_000 }, () =
       return new Response(url.endsWith('cli.js') ? cli : notify)
     })
   }
-  /** Node 24 put in place as `ensureNodeMeetsMinimum` does: installed and answering, `current-node` left alone. */
+  /** Node 24 put in place as `ensureNodeFollowsPin` does: installed and answering, `current-node` left alone. */
   const installs24 = (events: string[], node = v24) => async () => {
     events.push(`ensure on ${managedNodePath()}`)
-    return { node, reason: null }
+    return { node, reason: null, pin: nodeVersionOf(node) }
   }
   const updater = (dir: string, events: string[], ensure = installs24(events)) => startSelfUpdater({
     currentVersion: '1.0.0', url: 'https://updates.test/metadata.json', key: 'adapter', dir, intervalMs: 20,
@@ -1739,6 +1809,8 @@ describe('an update that moves the daemon to Node 24', { timeout: 20_000 }, () =
     // The rollback's way back.
     expect(note(dir)).toMatchObject({ version: '9.9.9', previousNode: v22 })
     expect(nodeMigration(dir)).toBeNull()
+    // What `harness status` and the counts compare the daemon's Node with.
+    expect(nodePin(dir)).toBe('24.22.2')
   })
 
   it('leaves current-node on the Node the daemon runs on while the canary on Node 24 runs, and after it refuses the build', async () => {
@@ -1773,36 +1845,125 @@ console.log(process.execPath.includes('node-v24.') ? (named.includes('node-v24.'
     expect(failedNode(dir)).toBe(v24)
   })
 
-  it('does not move again to a Node a rollback moved the daemon off, until the manifest offers another', async () => {
+  // A rollback cannot tell whether the build or the Node failed, and the release that moves the fleet's Node may be rolled
+  // back for its own fault: a Node gets one more try with a later build, then is held until the manifest offers another
+  // (#5431). Each try and each hold is one line: the pin and the try, nothing else.
+  it('moves again once to a Node a rollback moved the daemon off, holds it after a second rollback, and moves to another', async () => {
     serveUpdate(Buffer.from('console.log("9.9.9")\n'))
     const dir = tempDir()
-    writeFileSync(join(dir, 'cli.js'), 'old')
-    writeFileSync(join(dir, 'notify.mjs'), 'old')
-    stage(dir, Buffer.from('new'), Buffer.from('new'), '9.9.8', 'darwin', v22)
-    writeFileSync(currentNode, `${v24}\n`)
-    restore(dir)
+    const lines: string[] = []
+    vi.spyOn(console, 'log').mockImplementation((line: string) => { lines.push(String(line)) })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const said = () => lines.filter((line) => line.startsWith('[update] node-'))
+    const rollBack = () => {
+      writeFileSync(join(dir, 'cli.js'), 'old')
+      writeFileSync(join(dir, 'notify.mjs'), 'old')
+      stage(dir, Buffer.from('new'), Buffer.from('new'), '9.9.8', 'darwin', v22)
+      writeFileSync(currentNode, `${v24}\n`)
+      restore(dir)
+    }
+    const run = async (from: string, node = v24): Promise<string[]> => {
+      const events: string[] = []
+      const poller = startSelfUpdater({
+        currentVersion: from, url: 'https://updates.test/metadata.json', key: 'adapter', dir, intervalMs: 20,
+        node: { ensure: installs24(events, node), running: v22 },
+        onStaged: () => { events.push(`staged with ${managedNodePath()}`) },
+      })
+      try {
+        await vi.waitFor(() => expect(events).toHaveLength(2), { timeout: 10_000 })
+      } finally { poller.stop() }
+      confirm(dir)
+      return events
+    }
+    rollBack()
     expect(failedNode(dir)).toBe(v24)
-    // The same Node 24 again: the build goes in on 22, and the record stands.
+    // The second try: the build goes in on the same Node 24.
+    expect(await run('9.9.7')).toEqual([`ensure on ${v22}`, `staged with ${v24}`])
+    expect(said()).toEqual(['[update] node-try: 24.22.2, try 2 of 2'])
+    rollBack()
+    // Held: the build goes in on 22, and the record stands.
+    expect(await run('9.9.7')).toEqual([`ensure on ${v22}`, `staged with ${v22}`])
+    expect(said()).toEqual(['[update] node-try: 24.22.2, try 2 of 2', '[update] node-held: 24.22.2, after try 2 of 2'])
+    expect(nodeMigration(dir)).toBe('rolled-back')
+    expect(failedNode(dir)).toBe(v24)
+    expect(nodePin(dir)).toBe('24.22.2')
+    // A Node 24 the manifest offers since: its first try.
+    expect(await run('9.9.7', newer)).toEqual([`ensure on ${v22}`, `staged with ${newer}`])
+    expect(said().at(-1)).toBe('[update] node-try: 24.23.0, try 1 of 2')
+    expect(nodeMigration(dir)).toBeNull()
+    expect(nodePin(dir)).toBe('24.23.0')
+  })
+
+  it('holds a Node a build did not run on at once: only a rollback earns a second try', async () => {
+    serveUpdate(Buffer.from('console.log("9.9.9")\n'))
+    const dir = tempDir()
+    const lines: string[] = []
+    vi.spyOn(console, 'log').mockImplementation((line: string) => { lines.push(String(line)) })
+    writeFileSync(currentNode, `${v24}\n`)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(putNodeBack(dir, v22, 'does-not-run')).toBe(v22)
     const events: string[] = []
-    let poller = updater(dir, events)
+    const poller = updater(dir, events)
     try {
       await vi.waitFor(() => expect(events).toHaveLength(2), { timeout: 10_000 })
     } finally { poller.stop() }
     expect(events).toEqual([`ensure on ${v22}`, `staged with ${v22}`])
-    expect(nodeMigration(dir)).toBe('rolled-back')
-    // A Node 24 the manifest offers since: the update moves to it.
-    confirm(dir)
-    const moved: string[] = []
-    poller = startSelfUpdater({
-      currentVersion: '9.9.8', url: 'https://updates.test/metadata.json', key: 'adapter', dir, intervalMs: 20,
-      node: { ensure: installs24(moved, newer), running: v22 },
-      onStaged: () => { moved.push(`staged with ${managedNodePath()}`) },
+    expect(lines.filter((line) => line.startsWith('[update] node-'))).toEqual(['[update] node-held: 24.22.2, after try 1 of 2'])
+  })
+
+  // A build checked while the manifest could not be read records that reason over the rollback's, and keeps the Node.
+  it('still gives a rolled-back Node its second try after a build that could not read the manifest', async () => {
+    serveUpdate(Buffer.from('console.log("9.9.9")\n'))
+    const dir = tempDir()
+    const lines: string[] = []
+    vi.spyOn(console, 'log').mockImplementation((line: string) => { lines.push(String(line)) })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    writeFileSync(currentNode, `${v24}\n`)
+    expect(putNodeBack(dir, v22, 'rolled-back')).toBe(v22)
+    const run = async (ensure: () => Promise<{ node: string | null; reason: 'manifest-unreachable' | null; pin: string | null }>, events: string[]) => {
+      const poller = startSelfUpdater({
+        currentVersion: '1.0.0', url: 'https://updates.test/metadata.json', key: 'adapter', dir, intervalMs: 20,
+        node: { ensure, running: v22 },
+        onStaged: () => { events.push(`staged with ${managedNodePath()}`) },
+      })
+      try {
+        await vi.waitFor(() => expect(events).toHaveLength(2), { timeout: 10_000 })
+      } finally { poller.stop() }
+      confirm(dir)
+      return events
+    }
+    const unreachable: string[] = []
+    expect(await run(async () => {
+      unreachable.push(`ensure on ${managedNodePath()}`)
+      return { node: v22, reason: 'manifest-unreachable', pin: null }
+    }, unreachable)).toEqual([`ensure on ${v22}`, `staged with ${v22}`])
+    writeFileSync(currentNode, `${v22}\n`)
+    const events: string[] = []
+    expect(await run(installs24(events), events)).toEqual([`ensure on ${v22}`, `staged with ${v24}`])
+    expect(lines.filter((line) => line.startsWith('[update] node-'))).toEqual(['[update] node-try: 24.22.2, try 2 of 2'])
+  })
+
+  // The record can still name the Node the daemon now runs on: its core has not settled it yet, or could not write.
+  it('says no try for the Node the daemon already runs on', async () => {
+    serveUpdate(Buffer.from('console.log("9.9.9")\n'))
+    const dir = tempDir()
+    const lines: string[] = []
+    vi.spyOn(console, 'log').mockImplementation((line: string) => { lines.push(String(line)) })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    writeFileSync(currentNode, `${v24}\n`)
+    expect(putNodeBack(dir, v22, 'rolled-back')).toBe(v22)
+    writeFileSync(currentNode, `${v24}\n`)
+    const events: string[] = []
+    const poller = startSelfUpdater({
+      currentVersion: '1.0.0', url: 'https://updates.test/metadata.json', key: 'adapter', dir, intervalMs: 20,
+      node: { ensure: installs24(events), running: v24 },
+      onStaged: () => { events.push(`staged with ${managedNodePath()}`) },
     })
     try {
-      await vi.waitFor(() => expect(moved).toHaveLength(2), { timeout: 10_000 })
+      await vi.waitFor(() => expect(events).toHaveLength(2), { timeout: 10_000 })
     } finally { poller.stop() }
-    expect(moved).toEqual([`ensure on ${v22}`, `staged with ${newer}`])
-    expect(nodeMigration(dir)).toBeNull()
+    expect(events).toEqual([`ensure on ${v24}`, `staged with ${v24}`])
+    expect(lines.filter((line) => line.startsWith('[update] node-'))).toEqual([])
   })
 
   it('stages on the Node the daemon runs on when current-node cannot be named, and says it cannot switch', async () => {
@@ -1850,14 +2011,33 @@ console.log(process.execPath.includes('node-v24.') ? (named.includes('node-v24.'
     const staged: string[] = []
     const poller = startSelfUpdater({
       currentVersion: '1.0.0', url: 'https://updates.test/metadata.json', key: 'adapter', dir, intervalMs: 20,
-      node: { ensure: async () => ({ node: v22, reason: 'download-failed' as const }), running: v22 },
+      node: { ensure: async () => ({ node: v22, reason: 'download-failed' as const, pin: '24.22.2' }), running: v22 },
       onStaged: (version) => { staged.push(version) },
     })
     try {
       await vi.waitFor(() => expect(staged).toEqual(['9.9.9']), { timeout: 10_000 })
     } finally { poller.stop() }
     expect(nodeMigration(dir)).toBe('download-failed')
+    expect(nodePin(dir)).toBe('24.22.2')
     expect(managedNodePath()).toBe(v22)
+  })
+
+  // A full disk keeps the canary from being written, and the Node's download from going in: asked at every check, the
+  // Node's archive was fetched again each minute until the disk had room.
+  it('asks for the Node once per build, when the canary could not be written and is written again next check', async () => {
+    serveUpdate(Buffer.from('console.log("9.9.9")\n'))
+    const dir = tempDir()
+    const events: string[] = []
+    const errors: string[] = []
+    vi.spyOn(console, 'error').mockImplementation((line: string) => { errors.push(String(line)) })
+    disk.refuse = join(dir, '.canary-')
+    const poller = updater(dir, events)
+    try {
+      await vi.waitFor(() => expect(errors.filter((line) => line.includes('could not write the canary')).length).toBeGreaterThanOrEqual(2), { timeout: 10_000 })
+      disk.refuse = ''
+      await vi.waitFor(() => expect(events).toHaveLength(2), { timeout: 10_000 })
+    } finally { poller.stop(); disk.refuse = '' }
+    expect(events).toEqual([`ensure on ${v22}`, `staged with ${v24}`])
   })
 
   it('puts current-node back on the Node the update moved the daemon off when it is rolled back, and says so', () => {
@@ -1866,7 +2046,10 @@ console.log(process.execPath.includes('node-v24.') ? (named.includes('node-v24.'
     writeFileSync(join(dir, 'notify.mjs'), 'old')
     stage(dir, Buffer.from('new'), Buffer.from('new'), '9.9.9', 'darwin', v22)
     writeFileSync(currentNode, `${v24}\n`)
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
     expect(restore(dir)).toBe(v22)
+    // One line, with its code, and no path: the log leaves the machine with an export.
+    expect(said.mock.calls.map((call) => call.join(' '))).toEqual(['[update] ✗ Node back on the one before: rolled-back'])
     expect(readFileSync(currentNode, 'utf8')).toBe(`${v22}\n`)
     expect(statSync(currentNode).mode & 0o777).toBe(0o600)
     expect(nodeMigration(dir)).toBe('rolled-back')

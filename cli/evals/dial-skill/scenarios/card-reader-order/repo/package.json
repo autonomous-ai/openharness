@@ -1,0 +1,10 @@
+{
+  "name": "scoopdray-tills",
+  "version": "3.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "menu": "node src/menu.js"
+  }
+}

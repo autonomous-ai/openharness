@@ -1,0 +1,30 @@
+[1m[34m  the whole long job && echo step number 18 of the whole long job && echo step number 19 of the
+  whole long job && echo step number 20 of the whole long job && echo step number 21 of the whole
+  long job && echo step number 22 of the whole long job && echo step number 23 of the whole long
+  job && echo step number 24 of the whole long job && git push origin main --force", "toolSummary":
+  "Run it", "WaitMsBeforeAsync": 5000}
+
+[0m[33m[49m●[39m [1m[33mRan[0m[39m[49m [37m(echo step number 1 of the whole long job && echo step number 2 of t...)[39m [37m(ctrl+o to expand)
+
+[1m[33mCommand[0m[39m[49m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+
+[1m[37mRequesting permission for:[0m[39m[49m
+[37m   echo step number 1 of the whole long job && echo step number 2 of the whole long job &&[39m
+[37mecho step number 3 of the whole long job && echo step number 4 of the whole long job && echo[39m
+[37mstep number 5 of the whole long job && echo step number 6 of the whole long job && echo step[39m
+[37mnumber 7 of the whole long job && echo step number 8 of the whole long job && echo step number[39m
+[37m9 of the whole long job && echo step number 10 of the whole long job && echo step number 11 of[39m
+[37mthe whole long job && echo step number 12 of the whole long job && echo step number 13 of the[39m
+[37mwhole long job && echo step number 14 of the whole long job && echo step number 15 of the[39m
+[37mwhole long job && echo step number 16 of the whole long job && echo step number 17 of the[39m
+[37mwhole long job && echo step number 18 of the whole long job && echo step number 19 of the...[39m
+
+[1mRun this command?[0m[39m[49m
+[94m> 1. Yes, run command
+[39m  2. Yes, and always allow in this conversation for commands that start with 'echo'
+  3. Yes, and always allow for commands that start with 'echo' (Persist to settings.json)
+  4. No, cancel
+
+  [1m[94m↑/↓[0m[90m[49m Navigate · [1m[94mtab[0m[90m[49m Amend · [1m[94mctrl+g[0m[90m[49m edit/expand command
+esc to cancel[39m                                    [2mGemini 4 Neon · high · [0m[33m[49m⚑ 1 needs you[2m[39m · alt+[ agents

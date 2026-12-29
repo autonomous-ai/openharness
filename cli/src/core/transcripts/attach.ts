@@ -27,7 +27,7 @@ import type { RegisteredSession } from '../../lib/registry.js'
 import type { RuntimeField, RuntimeProfileManager } from '../../lib/runtimeProfile.js'
 import type { ProfileHydration } from '../engines/runtimeProfiles.js'
 import { tailFileCapped, WHOLE_READ_CAP_BYTES } from '../../lib/transcriptTail.js'
-import type { TailHold, Watcher } from '../../watcher/watcher.js'
+import { HOLD_TIMEOUT_MS, sameTranscript, type TailHold, type Watcher } from '../../watcher/watcher.js'
 import type { SessionNormalizers } from './normalizers.js'
 import { transcriptSize, type RelaunchMarks } from './relaunch.js'
 import { createSideReads } from './sideReads.js'
@@ -61,7 +61,7 @@ export interface AttachDeps {
   emit: (sessionId: string, events: LiveEvent[], read?: { resumed?: true; over?: true; replay?: true }) => void
   /** Tell the usage service when an attach has folded a transcript. */
   tokenUsage: { changed(session: RegisteredSession): void }
-  questionWatcher: Pick<QuestionWatcher, 'start'>
+  questionWatcher: Pick<QuestionWatcher, 'linger'>
   /** How a session's terminal is named in the log. */
   terminalLabel: (session: RegisteredSession) => string
   /** The store a database engine keeps the session's conversation in, or null for one in none (core/transcripts/stores.ts). */
@@ -215,7 +215,7 @@ export function createAttach({
   const holdAdmissionStop = (session: RegisteredSession, unmatched: boolean): boolean => {
     // A catch hook can supply the first transcript path, or arrive before a
     // parser exists. Retain that completion before any recovered fold starts.
-    if (!unmatched && normalizers.sessionTurnState(session.sessionId) !== undefined
+    if (!unmatched && normalizers.hasState(session.sessionId)
       && !session.identityHold && !session.interpretationHold && !pendingAttaches.has(session.sessionId)
       && !relaunchMarks?.read(session.sessionId)) return false
     return holdStop(session, true)
@@ -324,6 +324,8 @@ export function createAttach({
       || (session.engine === 'cursor' && replayCursorFromStart))
     const historyEvents: LiveEvent[] = []
     let historyTurnOpen = false
+    /** The turn the history left open, as the session's reader names it. */
+    let historyTurn: string | undefined
     let historyExplicitlyClosed = false
     let historySuperseded = false
     let historyCurrent: (() => boolean) | undefined
@@ -403,15 +405,22 @@ export function createAttach({
       return true
     }
     // An earlier attach of this transcript read it to here and installed no tail (`supersededReads`): history ends
-    // there, and what was written since is the tail's. One kept for another file is a conversation that moved on.
+    // there, and what was written since is the tail's. One kept for another file is a conversation that moved on; the
+    // same file named another way is not (#6088). That look is not the attach's one look at the tail, which is its
+    // hold's (`Watcher.hold`): the remembered read is another spelling than the tail's, and taking it for the hold's let
+    // the hold make none, so the tail was started anew at the remembered read and what it had delivered since was
+    // delivered again.
     const remembered = supersededReads.get(session.sessionId)
-    if (remembered && remembered.transcriptPath !== session.transcriptPath) supersededReads.delete(session.sessionId)
+    if (remembered && remembered.transcriptPath !== session.transcriptPath && (!session.transcriptPath
+      || !await sameTranscript(remembered.transcriptPath, session.transcriptPath, line => console.warn(`[agent] ${sid(session.agentId)} ${line}`)))) {
+      supersededReads.delete(session.sessionId)
+    }
     const unreadFrom = supersededReads.get(session.sessionId)?.offset
     // A surviving shell can leave its old tail installed. Its cursor is the old engine's delivery
     // position; a newly started engine's history ends at the launch boundary instead.
     const historyEnd = () => closes ? undefined : relaunch?.engineStarted ? relaunch.offset : handover.hold?.offset ?? unreadFrom ?? relaunchedAt
     if (remote) {
-      if (session.transcriptPath) handover.hold = await watcher.hold(session.sessionId, session.transcriptPath)
+      if (session.transcriptPath) handover.hold = await watcher.hold(session.sessionId, session.transcriptPath, HOLD_TIMEOUT_MS, true)
       const live = replayLive && handover.hold === null
       try {
         const profile = runtimeProfiles.beginHydrate(session)
@@ -436,13 +445,14 @@ export function createAttach({
       fromEnd = { next: prepared.page.cursor.offset, records: prepared.records, content: prepared.content }
       handover.next = fromEnd.next
       historyTurnOpen = !live && prepared.state.handle.turnOpen
+      historyTurn = prepared.state.handle.snapshot().identity
       historyExplicitlyClosed = !!prepared.page.cursor.closed
       if (prepared.page.lastStarted) historyEvents.push(prepared.page.lastStarted)
     } else if (session.transcriptPath && fromEndFold) {
       // A session already being tailed — a reset — is re-read while its old normalizer is still the one
       // being fed: hold its tail, so the read stops exactly where delivery stopped and delivery resumes,
       // into the new normalizer, from where the read stopped (released by `attachSession`).
-      handover.hold = await watcher.hold(session.sessionId, session.transcriptPath)
+      handover.hold = await watcher.hold(session.sessionId, session.transcriptPath, HOLD_TIMEOUT_MS, true)
       // Lines a held tail already delivered were seen live; replaying them live again would repeat them.
       const live = replayLive && handover.hold === null
       const stream = new TranscriptFold(fromEndFold.ingest, fromEndFold.turnOpen, live)
@@ -470,6 +480,7 @@ export function createAttach({
       catch { return keepLiveNormalizer('could not read its runtime profile') }
       fromEnd = read
       historyTurnOpen = take(stream.finish())
+      historyTurn = parser!.snapshot().identity
       console.log(`[agent] ${sid(session.agentId)} read the transcript from its end · turn @${read.turnFrom} · profile @${read.profileFrom} · ${read.end} bytes${handover.hold ? ' · took over its tail' : ''}`)
     }
     // An engine without a reader from the end folds its transcript from the start, bounded: one huge
@@ -553,7 +564,10 @@ export function createAttach({
       if (replacement) recoveryInstall = () => replacement.commit(recoveryPlan!, prepared!.state.handle)
       else publish()
     } else if (parser) {
-      if (!fromEnd) historyTurnOpen = fold((line) => parser.ingest(line).events, () => parser.turnOpen)
+      if (!fromEnd) {
+        historyTurnOpen = fold((line) => parser.ingest(line).events, () => parser.turnOpen)
+        historyTurn = parser.snapshot().identity
+      }
       const install = () => { liveParsers.set(session.sessionId, parser); return true }
       if (replacement) recoveryInstall = () => replacement.commit(recoveryPlan!, parser)
       else if (profileHydration?.commitWith) {
@@ -561,6 +575,7 @@ export function createAttach({
       } else { install(); profileHydration?.commit() }
     } else if (opened) {
       historyTurnOpen = opened.historyTurnOpen && !opened.abandoned
+      historyTurn = opened.turn.identity
       if (opened.lastStarted) historyEvents.push(opened.lastStarted)
       if (opened.lastEnded) historyEvents.push({ type: 'turn_ended', payload: opened.lastEnded.aborted ? { aborted: true } : {} })
       for (const event of opened.initial) initialEvents.push(event)
@@ -693,11 +708,15 @@ export function createAttach({
     // Nor for a turn left open before a new engine was started on the conversation (a resume, or a restore
     // that rebuilt the pane): that turn died with the engine before, and announcing it showed the
     // interrupted message starting anew (core/transcripts/relaunch.ts).
-    if (!session.interpretationHold && !historySuperseded && historyTurnOpen && !handover.hold && !abandonedHistory) {
-      const opened = historyEvents.findLast((event) => event.type === 'turn_started')
-      if (opened) {
+    // Nor once the reader of the session has moved past that turn while this attach ran: its end, or its end and the next
+    // prompt, already went out, and the start told after them showed a finished agent working (e2e/nodeFollowsPin.e2e.ts).
+    const now = opened ? others.get(session.sessionId)?.turn : liveParsers.get(session.sessionId)?.snapshot()
+    const stillThatTurn = !now || (now.turnOpen && now.identity === historyTurn)
+    if (!session.interpretationHold && !historySuperseded && historyTurnOpen && stillThatTurn && !handover.hold && !abandonedHistory) {
+      const start = historyEvents.findLast((event) => event.type === 'turn_started')
+      if (start) {
         console.log(`[agent] ${sid(session.agentId)} resumed the turn already open at attach`)
-        emit(session.sessionId, [opened], { resumed: true })
+        emit(session.sessionId, [start], { resumed: true })
       }
     }
     // Watch this pane for a question from ATTACH, not only from the next turn_started.
@@ -707,8 +726,11 @@ export function createAttach({
     // running by the time the daemon knows the agent — so its question opened and nothing announced it
     // (measured: the dialog sat on the pane, the device saw nothing). Command Code has the mirror problem,
     // asking AFTER the turn ends. The watcher is idempotent, no-ops without a device, and dies with the
-    // session, so starting it early costs nothing.
-    if (pollsQuestions(session.engine)) questionWatcher.start(session.sessionId)
+    // session. It reads for a while, not forever (#5326: an idle attached agent was read every 1.5 s): a dialog
+    // already open is read at its first poll, then slowly past the window, 30 minutes at most (QuestionWatcher
+    // slowRead), and a turn that starts is watched until it ends (funnel.ts), the turn this attach picked back up
+    // above among them.
+    if (pollsQuestions(session.engine)) questionWatcher.linger(session.sessionId, 'attach')
     // The last turn was over before this attach read it (it ended while the daemon was stopped: an update, a
     // restart, a dial being flashed): its end went into history, and nothing recapped it. On 2026-10-07 a
     // Codex answer landed nine seconds into a restart and the dial showed the agent blank. The recaps recap

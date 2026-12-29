@@ -4,9 +4,12 @@
  * No schema library: the service runs in a process of its own, and what it imports is what that costs
  * (services/AGENTS.md).
  */
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { engineLabel } from '../lib/agentNames.js'
 import { shownText } from '../lib/cleanText.js'
+import { neutralizePasteControls } from '../lib/pasteText.js'
+import { codeOf, type Fill, KnownLine, lineOf } from '../lib/knownLine.js'
+import { codeOfKind, type DeliveryCode, deliveryKindOfCode, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { cleanFileName } from './fileName.js'
 import type { LoggedKey } from './keys.js'
 
@@ -40,8 +43,9 @@ export interface Message {
   at: number
   /**
    * News no one has to act on now (`harness send --fyi`): never typed into an idle agent, so it starts no turn; it
-   * arrives at the agent's next tool call, or when it reads its messages. A lead's six quiet-window notices in 45
-   * minutes each woke an idle teammate for a turn that only said "noted" (2026-10-12).
+   * arrives at the agent's next tool call, where its engine has the messages hook, or when it reads its messages. A
+   * lead's six quiet-window notices in 45 minutes each woke an idle teammate for a turn that only said "noted"
+   * (2026-10-12).
    */
   fyi?: true
   /** A key command's entry (`harness keys`), kept in the tab's history beside its messages and counted in its 2,000:
@@ -59,8 +63,8 @@ export interface FileHeader {
   sha256: string
 }
 
-/** What became of a message for one recipient. A message never expires: it is queued until delivered, or
- *  failed for a reason a person can read. */
+/** What became of a message for one recipient: queued until it is delivered or fails, for a reason a person can
+ *  read, at the latest at 7 days (`LIMITS.expiry`). */
 export type DeliveryState = 'queued' | 'delivered' | 'failed'
 export interface DeliveryStatus {
   messageId: string
@@ -70,26 +74,89 @@ export interface DeliveryStatus {
   /** How it was delivered: the messages hook at a tool call, a prompt typed into its pane, or the agent read
    *  it itself (`harness send` alone lists what waits for it). */
   via?: 'hook' | 'prompt' | 'read'
+  /** What the person reads, only as `shownReason` gives it. */
   reason?: string
+  /** This computer's own code wrote `reason` (`ownReason`). Another computer's words are never kept, and its word that a
+   *  reason is this computer's is never taken: `applyRemote` builds its status from known fields alone (#5446). */
+  ours?: true
   /** What failed it, for a program to tell apart (`NOT_IN_TAB`, `RATE_LIMITED`, `TOO_LARGE`): set where a limit or a
-   *  shared tab's roster ended it; the reason says it for a person. */
+   *  shared tab's roster ended it, and beside each reason the receiving computer writes (`why`, #5463), by which the
+   *  sender tells it; the reason says it for a person. */
   code?: string
   at: number
 }
 
-export class MessageError extends Error {
-  constructor(readonly code: string, message: string) { super(message) }
+/** [reason] as a status keeps one this computer's own code wrote: marked `ours`, the one mark `shownReason` shows. */
+export const ownReason = (reason: string | undefined): Pick<DeliveryStatus, 'reason' | 'ours'> => (reason ? { reason, ours: true } : {})
+
+/** Why a delivery here waits or ended, as this computer writes it on its status: its words, and for words another
+ *  computer may be sent, their code (`why`), by which that computer tells them (#5463). */
+export interface Why { reason: string; code?: DeliveryCode }
+
+/** The line a delivery code is told in, on both computers: the words the receiving computer writes beside it, and the
+ *  sender's for it. Of those lines only delivery_expired names a slot, its days. */
+export const deliveryLine = (code: DeliveryCode): string => lineOf(MESSAGE_LINES, deliveryKindOfCode(code)!, { count: EXPIRY_DAYS })
+
+/** [code]'s words and the code itself, as the receiving computer writes them on a status. */
+export const why = (code: DeliveryCode): Why => ({ reason: deliveryLine(code), code })
+
+/**
+ * What a status tells the person, the one rule wherever one is shown (#5446): a reason this computer wrote, in its own
+ * words; else its code's line as a delivery's code is told (`deliveryLine`); else, failed, the general refusal; else
+ * nothing. So another computer's words, or a reason saved before the `ours` mark, never show, and its code picks no line
+ * outside the delivery codes'.
+ */
+export function shownReason(status: Pick<DeliveryStatus, 'state' | 'reason' | 'ours' | 'code'> | undefined): string | undefined {
+  if (status?.ours) return status.reason
+  if (!status?.code) return undefined
+  if (deliveryKindOfCode(status.code)) return deliveryLine(status.code as DeliveryCode)
+  return status.state === 'failed' ? lineOf(MESSAGE_LINES, 'REFUSED') : undefined
+}
+
+/** [status] as a window or a command is told it: its reason as `shownReason` gives it, and no `ours`. */
+export function shownStatus(status: DeliveryStatus): Omit<DeliveryStatus, 'ours'> {
+  const { reason: _kept, ours: _ours, ...rest } = status
+  const reason = shownReason(status)
+  return { ...rest, ...(reason ? { reason } : {}) }
+}
+
+/** [status] as another machine is told it: its reason as this computer wrote it, and never `ours`, which is this
+ *  computer's mark alone and that machine never takes (`applyRemote`). */
+export function sentStatus<S extends Partial<DeliveryStatus>>(status: S): Omit<S, 'ours'> {
+  const { ours: _ours, ...rest } = status
+  return rest
+}
+
+/**
+ * A refusal of the messages area: its line from `MESSAGE_LINES` by its kind, filled with numbers and `Shown` parts, and
+ * the code a program and a log read. The code is the kind's own unless [options] name another, which passes only when
+ * it is a code by the log's rule: another computer's word in it is never a log's or a program's (#5378).
+ */
+export class MessageError extends KnownLine<MessageLineKind> {
+  readonly code: string
+  readonly fill: Fill
+  constructor(kind: MessageLineKind, { code, ...fill }: Fill & { code?: string } = {}) {
+    super(MESSAGE_LINES, kind, fill)
+    this.fill = fill
+    this.code = code === undefined ? codeOfKind(kind) : codeOf(code, codeOfKind(kind))
+    // Each subclass keeps its own name, as errorKind logs it (RefusedError NOT_SHARED): KnownLine names itself.
+    this.name = new.target.name
+  }
 }
 
 /** The spec's not-yours line (docs/plans/2026-12-10-account-agent-messages-design.md, section 10): one copy for every
  *  path that refuses a request whose named computer is not the one the relay names. */
-export const NOT_FROM_ASKER = 'That request did not come from the computer it names.'
+export const NOT_FROM_ASKER = lineOf(MESSAGE_LINES, 'NOT_YOURS')
 
 const MiB = 1024 * 1024
 const DAY = 24 * 60 * 60_000
 
 /** The limits (docs/design/2026-10-10-agent-messages.md, "Limits"; files: docs/plans/2026-12-09-send-file-design.md).
  *  Each refuses explicitly. */
+/** How long `harness send` waits for each answer of its daemon, and for its line to open (command.ts): the core waits as
+ *  long for the service (core/serviceLinks.ts). The service's `send` keeps within it (service.ts SEND_BUDGET_MS). */
+export const SEND_TIMEOUT_MS = 30_000
+
 export const LIMITS = {
   text: 16_000,
   recipients: 8,
@@ -110,8 +177,8 @@ export const LIMITS = {
   spoolBytes: 500 * MiB,
   /** Received files this machine keeps, the oldest delivered deleted first. */
   receivedBytes: 500 * MiB,
-  /** How long a file waits for a machine that is away before it fails `FILE_EXPIRED`. */
-  fileExpiry: 7 * DAY,
+  /** How long a message waits before it fails: `EXPIRED`, a file's `FILE_EXPIRED`. */
+  expiry: 7 * DAY,
   /** How long a received file is kept. */
   receivedAge: 7 * DAY,
   /** How long a `.part` file no transfer owns is left before the sweep deletes it. */
@@ -119,6 +186,22 @@ export const LIMITS = {
   /** How often the sweep runs, besides at the service's start. */
   fileSweep: 60 * 60_000,
 } as const
+
+/** LIMITS.expiry in whole days, as delivery_expired counts them. */
+const EXPIRY_DAYS = Math.round(LIMITS.expiry / DAY)
+
+/** Why a message that waited LIMITS.expiry failed: delivery_expired's line ("Not delivered in 7 days."), and the first
+ *  clause of why it waited (up to its first ': '), as the person read it then, after the line's words ("Not delivered in
+ *  7 days: its harness is stopped."). A clause of one bare token is left out: a refusal or hold the mailbox keeps as the
+ *  core gave it (`queue_full`, `permission_open`, `cancelled`), one with no reason (`waiting`), or news's mark (`news`),
+ *  which says what the message was, not why it waited. Every other reason a waiting message carries, the mailbox's and
+ *  the outbox's, is a phrase. */
+export function expiredReason(waited?: string): string {
+  const line = lineOf(MESSAGE_LINES, 'delivery_expired', { count: EXPIRY_DAYS })
+  const why = waited?.split(': ')[0]
+  // The why goes between the line's words and its full stop.
+  return why && /\s/.test(why) ? `${line.slice(0, -1)}: ${why}.` : line
+}
 
 /** One chunk of a file, on every path: every chunk but the last is this long. */
 export const CHUNK_BYTES = 64 * 1024
@@ -227,6 +310,16 @@ export function header(message: Message, ownAccountId?: string, fromTab?: FromTa
   const tabName = fromTab?.named ? shown(fromTab.name) : ''
   const tab = fromTab ? (tabName ? ` · from tab "${tabName}"` : ' · from another tab') : ''
   return `[${message.id} from ${shown(from.name)}${account ? ` · ${account}'s account` : ''} · ${engineName(shown(from.engine))} · ${shown(from.machine)}${tab}${message.fyi ? ' · FYI' : ''}]`
+}
+
+/**
+ * The hash a message typed into an agent is known by in its chat (#6168), of its text as the engines keep a pasted prompt:
+ * its line ends and control characters as the daemon pastes them (`neutralizePasteControls`), a tab as four spaces (Claude
+ * Code 2.1.358, Pi 1.11.0) and no whitespace at either end (Codex 0.180.0). The phone hashes a row the same way, once it
+ * took off a paste envelope that is the whole row (`messages/__fixtures__/typed-rows.json`, recorded).
+ */
+export function typedHash(text: string): string {
+  return createHash('sha256').update(neutralizePasteControls(text).replace(/\t/g, '    ').trim()).digest('hex')
 }
 
 /** A message as its recipient reads it, ending with where its file is here (`filePath`) when it has one. */
@@ -389,7 +482,7 @@ export function tabLabel(tab: { name: string; named: boolean }): string {
  *  `harness send`'s list, so the note stays its tabmates' size however large the account. */
 export const moreLine = (more: number): string => `${more} more in other tabs: \`harness send\` lists them.`
 
-/** The most harnesses `harness send` alone names (the spec's section 8): the desk holds 24 tabs of 64 panes, and every
+/** The most harnesses `harness send` alone names (the spec's section 8): the desk holds 24 tabs of 128 panes, and every
  *  name is in the agent's context from then on. */
 export const LIST_MAX = 200
 

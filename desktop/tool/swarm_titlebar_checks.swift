@@ -1,5 +1,5 @@
 
-// Appended to SwarmTitlebar.swift by check_swarm_titlebar.sh. Same-file
+// Appended to SwarmTitlebar.swift by check_native_window.sh. Same-file
 // extensions can inspect private controls without exposing them in the app API.
 private struct TitlebarCheckFailure: Error {
   let message: String
@@ -28,7 +28,8 @@ private extension NSView {
     bitmap.bitmapData!.initialize(repeating: 0, count: count)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-    draw(bounds)
+    if let tab = self as? SwarmTabButton { tab.drawSnapshot() }
+    else { draw(bounds) }
     NSGraphicsContext.restoreGraphicsState()
     return bitmap
   }
@@ -92,18 +93,61 @@ private func checkIconTooltipTracking() throws {
 }
 
 private extension SwarmTabStrip {
+  func checkActivityTick() throws {
+    // The test window is never shown. Give each tab its own backing layer as
+    // it has in a visible strip, and flush initial paints before the tick.
+    for count in [1, 24, 120] {
+      for all in [false, true] {
+        let rows: [[String: Any]] = (0..<count).map { index in
+          var row: [String: Any] = ["id": "\(index)", "name": "Tab \(index)"]
+          if all || index == 0 {
+            row["activity"] = ["mark": "⠋", "label": "Working", "working": true]
+          }
+          return row
+        }
+        frame = NSRect(x: 0, y: 0, width: CGFloat(count * 240 + 320), height: 40)
+        update(["enabled": true, "activeId": "0", "tabs": rows])
+        for tab in tabs { tab.wantsLayer = true }
+        layoutSubtreeIfNeeded()
+        for tab in tabs {
+          tab.layer?.displayIfNeeded()
+          for view in tab.subviews { view.layer?.displayIfNeeded() }
+        }
+        let working = visibleAnimatedTabs
+        try checkTitlebar(working.count == (all ? count : 1), "All working tabs fit in the fixture")
+        for tab in working { tab.activityFrame = 1 }
+        let dirty = tabs.filter { $0.layer?.needsDisplay() == true }.count
+        let cells = tabs.flatMap(\.subviews).filter { $0.layer?.needsDisplay() == true }
+        try checkTitlebar(dirty == 0 && cells.count == working.count,
+          "One tick dirtied \(dirty) tab layers and \(cells.count) cells out of \(count)")
+        try checkTitlebar(cells.allSatisfy { $0.bounds.size == NSSize(width: 16, height: 16) },
+          "Only the 16-point glyph cells need paint")
+        try checkTitlebar(!needsLayout && !tabs.contains { $0.needsLayout },
+          "A spinner tick never requests tab or strip layout")
+        try working[0].checkWorkingGlyph(cells[0])
+      }
+    }
+  }
+
   func checkActivityMarks() throws {
     func payload(_ mark: String, _ label: String, working: Bool = false) -> [String: Any] {
       ["mark": mark, "label": label, "working": working, "color": Int64(0xff64d2ff)]
     }
-    let states: [(String, String)] = [("⠋", "Working"), ("?", "Needs your input"),
-      ("✗", "Failed"), ("✓", "Finished · unread"), ("", "Idle"),
+    let states: [(String, String)] = [("⠋", "Working"), ("?", "Needs you"),
+      ("✗", "Failed"), ("✓", "Done · unread"), ("", "Idle"),
       ("◌", "Starting"), ("■", "Stopped"), ("⊘", "Offline")]
     update(["enabled": true, "activeId": "activity", "tabs": [
       ["id": "activity", "name": "desktop", "label": "1:desktop", "activity": payload("⠋", "Working", working: true)]
     ]])
     let tab = tabs[0]
     try checkTitlebar(activityTimer == nil, "A hidden native strip runs no animation timer")
+    // Stand in for a running timer without activating the test application.
+    let running = Timer(timeInterval: 0.1, repeats: true) { _ in }
+    activityTimer = running
+    isHidden = true
+    try checkTitlebar(activityTimer == nil && !running.isValid,
+      "Hiding the strip stops its timer even without a window notification")
+    isHidden = false
     try tab.checkActivityDrawing(states: states)
     try tab.checkShortNamesFit()
     update(["enabled": true, "reduceMotion": true, "activeId": "activity", "tabs": [
@@ -116,6 +160,21 @@ private extension SwarmTabStrip {
 }
 
 private extension SwarmTabButton {
+  func checkWorkingGlyph(_ cell: NSView) throws {
+    let center = NSPoint(x: cell.frame.midX, y: cell.frame.midY)
+    try checkTitlebar(cell.frame == activityCell && cell.hitTest(center) == nil,
+      "The glyph stays centered in its slot and passes clicks through to the tab")
+    let first = cell.renderedPixels()
+    activityFrame = 2
+    try checkTitlebar(cell.renderedPixels() != first, "The glyph layer draws the next frame")
+    showsShortcutHint = true
+    layoutSubtreeIfNeeded()
+    try checkTitlebar(cell.isHidden, "Command replaces the spinner with the shortcut")
+    showsShortcutHint = false
+    layoutSubtreeIfNeeded()
+    try checkTitlebar(!cell.isHidden, "Releasing Command restores the spinner")
+  }
+
   func checkLabelMeasurementChanges() throws {
     // Reuse one populated tab through each single-property change. Compare it
     // with a newly constructed tab so an unrelated invalidation cannot hide
@@ -397,7 +456,6 @@ private extension SwarmTabButton {
 
   func checkHoverStyleAndTooltips() throws {
     frame = NSRect(x: 0, y: 0, width: 160, height: 40)
-    contentCenterY = 20
     name = "office"
     displayLabel = "office"
     layoutSubtreeIfNeeded()
@@ -465,9 +523,8 @@ private extension SwarmTabButton {
   }
 
   func checkHoverClose() throws {
-    // Room for the name beside 20pt targets 8pt apart (they were 16pt and 3pt apart, in 240pt).
+    // The × is the pane's 28pt target, shown on hover beside the name (#1453).
     frame = NSRect(x: 0, y: 0, width: 260, height: 40)
-    contentCenterY = 20
     name = "1: Release planning"
     displayLabel = name
     activity = HarnessNativeActivity(["mark": "⠋", "label": "Working", "color": Int64(0xff64d2ff)])
@@ -480,8 +537,8 @@ private extension SwarmTabButton {
       timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
     mouseEntered(with: hover)
     try checkTitlebar(!closeButton.isHidden && closeButton.frame.minX > title.maxX &&
-      closeButton.frame.size == NSSize(width: 20, height: 32) && closeButton.frame.maxX == bounds.maxX - 8,
-      "A hovered tab exposes a separate 20x32pt close target at its right inset")
+      closeButton.frame.size == NSSize(width: 28, height: 28) && closeButton.frame.maxX == bounds.maxX - 11,
+      "A hovered tab exposes a separate 28pt close target, the shoulder and one gap in from its right edge")
     try checkTitlebar(accessibilityChildren()?.count == 2 && closeButton.accessibilityLabel() == "Close 1: Release planning",
       "The hover close button has the exact custom title as its accessible purpose")
     let closeBitmap = closeButton.renderedBitmap()
@@ -493,8 +550,9 @@ private extension SwarmTabButton {
     }
     let inkWidth = (closeInk.map(\.x).max() ?? 0) - (closeInk.map(\.x).min() ?? 0) + 1
     let inkHeight = (closeInk.map(\.y).max() ?? 0) - (closeInk.map(\.y).min() ?? 0) + 1
-    try checkTitlebar(!closeInk.isEmpty && inkWidth <= 7 && inkHeight <= 7,
-      "The tab close paints the pane's 7pt cross inside its target")
+    // The title's 13pt regular × measures 8.8pt across (#1453), 9 pixels here.
+    try checkTitlebar(!closeInk.isEmpty && inkWidth <= 9 && inkHeight <= 9,
+      "The tab close paints the title-sized 9pt cross inside its target")
     closeButton.performClick(nil)
     try checkTitlebar(events == ["close"], "Clicking the close control closes once without selecting the tab")
     let hoveredBitmap = renderedBitmap()
@@ -521,7 +579,7 @@ private extension SwarmTabButton {
   }
 
   func drawWithHoverControl() {
-    draw(bounds)
+    drawSnapshot()
     for control in [selectButton, closeButton] where !control.isHidden {
       NSGraphicsContext.saveGraphicsState()
       let transform = NSAffineTransform()
@@ -640,7 +698,11 @@ private extension SwarmTabButton {
       revealed.maxX + trailingSpace <= closeButton.frame.minX + 0.01,
       "Revealed, the title moves only left, and only as far as × needs")
     try checkTitlebar(selectButton.frame == bounds, "Selection and drag retain the whole tab target beneath its accessory")
-    try checkTitlebar(subviews.count == 2 && closeButton.frame.maxX == bounds.maxX - 8,
+    // × keeps one gap below, above and to the body's straight side, the shoulder in (#1453): 8 + 3 in a 40pt
+    // tab, 8 + 9 in the window's 52pt strip.
+    let closeInset: [CGFloat: CGFloat] = [40: 11, 52: 17]
+    try checkTitlebar(subviews.filter { $0 is NSControl }.count == 2 &&
+      closeInset[bounds.height].map { closeButton.frame.maxX == bounds.maxX - $0 } == true,
       "The close action alone stays inset inside the tab's curved body")
   }
 
@@ -650,7 +712,6 @@ private extension SwarmTabButton {
   /// waiting message (owner, 2026-10-12). Its menu keeps Show Agent Messages.
   func checkAgentMessages() throws {
     frame = NSRect(x: 0, y: 0, width: 240, height: 40)
-    contentCenterY = 20
     name = "app"
     displayLabel = "app"
     activity = nil
@@ -680,9 +741,9 @@ private extension SwarmTabButton {
       "Hovered, a tab shows its name, status and ×, and nothing else")
     mouseExited(with: hover)
 
-    activity = HarnessNativeActivity(["mark": "?", "label": "Needs your input", "color": Int64(0xffe5e510)])
+    activity = HarnessNativeActivity(["mark": "?", "label": "Needs you", "color": Int64(0xffe5e510)])
     layoutSubtreeIfNeeded()
-    try checkTitlebar(selectButton.accessibilityHelp() == "Needs your input",
+    try checkTitlebar(selectButton.accessibilityHelp() == "Needs you",
       "The status slot keeps the tab's own status")
     activity = nil
     let show = rows[3]
@@ -706,7 +767,6 @@ private extension SwarmTabButton {
   /// find tabs by it) and says it is shared in its help.
   func checkSharedTab() throws {
     frame = NSRect(x: 0, y: 0, width: 240, height: 40)
-    contentCenterY = 20
     name = "app"
     displayLabel = "app"
     activity = nil
@@ -805,7 +865,6 @@ private extension SwarmTabButton {
   /// rest, and still 16pt of it when hovered.
   func checkMinimumWidth() throws {
     frame = NSRect(x: 0, y: 0, width: SwarmTabButton.minimumLayoutWidth, height: 40)
-    contentCenterY = 20
     name = "website"
     displayLabel = "website"
     activity = HarnessNativeActivity(["mark": "⠋", "label": "Working", "working": true, "color": Int64(0xff64d2ff)])
@@ -1658,7 +1717,7 @@ private extension SwarmTabStrip {
     update(["enabled": true, "activeId": "work", "tabs": messageRows])
     try checkTitlebar(tabs.map(\.canShowAgentMessages) == [true, true, false, false],
       "Each row's Show Agent Messages reaches its tab; a row without one has none")
-    try checkTitlebar(tabs.allSatisfy { $0.subviews.count == 2 },
+    try checkTitlebar(tabs.allSatisfy { $0.subviews.filter { $0 is NSControl }.count == 2 },
       "No tab gains a control for Agent Messages")
     try checkTitlebar(!visibleAnimatedTabs.contains { $0 === tabs[0] },
       "A tab with an Agent Messages log animates nothing; only a working tab's spinner moves")
@@ -1913,6 +1972,10 @@ private extension SwarmTabStrip {
     }
     update(linked)
     try checkTitlebar(contextButton.fieldButtons.count == 3, "Context fields have separate native controls")
+    // Accessibility read the group as a disabled button while its fields worked (#5852): it is a group that is not
+    // disabled, and still never pressed itself.
+    try checkTitlebar(contextButton.accessibilityRole() == .group && contextButton.isAccessibilityEnabled() &&
+      !contextButton.isEnabled, "The context fields' group reads as a group that is not disabled, and is not pressed")
     for control in contextButton.fieldButtons {
       let before = control.renderedPixels()
       control.mouseEntered(with: pointer)
@@ -1925,7 +1988,7 @@ private extension SwarmTabStrip {
     try checkTitlebar(clickedFields.map { $0.0 } == ["machine", "project", "branch"] &&
       clickedFields.allSatisfy { $0.1 == 7 }, "Each context action preserves field and pane identity")
     linked["subscriptionUsage"] = ["text": "Claude 0%  Codex 13%", "interactive": true,
-      "detail": "Remaining subscription usage",
+      "detail": "Subscription usage",
       "segments": [["text": "Claude ", "foreground": Int64(0xffdddddd)],
                    ["text": "0%", "foreground": Int64(0xffff6b6b)],
                    ["text": "  Codex ", "foreground": Int64(0xffdddddd)],
@@ -1941,8 +2004,8 @@ private extension SwarmTabStrip {
       subscriptionUsageButton.frame.height == contextButton.frame.height &&
       subscriptionUsageButton.frame.maxX <= statusBar.bounds.width,
       "Usage sits on the left opposite machine/repo/branch/PR")
-    try checkTitlebar(subscriptionUsageButton.toolTip == "Remaining subscription usage",
-      "Usage hint explains that percentages are remaining")
+    try checkTitlebar(subscriptionUsageButton.toolTip == "Subscription usage",
+      "Usage hint explains that percentages are used")
     let usageResting = subscriptionUsageButton.renderedPixels()
     subscriptionUsageButton.mouseEntered(with: pointer)
     try checkTitlebar(subscriptionUsageButton.renderedPixels() != usageResting &&
@@ -2096,6 +2159,8 @@ private extension SwarmTabStrip {
   func checkTabKeyboardFocus(_ window: NSWindow, messenger: TitlebarCheckMessenger) throws {
     update(["enabled": true, "activeId": "keyboard-23",
       "tabs": (0..<24).map { ["id": "keyboard-\($0)", "name": "Keyboard \($0)"] }])
+    try checkTitlebar((try? messenger.finishNextReply("select")) == nil && messenger.replies.isEmpty,
+      "Finishing a reply that was never held fails that check by name")
     let tab = tabs[0]
     let hover = NSEvent.mouseEvent(with: .mouseMoved, location: .zero, modifierFlags: [],
       timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
@@ -2118,7 +2183,7 @@ private extension SwarmTabStrip {
       button.performClick(nil)
       try checkTitlebar(window.firstResponder === button,
         "Typing stays out of the old workspace until the tab action is acknowledged")
-      messenger.finishNextReply()
+      try messenger.finishNextReply(button === buttons[0] ? "select" : "close")
       try checkTitlebar(window.firstResponder === window.contentInput,
         "Activating a tab action returns the next key to Flutter content")
       try window.checkContentCommand()
@@ -2127,14 +2192,14 @@ private extension SwarmTabStrip {
     }
     tab.mouseExited(with: hover)
     tab.attention = true
-    try checkTitlebar(buttons[0].accessibilityHelp()?.contains("Needs your input") == true,
+    try checkTitlebar(buttons[0].accessibilityHelp()?.contains("Needs you") == true,
       "The attention dot has an accessible description")
     tab.attention = false
     try checkTitlebar(buttons[0].accessibilityHelp() == nil, "Resolved attention clears its accessible description")
     try checkTitlebar(window.makeFirstResponder(buttons[0]), "Rename starts from an actual focused control")
     let rename = tab.menu!.items.first!
     NSApp.sendAction(rename.action!, to: rename.target, from: rename)
-    messenger.finishNextReply()
+    try messenger.finishNextReply("rename")
     try checkTitlebar(window.firstResponder === window.contentInput && messenger.calls.last?.method == "rename",
       "Renaming gives the Flutter form native keyboard ownership")
     let stale = tab
@@ -2147,15 +2212,19 @@ private extension SwarmTabStrip {
     try checkTitlebar(newButton.hasKeyboardFocus && newButton.renderedPixels() != unfocusedNew,
       "Keyboard focus gives the new-tab symbol the same bold emphasis as hover")
     newButton.performClick(nil)
-    messenger.finishNextReply()
+    try messenger.finishNextReply("new")
     try checkTitlebar(window.firstResponder === window.contentInput && messenger.calls.last?.method == "new",
       "New Tab returns keyboard ownership to the workspace")
+    // Without the gate the slot waits for the real pointer to leave this hidden window's status bar, which on a
+    // shared Mac can rest there: the click then sends nothing (#5564). Every other daemon check sets it too.
+    daemonMayAppear = { true }
+    defer { daemonMayAppear = nil }
     updateDaemon(["visible": true, "glyph": "\\_O_/"])
     try checkTitlebar(window.makeFirstResponder(daemonButton), "The daemon accepts keyboard focus")
     daemonButton.performClick(nil)
     try checkTitlebar(window.firstResponder === daemonButton,
       "Daemon activation waits for the Flutter panel before releasing keyboard focus")
-    messenger.finishNextReply()
+    try messenger.finishNextReply("daemon")
     try checkTitlebar(window.firstResponder === window.contentInput && messenger.calls.last?.method == "daemon",
       "The daemon panel receives the next keystroke")
     let beforeLook = messenger.calls.count, pendingReplies = messenger.replies.count
@@ -2172,18 +2241,18 @@ private extension SwarmTabStrip {
     current.performClick(nil)
     window.makeFirstResponder(newButton)
     newButton.performClick(nil)
-    messenger.finishNextReply()
+    try messenger.finishNextReply("select")
     try checkTitlebar(window.firstResponder === newButton,
       "A delayed tab reply cannot steal focus from a newer search action")
-    messenger.finishNextReply()
+    try messenger.finishNextReply("new")
     try checkTitlebar(window.firstResponder === window.contentInput,
       "The search button hands the next keystroke to the shared Flutter picker")
     window.makeFirstResponder(current)
     current.performClick(nil)
     current.performClick(nil)
-    messenger.finishNextReply()
+    try messenger.finishNextReply("select")
     try checkTitlebar(window.firstResponder === current, "An older tab action cannot release a newer action's focus")
-    messenger.finishNextReply()
+    try messenger.finishNextReply("select")
     try checkTitlebar(window.firstResponder === window.contentInput,
       "The latest acknowledged tab action restores content focus")
     messenger.holdReplies = false
@@ -2290,9 +2359,18 @@ private final class TitlebarCheckMessenger: NSObject, FlutterBinaryMessenger {
   var calls: [FlutterMethodCall] = []
   private var handlers: [String: FlutterBinaryMessageHandler] = [:]
   var holdReplies = false
-  var replies: [FlutterBinaryReply] = []
-  func finishNextReply() {
-    replies.removeFirst()(FlutterStandardMethodCodec.sharedInstance().encodeSuccessEnvelope(nil))
+  private(set) var replies: [(method: String, reply: FlutterBinaryReply)] = []
+  /// Answers the oldest held reply, which must be the one to `method`. A step whose action sent nothing, or sent
+  /// something else, fails by name instead of ending the whole check (#5564).
+  func finishNextReply(_ method: String) throws {
+    guard let next = replies.first else {
+      throw TitlebarCheckFailure(message: "A reply to \(method) is held (none is)")
+    }
+    guard next.method == method else {
+      throw TitlebarCheckFailure(message: "A reply to \(method) is held (the next answers \(next.method))")
+    }
+    replies.removeFirst()
+    next.reply(FlutterStandardMethodCodec.sharedInstance().encodeSuccessEnvelope(nil))
   }
   func send(onChannel channel: String, message: Data?) {
     if let message { calls.append(FlutterStandardMethodCodec.sharedInstance().decodeMethodCall(message)) }
@@ -2300,7 +2378,7 @@ private final class TitlebarCheckMessenger: NSObject, FlutterBinaryMessenger {
   func send(onChannel channel: String, message: Data?, binaryReply callback: FlutterBinaryReply?) {
     send(onChannel: channel, message: message)
     if let callback {
-      if holdReplies { replies.append(callback) }
+      if holdReplies { replies.append((calls.last?.method ?? "", callback)) }
       else { callback(FlutterStandardMethodCodec.sharedInstance().encodeSuccessEnvelope(nil)) }
     }
   }
@@ -2410,9 +2488,10 @@ private extension SwarmTitlebar {
     try checkTitlebar(main.defersToInput(event("m", 46, .command)) &&
       !main.performKeyEquivalent(with: event("m", 46, .command)),
       "Command-M reaches Machines exactly once instead of invoking a native window action")
-    try checkTitlebar(main.defersToInput(event("s", 1, .command)) &&
-      !main.performKeyEquivalent(with: event("s", 1, .command)),
-      "Command-S reaches Store exactly once")
+    // Store is Control-Command-S since #1464.
+    try checkTitlebar(main.defersToInput(event("s", 1, [.command, .control])) &&
+      !main.performKeyEquivalent(with: event("s", 1, [.command, .control])),
+      "Control-Command-S reaches Store exactly once")
     try checkTitlebar(!main.defersToInput(event("u", 32, .command)), "Command-U has no default workspace action")
     try checkTitlebar(!main.defersToInput(event("y", 16, .command)), "Command-Y has no default workspace action")
     flutterKeyContext = "picker"
@@ -2532,7 +2611,9 @@ private extension SwarmTitlebar {
     try checkTitlebar(strip.statusBar.superview === window.contentView && !strip.statusBar.isHidden &&
       strip.statusBar.frame.width == window.contentView!.bounds.width &&
       strip.statusBar.frame.minY == window.contentView!.bounds.minY &&
-      strip.statusBar.frame.height == strip.preferredStatusBarHeight,
+      // AppKit lays the footer out on the screen's pixels: 37.5pt is 38 on a 1x display.
+      strip.statusBar.frame.height == window.contentView!.backingAlignedRect(
+        NSRect(x: 0, y: 0, width: 1, height: strip.preferredStatusBarHeight), options: .alignAllEdgesNearest).height,
       "The native footer spans the content bottom without adding another titlebar row")
     try checkTitlebar(strip.statusBar.isAccessibilityElement() &&
       strip.statusBar.accessibilityParent() as? NSView === strip &&
@@ -2767,7 +2848,9 @@ private extension SwarmTitlebar {
     try checkTitlebar(!validateMenuItem(back) && validateMenuItem(forward), "Back and Forward have independent navigation availability")
     try checkTitlebar(validateMenuItem(recent), "Recent navigation is available in the shell")
     actionsEnabled = false
-    try checkTitlebar(!validateMenuItem(recent) && !validateMenuItem(commands) && !validateMenuItem(settings), "History, commands and Settings cannot act behind a modal")
+    // Settings stays reachable for the privacy opt-out before any workspace exists (#1362).
+    try checkTitlebar(!validateMenuItem(recent) && !validateMenuItem(commands) && validateMenuItem(settings),
+      "History and commands cannot act behind a modal; Settings stays reachable")
     for item in agent.items where !item.isSeparatorItem {
       try checkTitlebar(!validateMenuItem(item), "Workspace commands cannot act behind a modal")
     }
@@ -2867,7 +2950,7 @@ private extension SwarmTitlebar {
     window.makeFirstResponder(editor)
     messenger.holdReplies = true
     sendTabAction("new", arguments: nil)
-    messenger.finishNextReply()
+    try messenger.finishNextReply("new")
     try checkTitlebar(window.firstResponder === editor,
       "An acknowledged menu action preserves an already focused content editor")
     messenger.holdReplies = false
@@ -3000,10 +3083,12 @@ do {
   try strip.checkShareAction()
   try strip.checkHarnessMonitor()
   try strip.checkInventoryFooter()
+  try strip.checkFigureTooltips()
   try strip.checkTopActions()
   try SwarmTabStrip(frame: NSRect(x: 0, y: 0, width: 900, height: 40)).checkTabActivityButton()
   try checkIconTooltipTracking()
   try strip.checkActivityMarks()
+  try SwarmTabStrip(frame: .zero).checkActivityTick()
   try SwarmTabButton(id: "label-measurements").checkLabelMeasurementChanges()
   try SwarmTabButton(id: "hover-close").checkHoverClose()
   try SwarmTabButton(id: "agent-messages").checkAgentMessages()
@@ -3017,31 +3102,27 @@ do {
   try strip.checkDaemonArtwork()
   try strip.checkBundledDaemonArtwork()
   try checkTitlebar(titlebarCheckApp.windows.isEmpty, "Checks never open an application window")
-  if CommandLine.arguments.contains("--window-layout") {
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 700),
-      styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    let content = TitlebarCheckContentController()
-    content.view = TitlebarCheckContentView(frame: NSRect(x: 0, y: 0, width: 1280, height: 700))
-    window.contentViewController = content
-    let messenger = TitlebarCheckMessenger()
-    let titlebar = SwarmTitlebar(window: window, messenger: messenger, installStatusItem: false)
-    if let path = ProcessInfo.processInfo.environment["HARNESS_TITLEBAR_KEYMAP_FIXTURE"] {
-      let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as! [String: [String: Any]]
-      let before = titlebarCheckCount
-      try titlebar.checkViewerShortcutRuntime(HarnessNativeKeymap(fixture["defaults"]!)!, messenger: messenger)
-      print("Native Orchestrator viewer dispatch: \(titlebarCheckCount - before) checks passed with a focused WKWebView descendant; no window displayed.")
-    }
-    try titlebar.checkNativeContainer(messenger: messenger)
-    if let path = ProcessInfo.processInfo.environment["HARNESS_TITLEBAR_KEYMAP_FIXTURE"] {
-      let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as! [String: [String: Any]]
-      try titlebar.checkKeymapRuntime(fixture, messenger: messenger)
-    }
-    window.close()
-    print("AppKit Tab titlebar: \(titlebarCheckCount) checks passed, including native window layout; no windows displayed.")
-  } else {
-    print("AppKit Tab titlebar: \(titlebarCheckCount) checks passed; no windows opened.")
+  let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 700),
+    styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  let content = TitlebarCheckContentController()
+  content.view = TitlebarCheckContentView(frame: NSRect(x: 0, y: 0, width: 1280, height: 700))
+  window.contentViewController = content
+  let messenger = TitlebarCheckMessenger()
+  let titlebar = SwarmTitlebar(window: window, messenger: messenger)
+  if let path = ProcessInfo.processInfo.environment["HARNESS_TITLEBAR_KEYMAP_FIXTURE"] {
+    let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as! [String: [String: Any]]
+    let before = titlebarCheckCount
+    try titlebar.checkViewerShortcutRuntime(HarnessNativeKeymap(fixture["defaults"]!)!, messenger: messenger)
+    print("Native Orchestrator viewer dispatch passed \(titlebarCheckCount - before) of these checks with a focused WKWebView descendant; no window displayed.")
   }
+  try titlebar.checkNativeContainer(messenger: messenger)
+  if let path = ProcessInfo.processInfo.environment["HARNESS_TITLEBAR_KEYMAP_FIXTURE"] {
+    let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as! [String: [String: Any]]
+    try titlebar.checkKeymapRuntime(fixture, messenger: messenger)
+  }
+  window.close()
+  print("AppKit Tab titlebar: \(titlebarCheckCount) checks passed, including native window layout; no windows displayed.")
 } catch {
   let message = (error as? TitlebarCheckFailure)?.message ?? String(describing: error)
   FileHandle.standardError.write(Data("AppKit Tab titlebar failed: \(message)\n".utf8))
@@ -3070,7 +3151,7 @@ private extension SwarmTabStrip {
          "iconAsset": engine == "codex" ? "assets/engine-icons/codex.png" : "",
          "field": account, "paneId": 0, "interactive": true,
          "iconColor": Int64(dark ? 0xffcc7c5e : 0xffc2633f),
-         "detail": "Account: \(account)\n\(figure) remaining\nResets in 2h",
+         "detail": "Account: \(account)\n\(figure) used\nResets in 2h",
          "segments": [["text": figure, "foreground": color]]]
       }
       var state: [String: Any] = ["enabled": true,
@@ -3131,6 +3212,65 @@ private extension SwarmTabStrip {
       for account in subscriptionUsageButton.fieldButtons { account.performClick(nil) }
       try checkTitlebar(calls.count == before, "Covered footers cannot navigate or select accounts")
     }
+  }
+
+  /// An engine with several accounts: each figure has its own tooltip and VoiceOver element, and a narrow footer takes
+  /// them away with the figures.
+  func checkFigureTooltips() throws {
+    let ink = Int64(0xfff5f5f5), quiet = Int64(0xff9a9a9a)
+    let figures = [
+      ("73%", "Claude Code\nSystem default · 73% used · resets in 3h", "Claude Code: System default, 73% used"),
+      ("4%", "Work · 4% used · resets in 3h", "Work, 4% used"),
+      ("—", "Lab · Usage unavailable", "Lab, Usage unavailable"),
+      (" +1", "Team · 1% used · resets in 3h", "1 more: Team, 1% used"),
+    ]
+    var segments: [[String: Any]] = []
+    for (index, (figure, tooltip, label)) in figures.enumerated() {
+      let named: [String: Any] = ["foreground": index == 0 ? ink : quiet, "dropsFirst": index > 0,
+        "tooltip": tooltip, "label": label]
+      if index > 0 && index < 3 { segments.append(named.merging(["text": " · "]) { $1 }) }
+      segments.append(named.merging(["text": figure]) { $1 })
+    }
+    let field: [String: Any] = ["text": "73% · 4% · — +1", "iconEngine": "claude", "iconAsset": "",
+      "field": "claude", "paneId": 0, "interactive": true, "label": "Claude Code",
+      "detail": "Claude Code\nSystem default — 73% used", "segments": segments]
+    let state: [String: Any] = ["enabled": true, "tabs": [["id": "work", "name": "Work"]], "activeId": "work",
+      "barStyle": ["size": 13, "foreground": ink],
+      "subscriptionUsage": ["text": "Subscriptions", "interactive": true,
+        "paddedFields": true, "overflowFields": true, "fields": [field]]]
+    var calls: [(String, Any?)] = []
+    emit = { calls.append(($0, $1)) }
+    setFrameSize(NSSize(width: 1280, height: 40))
+    update(state)
+    layoutSubtreeIfNeeded()
+    let button = subscriptionUsageButton.fieldButtons[0]
+    let tips = button.figureTips
+    try checkTitlebar(button.toolTip == nil && tips.map(\.tooltip) == figures.map(\.1),
+      "Each figure has its own tooltip, not the control's: \(tips.map(\.tooltip))")
+    try checkTitlebar(tips.first?.rect.minX == 0 && abs((tips.last?.rect.maxX ?? 0) - button.bounds.width) < 0.5 &&
+      zip(tips, tips.dropFirst()).allSatisfy { abs($0.rect.maxX - $1.rect.minX) < 0.01 && $0.rect.width > 0 },
+      "The figures' tooltips cover the field, with no gap and no overlap: \(tips.map(\.rect))")
+    for tip in tips {
+      try checkTitlebar(button.view(button, stringForToolTip: 0, point: NSPoint(x: tip.rect.midX, y: tip.rect.midY),
+        userData: nil) == tip.tooltip, "AppKit asks for \(tip.tooltip) over its figure")
+    }
+    let named = (subscriptionUsageButton.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+    try checkTitlebar(named.map { $0.accessibilityLabel() } == figures.map(\.2) &&
+      named.allSatisfy { $0.accessibilityRole() == .button },
+      "VoiceOver reaches each figure by its account's name")
+    _ = named[1].accessibilityPerformPress()
+    try checkTitlebar(calls.map(\.0) == ["subscriptions"] && (calls.last?.1 as? [String: String])?["id"] == "claude",
+      "A figure's press opens its engine's accounts menu")
+    update(state)
+    layoutSubtreeIfNeeded()
+    try checkTitlebar(subscriptionUsageButton.fieldButtons[0].figureTips.count == tips.count,
+      "An update draws the same tooltips again, never twice")
+    // Narrower than every figure: the first stays alone, and the others' tooltips and names go with them.
+    subscriptionUsageButton.setFrameSize(NSSize(width: button.frame.width - 1, height: subscriptionUsageButton.frame.height))
+    subscriptionUsageButton.layoutSubtreeIfNeeded()
+    try checkTitlebar(button.figureTips.map(\.tooltip) == [figures[0].1] &&
+      (subscriptionUsageButton.accessibilityChildren() ?? []).count == 1,
+      "A narrow footer keeps the first figure's tooltip alone: \(button.figureTips.map(\.tooltip))")
   }
 
   func checkHarnessMonitor() throws {

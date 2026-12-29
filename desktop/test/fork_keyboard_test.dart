@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/clipboard/native_clipboard.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/screens/swarm_screen.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
@@ -12,6 +13,7 @@ import 'package:harness/ws/ws_conn.dart';
 
 import 'keymap_host_test.dart' show key, MemoryKeymap;
 import 'support/fork_connection.dart';
+import 'support/late_field_read.dart';
 import 'swarm_screen_test.dart' show terminal;
 import 'swarm_state_test.dart' show createApp;
 
@@ -167,6 +169,26 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('Enter does not fork while a paste into the task is read', (
+    tester,
+  ) async {
+    app.adoptSessionForTest(terminal('a0', []));
+    await mount(tester);
+    await open(tester);
+    tester.testTextInput.enterText('another approach');
+    final read = lateFieldRead();
+    final reading = NativeClipboard.readText();
+    await key(tester, LogicalKeyboardKey.enter);
+    expect(connection.forks, isEmpty);
+    read.complete('late');
+    await reading;
+    await key(tester, LogicalKeyboardKey.enter);
+    expect(connection.forks, hasLength(1));
+    connection.forkReplies.single.complete(forkReceipt(getId()));
+    await pumpForkReceipt(tester);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('a new fork after uncertainty is a separate explicit action', (
     tester,

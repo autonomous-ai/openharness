@@ -1,0 +1,29 @@
+{
+  "stands": true,
+  "rubric_sha": "9e6d7d4e8be762a401f47fcdbe675e610f15d936bf4ce85c3e5642295565761f",
+  "at": "2026-12-16T05:18:13.776Z",
+  "engine": "claude",
+  "rows": [
+    "flow-relayed/v3",
+    "flow-relayed/v1"
+  ],
+  "agreement": {
+    "fable-same/all": 0.96,
+    "fable-same/claude-pass": 1,
+    "fable-same/claude-fail": 0.4,
+    "fable-same/line": 0.9166666666666666,
+    "fable-same/ask": 1,
+    "opus-rewritten/all": 0.9733333333333334,
+    "opus-rewritten/claude-pass": 0.9714285714285714,
+    "opus-rewritten/claude-fail": 1,
+    "opus-rewritten/line": 0.9722222222222222,
+    "opus-rewritten/ask": 0.9743589743589743
+  },
+  "counts": {
+    "all": 75,
+    "claude-pass": 70,
+    "claude-fail": 5,
+    "line": 36,
+    "ask": 39
+  }
+}

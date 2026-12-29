@@ -1,0 +1,26 @@
+diff --git a/config/markets.json b/config/markets.json
+index aad3415..0f7b086 100644
+--- a/config/markets.json
++++ b/config/markets.json
+@@ -5,6 +5,6 @@
+   },
+   "winter-night": {
+     "name": "Winter night market",
+-    "pitchFeePence": null
++    "pitchFeePence": 1500
+   }
+ }
+diff --git a/test/quote.test.js b/test/quote.test.js
+index b8c82f3..145b66d 100644
+--- a/test/quote.test.js
++++ b/test/quote.test.js
+@@ -17,3 +17,9 @@ test('refuses no nights', () => {
+ test('refuses a market we do not hold', () => {
+   assert.throws(() => quote({ market: 'sunday', nights: 1 }), /No market called sunday/)
+ })
++
++test("a winter night market pitch is the night's fee, each night", () => {
++  const night = quote({ market: 'winter-night', nights: 1 }).pence
++  assert.ok(Number.isInteger(night))
++  assert.deepEqual(quote({ market: 'winter-night', nights: 3 }), { pence: 3 * night })
++})

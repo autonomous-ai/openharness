@@ -1,5 +1,5 @@
 /**
- * Codex's `/model` pickers as 0.145 and 0.160 draw them. Built from Codex's own code, read only, not
+ * Codex's `/model` pickers. 0.180's is captured; 0.145's and 0.160's are built from Codex's own code, read only, not
  * captured (no Codex was run): the insta snapshots and render code at rust-v0.145.0 and rust-v0.160.0
  * (`tui/src/chatwidget/snapshots/`, `chatwidget/model_popups.rs`, `luna_reserve_model.rs`,
  * `bottom_pane/list_selection_view.rs`). The text and layout are theirs; the styling is the one
@@ -240,3 +240,31 @@ export const CODEX_0145_REASONING = picker([
 
 /** The composer back after a choice was applied. */
 export const CODEX_0160_COMPOSER = [...ABOVE, `${BOLD}›${RESET} ${DIM}Ask Codex to do anything${RESET}`, '', '  gpt-6.1-sol low · /tmp/project'].join('\n')
+
+/**
+ * 0.180's full list, captured from a real Codex 0.180.0 (#6279), its text alone: rows write a space where
+ * its catalog (CODEX_0180_NAMES) has a hyphen. Four more rows are below the fold.
+ */
+export const CODEX_0180_ALL_MODELS = picker([
+  '  Select Model and Effort',
+  '',
+  '',
+  '  1. GPT-6.3 Astra          Our most capable and intuitive model.',
+  '› 2. GPT-6.2 Sol (current)  Fast, go-to model for coding and everyday work.',
+  '  3. GPT-6.2 Astra          Previous generation model for complex coding and professional work.',
+  '  4. GPT-6.1 Terra          Efficient model that excels at visual understanding and computer use.',
+  '  5. GPT-6.1 Sol            Previous generation model for coding and everyday work.',
+  '  6. GPT-6 Astra            Previous generation model for complex coding and professional work.',
+  '  7. GPT-6 Sol              Legacy model for coding and everyday work.',
+  '  8. GPT-6 Luna             Fast and affordable model for easier tasks.',
+  '↓',
+  '  enter select · esc back',
+])
+
+/** Slug and display name of each listed model of 0.180.0's own catalog (`codex debug models --bundled`). */
+export const CODEX_0180_NAMES: ReadonlyArray<readonly [string, string]> = [
+  ['gpt-6.3-astra', 'GPT-6.3-Astra'], ['gpt-6.2-sol', 'GPT-6.2-Sol'], ['gpt-6.2-astra', 'GPT-6.2-Astra'],
+  ['gpt-6-astra', 'GPT-6-Astra'], ['gpt-6.1-sol', 'GPT-6.1-Sol'], ['gpt-6.1-terra', 'GPT-6.1 Terra'],
+  ['gpt-6-sol', 'GPT-6-Sol'], ['gpt-6-luna', 'GPT-6-Luna'], ['gpt-5.6-sol', 'GPT-5.6-Sol'],
+  ['gpt-5.6-terra', 'GPT-5.6-Terra'], ['gpt-5.6-luna', 'GPT-5.6-Luna'], ['gpt-5.5', 'GPT-5.5'],
+]

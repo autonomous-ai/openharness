@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'program_path.dart';
+import 'runtime_platform.dart';
 
 /// Read-only, bounded source material for a project preview. Never executes
 /// project code, hooks, Markdown images or a Git network operation.
@@ -94,7 +95,14 @@ Future<String?> _git(
         path,
         ...args,
       ],
-      environment: {'GIT_TERMINAL_PROMPT': '0', 'GIT_OPTIONAL_LOCKS': '0'},
+      // The app's environment, not this process's: under test it holds the test home, so the
+      // person's git config (and any filter or textconv it names) stays out (#5923).
+      environment: {
+        ...RuntimePlatform.environment,
+        'GIT_TERMINAL_PROMPT': '0',
+        'GIT_OPTIONAL_LOCKS': '0',
+      },
+      includeParentEnvironment: false,
     );
     timer = Timer(const Duration(seconds: 2), () {
       expired = true;

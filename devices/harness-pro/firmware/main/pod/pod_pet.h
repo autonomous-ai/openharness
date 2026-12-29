@@ -19,32 +19,6 @@ extern const ht_pet_t pod_codex_pet_black;
 // extra run: beside its head, popping in over 250 ms at each loop's start and bobbing 4 px once a loop. Cards, Inbox and Recap (zoom8 8) have none.
 extern const ht_pet_scene_t pod_claude_ask, pod_codex_ask, pod_codex_ask_black;
 extern const ht_cell_frame_t pod_ask_bubble;
-// The holiday look (#5141): one switch for the whole player, which the glue sets once per render (pod_xmas_on). Off, every pixel is
-// today's. On, Claude and Codex wear a Santa hat in every frame (Claude's chef's toque and builder's hard hat turn red and white), and
-// done (RELAX) has a gift beside the pet: per engine and scene, pets_xmas.c (scripts/gen_pro_xmas.sh) holds one sprite per step (a
-// ht_pet_overlay_t indexed by the step of the one level the player plays, its `at` from the top-left of that step's frame, in the
-// frame's own px). The player draws it straight after the frame, at the frame's zoom, so it scales and moves with the frame and lies
-// under what the scene draws after it (the juggling balls, the "?" bubble). One more run per scene (pod_pet_runs counts it).
-// Its reach at the Agent room's 2x, over the loop: `rise`, how many px it goes above the top of the ink block (pod_pet_ink_h); `left`,
-// how many px it goes left of the square's centre column.
-void pod_pet_season(bool xmas);
-typedef struct { int16_t rise, left; } pod_xmas_reach_t;
-typedef struct {
-    const char *engine;
-    const ht_pet_overlay_t *scene[POD_SCENE_WORK_ALT + 1];   // by pod_scene_t
-    pod_xmas_reach_t reach[POD_SCENE_WORK_ALT + 1];
-} pod_xmas_pet_t;
-extern const pod_xmas_pet_t pod_xmas_pets[];
-extern const unsigned pod_xmas_pet_count;
-// The room's reach in season (its bubbles clear the hat), {0, 0} out of season or for a pet with no holiday art.
-pod_xmas_reach_t pod_pet_xmas_reach(const char *engine, pod_scene_t scene);
-// Snow, in season and for an engine with holiday art (Claude, Codex), where its pet stands alone on black at 2x (the Agent room, Talk):
-// POD_SNOW_FLAKES white flakes in the 2x square pod_pet_draw_black draws at zoom8 16 (x - side / 2, y - side / 2, 2 * side), drawn
-// before the pet so the pet covers them. A fixed set from the clock that loops; it steps every 3 beats (198 ms), and
-// pod_pet_snow_next_ms says when (UINT32_MAX when it draws none).
-enum { POD_SNOW_FLAKES = 20 };
-void pod_pet_snow(ht_scene_t *s, const char *engine, int x, int y, int side, uint32_t clock_ms);
-uint32_t pod_pet_snow_next_ms(const char *engine, uint32_t clock_ms);
 // Whether the engine has this scene of its own: REST and ASK need a pet; WORK, RELAX, LISTEN and SEND need the
 // pet to carry that scene. pod_pet_draw falls back to REST for a scene the pet lacks.
 bool pod_pet_has(const char *engine, pod_scene_t scene);
@@ -52,10 +26,12 @@ bool pod_pet_has(const char *engine, pod_scene_t scene);
 unsigned pod_pet_runs(const char *engine, pod_scene_t scene);
 // The scene centred in the side x side square at (x, y) on the glass, every run inside it. SEND plays once from
 // started_ms and holds its last step.
-// zoom8 is 8 (1x, the box as given) or 16 (2x). At 16 the box is the 2 * side square with the same centre as the
-// 1x one, i.e. (x - side / 2, y - side / 2, 2 * side); the scene is placed and sized at 2x inside it (its runs are
-// the same ones, every run inside that square). If the scene would not fit the 2x square at exactly 2x (a
-// scene larger than side), it is drawn at the largest zoom <= 8 that fits that square. Any other zoom8 draws at 8.
+// zoom8 is 8 (1x, the box as given), 16 (2x), or 9..15 and 17..24 (the Max's stage draws 14, 1.75x, and its Talk's
+// sending pet 21, 2.625x). Above 8 the box is the side * zoom8 / 8 square with the same centre as the 1x one (at 16,
+// (x - side / 2, y - side / 2, 2 * side)); the scene is placed and sized at that zoom inside it (its runs are the same
+// ones, every run inside that square); 9..15 and 17..24 scale the art up through the area resampler, 16 doubles it
+// exactly. If the scene would not fit the square at that zoom,
+// it is drawn at the largest zoom <= 8 that fits it (the HD Codex never above 8). Any other zoom8 draws at 8.
 void pod_pet_draw(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
                   uint32_t clock_ms, uint32_t started_ms, unsigned zoom8);
 // Pets' draw, which pod_pet_draw is: steps shorter than the 66 ms beat last one beat (every step is drawn in turn instead of some being skipped
@@ -78,9 +54,9 @@ void pod_pet_draw_on(ht_scene_t *s, int x, int y, int side, const char *engine, 
 // How many times a scene's extent has been measured (a test hook): each (scene, level) the player asks for is measured once.
 unsigned pod_pet_extent_scans(void);
 int pod_pet_ink_h(const char *engine, pod_scene_t scene, int side, unsigned zoom8);
-// 1000 / 30: the frame rate of anything drawn in code from the clock. The Pro's calm screen and listening's waves and bars redraw on
-// it (#5086): on the Pro their frames cost ~3 ms at most (StandBy ~1, listening ~3), well inside 33. The Max, whose frames cost up to
-// ~50 ms, keeps its listening on the 66 ms beat (pod_pet_next_beat_ms).
+// 1000 / 30: the frame rate of anything drawn in code from the clock. The Pro's listening waves and bars redraw on it (#5086): on
+// the Pro their frames cost ~3 ms at most, well inside 33. The Max, whose frames cost up to ~50 ms, keeps its listening on the
+// 66 ms beat (pod_pet_next_beat_ms).
 #define POD_PET_STEP_MS 33
 #define POD_PH_ANIM_MS 66    // Pets: the equaliser, the spinner and the working mark (about 15 fps; a new height every 66 ms)
 // Milliseconds (>= 1) from clock_ms until what pod_pet_draw draws next changes, from the same step clock it draws by.

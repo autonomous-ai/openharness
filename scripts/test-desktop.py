@@ -41,7 +41,11 @@ def default_workers():
     # Twelve workers improved the complete suite on a 16-CPU host. Leave a
     # quarter of large hosts free; retain the existing share on smaller hosts.
     share = cpus * 3 // 4 if cpus >= 16 else cpus // 2
-    return min(12, max(1, share))
+    own = min(12, max(1, share))
+    # A machine several agents share keeps every run to one bound (docs/joining.md, Limits), as the CLI's suites do
+    # (cli/src/testing/suiteWorkers.ts). It only lowers the count; anything but a whole number of workers is no bound.
+    bound = os.environ.get("HARNESS_TEST_WORKERS", "")
+    return min(own, int(bound)) if re.fullmatch(r"[1-9][0-9]{0,3}", bound) else own
 
 
 def summarize(log, selected):
@@ -254,7 +258,6 @@ def main(argv=None):
     output = root / ".harness" / "validation" / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ") + f"-desktop-{os.getpid()}")
     output.mkdir(parents=True)
     started = time.monotonic()
-    deadline = started + args.timeout
     receipt = dict(schema=1, kind="desktop-vm", started_at=validation.utc_now(), source=validation.source_state(root),
                    workers=workers, logical_cpus=os.cpu_count(), timeout_seconds=args.timeout,
                    selected_files=selected, checks=[], status="blocked", platform=sys.platform,
@@ -268,7 +271,9 @@ def main(argv=None):
                                          "toolchain": [[flutter, "--version", "--machine"], [sys.executable, "--version"]]}}]}
 
     def attempt(name, paths, concurrency):
-        remaining = deadline - time.monotonic()
+        # Budget minus time spent, not a deadline minus now: started + timeout can round up, granting a hair over the
+        # budget (#5668). The clock never goes back, so this is at most the budget.
+        remaining = args.timeout - (time.monotonic() - started)
         if remaining <= 0:
             raise ValueError("total test budget exhausted before next attempt")
         check = {"name": name, "cwd": "desktop", "timeout_seconds": remaining,

@@ -1,0 +1,13 @@
+{
+  "name": "plungeholm-lane-bookings",
+  "version": "1.4.0",
+  "private": true,
+  "description": "Plungeholm Swimming Club's lane bookings: what Lanebuoy holds, and the invoices we send for it",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

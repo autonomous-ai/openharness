@@ -377,6 +377,7 @@ void main() {
     expect(find.text('Connect to M2 to manage its models.'), findsOneWidget);
     await invoke(tester, 'picker.model_start');
     expect(app.actions, hasLength(1));
+    catalog.setVisible(false);
   });
 
   testWidgets(
@@ -424,6 +425,7 @@ void main() {
       expect(app.downloads, isEmpty);
       expect(find.text('Downloading 42%'), findsOneWidget);
       expect(find.text('Downloads and starts on M2.'), findsNothing);
+      catalog.setVisible(false);
     },
   );
 

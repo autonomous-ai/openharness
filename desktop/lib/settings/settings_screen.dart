@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 
+import '../accounts/accounts_controller.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shortcuts/app_keymap.dart';
 import '../shortcuts/keymap.dart';
@@ -32,6 +33,10 @@ Future<void> showSettingsScreen(
   AppNotifier notifier, {
   SettingsSection? initialSection,
   ExperimentalFeaturesStore? experimentalFeatures,
+  // The computer whose accounts the Accounts page opens on, by its id.
+  String? accountsOn,
+  // The sign-in that the Accounts page is opened for.
+  SignInFinder? signInTo,
   Future<void> Function()? onCustomize,
   // Which door opened Settings. No longer read since analytics was removed;
   // kept so the callers need not change.
@@ -55,6 +60,8 @@ Future<void> showSettingsScreen(
           notifier: notifier,
           initialSection: initialSection,
           experimentalFeatures: experimentalFeatures,
+          accountsOn: accountsOn,
+          signInTo: signInTo,
           source: source,
           compactBelow: compactBelow,
         ),
@@ -119,6 +126,8 @@ class SettingsScreen extends StatefulWidget {
     required this.notifier,
     this.initialSection,
     this.experimentalFeatures,
+    this.accountsOn,
+    this.signInTo,
     this.source = 'unknown',
     this.compactBelow = 0,
   }) : assert(
@@ -128,6 +137,12 @@ class SettingsScreen extends StatefulWidget {
 
   final AppNotifier notifier;
   final ExperimentalFeaturesStore? experimentalFeatures;
+
+  /// The computer whose accounts the Accounts page opens on, by its id.
+  final String? accountsOn;
+
+  /// The sign-in that the Accounts page is opened for.
+  final SignInFinder? signInTo;
 
   /// The door that opened this screen. Unread since analytics was removed.
   /// Defaulted only for tests that build the screen directly; every app door
@@ -157,12 +172,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// a named section starts there; otherwise the list comes first.
   late bool _sectionOpen = widget.initialSection != null;
 
+  /// Until the person does anything else here: it may begin only once a list has come, and then over nothing of theirs. The
+  /// Accounts page opened again begins nothing.
+  late SignInFinder? _signInTo = widget.signInTo;
+
   bool get _compact => MediaQuery.sizeOf(context).width < widget.compactBelow;
 
   /// Escape, or Close Tab's key (⌘W unless the person moved it), leaves
   /// Settings as Back to app does. Signed out there is no workspace under it
   /// to hear ⌘W, so Settings hears it itself (Scholes's end-to-end test).
   KeyEventResult _key(FocusNode node, KeyEvent event) {
+    // Not a key that only goes with others, as on the way to another app.
+    if (event is KeyDownEvent && event.character != null) _signInTo = null;
     if (event is! KeyDownEvent ||
         ModalRoute.of(context)?.isCurrent == false ||
         !(_isEscape(event) || _isCloseTab(event))) {
@@ -212,6 +233,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       Navigator.of(context).pop(target);
       return;
     }
+    _signInTo = null;
     if (_compact) setState(() => _sectionOpen = true);
     if (target == _section) return;
     setState(() => _section = target);
@@ -222,10 +244,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     grid.AppTheme.watch(context);
     // The native title bar already owns window dragging. Settings starts below
     // it, with the same content inset on both sides of the divider.
-    final body = SettingsBody(
-      section: _section,
-      notifier: widget.notifier,
-      experimentalFeatures: widget.experimentalFeatures,
+    final body = Listener(
+      onPointerDown: (_) => _signInTo = null,
+      child: SettingsBody(
+        section: _section,
+        notifier: widget.notifier,
+        experimentalFeatures: widget.experimentalFeatures,
+        accountsOn: widget.accountsOn,
+        signInTo: () => _signInTo?.call(),
+      ),
     );
     if (_compact) {
       return SettingsCompactScreen(

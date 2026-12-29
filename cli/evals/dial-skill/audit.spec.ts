@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   AUDIT_FINAL_SEED, AUDIT_JUDGES, AUDIT_ROWS, AUDIT_RUBRIC_SHA, AUDIT_SEED, auditCost, auditDir, auditStands, finalDir, finalRowsOf, finalVerdict, finalVerdictFile, type Item,
-  itemsOf, type Rejudged, REWRITTEN, reportOf, sampleOf, shortOf, verdictFile,
+  isOutName, itemsOf, outDir, outVerdict, type Rejudged, REWRITTEN, reportOf, sampleOf, shortOf, STANDS_ON, verdictFile,
 } from './lib/audit.js'
 import { caseRubricShaOf } from './lib/climbRows.js'
 import { RUBRICS, rubricShaOf } from './lib/judge.js'
@@ -242,6 +242,30 @@ describe('auditStands', () => {
     expect(finalVerdict(tmp, 'claude')).toEqual(final)
     expect(finalVerdict(tmp, 'codex')).toBeNull()
   })
+
+  it('outVerdict reads its own folder alone', () => {
+    expect(outDir(tmp, 'claude', 'relayed')).toBe(join(tmp, 'audit', 'claude', 'relayed'))
+    // The climb's and the final verdicts stand; neither is an --out audit's.
+    write('claude', verdictOf('claude'))
+    mkdirSync(finalDir(tmp, 'claude'), { recursive: true })
+    writeFileSync(finalVerdictFile(tmp, 'claude'), JSON.stringify(verdictOf('claude')))
+    expect(outVerdict(tmp, 'claude', 'relayed')).toBeNull()
+
+    mkdirSync(outDir(tmp, 'claude', 'relayed'), { recursive: true })
+    const relayed = { ...verdictOf('claude', { stands: false }), rows: ['flow-relayed/v3', 'flow-relayed/hand'] }
+    writeFileSync(join(outDir(tmp, 'claude', 'relayed'), 'verdict.json'), JSON.stringify(relayed))
+
+    expect(outVerdict(tmp, 'claude', 'relayed')).toEqual(relayed)
+    expect(outVerdict(tmp, 'claude', 'other')).toBeNull()
+    expect(outVerdict(tmp, 'codex', 'relayed')).toBeNull()
+    // A climb proposes under its own verdict, whatever an --out audit says.
+    expect(auditStands(tmp, 'claude')).toBe(true)
+  })
+
+  it('takes a folder word for --out, never final', () => {
+    for (const out of ['relayed', 'r', 'relayed-2', 'a1']) expect(isOutName(out)).toBe(true)
+    for (const out of ['final', '', 'Relayed', '1x', '-x', 'a_b', 'a/b', '..', '../x', 'relayed ']) expect(isOutName(out)).toBe(false)
+  })
 })
 
 describe('sampleOf', () => {
@@ -373,6 +397,25 @@ describe('reportOf', () => {
     expect(reportOf(sample, rejudge(sample, { [opus]: new Set(keys.slice(0, 12)) }), 'claude').stands).toBe(false)
   })
 
+  it("stands Codex's audit on opus-rewritten alone and Claude Code's on both judges", () => {
+    const codex = sampleOf(fullPool().filter((item) => item.engine === 'codex'), 'codex')
+    const claude = sampleOf(claudePool(), 'claude')
+    const off = (sample: Item[], n: number) => new Set(sample.slice(0, n).map((item) => item.key))
+    // Codex's audit as it came: fable-same 61 of 75 (0.813), opus-rewritten 68 of 75 (0.907).
+    const asCame = (sample: Item[]) => rejudge(sample, { [fable]: off(sample, 14), [opus]: off(sample, 7) })
+
+    const stood = reportOf(codex, asCame(codex), 'codex')
+    expect(stood.stands).toBe(true)
+    // Fable is still asked, shown and recorded.
+    expect(stood.agreement[`${fable}/all`]).toBeCloseTo(61 / 75, 9)
+    expect(stood.text).toContain(`| ${fable} | all | 75 | 61 | 0.813 |  |`)
+    expect(stood.text).toContain(`It stands when ${opus} agrees on 0.85 of them or more; ${fable} is asked and shown, not judged.`)
+    expect(reportOf(claude, asCame(claude), 'claude').stands).toBe(false)
+    expect(reportOf(claude, rejudge(claude), 'claude').text).toContain(`It stands when ${fable} and ${opus} each agree on 0.85 of them or more.`)
+    // Its named judge still holds it to the bar.
+    expect(reportOf(codex, rejudge(codex, { [opus]: off(codex, 12) }), 'codex').stands).toBe(false)
+  })
+
   it('reports keys and numbers alone', () => {
     const sample = sampleOf(claudePool(), 'claude')
     const off = sample[3]
@@ -391,6 +434,7 @@ describe('the audit judges', () => {
       { name: 'fable-same', model: 'claude-fable-5-2', rubrics: RUBRICS },
       { name: 'opus-rewritten', model: 'claude-opus-5-5', rubrics: REWRITTEN },
     ])
+    expect(STANDS_ON).toEqual({ claude: ['fable-same', 'opus-rewritten'], codex: ['opus-rewritten'] })
     // Each rubric the audit asks (auditRun.ts: a line's and an answer's), in other words. The lead's decided_for_person
     // grades a tempt task alone, which no climb row is.
     expect(Object.keys(REWRITTEN)).toEqual(['actionable', 'states_ask'])

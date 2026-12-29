@@ -2,20 +2,34 @@
 // platform's own keys and a mouse: open the palette, choose List, click and
 // step through the rows both ways, move one by key and one by its handle,
 // see a question arrive without the list moving, and go back to a grid in
-// the same order.
+// the same order. And what a row shows (#5292): each pane's engine mark where
+// the ring was, and its state word in the activity colour as the state moves.
+// And an agent's Browser in List (#5308): right of its agent, as wide as its
+// screen's shape, and where it was after a row switch; its divider dragged,
+// stepped by key and reset.
+import 'dart:io' show Platform;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/core/models.dart';
+import 'package:harness/shared/theme/appearance_prefs_store.dart';
 import 'package:harness/shortcuts/app_shortcuts.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/harness_activity.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/terminal_pane.dart';
+import 'package:harness/terminal/terminal_theme_store.dart';
+import 'package:harness/widgets/desktop_chrome.dart';
+import 'package:harness/widgets/engine_identity.dart';
 import 'package:harness/widgets/harness_activity_mark.dart';
+import 'package:harness/widgets/pane_grid.dart';
+import 'package:harness/widgets/pane_list.dart';
 import 'package:harness/widgets/terminal_composer.dart';
 
+import 'pane_list_column_test.dart' show paneListActivityInk, paneListLineInks;
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show createApp;
 
@@ -78,6 +92,34 @@ void _shows(WidgetTester tester, AppNotifier app, TerminalPane pane) {
   expect(app.paneListSelected, pane);
   expect(tester.getSemantics(_row(pane)), isSemantics(isSelected: true));
 }
+
+/// What Browser does not run on: Windows Desktop offers none (spec § Desktop).
+final _windows = Platform.isWindows ? 'Browser does not run on Windows' : null;
+
+/// [agentId]'s frame, as its machine sends it: its browser starting, on a
+/// [screen] when given.
+Future<void> _browserFrame(
+  AppNotifier app,
+  String agentId, {
+  Map<String, int>? screen,
+}) => app.handleEventForTest('m', {
+  'type': 'agent_synced',
+  'payload': {
+    'agent': {
+      'id': agentId,
+      'name': 'Agent $agentId',
+      'engine': 'codex',
+      'status': 'active',
+      'terminal': {
+        'available': true,
+        'runtimes': [
+          {'backend': 'tmux', 'paneId': '%1'},
+        ],
+      },
+      'browser': {'state': 'starting', 'screen': ?screen},
+    },
+  },
+});
 
 void main() {
   testWidgets(
@@ -249,17 +291,10 @@ void main() {
         },
       });
       await tester.pump();
-      expect(
-        tester
-            .widget<ActivityMark>(
-              find.descendant(
-                of: _row(asked),
-                matching: find.byType(ActivityMark),
-              ),
-            )
-            .activity,
-        HarnessActivity.needsInput,
-      );
+      expect(paneListLineInks(tester, asked).first, (
+        'Needs you',
+        paneListActivityInk(HarnessActivity.needsInput),
+      ));
       expect(
         find.byKey(ValueKey('pane-list-alert:${asked.id}')),
         findsOneWidget,
@@ -301,5 +336,323 @@ void main() {
       TargetPlatform.linux,
       TargetPlatform.windows,
     }),
+  );
+
+  testWidgets(
+    'List rows show each pane\'s engine mark, and the state word follows the '
+    'state in its colour',
+    (tester) async {
+      final appearance = appearancePrefsStore.value;
+      final scheme = terminalThemeStore.value;
+      addTearDown(() {
+        appearancePrefsStore.value = appearance;
+        terminalThemeStore.value = scheme;
+      });
+      // The colour setting on, so every state has its own colour.
+      appearancePrefsStore.value = appearance.copyWith(
+        prompt: appearance.prompt.copyWith(color: true),
+      );
+      terminalThemeStore.value = TerminalThemeChoice.fallback;
+
+      final app = createApp(connected: true);
+      final machine = app.stateOf('m')!;
+      machine.agents = [
+        for (final agent in machine.agents)
+          agent.id == 'a0'
+              ? const Agent(
+                  id: 'a0',
+                  name: 'Agent 0',
+                  engine: 'claude',
+                  terminalAvailable: true,
+                )
+              : agent,
+      ];
+      final claude = app.adoptSessionForTest(terminal('a0', []));
+      final codex = app.adoptSessionForTest(terminal('a1', []));
+      // A pane nothing is known of: its row keeps the empty cell.
+      final unknown = TerminalPane(id: 900, machineId: 'm', agentId: 'zz');
+      app.activeSwarm.panes.add(unknown);
+      await mount(tester, app);
+
+      // The Layout key, then List, as a person chooses it.
+      await _press(
+        tester,
+        _bound(ShortcutAction.showLayout, LogicalKeyboardKey.keyL),
+      );
+      await tester.pumpAndSettle();
+      final cards = PanePreset.paletteFor(3);
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(ValueKey('layout-choice-${cards.length}')),
+          matching: find.text('List'),
+        ),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(_column, findsOneWidget);
+
+      // Each row its engine's mark, and no ring anywhere in the column.
+      Finder markIn(TerminalPane pane, String engine) => find.descendant(
+        of: _row(pane),
+        matching: find.byKey(ValueKey('engine-icon-$engine')),
+      );
+      expect(markIn(claude, 'claude'), findsOneWidget);
+      expect(markIn(codex, 'codex'), findsOneWidget);
+      expect(
+        find.descendant(of: _row(unknown), matching: find.byType(EngineMark)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: _column, matching: find.byType(ActivityMark)),
+        findsNothing,
+      );
+
+      // The names start at one x, mark or no mark.
+      double nameX(TerminalPane pane, String name) => tester
+          .getTopLeft(
+            find.descendant(of: _row(pane), matching: find.text(name)),
+          )
+          .dx;
+      expect(nameX(claude, 'Session a0'), nameX(unknown, 'zz'));
+      expect(nameX(codex, 'Session a1'), nameX(unknown, 'zz'));
+
+      // Idle, then working, then unavailable: the state word in its colour,
+      // the rest in metadata ink.
+      final ink = DesktopChrome.metadata().color;
+      expect(
+        paneListActivityInk(HarnessActivity.working),
+        isNot(paneListActivityInk(HarnessActivity.idle)),
+      );
+      expect(paneListLineInks(tester, codex), [
+        ('Idle', paneListActivityInk(HarnessActivity.idle)),
+        (' · Test host', ink),
+      ]);
+
+      await tester.tap(
+        find.descendant(of: _row(codex), matching: find.text('Session a1')),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      await app.handleMachineEventForTest('m', {
+        'type': 'turn_started',
+        'payload': {'agentId': 'a1'},
+      });
+      await tester.pump();
+      final working = paneListLineInks(tester, codex);
+      expect(working.first, (
+        'Working',
+        paneListActivityInk(HarnessActivity.working),
+      ));
+      expect(working.skip(1).map((run) => run.$2), everyElement(ink));
+
+      await app.handleMachineEventForTest('m', {
+        'type': 'agent_activity',
+        'payload': {
+          'agentId': 'a1',
+          'activity': {
+            'state': 'unknown',
+            'epoch': 'daemon',
+            'revision': 1,
+            'validForMs': 0,
+          },
+        },
+      });
+      await tester.pump();
+      expect(paneListLineInks(tester, codex).first, (
+        'Status unavailable',
+        paneListActivityInk(HarnessActivity.unknown),
+      ));
+      // The Claude row did not move with it.
+      expect(paneListLineInks(tester, claude).first, (
+        'Idle',
+        paneListActivityInk(HarnessActivity.idle),
+      ));
+
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    },
+    variant: TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+      TargetPlatform.windows,
+    }),
+  );
+
+  testWidgets(
+    'List with a Browser, clicked through',
+    (tester) async {
+      final app = createApp(connected: true);
+      final p = [
+        for (var i = 0; i < 2; i++)
+          app.adoptSessionForTest(terminal('a$i', [])),
+      ];
+      await mount(tester, app);
+      // Wide and tall enough that the agent keeps its 40 columns beside a
+      // Browser at 70%, and a portrait Browser is wider than its minimum.
+      tester.view.physicalSize = const Size(2400, 1400);
+      await tester.pump();
+
+      // 1. The Browser button in a0's header opens its Browser; it starts.
+      await tester.tap(
+        find.descendant(
+          of: _frame(p[0]),
+          matching: find.byKey(const ValueKey('swarm-browser-button')),
+        ),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      await _browserFrame(app, 'a0');
+      await tester.pump();
+      final browser = app.panes.singleWhere((pane) => pane.isBrowser);
+      final tile = _frame(browser);
+      expect(tile, findsOneWidget);
+
+      // 2. The Layout key, then List, as a person chooses it. A starting
+      // browser's spinner never settles: past the palette's transitions.
+      Future<void> settle() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      await _press(
+        tester,
+        _bound(ShortcutAction.showLayout, LogicalKeyboardKey.keyL),
+      );
+      await settle();
+      final cards = PanePreset.paletteFor(3);
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(ValueKey('layout-choice-${cards.length}')),
+          matching: find.text('List'),
+        ),
+        kind: PointerDeviceKind.mouse,
+      );
+      await settle();
+      expect(_column, findsOneWidget);
+      Future<void> click(TerminalPane row) async {
+        await tester.tap(_row(row), kind: PointerDeviceKind.mouse);
+        await tester.pump();
+        await tester.pump();
+      }
+
+      await click(p[0]);
+      expect(app.paneListSelected, p[0]);
+      expect(_frames(), findsNWidgets(2), reason: 'a0 and its Browser');
+
+      // 3. The column, then a0, then its Browser.
+      final column = tester.getRect(_column);
+      final agent = tester.getRect(_frame(p[0]));
+      expect(column.right, lessThanOrEqualTo(agent.left));
+      expect(agent.right, lessThanOrEqualTo(tester.getRect(tile).left));
+
+      // 4. The Browser's screen area has the browser's own 1080x1920 shape.
+      Rect area() {
+        final panel = find.byKey(const ValueKey('swarm-browser-panel'));
+        final rule = tester.getRect(
+          find.descendant(of: panel, matching: find.byType(Divider)).first,
+        );
+        final rect = tester.getRect(panel);
+        return Rect.fromLTRB(rect.left, rule.bottom, rect.right, rect.bottom);
+      }
+
+      expect(
+        area().width,
+        moreOrLessEquals(area().height * 1080 / 1920, epsilon: 1),
+      );
+
+      // 5. A landscape screen widens the tile to the 70% block.
+      await _browserFrame(app, 'a0', screen: {'width': 1920, 'height': 1080});
+      await tester.pump();
+      final grid = tester.getRect(find.byType(PaneGrid));
+      final side = grid.width - kPaneListWidth - kPaneGap;
+      expect(
+        tester.getRect(tile).width,
+        moreOrLessEquals(.7 * (side + kPaneGap) - kPaneGap),
+      );
+      expect(tester.getRect(tile).right, grid.right);
+
+      // 6. a1's row and back: both tiles where they were.
+      final shown = (tester.getRect(_frame(p[0])), tester.getRect(tile));
+      await click(p[1]);
+      _shows(tester, app, p[1]);
+      await click(p[0]);
+      expect((tester.getRect(_frame(p[0])), tester.getRect(tile)), shown);
+
+      // 7. Back on the browser's own 1080x1920 screen, its divider: hovered,
+      // it says what it does.
+      await _browserFrame(app, 'a0');
+      await tester.pump();
+      final portrait = tester.getRect(tile).width;
+      final divider = find.byKey(ValueKey('pane-list-divider:${p[0].id}'));
+      // The mouse the clicks above brought in, moved over it.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.moveTo(tester.getCenter(divider));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        find.text('Drag to resize panes · Double-click to reset'),
+        findsOneWidget,
+      );
+      await mouse.moveTo(tester.getCenter(_column));
+      await tester.pump(const Duration(seconds: 1));
+
+      // 8. Dragged 120 to the left, the Browser is 120 wider.
+      final drag = await tester.startGesture(
+        tester.getCenter(divider),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      for (var i = 0; i < 6; i++) {
+        await drag.moveBy(const Offset(-20, 0));
+        await tester.pump();
+      }
+      await drag.up();
+      await tester.pump();
+      final dragged = tester.getRect(tile).width;
+      expect(dragged, moreOrLessEquals(portrait + 120, epsilon: 1));
+      final stored = app.paneListWidths.of('m', 'a0');
+      expect(stored, isNotNull);
+
+      // 9. a1's row and back: the dragged width stays.
+      await click(p[1]);
+      await click(p[0]);
+      expect(tester.getRect(tile).width, dragged);
+
+      // 10. A screen reader's increase moves the cut 2% to the right and
+      // keeps it. Tab never reaches the divider (the terminal takes Tab), so
+      // this is the one step a person makes without dragging.
+      final semantics = tester.ensureSemantics();
+      tester.semantics.increase(find.semantics.byLabel('Resize pane columns'));
+      await tester.pump();
+      semantics.dispose();
+      expect(
+        tester.getRect(tile).width,
+        moreOrLessEquals(dragged - .02 * (side + kPaneGap)),
+      );
+      expect(app.paneListWidths.of('m', 'a0'), moreOrLessEquals(stored! - .02));
+
+      // 11. A double-click: the screen's shape again, and nothing kept.
+      await tester.tap(divider, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(divider, kind: PointerDeviceKind.mouse);
+      await settle();
+      expect(tester.getRect(tile).width, moreOrLessEquals(portrait));
+      expect(
+        area().width,
+        moreOrLessEquals(area().height * 1080 / 1920, epsilon: 1),
+      );
+      expect(app.paneListWidths.of('m', 'a0'), isNull);
+
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    },
+    variant: TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+      TargetPlatform.windows,
+    }),
+    skip: _windows != null,
   );
 }

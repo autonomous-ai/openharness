@@ -1,0 +1,10 @@
+{
+  "name": "brothkeld-site",
+  "version": "2.3.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "build": "node src/build.js"
+  }
+}

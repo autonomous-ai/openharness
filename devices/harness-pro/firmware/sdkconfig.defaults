@@ -25,8 +25,16 @@ CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 # Keep bootloader generation compatible with the installed 0x8000 table.
 CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
 
+# --- Reproducible build (#5524) ---
+# No build date or time in the app or the bootloader, and IDF's, the project's and the build folder's paths mapped to
+# fixed names: one commit builds one image, so a release publishes only the sha256 its dry run showed.
+CONFIG_APP_REPRODUCIBLE_BUILD=y
+
 # --- FreeRTOS ---
 CONFIG_FREERTOS_HZ=1000
+# Each task's run time, so the minute's `load` line can tell a lit Pro from a dark one by its own counters (#5473).
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 
 # --- CPU ---
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_400=y
@@ -66,10 +74,6 @@ CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 # very memory it is servicing: its handler is pinned in IRAM and its object in internal RAM.
 CONFIG_LCD_DSI_ISR_HANDLER_IN_IRAM=y
 CONFIG_LCD_DSI_OBJ_FORCE_INTERNAL=y
-
-# --- Touch ---
-# Observe every GT911 contact; extra fingers must cancel, never be truncated.
-CONFIG_ESP_LCD_TOUCH_MAX_POINTS=5
 
 # Panic output must reach the wire. USB-Serial-JTAG is the PRIMARY console, so a panic goes out the same
 # cable the protocol uses and the daemon records it. Secondary is NONE because a console cannot be its

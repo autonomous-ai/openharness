@@ -33,6 +33,7 @@
 #include "sys/fw_update.h"
 #include "sys/last_words.h"
 #include "sys/ram_telemetry.h"
+#include "sys/cpu_load.h"
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_random.h"
@@ -210,11 +211,16 @@ static bool link_write(uint8_t type, const uint8_t *payload, size_t len)
 }
 bool cable_link_send(uint8_t type, const uint8_t *payload, size_t len) { return link_write(type, payload, len); }
 bool cable_link_send_nowait(uint8_t type, const uint8_t *payload, size_t len) { return link_write(type, payload, len); }
+bool cable_link_send_update(uint8_t type, const uint8_t *payload, size_t len) { return link_write(type, payload, len); }
+bool cable_link_send_voice(uint8_t type, const uint8_t *payload, size_t len) { return link_write(type, payload, len); }
+void cable_link_sender(cable_sender_t who) { (void)who; }
+void cable_link_sender_max_take(uint32_t max_us[CABLE_SENDERS]) { memset(max_us, 0, CABLE_SENDERS * sizeof max_us[0]); }
 bool cable_link_host_present(void) { return g_host; }
 bool cable_link_rx_pending(void) { return g_decoder.len != 0; }
 void cable_link_reset_decoder(void) { cable_decoder_reset(&g_decoder); }
 void cable_link_set_log_framing(bool on) { (void)on; }   // the log stubs print nothing, so there is nothing to frame
 void cable_link_replug(void) {}   // the host's presence is the driver's (`host`)
+uint32_t cable_link_send_max_take(void) { return 0; }
 cable_link_stats_t cable_link_stats(void)
 {
     cable_link_stats_t s = {0};
@@ -311,9 +317,7 @@ bool config_load_muted(void) { return g_muted; }
 bool config_save_muted(bool muted) { g_muted = muted; return true; }
 void config_load_voicelang(char *out, size_t cap) { snprintf(out, cap, "%s", g_voicelang); }
 bool config_save_voicelang(const char *lang) { snprintf(g_voicelang, sizeof g_voicelang, "%s", lang); return true; }
-static uint8_t g_screen;   // no key: Pets
-uint8_t config_load_screen(void) { return g_screen; }
-bool config_save_screen(uint8_t screen) { g_screen = screen; return true; }
+void config_store_tick(void) {}
 
 // No image is written here: an offer is refused with the error the receiver sends for one it cannot take.
 bool fw_update_offer(const char *version, int size, const char *sha256_hex, bool busy)
@@ -333,14 +337,16 @@ bool fw_update_unconfirmed(void) { return false; }
 void last_words_report(void) {}
 void last_words_phase(lw_task_t task, const char *phase) { (void)task; (void)phase; }
 void last_words_rx(uint32_t ms) { (void)ms; }
-void power_report(void) {}   // the sim has no AXP2101 to report
+void power_report(void) {}   // the sim has no AXP2101 to report, nor a supply to read
+void power_read_supply(void) {}
 esp_err_t esp_task_wdt_add(void *task) { (void)task; return ESP_OK; }
 esp_err_t esp_task_wdt_reset(void) { return ESP_OK; }
 uint32_t esp_random(void) { static uint32_t n = 0x1000; return n++; }   // a counter: the same run every time
 const esp_app_desc_t *esp_app_get_description(void) { static const esp_app_desc_t d = {.version = "0.0.0"}; return &d; }
 const board_t *board(void) { static const board_t b = {.name = "harness-pro", .touch = TOUCH_GT911}; return &b; }
 bool device_mac_str(char *out, size_t cap) { snprintf(out, cap, "02:00:00:00:00:01"); return true; }
-void ram_telemetry_periodic(const char *tag) { (void)tag; }
+void ram_telemetry_periodic(const char *tag, const field_measures_t *m) { (void)tag; (void)m; }
+void cpu_load_sample(cpu_snapshot_t *out) { memset(out, 0, sizeof *out); }
 size_t heap_caps_get_free_size(unsigned caps) { (void)caps; return 0; }
 size_t heap_caps_get_largest_free_block(unsigned caps) { (void)caps; return 0; }
 void pro_frame_init(void) {}
@@ -353,6 +359,7 @@ uint32_t pro_frame_present(const ht_scene_t *prev, const ht_scene_t *next, uint3
 void pro_display_set_brightness(uint8_t level) { (void)level; }
 void pro_display_power(bool on) { (void)on; }
 pro_touch_sample_t pro_touch_poll(int *x, int *y) { (void)x; (void)y; return PRO_TOUCH_NONE; }
+bool pro_touch_wait(uint32_t timeout_ms) { (void)timeout_ms; return false; }
 
 // ---- the render task's body, as render_task runs it --------------------------------------------------------------
 
@@ -542,7 +549,7 @@ static const char *const ACTION[] = {
     [POD_A_ENTER_TAB] = "enter_tab", [POD_A_HOME_TABS] = "home_tabs", [POD_A_HOME_APPS] = "home_apps",
     [POD_A_PICK_APP] = "pick_app", [POD_A_NEED] = "need", [POD_A_NEED_ASIDE] = "need_aside",
     [POD_A_NEED_IGNORE] = "need_ignore", [POD_A_NEED_REPLY] = "need_reply", [POD_A_NEED_CLARIFY] = "need_clarify",
-    [POD_A_NEED_OPEN] = "need_open", [POD_A_RECAP_TEXT] = "recap_text", [POD_A_NEED_BAND] = "need_band",
+    [POD_A_NEED_OPEN] = "need_open", [POD_A_NEED_OPEN_ROOM] = "need_open_room", [POD_A_RECAP_TEXT] = "recap_text", [POD_A_NEED_BAND] = "need_band",
 };
 static const char *const NEED_KIND[] = {[HT_NEED_CARD] = "card", [HT_NEED_WAIT] = "wait", [HT_NEED_PANE] = "pane"};
 static const char *const NEED_STATE[] = {

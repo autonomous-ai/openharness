@@ -23,7 +23,6 @@
 import type { Asker, BrowserRoute, CoreApi, CorePorts } from '../core/api.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 import { decodeTerminalLocal, TerminalBinaryKind } from '../lib/terminalBinary.js'
-import type { ProductUsageMetric } from '../lib/productUsageContract.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { createFramePublisher } from './framePublisher.js'
 import { startAgentBrowser } from './agentBrowser.js'
@@ -95,8 +94,6 @@ export function agentBrowserCoreApi(dataDir: string, ask: Ask, deliveries: Retur
       ...(follow ? { follow: follow.follow } : {}),
       ofPane: (pane, ancestors) => askPaneAgent(ask, pane, ancestors),
     },
-    // A count the core cannot take now is lost: counters are measures, never state.
-    count: (metric: ProductUsageMetric) => { void ask('count', { metric }).catch(() => {}) },
   }
 }
 

@@ -1,4 +1,4 @@
-import 'core/app_version.dart';
+import 'core/build_identity.dart';
 
 import 'dart:async';
 
@@ -14,13 +14,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
 
+import 'clipboard/clipboard_unread.dart';
 import 'core/crash_log.dart';
 import 'core/desktop_window.dart';
 import 'core/linux_app_image.dart';
 import 'core/runtime_platform.dart';
+import 'core/session_lock.dart';
 import 'core/test_run.dart';
-import 'core/windows_status_tray.dart';
+import 'core/watch_rescan.dart';
 import 'devices/device_app_launcher.dart';
+import 'devices/devices_lock.dart';
 import 'settings/settings_screen.dart';
 import 'settings/settings_section.dart';
 import 'screens/login_screen.dart';
@@ -32,6 +35,7 @@ import 'ws/terminal_transport_plugin.dart';
 import 'shared/theme/app_theme.dart' as grid;
 import 'shared/theme/appearance_prefs_store.dart';
 import 'terminal/terminal_font_store.dart';
+import 'widgets/about_tim_dialog.dart';
 import 'widgets/bootstrapping_screen.dart';
 import 'widgets/layout_palette.dart';
 import 'widgets/environment_preflight_screen.dart';
@@ -41,20 +45,24 @@ import 'widgets/in_window_menu_bar.dart';
 import 'widgets/old_team_account.dart';
 import 'widgets/setup_tour.dart';
 import 'widgets/sign_in_step.dart';
+import 'widgets/terminal_edit_actions.dart';
 import 'widgets/transient_menus.dart';
 import 'core/startup.dart';
 import 'core/swarm_leftovers.dart';
 import 'logging/app_log.dart';
 import 'logging/install.dart';
+import 'logging/stall_log.dart';
 import 'shortcuts/app_keymap.dart';
 import 'shortcuts/keymap_native.dart';
 import 'shortcuts/keyboard_practice.dart';
 import 'widgets/shortcuts_sheet.dart';
 import 'widgets/device_app_band.dart';
-import 'widgets/new_device_notice.dart';
 import 'widgets/shared_tab_notice.dart';
 import 'widgets/update_notice.dart';
 import 'widgets/window_chrome.dart';
+import 'core/other_copies.dart';
+import 'update/install_move.dart';
+import 'update/legacy_app_wait.dart';
 import 'sharing/shared_agent_location.dart';
 import 'sharing/shared_agent_page.dart';
 import 'viewer/viewer_link_incomplete.dart';
@@ -100,8 +108,13 @@ Future<void> startHarness({
   // Before anything else can fail. The file sinks come first so CrashLog's own
   // install has somewhere to mirror to — see CrashLog.record.
   installFileLogs();
-  CrashLog.install();
+  startStallLog();
+  CrashLog.install(handled: sayIfClipboardUnread);
   appLog.info('app', 'launched');
+  // A Harness-named install becomes Tim's before anything is drawn, and this
+  // copy quits for the renamed one (desktop only; the phone has no install).
+  // A Harness open beside Tim owns the state until it quits (LegacyAppGate).
+  final otherCopies = await moveInstallBeforeFirstFrame();
   final keymap = AppKeymap(store: kIsWeb ? null : AppKeymap.fileStore());
   // Keyboard configuration has its own file and watchers. It can load beside
   // the appearance, but both must be ready before the window becomes usable.
@@ -118,14 +131,19 @@ Future<void> startHarness({
         keymap: keymap,
         authenticatedScreen: authenticatedScreen,
         frame: frame,
+        otherCopies: otherCopies,
       ),
     ),
   );
   // After the first frame is on its way: a launcher entry is not worth
-  // holding the window up for, nor is clearing what the Swarm left.
-  unawaited(registerAppImageLauncher());
-  unawaited(forgetGoneDeviceAppLauncher());
-  if (!kUnderTest) unawaited(clearSwarmLeftovers());
+  // holding the window up for, nor is clearing what the Swarm left, which
+  // writes the settings an open Harness still owns: after it has quit.
+  unawaited(() async {
+    await otherCopies?.legacyGone();
+    unawaited(registerAppImageLauncher());
+    unawaited(forgetGoneDeviceAppLauncher());
+    if (!kUnderTest) unawaited(clearSwarmLeftovers());
+  }());
 }
 
 class HarnessApp extends StatelessWidget {
@@ -135,7 +153,20 @@ class HarnessApp extends StatelessWidget {
     required this.authenticatedScreen,
     this.frame,
     this.deferFirstScreen,
+    this.otherCopies,
+    this.sessionLock,
+    this.devicesLock,
   });
+
+  /// This Mac's other copies of the app (#5407): while a Harness from before
+  /// Tim is open, the window says so and steps back (LegacyAppGate).
+  final OtherCopies? otherCopies;
+
+  /// This computer's lock and the devices told it (#5553,
+  /// [DevicesLockReporter]). None: the runner's channel and this computer's
+  /// devices, except in tests and in a browser, which tell nothing.
+  final SessionLock? sessionLock;
+  final DevicesLockPoster? devicesLock;
 
   /// Whether the first frame draws only the window colour, leaving the app
   /// state and the screen to the next frame (task #3563). Null: on, except in
@@ -162,7 +193,8 @@ class HarnessApp extends StatelessWidget {
     // the deferred shell) would set it, and a light palette must not flash dark.
     grid.AppTheme.brightness.value = prefs.palette.brightness;
     return MaterialApp(
-      title: 'Harness',
+      title: desktopAppName,
+      scaffoldMessengerKey: appMessengerKey,
       // OAuth callback paths are consumed by the sign-in adapter during boot.
       initialRoute: '/',
       themeAnimationDuration: Duration.zero,
@@ -191,10 +223,15 @@ class HarnessApp extends StatelessWidget {
         Widget shell() {
           final app = child ?? const SizedBox.shrink();
           final framed = frame?.call(app) ?? app;
+          // Around the navigator, so a dialog or page open over the workspace
+          // steps back with it.
           return _GridTokenScope(
-            child: keymap == null
-                ? framed
-                : KeymapProvider(keymap: keymap!, child: framed),
+            child: LegacyAppGate(
+              copies: otherCopies,
+              child: keymap == null
+                  ? framed
+                  : KeymapProvider(keymap: keymap!, child: framed),
+            ),
           );
         }
 
@@ -203,7 +240,11 @@ class HarnessApp extends StatelessWidget {
             : shell();
       },
       home: StatsLifecycle(
-        child: RootShell(authenticatedScreen: authenticatedScreen),
+        child: RootShell(
+          authenticatedScreen: authenticatedScreen,
+          sessionLock: sessionLock,
+          devicesLock: devicesLock,
+        ),
       ),
     );
   }
@@ -304,9 +345,18 @@ Stream<LicenseEntry> bundledFontLicenses() async* {
 const _appMenuChannel = MethodChannel('harness/app_menu');
 
 class RootShell extends ConsumerStatefulWidget {
-  const RootShell({super.key, required this.authenticatedScreen});
+  const RootShell({
+    super.key,
+    required this.authenticatedScreen,
+    this.sessionLock,
+    this.devicesLock,
+  });
 
   final AuthenticatedScreenBuilder authenticatedScreen;
+
+  /// See [HarnessApp.sessionLock].
+  final SessionLock? sessionLock;
+  final DevicesLockPoster? devicesLock;
 
   @override
   ConsumerState<RootShell> createState() => _RootShellState();
@@ -341,6 +391,12 @@ class _RootShellState extends ConsumerState<RootShell>
 
   SharedAgentLocation? _sharedLocation;
 
+  /// Reads again what the file watches may have missed (#5528).
+  final _rescanOnFocus = watchRescans.followFocus();
+
+  /// Tells this computer's devices its lock and unlock (#5553).
+  DevicesLockReporter? _devicesLock;
+
   @override
   void initState() {
     super.initState();
@@ -351,14 +407,24 @@ class _RootShellState extends ConsumerState<RootShell>
     // through the sink instead of a callback threaded through three
     // constructors (desktop/design/windows-app-menu.md).
     appMenuActionSink = runAppMenuAction;
-    // Available from startup, including sign-in and setup.
-    if (RuntimePlatform.isWindows && !kUnderTest) windowsStatusTray.install();
+    final poster =
+        widget.devicesLock ??
+        (kIsWeb || kUnderTest ? null : DevicesLockPoster.forThisComputer());
+    if (poster != null) {
+      _devicesLock = DevicesLockReporter(
+        source: widget.sessionLock ?? ChannelSessionLock(),
+        poster: poster,
+        dial: ref.read(appStateProvider).dial,
+      )..start();
+    }
   }
 
   @override
   void dispose() {
     flushAppLog();
     WidgetsBinding.instance.removeObserver(this);
+    _rescanOnFocus.dispose();
+    _devicesLock?.dispose();
     _appMenuChannel.setMethodCallHandler(null);
     appMenuActionSink = null;
     super.dispose();
@@ -376,21 +442,50 @@ class _RootShellState extends ConsumerState<RootShell>
     // A sign-in still waiting on the browser or a phone ends with the app: its
     // CLI would otherwise wait on, holding the lock the next sign-in needs.
     if (app.canCancelLogin) app.cancelLogin();
-    // Save the final arrangement, with a bound so an unavailable disk cannot
-    // trap the user in the app. Input and tab switching never wait for disk.
+    // Save the final arrangement and send the waiting product batch, under one
+    // bound so an unavailable disk or network cannot trap the user in the app.
+    // Input and tab switching never wait for disk.
     try {
-      await app.flushPaneLayout().timeout(
-        const Duration(seconds: 1),
-        onTimeout: () {},
-      );
+      await Future.wait([app.flushPaneLayout(), app.productMeasurement.flush()])
+          .timeout(const Duration(seconds: 1), onTimeout: () => const []);
     } finally {
       flushAppLog(durable: true);
     }
     return AppExitResponse.exit;
   }
 
-  Future<void> _onAppMenu(MethodCall call) async {
+  Future<Object?> _onAppMenu(MethodCall call) async {
+    if (call.method == 'copy') return _copyFromMenuBar();
+    if (call.method == 'paste') {
+      final focus = FocusManager.instance.primaryFocus;
+      final pane = TerminalEditActions.forFocus(focus);
+      if (pane != null) {
+        await pane.paste();
+        return null;
+      }
+      final context = focus?.context;
+      if (context != null && context.mounted) {
+        Actions.maybeInvoke(
+          context,
+          const PasteTextIntent(SelectionChangedCause.keyboard),
+        );
+      }
+      return null;
+    }
     await runAppMenuAction(call.method);
+    return null;
+  }
+
+  /// The Mac's Edit ▸ Copy. In a terminal pane it is the pane's own copy, the
+  /// same text as every other way to copy (#6035); anywhere else the answer
+  /// false hands it back to AppKit's copy:, a text field's.
+  Future<bool> _copyFromMenuBar() async {
+    final pane = TerminalEditActions.forFocus(
+      FocusManager.instance.primaryFocus,
+    );
+    if (pane == null) return false;
+    await pane.copy();
+    return true;
   }
 
   /// Runs one app-menu action.
@@ -433,17 +528,9 @@ class _RootShellState extends ConsumerState<RootShell>
         if (ref.read(appStateProvider).setupTourShowing) return;
         await _menuDialog(() => showWelcomeTour(context));
       case 'showAbout':
-        // macOS shows AppKit's standard About panel; the Linux bar's row lands
-        // here, with the version the Linux release stamps beside the binary.
-        final version = await runningAppVersion();
-        if (!mounted) return;
-        await _menuDialog(
-          () async => showAboutDialog(
-            context: context,
-            applicationName: 'Harness',
-            applicationVersion: version,
-          ),
-        );
+        // Every platform's About Tim lands here: macOS's app menu over the
+        // channel, the in-window menu directly.
+        await _menuDialog(() => showAboutTim(context));
       case 'increaseTerminalFontSize':
         await terminalFontStore.increaseSize();
       case 'decreaseTerminalFontSize':
@@ -521,7 +608,13 @@ class _RootShellState extends ConsumerState<RootShell>
         if (signInStep) screen = SignInStepScreen(app: app);
         // Preserve the fragment pin while dialogs navigate; an OAuth callback can restore it later.
         if (kIsWeb) _sharedLocation ??= SharedAgentLocation.parse(Uri.base);
-        final shared = _sharedLocation;
+        // A browser build opens shared links only: anywhere else it says the link is incomplete, once a
+        // sign-in under way has put its link back.
+        final shared =
+            _sharedLocation ??
+            (app.sharesOnly && app.status != AppStatus.bootstrapping
+                ? const SharedAgentLocation('', null, 'prod')
+                : null);
         if (shared != null) {
           screen = SharedAgentPage(app: app, location: shared);
         }
@@ -546,11 +639,8 @@ class _RootShellState extends ConsumerState<RootShell>
         // overlay it landed on the rail's head — covering the wordmark and the
         // three buttons beside it, which is the one strip of this window that
         // must stay reachable.
-        // Device bands, most urgent first: a removal (red before neutral), a key that joined and left,
-        // a new device, a held computer id, then the menu-bar app's offer, the least urgent. The mobile
-        // app stacks the first four in the same order. They are
-        // the workspace's: a shared harness (`/s/…`, web only) is someone's session, not the place
-        // to review your own devices.
+        // The Harness Device app's offer is the workspace's: a shared harness (`/s/…`, web only) is
+        // someone's session.
         final deviceBands = home && shared == null;
         return Column(
           children: [
@@ -569,14 +659,6 @@ class _RootShellState extends ConsumerState<RootShell>
                 app.status != AppStatus.checkingEnvironment &&
                 app.status != AppStatus.preparingEnvironment)
               UpdateNotice(notifier: app),
-            if (app.visibleDeviceRemovals.isNotEmpty && deviceBands)
-              DeviceRemovalNoticeBand(notifier: app),
-            if (app.departedDevices.isNotEmpty && deviceBands)
-              DeviceDepartedNoticeBand(notifier: app),
-            if (app.newDevices.isNotEmpty && deviceBands)
-              NewDeviceNotice(notifier: app),
-            if (app.deviceConflict != null && deviceBands)
-              DeviceConflictNoticeBand(notifier: app),
             if (deviceBands) DeviceAppBand(offer: app.deviceAppOffer),
             if (deviceBands)
               ListenableBuilder(

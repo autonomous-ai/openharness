@@ -48,6 +48,15 @@ describe('a Codex dialog in a pane 8 rows tall', () => {
     expect(short.teamHold).not.toBeNull()
     expect(short.idle).toBe(false)
   })
+
+  // Codex 0.178.0's update, model and sign-in screens, as captured (#5623): cut the same way, held the same way.
+  const captures = ['update-prompt', 'model-migration', 'sign-in'].map((screen) => `${screen}-0.178.0-100x30.txt`)
+  it.each(captures)('still holds every message at %s', (name) => {
+    const short = reading(shortPane(own(name)))
+    expect(short.messageHold).not.toBeNull()
+    expect(short.teamHold).not.toBeNull()
+    expect(short.idle).toBe(false)
+  })
 })
 
 describe('a Codex draft in a pane 8 rows tall', () => {

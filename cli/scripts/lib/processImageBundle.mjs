@@ -1,10 +1,30 @@
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+
+/** Builds the artifact of both helpers at `output`, a new path, with the release's own builder. It runs on the tools' own
+ * python3 and is given no SDK or toolchain the shell names: /usr/bin's python3 and lipo are Apple's stand-ins, and one
+ * that finds no tool behind it has macOS open a dialog that offers to install them. */
+export function buildProcessImages(output) {
+  const tools = spawnSync('/usr/bin/xcode-select', ['-p'], { encoding: 'utf8' })
+  const python = tools.status === 0 && join(tools.stdout.trim(), 'usr/bin/python3')
+  if (!python || !existsSync(python)) {
+    throw new Error('A CLI built on a Mac needs Xcode\'s command line tools, for its native helper. Install them with: xcode-select --install')
+  }
+  const { SDKROOT, TOOLCHAINS, ...env } = process.env
+  try {
+    execFileSync(python, [join(root, 'scripts/build-process-images.py'), '--output', output], { env, stdio: 'pipe', timeout: 120_000 })
+  } catch (error) {
+    // The builder's own reason, without Python's traceback above it.
+    const reason = error.stderr?.toString().split(/^[\w.]*(?:Error|Expired): /m).pop().trim()
+    throw new Error(`The CLI's native helper could not be built: ${reason || error.message}`)
+  }
+}
 
 /** One helper's checked bytes from the artifact at `path`, built by this checkout's builder for both Mac architectures
  * from `source`; undefined with no path. Both helpers come from the one artifact, so they share these checks. */
@@ -30,7 +50,7 @@ function readHelper({ path, required, cliRoot, name, source, entry }) {
 
 /** A build input produced from this checkout on macOS, embedded in the existing
  * portable JS artifact. No download or compiler is required on the user's Mac.
- * Linux/source-only development can omit it and keeps ordinary discovery. */
+ * A bundle built elsewhere than on a Mac can omit it and keeps ordinary discovery. */
 export function readProcessImageBundle({ path, required = false, cliRoot = root } = {}) {
   const helper = readHelper({ path, required, cliRoot, name: 'process-image',
     source: 'native/darwin-process-images.c', entry: artifact => artifact })

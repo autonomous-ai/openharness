@@ -115,6 +115,19 @@ describe('HostRegistry', () => {
     expect(reg.outside('nobody')).toBeUndefined()
   })
 
+  // A Needs you row outlives its agent's listing (#5545): a tap on it reaches the place the source keeps.
+  it("kept finds the agent a source keeps, never a Harness source's", () => {
+    const gone = agent({ id: 'k' })
+    const keeps = (id: string): HostSource => ({ ...fakeSource(id, []), kept: (agentId) => agentId === 'k' ? gone : undefined })
+    const harness = keeps('harness')
+    const observed = keeps('observed')
+    expect(new HostRegistry([harness]).kept('k')).toBeUndefined()
+    const reg = new HostRegistry([fakeSource('herdr', []), harness, observed])
+    expect(reg.kept('k')).toEqual({ agent: gone, source: observed })
+    expect(reg.kept('other')).toBeUndefined()
+    expect(reg.entries()).toEqual([])
+  })
+
   it('reflects the sources live', () => {
     const observed = fakeSource('observed', [])
     const reg = new HostRegistry([observed])

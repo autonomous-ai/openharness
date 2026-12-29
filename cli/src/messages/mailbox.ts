@@ -1,11 +1,13 @@
 /**
  * Agent Messages' deliveries to this machine's own agents (docs/design/2026-10-10-agent-messages.md,
- * "Delivery"). Each waits until it is delivered; none expires. Two routes race for it, decided by one rename
- * in the pane's inbox (inbox.ts):
- * 1. the messages hook takes it at the agent's next tool call (engines/kit/messagesHook.ts), while it works;
+ * "Delivery"). Each waits until it is delivered or fails, at the latest at 7 days (`EXPIRED`), its inbox file taken
+ * so it is never typed later. Two routes race for it, decided by one rename in the pane's inbox (inbox.ts):
+ * 1. the messages hook takes it at the agent's next tool call (engines/kit/messagesHook.ts), while it works, where its
+ *    engine has that hook (`HOOKS`): Claude Code and Codex;
  * 2. the core types it into the agent's pane: a team delivery (`team:` id), written only into an empty composer,
- *    never over a draft or a dialog (engines/kit/screen.ts `teamHold`), and never twice. Claude Code and Codex take
- *    typing while a turn runs, as a person's, and get it at once (#4836); any other engine, only once its turn ends.
+ *    never over a draft or a dialog (engines/kit/screen.ts `teamHold`), and never twice. An engine whose submission
+ *    policy says `typesWhileBusy` is typed into while a turn runs, as a person types, and gets it at once (#4836,
+ *    #6050); any other engine, only once its turn ends.
  * Before handing the core a typed attempt the mailbox takes the file back from the hook; a refusal that proves
  * nothing was typed gives it back, and the next attempt waits a little longer. A refusal that may have left
  * text in the composer ends the delivery there, its hook copy withdrawn: never delivered twice.
@@ -16,10 +18,18 @@
  */
 import { createHash } from 'node:crypto'
 import type { TurnDelivery } from '../core/api.js'
+import { hooks as claude } from '../engines/claude/hookContract.js'
+import { hooks as codex } from '../engines/codex/hookContract.js'
+import type { HookContract } from '../engines/facets/hooks.js'
+import type { hookContracts } from '../engines/hooks.js'
+import { submissionPolicy } from '../engines/submissionPolicies.js'
+import { errorKind } from '../lib/log.js'
 import { isMessageHold } from '../lib/messageHolds.js'
 import { TERMINAL_LEASE_REFUSED } from '../lib/terminalTypes.js'
 import type { PaneInbox } from './inbox.js'
-import { paneNotice, type DeliveryStatus, type Message } from './model.js'
+import type { DeliveryCode } from './messageLines.js'
+import { deliveryLine, expiredReason, LIMITS, ownReason, paneNotice, typedHash, why, type DeliveryStatus, type Message, type Why } from './model.js'
+import { REPLIED_TAB } from './replyLocal.js'
 import type { LocalDelivery, MessageStore } from './store.js'
 
 export const PUMP_MS = 2_000
@@ -30,8 +40,8 @@ export const MAX_BACKOFF_MS = 30_000
 export const ATTEMPT_MS = 120_000
 /**
  * How long the core may hold a typed attempt it said it queued before the mailbox takes it for one held behind a
- * running turn. The core queues a delivery while the agent's turn is open and writes it only once the turn ends
- * (lib/sessionInput.ts `submit`), for every engine but Claude Code and Codex, which it types into at once (#4836);
+ * running turn or another message. The core queues a delivery while the agent's turn is open and writes it only once the
+ * turn ends (lib/sessionInput.ts `submit`), for every engine it does not type into at work (`typesWhileBusy`, #4836);
  * one it can write now it writes within seconds, a lease wait and a slow paste included. Found end to end: a message
  * for an agent twenty seconds into a turn sat in the core's queue, out of the hook's reach, and was typed at the end.
  * Long enough that a write in progress is never taken for one.
@@ -46,33 +56,36 @@ export const PARKED_MAX_MS = 10 * 60_000
  * (2026-10-12).
  */
 export const HOOKLESS_MS = 10 * 60_000
-/** Why news (`harness send --fyi`) waits: it is never typed, so it starts no turn of the agent's. */
-export const FYI_REASON = 'news: arrives at its next tool call, or when it reads its messages; it starts no turn'
-export const HOOKLESS_REASON = 'working, and no tool call has taken it: it may have started before Agent Messages. '
-  + 'It reads its messages with `harness send`; restarting it gives it them at once'
 /** How long a finished delivery is kept: its outcome lives on in the history. */
 export const FINISHED_KEEP_MS = 24 * 3600_000
+/** How often a held delivery's log line says its code changed, at most: its pane may flip between a draft and work at
+ *  each refusal, 2-30 s apart, and a line at each would bury the log (#5747). */
+export const HOLD_LOG_MS = 60_000
+/** How long the core's word on whether an agent's turn is closed is taken as read (`turnClosed`): the deliveries refused
+ *  for one agent meanwhile share one ask, so the asks are bounded by agents, not by deliveries (#5747). */
+export const TURN_FRESH_MS = 1_000
 
-/** An agent as the mailbox needs it: where its pane is, which conversation is in it, and whether it runs. */
-export interface MailboxAgent { pane: string; session: string; available: boolean }
+/** An agent as the mailbox needs it: where its pane is, which conversation is in it, whether it runs, and its engine,
+ *  which a held delivery's log line names. */
+export interface MailboxAgent { pane: string; session: string; available: boolean; engine: string }
 
 export interface MailboxDeps {
   store: MessageStore
   inbox: PaneInbox
   agent(agentId: string): MailboxAgent | null
-  /** Hand a typed attempt to the core (`core.turns.deliver`), with the message it types. */
-  deliver(agentId: string, text: string, deliveryId: string, message: Message): void
+  /** Hand a typed attempt to the core (`core.turns.deliver`). */
+  deliver(agentId: string, text: string, deliveryId: string): void
   /** Null while a delivery may still be made; otherwise why it can no longer be (it left the tab, the tab
    *  turned Agent Messages off). */
-  refused(delivery: LocalDelivery): string | null
+  refused(delivery: LocalDelivery): Why | null
   /** Null while a delivery may be made; otherwise why it waits, given to no one, the hook included: its tab no longer
    *  carries it, for less long than it is held before it is refused. */
-  held?(delivery: LocalDelivery): string | null
+  held?(delivery: LocalDelivery): Why | null
   /** Whether who may message whom is known yet: until it is, nothing is typed and nothing refused. */
   ready(): boolean
   /** Why a delivery may never be made, whatever the tabs say, or null: asked as the mailbox starts, before the
    *  directory is read and before anything goes back to a hook, which takes what waits in its inbox on its own. */
-  forbidden?(delivery: LocalDelivery): string | null
+  forbidden?(delivery: LocalDelivery): Why | null
   /** The text an agent reads for a delivery: the message, and the roster note when it is new to the agent. */
   text(delivery: LocalDelivery, message: Message): string
   /** A delivery changed; the store is saved after. */
@@ -81,26 +94,57 @@ export interface MailboxDeps {
   writable?(): void
   /** Whether Agent Messages sleep here (off, or signed out): then the pump stops once nothing waits. */
   asleep?(): boolean
+  /** Whether the agent's turn is known to be closed, as the core tells every client (`core.agents.activity` idle): a pane
+   *  that does not read as ready then waits for the agent's next run, not its next tool call (#5747). */
+  turnClosed?(agentId: string): Promise<boolean>
+  /** The log's own line: a hold's start, change and end, by code, engine and length alone (#5747). */
+  log?(line: string): void
   now?(): number
 }
 
-/** The reasons a refused typed attempt waits, as a person reads them. */
-const WAITING: Record<string, string> = {
-  team_waiting_idle: 'working: arrives at its next tool call',
-  team_waiting_draft: 'someone is typing in its pane',
-  team_waiting_user: 'a dialog is open in its pane',
-  team_waiting_unavailable: 'its pane is unavailable',
-  team_waiting_control: 'waiting to be written',
+/** The hook contracts as the installer reads them, whose `inbox` installs the messages hook: data alone, without the
+ *  installer (engines/hooks.ts), whose own list keys them, so an engine that joins it must join here to compile. */
+const HOOKS: Readonly<Record<keyof typeof hookContracts, HookContract>> = { claude, codex }
+/** Whether [engine] has the messages hook. Without it no tool call takes a message, and none is promised (#6050). */
+const takesAtToolCall = (engine: string): boolean =>
+  Object.hasOwn(HOOKS, engine) && HOOKS[engine as keyof typeof HOOKS].settings.inbox !== undefined
+
+/** The reasons a refused typed attempt waits, by their codes (`why`): the sender tells them by those (#5463). */
+const WAITING: Readonly<Record<string, DeliveryCode>> = {
+  team_waiting_idle: 'AGENT_WORKING',
+  team_waiting_draft: 'PANE_DRAFT',
+  team_waiting_user: 'PANE_DIALOG',
+  team_waiting_unavailable: 'PANE_UNAVAILABLE',
+  team_waiting_control: 'PANE_WRITE_WAITING',
+  // Claude Code's own wait for a limit's reset: no turn runs, so no tool call takes it, and it is typed once the agent has
+  // run again and its prompt is free (#5661).
+  team_waiting_limit: 'PANE_NOT_READY',
+  [TERMINAL_LEASE_REFUSED]: 'PANE_LEASE',
+}
+/** The codes the core holds a delivery by as it refuses a typed attempt, and the next waits (#5747). */
+const HELD: ReadonlySet<string> = new Set([...Object.values(WAITING), 'AGENT_IN_TURN', 'NO_TOOL_CALL', 'PANE_NOT_READY', 'PROMPT_UNREAD'])
+/** A held delivery's log lines: the engine, the code its last line named and when, and the newest code. It is held
+ *  since its own `heldAt`, which is kept with it through a restart. */
+interface Hold { engine: string; logged: string; loggedAt: number; newest: string }
+/** How long a hold lasted, as its log line says it: `42 s`, `5 min`, `11 h 42 min`. */
+function heldFor(ms: number): string {
+  const minutes = Math.floor(ms / 60_000)
+  if (minutes < 1) return `${Math.floor(ms / 1000)} s`
+  if (minutes < 60) return `${minutes} min`
+  return minutes % 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes / 60} h`
 }
 
-/** Refusals that prove nothing was typed (lib/sessionInput.ts): the attempt goes back to the hook. Any other
- *  (`enter_withheld`: typed, its Enter held back; `paste_failed`: perhaps partly typed) may have left text. */
-const NOT_TYPED: ReadonlySet<string> = new Set(['agent_gone', 'runtime_gone_pre_paste', 'queue_full', 'queue_expired', 'cancelled', TERMINAL_LEASE_REFUSED])
+/** The words a waiting delivery's reason is looked at for at each pump: a working agent's next tool call, and a stopped
+ *  harness's. */
+const WORKING = deliveryLine('AGENT_WORKING')
+const STOPPED = deliveryLine('STOPPED')
+
+/** Refusals that prove nothing was typed (lib/sessionInput.ts; `held` and `stopped` are the gate's, lib/hostMove/gate.ts):
+ *  the attempt goes back to the hook. Any other (`enter_withheld`: typed, its Enter held back; `paste_failed`: perhaps
+ *  partly typed) may have left text. */
+const NOT_TYPED: ReadonlySet<string> = new Set(['agent_gone', 'runtime_gone_pre_paste', 'queue_full', 'queue_expired', 'cancelled', 'held', 'stopped', 'left_in_box_unreadable', TERMINAL_LEASE_REFUSED])
 const notTyped = (reason: string | undefined): boolean =>
   !!reason && (reason.startsWith('team_waiting_') || NOT_TYPED.has(reason) || isMessageHold(reason))
-
-/** Why a typed message was not sent, for the person: it is in the input box, and Enter in the pane sends it. */
-export const WITHHELD = 'typed into its input box but not sent: something opened over it first; press Enter in its pane to send it'
 
 export const deliveryKey = (messageId: string, agentId: string): string =>
   `${messageId}-${createHash('sha256').update(agentId).digest('hex').slice(0, 8)}`
@@ -110,6 +154,12 @@ export class Mailbox {
   private started = false
   /** Deliveries held out of the hook's reach while their tab does not carry them ([hold]). */
   private readonly holding = new Set<LocalDelivery>()
+  /** The deliveries the core holds back now, for their log lines (#5747): one each, at most, of those kept here. */
+  private readonly holds = new Map<LocalDelivery, Hold>()
+  /** The core's word on each agent's turn, asked at most once a TURN_FRESH_MS (`turnClosed`). */
+  private readonly turns = new Map<string, { at: number; closed: Promise<boolean> }>()
+  /** Whether the core's last answer on an agent's turn failed: a failure is logged once until one is answered again. */
+  private turnsDown = false
   constructor(private readonly deps: MailboxDeps) {}
   private now(): number { return this.deps.now?.() ?? Date.now() }
   private get local(): LocalDelivery[] { return this.deps.store.state.local }
@@ -122,6 +172,12 @@ export class Mailbox {
       if (forbidden) this.fail(delivery, forbidden)
     }
     this.takeBackAttempts()
+    // What waited 7 days while the service was stopped ends before anything goes back to a hook; no attempt is in
+    // flight now. One the hook took meanwhile was delivered: the first pump says so, never EXPIRED.
+    const taken = this.deps.inbox.claimedNames()
+    for (const delivery of this.local) {
+      if (delivery.state === 'queued' && !taken.has(this.deps.inbox.claimName(delivery.pane, delivery.key) ?? '')) this.expire(delivery)
+    }
     // Anything left taken back from a hook goes back to it, unless its delivery is over.
     for (const [pane, key] of this.deps.inbox.reclaimed()) {
       const delivery = this.local.find((d) => d.pane === pane && d.key === key)
@@ -175,6 +231,8 @@ export class Mailbox {
     let any = false
     for (const delivery of this.local) {
       if (delivery.state !== 'queued' || !delivery.attempt) continue
+      // Left in the agent's box by a core that is gone: the person's to send, and given to the hook too it would be read twice.
+      if (delivery.attempt.typed) { this.fail(delivery, why('ENTER_WITHHELD')); continue }
       if (!delivery.attempt.parked && delivery.pane) this.deps.inbox.restore(delivery.pane, delivery.key)
       delivery.attempt = undefined
       delivery.nextTryAt = this.now()
@@ -208,26 +266,76 @@ export class Mailbox {
     const attempt = delivery.attempt!
     if (event.state === 'queued') {
       attempt.queuedAt ??= this.now()
+      // Typed, its Enter waiting (lib/sessionInput.ts `finishTyped`): the core finishes it, and the hook never has it as well.
+      if (event.reason === 'enter_withheld') {
+        attempt.typed = true
+        this.report(delivery, why('ENTER_WITHHELD'))
+      }
       return this.save()
     }
     if (event.state === 'delivered' || event.state === 'started') return this.finish(delivery, 'prompt')
     // It may have reached the engine: never typed again.
-    if (event.state === 'unknown') return this.finish(delivery, 'prompt', 'unconfirmed: inspect its pane')
-    // Typed, its Enter held back: the text waits in the agent's input box, unread, so it is not called delivered.
-    // Its sender saw "delivered" while a Codex agent never read it (a fresh Mac, 2026-10-12).
-    if (event.reason === 'enter_withheld') return this.fail(delivery, WITHHELD)
-    if (!notTyped(event.reason)) return this.finish(delivery, 'prompt', 'unconfirmed: inspect its pane')
+    if (event.state === 'unknown') return this.finish(delivery, 'prompt', why('PANE_UNCONFIRMED'))
+    // Typed, its Enter held back: the text waits in the agent's input box, unread, so it is not called delivered, and
+    // the person is told Enter in the pane sends it. Its sender saw "delivered" while a Codex agent never read it (a
+    // fresh Mac, 2026-10-12).
+    if (event.reason === 'enter_withheld') return this.fail(delivery, why('ENTER_WITHHELD'))
+    if (!notTyped(event.reason)) return this.finish(delivery, 'prompt', why('PANE_UNCONFIRMED'))
     // Refused before anything was written: back to the hook, and the next attempt waits longer. A parked one is
     // the hook's already, and its turn has ended: the next attempt finds the agent idle.
     delivery.attempt = undefined
     delivery.nextTryAt = this.now() + (attempt.parked ? 0 : Math.min(MAX_BACKOFF_MS, PUMP_MS * 2 ** Math.min(delivery.tries, 4)))
     if (!attempt.parked) this.deps.inbox.restore(delivery.pane, delivery.key)
-    this.report(delivery, event.reason === 'team_waiting_idle' ? this.idleReason(delivery) : WAITING[event.reason ?? ''] ?? event.reason ?? 'waiting')
+    // A parked attempt is refused once its turn ends because the mailbox took it back (`canWrite`), and the next goes at
+    // once: normal traffic to a working agent, no hold of the core's to log (#5747).
+    const held = !attempt.parked
+    if (event.reason === 'team_waiting_idle' && this.deps.turnClosed) return this.idle(delivery, held)
+    // Any other refusal the core names by a bare token (`queue_full`, `cancelled`, a screen hold such as
+    // `permission_open`) has no code: no words of a person's.
+    const waiting = event.reason === 'team_waiting_idle' ? this.idleReason(delivery) : WAITING[event.reason ?? '']
+    this.report(delivery, waiting ? why(waiting) : { reason: event.reason ?? 'waiting' }, held)
     this.save()
+  }
+
+  /**
+   * A pane that does not read as ready for a typed message: a working agent's, unless the core says its turn is closed
+   * (`idleReason`). Then no tool call may come before the agent runs again: an idle target's messages
+   * read "arrives at its next tool call" for 10-12 hours on one reporter's computer (#5747). Told once the core answers,
+   * and only while that refusal is still the delivery's last word: no later attempt began, nothing ended it, and no other
+   * reason came meanwhile (its tab let go of it). [held]: the refusal is the core's hold, logged (`report`).
+   */
+  private idle(delivery: LocalDelivery, held: boolean): void {
+    const { tries, reason } = delivery
+    void this.turnClosed(delivery.agentId).then((closed) => {
+      if (delivery.state !== 'queued' || delivery.attempt || delivery.tries !== tries || delivery.reason !== reason) return
+      this.report(delivery, why(this.idleReason(delivery, closed)), held)
+      this.save()
+    })
+    this.save()
+  }
+
+  /**
+   * Whether the core says [agentId]'s turn is closed: one ask a TURN_FRESH_MS for each agent, however many of its
+   * deliveries are refused meanwhile. Not known when the core cannot say, which is logged once until it answers again,
+   * by the error's kind alone: the words then stay today's.
+   */
+  private turnClosed(agentId: string): Promise<boolean> {
+    const now = this.now()
+    const asked = this.turns.get(agentId)
+    if (asked && now - asked.at < TURN_FRESH_MS) return asked.closed
+    for (const [id, old] of this.turns) if (now - old.at >= TURN_FRESH_MS) this.turns.delete(id)
+    const closed = this.deps.turnClosed!(agentId).then((answer) => { this.turnsDown = false; return answer }, (error: unknown) => {
+      if (!this.turnsDown) this.deps.log?.(`[agent-messages] agent activity unavailable: ${errorKind(error)}`)
+      this.turnsDown = true
+      return false
+    })
+    this.turns.set(agentId, { at: now, closed })
+    return closed
   }
 
   /** Look at every delivery still waiting: taken by the hook, refused, moved, stopped, or due a typed attempt. */
   pump(): void {
+    for (const hold of this.holds.values()) this.logChange(hold)
     // Each folder read once per look, however many deliveries wait: hundreds may.
     const taken = this.deps.inbox.claimedNames()
     const panes = new Map<string, Set<string>>()
@@ -237,13 +345,16 @@ export class Mailbox {
     }
     for (const delivery of this.local) {
       if (delivery.state !== 'queued') continue
-      if (delivery.reason === WAITING.team_waiting_idle) this.report(delivery, this.idleReason(delivery))
+      if (delivery.reason === WORKING) this.report(delivery, why(this.idleReason(delivery)))
       if (delivery.pane && taken.has(this.deps.inbox.claimName(delivery.pane, delivery.key) ?? '') && this.deps.inbox.claimed(delivery.pane, delivery.key)) { this.finish(delivery, 'hook'); continue }
       if (delivery.attempt) {
         // A parked attempt is back in the hook's inbox: where its tab no longer carries it, the hook must not take it.
         if (!delivery.attempt.parked || !this.outside(delivery)) { this.watch(delivery); continue }
         delivery.attempt = undefined
       }
+      // After a typed attempt in flight, never under it: the core may be writing it now, and the agent would read a
+      // message its sender is told failed. An attempt that ends unwritten brings it back here.
+      if (this.expire(delivery)) continue
       if (!this.deps.ready()) continue
       const refused = this.deps.refused(delivery)
       if (refused) { this.fail(delivery, refused); continue }
@@ -251,11 +362,12 @@ export class Mailbox {
       if (held) { this.hold(delivery, held); continue }
       const agent = this.deps.agent(delivery.agentId)
       const message = this.deps.store.entry(delivery.messageId)?.message
-      if (!message) { this.fail(delivery, 'the message is no longer kept'); continue }
+      // No code: its status is in no history any more, so no other computer is told it.
+      if (!message) { this.fail(delivery, { reason: 'the message is no longer kept' }); continue }
       if (!agent?.available || !agent.pane) {
         // Withdrawn while its harness is stopped: its pane number may be another's by the time it is back.
         if (delivery.pane) { this.deps.inbox.withdraw(delivery.pane, delivery.key); delivery.pane = ''; this.save() }
-        this.report(delivery, 'its harness is stopped')
+        this.report(delivery, why('STOPPED'))
         continue
       }
       // A harness restarted in another pane, or into another conversation: its inbox file follows it.
@@ -265,17 +377,21 @@ export class Mailbox {
         delivery.session = agent.session
         this.put(delivery, message, agent)
         const wasHeld = this.holding.delete(delivery)
-        if (wasHeld || delivery.reason === 'its harness is stopped') this.report(delivery, undefined)
+        if (wasHeld || delivery.reason === STOPPED) this.report(delivery, undefined)
         this.save()
       }
-      // News waits for the hook, or for the agent to read it: typed, it would start a turn of its own.
-      if (message.fyi) { this.report(delivery, FYI_REASON); continue }
+      // News waits for the hook, where its engine has one, or for the agent to read it: typed, it would start a turn.
+      if (message.fyi) { this.report(delivery, why(takesAtToolCall(agent.engine) ? 'NEWS_WAITS' : 'NEWS_UNTIL_READ')); continue }
       if (this.now() < delivery.nextTryAt) continue
       if (!this.deps.inbox.reclaim(delivery.pane, delivery.key)) continue
       delivery.tries += 1
-      delivery.attempt = { id: `team:msg:${delivery.key}:${delivery.tries}`, at: this.now() }
+      // The person's own words, from a program, are never sent by themselves after a Stop, as a teammate's are (lib/sessionInput.ts).
+      const whose = message.tabId === REPLIED_TAB ? 'reply' : 'msg'
+      const text = this.deps.text(delivery, message)
+      // A teammate's: what goes into its chat, for the owner's phone to know the row by once it went in (#6168).
+      delivery.attempt = { id: `team:${whose}:${delivery.key}:${delivery.tries}`, at: this.now(), ...(whose === 'msg' ? { hash: typedHash(text) } : {}) }
       this.deps.store.saveNow()
-      this.deps.deliver(delivery.agentId, this.deps.text(delivery, message), delivery.attempt.id, message)
+      this.deps.deliver(delivery.agentId, text, delivery.attempt.id)
     }
   }
 
@@ -300,10 +416,10 @@ export class Mailbox {
 
   /** Its tab does not carry it, for now: out of the hook's reach, given to no one, and put back once it is carried
    *  again (the pump puts what is missing from the inbox). */
-  private hold(delivery: LocalDelivery, reason: string): void {
+  private hold(delivery: LocalDelivery, held: Why): void {
     this.holding.add(delivery)
     if (delivery.pane && this.deps.inbox.waiting(delivery.pane, delivery.key)) { this.deps.inbox.withdraw(delivery.pane, delivery.key); this.save() }
-    this.report(delivery, reason)
+    this.report(delivery, held)
   }
 
   /** A typed attempt in flight: parked once the core has held it behind a turn, forgotten when the core never
@@ -311,11 +427,12 @@ export class Mailbox {
   private watch(delivery: LocalDelivery): void {
     const attempt = delivery.attempt!
     const now = this.now()
+    if (attempt.typed) return
     if (!attempt.parked && attempt.queuedAt !== undefined && now - attempt.queuedAt >= PARK_MS) {
       attempt.parked = true
       attempt.parkedAt = now
       this.deps.inbox.restore(delivery.pane, delivery.key)
-      this.report(delivery, this.idleReason(delivery))
+      this.report(delivery, why(this.idleReason(delivery)))
       this.deps.store.saveNow()
       this.deps.writable?.()
     } else if ((attempt.parked && now - (attempt.parkedAt ?? now) > PARKED_MAX_MS)
@@ -346,9 +463,17 @@ export class Mailbox {
     return marked
   }
 
-  /** Why a message waits for a working agent: its next tool call, until that has not come for a long while. */
-  private idleReason(delivery: LocalDelivery): string {
-    return this.now() - delivery.at >= HOOKLESS_MS ? HOOKLESS_REASON : WAITING.team_waiting_idle
+  /** Why a message waits for a working agent: its next tool call, until that has not come for a long while; without
+   *  that hook its turn's end, or its input box's being free where its engine is typed into at work, however long that is
+   *  (#6050). With its turn known to be [closed], its next run, whose hook takes the message, or without that hook its
+   *  reading its messages. */
+  private idleReason(delivery: LocalDelivery, closed = false): DeliveryCode {
+    const engine = this.deps.agent(delivery.agentId)?.engine
+    if (engine !== undefined && !takesAtToolCall(engine)) {
+      return closed ? 'PROMPT_UNREAD' : submissionPolicy(engine)?.typesWhileBusy ? 'PANE_WRITE_WAITING' : 'AGENT_IN_TURN'
+    }
+    if (closed) return 'PANE_NOT_READY'
+    return this.now() - delivery.at >= HOOKLESS_MS ? 'NO_TOOL_CALL' : 'AGENT_WORKING'
   }
 
   private put(delivery: LocalDelivery, message: Message, agent: MailboxAgent): void {
@@ -356,37 +481,90 @@ export class Mailbox {
     catch { /* the next pump puts it again */ }
   }
 
-  private finish(delivery: LocalDelivery, via: 'hook' | 'prompt' | 'read', reason?: string): void {
+  private finish(delivery: LocalDelivery, via: 'hook' | 'prompt' | 'read', said?: Why): void {
+    this.holdOver(delivery, via === 'prompt' ? 'typed' : via)
+    if (via === 'prompt' && delivery.attempt?.hash) this.deps.store.typedInto(delivery.messageId, delivery.agentId, delivery.attempt.hash)
     delivery.state = 'delivered'
     delivery.via = via
-    delivery.reason = reason
+    delivery.reason = said?.reason
     delivery.attempt = undefined
     delivery.at = this.now()
     // Delivered one way: whatever copy the other way still holds goes.
     if (delivery.pane) this.deps.inbox.withdraw(delivery.pane, delivery.key)
-    this.deps.changed(this.status(delivery), delivery)
+    this.deps.changed(this.status(delivery, said?.code), delivery)
     this.save()
   }
 
-  private fail(delivery: LocalDelivery, reason: string): void {
+  private fail(delivery: LocalDelivery, said: Why): void {
+    this.holdOver(delivery, said.code === 'EXPIRED' ? 'expired' : 'failed')
     delivery.state = 'failed'
-    delivery.reason = reason
+    delivery.reason = said.reason
     delivery.at = this.now()
     if (delivery.pane) this.deps.inbox.withdraw(delivery.pane, delivery.key)
-    this.deps.changed(this.status(delivery), delivery)
+    this.deps.changed(this.status(delivery, said.code), delivery)
     this.save()
   }
 
-  /** Say why a delivery waits, when that changed. */
-  private report(delivery: LocalDelivery, reason?: string): void {
-    if (delivery.reason === reason) return
-    delivery.reason = reason
-    this.deps.changed(this.status(delivery), delivery)
+  /**
+   * A delivery still waiting LIMITS.expiry after it was taken (its own time, this machine's clock) fails `EXPIRED`,
+   * saying why it waited: seven messages that never ended were asked about every 15 s all day (2026-12-13, #5293).
+   * Its inbox file goes with it (`fail`), so it is never typed later. True when it ended.
+   */
+  private expire(delivery: LocalDelivery): boolean {
+    if (this.now() - delivery.at < LIMITS.expiry) return false
+    this.fail(delivery, { reason: expiredReason(delivery.reason), code: 'EXPIRED' })
+    return true
   }
 
-  private status(delivery: LocalDelivery): DeliveryStatus {
+  /** Say why a delivery waits, when that changed: its code goes with its words, which name it alone. [refused]: the core
+   *  refused its typed attempt for it, which alone starts a hold's log; a message parked behind a working agent's turn,
+   *  normal traffic, logs nothing (#5747). */
+  private report(delivery: LocalDelivery, said?: Why, refused = false): void {
+    // Before the words are compared: a refusal the same as before a restart starts its log again.
+    if (said?.code && HELD.has(said.code) && (refused || delivery.heldAt !== undefined)) this.held(delivery, said.code)
+    if (delivery.reason === said?.reason) return
+    delivery.reason = said?.reason
+    this.deps.changed(this.status(delivery, said?.code), delivery)
+  }
+
+  /**
+   * The core held a delivery back, by [code]: a line as its hold starts, then one as its code changes, at most one a
+   * HOLD_LOG_MS, the newest code winning (`logChange`). The receiving computer logged nothing while idle targets held plain
+   * messages for 10-12 hours (#5747). Its code and engine alone: no id, name or text. Its start is kept with the delivery
+   * (`heldAt`): after a restart its log starts again with one line, and its length still counts from the first refusal.
+   */
+  private held(delivery: LocalDelivery, code: string): void {
+    const hold = this.holds.get(delivery)
+    if (hold) { hold.newest = code; return this.logChange(hold) }
+    delivery.heldAt ??= this.now()
+    const engine = this.deps.agent(delivery.agentId)?.engine ?? 'unknown'
+    this.holds.set(delivery, { engine, logged: code, loggedAt: this.now(), newest: code })
+    this.deps.log?.(`[agent-messages] held · ${code} · engine=${engine}`)
+  }
+
+  /** A held delivery's newest code, logged once HOLD_LOG_MS has passed since its last line, when it is another code. */
+  private logChange(hold: Hold): void {
+    if (hold.newest === hold.logged || this.now() - hold.loggedAt < HOLD_LOG_MS) return
+    hold.logged = hold.newest
+    hold.loggedAt = this.now()
+    this.deps.log?.(`[agent-messages] held · ${hold.newest} · engine=${hold.engine}`)
+  }
+
+  /** A delivery ended: one line when it was held, how it ended and how long it was held, a restart between included. */
+  private holdOver(delivery: LocalDelivery, how: 'typed' | 'hook' | 'read' | 'expired' | 'failed'): void {
+    this.holds.delete(delivery)
+    const since = delivery.heldAt
+    if (since === undefined) return
+    delivery.heldAt = undefined
+    this.deps.log?.(`[agent-messages] hold over · ${how} · after ${heldFor(this.now() - since)}`)
+  }
+
+  /** `code` is handed on, never stored with the delivery: what ended it or why it waits lives on in the history's
+   *  status, which the sender is told. Its reason is this computer's own (`ownReason`): the mailbox's words, or the hold
+   *  this computer's core named. */
+  private status(delivery: LocalDelivery, code?: string): DeliveryStatus {
     return { messageId: delivery.messageId, machineId: '', agentId: delivery.agentId, state: delivery.state,
-      ...(delivery.via ? { via: delivery.via } : {}), ...(delivery.reason ? { reason: delivery.reason } : {}), at: this.now() }
+      ...(delivery.via ? { via: delivery.via } : {}), ...ownReason(delivery.reason), ...(code ? { code } : {}), at: this.now() }
   }
 
   private save(): void {

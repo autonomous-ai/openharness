@@ -5,7 +5,7 @@
 
 #include "pod/home/ph.h"
 #include "pod/pod_card.h"
-#include "pod/pod_clock.h"
+#include "pro_app_api.h"   // PRO_TOAST_WAIT_MS
 #include "pro_canvas.h"
 
 static void set_id(char *dst, const char *src) { strncpy(dst, src ? src : "", ID_MAX - 1); dst[ID_MAX - 1] = 0; }
@@ -19,17 +19,18 @@ void pod_ui_init(pod_ui_t *u)
 }
 
 static const pod_frame_t *top(const pod_ui_t *u);
+static void asks_check(pod_ui_t *u, uint32_t now_ms);
+static pod_asks_t asks_frame(const pod_ui_t *u);
 static bool toast_fits(const pod_ui_t *u);
-static bool same_screen(const pod_ui_t *u);
-// The Inbox mode (the Needs mode): ph_render draws its screens by the model's mode, so the glue reads the same.
-static bool needs_mode(const pod_ui_t *u) { return u->model.mode == POD_MODE_NEEDS; }
+static bool toast_due(pod_ui_t *u, uint32_t now_ms);
 
 void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
 {
     u->frame.scene = scene;
     u->frame.hit_count = 0;
+    u->frame.asks = POD_ASKS_OFF;
+    asks_check(u, now_ms);
     pod_model_clock(&u->model, now_ms);
-    pod_pet_season(pod_xmas_on(&u->model.wall, now_ms));   // the holiday look: the one place it is switched, by the local date
     if (u->ota) {   // the update owns the glass: no stack, no banner, no notice pill
         u->frame.banner = false;
         ph_view_ota(&u->frame, u->ota_from, u->ota_to, u->ota_pct, u->ota_restarting);
@@ -37,8 +38,14 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
         u->dirty = false;
         return;
     }
+    if (u->rest && !u->nav.card.up && !pod_ui_talking(u)) {   // #5465: counts only: no banner, toast or pill, whose words are an agent's
+        u->frame.banner = false;
+        ph_view_rest(&u->frame, &u->model, now_ms);
+        return;
+    }
     pod_nav_flip_recaps(&u->nav, &u->model);   // the clock alone can end a stale Working: show the recap it opens on
-    if (!same_screen(u)) u->nav.drag_px = 0;   // a drag holds only its own list: one a feed put under the finger rests on its row
+    asks_check(u, now_ms);   // that flip is another screen for the asks
+    u->frame.asks = asks_frame(u);
     // The banner shows while its entry is still unread, the time has not run out, the cable is up and nobody is recording.
     const pod_unread_t *ban = NULL;
     if (u->ban_on && (int32_t)(now_ms - u->ban_until) >= 0) u->ban_on = false;
@@ -49,6 +56,8 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
         ph_toast(&u->frame, &u->model, ban, pod_ui_banner_shown_ms(u), now_ms);
     }
     if (u->notice_on && (int32_t)(now_ms - u->notice_until) >= 0) u->notice_on = false;
+    // A toast never stands over a card or Talk that came up after it: it ends there (an update's notice stays).
+    if (u->notice_on && u->notice_toast && (u->nav.card.up || pod_ui_talking(u))) u->notice_on = false;
     if (u->notice_on && u->model.linked) {
         // Two runs: the pill and its line. Present or absent is a different state, each constant.
         const ht_pro_font_t *font = &ht_pro_24;
@@ -70,9 +79,7 @@ static void glass_moved(pod_ui_t *u) { pod_card_glass_moved(&u->nav.card); }
 static void apply_pending_focus(pod_ui_t *u);
 static void land(pod_ui_t *u);
 static void card_close(pod_ui_t *u, uint32_t now_ms);
-static void card_open(pod_ui_t *u, const char *id, uint32_t now_ms);
 static void card_apply(pod_ui_t *u, const pod_card_res_t *r);
-static bool needs_root_page(pod_ui_t *u, uint32_t now_ms);
 static pod_out_t synced(pod_ui_t *u)
 {
     const uint8_t depth = u->nav.depth;
@@ -89,12 +96,14 @@ static pod_out_t synced(pod_ui_t *u)
 pod_out_t pod_ui_link(pod_ui_t *u, bool up)
 {
     if (up && !u->model.linked) u->sweep.restart = true;
-    // The next link's ring is not this pick's, nor its agents this focus's.
-    if (!up) { pod_ui_sweep_abort(u); u->landing[0] = u->landed[0] = u->pending_focus[0] = 0; }
+    // The next link's ring is not this pick's, nor its agents this focus's, nor its answers this ask's: an ask out is
+    // forgotten, failed (it may never have reached the agent).
+    if (!up && u->ask_out[0] && u->asks_failed < UINT32_MAX) u->asks_failed++;
+    if (!up) { pod_ui_sweep_abort(u); u->landing[0] = u->landed[0] = u->pending_focus[0] = u->ask_out[0] = 0; }
     if (!up && u->model.linked) {   // the glass goes to the first screen by itself, as the round dial's view goes HOME while not connected
-        if (u->nav.depth > 1) {   // any room closes for Home; the Inbox mode's lists and Talk's frame for its root
+        if (u->nav.depth > 1) {   // any room closes for Home
             // From Talk its abort is moot: pro_app ended the recording without telling the dead cable.
-            (void)pod_nav_act(&u->nav, &u->model, needs_mode(u) ? POD_A_NEEDS_HOME : POD_A_TABS, 0, u->model.clock_ms);
+            (void)pod_nav_act(&u->nav, &u->model, POD_A_TABS, 0, u->model.clock_ms);
             u->room_lost = true;
         }
         // Needs you forgets its rows and whole texts and its card closes, a Reply or a Clarify with it (pro_app ended the
@@ -103,8 +112,9 @@ pod_out_t pod_ui_link(pod_ui_t *u, bool up)
         pod_card_link_down(&u->model, &u->nav.card, u->model.clock_ms, &r);
         card_apply(u, &r);
         // The glass moved by itself, which ends the toast and the notice pill as any view move ends the round's toast;
-        // the entry stays unread in Notices.
+        // the entry stays unread in Notices. The daemon's toast still waiting was that session's words: it goes too.
         u->ban_on = u->ban_touch = u->band_touch = u->notice_on = false;
+        u->toast_wait[0] = 0;
     }
     if (up && !u->model.linked) {   // a real down -> up transition: the start runs again on this link on swarms this link brings
         u->started = u->room_lost;   // unless the drop closed a room: the person was somewhere, and the link back lands on Home
@@ -113,26 +123,6 @@ pod_out_t pod_ui_link(pod_ui_t *u, bool up)
         u->sw_prev_valid = false;
     }
     pod_model_link(&u->model, up);
-    return synced(u);
-}
-
-pod_out_t pod_ui_screen(pod_ui_t *u, pod_mode_t mode, uint32_t now_ms)
-{
-    pod_out_t none;
-    memset(&none, 0, sizeof none);
-    if (!pod_model_mode(&u->model, mode)) return none;
-    card_close(u, now_ms);   // its rows go aside: the Inbox's root opens the first again
-    const pod_card_t card = u->nav.card;   // a Clarify's request and the texts to ask outlive the stack
-    if (mode == POD_MODE_NEEDS) pod_nav_init_needs(&u->nav, &u->model);
-    else pod_nav_init(&u->nav);
-    u->nav.card = card;
-    u->nav.card.sent_check = false;          // the Reply's check was the other mode's screen
-    u->ban_on = false;                       // so was Pets' toast, ended as when the glass moves by itself; its entry stays unread
-    u->hands_free = false;
-    u->started = true;                       // Pets Home is the person's: the start never moves them off it
-    u->landing[0] = u->landed[0] = 0;        // a pick's wait was for the other mode's screen
-    (void)needs_root_page(u, now_ms);
-    u->dirty = true;
     return synced(u);
 }
 
@@ -305,8 +295,7 @@ static const pod_frame_t *top(const pod_ui_t *u) { return u->nav.depth ? &u->nav
 static int iabs(int v) { return v < 0 ? -v : v; }
 
 // The notice toast shows only over a room (Agent or Recap) and never for the agent that room is: not over Home, Notices, Talk (recording or
-// sending), the update or the card screen. The Inbox mode has none (D22a): none is raised there, and the switch ends Pets' (pod_ui_screen).
-// The entry stays unread whatever happens to the toast.
+// sending), the update or the card screen. The entry stays unread whatever happens to the toast.
 static bool toast_fits(const pod_ui_t *u)
 {
     const pod_frame_t *f = top(u);
@@ -319,8 +308,7 @@ static bool scrolls(const pod_ui_t *u)
     const pod_frame_t *f = top(u);
     if (!f) return false;
     // Home pages sideways; the Inbox scrolls by rows; on a room or a recap a drag scrolls the host's pane, except one that began on a long
-    // recap's bubble, which scrolls the bubble (recap_drag). The Inbox mode's lists follow the finger (list_follow).
-    if (f->view == POD_V_TALK_LIST || f->view == POD_V_TABS_LIST || f->view == POD_V_AGENTS_LIST) return true;
+    // recap's bubble, which scrolls the bubble (recap_drag)
     return f->view == POD_V_INBOX || f->view == POD_V_AGENT || f->view == POD_V_RECAP;
 }
 // Whether a vertical drag on this screen also goes to the host (the scroll sink): Agent and Recap scroll the agent's pane.
@@ -332,9 +320,7 @@ static bool host_scrolls(const pod_ui_t *u)
 }
 // A horizontal swipe on the Agent, Recap and Talking screens steps panes, as on the round dial (swipe left = next, right =
 // previous): travel >= POD_SW_MIN_PX, |dx| > 1.5 |dy|, released within POD_SW_MS or leaving at POD_SW_FLICK px/s.
-// It is never also a tap or a Recap scroll. The Inbox mode's screens with the lists' ‹ (needs_back) swipe too, listening
-// hands free included: right is a tap on the ‹, left nothing (#5143). A list there follows only a drag whose first move past
-// the slop is not wide (sw_on), so a vertical drag is never a swipe and a sideways one never moves the list.
+// It is never also a tap or a Recap scroll.
 #define POD_SW_MIN_PX 60
 #define POD_SW_MS 700
 #define POD_SW_FLICK 600
@@ -343,14 +329,6 @@ static bool swipes(const pod_ui_t *u)
     const pod_frame_t *f = top(u);
     return f && (f->view == POD_V_AGENT || f->view == POD_V_RECAP || f->view == POD_V_TALK ||
                  f->view == POD_V_TABS || f->view == POD_V_INBOX);   // Home pages, the Inbox goes back
-}
-// The ‹ the Inbox mode draws over Tabs' list, the agents lists and Talk's frame (ph_needs_back): its hit on the glass, or NULL.
-static const pod_hit_t *needs_back(const pod_ui_t *u)
-{
-    if (!needs_mode(u)) return NULL;
-    for (int i = 0; i < u->frame.hit_count; i++)
-        if (u->frame.hits[i].action == POD_A_BACK) return &u->frame.hits[i];
-    return NULL;
 }
 // How far the header's bottom (#4844, POD_BAR_H without the band) moves down: it follows the room's name, which the Needs
 // you band on the glass moves from PH_NAME_CY to PH_NAME_CY_BAND. The header still starts at y 0. ph_recap keeps the
@@ -445,27 +423,6 @@ static bool scroll_rows(pod_ui_t *u, int travel_px, uint32_t now_ms)
     return row != before;
 }
 
-// The Inbox mode's lists follow the finger by the px instead (#5086): a row step every half row, with nothing drawn between, read
-// as lag. The frame's scroll stays the row the list rests on until the lift (list_land); the drag is nav.drag_px off it, cut to the
-// list's ends, so travel past an end is not kept and coming back moves the list at once. True when the list moved.
-static bool list_follow(pod_ui_t *u, int travel_px)
-{
-    const int px = ph_needs_list_drag(&u->nav, &u->model, u->nav.drag_px + travel_px);
-    if (px == u->nav.drag_px) return false;
-    u->nav.drag_px = (int16_t)px;
-    return true;
-}
-// The lift: the list lands on the row nearest where the finger left it; a screen a feed put under the finger rests where it was.
-// True when a list was held off its row.
-static bool list_land(pod_ui_t *u, uint32_t now_ms)
-{
-    if (!u->nav.drag_px) return false;
-    const int row = ph_needs_list_rest(&u->nav, &u->model);
-    u->nav.drag_px = 0;
-    if (same_screen(u)) pod_nav_act(&u->nav, &u->model, POD_A_SCROLL, row - top(u)->scroll, now_ms);
-    return true;
-}
-
 void pod_ui_scroll_sink(pod_ui_t *u, ht_scroll_emit_t emit, void *ctx, bool reversed)
 {
     u->scroll_emit = emit;
@@ -543,15 +500,7 @@ static void card_down(pod_ui_t *u, int y, uint32_t now_ms)
     u->bar = u->talk_armed = false;
     u->edge = !c->replying && y >= POD_BOTTOM_Y;
     u->sw_ok = !c->replying;
-    // A page that just came by itself is not what the finger meant; but for the Inbox mode's swipe up to Talk, which presses
-    // nothing on the page (plan B9: the card goes aside with no dead time): that contact keeps its swipe up alone, no tap,
-    // page turn or letter scroll.
-    const bool dead = ht_needs_dead(&u->model.needs, now_ms, now_ms);
-    u->cancelled = dead && !(u->edge && needs_mode(u));
-    if (dead) {
-        memset(&u->hit, 0, sizeof u->hit);
-        u->hit_valid = u->sw_ok = false;
-    }
+    u->cancelled = ht_needs_dead(&u->model.needs, now_ms, now_ms);   // a page that just came by itself is not what the finger meant
     if (c->replying && !c->reply_sending) {   // the send tap is the whole screen's, even before the scene is drawn
         memset(&u->hit, 0, sizeof u->hit);
         u->hit.w = POD_W;
@@ -613,6 +562,19 @@ static bool recap_drag(pod_ui_t *u, int y, uint32_t now_ms, bool *changed)
     return true;
 }
 
+static bool opens(const pod_hit_t *h) { return h->action == POD_A_NEED_OPEN || h->action == POD_A_NEED_OPEN_ROOM; }
+// The lift is on what the contact began on. The letter and the room under it are one place to tap (#5823).
+static bool lift_on(const pod_ui_t *u, int x, int y)
+{
+    if (inside(&u->hit, x, y)) return true;
+    if (!opens(&u->hit)) return false;
+    for (int i = 0; i < u->frame.hit_count; i++) {
+        const pod_hit_t *h = &u->frame.hits[i];
+        if (opens(h) && !strcmp(h->id, u->hit.id) && inside(h, x, y)) return true;
+    }
+    return false;
+}
+
 static pod_out_t card_lift(pod_ui_t *u, bool was, int x, int y, uint32_t now_ms, bool *changed)
 {
     pod_out_t none;
@@ -624,8 +586,7 @@ static pod_out_t card_lift(pod_ui_t *u, bool was, int x, int y, uint32_t now_ms,
     if (u->edge && dy <= -POD_EDGE_SWIPE && iabs(dy) * 2 > iabs(dx) * 3) {   // a swipe up from the bottom edge sets aside
         *changed = true;
         card_close(u, now_ms);
-        // The Inbox mode's opens Talk over it (D4): the row waits on, in the band and at the root again
-        return needs_mode(u) ? pod_nav_act(&u->nav, &u->model, POD_A_NEEDS_TALK, 0, now_ms) : none;
+        return none;
     }
     if (swiped(u, x, y, now_ms)) {   // the next or the previous page; at either end nothing moves
         if (pod_card_turn(&u->model, c, dx < 0 ? 1 : -1, now_ms, &r)) {
@@ -634,15 +595,16 @@ static pod_out_t card_lift(pod_ui_t *u, bool was, int x, int y, uint32_t now_ms,
         }
         return none;
     }
-    if (u->dragging || !u->hit_valid || !inside(&u->hit, x, y)) return none;
+    if (u->dragging || !u->hit_valid || !lift_on(u, x, y)) return none;
+    if (u->hit.action == POD_A_NEED_PICK) {   // a menu's choice (#5326): picked here, nothing sent
+        if (pod_card_pick(&u->model, c, u->hit.id, u->hit.arg, &r)) *changed = true;
+        card_apply(u, &r);
+        return none;
+    }
     if (!pod_card_act(&u->model, c, u->hit.action, u->hit.id, now_ms, &r)) return none;
     *changed = true;
     card_apply(u, &r);
     if (!r.face[0]) return r.out;
-    if (needs_mode(u)) {   // the Inbox mode has no room to show: the Mac opens the agent, and its page stays
-        card_open(u, u->hit.id, now_ms);
-        return r.out;
-    }
     // A pane row of an agent the Pro holds: its screen, as its Notices row's tap did before (Q4).
     const int at = (int)(pod_model_find(&u->model, r.face) - u->model.agents);
     const pod_out_t o = pod_nav_act(&u->nav, &u->model, POD_A_FOLLOW, at, now_ms);
@@ -657,23 +619,106 @@ static void card_open(pod_ui_t *u, const char *id, uint32_t now_ms)
     card_apply(u, &r);
 }
 
-// The Inbox mode's root is its pages while a row waits (D2): the first shows there once nothing stands in its way (a finger,
-// the sent check, a list or Talk's frame over it), whether it may take the screen or not, opened as the person's own (no dead time); not the row
-// a Reply answered. The calm screen the pages give way to is drawn afresh (D3). True when a page came up.
-static bool needs_root_page(pod_ui_t *u, uint32_t now_ms)
+// ---- the two asks (#5643, pod_glue.h) -----------------------------------------------------------------------
+static const char *const ASK_WIRE[2] = {"status", "needs"};   // the `ask` frame's names, by ask_kind
+
+// The agent whose pet's hold opens the asks on this screen: the agent of its room (resting or working) or of its Recap,
+// while the welcome takes `ask`, the link is up and nothing else holds the glass (the update, the rest screen, a card,
+// Talk). Where a tap would record nothing, none: not one that asks (its question waits on the person), one whose machine
+// is offline (nothing would reach it) nor one whose app takes no voice (no POD_CAP_V), as talk_fire, nor one the app's
+// voice gate refuses (voice_refusal: a terminal pane, a computer to link). One ask at a time: none while the last waits
+// for its answer, so an answer is never another ask's, nor while a voice is out, so a voice's result is never over an
+// ask's screen.
+static const pod_agent_t *ask_target(const pod_ui_t *u)
 {
-    const ht_needs_t *n = &u->model.needs;
-    if (!needs_mode(u) || u->nav.depth != 1 || u->nav.card.up || u->nav.card.sent_check || u->down || u->ota) return false;
-    for (int i = 0; i < n->count; i++) {   // ht_needs_waiting's rows
-        if (ht_need_proceeds(&n->row[i]) || n->row[i].state == HT_NEED_OPENED || !strcmp(n->row[i].id, u->answered)) continue;
-        card_open(u, n->row[i].id, now_ms);
-        u->nav.calm = pod_model_calm_pick(&u->model);
-        return u->nav.card.up;
-    }
-    return false;
+    const pod_frame_t *f = top(u);
+    if (!u->asks_on || !u->model.linked || u->ota || u->rest || u->nav.card.up || u->ask_out[0] || u->voice_out || !f ||
+        (f->view != POD_V_AGENT && f->view != POD_V_RECAP) || !f->agent[0]) return NULL;
+    const pod_agent_t *a = pod_model_find(&u->model, f->agent);
+    const pod_state_t st = a ? pod_model_eff(&u->model, a) : POD_OFFLINE;
+    if (st == POD_ASKING || st == POD_OFFLINE || !(a->caps & POD_CAP_V)) return NULL;
+    return u->voice_refusal && u->voice_refusal(a->id) ? NULL : a;
 }
 
-static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *changed)
+// They close with none sent: counted, and the glass redrawn.
+static void asks_shut(pod_ui_t *u)
+{
+    u->ask_open = u->ask_press = false;
+    if (u->asks_closed < UINT32_MAX) u->asks_closed++;
+    u->dirty = true;
+}
+
+// Open ones stay while their screen (depth, view, agent) is on top and its pet still takes the hold, and the glass has
+// had a finger within POD_ASK_IDLE_MS; else they close.
+static void asks_check(pod_ui_t *u, uint32_t now_ms)
+{
+    if (!u->ask_open) return;
+    const pod_frame_t *f = top(u);
+    const bool here = ask_target(u) && u->nav.depth == u->ask_depth && f->view == u->ask_view && !strcmp(f->agent, u->ask_agent);
+    const bool idle = !u->down && (int32_t)(now_ms - u->last_touch_ms) >= POD_ASK_IDLE_MS;
+    if (!here || idle) asks_shut(u);
+}
+
+// What the frame draws of them: the pet's hit where its hold is offered, the two open, the one under the finger.
+static pod_asks_t asks_frame(const pod_ui_t *u)
+{
+    if (!u->ask_open) return ask_target(u) ? POD_ASKS_ON : POD_ASKS_OFF;
+    if (!u->ask_press || !u->ask_on_it) return POD_ASKS_OPEN;
+    return u->ask_kind ? POD_ASKS_NEEDS : POD_ASKS_STATUS;
+}
+
+// A contact that began on the pet and stayed within the slop for POD_ASK_HOLD_MS, on the screen it began on, opens them.
+// The rest of that contact is the hold's: its lift talks, scrolls and swipes nothing. True when they opened.
+static bool asks_hold(pod_ui_t *u, int x, int y, uint32_t now_ms)
+{
+    if (!u->ask_pet) return false;
+    if (iabs(x - u->start_x) > POD_TAP_SLOP || iabs(y - u->start_y) > POD_TAP_SLOP) u->ask_pet = false;   // a drag or a swipe
+    if (!u->ask_pet || (int32_t)(now_ms - u->down_ms) < POD_ASK_HOLD_MS) return false;
+    u->ask_pet = false;
+    const pod_frame_t *f = top(u);
+    if (!ask_target(u) || u->nav.depth != u->down_depth || f->view != u->down_view || strcmp(f->agent, u->down_agent)) return false;
+    u->ask_open = true;
+    u->ask_depth = u->nav.depth;
+    u->ask_view = f->view;
+    pod_copy_str(u->ask_agent, sizeof u->ask_agent, f->agent);
+    u->cancelled = true;
+    u->talk_armed = false;
+    return true;
+}
+
+// A DOWN while they are open: on one, it is pressed (its lift sends it); elsewhere they close, and the rest of that
+// contact does nothing.
+static void ask_down(pod_ui_t *u)
+{
+    u->sw_ok = u->bar = u->edge = false;
+    if (u->hit_valid && u->hit.action == POD_A_ASK) {
+        u->ask_press = u->ask_on_it = true;
+        u->ask_kind = u->hit.arg ? 1 : 0;
+        return;
+    }
+    asks_shut(u);
+    u->cancelled = true;
+}
+
+// The lift of a press on one: over it, the ask goes and Talk's sending screen shows (pod_nav_ask_sent); off it, nothing,
+// and they stay open.
+static pod_out_t ask_lift(pod_ui_t *u, bool was, int x, int y, uint32_t now_ms)
+{
+    pod_out_t none;
+    memset(&none, 0, sizeof none);
+    u->ask_press = false;
+    asks_check(u, now_ms);
+    if (!was || !u->ask_open || !inside(&u->hit, x, y)) return none;
+    const uint8_t k = u->ask_kind;
+    u->ask_open = false;
+    pod_copy_str(u->ask_out, sizeof u->ask_out, u->ask_agent);
+    u->ask_out_kind = k;
+    u->ask_out_ms = now_ms;
+    pod_nav_ask_sent(&u->nav, now_ms);
+    return out_of(POD_FX_ASK, u->ask_agent, ASK_WIRE[k]);
+}
+
+pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *changed)
 {
     pod_out_t none;
     memset(&none, 0, sizeof none);
@@ -682,6 +727,7 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     *changed = false;
     if (u->ota) return none;   // nothing to tap while the image is written
     if (down && !u->down) {
+        asks_check(u, now_ms);   // before this finger counts: one that comes after their idle time finds them closed
         if (u->scroll_begun) { ht_scroll_cancel(&u->scroll); u->scroll_begun = false; }   // a stroke whose UP never came
         u->down = true;
         u->down_ms = now_ms;
@@ -689,25 +735,20 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         u->last_touch_ms = now_ms;
         u->nav.card.clarify_shut = false;   // since a Clarify's row went: its answer moves nothing from under the person
         u->landing[0] = u->landed[0] = 0;   // the person is driving: a ring that lands now opens nothing over them, a focus waits out the quiet
-        u->cancelled = u->dragging = u->hit_valid = u->ban_touch = u->band_touch = false;
+        u->cancelled = u->dragging = u->hit_valid = u->ban_touch = u->band_touch = u->ask_pet = u->ask_press = false;
         memset(&u->hit, 0, sizeof u->hit);   // a DOWN on nothing carries nothing over from the last contact
         if (u->hands_free && !pod_ui_talking(u)) u->hands_free = false;   // Talk ended some other way
         u->talk_armed = false;
-        // The Inbox mode's top edge is Talk's way back alone, from its lists and from Talk's frame (its swipe down ends listening too):
-        // its root has no Notices to open (D12)
-        u->bar = y < POD_BAR_H && (needs_mode(u) ? u->nav.depth > 1 : !u->hands_free && top(u)->view != POD_V_TALK);
+        u->bar = !u->hands_free && y < POD_BAR_H && top(u)->view != POD_V_TALK;
         u->rows_moved = false;
         u->start_x = x;
         u->start_y = y;
         u->anchor_y = y;
         u->scroll_px = 0;
         // There is no transport line: a contact from anywhere may swipe sideways, or up (Home),
-        // decided on the lift by which direction dominates. Listening hands free, only the Inbox mode's ‹ swipe (needs_back).
-        u->sw_ok = (!u->hands_free && swipes(u)) || needs_back(u);
-        // Unlinked, the calm screen is the first screen alone, as Pets' Home: Talk's way back, the top edge, waits for the link
-        const pod_view_t tv = top(u)->view;
-        u->edge = !u->hands_free && (tv == POD_V_AGENT || tv == POD_V_RECAP || (tv == POD_V_CALM && u->model.linked)) &&
-                  y >= POD_BOTTOM_Y;
+        // decided on the lift by which direction dominates.
+        u->sw_ok = !u->hands_free && swipes(u);
+        u->edge = !u->hands_free && (top(u)->view == POD_V_AGENT || top(u)->view == POD_V_RECAP) && y >= POD_BOTTOM_Y;
         u->sw_on = false;
         u->sw_vx = 0;
         u->sw_last_x = x;
@@ -721,18 +762,27 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             u->hit = u->frame.hits[pick];
             u->hit_valid = true;
         }
-        if (u->nav.card.sent_check) {   // the sent check covers the glass until it ends by itself (D18): what is under it is not touched
+        if (u->rest) {   // #5465: the touch that ends the rest screen is not for the screen under it, nor the rest of its contact
             u->cancelled = true;
+            *changed = true;
+            pod_ui_rest_leave(u, now_ms);
             return none;
         }
         if (u->nav.card.up) {
             card_down(u, y, now_ms);
             return none;
         }
-        // The send tap is the whole screen's, even before the voice's screen is drawn (u->frame is the old screen's): Talk after a
-        // tap on a room or a Talk row. Not the ‹ drawn over the Inbox mode's (its way back), nor its top edge (u->bar), which ends it,
-        // nor its right swipe (the ‹ too): a contact that goes past the slop sends nothing.
-        if (u->hands_free && pod_ui_talking(u) && !(u->hit_valid && u->hit.action == POD_A_BACK)) {
+        if (u->ask_open) {
+            *changed = true;
+            ask_down(u);
+            return none;
+        }
+        if (u->hit_valid && u->hit.action == POD_A_ASK) {   // one the last frame drew, closed since (their idle time): as a tap elsewhere
+            *changed = true;
+            u->cancelled = true;
+            return none;
+        }
+        if (u->hands_free && pod_ui_talking(u)) {   // the send tap is the whole screen's, even before Talk is drawn (u->frame is the old screen's)
             memset(&u->hit, 0, sizeof u->hit);
             u->hit.w = POD_W;
             u->hit.h = POD_W;
@@ -757,11 +807,22 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             u->talk_view = top(u)->view;
             pod_copy_str(u->talk_agent, sizeof u->talk_agent, target);
         }
+        u->ask_pet = u->hit_valid && u->hit.action == POD_A_PET && ask_target(u);   // its hold may open the asks; its tap talks
         return none;
     }
     if (!same_screen(u)) contact_drop(u);   // a feed replaced the screen under the finger: the rest of the contact is for nobody
     if (down) {
         if (!u->down || u->cancelled || u->ban_touch || u->band_touch) return none;
+        if (u->ask_press) {   // pressed while the finger is on it
+            const bool on = inside(&u->hit, x, y);
+            if (on != u->ask_on_it) *changed = true;
+            u->ask_on_it = on;
+            return none;
+        }
+        if (asks_hold(u, x, y, now_ms)) {
+            *changed = true;
+            return none;
+        }
         if (iabs(x - u->start_x) > POD_TAP_SLOP || iabs(y - u->start_y) > POD_TAP_SLOP) u->talk_armed = false;
         if (iabs(x - u->start_x) > POD_TAP_SLOP || iabs(y - u->start_y) > POD_TAP_SLOP) u->hit_valid = false;
         if (u->sw_ok) {
@@ -791,8 +852,7 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
                 }
                 ht_scroll_move(&u->scroll, x, y, now_ms);
             }
-            if (ph_needs_list_pitch(top(u)->view)) { if (dy && list_follow(u, -dy)) *changed = true; }
-            else if (dy && scroll_rows(u, -dy, now_ms)) { *changed = true; u->rows_moved = true; }
+            if (dy && scroll_rows(u, -dy, now_ms)) { *changed = true; u->rows_moved = true; }
         }
         return none;
     }
@@ -801,12 +861,16 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     if (u->down) { u->touched = true; u->last_touch_ms = now_ms; }
     if (was) u->started = true;   // the person is driving: a later model feed never starts over them
     u->down = false;
-    if (list_land(u, now_ms)) *changed = true;
     const bool talk = u->talk_armed && iabs(x - u->start_x) <= POD_TAP_SLOP && iabs(y - u->start_y) <= POD_TAP_SLOP;
     u->talk_armed = false;
     if (u->scroll_begun) {   // the lift carries the rest of the travel and the speed it left at
         ht_scroll_end(&u->scroll, x, y, now_ms);
         u->scroll_begun = false;
+    }
+    u->ask_pet = false;
+    if (u->ask_press) {
+        *changed = true;   // the pressed look goes, or the sending screen comes
+        return ask_lift(u, was, x, y, now_ms);
     }
     if (u->nav.card.up) return card_lift(u, was, x, y, now_ms, changed);
     if (u->ban_touch) {   // a contact that began on the toast: a swipe up dismisses it, a tap opens Notices
@@ -827,30 +891,27 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         const bool tap = iabs(dx) <= POD_TAP_SLOP && iabs(dy) <= POD_TAP_SLOP && inside(&u->hit, x, y);
         if (!tap && !(dy >= POD_BAR_SWIPE && iabs(dy) * 2 > iabs(dx) * 3)) return none;
         *changed = true;
-        // Over Talk: the Inbox is its pages, and a voice it leaves is aborted (a band the list drew under listening's first frame)
-        const pod_out_t o = needs_mode(u) ? pod_nav_act(&u->nav, &u->model, POD_A_NEEDS_HOME, 0, now_ms) : none;
         card_open(u, u->hit.id, now_ms);   // a row gone since the draw opens nothing: the redraw shows what is left
-        return o;
+        return none;
     }
     // A swipe down from the top band opens the Inbox; on the Inbox, nothing. Unlinked, nothing either: Home is the first
-    // screen alone, as the round dial's Home while not connected. The Inbox mode's comes back from Talk, listening ended.
+    // screen alone, as the round dial's Home while not connected.
     if (was && u->bar && u->model.linked) {
         int dx = x - u->start_x, dy = y - u->start_y;
         if (dy >= POD_BAR_SWIPE && iabs(dy) * 2 > iabs(dx) * 3) {
             *changed = true;
-            return pod_nav_act(&u->nav, &u->model, needs_mode(u) ? POD_A_NEEDS_HOME : POD_A_INBOX, 0, now_ms);
+            return pod_nav_act(&u->nav, &u->model, POD_A_INBOX, 0, now_ms);
         }
     }
     if (was) {   // a swipe up (>= 80 px, vertical dominant) that began in the bottom zone is Home; on the Inbox, Back
         const pod_view_t tv = top(u)->view;
         int dx = x - u->start_x, dy = y - u->start_y;
         const bool up = dy <= -POD_EDGE_SWIPE && iabs(dy) * 2 > iabs(dx) * 3;
-        // From anywhere else a vertical drag on a room scrolls the host's terminal pane and never goes Home. The Inbox mode's
-        // calm screen opens Talk (D4).
-        if (up && u->edge && (tv == POD_V_AGENT || tv == POD_V_RECAP || tv == POD_V_CALM)) {
+        // From anywhere else a vertical drag on a room scrolls the host's terminal pane and never goes Home.
+        if (up && u->edge && (tv == POD_V_AGENT || tv == POD_V_RECAP)) {
             u->edge = false;
             *changed = true;
-            return pod_nav_act(&u->nav, &u->model, tv == POD_V_CALM ? POD_A_NEEDS_TALK : POD_A_TABS, 0, now_ms);
+            return pod_nav_act(&u->nav, &u->model, POD_A_TABS, 0, now_ms);
         }
         // The Inbox: up goes back unless the swipe scrolled rows (so a list that cannot scroll, or one pushed past its end, goes back).
         if (up && tv == POD_V_INBOX && !u->rows_moved) {
@@ -858,14 +919,7 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             return pod_nav_act(&u->nav, &u->model, POD_A_BACK, 1, now_ms);
         }
     }
-    // The Inbox mode's ‹ screens (#5143): a right swipe is a tap on the ‹, through the tap's own dispatch below; a left one nothing.
-    const bool sw = was && swiped(u, x, y, now_ms);
-    const pod_hit_t *back = sw ? needs_back(u) : NULL;
-    if (back) {
-        if (x < u->start_x) return none;
-        u->hit = *back;
-        u->hit_valid = true;
-    } else if (sw) {
+    if (was && swiped(u, x, y, now_ms)) {
         const int dx = x - u->start_x;
         u->sw_ok = u->sw_on = false;
         *changed = true;
@@ -895,7 +949,7 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         *changed = true;
         return talk_fire(u, now_ms);
     }
-    if (!back && (!was || u->dragging || !u->hit_valid || !inside(&u->hit, x, y))) return none;
+    if (!was || u->dragging || !u->hit_valid || !inside(&u->hit, x, y)) return none;
     if (u->hit.action == POD_A_NEED) {
         *changed = true;
         card_open(u, u->hit.id, now_ms);
@@ -903,24 +957,21 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     }
     // The list can have changed since the scene was drawn: a hit that names its agent or tab is resolved now.
     int arg = u->hit.arg;
-    if (u->hit.id[0] && (u->hit.action == POD_A_OPEN_AGENT || (u->hit.action == POD_A_TALK_TO && top(u)->view == POD_V_AGENTS_LIST))) {
+    if (u->hit.id[0] && u->hit.action == POD_A_OPEN_AGENT) {
         const pod_agent_t *l[POD_AGENTS_MAX];
         int cnt = pod_nav_list(&u->nav, &u->model, l, POD_AGENTS_MAX);
         arg = -1;
         for (int i = 0; i < cnt; i++) if (!strcmp(l[i]->id, u->hit.id)) { arg = i; break; }
-    } else if (u->hit.id[0] && u->hit.action == POD_A_TALK_TO) {   // a Recents row
-        arg = -1;
-        for (int i = 0; i < u->model.talked_count; i++) if (!strcmp(u->model.talked[i].id, u->hit.id)) { arg = i; break; }
     } else if (u->hit.id[0] && u->hit.action == POD_A_OPEN_NOTIF) {
         arg = -1;
         for (int i = 0; i < u->model.unread_count; i++) if (!strcmp(u->model.unread[i].agent, u->hit.id)) { arg = i; break; }
     } else if (u->hit.id[0] && u->hit.action == POD_A_FOLLOW) {
         arg = -1;
         for (int i = 0; i < u->model.agent_count; i++) if (!strcmp(u->model.agents[i].id, u->hit.id)) { arg = i; break; }
-    } else if (u->hit.id[0] && (u->hit.action == POD_A_OPEN_TAB || u->hit.action == POD_A_ENTER_TAB || u->hit.action == POD_A_TAB_AGENTS)) {
+    } else if (u->hit.id[0] && (u->hit.action == POD_A_OPEN_TAB || u->hit.action == POD_A_ENTER_TAB)) {
         arg = -1;
         for (int i = 0; i < u->model.tab_count; i++) if (!strcmp(u->model.tabs[i].id, u->hit.id)) { arg = i; break; }
-    } else if (u->hit.id[0] && (u->hit.action == POD_A_PICK_APP || u->hit.action == POD_A_TALK_APP)) {
+    } else if (u->hit.id[0] && u->hit.action == POD_A_PICK_APP) {
         arg = -1;
         for (int i = 0; i < u->model.app_count; i++)
             if (!strcmp(u->model.apps[i].id, u->hit.id) && u->model.apps[i].count) { arg = i; break; }
@@ -944,23 +995,11 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     pod_out_t out = pod_nav_act(&u->nav, &u->model, u->hit.action, arg, now_ms);
     *changed = true;
     if (u->hands_free && out.fx == POD_FX_VOICE_END) u->hands_free = false;   // sent
-    if (out.fx == POD_FX_VOICE_BEGIN && u->hit.action == POD_A_TALK_TO) u->hands_free = true;   // a Talk row's, as a room's: a later tap sends
-    // Pets: the ring is not here yet: wait for it; else its room opened at once. The Inbox mode's agents list shows the ring as
-    // it lands, and no room follows the host there.
-    if (out.fx == POD_FX_APP_PICK && !needs_mode(u) && strcmp(out.agent, POD_APP_HARNESS)) {
+    if (out.fx == POD_FX_APP_PICK && strcmp(out.agent, POD_APP_HARNESS)) {   // the ring is not here yet: wait for it; else its room opened at once
         pod_copy_str(u->nav.depth == 1 ? u->landing : u->landed, CABLE_APP_ID_MAX, out.agent);
         u->landing_ms = now_ms;
     }
     return out;
-}
-
-pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *changed)
-{
-    bool dummy;
-    if (!changed) changed = &dummy;
-    const pod_out_t o = touch(u, down, x, y, now_ms, changed);
-    if (!down && needs_root_page(u, now_ms)) *changed = true;   // the lift frees the Inbox's root for the page that waited
-    return o;
 }
 
 pod_out_t pod_ui_touch_cancel(pod_ui_t *u)
@@ -970,9 +1009,10 @@ pod_out_t pod_ui_touch_cancel(pod_ui_t *u)
     if (u->scroll_begun) { ht_scroll_cancel(&u->scroll); u->scroll_begun = false; }
     u->down = false;
     u->cancelled = true;
-    if (list_land(u, u->model.clock_ms)) u->dirty = true;
     u->hit_valid = false;
     u->ban_touch = u->band_touch = false;
+    if (u->ask_press) u->dirty = true;   // the pressed look goes; the two stay open
+    u->ask_pet = u->ask_press = false;
     // A recording a tap started does not depend on this contact: it stays open, and the next tap sends it.
     u->talk_armed = u->bar = false;
     if (!pod_ui_talking(u)) u->hands_free = false;
@@ -983,11 +1023,10 @@ pod_out_t pod_ui_touch_cancel(pod_ui_t *u)
 
 uint32_t pod_ui_banner_shown_ms(const pod_ui_t *u) { return u->ban_until - (uint32_t)POD_TOAST_MS; }
 
-// Talk's screen (Pets', or the Inbox mode's over its list), or the Reply's sent check after it, which holds the glass as its voice did.
 bool pod_ui_talking(const pod_ui_t *u)
 {
     const pod_frame_t *f = top(u);
-    return (f && f->view == POD_V_TALK) || u->nav.card.sent_check;
+    return f && f->view == POD_V_TALK;
 }
 
 
@@ -998,19 +1037,6 @@ void pod_ui_talk_over(pod_ui_t *u, uint32_t now_ms)
         return;
     }
     pod_nav_talk_over(&u->nav);   // back on the screen TALK came from, same stack; no ABORT: nothing records
-    u->hands_free = false;
-}
-
-void pod_ui_talk_capped(pod_ui_t *u, uint32_t now_ms)
-{
-    const pod_frame_t *f = top(u);
-    if (!needs_mode(u) || !f || f->view != POD_V_TALK) {   // Pets leaves the voice's screen at its cap, as does a card's Reply
-        pod_ui_talk_over(u, now_ms);
-        return;
-    }
-    // The stop tap's own step, so the frame sends exactly as after a tap. Its VOICE_END is not performed: the cap's stop already
-    // sent the recording's end, and the one end on the wire is that (pro_voice_end would drop a second one while waiting anyway).
-    (void)pod_nav_act(&u->nav, &u->model, POD_A_TALK, 0, now_ms);
     u->hands_free = false;
 }
 
@@ -1025,24 +1051,6 @@ const char *pod_ui_screen_name(const pod_ui_t *u)
 {
     if (u->ota) return "ota";
     const pod_frame_t *f = top(u);
-    if (needs_mode(u)) {
-        if (u->nav.card.sent_check) return "needs:sent";
-        if (u->nav.card.up) return "needs:page";
-        switch (f ? f->view : POD_V_CALM) {
-        case POD_V_TALK_LIST: return "needs:talk";
-        case POD_V_TABS_LIST: return "needs:tabs";
-        case POD_V_AGENTS_LIST: return "needs:agents";
-        case POD_V_TALK: return "talk";   // Talk's frame: Pets' own screens, named as Pets names them
-        case POD_V_AGENT: return "agent";
-        case POD_V_RECAP: return "recap";
-        default: break;   // the root: the calm screen in its style
-        }
-        switch (u->nav.calm) {
-        case POD_CALM_STANDBY: return "needs:calm:standby";
-        case POD_CALM_ORBIT: return "needs:calm:orbit";
-        default: return "other";
-        }
-    }
     if (u->nav.card.up) return "need";
     switch (f ? f->view : POD_V_TABS) {
     case POD_V_TABS:
@@ -1080,20 +1088,13 @@ static uint32_t needs_edge(const pod_ui_t *u, uint32_t now_ms, uint32_t edge);
 static uint32_t edge_ms(const pod_ui_t *u, uint32_t now_ms)
 {
     uint32_t edge;
-    // The card screen covers the stack: it wakes for what it draws, as every Inbox mode screen does (its calm scene, a Talk list,
-    // Talk's frame, a page)
-    if (needs_mode(u) || u->nav.card.up || pod_ui_pet_on_screen(u)) {
+    if (u->nav.card.up || pod_ui_pet_on_screen(u)) {   // the card screen covers the stack: it wakes for what it draws
         edge = pod_view_next_ms(&u->nav, &u->model, now_ms);   // the views clamp it to their working agent's clock (pod_agent_timer_ms): no timer redraws unchanged
     }
     else if (u->model.linked && top(u) && top(u)->view == POD_V_INBOX) edge = pod_view_next_ms(&u->nav, &u->model, now_ms);   // Notices: only when an age text turns over
     else { uint32_t unit = unit_ms(u); edge = unit - now_ms % unit; }
     if (u->notice_on) {   // a notice clears on time, not at the pet's next step
         int32_t left = (int32_t)(u->notice_until - now_ms);
-        if (left < 1) left = 1;
-        if ((uint32_t)left < edge) edge = (uint32_t)left;
-    }
-    if (u->nav.card.sent_check) {   // so does the sent check
-        int32_t left = (int32_t)(u->nav.card.sent_ms + PH_NEEDS_SENT_MS - now_ms);
         if (left < 1) left = 1;
         if ((uint32_t)left < edge) edge = (uint32_t)left;
     }
@@ -1108,6 +1109,16 @@ static uint32_t edge_ms(const pod_ui_t *u, uint32_t now_ms)
                (int32_t)(now_ms - pod_ui_banner_shown_ms(u)) < POD_TOAST_SLIDE_MS) {   // a toast that stays: its bar is still, only the slide-in moves
         if (edge > 66) edge = 66;
     }
+    if (u->ask_open && !u->down) {   // the asks close on time
+        int32_t left = (int32_t)(u->last_touch_ms + POD_ASK_IDLE_MS - now_ms);
+        if (left < 1) left = 1;
+        if ((uint32_t)left < edge) edge = (uint32_t)left;
+    }
+    if (u->ask_out[0]) {   // and an ask with no answer is not sent on time
+        int32_t left = (int32_t)(u->ask_out_ms + POD_ASK_ANSWER_MS - now_ms);
+        if (left < 1) left = 1;
+        if ((uint32_t)left < edge) edge = (uint32_t)left;
+    }
     return needs_edge(u, now_ms, edge);
 }
 
@@ -1120,17 +1131,20 @@ bool pod_ui_clock_tick(pod_ui_t *u, uint32_t now_ms)
     // is gone from the next one.
     const bool unanswered = ht_needs_tick(&u->model.needs, now_ms);
     if (unanswered) u->dirty = true;
-    // The sent check's 900 ms are over (D18): the Inbox's root, its next page or what waits there (no ABORT: its words went)
-    const bool checked = u->nav.card.sent_check && now_ms - u->nav.card.sent_ms >= PH_NEEDS_SENT_MS;
-    if (checked) {
-        (void)pod_nav_act(&u->nav, &u->model, POD_A_NEEDS_HOME, 0, now_ms);
-        (void)needs_root_page(u, now_ms);
-        u->dirty = true;
+    const bool toasted = toast_due(u, now_ms);   // a card or Talk that held a toast may have just closed
+    const bool open = u->ask_open;
+    asks_check(u, now_ms);   // the asks' idle time, or their screen gone
+    const bool shut = open && !u->ask_open;
+    const bool unheard = u->ask_out[0] && (int32_t)(now_ms - u->ask_out_ms) >= POD_ASK_ANSWER_MS;
+    if (unheard) {   // as a refusal
+        char agent[ID_MAX];
+        pod_copy_str(agent, sizeof agent, u->ask_out);
+        (void)pod_ui_ask_done(u, agent, ASK_WIRE[u->ask_out_kind], false, now_ms);
     }
     uint32_t next = now_ms + edge_ms(u, now_ms);
     bool due = (int32_t)(now_ms - u->clock_stamp) >= 0, sooner = (int32_t)(next - u->clock_stamp) < 0;
     if (due || sooner) u->clock_stamp = next;
-    return due || sooner || unanswered || checked;
+    return due || sooner || unanswered || toasted || shut || unheard;
 }
 
 // ---- the library sweep -------------------------------------------------------------------------------------
@@ -1192,7 +1206,7 @@ void pod_ui_notice(pod_ui_t *u, const char *text, uint32_t now_ms)
     pod_copy_str(u->notice, sizeof u->notice, text);
     u->notice_until = now_ms + 3000;
     u->notice_on = u->notice[0] != 0;
-    u->notice_bad = false;
+    u->notice_bad = u->notice_toast = false;
     u->dirty = true;
 }
 
@@ -1200,6 +1214,26 @@ void pod_ui_notice_bad(pod_ui_t *u, const char *text, uint32_t now_ms)
 {
     pod_ui_notice(u, text, now_ms);
     u->notice_bad = true;
+}
+
+// The waiting toast as the notice once no card or Talk holds it; taken either way, so a stale one is gone, not shown.
+static bool toast_due(pod_ui_t *u, uint32_t now_ms)
+{
+    if (!u->toast_wait[0] || u->nav.card.up || pod_ui_talking(u)) return false;
+    const bool fresh = (int32_t)(now_ms - u->toast_wait_ms) <= PRO_TOAST_WAIT_MS;
+    if (fresh) {
+        pod_ui_notice(u, u->toast_wait, now_ms);
+        u->notice_toast = true;
+    }
+    u->toast_wait[0] = 0;
+    return fresh;
+}
+
+bool pod_ui_toast(pod_ui_t *u, const char *text, uint32_t now_ms)
+{
+    pod_copy_str(u->toast_wait, sizeof u->toast_wait, text);
+    u->toast_wait_ms = now_ms;
+    return toast_due(u, now_ms);
 }
 
 void pod_ui_ota(pod_ui_t *u, const char *from, const char *to, int pct, bool restarting)
@@ -1342,14 +1376,13 @@ bool pod_ui_notify_text(pod_ui_t *u, const char *agent_id, pod_tier_t tier, cons
     if (question) pod_model_unread_ask(&u->model, a->id, a->name, text, now_ms);
     else pod_model_unread_add(&u->model, a->id, a->name, text, (int32_t)pod_agent_secs(a, now_ms), now_ms);
     u->dirty = true;
-    if (looking) {   // its own room is on screen: shown in place, read at once, no sound, no wake, no toast
-        pod_model_unread_read(&u->model, a->id);
-        return false;
+    if (looking) {   // its own room is on screen: shown in place, read at once, no toast; it still beeps (#5494: presence
+        pod_model_unread_read(&u->model, a->id);   // never quiets a need)
+        return tier == POD_TIER_ALERT;
     }
     // The toast (alert only): none over the update, nor over the bubble that says the same. It shows only over a room, never for
-    // the agent it is, and not over Home, Notices or Talk; a toast raised for the next notice replaces this one. None in the Inbox mode,
-    // over Talk's room too: its tap would open Notices, which the mode has not (D22a); the chime alone.
-    if (tier == POD_TIER_ALERT && !needs_mode(u) && !pod_ui_talking(u) && !u->ota) {
+    // the agent it is, and not over Home, Notices or Talk; a toast raised for the next notice replaces this one.
+    if (tier == POD_TIER_ALERT && !pod_ui_talking(u) && !u->ota) {
         const bool room = t && (t->view == POD_V_AGENT || t->view == POD_V_RECAP);
         if (room && strcmp(t->agent, a->id)) {
             pod_copy_str(u->ban_agent, sizeof u->ban_agent, a->id);
@@ -1384,9 +1417,44 @@ int pod_ui_take_reads(pod_ui_t *u, pod_read_out_t out[], int max) { return pod_m
 
 bool pod_ui_card_up(const pod_ui_t *u) { return u->nav.card.up; }
 
+// A Needs you that waits is always shown, never the clock (Diego, 2026-12-17, #5553): the clock comes up, and the take
+// that replaces it with a waiting card (pod_ui_needs_take, at every frame and tick) runs at once. Nobody asked for that
+// card, so it comes as a row that takes the screen does: once the last touch is 2 s old, and with its first 0.7 s
+// taking no touch, as a tap aimed at the clock or the screen under it would land on its buttons.
+void pod_ui_rest_begin(pod_ui_t *u, uint32_t now_ms)
+{
+    if (u->ota || u->nav.card.up || pod_ui_talking(u)) return;   // the update or Talk owns the glass; a card up is what shows
+    u->rest = true;
+    u->dirty = true;
+    (void)pod_ui_needs_take(u, now_ms);
+}
+
+void pod_ui_rest_end(pod_ui_t *u)
+{
+    if (!u->rest) return;
+    u->rest = false;
+    u->dirty = true;
+}
+
+// A Needs you card that waits is what the person finds, as the band's tap opens it: never hidden behind the clock
+// (Diego, 2026-12-16, #5553). The person asked for it, so it takes a touch at once. None: the screen under the clock.
+void pod_ui_rest_leave(pod_ui_t *u, uint32_t now_ms)
+{
+    if (!u->rest) return;
+    pod_ui_rest_end(u);
+    int first;
+    if (ht_needs_waiting(&u->model.needs, &first)) card_open(u, u->model.needs.row[first].id, now_ms);
+}
+
+bool pod_ui_resting(const pod_ui_t *u) { return u->rest; }
+
+// With the clock up, a row that waits on the person may take the screen too (ht_needs_due).
 static ht_needs_guard_t needs_guard(const pod_ui_t *u, uint32_t now_ms)
 {
-    return pod_card_guard(&u->model, u->ota, pod_ui_talking(u), u->down, u->touched, u->last_touch_ms, now_ms);
+    ht_needs_guard_t guard =
+        pod_card_guard(&u->model, u->ota, pod_ui_talking(u), u->down, u->touched, u->last_touch_ms, now_ms);
+    guard.rest = u->rest;
+    return guard;
 }
 
 // The page under the finger went: the rest of the contact is for nobody, and its lift is no tap.
@@ -1410,14 +1478,11 @@ static void card_close(pod_ui_t *u, uint32_t now_ms)
     card_apply(u, &r);
 }
 
-bool pod_ui_needs(pod_ui_t *u, const ht_need_t *rows, int count, int total, uint32_t now_ms)
+bool pod_ui_needs(pod_ui_t *u, const ht_need_t *rows, int count, uint32_t now_ms)
 {
     pod_card_res_t r;
-    const bool rings = pod_card_needs(&u->model, &u->nav.card, rows, count, total, now_ms, &r);
+    const bool rings = pod_card_needs(&u->model, &u->nav.card, rows, count, now_ms, &r);
     card_apply(u, &r);
-    bool held = false;   // the answered row went: a row by that id is a new one
-    for (int i = 0; i < u->model.needs.count && !held; i++) held = !strcmp(u->model.needs.row[i].id, u->answered);
-    if (!held) u->answered[0] = 0;
     return rings;
 }
 
@@ -1440,9 +1505,7 @@ bool pod_ui_needs_take(pod_ui_t *u, uint32_t now_ms)
     pod_card_res_t r;
     const bool took = pod_card_take(&u->model, &u->nav.card, &guard, now_ms, &r);
     card_apply(u, &r);
-    // The Inbox mode's pages are its root: a take leaves Talk's lists for it, and a row that may not take the screen shows there
-    if (took && needs_mode(u)) (void)pod_nav_act(&u->nav, &u->model, POD_A_NEEDS_HOME, 0, now_ms);
-    else (void)needs_root_page(u, now_ms);
+    if (took) pod_ui_rest_end(u);   // the card in the clock's place
     return took;
 }
 
@@ -1462,23 +1525,12 @@ bool pod_ui_card_aside(pod_ui_t *u, uint32_t now_ms)
 
 bool pod_ui_replying(const pod_ui_t *u) { return u->nav.card.replying; }
 
-// The sent check (D18): the Inbox mode's Reply reached its agent, over whatever is under it; pod_ui_clock_tick ends it.
-static void sent_check(pod_ui_t *u, uint32_t now_ms)
-{
-    u->nav.card.sent_check = true;
-    u->nav.card.sent_ms = now_ms;
-    u->dirty = true;
-}
-
 bool pod_ui_reply_reached(pod_ui_t *u, const char *agent_id, uint32_t now_ms)
 {
     pod_card_res_t r;
-    if (!pod_card_reply_reached(&u->model, &u->nav.card, needs_mode(u) ? "" : agent_id, now_ms, &r)) return false;
+    if (!pod_card_reply_reached(&u->model, &u->nav.card, agent_id, now_ms, &r)) return false;
     card_apply(u, &r);
     if (r.face[0]) pod_nav_follow(&u->nav, &u->model, r.face, now_ms);   // the agent's screen, which the card closed over
-    // In Pets too: a switch held for this Reply opens the Inbox right after, and the page just answered is not its root.
-    pod_copy_str(u->answered, sizeof u->answered, u->nav.card.reply_row);
-    if (needs_mode(u)) sent_check(u, now_ms);
     return true;
 }
 
@@ -1492,7 +1544,7 @@ void pod_ui_reply_over(pod_ui_t *u, const char *error, uint32_t now_ms)
 bool pod_ui_clarify(pod_ui_t *u, const char *row, const char *agent, const char *request, uint32_t now_ms)
 {
     pod_card_res_t r;
-    const bool sent = pod_card_clarify(&u->model, &u->nav.card, row, needs_mode(u) ? "" : agent, request, now_ms, &r);
+    const bool sent = pod_card_clarify(&u->model, &u->nav.card, row, agent, request, now_ms, &r);
     card_apply(u, &r);
     return sent;
 }
@@ -1501,6 +1553,13 @@ void pod_ui_clarify_unsent(pod_ui_t *u, const char *row, const char *request)
 {
     pod_card_res_t r;
     pod_card_clarify_unsent(&u->model, &u->nav.card, row, request, &r);
+    card_apply(u, &r);
+}
+
+void pod_ui_pick_sent(pod_ui_t *u, const char *row, bool went)
+{
+    pod_card_res_t r;
+    pod_card_pick_sent(&u->model, &u->nav.card, row, went, &r);
     card_apply(u, &r);
 }
 
@@ -1516,4 +1575,52 @@ static uint32_t needs_edge(const pod_ui_t *u, uint32_t now_ms, uint32_t edge)
 {
     const ht_needs_guard_t guard = needs_guard(u, now_ms);
     return pod_card_edge(&u->model, &u->nav.card, &guard, now_ms, edge);
+}
+
+// ---- the two asks (#5643) ------------------------------------------------------------------------------------
+
+void pod_ui_asks_on(pod_ui_t *u, bool on)
+{
+    if (u->asks_on == on) return;
+    u->asks_on = on;
+    if (!on && u->ask_open) asks_shut(u);
+    u->dirty = true;   // the pet's hit comes or goes
+}
+
+bool pod_ui_asks_close(pod_ui_t *u)
+{
+    if (!u->ask_open) return false;
+    asks_shut(u);
+    return true;
+}
+
+bool pod_ui_ask_sending(const pod_ui_t *u) { return pod_ui_talking(u) && u->nav.sending && u->nav.asked; }
+
+bool pod_ui_voice_out(pod_ui_t *u, bool out)
+{
+    if (u->voice_out == out) return false;
+    u->voice_out = out;
+    return true;
+}
+
+void pod_ui_ask_went(pod_ui_t *u, const char *ask)
+{
+    uint32_t *sent = !strcmp(ask, ASK_WIRE[1]) ? &u->asks_needs : &u->asks_status;
+    if (*sent < UINT32_MAX) (*sent)++;
+}
+
+pod_out_t pod_ui_ask_done(pod_ui_t *u, const char *agent, const char *ask, bool ok, uint32_t now_ms)
+{
+    pod_out_t none;
+    memset(&none, 0, sizeof none);
+    if (!agent || !ask || !u->ask_out[0] || strcmp(agent, u->ask_out) || strcmp(ask, ASK_WIRE[u->ask_out_kind])) return none;
+    u->ask_out[0] = 0;
+    if (ok) return pod_ui_sent(u, agent, now_ms);   // as a voice the daemon took: Working until its turn speaks
+    if (u->asks_failed < UINT32_MAX) u->asks_failed++;
+    // As a voice that never went: "Not sent", and its own sending screen, while it is up, back to the screen it came
+    // from. Over a voice's screen (the person moved on to Talk or a card's Reply, recording or sending) it is left
+    // silent, but for the count and pro_app's log line: a bare "Not sent" there would read as that voice's.
+    if (pod_ui_ask_sending(u) && !strcmp(u->nav.sent_agent, agent)) pod_ui_unsend(u, now_ms);
+    else if (!pod_ui_talking(u) && !u->nav.card.replying) pod_ui_notice(u, "Not sent", now_ms);
+    return none;
 }

@@ -15,6 +15,10 @@ import { createAgentRetargeter, type RetargetDeps } from './retarget.js'
 import type { NativeLaunch } from '../../engines/nativeLaunch.js'
 import { GUEST_HARNESS_REFUSAL } from '../guestPolicy.js'
 import { resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
+import { paneServers } from '../../lib/paneServers.js'
+
+// The tmux server each tmux pane is on, as the daemon has it on record.
+beforeEach(() => { vi.spyOn(paneServers, 'of').mockImplementation((_agentId, runtime) => runtime.backend === 'tmux' ? '41:9' : undefined) })
 vi.mock('../../lib/paneEngineProcess.js', async (real) => ({ ...await real<object>(), resolvePaneEngineProcess: vi.fn() }))
 
 vi.mock('../../engines/launchControl.js', async (real) => ({
@@ -62,7 +66,7 @@ function setup(row: RegisteredSession | null = agent(), over: Partial<RetargetDe
   const deps: RetargetDeps = {
     sessionTurnOpen: vi.fn(() => false),
     purgeBusy: vi.fn(() => false),
-    terminals: { backendFor: vi.fn((runtime: { backend: string }) => runtime.backend === 'tmux' ? tmux : undefined), instances: () => [tmux] } as unknown as RetargetDeps['terminals'],
+    terminals: { backendFor: vi.fn((runtime: { backend: string }) => runtime.backend === 'tmux' ? tmux : undefined), instances: () => [tmux], serverOf: async () => '41:9' } as unknown as RetargetDeps['terminals'],
     registry: {
       resolve: vi.fn(() => row ?? undefined),
       byAgent: vi.fn(() => row ?? undefined),
@@ -73,6 +77,8 @@ function setup(row: RegisteredSession | null = agent(), over: Partial<RetargetDe
           gridLaunchRecord === undefined ? {} : { gridLaunch: gridLaunchRecord?.override ?? null, gridWebSearch: gridLaunchRecord?.webSearch ?? null })
         return { state: 'confirmed', entry: structuredClone(row) }
       }),
+      clearProcessIdentity: vi.fn(() => { if (row) row.processIdentity = null; return !!row }),
+      updateProcessIdentity: vi.fn((_id: string, processIdentity: RegisteredSession['processIdentity']) => { if (row) row.processIdentity = processIdentity; return !!row }),
     } as unknown as RetargetDeps['registry'],
     runtimeProfiles: { selectedModel: vi.fn(() => 'runtime-v1:claude:opus') } as never,
     launchOverridesDeps: {} as never,
@@ -138,7 +144,7 @@ describe('retargeting an agent', () => {
     expect(calls[1]![1]).toMatchObject({ grid: { baseUrl: grid.baseUrl, model: grid.model }, gridLaunchRecord: { override: grid, webSearch: 'off' } })
     expect(calls[0]![2]!.expires).toEqual(expect.any(Number))
     expect(calls[1]![2]!.expires).toBe(calls[0]![2]!.expires)
-    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(run.tmux, pane, 'claude')
+    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(run.tmux, pane, 'claude', '41:9')
     expect(run.tmux.releaseHold).toHaveBeenCalledTimes(1)
     expect(run.deps.announceSession).toHaveBeenCalledWith(expect.objectContaining({ processIdentity: named }))
     expect(console.log).toHaveBeenCalledWith('[retarget] publication · engine renamed · a1')
@@ -223,7 +229,7 @@ describe('retargeting an agent', () => {
         return { ok: true, overrides: { native, env: {}, extraArgs: [], clearEnv: [] } }
       },
       paneSwapDeps: () => ({ holdOpen: async () => { valid = false; return { ok: true } }, terminate, respawn,
-        waitForProcess: async () => null, buildArgv: () => ['fixture-engine'], log: () => {} }),
+        waitForProcess: async () => null, engineEnded: async () => true, buildArgv: () => ['fixture-engine'], log: () => {} }),
     })
     if (phase === 'clearing') vi.mocked(run.tmux.clearEnv).mockImplementationOnce(async (_pane, _vars, current) => {
       valid = false
@@ -236,6 +242,30 @@ describe('retargeting an agent', () => {
     vi.mocked(restartAgent).mockReset().mockResolvedValue({ ok: true, resumed: true, processIdentity: { pid: 2, startMarker: 'new', executable: '/bin/claude' } })
   })
 
+  // The new engine writes to its own settings as it starts, or an update replaces the next one's executable (#6146).
+  it.each(['respawn', 'publication', 'release', 'stop'] as const)('asks only whose agent it is once the engine is dispatched: %s', async phase => {
+    const actual = await vi.importActual<typeof import('../../lib/restartAgent.js')>('../../lib/restartAgent.js')
+    vi.mocked(restartAgent).mockImplementationOnce(actual.restartAgent)
+    let valid = true, revision = 0
+    const native = { current: () => valid } as NativeLaunch
+    const row = agent(), stale = (at: string) => { if (at === phase) valid = false }
+    const run = setup(row, { launchOverridesDeps: { native: async () => ({ ok: true, launch: native }) } as never,
+      relaunchOverrides: async () => ({ ok: true, overrides: { native, env: {}, extraArgs: [], clearEnv: [] } }),
+      restartJobs: { busy: () => false, cancel: vi.fn(), revision: () => revision } as never,
+      paneSwapDeps: () => ({ holdOpen: async () => ({ ok: true }), terminate: async () => 'gone', engineEnded: async () => false, buildArgv: () => ['fixture-engine'], log: () => {},
+        respawn: async () => { stale('respawn'); if (phase === 'stop') revision++; return { ok: true } }, waitForProcess: async () => ({ pid: 2, startMarker: 'new', executable: '/bin/claude' }) }),
+    })
+    const publish = vi.mocked(run.deps.registry.confirmLaunch).getMockImplementation()!
+    vi.mocked(run.deps.registry.confirmLaunch).mockImplementation(async (...args) => { stale('publication'); return publish(...args) })
+    vi.mocked(run.tmux.releaseHold).mockImplementation(async () => { stale('release') })
+    const reply = await run.retarget({ agentId: 'a1', grid: null })
+    if (phase === 'stop') expect(reply).toMatchObject({ ok: false, error: 'AGENT_CHANGED' })
+    else expect(reply).toEqual({ ok: true })
+    // Stopped after the respawn, it names no engine: its own ended before it, and the new one was not taken.
+    expect(row).toMatchObject({ agentId: 'a1', processIdentity: phase === 'stop' ? null : { pid: 2 } })
+    expect(run.deps.announceSession).toHaveBeenCalledTimes(phase === 'stop' ? 0 : 1)
+  })
+
   it('keeps an admitted external conversation when its retarget resume fails', async () => {
     const actual = await vi.importActual<typeof import('../../lib/restartAgent.js')>('../../lib/restartAgent.js')
     vi.mocked(restartAgent).mockImplementationOnce(actual.restartAgent)
@@ -243,7 +273,7 @@ describe('retargeting an agent', () => {
     const keepAbandoned = vi.fn(), buildArgv = vi.fn(options => ['fixture-engine', options.resumeSessionId ?? 'fresh'])
     const run = setup(agent({ resumeOnly: true }), { paneSwapDeps: () => ({
       holdOpen: async () => ({ ok: true }), terminate: async () => 'gone', respawn,
-      waitForProcess: async () => null, buildArgv, keepAbandoned, log: () => {},
+      waitForProcess: async () => null, engineEnded: async () => true, buildArgv, keepAbandoned, log: () => {},
     }) })
     expect(await run.retarget({ agentId: 'a1', grid })).toMatchObject({ ok: false, error: 'RESPAWN_FAILED' })
     expect(respawn).toHaveBeenCalledExactlyOnceWith(['fixture-engine', 's1'])
@@ -325,16 +355,42 @@ describe('retargeting an agent', () => {
     })
     it('for an agent being purged, no tmux, no agent, no tmux pane or no process to validate', async () => {
       expect(await setup(agent(), { purgeBusy: () => true }).retarget({ agentId: 'a1', grid })).toEqual({ ok: false, error: 'AGENT_BUSY' })
-      expect(await setup(agent(), { terminals: { backendFor: () => undefined, instances: () => [] } }).retarget({ agentId: 'a1', grid })).toEqual({ ok: false, error: 'TMUX_UNAVAILABLE' })
+      expect(await setup(agent(), { terminals: { backendFor: () => undefined, instances: () => [], serverOf: async () => '41:9' } }).retarget({ agentId: 'a1', grid })).toEqual({ ok: false, error: 'TMUX_UNAVAILABLE' })
       // A backend with no restart primitives is none to retarget on, whatever its name.
-      expect(await setup(agent(), { terminals: { backendFor: () => undefined, instances: () => [{ name: 'tmux' } as never] } }).retarget({ agentId: 'a1', grid })).toEqual({ ok: false, error: 'TMUX_UNAVAILABLE' })
+      expect(await setup(agent(), { terminals: { backendFor: () => undefined, instances: () => [{ name: 'tmux' } as never], serverOf: async () => '41:9' } }).retarget({ agentId: 'a1', grid })).toEqual({ ok: false, error: 'TMUX_UNAVAILABLE' })
       // A pty host machine's own code (Windows).
-      expect(await setup(agent(), { noBackendCode: 'PTY_HOST_UNAVAILABLE', terminals: { backendFor: () => undefined, instances: () => [] } }).retarget({ agentId: 'a1', grid })).toEqual({ ok: false, error: 'PTY_HOST_UNAVAILABLE' })
+      expect(await setup(agent(), { noBackendCode: 'PTY_HOST_UNAVAILABLE', terminals: { backendFor: () => undefined, instances: () => [], serverOf: async () => '41:9' } }).retarget({ agentId: 'a1', grid })).toEqual({ ok: false, error: 'PTY_HOST_UNAVAILABLE' })
       expect(await setup(null).retarget({ agentId: 'a1', grid })).toEqual({ ok: false, error: 'AGENT_NOT_FOUND' })
       // A guest's harness: re-exec'd here it would run as the owner, on the owner's keys.
       expect(await setup(agent({ guest: 'kim@acme.io' })).retarget({ agentId: 'a1', grid })).toEqual(GUEST_HARNESS_REFUSAL)
       expect(await setup(agent({ runtimes: [] } as Partial<RegisteredSession>)).retarget({ agentId: 'a1', grid })).toMatchObject({ error: 'RETARGET_UNSUPPORTED_BACKEND' })
       expect(await setup(agent({ processIdentity: undefined } as Partial<RegisteredSession>)).retarget({ agentId: 'a1', grid })).toEqual({ ok: false, error: 'NO_ACTIVE_PROCESS' })
+    })
+    // The core keeps an agent whose terminal server ended for a second look (#5708, core/agents/discovery.ts), on the pane
+    // id it had, and a new server numbers its panes from %0 again: a pane of that id is someone else's. No process of the
+    // agent's runs in a pane it can name until that look decides it.
+    it('for an agent whose pane ended with its server, touching no pane of its id', async () => {
+      const run = setup(agent())
+      run.deps.agentReconciler.endedWithServer = vi.fn((row: RegisteredSession) => row.agentId === 'a1')
+      expect(await run.retarget({ agentId: 'a1', grid })).toEqual({ ok: false, error: 'NO_ACTIVE_PROCESS' })
+      expect(run.deps.acquireTerminalControl).not.toHaveBeenCalled()
+      expect(run.deps.paneSwapDeps).not.toHaveBeenCalled()
+      expect(restartAgent).not.toHaveBeenCalled()
+      expect(run.tmux.holdOpen).not.toHaveBeenCalled()
+      expect(run.tmux.respawn).not.toHaveBeenCalled()
+    })
+    // An agent already inactive when the switch began keeps the same receipt when discovery keeps it for a second look:
+    // only the mark says its pane ended with its server meanwhile, and a pane of its id is a new server's (#5708).
+    it('for an agent whose pane ends with its server during the switch, touching no pane of its id', async () => {
+      const run = setup(agent({ active: false } as Partial<RegisteredSession>))
+      let ended = false
+      run.deps.agentReconciler.endedWithServer = vi.fn(() => ended)
+      vi.mocked(run.deps.relaunchOverrides).mockImplementationOnce(async () => { ended = true; return { ok: true, overrides: {} } as never })
+      expect(await run.retarget({ agentId: 'a1', grid })).toEqual({ ok: false, error: 'AGENT_CHANGED', detail: 'The harness changed or stopped during retarget.' })
+      expect(run.deps.paneSwapDeps).not.toHaveBeenCalled()
+      expect(restartAgent).not.toHaveBeenCalled()
+      expect(run.tmux.holdOpen).not.toHaveBeenCalled()
+      expect(run.tmux.respawn).not.toHaveBeenCalled()
     })
 
     it('for a launch this machine cannot do, an OpenCode store it cannot rewrite, or a folder that is gone', async () => {
@@ -602,14 +658,14 @@ describe('retargeting an agent', () => {
       const run = setup()
       expect(await run.retarget({ agentId: 'a1', grid })).toEqual({ ok: true })
       expect(run.deps.agentReconciler.holdRoute).toHaveBeenCalled()
-      expect(restartAgent).toHaveBeenCalledWith({ engine: 'claude', sessionId: 's1' }, true, { isCurrent: expect.any(Function) })
+      expect(restartAgent).toHaveBeenCalledWith({ engine: 'claude', sessionId: 's1' }, true, { isCurrent: expect.any(Function), isOwned: expect.any(Function), respawn: expect.any(Function) })
       // No gateway: the row keeps the one it had, and the relaunched engine says it again (a hook, or Codex's argv).
       expect(run.deps.registry.confirmLaunch).toHaveBeenCalledWith('a1', expect.objectContaining({ processIdentity: expect.objectContaining({ pid: 2 }), grid: { baseUrl: grid.baseUrl, model: grid.model } }), expect.anything())
       expect(run.deps.registry.confirmLaunch).toHaveBeenCalledWith('a1', expect.objectContaining({ gridLaunchRecord: { override: grid, webSearch: 'off' } }), expect.anything())
       expect(run.deps.registry.confirmLaunch).toHaveBeenCalledWith('a1', expect.objectContaining({ subscriptionModel: 'opus' }), expect.anything())
       expect(run.deps.registry.confirmLaunch).toHaveBeenCalledWith('a1', expect.anything(), expect.anything())
       expect(run.deps.refreshGridAssignment).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a1', launch: { state: 'ready' }, grid: { baseUrl: grid.baseUrl, model: grid.model } }))
-      expect(run.tmux.releaseHold).toHaveBeenCalledWith(pane, expect.any(Function))
+      expect(run.tmux.releaseHold).toHaveBeenCalledWith(pane, expect.any(Function), '41:9')
       expect(run.deps.announceSession).toHaveBeenCalled()
       expect(run.release).toHaveBeenCalled()
       expect(run.releaseRoute).toHaveBeenCalled()
@@ -656,7 +712,7 @@ describe('retargeting an agent', () => {
       vi.mocked(restartAgent).mockResolvedValueOnce({ ok: true, resumed: false, processIdentity: { pid: 2, startMarker: 'n' } } as never)
       expect(await run.retarget({ agentId: 'a1', grid: null })).toEqual({ ok: true })
       expect(vi.mocked(validateLaunchOverrides).mock.lastCall?.[2]).toEqual({ gridLaunch: null, codexHome: undefined, subscriptionModel: 'opus' })
-      expect(run.tmux.clearEnv).toHaveBeenCalledWith(pane, ['ANTHROPIC_BASE_URL'], expect.any(Function))
+      expect(run.tmux.clearEnv).toHaveBeenCalledWith(pane, ['ANTHROPIC_BASE_URL'], expect.any(Function), '41:9')
       expect(run.deps.registry.confirmLaunch).toHaveBeenCalledWith('a1', expect.objectContaining({ gridLaunchRecord: null }), expect.anything())
       expect(vi.mocked(run.deps.registry.confirmLaunch).mock.calls.at(-1)![1]).not.toHaveProperty('subscriptionModel')
       expect(log.mock.calls.map(([line]) => String(line))).toContain('claude on its own login · retargeted a1 · fresh session')
@@ -686,7 +742,7 @@ describe('retargeting an agent', () => {
       const ptyBackend = { name: 'ptyhost', holdOpen: vi.fn(), respawn: vi.fn(), releaseHold: vi.fn(async () => {}) }
       const row = agent({ runtimes: [pty], grid: { baseUrl: 'x' }, subscriptionModel: 'opus' } as Partial<RegisteredSession>)
       const run = setup(row, {
-        terminals: { backendFor: vi.fn(() => ptyBackend as never), instances: () => [ptyBackend as never] },
+        terminals: { backendFor: vi.fn(() => ptyBackend as never), instances: () => [ptyBackend as never], serverOf: async () => undefined },
         relaunchOverrides: vi.fn(async () => ({ ok: true, overrides: {} })) as never,
       })
       expect(await run.retarget({ agentId: 'a1', grid: null })).toEqual({ ok: true })
@@ -694,7 +750,7 @@ describe('retargeting an agent', () => {
       // No session env to clear first: the grid's names go with the respawn, out of the pane's create-time env.
       expect(run.deps.paneSwapDeps).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a1', processIdentity: { pid: 1, startMarker: 'old' }, grid: { baseUrl: 'x' } }), { backend: ptyBackend, runtime: pty }, { clearPaneEnv: ['ANTHROPIC_BASE_URL'] }, null, expect.any(Function))
       expect(run.deps.agentReconciler.holdRoute).toHaveBeenCalledWith(terminalRouteKey(pty), null)
-      expect(ptyBackend.releaseHold).toHaveBeenCalledWith(pty, expect.any(Function))
+      expect(ptyBackend.releaseHold).toHaveBeenCalledWith(pty, expect.any(Function), undefined)
       expect(run.tmux.clearEnv).not.toHaveBeenCalled()
       expect(run.tmux.releaseHold).not.toHaveBeenCalled()
     })

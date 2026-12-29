@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -212,6 +213,30 @@ const _stepLines = [
 /// What only the panel knows, after a stream it had ended: its line, and whether Retry opens another.
 typedef _Failure = ({String line, bool retry});
 
+/// Chrome's outer window is at least this wide, or the screen's width when that is less; a page in it reads a little
+/// less (`innerWidth` 1016) for the window's frame. Its height follows the panel's shape, at most the screen's. The
+/// agent browses at a desktop width, so no site switches to its phone layout (#5308). A narrower tile draws the window
+/// scaled down to fit (viewer.js fitWindow).
+const kBrowserWindowMinWidth = 1024;
+
+/// The window [_BrowserPanelState._fitWindow] asks for a screen area of [area] logical pixels on [screen]: the area
+/// itself from [kBrowserWindowMinWidth] up (the machine caps it at the screen), else that width at the area's shape,
+/// capped at the screen. Null for an area laid out at no width or height (parked, mid-relayout): no window fits it,
+/// and the machine would refuse the ask.
+({int width, int height})? browserWindowFor(
+  (int, int) area,
+  ({int width, int height}) screen,
+) {
+  final (width, height) = area;
+  if (width < 1 || height < 1) return null;
+  final floor = math.min(kBrowserWindowMinWidth, screen.width);
+  if (width >= floor) return (width: width, height: height);
+  return (
+    width: floor,
+    height: math.min(screen.height, (height * floor / width).round()),
+  );
+}
+
 /// An agent's own Chrome, in a tile beside its terminal (Mockups 3 and 4): off, a line and Start; while it is set up
 /// or starts, its progress; when it failed, why and what to press; when ready, its screen through noVNC, which the
 /// person uses as the agent does. Stop is in its header whenever the browser is on.
@@ -252,6 +277,14 @@ class BrowserPanel extends StatefulWidget {
   /// How long the panel's size holds still before Chrome's window is asked to take it: a drag sends one request.
   static const windowSettle = Duration(milliseconds: 300);
 
+  /// The waits before a window fit that failed is asked again at the same size: 4 tries in all, ending within about
+  /// 15 s when each fails fast. After them, the next settled size asks again.
+  static const windowRetries = [
+    Duration(seconds: 2),
+    Duration(seconds: 4),
+    Duration(seconds: 8),
+  ];
+
   @override
   State<BrowserPanel> createState() => _BrowserPanelState();
 }
@@ -290,10 +323,17 @@ class _BrowserPanelState extends State<BrowserPanel> {
   String? _copied;
   Timer? _copiedEnds;
 
-  /// The screen area's size, in logical pixels, rounded; the last one Chrome's window was asked to take; and the wait
-  /// for the size to hold still.
+  /// The screen area's size, in logical pixels, rounded; the last area Chrome's window was fitted to; and the wait for
+  /// the size to hold still.
   (int, int)? _screen, _asked;
   Timer? _settle;
+
+  /// A window ask is out. One at a time, so the answers come in order and Chrome's last size is the last one asked.
+  bool _fitting = false;
+
+  /// The fits of [_screen] that failed in a row, and the wait before it is asked again.
+  int _windowFailures = 0;
+  Timer? _windowRetry;
 
   AppNotifier get _app => widget.app;
   MachineState? get _machine => _app.stateOf(widget.machineId);
@@ -412,6 +452,9 @@ class _BrowserPanelState extends State<BrowserPanel> {
     _open = false;
     _settle?.cancel();
     _asked = null;
+    _fitting = false;
+    _windowRetry?.cancel();
+    _windowFailures = 0;
   }
 
   /// The screen area was laid out at [size]: once it holds still, Chrome's window is asked to take it.
@@ -419,31 +462,67 @@ class _BrowserPanelState extends State<BrowserPanel> {
     final screen = (size.width.round(), size.height.round());
     if (screen == _screen) return;
     _screen = screen;
+    // A new size ends the old one's retries; its own settle asks.
+    _windowRetry?.cancel();
+    _windowFailures = 0;
     if (!_open) return;
     _settle?.cancel();
     _settle = Timer(BrowserPanel.windowSettle, () => unawaited(_fitWindow()));
   }
 
-  /// Asks the machine to size Chrome's window to the screen area, and tells the page the size it set. A machine that
-  /// cannot leaves the page scaling the whole screen; the next settled size asks again.
+  /// Asks the machine to size Chrome's window to the screen area, at least [kBrowserWindowMinWidth] wide, and tells
+  /// the page the size it set. A machine that cannot leaves the page scaling the whole screen: the same size is asked
+  /// again after each of [BrowserPanel.windowRetries], and after that at the next settled size. A size that settles
+  /// while an ask is out is asked after its answer.
   Future<void> _fitWindow() async {
     final bridge = _bridge;
     final screen = _screen;
-    if (!_open || bridge == null || screen == null || screen == _asked) return;
+    if (!_open ||
+        bridge == null ||
+        screen == null ||
+        screen == _asked ||
+        _fitting) {
+      return;
+    }
+    final window = browserWindowFor(
+      screen,
+      _browser?.screen ?? AgentBrowser.defaultScreen,
+    );
+    if (window == null) return;
     _asked = screen;
-    final (width, height) = screen;
+    _fitting = true;
     final set = await _app.agentBrowserWindow(
       widget.machineId,
       widget.agentId,
-      width,
-      height,
+      window.width,
+      window.height,
     );
     if (!mounted || _bridge != bridge) return;
-    if (set == null) {
-      if (_asked == screen) _asked = null;
+    _fitting = false;
+    if (set != null) {
+      _windowFailures = 0;
+      bridge.window(set.width, set.height);
+    } else {
+      _asked = null;
+    }
+    if (_screen != screen) {
+      // The tile changed size meanwhile: asked now, or by its settle still to come.
+      if (!(_settle?.isActive ?? false)) unawaited(_fitWindow());
       return;
     }
-    bridge.window(set.width, set.height);
+    if (set != null) return;
+    if (_windowFailures == BrowserPanel.windowRetries.length) {
+      appLog.warn(
+        'browser',
+        'window not set after ${_windowFailures + 1} tries',
+      );
+      _windowFailures = 0;
+      return;
+    }
+    _windowRetry = Timer(
+      BrowserPanel.windowRetries[_windowFailures++],
+      () => unawaited(_fitWindow()),
+    );
   }
 
   void _refusedOpen(String code) {

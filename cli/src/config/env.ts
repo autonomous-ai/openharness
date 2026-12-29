@@ -300,10 +300,11 @@ const fields = {
       throw new EnvIssue(error instanceof Error ? error.message : 'invalid terminal backends')
     }
   },
-  // Neutral discovery interval. The legacy tmux name remains a one-release fallback.
+  // The most a discovery pass waits with no activity (a pass comes within 5 s of activity). The legacy tmux name
+  // remains a one-release fallback.
   TERMINAL_RECONCILE_INTERVAL_MS: maybeNumber,
-  // How often (ms) the reaper checks tmux panes and drops dead sessions.
-  TMUX_REAP_INTERVAL_MS: number('5000'),
+  // The discovery backstop under its legacy name: 30 s, as a pass every 5 s was most of the idle core's CPU (#5674).
+  TMUX_REAP_INTERVAL_MS: number('30000'),
   // Path to the `claude` CLI for the device turn-recap one-shot (else resolved from PATH).
   CLAUDE_PATH: maybe,
   // Path to the Cursor Agent CLI for recap one-shots (else a verified `agent`/`cursor-agent` is used).

@@ -69,8 +69,8 @@ to compensate for excess container padding.
 - Keep a selected state legible without color: checkmarks, labels and shape
   changes carry meaning. Zoom becomes Restore; loading can animate only while
   work is actually pending, respecting Reduce Motion.
-- Subscription allowance values use `usageLow` at 6–20% remaining and
-  `usageCritical` at 5% or less; healthy and unknown figures stay neutral.
+- Subscription allowance values use `usageLow` at 80–94% used and
+  `usageCritical` at 95% or more and at a limit; healthy and unknown figures stay neutral.
   Provider artwork retains its identity colors. Values and tooltip status text
   carry the meaning alongside color. Flutter and AppKit share contrast-adjusted
   ink with at least 4.5:1 text contrast on the selected workspace surface.
@@ -90,9 +90,9 @@ These are content or identities, not a second action-icon library:
   number. Layout thumbnails use the real pane geometry. Connection dots,
   progress indicators and activity marks encode state.
 - Harness activity has one vocabulary in `harness_activity.dart`: `?`, `✗`,
-  `✓`, the ten-frame Braille spinner, `◌`, `■`, `⊘`, and unmarked idle. Native
-  tabs and menu notifications share `HarnessNativeActivity`; Dart pane headers
-  share `ActivityMark`. In Flutter, `ActivityMark` draws Failed as
+  `✓`, the ten-frame Braille spinner, `◌`, `■`, `⊘`, and unmarked idle and
+  Background. Native tabs and menu notifications share `HarnessNativeActivity`;
+  Dart pane headers share `ActivityMark`. In Flutter, `ActivityMark` draws Failed as
   `AppIcons.triangleAlert` in its cell rather than `✗`: an X means close
   (task #4461). Native tabs and terminal text keep `✗`.
 - Bridge payloads use `nativeActivityPayload` and the same `activityColor`,

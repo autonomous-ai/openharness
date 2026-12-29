@@ -1,4 +1,7 @@
+import ast
+import collections
 import copy
+import fnmatch
 import hashlib
 import importlib.util
 import inspect
@@ -16,6 +19,8 @@ import unittest
 from unittest import mock
 import zipfile
 
+import git_fixture
+from workflow_text import plain
 import test_release_reads_no_tests as release_reads
 
 spec = importlib.util.spec_from_file_location("ci_plan", Path(__file__).resolve().parents[1] / "ci-plan.py")
@@ -84,21 +89,6 @@ def imports_from(root, sources, within):
 
 # A named import's names when each is a type, `{ type A, type B as C }`: the import is erased with them.
 TYPE_NAMES = r"\{\s*type\s+[\w$]+(?:\s+as\s+[\w$]+)?(?:\s*,\s*type\s+[\w$]+(?:\s+as\s+[\w$]+)?)*\s*,?\s*\}"
-# What a test file runs by a relative path: a static import but `import type` and one whose names are all types, an
-# `import('...')` but inside `typeof`, a `vi.importActual('...')`, which runs the real module vitest.setup.ts stands in
-# for, and a `new URL('...', import.meta.url)` its child process loads. A type is erased and runs nothing.
-SPEC_IMPORT = re.compile(r"""(?m)^\s*import(?!\s+type\s)(?!\s*""" + TYPE_NAMES + r"""\s*from\b)"""
-                         r"""\s+[^'"]*?\bfrom\s+['"](\.{1,2}/[^'"]+)['"]"""
-                         r"""|^\s*import\s+['"](\.{1,2}/[^'"]+)['"]"""
-                         r"""|(?<!typeof )\b(?:import|vi\.importActual(?:<[^>]*>)?)\s*\("""
-                         r"""\s*['"](\.{1,2}/[^'"]+)['"]"""
-                         r"""|\bnew URL\(\s*['"](\.{1,2}/[^'"]+)['"]\s*,\s*import\.meta\.url""")
-# A re-export by a relative path, `export { a } from './x.js'` or `export * from './x.js'`: it loads the module as an
-# import does. `export type` and one whose names are all types are erased.
-RUNTIME_REEXPORT = re.compile(r"""(?m)^\s*export(?!\s+type\s)(?!\s*""" + TYPE_NAMES + r"""\s*from\b)"""
-                              r"""\s+[^'"]*?\bfrom\s+['"](\.{1,2}/[^'"]+)['"]""")
-
-
 # A relative path as a literal: quoted, or in backticks with no `${`, which a dynamic import may take.
 RELATIVE_LITERAL = r"""(?:'(\.{1,2}/[^']+)'|"(\.{1,2}/[^"]+)"|`(\.{1,2}/(?:[^`$]|\$(?!\{))+)`)"""
 # Where a statement may start: a line, or after `;`, `}` or `*/` on one.
@@ -106,12 +96,19 @@ STATEMENT = r"""(?:^|[;}]|\*/)\s*"""
 # An import or export clause, `a, { b, c as d }` or `* as e`: at most one brace group, so a match does not run on
 # from an earlier statement into a type-only import.
 CLAUSE = r"""[^'"`;(){}=]*?(?:\{[^'"`;(){}=]*\}[^'"`;(){}=]*?)?"""
-# What a file loads by a relative path when run, for runtime_imports: SPEC_IMPORT's and RUNTIME_REEXPORT's forms, with
-# a statement that does not start its line, no space before a brace or quote, and a dynamic import in backticks.
+# What a file loads by a relative path when run: a static import or re-export (`export { a } from`, `export * from`)
+# but a type-only one (`import type`, `export type`, or one whose names are all types), which is erased and runs
+# nothing; an import() of a literal but inside `typeof`; a vi.importActual(), which runs the real module vitest.setup.ts
+# stands in for; a vi.mock() or vi.doMock(), whose module runs when a factory loads the original or no factory is
+# given (vitest automocks it from the real one), counted whatever the factory, as only a parser could tell them apart
+# and a fully mocked module counted is an extra selection, never a missed one; and a `new URL('...', import.meta.url)`
+# a child process loads. A statement may follow another on its
+# line, with no space before a brace or quote.
 LOADED = re.compile(r"""(?m)""" + STATEMENT + r"""(?:import|export)(?!\s+type\s)(?!\s*""" + TYPE_NAMES
                     + r"""\s*from\b)\b\s*""" + CLAUSE + r"""\bfrom\s*""" + RELATIVE_LITERAL
                     + r"""|""" + STATEMENT + r"""import\s*""" + RELATIVE_LITERAL
-                    + r"""|(?<!typeof )\b(?:import|vi\.importActual(?:<[^>]*>)?)\s*\(\s*""" + RELATIVE_LITERAL
+                    + r"""|(?<!typeof )\b(?:import|vi\.(?:importActual|mock|doMock)(?:<[^>]*>)?)\s*\(\s*"""
+                    + RELATIVE_LITERAL
                     + r"""|\bnew URL\(\s*""" + RELATIVE_LITERAL + r"""\s*,\s*import\.meta\.url""")
 # A type-only import or re-export, which loads nothing, and any `from` of a relative path: each such `from` must end one
 # LOADED or TYPE_ONLY reads, or runtime_imports reports it, as a statement it could not read may load the file.
@@ -125,28 +122,38 @@ UNFOLLOWED = re.compile(r"""\bimport\s*\((?!\s*(?:'[^']*'|"[^"]*"|`(?:[^`$]|\$(?
                         r"""|\bcreateRequire\b|\bimport\.meta\.resolve\b""")
 
 
+def loads(root, path):
+    """The files `path` loads by a relative path when run (LOADED), and each load it could not follow, as 'file: what':
+    a form it does not read, a relative path that names no file, or one into node_modules, an installed package's file,
+    which is reported whether the package is installed or not, so what is reported is the same on every checkout."""
+    text = (root / path).read_text()
+    read = {match.end() for pattern in (LOADED, TYPE_ONLY) for match in pattern.finditer(text)}
+    unread = [*UNFOLLOWED.finditer(text), *(match for match in RELATIVE_FROM.finditer(text) if match.end() not in read)]
+    files, unfollowed = [], [f"{path}: {text[match.start():match.start() + 60].splitlines()[0]}" for match in unread]
+    for groups in LOADED.findall(text):
+        spec = next(group for group in groups if group)
+        if "node_modules" in spec.split("/"):
+            unfollowed.append(f"{path}: {spec} is an installed package's")
+        elif found := imported(root, path, spec):
+            files.append(found)
+        else:
+            unfollowed.append(f"{path}: {spec} names no file")
+    return files, unfollowed
+
+
 def runtime_imports(root, source):
     """The source and every file it loads when run, through the relative imports and re-exports of each in turn: not a
-    type-only one, which TypeScript's loaders (tsx, vitest) erase. With it, each load it could not follow, as
-    'file: what': a relative path that names no file, or a form it does not read, so a missed file fails, not passes."""
+    type-only one, which TypeScript's loaders (tsx, vitest) erase. With it, each load it could not follow (loads), so a
+    missed file fails, not passes."""
     seen, todo, unfollowed = set(), [source], []
     while todo:
         path = todo.pop()
         if path in seen:
             continue
         seen.add(path)
-        text = (root / path).read_text()
-        read = {match.end() for pattern in (LOADED, TYPE_ONLY) for match in pattern.finditer(text)}
-        unread = [*UNFOLLOWED.finditer(text),
-                  *(match for match in RELATIVE_FROM.finditer(text) if match.end() not in read)]
-        unfollowed += [f"{path}: {text[match.start():match.start() + 60].splitlines()[0]}" for match in unread]
-        for groups in LOADED.findall(text):
-            spec = next(group for group in groups if group)
-            found = imported(root, path, spec)
-            if found:
-                todo.append(found)
-            else:
-                unfollowed.append(f"{path}: {spec} names no file")
+        files, unread = loads(root, path)
+        todo += files
+        unfollowed += unread
     return seen, unfollowed
 
 
@@ -177,24 +184,82 @@ def vitest_glob(pattern):
                               for part in re.split(r"(\*\*/|\*)", pattern)) + r"\Z")
 
 
-def windows_folder_spec_imports(root):
-    """Each tracked test file windows.yml's 'src/lib/windows/' filter takes, whatever its name, with the tracked files
-    outside cli/src/lib/windows/ it runs. Vitest takes a filter as a case-insensitive substring of a test file's path
-    from cli/, among the files cli/vitest.config.ts includes."""
-    tracked = {path for path in subprocess.check_output(["git", "ls-files", "-z"], cwd=root, text=True).split("\0")
-               if path}
+# The loads of the specs windows.yml runs that windows_spec_imports cannot read, each as loads reports it: none hides a
+# module a spec runs. Exact, each as often as it occurs: a new one, or one that no longer occurs, fails the walk.
+WINDOWS_SPEC_UNREAD = (
+    # A folder by new URL, a root a spec runs or reads from: no module.
+    "cli/src/devices/codexPluginTrust.spec.ts: ../../../plugins/harness-device names no file",
+    "cli/src/devices/codexPluginTrust.spec.ts: ../../../plugins/harness-device names no file",
+    "cli/src/harnessDevicePlugin.spec.ts: ../.. names no file",
+    "cli/src/lib/tied.spec.ts: ../.. names no file",
+    "cli/src/lib/uninstall/removal.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/claudeLists.windows.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/codexQueue.windows.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/dataFolderClaim.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/engineAccount.windows.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/engineProcess.windows.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/noWindow.spec.ts: ../.. names no file",
+    "cli/src/lib/windows/oneshot.windows.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/powershellModules.spec.ts: ../.. names no file",
+    "cli/src/lib/windows/providerMove.windows.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/systemProgram.spec.ts: ../.. names no file",
+    # A scratch folder by new URL, which the spec writes into.
+    "cli/src/messages/command.windows.spec.ts: ../.tmp/ names no file",
+    # tsx's loader by new URL, for a child process: an installed package, no file of the repository.
+    "cli/src/lib/engineCommand.spec.ts: ../../node_modules/tsx/dist/loader.mjs is an installed package's",
+    "cli/src/lib/engineRuns.spec.ts: ../../node_modules/tsx/dist/loader.mjs is an installed package's",
+    "cli/src/lib/fileLock.spec.ts: ../../node_modules/tsx/dist/loader.mjs is an installed package's",
+    "cli/src/lib/windows/engineCommand.windows.real.spec.ts: ../../../node_modules/tsx/dist/loader.mjs is an installed "
+    "package's",
+    # An import() in a child process's script, of a module the spec names by new URL, which the walk reads: the
+    # variable named is that URL.
+    "cli/src/cable/windowsSerial.spec.ts: import(${JSON.stringify(source)})",
+    "cli/src/deviceClaude/codexTurn.spec.ts: import(${JSON.stringify(reader)})",
+    "cli/src/lib/engineCommand.spec.ts: import(${JSON.stringify(SOURCE)})",
+    "cli/src/lib/engineRuns.spec.ts: import(${JSON.stringify(SOURCE)})",
+    "cli/src/lib/fileLock.spec.ts: import(${JSON.stringify(SOURCE)})",
+    "cli/src/lib/windows/claudeLists.windows.real.spec.ts: import(${q(LISTS)})",
+    "cli/src/lib/windows/claudeLists.windows.real.spec.ts: import(${q(PROCESS)})",
+    "cli/src/lib/windows/codexQueue.windows.real.spec.ts: import(${q(QUEUE)})",
+    "cli/src/lib/windows/engineAccount.windows.real.spec.ts: import(${JSON.stringify(ACCOUNT)})",
+    "cli/src/lib/windows/engineAccount.windows.real.spec.ts: import(${JSON.stringify(PROCESS)})",
+    "cli/src/lib/windows/engineCommand.windows.real.spec.ts: import(${JSON.stringify(RECORD)})",
+    "cli/src/lib/windows/engineCommand.windows.real.spec.ts: import(${JSON.stringify(SOURCE)})",
+    "cli/src/lib/windows/engineProcess.windows.real.spec.ts: import(${JSON.stringify(SOURCE)})",
+    "cli/src/lib/windows/oneshot.windows.real.spec.ts: import(${q(SOURCE)})",
+    "cli/src/lib/windows/providerMove.windows.real.spec.ts: import(${q(MOVES)})",
+    # createRequire, imported and called once to find tsx's path: a package, no file of the repository.
+    "cli/src/deviceClaude/codexTurn.spec.ts: createRequire } from 'node:module'",
+    "cli/src/deviceClaude/codexTurn.spec.ts: createRequire(import.meta.url).resolve('tsx')).href",
+    # A comment's words: "a fresh import (vi.resetModules)".
+    "cli/src/hookServer.wait.spec.ts: import (vi.resetModules).",
+)
+
+
+def windows_spec_imports(root, allowed=()):
+    """Each tracked test file windows.yml runs, whatever its name, with the tracked files it imports directly but other
+    test files. Vitest takes each of windows.yml's filters as a case-insensitive substring of a test file's path from
+    cli/, among the files cli/vitest.config.ts includes. A load the walk cannot read (loads) could hide a module a spec
+    runs, so it raises unless `allowed` names it, as often as it occurs; one `allowed` names that does not occur raises
+    too, so no allowance outlives its load."""
+    tracked = {path for path in git_fixture.git(root, "ls-files", "-z").split("\0") if path}
     include = [vitest_glob(glob) for glob in config_list((root / "cli/vitest.config.ts").read_text(), "include")]
-    filters = [entry for listed in windows_yml_paths(root) for entry in listed if entry == "src/lib/windows/"]
-    imports = {}
-    for spec in sorted(path for path in tracked for relative in [posixpath.relpath(path, "cli")]
-                       if any(glob.match(relative) for glob in include)
-                       and any(entry.lower() in relative.lower() for entry in filters)):
-        found = set()
-        for groups in SPEC_IMPORT.findall((root / spec).read_text()):
-            path = imported(root, spec, next(group for group in groups if group))
-            if path in tracked and not path.startswith("cli/src/lib/windows/"):
-                found.add(path)
-        imports[spec] = found
+    tests = {path for path in tracked if any(glob.match(posixpath.relpath(path, "cli")) for glob in include)}
+    filters = [entry for listed in windows_yml_paths(root) for entry in listed]
+    imports, unread = {}, []
+    for spec in sorted(path for path in tests
+                       if any(entry.lower() in posixpath.relpath(path, "cli").lower() for entry in filters)):
+        files, unfollowed = loads(root, spec)
+        imports[spec] = {path for path in files if path in tracked and path not in tests}
+        unread += unfollowed
+    new, stale = collections.Counter(unread) - collections.Counter(allowed), \
+        collections.Counter(allowed) - collections.Counter(unread)
+    if new or stale:
+        raise ValueError("a Windows spec loads these by a form or path the walk cannot read: name the module by a "
+                         "literal path, or add the load to WINDOWS_SPEC_UNREAD with why it hides none:\n"
+                         + "\n".join(sorted(new.elements()))
+                         + "\nWINDOWS_SPEC_UNREAD allows these, which no spec loads any more: remove them:\n"
+                         + "\n".join(sorted(stale.elements())))
     return imports
 
 
@@ -205,6 +270,19 @@ def config_list(config, key):
     if len(lists) != 1 or re.sub(r"'[^']+'|[\s,]", "", lists[0]):
         raise ValueError(f"{key}: not one list of single-quoted entries: {lists}")
     return re.findall(r"'([^']+)'", lists[0])
+
+
+def windows_e2e_drives(config):
+    """The Windows e2e config's `include` files, from the repository root, once each has its WINDOWS_E2E_DRIVES entry
+    and each entry is for one of them: a file with none would prove code on Windows that no change to it runs."""
+    files = [posixpath.normpath(posixpath.join("cli", name)) for name in config_list(config, "include")]
+    missing = sorted(set(files) - set(planner.WINDOWS_E2E_DRIVES))
+    stale = sorted(set(planner.WINDOWS_E2E_DRIVES) - set(files))
+    if missing or stale:
+        raise ValueError("say in WINDOWS_E2E_DRIVES what each Windows e2e file drives through the daemon it starts:\n"
+                         + "".join(f"{path}: no entry\n" for path in missing)
+                         + "".join(f"{path}: an entry, not in the config's include\n" for path in stale))
+    return files
 
 
 def yaml_entries(text):
@@ -234,8 +312,7 @@ PYTHON_IMPORT = re.compile(r"(?m)^\s*(?:from\s+\.?(\w+)\s+import|import\s+(\w+(?
 def store_checks_files(root):
     """store/tools/'s files, and those store-checks runs (a folder it names: every file in it) or reads by name, through
     those files alone. The scan sees only `../` and root-quoted reads; this follows the reads beside a file too."""
-    tracked = {path for path in subprocess.check_output(["git", "ls-files", "-z", "--", "store/tools/"], cwd=root,
-                                                       text=True).split("\0") if path}
+    tracked = {path for path in git_fixture.git(root, "ls-files", "-z", "--", "store/tools/").split("\0") if path}
 
     def named(name):
         return {path for path in tracked if path == name or path.startswith(name.rstrip("/") + "/")}
@@ -300,8 +377,7 @@ def eye_build_reads(root):
     walk follows the Pro's and the dial's folders only, so a tracked Eye file (vendored components/seeed/'s text aside)
     that names another device's, or a tracked Eye symlink that resolves outside the three, fails it."""
     eye, dial, pro = eye_folders(root)
-    tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "devices/harness-eye/firmware"], cwd=root,
-                                      text=True).split("\0")
+    tracked = git_fixture.git(root, "ls-files", "-z", "--", "devices/harness-eye/firmware").split("\0")
     reached = set()
     for path in filter(None, tracked):
         if (root / path).is_symlink():
@@ -321,6 +397,58 @@ def eye_build_reads(root):
                        [(eye / script, bases, seeds) for script in ("test/run.sh", "test/golden.sh", "test/eye_render.sh")])
 
 
+def includes(source, folders):
+    """The files a C source's includes reach: #include "x" beside the source (search_folders) and then in the include
+    folders its build names, #include <x> in those folders only, as a compiler's -I. A <x> in none of them is the
+    toolchain's (a system header); one in them is read, a board header that shadows a system one too (#5393). Each
+    include checks only the named folders and, when quoted, the source's own one or two: nothing walks the repository."""
+    text = source.read_text()
+    quoted = re.findall(r'(?m)^\s*#\s*include\s*"([^"]+)"', text)
+    angled = re.findall(r"(?m)^\s*#\s*include\s*<([^>]+)>", text)
+    return ([as_named(folder / name) for name in quoted for folder in (*search_folders(source), *folders)
+             if (folder / name).is_file()]
+            + [as_named(folder / name) for name in angled for folder in folders if (folder / name).is_file()])
+
+
+TIM_ICONS = "docs/branding/tim/build_icons.py"
+
+
+def tim_icon_paths(root):
+    """The tracked files TIM_ICONS writes or reads, from the paths its source names: a constant, ROOT or HERE joined
+    with /, or an f-string whose other parts stand for any name. It imports Pillow, which this job lacks, so it is read
+    as source, not run."""
+    tree = ast.parse((root / TIM_ICONS).read_text())
+    names = {"ROOT": "", "HERE": posixpath.dirname(TIM_ICONS)}
+    names.update({node.targets[0].id: node.value.value for node in tree.body if isinstance(node, ast.Assign)
+                  and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                  and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)})
+
+    def path_of(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.Name):
+            return names.get(node.id)
+        if isinstance(node, ast.JoinedStr):
+            return "".join(part.value if isinstance(part, ast.Constant) else
+                           (names.get(part.value.id, "*") if isinstance(part.value, ast.Name) else "*")
+                           for part in node.values)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            left, right = path_of(node.left), path_of(node.right)
+            return None if left is None or right is None else "/".join(p for p in (left, right) if p)
+        return None
+
+    patterns = {path for path in map(path_of, ast.walk(tree))
+                if path and re.fullmatch(r"(?:\.github|desktop|docs|mobile)/[\w.*/-]+", path)}
+    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=root, text=True).split("\0")
+    return {path for path in tracked if path and any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)}
+
+
+def stale_reads(entries, reads):
+    """The entries under devices/ that cover none of a board's reads: PR_READS lines its builds no longer read."""
+    return [entry for entry in entries
+            if entry.startswith("devices/") and not any(planner.covers(entry, path) for path in reads)]
+
+
 def as_named(path):
     """A path with its folder resolved and its own name kept, so a symlink stays one: a build reads it where it points,
     but looks for what it names beside it as named."""
@@ -336,8 +464,8 @@ def search_folders(path):
 def build_reads(root, fw, bases, scripts):
     """The files outside a device's firmware folder fw that its builds read: each path its CMakeLists.txt files
     (`bases`: each with the bases its paths start from and the files it compiles without naming them) and its test
-    scripts (`scripts`: the same, for each script) name, and each file a quoted #include reaches from those through the
-    folders named in the same command (CMakeLists.txt is one; a script, one per line, with the words of each array it
+    scripts (`scripts`: the same, for each script) name, and each file an #include reaches from those (includes():
+    "x" beside the source too, <x> only) through the folders named in the same command (CMakeLists.txt is one; a script, one per line, with the words of each array it
     expands). A quoted path in CMakeLists.txt is in the device's main/."""
     # A CMakeLists.txt or script that is a symlink is read where it points.
     read = {path.resolve().relative_to(root.resolve()).as_posix()
@@ -366,16 +494,14 @@ def build_reads(root, fw, bases, scripts):
             if fw not in source.resolve().parents:
                 read.add(source.resolve().relative_to(root.resolve()).as_posix())
             if source.suffix in (".c", ".h", ".inc"):
-                for name in re.findall(r'(?m)^\s*#\s*include\s+"([^"]+)"', source.read_text()):
-                    todo += [as_named(folder / name) for folder in (*search_folders(source), *folders)
-                             if (folder / name).is_file()]
+                todo += includes(source, folders)
     return read
 
 
 def pro_sim_reads(root):
     """The files the Pro sim's build reads: test/pro_sim.sh, each file it names under $m (firmware/main), $here
     (firmware/test) or $fw (firmware), globs expanded, one real file of each folder it names, each file a quoted
-    #include reaches through the source's own folder and those folders, and each file a Python input names by a quoted
+    #include reaches (includes(): "x" through the source's own folder and those folders, <x> through those folders), and each file a Python input names by a quoted
     name in a named file's folder (gen_fonts.py bakes more fonts than --font). cJSON comes from ESP-IDF, outside the
     repo."""
     fw = (root / "devices/harness-pro/firmware").resolve()
@@ -396,9 +522,7 @@ def pro_sim_reads(root):
         seen.add(source)
         read.add(source.resolve().relative_to(root.resolve()).as_posix())
         if source.suffix in (".c", ".h", ".inc"):
-            for name in re.findall(r'(?m)^\s*#\s*include\s+"([^"]+)"', source.read_text()):
-                todo += [as_named(folder / name) for folder in (*search_folders(source), *folders)
-                         if (folder / name).is_file()]
+            todo += includes(source, folders)
         if source.suffix == ".py":
             for name in re.findall(r"""['"]([\w.-]+\.\w+)['"]""", source.read_text()):
                 todo += [as_named(folder / name) for folder in beside if (folder / name).is_file()]
@@ -418,10 +542,15 @@ class SelectionTests(unittest.TestCase):
         # The phone's tests compare these; a desktop-only PR that changed one such file passed its own CI and failed two
         # batches later (River, 2026-11-03).
         # The CLI's engineLabs.spec.ts reads engine_identity.dart too (#5214).
+        # The phone's sign-in page check and catcher are copies of the Desktop's, and its page check is held to the
+        # daemon's pins (#5897).
         for path, also in [("desktop/lib/widgets/engine_identity.dart", {"cli"}),
-                           ("desktop/test/support/real_fonts.dart", set())]:
+                           ("desktop/test/support/real_fonts.dart", set()),
+                           ("desktop/lib/accounts/redirect_catcher.dart", set()),
+                           ("desktop/lib/accounts/sign_in_page.dart", set())]:
             with self.subTest(path=path):
                 self.assertEqual(planner.select([path])[0], {"cross-read-scan", "desktop", "mobile"} | also)
+        self.assertIn("mobile", planner.select(["cli/src/lib/engineSignIn.ts"])[0])
         self.assertEqual(planner.select(["desktop/lib/main.dart"])[0], {"cross-read-scan", "desktop"})
 
     def test_a_desktop_change_on_main_keeps_backends_result_only_when_backend_reads_none_of_it(self):
@@ -433,9 +562,16 @@ class SelectionTests(unittest.TestCase):
         for path in ["desktop/lib/measurement/setup_transport.dart"]:
             with self.subTest(path=path):
                 self.assertTrue(planner.reads("backend", path))
-        for path in ["backend/src/lib/deviceAckCore.ts"]:
+        # remoteWindows.spec.ts imports terminalRelay.ts: its window bound fails when the relay's buckets change.
+        for path in ["backend/src/lib/deviceAckCore.ts", "backend/src/lib/desk.ts", "backend/src/lib/terminalRelay.ts",
+                     "backend/src/routes/voice.ts"]:
             with self.subTest(path=path):
                 self.assertTrue(planner.reads("cli", path))
+                self.assertTrue(planner.reads("windows-e2e", path))
+                self.assertIn("cli", planner.select([path])[0])
+        # The CLI holds the backend's panes a tab (agentClient/deskTab.spec.ts), so that file alone runs its suite (#5656).
+        self.assertEqual(planner.select(["backend/src/lib/desk.ts"])[0],
+                         {"backend", "cli", "cross-read-scan", "mobile", "website"})
 
     def test_every_desktop_file_the_phone_tests_read_selects_mobile(self):
         # The phone's tests name what they read as '../desktop/<path>', or an import of '../../desktop/<path>'.
@@ -556,6 +692,28 @@ class SelectionTests(unittest.TestCase):
         for path in sorted(read | unscanned):
             with self.subTest(path=path):
                 self.assertIn("max", planner.select([path])[0])
+        self.assertEqual(stale_reads(planner.PR_READS["max"], read | unscanned), [],
+                         "PR_READS['max'] lists Pro paths the Max's builds no longer read: drop them, or, for a read the "
+                         "scan cannot see, add it to `unscanned` here with its reason")
+
+    def test_every_file_tims_icon_script_writes_or_reads_runs_the_firmware_checks(self):
+        # firmware-checks runs the Pro's test_app_icons.py, which runs build_icons.py --check over every icon it draws
+        # for the apps and the devices from the one master. #6229 took one of them away in a mobile-only PR, its plan
+        # left firmware-checks out, and main's check went red. A deletion selects by these same paths.
+        full_checkout(self, TIM_ICONS, "mobile/android/app/src/main/res", "desktop/macos/Runner")
+        paths = tim_icon_paths(REPOSITORY) | {TIM_ICONS}
+        for path in ("desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json",
+                     "desktop/macos/Runner/AppIcon.icon/icon.json", "desktop/windows/runner/resources/app_icon.ico",
+                     "docs/branding/tim/tim-framed.svg", "mobile/android/app/src/main/res/mipmap-hdpi/ic_launcher.png",
+                     "mobile/android/app/src/main/res/drawable/ic_launcher_monochrome.xml",
+                     "mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@1x.png"):
+            self.assertIn(path, paths)
+        self.assertNotIn("mobile/android/app/src/main/res/values/styles.xml", paths)
+        for path in sorted(paths):
+            with self.subTest(path=path):
+                self.assertIn("firmware", planner.select([path])[0])
+                # Reuse: a change under .github/ already reruns every suite.
+                self.assertTrue(path.startswith(".github/") or planner.reads("firmware", path))
 
     def test_harness_max_adds_jobs_of_its_own_and_leaves_the_dial_and_pro_jobs_as_they_were(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
@@ -623,6 +781,9 @@ class SelectionTests(unittest.TestCase):
         for path in sorted(read):
             with self.subTest(path=path):
                 self.assertIn("eye", planner.select([path])[0])
+        self.assertEqual(stale_reads(planner.PR_READS["eye"], read), [],
+                         "PR_READS['eye'] lists Pro or dial paths the Eye's builds no longer read: drop them, or, for a "
+                         "read the scan cannot see, teach eye_build_reads to see it")
 
     def eye_tree(self, root, files):
         """A small Eye, Pro and dial in a git checkout at root: the base files, then `files` (a str is a file's text, a
@@ -644,8 +805,41 @@ class SelectionTests(unittest.TestCase):
                 (root / path).symlink_to(content)
             else:
                 (root / path).write_text(content)
-        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-        subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+        git_fixture.init(root)
+        git_fixture.git(root, "add", "-A")
+
+    def test_the_scan_follows_an_angle_include_through_the_builds_include_folders(self):
+        # A board header named like a system one shadows it through the build's include folders (#5393): the Eye's
+        # <string.h> is the Pro's display/string.h, and a change to it must run the Eye's jobs. A system header found
+        # in none of those folders is the toolchain's, outside the repository.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.eye_tree(root, {"devices/harness-eye/firmware/main/core/eye.c": "#include <string.h>\n#include <stdio.h>\n",
+                                 # No space after include is C too, in both forms.
+                                 "devices/harness-pro/firmware/main/display/string.h": '#include<frame_api.h>\n'
+                                                                                       '#include"frame_x.h"\n',
+                                 "devices/harness-pro/firmware/main/display/frame_api.h": "",
+                                 "devices/harness-pro/firmware/main/display/frame_x.h": "",
+                                 # The Eye compiles pro_app.c through this symlink; its <stdio.h> sits beside it, in no
+                                 # include folder the build names: <> never looks beside the source.
+                                 "devices/harness-eye/firmware/main/core/zz.c":
+                                     Path("../../../../harness-pro/firmware/main/app/pro_app.c"),
+                                 "devices/harness-pro/firmware/main/app/pro_app.c": "#include <stdio.h>\n",
+                                 "devices/harness-pro/firmware/main/app/stdio.h": ""})
+            read = eye_build_reads(root)
+            self.assertIn("devices/harness-pro/firmware/main/display/string.h", read)
+            self.assertIn("devices/harness-pro/firmware/main/display/frame_api.h", read)
+            self.assertIn("devices/harness-pro/firmware/main/display/frame_x.h", read)
+            self.assertIn("devices/harness-pro/firmware/main/app/pro_app.c", read)
+            self.assertNotIn("devices/harness-pro/firmware/main/app/stdio.h", read)
+
+    def test_a_board_read_no_scan_finds_is_stale(self):
+        # PR_READS rots the other way too: an entry the board no longer reads runs its jobs on PRs that cannot break it,
+        # and hides the real reads among dead ones (#5393).
+        reads = {"devices/harness-pro/firmware/main/pod/pets.c", "devices/harness-pro/firmware/fonts/Inter-Bold.ttf"}
+        self.assertEqual(stale_reads(("devices/harness-pro/firmware/main/pod/pets.c", "devices/harness-pro/firmware/fonts/",
+                                      "devices/harness-pro/firmware/main/pod/pod_calm.c", ".github/assets/apps/"), reads),
+                         ["devices/harness-pro/firmware/main/pod/pod_calm.c"])
 
     def test_the_eye_scan_reads_a_symlinked_source_where_it_points(self):
         # CMake's GLOB_RECURSE and run.sh compile a symlink under main/ as the file it names: a Pro file reached so is
@@ -784,10 +978,12 @@ class SelectionTests(unittest.TestCase):
         self.assertIn("firmware", planner.select(["devices/harness-max/firmware/main/CMakeLists.txt"])[0])
         self.assertEqual(planner.JOBS["firmware"], {"firmware-checks"})
         # The step, uncommented (ci_jobs leaves comment lines out), as a line of its own: nothing after it forgives a
-        # failure.
+        # failure, nor does the job.
         job = ci_jobs((REPOSITORY / ".github/workflows/ci.yml").read_text())["firmware-checks"]
-        self.assertRegex(job, rf"(?m)^\s+bash {re.escape(test)}/run\.sh$")
-        self.assertNotIn("continue-on-error", job)
+        [step] = [step for step in re.split(r"(?m)^      - ", job)
+                  if re.search(rf"(?m)^\s+bash {re.escape(test)}/run\.sh$", step)]
+        self.assertNotIn("continue-on-error", step)
+        self.assertNotIn("continue-on-error", job.split("\n    steps:\n", 1)[0])
         # run.sh stops on the first failure and reaches the call, which is a line of its own: no exit at the top level
         # before it (the `exit 1`s of its checks are inside them).
         run_sh = (REPOSITORY / f"{test}/run.sh").read_text()
@@ -912,7 +1108,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(values["linux-e2e-must-pass"], "")
         canary = planner.LINUX_E2E_CANARY.removeprefix("cli/")
         for e2e in (dict(linux["e2e"], linux_files=["e2e/a.e2e.ts", canary]),
-                    dict(linux["e2e"], linux_files=[], linux_shards=10, linux_full=True)):
+                    dict(linux["e2e"], linux_files=[], linux_shards=16, linux_full=True)):
             with self.subTest(full=e2e["linux_full"]):
                 self.assertEqual(planner.outputs(dict(linux, e2e=e2e))["linux-e2e-must-pass"], canary)
 
@@ -925,7 +1121,7 @@ class SelectionTests(unittest.TestCase):
                      "cli/src/engines/kit/windowsHooks.ts", "cli/e2e/dialWindows.e2e.ts", "cli/e2e/harness/windowsDaemon.ts",
                      "cli/vitest.e2e.windows.config.ts", "cli/scripts/windows-ci/check-install.ps1",
                      "cli/scripts/windows-ci/opencode.mts", "cli/scripts/windows-install-manifest.mjs",
-                     ".github/workflows/windows.yml"):
+                     ".github/workflows/windows.yml", ".node-version"):
             with self.subTest(path=path):
                 self.assertIn("windows-e2e", planner.select([path])[0])
                 self.assertTrue(planner.windows_only(path))
@@ -1087,10 +1283,59 @@ class SelectionTests(unittest.TestCase):
                 self.assertIn(entry, run | set(by_path))
                 self.assertTrue((root / entry).is_file())
 
+    def test_the_accounts_code_the_windows_e2e_drives_runs_it_on_x64_alone(self):
+        # accountsWindows.e2e.ts and accountSwitchWindows.e2e.ts reach cli/src/accounts/ through the daemon they start,
+        # which no import walk finds: #5838 changed accounts code alone, planned no windows-e2e, and main went red
+        # (#5865). The service, an added account's sign-in, the core's restart into its home, the agent's commands, and
+        # what a file imports directly from cli/src/ run it too.
+        for path in ("cli/src/accounts/switcher.ts", "cli/src/accounts/claudeSetup.ts", "cli/src/services/accounts.ts",
+                     "cli/src/services/engineProbe.ts", "cli/src/core/agents/restartHome.ts",
+                     "cli/src/agentClient/accounts.ts", "cli/src/agentClient/switch.ts",
+                     "cli/src/agentClient/accountEvents.ts", "cli/src/lib/quotaReports.ts"):
+            with self.subTest(path=path):
+                self.assertIn("windows-e2e", planner.select([path])[0])
+                self.assertFalse(planner.e2e_plan([path], {"windows-e2e"})["windows_arm64"])
+
+    def test_every_windows_e2e_file_says_what_it_drives(self):
+        # A Windows e2e file proves what the daemon it starts runs, which walking its imports cannot find, and walking
+        # the bundle would run windows-e2e for almost every CLI pull request: each file in the config's include has a
+        # WINDOWS_E2E_DRIVES entry, so a new one has to say what it proves. What it imports from cli/src/ directly
+        # runs windows-e2e too; the testing helpers are the harness walk's.
+        root = REPOSITORY
+        full_checkout(self, "cli/vitest.e2e.windows.config.ts", "cli/src/accounts", "cli/e2e/accountsWindows.e2e.ts")
+        files = windows_e2e_drives((root / "cli/vitest.e2e.windows.config.ts").read_text())
+        for file, entries in planner.WINDOWS_E2E_DRIVES.items():
+            self.assertTrue(entries, file)
+            for entry in entries:
+                with self.subTest(file=file, entry=entry):
+                    self.assertTrue((root / entry).is_dir() if entry.endswith("/") else (root / entry).is_file())
+        imports, unread = set(), []
+        for file in files:
+            loaded, unfollowed = loads(root, file)
+            imports |= {path for path in loaded
+                        if path.startswith("cli/src/") and not path.startswith("cli/src/testing/")}
+            unread += unfollowed
+        self.assertEqual(unread, [])
+        # An empty walk would pass.
+        self.assertIn("cli/src/lib/quotaReports.ts", imports)
+        missing = sorted(path for path in imports if not planner.windows_e2e(path))
+        self.assertEqual(missing, [], "a Windows e2e file imports these, and no rule selects windows-e2e for them: add "
+                                      "them to its WINDOWS_E2E_DRIVES entry:\n" + "\n".join(missing))
+
+    def test_a_windows_e2e_file_with_no_drives_entry_fails(self):
+        # The config's include read against the table: a file added with no entry, or an entry left for a file gone.
+        named = [posixpath.relpath(path, "cli") for path in planner.WINDOWS_E2E_DRIVES]
+        include = ", ".join(f"'{name}'" for name in named)
+        self.assertEqual(windows_e2e_drives(f"include: [{include}],"), list(planner.WINDOWS_E2E_DRIVES))
+        with self.assertRaisesRegex(ValueError, "cli/e2e/newWindows.e2e.ts: no entry"):
+            windows_e2e_drives(f"include: [{include}, 'e2e/newWindows.e2e.ts'],")
+        rest = ", ".join(f"'{name}'" for name in named[1:])
+        with self.assertRaisesRegex(ValueError, f"cli/{named[0]}: an entry, not in the config's include"):
+            windows_e2e_drives(f"include: [{rest}],")
+
     def test_a_cross_platform_file_outside_the_lists_runs_no_end_to_end_suite(self):
         # The spec's negative: a typical CLI change pays for none of them.
-        for path in ("cli/src/lib/tmuxBackend.ts", "cli/src/core/agents.ts", "cli/src/lib/engineLaunch.ts",
-                     "desktop/windows/runner/main.cpp"):
+        for path in ("cli/src/lib/tmuxBackend.ts", "cli/src/core/agents.ts", "desktop/windows/runner/main.cpp"):
             with self.subTest(path=path):
                 self.assertEqual(planner.select([path])[0] & planner.E2E, set())
 
@@ -1121,6 +1366,32 @@ class SelectionTests(unittest.TestCase):
                 self.assertIn("windows-e2e", planner.select([path])[0])
                 self.assertTrue(planner.windows_e2e(path))
 
+    def test_every_module_a_windows_spec_tests_but_does_not_import_is_named(self):
+        # A spec's module named from the spec's name that did not exist selected nothing: a change to
+        # registryPersistence.ts, which registryLock.publish.spec.ts tests, planned no windows-e2e (#5865). What a spec
+        # imports is listed from its walk; WINDOWS_SPEC_MODULE_NAMES names only what a spec in WINDOWS_SPECS tests
+        # without importing it, which no other rule selects.
+        full_checkout(self, "cli/src/core/agents/hostMove.ts")
+        imports = windows_spec_imports(REPOSITORY, WINDOWS_SPEC_UNREAD)
+        for spec, modules in planner.WINDOWS_SPEC_MODULE_NAMES.items():
+            self.assertIn(spec, planner.WINDOWS_SPECS)
+            for module in modules:
+                with self.subTest(spec=spec, module=module):
+                    self.assertTrue((REPOSITORY / module).is_file())
+                    self.assertNotIn(module, imports[spec])
+                    with mock.patch.object(planner, "WINDOWS_SPEC_MODULES", set()):
+                        self.assertFalse(planner.windows_e2e(module))
+        # A spec can test more than one: windowsHooks.spec.ts installs Copilot's and Command Code's hooks through
+        # nativeHookSettings.ts on Windows, hostMove.real.spec.ts moves an agent with lib/hostMove/moveAgent.ts, its
+        # gate holding the input typed meanwhile and its seed the old pane's lines (that spec runs only on Windows), and
+        # nativeHistoryDeletion.spec.ts checks nativeHistoryEvidence.ts's proof itself.
+        for path in ("cli/src/lib/registryPersistence.ts", "cli/src/core/agents/hostMove.ts",
+                     "cli/src/lib/hostMove/moveAgent.ts", "cli/src/lib/hostMove/gate.ts",
+                     "cli/src/lib/hostMove/seed.ts", "cli/src/engines/kit/hookSettings.ts",
+                     "cli/src/engines/kit/nativeHookSettings.ts", "cli/src/lib/nativeHistoryEvidence.ts"):
+            with self.subTest(path=path):
+                self.assertTrue(planner.windows_e2e(path))
+
     def test_the_engine_commands_run_windows_end_to_end_on_x64_alone(self):
         # Their only Windows proof is windows.yml's specs: engineCommand.windows.real.spec.ts runs them all on the fake
         # engine, and engineProcess.ts, engineLines.ts and the fake have no spec of their own there.
@@ -1134,40 +1405,66 @@ class SelectionTests(unittest.TestCase):
                 self.assertIn("windows-e2e", planner.select([path])[0])
                 self.assertFalse(planner.e2e_plan([path], {"windows-e2e"})["windows_arm64"])
 
-    def test_what_the_windows_folder_specs_import_runs_windows_e2e(self):
-        # windows.yml runs every test file its 'src/lib/windows/' filter takes, and what they run from outside that
-        # folder has that run as its one Windows proof: a change to codexRateLimits.ts alone planned no windows-e2e. On
-        # x64 alone, but Windows-only code (ptyHostBackend.ts), which runs on arm64 too.
+    def test_what_the_windows_specs_import_is_listed_unless_another_rule_runs_windows_e2e(self):
+        # windows.yml runs each spec WINDOWS_SPECS names and each test file its folders take, and what a spec imports
+        # runs there: a change to config/env.ts or lib/daemonState.ts alone planned no windows-e2e (#5865). Direct
+        # imports only: the modules they import in turn have specs of their own, and walking them would run
+        # windows-e2e for most CLI pull requests. scripts/windows-spec-imports.txt lists the imports no other rule
+        # selects, so each is selected one way. On x64 alone, but Windows-only code (ptyHostBackend.ts), which runs on
+        # arm64 too.
         full_checkout(self, "cli/src/lib/windows")
-        imports = windows_folder_spec_imports(REPOSITORY)
-        # An empty walk would pass, and one by a spec's name would miss a spec named otherwise.
+        imports = windows_spec_imports(REPOSITORY, WINDOWS_SPEC_UNREAD)
+        # An empty walk would pass: a spec WINDOWS_SPECS names, and one only a folder takes, whatever its name.
+        self.assertIn("cli/src/lib/daemonState.ts", imports.get("cli/src/lib/pidFileSettle.spec.ts", set()))
         self.assertIn("cli/src/lib/codexRateLimits.ts",
                       imports.get("cli/src/lib/windows/codexRateLimits.windows.real.spec.ts", set()))
         self.assertIn("cli/src/lib/windows/daemonPipe.spec.ts", imports)
-        for spec, paths in imports.items():
-            for path in sorted(paths):
-                with self.subTest(spec=spec, path=path):
-                    self.assertTrue(planner.windows_e2e(path))
-                    self.assertIn("windows-e2e", planner.select([path])[0])
-                    self.assertEqual(planner.e2e_plan([path], {"windows-e2e"})["windows_arm64"],
-                                     planner.windows_only(path))
-
-    def test_every_windows_folder_spec_import_listed_is_one_only_the_list_selects(self):
-        # A module the specs stop running would select windows-e2e for nothing, and one another rule selects would be
-        # selected by two.
-        full_checkout(self, "cli/src/lib/windows")
-        run = set().union(*windows_folder_spec_imports(REPOSITORY).values())
-        for path in planner.WINDOWS_SPEC_FOLDER_IMPORTS:
+        run = set().union(*imports.values())
+        missing = sorted(path for path in run if not planner.windows_e2e(path))
+        self.assertEqual(missing, [], "a Windows spec imports these, and no rule selects windows-e2e for them: add "
+                                      "them to scripts/windows-spec-imports.txt:\n" + "\n".join(missing))
+        with mock.patch.object(planner, "WINDOWS_SPEC_IMPORTS", frozenset()):
+            others = {path for path in run if planner.windows_e2e(path)}
+        extra = sorted(planner.WINDOWS_SPEC_IMPORTS - (run - others))
+        self.assertEqual(extra, [], "no Windows spec imports these, or another rule selects windows-e2e for them: "
+                                    "remove them from scripts/windows-spec-imports.txt:\n" + "\n".join(extra))
+        # The hand tables name only what the walk cannot see, so what a spec imports is said once, in the list.
+        hand = sorted(run & {*planner.WINDOWS_ENGINE_PATHS, *planner.WINDOWS_FOLLOWER_PATHS,
+                             *planner.WINDOWS_SPEC_MODULES})
+        self.assertEqual(hand, [], "a Windows spec imports these: move them from their hand table in scripts/ci-plan.py "
+                                   "to scripts/windows-spec-imports.txt:\n" + "\n".join(hand))
+        entries = planner.local_checks.path_entries((REPOSITORY / "scripts/windows-spec-imports.txt").read_text())
+        self.assertEqual(list(entries), sorted(set(entries)), "keep scripts/windows-spec-imports.txt sorted, once each")
+        for path in sorted(run):
             with self.subTest(path=path):
-                self.assertIn(path, run)
-                with mock.patch.object(planner, "WINDOWS_SPEC_FOLDER_IMPORTS", ()):
-                    self.assertFalse(planner.windows_e2e(path))
+                self.assertIn("windows-e2e", planner.select([path])[0])
+                self.assertEqual(planner.e2e_plan([path], {"windows-e2e"})["windows_arm64"],
+                                 planner.windows_only(path))
 
-    def test_what_a_windows_folder_spec_runs_is_its_imports_but_types_and_what_it_loads(self):
+    def test_the_windows_spec_imports_list_is_read_bounded_and_fails_loudly(self):
+        # The planner reads the list at import: one over its bound, or none, fails the plan rather than select nothing.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, planner.WINDOWS_SPEC_IMPORTS_FILE)
+            path.write_bytes(b"# A note.\r\ncli/src/a.ts\r\n\r\ncli/src/b.ts\n")
+            self.assertEqual(planner.path_list(path, 64), {"cli/src/a.ts", "cli/src/b.ts"})
+            path.write_bytes(b"x" * 65)
+            with self.assertRaisesRegex(ValueError, "windows-spec-imports.txt is over 64 bytes"):
+                planner.path_list(path, 64)
+            path.unlink()
+            with self.assertRaises(FileNotFoundError):
+                planner.path_list(path, 64)
+        self.assertIn("cli/src/config/env.ts", planner.WINDOWS_SPEC_IMPORTS)
+
+    def test_what_a_windows_spec_runs_is_its_imports_but_types_and_what_it_loads(self):
         # vi.importActual runs the real module vitest.setup.ts stands in for (claudeLists.windows.real.spec.ts), and
         # `import { type A }` is erased with its names, as `import type` is. A file outside cli/ it loads is one too:
         # gitBashNode.spec.ts runs store/tools/runtimes.sh in Git Bash. A file vitest.config.ts's include leaves out is
-        # not walked, and one it takes is, whatever its name: the config says what vitest collects, not the walk.
+        # not walked, and one it takes is, whatever its name: the config says what vitest collects, not the walk. A
+        # spec WINDOWS_SPECS names is walked as one its folders take, and a test file a spec imports is no module. A
+        # re-export loads its module as an import does, and so does an import() of a literal in backticks. A vi.mock()
+        # or vi.doMock() loads its module when its factory loads the original (ptyHostBackend.spec.ts runs
+        # paneEngineProcess.ts), in quotes or backticks, on its line or the next; a vi.unmock() loads nothing. A folder
+        # by new URL names no file: the walk reports it, allowed here.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             spec = "cli/src/lib/windows/a.spec.ts"
@@ -1179,16 +1476,26 @@ class SelectionTests(unittest.TestCase):
                      "const script = new URL('../../../../store/tools/script.sh', import.meta.url)",
                      "const cli = new URL('../../..', import.meta.url)",
                      "const dynamic = await import('../dynamic.js')",
-                     "const actual = await vi.importActual<typeof import('../actual.js')>('../actual.js')"]
+                     "const actual = await vi.importActual<typeof import('../actual.js')>('../actual.js')",
+                     "export { reexported } from '../reexported.js'", "export type { Exported } from '../exportedType.js'",
+                     "const ticked = await import(`../ticked.js`)",
+                     "vi.mock('../mocked.js', async (importOriginal) => ({ ...(await importOriginal()) }))",
+                     "vi.mock(`../tickMocked.js`)", "vi.doMock(", "  '../doMocked.js', () => ({}))",
+                     "vi.unmock('../unmocked.js')"]
             modules = [*(f"cli/src/lib/{name}.ts" for name in ("multi", "mixed", "effect", "typeOnly", "inlineTypes",
-                                                                "typed", "dynamic", "actual", "windows/here")),
+                                                                "typed", "dynamic", "actual", "windows/here",
+                                                                "reexported", "exportedType", "ticked", "mocked",
+                                                                "tickMocked", "doMocked", "unmocked")),
                        "cli/src/loaded.ts", "store/tools/script.sh"]
             workflow = (REPOSITORY / ".github/workflows/windows.yml").read_text()
             config = "export default defineConfig({ test: { include: ['src/**/*.spec.ts', 'src/**/*.check.ts'] } })\n"
             for path, text in [(spec, "\n".join(lines) + "\n"), *((module, "export {}\n") for module in modules),
                                ("cli/src/lib/windows/helper.ts", "import '../helped.js'\n"),
                                ("cli/src/lib/helped.ts", "export {}\n"), (".github/workflows/windows.yml", workflow),
-                               ("scripts/ci-plan.py", "WINDOWS_SPECS = ('cli/src/lib/ptyHost/', 'cli/src/lib/windows/')\n"),
+                               ("scripts/ci-plan.py", "WINDOWS_SPECS = ('cli/src/lib/named.spec.ts', 'cli/src/lib/windows/')\n"),
+                               ("cli/src/lib/named.spec.ts", "import { named } from './named.js'\n"
+                                                             "import { shared } from './other.spec.js'\n"),
+                               ("cli/src/lib/named.ts", "export {}\n"), ("cli/src/lib/other.spec.ts", "export {}\n"),
                                ("cli/vitest.config.ts", config),
                                ("cli/src/lib/windows/left.test.ts", "import '../left.js'\n"),
                                ("cli/src/lib/left.ts", "export {}\n"),
@@ -1196,18 +1503,55 @@ class SelectionTests(unittest.TestCase):
                                ("cli/src/lib/taken.ts", "export {}\n")]:
                 (root / path).parent.mkdir(parents=True, exist_ok=True)
                 (root / path).write_text(text)
-            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-            subprocess.run(["git", "add", "-A"], cwd=root, check=True)
-            self.assertEqual(windows_folder_spec_imports(root), {spec: {
-                "cli/src/lib/multi.ts", "cli/src/lib/mixed.ts", "cli/src/lib/effect.ts", "cli/src/loaded.ts",
-                "cli/src/lib/dynamic.ts", "cli/src/lib/actual.ts", "store/tools/script.sh"},
-                "cli/src/lib/windows/taken.check.ts": {"cli/src/lib/taken.ts"}})
+            git_fixture.init(root)
+            git_fixture.git(root, "add", "-A")
+            self.assertEqual(windows_spec_imports(root, [f"{spec}: ../../.. names no file"]), {spec: {
+                "cli/src/lib/multi.ts", "cli/src/lib/mixed.ts", "cli/src/lib/effect.ts", "cli/src/lib/windows/here.ts",
+                "cli/src/loaded.ts", "cli/src/lib/dynamic.ts", "cli/src/lib/actual.ts", "store/tools/script.sh",
+                "cli/src/lib/reexported.ts", "cli/src/lib/ticked.ts", "cli/src/lib/mocked.ts",
+                "cli/src/lib/tickMocked.ts", "cli/src/lib/doMocked.ts"},
+                "cli/src/lib/windows/taken.check.ts": {"cli/src/lib/taken.ts"},
+                "cli/src/lib/named.spec.ts": {"cli/src/lib/named.ts"}})
             # A glob the walk cannot read whole fails, rather than take no file: braces, an extglob or a group, an
             # escape, and a `**` inside a name, which picomatch reads as `*`.
             for pattern in ("src/**/*.{spec,test}.ts", "src/**/*.@(spec|test).ts", "src/**/*.(spec|test).ts",
                             "src/**/\\*.ts", "src/a**/*.ts"):
                 with self.subTest(pattern=pattern), self.assertRaises(ValueError):
                     vitest_glob(pattern)
+
+    def test_a_load_the_windows_spec_walk_cannot_read_fails_unless_allowed_exactly(self):
+        # A spec that loaded a module by a form the walk does not read (an import() of a variable), or by a path that
+        # names no file, listed nothing and passed: a change to that module planned no windows-e2e. It fails as it does
+        # in runtime_imports, unless allowed as runtime_imports reports it, and an allowed load that no longer occurs
+        # fails too. A path into node_modules is reported whether the package is installed or not, so the allow list is
+        # the same on every checkout.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            spec = "cli/src/lib/windows/a.spec.ts"
+            lines = ["const hidden = '../hidden.js'", "await import(hidden)",
+                     "const gone = new URL('../gone.ts', import.meta.url)",
+                     "const loader = new URL('../../../node_modules/tsx/dist/loader.mjs', import.meta.url)"]
+            workflow = (REPOSITORY / ".github/workflows/windows.yml").read_text()
+            for path, text in [(spec, "\n".join(lines) + "\n"), ("cli/src/lib/hidden.ts", "export {}\n"),
+                               ("cli/node_modules/tsx/dist/loader.mjs", "export {}\n"),
+                               (".github/workflows/windows.yml", workflow),
+                               ("scripts/ci-plan.py", "WINDOWS_SPECS = ('cli/src/lib/windows/',)\n"),
+                               ("cli/vitest.config.ts", "export default defineConfig({ test: { include: ['src/**/*.spec.ts'] } })\n")]:
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(text)
+            git_fixture.init(root)
+            git_fixture.git(root, "add", "-A")
+            unread = [f"{spec}: import(hidden)", f"{spec}: ../gone.ts names no file",
+                      f"{spec}: ../../../node_modules/tsx/dist/loader.mjs is an installed package's"]
+            with self.assertRaisesRegex(ValueError, re.escape(unread[0])):
+                windows_spec_imports(root)
+            for missing in unread:
+                with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, re.escape(missing)):
+                    windows_spec_imports(root, [entry for entry in unread if entry != missing])
+            self.assertEqual(windows_spec_imports(root, unread), {spec: set()})
+            for stale in (f"{spec}: import(other)", unread[0]):
+                with self.subTest(stale=stale), self.assertRaisesRegex(ValueError, re.escape(stale)):
+                    windows_spec_imports(root, [*unread, stale])
 
     def test_every_spec_windows_yml_runs_selects_windows_end_to_end(self):
         # Vitest takes each name as a filter (filterFiles): a case-insensitive substring of a test file's path from cli/,
@@ -1395,7 +1739,9 @@ class SelectionTests(unittest.TestCase):
     def test_the_planner_its_tables_and_every_suites_own_files_run_the_cross_read_scan(self):
         # process-checks' checkout is sparse, where the repository-wide scan skips: two undeclared reads slipped in so.
         # The jobs that run the planner's scripts outside planning run too (GitPlanTests).
-        for path in ("scripts/ci-plan.py", "scripts/tests/test_ci_plan.py", "scripts/record-ci-validation.py"):
+        # Its walk of the Windows specs holds scripts/windows-spec-imports.txt, which the planner loads beside it.
+        for path in ("scripts/ci-plan.py", "scripts/tests/test_ci_plan.py", "scripts/record-ci-validation.py",
+                     "scripts/windows-spec-imports.txt"):
             with self.subTest(path=path):
                 self.assertIn("cross-read-scan", planner.select([path])[0])
         # The CLI's lists the planner's tables mirror (DIAL_HOST_FILES, the CI config's exclude): the job's full-checkout
@@ -1478,7 +1824,7 @@ class SelectionTests(unittest.TestCase):
                 self.assertIn("      - uses: actions/download-artifact@v4\n        with:\n          name: ci-plan\n"
                               "          path: ${{ runner.temp }}/ci-plan\n", jobs[job])
                 self.assertIn("          CI_PLAN_PATH: ${{ runner.temp }}/ci-plan/ci-plan.json\n", jobs[job])
-        job = jobs["device-app-checks"]
+        job = dict(re.findall(r"(?m)^  ([\w-]+):\n((?:(?:    .*)?\n)+)", plain(workflow)))["device-app-checks"]
         for text in ("libwebkit2gtk-4.1-dev", "libayatana-appindicator3-dev", "librsvg2-dev",
                      "working-directory: device-app/ui", "npx vitest run", "npm run build",
                      "cargo test --locked --manifest-path device-app/src-tauri/Cargo.toml",
@@ -1492,13 +1838,13 @@ class SelectionTests(unittest.TestCase):
         self.assertLess(job.index("cargo test --locked --manifest-path device-app/src-tauri/Cargo.toml"),
                         job.index("X11 front source, live"))
         self.assertNotIn("macos", job)
-        # Every step but the checkout names its leg: a Linux step that lost its condition would run, and fail, on
+        # Every step but the checkout's three names its leg: a Linux step that lost its condition would run, and fail, on
         # Windows.
         steps = re.split(r"(?m)^      - ", job.split("\n    steps:\n", 1)[1])[1:]
         legs = [re.search(r"(?m)^(?:        )?if: runner\.os == '(\w+)'$", step) for step in steps]
         for step, leg in zip(steps, legs):
             with self.subTest(step=step.splitlines()[0]):
-                if "actions/checkout@" in step:
+                if "actions/checkout@" in step or "steps.checkout.outcome" in step:
                     self.assertIsNone(leg)
                 else:
                     self.assertIsNotNone(leg)
@@ -1671,9 +2017,10 @@ class SelectionTests(unittest.TestCase):
 
     def test_a_file_another_suite_reads_selects_that_suite(self):
         # #4033 changed the CLI's engineLaunch.ts, which Desktop's and the phone's first-task tests read; its CI ran the
-        # CLI's suite only, and main's Desktop CI went red until #4035. companions and pty import the CLI's code.
+        # CLI's suite only, and main's Desktop CI went red until #4035. companions and pty import the CLI's code, and
+        # ptyHostBackend.restart.spec.ts runs it on Windows through vi.mock.
         self.assertEqual(planner.select(["cli/src/lib/engineLaunch.ts"])[0],
-                         {"cli", "companions", "cross-read-scan", "desktop", "mobile", "pty"})
+                         {"cli", "companions", "cross-read-scan", "desktop", "mobile", "pty", "windows-e2e"})
         self.assertEqual(planner.select(["cli/src/lib/tmuxBackend.ts"])[0], {"cli", "companions", "cross-read-scan", "pty"})
         # A desktop file only the desktop reads runs the desktop alone; one the phone's and the CLI's tests read runs all.
         self.assertEqual(planner.select(["desktop/lib/widgets/pane_grid.dart"])[0], {"cross-read-scan", "desktop"})
@@ -1934,14 +2281,12 @@ class GitPlanTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.git("init", "-q")
-        self.git("config", "user.email", "fixture@example.test")
-        self.git("config", "user.name", "Fixture")
+        git_fixture.init(self.root)
         self.write("README.md", "base")
         self.base = self.commit()
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.root, stderr=subprocess.PIPE, text=True).strip()
+        return git_fixture.git(self.root, *args)
 
     def write(self, path, value="content"):
         target = self.root / path
@@ -2281,6 +2626,11 @@ class GitPlanTests(unittest.TestCase):
         counts, counts_file = "cli/src/cable/dialUsage.ts", "cli/src/cable/dialUsageFile.ts"
         stop, observed = "cli/src/deviceClaude/stop.ts", "cli/src/cable/hosts/observed.ts"
         watch = "cli/src/devices/client.ts"
+        # A card between two computers of one account (#5597): the frames, the host's cards, the home's posts, the
+        # syncs, the devices' requests, who the dial hosts are, and the lane and fleet that carry it.
+        between = ("cli/src/cable/noticeFrames.ts", "cli/src/cable/remoteNotices.ts", "cli/src/cable/noticePosts.ts",
+                   "cli/src/cable/noticeSyncs.ts", "cli/src/services/devicesNotices.ts", "cli/src/lib/accountDial.ts",
+                   "cli/src/device/deviceLink.ts", "cli/src/services/fleet.ts", "cli/src/device/deviceFleet.ts")
         # The listener's client side, which the watch's notify, the `notify` command and a stop's report ask through,
         # its path, and the `harness device` command that runs `notify`, `claude stop` and `codex stop`.
         asks, socket, device = ("cli/src/devices/listenerClient.ts", "cli/src/devices/listenerPath.ts",
@@ -2289,10 +2639,12 @@ class GitPlanTests(unittest.TestCase):
         other = "cli/src/cable/dialText.ts"
         adapter = "cli/src/cable/hosts/orca.ts"
         notify, rows, usage = "cli/e2e/deviceNotify.e2e.ts", "cli/e2e/dialNeeds.e2e.ts", "cli/e2e/dialUsage.e2e.ts"
+        across = "cli/e2e/notifyAcrossMachines.e2e.ts"
         stop_look, hardware = "cli/e2e/deviceStopLook.e2e.ts", "cli/e2e/hardwareWatch.e2e.ts"
-        for path in (planner.LINUX_E2E_CANARY, notify, rows, usage, stop_look, hardware, *planner.LINUX_E2E_ORCA_FILES,
-                     *APP_EVAL_FILES, notices, needs, devices, limits, kept, voice, command, sends, rules, mode, listener,
-                     counts, counts_file, stop, observed, watch, asks, socket, device, other, adapter):
+        for path in (planner.LINUX_E2E_CANARY, notify, rows, usage, across, stop_look, hardware,
+                     *planner.LINUX_E2E_ORCA_FILES, *APP_EVAL_FILES, notices, needs, devices, limits, kept, voice,
+                     command, sends, rules, mode, listener, counts, counts_file, stop, observed, watch, asks, socket,
+                     device, *between, other, adapter):
             self.write(path)
         self.hints({})
         self.base = self.commit()
@@ -2311,23 +2663,26 @@ class GitPlanTests(unittest.TestCase):
         # whose report reaches the devices through the listener, and observed.ts holds that stop and a yes's
         # continuation, and runs the dial app eval's files too, as the hosts' folder. The watch, the `notify` command
         # and a stop's report each reach the listener through its client side and path (the path runs the dial app
-        # eval's files too: the app eval's test has it); `harness device` runs `notify` and the stops.
+        # eval's files too: the app eval's test has it); `harness device` runs `notify` and the stops. A card between
+        # two computers is a card too: what carries it runs all four.
+        cards = (notify, rows, usage, across)
         cases = [(changed, deleted, files)
-                 for path, files in ((notices, cli(notify, rows, usage)), (needs, cli(rows)),
-                                     (devices, cli(notify, rows, usage, stop_look, hardware, *APP_EVAL_FILES)),
-                                     (limits, cli(notify, rows, usage)), (kept, cli(notify, rows, usage)),
-                                     (command, cli(notify, rows, usage)), (voice, cli(rows)), (sends, cli(rows)),
-                                     (rules, cli(rows, *APP_EVAL_FILES)), (mode, cli(notify, rows, usage, hardware)),
-                                     (listener, cli(notify, rows, usage, hardware, stop_look, *APP_EVAL_FILES)),
+                 for path, files in ((notices, cli(*cards)), (needs, cli(rows)),
+                                     (devices, cli(*cards, stop_look, hardware, *APP_EVAL_FILES)),
+                                     (limits, cli(*cards)), (kept, cli(*cards)),
+                                     (command, cli(*cards)), (voice, cli(rows)), (sends, cli(rows)),
+                                     (rules, cli(rows, *APP_EVAL_FILES)), (mode, cli(*cards, hardware)),
+                                     (listener, cli(*cards, hardware, stop_look, *APP_EVAL_FILES)),
                                      (counts, cli(usage)), (counts_file, cli(usage)), (stop, cli(stop_look)),
                                      (observed, cli(stop_look, *APP_EVAL_FILES)), (watch, cli(hardware)),
-                                     (asks, cli(notify, rows, usage, stop_look, hardware)),
-                                     (socket, cli(notify, rows, usage, stop_look, hardware, *APP_EVAL_FILES)),
-                                     (device, cli(notify, rows, usage, stop_look)))
+                                     (asks, cli(*cards, stop_look, hardware)),
+                                     (socket, cli(*cards, stop_look, hardware, *APP_EVAL_FILES)),
+                                     (device, cli(*cards, stop_look)),
+                                     *((path, cli(*cards)) for path in between))
                  for changed, deleted in (((path,), ()), ((), (path,)))]
         # Beside the PR's own files; deviceNotify, an Orca file too, once.
         cases += [((needs, "cli/e2e/a.e2e.ts"), (), cli(rows, "cli/e2e/a.e2e.ts")),
-                  ((notices, adapter), (), cli(notify, rows, usage, *planner.LINUX_E2E_ORCA_FILES, *APP_EVAL_FILES))]
+                  ((notices, adapter), (), cli(*cards, *planner.LINUX_E2E_ORCA_FILES, *APP_EVAL_FILES))]
         for changed, deleted, files in cases:
             with self.subTest(changed=changed, deleted=deleted):
                 self.git("checkout", "-q", "--detach", self.base)
@@ -2350,7 +2705,7 @@ class GitPlanTests(unittest.TestCase):
         for changed, missing in ((devices, notify), (devices, rows), (devices, usage), (needs, rows), (limits, usage),
                                  (voice, rows), (sends, rows), (counts, usage), (devices, stop_look), (mode, hardware),
                                  (stop, stop_look), (devices, hardware), (watch, hardware), (asks, hardware),
-                                 (asks, notify), (device, stop_look)):
+                                 (asks, notify), (device, stop_look), (between[1], across)):
             with self.subTest(changed=changed, missing=missing):
                 self.git("checkout", "-q", "--detach", self.base)
                 self.write(changed, "changed")
@@ -2496,8 +2851,8 @@ class GitPlanTests(unittest.TestCase):
     # planner's own scripts, tests of the scripts and a component's file.
     CI_FILES = (".github/actions/x/action.yml", ".github/workflows/other.yml", "scripts/some-tool.sh", "scripts/e2e/x.sh",
                 "Makefile", "GNUmakefile", ".github/pull_request_template.md", ".github/assets/apps/x.png",
-                "scripts/ci-plan.py", "scripts/local-checks.py", "scripts/record-ci-validation.py",
-                "scripts/tests/test_x.py", "scripts/tests/test_desktop_tests.py", "scripts/tests/desktop_vm_fixture.py",
+                "scripts/ci-plan.py", "scripts/local-checks.py", "scripts/windows-spec-imports.txt",
+                "scripts/record-ci-validation.py", "scripts/tests/test_x.py", "scripts/tests/test_desktop_tests.py", "scripts/tests/desktop_vm_fixture.py",
                 "cli/x.ts", ".gitattributes", ".gitmodules", "cli/.gitignore")
 
     def ci_files_base(self):
@@ -2534,6 +2889,15 @@ class GitPlanTests(unittest.TestCase):
         self.assertEqual((set(plan["suites"]), plan["reasons"]), planner.select(["cli/.gitignore"]))
         self.assertNotEqual(set(plan["suites"]), planner.SUITES)
 
+    def test_a_change_to_the_node_pin_runs_every_suite(self):
+        # .node-version is the Node every Node job sets up (test_node_pin.py): a new Node is every suite's to pass, and
+        # windows.yml fetches the Windows Node the install ships by it, on both legs.
+        self.ci_files_base()
+        plan = self.ci_file_plan(".node-version")
+        self.assertEqual(set(plan["suites"]), planner.SUITES)
+        self.assertEqual(plan["reasons"][".node-version"], sorted(planner.SUITES))
+        self.assertTrue(plan["e2e"]["windows_arm64"])
+
     def test_a_mode_change_under_scripts_runs_every_suite(self):
         self.ci_files_base()
         (self.root / "scripts/some-tool.sh").chmod(0o755)
@@ -2557,7 +2921,7 @@ class GitPlanTests(unittest.TestCase):
 
     def test_the_planners_own_scripts_a_scripts_test_and_a_component_file_plan_what_select_gives_them(self):
         self.ci_files_base()
-        for path in ("scripts/ci-plan.py", "scripts/local-checks.py",
+        for path in ("scripts/ci-plan.py", "scripts/local-checks.py", "scripts/windows-spec-imports.txt",
                      "scripts/tests/test_x.py", "scripts/tests/test_desktop_tests.py",
                      "scripts/tests/desktop_vm_fixture.py", ".github/pull_request_template.md",
                      ".github/assets/apps/x.png", "cli/x.ts"):
@@ -2571,6 +2935,7 @@ class GitPlanTests(unittest.TestCase):
         self.ci_files_base()
         for path, suites in (("scripts/ci-plan.py", ["cli", "cross-read-scan", "windows-e2e"]),
                              ("scripts/local-checks.py", ["cross-read-scan", "windows-e2e"]),
+                             ("scripts/windows-spec-imports.txt", ["cross-read-scan", "windows-e2e"]),
                              ("scripts/tests/test_desktop_tests.py", ["cross-read-scan", "desktop"]),
                              ("scripts/tests/desktop_vm_fixture.py", ["cross-read-scan", "desktop"]),
                              ("scripts/tests/test_x.py", []),
@@ -2589,7 +2954,8 @@ class GitPlanTests(unittest.TestCase):
                 "scripts/x": True, "scripts/e2e/ci-plan.py": True, "scripts/tests-old/x": True, "scripts/Tests/x": True,
                 "scripts/testsX/x": True, "scripts/tests": True, "Scripts/x": True, "Scripts/tests/x": True,
                 "scripts/CI-plan.py": True, "scripts/tests/x": False, "scripts/ci-plan.py": False,
-                "scripts/local-checks.py": False, "scripts/record-ci-validation.py": True,
+                "scripts/local-checks.py": False, "scripts/windows-spec-imports.txt": False,
+                "scripts/Windows-spec-imports.txt": True, "scripts/record-ci-validation.py": True,
                 "scripts/Record-ci-validation.py": True, "cli/scripts/x": False,
                 "Makefile": True, "makefile": True, "MAKEFILE": True, "GNUmakefile": True, "os/Makefile": False,
                 ".github/workflows/x.yml": True, ".github/actions/a/action.yml": True,
@@ -2644,10 +3010,10 @@ class GitPlanTests(unittest.TestCase):
         full = planner.e2e_plan(files, {"linux-e2e"}, self.root, self.base)
         # The plan keeps the files it selected: make merge-pr holds a full run to them (#5281). Vitest gets none.
         self.assertEqual((full["linux_full"], full["linux_files"], full["linux_shards"]),
-                         (True, [path.removeprefix("cli/") for path in files], 10))
+                         (True, [path.removeprefix("cli/") for path in files], 16))
         values = planner.outputs(dict(draft=False, suites=["linux-e2e"], reused={}, e2e=full))
         self.assertEqual((values["linux-e2e-full"], values["linux-e2e-files"], values["linux-e2e-shards"]),
-                         ("true", "", "[1,2,3,4,5,6,7,8,9,10]"))
+                         ("true", "", "[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]"))
         self.hints({})
         head = self.commit()
         listed = planner.e2e_plan(files[:40], {"linux-e2e"}, self.root, head)
@@ -2722,7 +3088,7 @@ class FakeEvidence:
         self.gates, self.failure, self.lookups = {}, None, []
 
     def add(self, root, sha, suites, run_id, reused=None):
-        tree = subprocess.check_output(["git", "rev-parse", f"{sha}^{{tree}}"], cwd=root, text=True).strip()
+        tree = git_fixture.git(root, "rev-parse", f"{sha}^{{tree}}")
         receipt = dict(schema=1, kind="ci-required", status="passed", source_sha=sha, source_tree=tree,
                        event="pull_request", suites=sorted(suites), reused=reused or {}, run_id=run_id, run_attempt=1)
         self.gates[sha] = dict(run_id=run_id, run_attempt=1, url=f"https://github.com/o/r/actions/runs/{run_id}",
@@ -2752,9 +3118,7 @@ class ReuseFixture(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.git("init", "-q", "-b", "main")
-        self.git("config", "user.email", "fixture@example.test")
-        self.git("config", "user.name", "Fixture")
+        git_fixture.init(self.root)
         for path in ["README.md", "docs/guide.md", "docs/images/poster.png", "mobile/lib/app.dart", "backend/src/app.ts",
                      "backend/src/types/productUsage.ts", "cli/src/a.ts", "desktop/lib/a.dart", "scripts/ci-plan.py",
                      ".github/workflows/ci.yml", "Makefile", "store/catalog.json", "cli/package-lock.json",
@@ -2764,7 +3128,7 @@ class ReuseFixture(unittest.TestCase):
         self.evidence = FakeEvidence()
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.root, stderr=subprocess.PIPE, text=True).strip()
+        return git_fixture.git(self.root, *args)
 
     def write(self, path, value):
         target = self.root / path
@@ -3456,12 +3820,10 @@ class MainPlannerTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.git("init", "-q")
-        self.git("config", "user.email", "fixture@example.test")
-        self.git("config", "user.name", "Fixture")
+        git_fixture.init(self.root)
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.root, stderr=subprocess.PIPE, text=True).strip()
+        return git_fixture.git(self.root, *args)
 
     def commit_scripts(self, planner_source):
         scripts = Path(__file__).resolve().parents[1]
@@ -3469,6 +3831,7 @@ class MainPlannerTests(unittest.TestCase):
         (self.root / "scripts/ci-plan.py").write_text(planner_source)
         (self.root / "scripts/record-ci-validation.py").write_text((scripts / "record-ci-validation.py").read_text())
         (self.root / "scripts/local-checks.py").write_text((scripts / "local-checks.py").read_text())
+        (self.root / "scripts/windows-spec-imports.txt").write_text((scripts / "windows-spec-imports.txt").read_text())
         self.git("add", "-A")
         self.git("commit", "-qm", "main")
         return self.git("rev-parse", "HEAD")
@@ -3498,13 +3861,13 @@ class CrossReadTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.git("init", "-q")
+        git_fixture.init(self.root)
         for path in ["backend/src/types/productUsage.ts", "backend/src/app.ts", "cli/src/lib/a.ts", "desktop/lib/devices/x.dart",
                      "docs/contracts/store/v1.json", "docs/guide.md", "store/catalog.json"]:
             self.write(path, "data")
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.root, stderr=subprocess.PIPE, text=True).strip()
+        return git_fixture.git(self.root, *args)
 
     def write(self, path, value):
         (self.root / path).parent.mkdir(parents=True, exist_ok=True)
@@ -3581,7 +3944,7 @@ class CrossReadTests(unittest.TestCase):
     def test_a_checkout_without_a_scanned_file_refuses_rather_than_finding_nothing(self):
         # CI's process-checks checkout is sparse: its files are listed but absent, and the scan found no read there.
         self.write("mobile/test/a_test.dart", "File('../backend/src/app.ts');")
-        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "fixture")
+        self.git("commit", "-qm", "fixture")
         self.git("sparse-checkout", "set", "--no-cone", "/backend/", "/cli/")
         with self.assertRaisesRegex(ValueError, "mobile/test/a_test.dart"):
             planner.undeclared_reads(self.root, "mobile")
@@ -3590,7 +3953,7 @@ class CrossReadTests(unittest.TestCase):
         # The refusal lands in the job summary's Markdown and the merge receipt: a path with a newline or a backtick in
         # it is not written there.
         self.write("mobile/test/café\n`x`_test.dart", "File('../backend/src/app.ts');")
-        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "fixture")
+        self.git("commit", "-qm", "fixture")
         self.git("sparse-checkout", "set", "--no-cone", "/backend/", "/cli/")
         with self.assertRaises(ValueError) as refused:
             planner.undeclared_reads(self.root, "mobile")
@@ -3623,6 +3986,51 @@ class CrossReadTests(unittest.TestCase):
         self.addCleanup(lambda: (planner.NOT_READS.clear(), planner.NOT_READS.update(original)))
         planner.NOT_READS["backend/src/fixture.test.ts"] = ("test data: owned paths", {"cli/", "desktop/"})
         self.assertEqual(planner.undeclared_reads(self.root, "backend"), [("backend/src/fixture.test.ts", "cli/src/lib/a.ts")])
+
+    def test_an_exact_entry_covers_its_own_string_and_no_other_read_of_the_folder(self):
+        # A string naming no file there (a bucket path, a temp folder's name) is trimmed to its folder; an entry naming
+        # the string itself covers it and leaves a real read of that folder's files flagged.
+        self.write("pty/src/t.rs", 'dir.join("desktop/My Harness.lnk"); let real = "desktop/lib/devices/x.dart";')
+        original = dict(planner.NOT_READS)
+        self.addCleanup(lambda: (planner.NOT_READS.clear(), planner.NOT_READS.update(original)))
+        planner.NOT_READS["pty/src/t.rs"] = ("test data: a temp folder's name", {"desktop/My"})
+        self.assertEqual(planner.undeclared_reads(self.root, "pty"), [("pty/src/t.rs", "desktop/lib/devices/x.dart")])
+
+    def test_an_exact_relative_entry_covers_its_own_string_in_its_own_file_while_no_such_file_is_here(self):
+        # #5688: a link between two pages of a scenario's own small repository, '../docs/station.md'.
+        source, link = "cli/evals/scenarios/one/scenario.json", "../docs/station.md"
+        self.write(source, f'{{"prompt": "see [the station]({link})"}}')
+        original = dict(planner.NOT_READS)
+        self.addCleanup(lambda: (planner.NOT_READS.clear(), planner.NOT_READS.update(original)))
+        self.assertEqual(planner.undeclared_reads(self.root, "cli"), [(source, "docs/")])
+        planner.NOT_READS[source] = ("test data: a file in the scenario's own repo", {"docs/", link})
+        self.assertEqual(planner.undeclared_reads(self.root, "cli"), [])
+        with self.subTest("the same string in another file"):
+            self.write("cli/evals/other.json", f'"{link}"')
+            self.assertEqual(planner.undeclared_reads(self.root, "cli"), [("cli/evals/other.json", "docs/")])
+            self.write("cli/evals/other.json", "{}")
+        for other in ("../docs/guide.md", "../docs/stations.md", "../docs/station.md/x", "../../../../docs/station.md"):
+            with self.subTest("another relative path in the same file", other=other):
+                self.write(source, f'["{link}", "{other}"]')
+                found = "docs/guide.md" if other.endswith("guide.md") else "docs/"
+                self.assertEqual(planner.undeclared_reads(self.root, "cli"), [(source, found)])
+        self.write(source, f'"{link}"')
+        with self.subTest("main's changes name the file"):
+            self.assertEqual(planner.undeclared_reads(self.root, "cli", ["docs/station.md"]), [(source, "docs/station.md")])
+        with self.subTest("the file is here"):
+            self.write("docs/station.md", "data")
+            self.assertEqual(planner.undeclared_reads(self.root, "cli"), [(source, "docs/station.md")])
+
+    def test_an_exact_relative_entry_never_covers_a_folder_that_is_here(self):
+        self.write("cli/evals/one.json", '"../docs/"')
+        original = dict(planner.NOT_READS)
+        self.addCleanup(lambda: (planner.NOT_READS.clear(), planner.NOT_READS.update(original)))
+        planner.NOT_READS["cli/evals/one.json"] = ("test data", {"../docs/"})
+        self.assertEqual(planner.undeclared_reads(self.root, "cli"), [("cli/evals/one.json", "docs/")])
+
+    def test_the_tim_moves_strings_are_declared_exactly_never_as_all_of_desktop(self):
+        self.assertEqual(planner.NOT_READS["cli/scripts/upload-install-ps1.sh"][1], {"desktop/metadata.json"})
+        self.assertEqual(planner.NOT_READS["pty/src/desktop/shortcut.rs"][1], {"desktop/My"})
 
     def test_every_cross_read_in_this_repository_is_declared(self):
         # The merge helper runs this scan too, on its own full checkout, before accepting reuse.
@@ -3707,6 +4115,7 @@ class FullCheckoutTests(unittest.TestCase):
     """The tests ci.yml's cross-read-scan job runs on a full checkout, with CROSS_READ_SCAN_REQUIRED=1."""
     NAMES = ("SelectionTests.test_every_desktop_file_the_phone_tests_read_selects_mobile",
              "SelectionTests.test_every_pro_file_the_max_builds_read_selects_max",
+             "SelectionTests.test_every_file_tims_icon_script_writes_or_reads_runs_the_firmware_checks",
              "SelectionTests.test_every_shared_file_the_eye_builds_read_selects_eye",
              "SelectionTests.test_the_maxs_hello_flip_runs_the_upload_guards_test",
              "SelectionTests.test_every_file_the_pro_sim_build_reads_selects_cli",
@@ -3718,8 +4127,9 @@ class FullCheckoutTests(unittest.TestCase):
              "SelectionTests.test_every_path_the_app_eval_covers_is_in_the_checkout",
              "SelectionTests.test_the_harness_the_app_eval_files_run_runs_them",
              "SelectionTests.test_what_the_windows_e2e_harness_imports_is_listed",
-             "SelectionTests.test_what_the_windows_folder_specs_import_runs_windows_e2e",
-             "SelectionTests.test_every_windows_folder_spec_import_listed_is_one_only_the_list_selects",
+             "SelectionTests.test_every_windows_e2e_file_says_what_it_drives",
+             "SelectionTests.test_what_the_windows_specs_import_is_listed_unless_another_rule_runs_windows_e2e",
+             "SelectionTests.test_every_module_a_windows_spec_tests_but_does_not_import_is_named",
              "SelectionTests.test_what_the_store_pipe_test_imports_is_listed",
              "SelectionTests.test_every_declared_input_exists",
              "SelectionTests.test_the_files_directories_list_harness_from_select_the_website_suite",
@@ -3787,9 +4197,12 @@ class FullCheckoutTests(unittest.TestCase):
         module = sys.modules[__name__]
         for job in ("plan", "process-checks", "required"):
             block = re.search(r"(?m)^ +sparse-checkout: \|\n((?: {12}\S+\n)+)", jobs[job])
-            self.assertIsNotNone(block, job)
+            # process-checks checks out what the head declares (#5424): its SOURCE_INPUTS["process"].
+            derived = "sparse-checkout: ${{ steps.declared.outputs.paths }}" in jobs[job]
+            self.assertTrue(block or derived, job)
+            patterns = ["/" + path for path in planner.ci.SOURCE_INPUTS["process"]] if derived else block.group(1).split()
             with tempfile.TemporaryDirectory() as sparse:
-                for pattern in block.group(1).split():
+                for pattern in patterns:
                     path = pattern.strip("/")
                     if (REPOSITORY / path).exists():
                         (Path(sparse) / path).parent.mkdir(parents=True, exist_ok=True)
@@ -3934,7 +4347,7 @@ class GitHubEvidenceTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.git("init", "-q")
+        git_fixture.init(self.root)
         tree = self.git("write-tree")
         self.onto = self.git("commit-tree", tree, "-m", "onto")
         self.main = self.git("commit-tree", tree, "-p", self.onto, "-m", "main")
@@ -3945,8 +4358,7 @@ class GitHubEvidenceTests(unittest.TestCase):
         self.evidence = planner.GitHubEvidence(self.github, self.root, self.main)
 
     def git(self, *args):
-        return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", *args],
-                                       cwd=self.root, stderr=subprocess.PIPE, text=True).strip()
+        return git_fixture.git(self.root, *args)
 
     def test_an_earlier_run_counts_only_as_a_prs_merge_of_its_head_into_a_commit_on_main(self):
         # GitHub runs a pull_request run's workflows from the merge it tested: one into another branch ran that branch's

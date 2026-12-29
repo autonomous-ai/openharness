@@ -35,11 +35,8 @@ async function answer(client: LocalClient, agentId: string, requestId: string, a
   client.send('question_response', { requestId, agentId, answers })
   return (await reply).payload as Record<string, any>
 }
-/** The digit that picks Coffee in each engine's own dialog: Claude takes it, Codex takes it then Enter. */
-async function pickInPane(daemon: IsolatedDaemon, engine: Engine, pane: string, keys: string[]): Promise<void> {
-  for (const key of keys) await daemon.tmux.run('send-keys', '-t', pane, key)
-  if (engine === 'codex' && keys[0] !== 'Escape') await daemon.tmux.run('send-keys', '-t', pane, 'Enter')
-}
+/** A key pressed in the agent's own dialog: `2` picks Coffee in both engines'. */
+const pressInPane = (daemon: IsolatedDaemon, pane: string, key: string) => daemon.tmux.run('send-keys', '-t', pane, key)
 
 describe('a question at its edges', () => {
   let daemon: IsolatedDaemon | undefined
@@ -117,7 +114,7 @@ describe('a question at its edges', () => {
     await until('the daemon to pass over the cut dialog', () => d.log().includes('cut dialog not announced · no hook question matches') || null, 30_000, 100)
     expect(client.frames.slice(since).filter(asked(agent.id))).toEqual([])
     const ended = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
-    await pickInPane(d, 'claude', agent.tmuxPane, ['Escape'])
+    await pressInPane(d, agent.tmuxPane, 'Escape')
     await ended
     expect(await d.capture(agent.tmuxPane)).toContain('(question cancelled)')
     client.close()
@@ -157,7 +154,7 @@ describe('a question at its edges', () => {
     const closedHere = client.next(closed(requestId), 30_000, 'commander_question_close')
     const closedThere = other.next(closed(requestId), 30_000, 'commander_question_close in the other window')
     const ended = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
-    await pickInPane(d, engine, agent.tmuxPane, ['2'])
+    await pressInPane(d, agent.tmuxPane, '2')
     await Promise.all([closedHere, closedThere, ended])
     expect(await d.capture(agent.tmuxPane)).toContain('you chose Coffee')
     const late = await answer(client, agent.id, requestId, { [shown.payload!.questions[0].q]: 'Tea' })
@@ -183,8 +180,7 @@ describe('a question at its edges', () => {
     expect(wins, JSON.stringify([first, second])).toHaveLength(1)
     const pane = await d.capture(agent.tmuxPane)
     expect([pane.includes('you chose Tea'), pane.includes('you chose Coffee')].filter(Boolean)).toHaveLength(1)
-    // The agent goes on: the next question is asked, and answered. (Its id is the same when the
-    // dialog is the same: ids are named from the dialog so they survive a daemon restart.)
+    // The agent goes on: the next question is asked, and answered.
     const next = a.next(asked(agent.id), 30_000, 'the next commander_question')
     a.send('message', { agentId: agent.id, content: '!ask' })
     const again = await next
@@ -203,26 +199,69 @@ describe('a question at its edges', () => {
     const shown = await question
     const gone = client.next(closed(shown.payload!.requestId), 30_000, 'commander_question_close')
     const ended = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
-    await pickInPane(d, engine, agent.tmuxPane, ['Escape'])
+    await pressInPane(d, agent.tmuxPane, 'Escape')
     await Promise.all([gone, ended])
     expect(await d.capture(agent.tmuxPane)).toContain('(question cancelled)')
     client.close()
   })
 
-  it.each(engines)('%s: still open across a daemon restart: the restarted daemon asks again, and the answer lands', async (engine) => {
+  // Harness updates itself while an agent waits (#6153). A question of Codex's is the same request after it. One of Claude
+  // Code's is another, and alerts again: a fork's is drawn word for word as its lead's, so the old answer types nothing.
+  it.each(engines)('%s: still open across a daemon restart: the restarted daemon asks again, Codex\'s under the same id, and the answer lands', async (engine) => {
     const d = await fresh()
     let client = await LocalClient.connect(d)
     const agent = await create(d, client, engine, `ask-restart-${engine}`)
     const question = client.next(asked(agent.id), 30_000, 'commander_question')
     client.send('message', { agentId: agent.id, content: '!ask' })
-    await question
+    const first = await question
     client.close()
     await d.restart()
     client = await LocalClient.connect(d)
     const again = await client.waitFor(asked(agent.id), 45_000, 'the question asked again after the restart')
+    expect(again.payload!.requestId === first.payload!.requestId).toBe(engine === 'codex')
+    if (engine === 'claude') {
+      expect((await answer(client, agent.id, first.payload!.requestId, { [first.payload!.questions[0].q]: 'Tea' })).error).toBe('STALE_QUESTION')
+      expect(await d.capture(agent.tmuxPane)).not.toContain('you chose Tea')
+    }
     const ended = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
     const result = await answer(client, agent.id, again.payload!.requestId, { [again.payload!.questions[0].q]: 'Tea' })
     expect(result.error, JSON.stringify(result)).toBeUndefined()
+    await ended
+    expect(await d.capture(agent.tmuxPane)).toContain('you chose Tea')
+    expect(new Set(client.frames.filter(asked(agent.id)).map((frame) => frame.payload?.requestId)).size).toBe(1)
+    client.close()
+  })
+
+  // Codex alone: any question of Claude Code's is another after a restart (above).
+  it('codex: asked again in the same words while the daemon was down, it is another question, and the old answer types nothing', async () => {
+    const d = await fresh()
+    let client = await LocalClient.connect(d)
+    const agent = await create(d, client, 'codex', 'ask-again-down-codex')
+    const question = client.next(asked(agent.id), 30_000, 'commander_question')
+    client.send('message', { agentId: agent.id, content: '!ask' })
+    const before = await question
+    client.close()
+    await d.stop()
+    // Answered in the terminal while nobody watches, and asked again.
+    const open = async () => /enter to submit answer/i.test(await d.capture(agent.tmuxPane))
+    await pressInPane(d, agent.tmuxPane, '2')
+    await until('the first answer to be taken', async () => (await d.capture(agent.tmuxPane)).includes('you chose Coffee') || null, 15_000, 100)
+    expect(await open()).toBe(false)
+    await d.tmux.run('send-keys', '-t', agent.tmuxPane, '-l', '!ask')
+    await d.tmux.run('send-keys', '-t', agent.tmuxPane, 'Enter')
+    await until('the question to be asked again', async () => (await open()) || null, 15_000, 100)
+    await d.start()
+    client = await LocalClient.connect(d)
+    const again = await client.waitFor(asked(agent.id), 45_000, 'the second question after the restart')
+    const q = again.payload!.questions[0].q as string
+    expect(q).toBe(before.payload!.questions[0].q)
+    expect(again.payload!.requestId).not.toBe(before.payload!.requestId)
+    // The answer to the one before types nothing into it, and its own goes in.
+    expect((await answer(client, agent.id, before.payload!.requestId, { [q]: 'Tea' })).error).toBe('STALE_QUESTION')
+    expect(await open()).toBe(true)
+    expect(await d.capture(agent.tmuxPane)).not.toContain('you chose Tea')
+    const ended = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
+    expect((await answer(client, agent.id, again.payload!.requestId, { [q]: 'Tea' })).error).toBeUndefined()
     await ended
     expect(await d.capture(agent.tmuxPane)).toContain('you chose Tea')
     client.close()

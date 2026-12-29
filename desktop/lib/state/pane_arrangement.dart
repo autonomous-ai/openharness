@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'desk_sync.dart' show deskMaxArrangedTiles;
+
 enum PaneResizeAxis { x, y }
 
 /// Which edge of a pane another pane lands on.
@@ -43,6 +45,10 @@ PaneSide? paneSideAt(Offset local, Size size) {
 
 /// Normalized rectangles preserve the preset's topology while its dividers
 /// move. They describe slots, not sessions, so moving agents keeps their sizes.
+///
+/// None holds more than [deskMaxArrangedTiles] tiles: past that a tab is Main
+/// left or List and nothing is sized by hand (#5612), so a split or an edge
+/// drop that would make one is refused and a saved one is not read.
 class PaneArrangement {
   PaneArrangement(Iterable<Rect> tiles) : tiles = List.unmodifiable(tiles);
   final List<Rect> tiles;
@@ -143,7 +149,11 @@ class PaneArrangement {
     PaneResizeAxis axis, {
     required Size minimum,
   }) {
-    if (index < 0 || index >= tiles.length || tiles.length >= 64) return null;
+    if (index < 0 ||
+        index >= tiles.length ||
+        tiles.length >= deskMaxArrangedTiles) {
+      return null;
+    }
     final x = axis == PaneResizeAxis.x;
     var layout = tiles;
     var tile = layout[index];
@@ -421,7 +431,11 @@ class PaneArrangement {
   ];
 
   static PaneArrangement? fromJson(Object? value) {
-    if (value is! List || value.length < 2 || value.length > 64) return null;
+    if (value is! List ||
+        value.length < 2 ||
+        value.length > deskMaxArrangedTiles) {
+      return null;
+    }
     final tiles = <Rect>[];
     for (final item in value) {
       if (item is! List ||

@@ -35,17 +35,13 @@
 #include "esp_task_wdt.h"
 #include "task_stacks.h"
 
-// The hello's board, whether it offers the update path, and whether it has the Inbox mode (the `screen` setting, and the
-// `clock` and `recents` frames it reads); another device that builds this file sets all three (Harness Max:
-// CABLE_BOARD="max", CABLE_HELLO_OTA=1, CABLE_SCREEN_MODES=0). The Pro's build sets none.
+// The hello's board and whether it offers the update path; another device that builds this file sets them (Harness
+// Max: CABLE_BOARD="max", CABLE_HELLO_OTA=1). The Pro's build sets neither.
 #ifndef CABLE_BOARD
 #define CABLE_BOARD "pro"
 #endif
 #ifndef CABLE_HELLO_OTA
 #define CABLE_HELLO_OTA 1
-#endif
-#ifndef CABLE_SCREEN_MODES
-#define CABLE_SCREEN_MODES 1
 #endif
 
 static const char *TAG = "pro_cable";
@@ -146,19 +142,24 @@ static const char *cut_of(const cJSON *o, const char *key, char *buf, size_t cap
 
 // ── outbound ────────────────────────────────────────────────────────────────────────────────────────
 
-// Serialise and send. Takes ownership of `root`, so an early return cannot leak a tree.
-static bool send_json_with(cJSON *root, bool wait)
+// Serialise and send with `send`, one of cable_link's kinds. Takes ownership of `root`, so an early return cannot leak a tree.
+static bool send_json_with(cJSON *root, bool (*send)(uint8_t, const uint8_t *, size_t))
 {
     if (!root) return false;
     char *text = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     if (!text) return false;
-    const bool ok = wait ? cable_link_send(CABLE_TYPE_JSON, (const uint8_t *)text, strlen(text))
-                         : cable_link_send_nowait(CABLE_TYPE_JSON, (const uint8_t *)text, strlen(text));
+    const bool ok = send(CABLE_TYPE_JSON, (const uint8_t *)text, strlen(text));
     cJSON_free(text);
     return ok;
 }
-static bool send_json(cJSON *root) { return send_json_with(root, true); }
+// A reply the daemon waits on or a person's action: never shed (cable_link.h).
+static bool send_json(cJSON *root) { return send_json_with(root, cable_link_send); }
+// A re-ask the device makes again, or a read receipt: never waits, and may be shed for a reply the daemon waits on
+// (#5472, #5475). False: dropped, never shown as not sent.
+static bool send_update(cJSON *root) { return send_json_with(root, cable_link_send_update); }
+// The voice sender's messages go on its own path, with its PCM, so none overtakes another (#5475).
+static bool send_voice_json(cJSON *root) { return send_json_with(root, cable_link_send_voice); }
 
 static cJSON *msg(const char *t)
 {
@@ -197,8 +198,7 @@ const char *pro_cable_fw_version(void)
 // The app's per-device card (Sound, Brightness, Voice language). The wire brightness is a percent, like the round
 // dial's; NVS and the panel keep 0..255. The round-only fields are fixed: the app parses the object only when every key
 // is present, and a set that names one of them differently is refused. face is the glass, in pixels across (HT_WIDTH:
-// the Pro's 720, a Max's 1920), for the app's facts line; no host sets it. screen (the Pro's alone) is the stored mode,
-// "pets" or "inbox", which the menu shows and sets only while a device reports it.
+// the Pro's 720, a Max's 1920), for the app's facts line; no host sets it.
 static int bright_pct(void) { return (config_load_brightness() * 100 + 127) / 255; }
 
 static bool msg_settings(cJSON **root)
@@ -214,9 +214,7 @@ static bool msg_settings(cJSON **root)
                            cJSON_AddBoolToObject(o, "muted", config_load_muted()) &&
                            cJSON_AddBoolToObject(o, "quiet", false) && cJSON_AddBoolToObject(o, "straightTitle", false) &&
                            cJSON_AddBoolToObject(o, "focusFace", false) && cJSON_AddBoolToObject(o, "scrollReversed", false) &&
-                           cJSON_AddBoolToObject(o, "round", false) &&
-                           (!CABLE_SCREEN_MODES ||
-                            cJSON_AddStringToObject(o, "screen", config_load_screen() ? "inbox" : "pets")));
+                           cJSON_AddBoolToObject(o, "round", false));
 }
 
 // Absent means unchanged. The whole set is checked before any of it is applied.
@@ -239,11 +237,6 @@ static void handle_settings_set(const cJSON *p)
     const cJSON *lang = cJSON_GetObjectItemCaseSensitive(p, "voiceLang");
     if (cJSON_IsString(lang) && (!lang->valuestring || !lang->valuestring[0] || strlen(lang->valuestring) >= CFG_VLANG_MAX))
         error = "Language code is not valid.";
-#if CABLE_SCREEN_MODES
-    // "pets" or "inbox"; any other value is ignored, so a later app's new mode refuses nothing else in the set.
-    const char *screen = str_of(p, "screen");
-    const int inbox = !screen ? -1 : !strcmp(screen, "inbox") ? 1 : !strcmp(screen, "pets") ? 0 : -1;
-#endif
     if (!error) {
         if (cJSON_IsNumber(bright)) {
             const double pct = bright->valuedouble < 0 ? 0 : bright->valuedouble > 100 ? 100 : bright->valuedouble;
@@ -253,13 +246,6 @@ static void handle_settings_set(const cJSON *p)
         }
         if (cJSON_IsBool(muted) && !config_save_muted(cJSON_IsTrue(muted))) error = "Could not save.";
         if (cJSON_IsString(lang) && !config_save_voicelang(lang->valuestring)) error = "Could not save.";
-#if CABLE_SCREEN_MODES
-        // Saved first: a mode the Pro shows is the one it reports, and the one it boots in.
-        if (inbox >= 0) {
-            if (config_save_screen((uint8_t)inbox)) pro_app_screen(inbox);
-            else error = "Could not save.";
-        }
-#endif
     }
     ESP_LOGI(TAG, "settings.set ok=%d muted=%d", error == NULL, (int)config_load_muted());
     cJSON *root = msg("settings.state");
@@ -293,10 +279,12 @@ static void send_hello(void)
     msg_string(&root, "mac", mac);
     msg_settings(&root);
     msg_string(&root, "needs", "v1");
-    if (CABLE_SCREEN_MODES) {
-        msg_string(&root, "clock", "v1");
-        msg_string(&root, "recents", "v1");
-    }
+    msg_string(&root, "needsPick", "v1");   // the card draws a menu row's choices and sends needs.pick (#5326)
+    msg_string(&root, "needsRows", "v1");   // holds HT_NEEDS_MAX rows, a list in several frames (#5826)
+    msg_string(&root, "needsAge", "v1");    // a row's ageS may pass a day, to 99: the card and Notices show it (#5735)
+    msg_string(&root, "clock", "v1");
+    msg_string(&root, "wake", "v1");
+    msg_string(&root, "glass", "v1");   // dark only after `sleep`, the button's hold or the locked minute (#5553)
     send_json(root);
 }
 
@@ -357,7 +345,7 @@ bool pro_cable_needs_text(const char *id)
     if (!supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT) || !id || !id[0] || !row_fits(id)) return false;
     cJSON *root = msg("needs.text");
     msg_string(&root, "id", id);
-    return send_json(root);
+    return send_update(root);   // asked again by its own retry
 }
 
 bool pro_cable_needs_ignore_supported(void) { return supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_IGNORE); }
@@ -368,6 +356,33 @@ bool pro_cable_needs_ignore(const char *id)
     cJSON *root = msg("needs.ignore");
     msg_string(&root, "id", id);
     return send_json(root);
+}
+
+bool pro_cable_needs_pick(const char *id, const char *key)
+{
+    bool known = false;
+    for (int k = 0; key && k < HT_PICK_KEYS; k++) known |= !strcmp(key, ht_need_keys[k]);
+    if (!supports(CABLE_FEATURE_NEEDS) || !id || !id[0] || !row_fits(id) || !known) return false;
+    cJSON *root = msg("needs.pick");
+    msg_string(&root, "id", id);
+    msg_string(&root, "key", key);
+    return send_json(root);
+}
+
+// One of the pet's two asks (#5643) by its wire name, else NULL.
+static const char *ask_name(const char *ask)
+{
+    return ask && (!strcmp(ask, "status") || !strcmp(ask, "needs")) ? ask : NULL;
+}
+static bool agent_fits(const char *id) { return id && id[0] && strnlen(id, ID_MAX) < ID_MAX; }
+
+bool pro_cable_ask(const char *agent_id, const char *ask)
+{
+    if (!atomic_load(&s_session) || !supports(CABLE_FEATURE_ASK) || !agent_fits(agent_id) || !ask_name(ask)) return false;
+    cJSON *root = msg("ask");
+    msg_string(&root, "agentId", agent_id);
+    msg_string(&root, "ask", ask);
+    return send_json(root);   // a person's action: never shed
 }
 
 bool pro_cable_send_app_pick(const char *app)
@@ -395,7 +410,7 @@ bool pro_cable_request_library(int offset, uint32_t request)
     cJSON *root = msg("player.library.get");
     msg_number(&root, "offset", offset);
     msg_number(&root, "request", request);
-    return send_json_with(root, false);   // from the render task: a request not sent is asked for again by the sweep
+    return send_json_with(root, cable_link_send_nowait);   // a request not sent is asked for again by the sweep
 }
 
 static void remember_upload(const char *upload_id)
@@ -412,7 +427,7 @@ static bool upload_matches(const char *upload_id)
     if (!upload_id) return true;
     bool same = false;
     if (s_upload_lock && xSemaphoreTake(s_upload_lock, portMAX_DELAY) == pdTRUE) {
-        same = !strcmp(upload_id, s_upload);
+        same = s_upload[0] && !strcmp(upload_id, s_upload);   // none open: no named reply is its
         xSemaphoreGive(s_upload_lock);
     }
     return same;
@@ -430,36 +445,48 @@ bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_ra
     msg_number(&root, "sr", sample_rate);
     msg_string(&root, "uploadId", upload_id);
     if (reply_id && reply_id[0]) msg_string(&root, "replyId", reply_id);
-    return send_json(root);
+    return send_voice_json(root);
 }
 
 bool pro_cable_voice_pcm(const uint8_t *pcm, size_t len)
 {
-    return cable_link_send(CABLE_TYPE_PCM, pcm, len);
+    return cable_link_send_voice(CABLE_TYPE_PCM, pcm, len);
 }
 
 bool pro_cable_voice_end(const char *upload_id)
 {
     cJSON *root = msg("voice.end");
     msg_string(&root, "uploadId", upload_id ? upload_id : "");
-    return send_json(root);
+    return send_voice_json(root);
+}
+
+// A discarded upload is the open one no more: its late replies are dropped (#5666). One that is not the open one (an
+// older clip's cancel) leaves it.
+static void forget_upload(const char *upload_id)
+{
+    if (!s_upload_lock || !upload_id || !upload_id[0]) return;
+    xSemaphoreTake(s_upload_lock, portMAX_DELAY);
+    if (!strcmp(s_upload, upload_id)) s_upload[0] = 0;
+    xSemaphoreGive(s_upload_lock);
 }
 
 bool pro_cable_voice_abort(const char *upload_id, const char *why)
 {
+    forget_upload(upload_id);
     cJSON *root = msg("voice.abort");
     if (why && why[0]) msg_string(&root, "why", why);
     msg_string(&root, "uploadId", upload_id ? upload_id : "");
-    return send_json(root);
+    return send_voice_json(root);
 }
 
 bool pro_cable_voice_cancel(const char *upload_id)
 {
     if (!upload_id || !upload_id[0]) return false;
+    forget_upload(upload_id);
     cJSON *root = msg("voice.abort");
     msg_string(&root, "uploadId", upload_id);
     msg_string(&root, "why", "discarded");
-    return send_json(root);
+    return send_voice_json(root);
 }
 
 bool pro_cable_connected(void) { return atomic_load(&s_session); }
@@ -830,7 +857,7 @@ bool pro_cable_send_notif_read(const char *agent_id, const char *read_token)
     cJSON *root = msg("notif.read");
     msg_string(&root, "agentId", agent_id);
     msg_string(&root, "readToken", read_token);
-    return send_json(root);
+    return send_update(root);   // a read receipt, no person's action
 }
 
 // notif.replace {items:[{agentId, name, machine, summary, question, readToken?}]}: the whole unread list. The rows point into
@@ -899,21 +926,54 @@ static bool need_text(const cJSON *row, const char *key, char *out, size_t cap, 
     return true;
 }
 
-// `needs` {total, items}: the whole list, replaced on arrival. A list that is not an array keeps the Pro's rows, as every
+// An `m` row's `opts` (cable.md needs.pick): 1..3 choices, each a key of ht_need_keys and a label of 1..41 B, into
+// `row`. Any other shape is no menu: false, nothing kept, and the row stays the pane row it is without them.
+static bool need_opts(const cJSON *it, ht_need_t *row)
+{
+    const cJSON *opts = cJSON_GetObjectItemCaseSensitive(it, "opts"), *o = NULL;
+    const int count = cJSON_IsArray(opts) ? cJSON_GetArraySize(opts) : 0;
+    if (count < 1 || count > HT_NEED_OPTS) return false;
+    cJSON_ArrayForEach(o, opts) {
+        ht_need_opt_t *opt = &row->opt[row->opts];
+        const char *key = str_of(o, "key");
+        int k = 0;
+        while (k < HT_PICK_KEYS && (!key || strcmp(key, ht_need_keys[k]))) k++;
+        if (k == HT_PICK_KEYS || !need_text(o, "label", opt->label, sizeof opt->label, true)) {
+            memset(row->opt, 0, sizeof row->opt);
+            row->opts = 0;
+            return false;
+        }
+        opt->key = (uint8_t)k;
+        row->opts++;
+    }
+    return true;
+}
+
+// The `needs` list its frames are building, by its number; -1: none.
+static int s_needs_list = -1;
+
+// `needs` {items}: the whole list, replaced on arrival. A list that is not an array keeps the Pro's rows, as every
 // other malformed list does.
 static void handle_needs(const cJSON *p)
 {
     const cJSON *items = cJSON_GetObjectItemCaseSensitive(p, "items"), *it = NULL;
     if (!supports(CABLE_FEATURE_NEEDS) || !cJSON_IsArray(items)) return;
-    static ht_need_t rows[HT_NEEDS_MAX];   // static: too much for the cable_link task's 1 KB frame
-    const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
-    int n = 0;
+    static EXT_RAM_BSS_ATTR ht_need_t rows[HT_NEEDS_MAX];   // 10.6 KB: too much for a stack, or for internal RAM
+    // A list of more rows than a frame holds comes in several (#5826): each names its list and its first row's place, and
+    // all but the last say `more`. The rows shown stay until the last lands. One of another list, or after a lost one, is
+    // left out, and so is all that follows it.
+    static int seen, n;   // the items read of this list, and the rows kept of them
+    const cJSON *at = cJSON_GetObjectItemCaseSensitive(p, "offset"), *of = cJSON_GetObjectItemCaseSensitive(p, "list");
+    const int offset = cJSON_IsNumber(at) ? at->valueint : 0, list = cJSON_IsNumber(of) ? of->valueint : 0;
+    if (!offset) { seen = n = 0; s_needs_list = list; }
+    else if (list != s_needs_list || offset != seen) { s_needs_list = -1; return; }
+    seen += cJSON_GetArraySize(items);
     cJSON_ArrayForEach(it, items) {
         if (n >= HT_NEEDS_MAX) break;
         ht_need_t *row = &rows[n];
         memset(row, 0, sizeof *row);
-        // Nothing shows the machine, but a row whose `ageS` is not 0..86400 or whose `machine` does not fit is malformed
-        // and dropped whole, as the round's.
+        // Nothing shows the machine, but a row whose `ageS` is not 0..99 days (needsAge, #5735) or whose `machine` does
+        // not fit is malformed and dropped whole, as the round's.
         const cJSON *age = cJSON_GetObjectItemCaseSensitive(it, "ageS");
         const char *kind = str_of(it, "kind");
         if (!need_text(it, "id", row->id, sizeof row->id, true) ||
@@ -923,29 +983,28 @@ static void handle_needs(const cJSON *p)
             !need_text(it, "engine", row->engine, sizeof row->engine, false) ||
             !need_text(it, "text", row->text, sizeof row->text, true) ||
             !need_text(it, "where", row->where, sizeof row->where, false) || !kind ||
-            !cJSON_IsNumber(age) || !(age->valuedouble >= 0 && age->valuedouble <= 86400)) continue;
+            !cJSON_IsNumber(age) || !(age->valuedouble >= 0 && age->valuedouble <= HT_NEEDS_AGE_MAX_S)) continue;
+        row->age_s = (uint32_t)age->valuedouble;
         if (!strcmp(kind, "card")) row->kind = HT_NEED_CARD;
         else if (!strcmp(kind, "wait")) row->kind = HT_NEED_WAIT;
         else if (!strcmp(kind, "pane")) row->kind = HT_NEED_PANE;
         else continue;
         // An unknown letter is a button of a later daemon's.
+        bool menu = false;
         for (const char *act = str_of(it, "act"); act && *act; act++) {
             if (*act == 'v') row->act |= HT_NEED_VOICE;
             else if (*act == 'c') row->act |= HT_NEED_CLARIFY;
+            else if (*act == 'm') menu = true;
         }
+        // `m`: Claude Code's usage-limit menu, a pane row (#5326). Its choices are drawn only when they came whole.
+        if (menu && row->kind == HT_NEED_PANE && need_opts(it, row)) row->act |= HT_NEED_PICK;
         row->ring = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "ring"));
         row->take = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "take"));
-        row->age_s = (uint32_t)age->valuedouble;
-        row->got_ms = now_ms;
-        // `app` is optional (an old daemon sends none); one that does not fit is "", never cut: a cut id names another app.
-        const char *app = str_of(it, "app");
-        if (app && strlen(app) < sizeof row->app) strcpy(row->app, app);
         n++;
     }
-    // As the round's: a whole number 0..999; absent, negative, NaN or not a number is 0.
-    const cJSON *total = cJSON_GetObjectItemCaseSensitive(p, "total");
-    const double t = cJSON_IsNumber(total) ? total->valuedouble : 0;
-    pro_app_needs(rows, n, !(t > 0) ? 0 : t > 999 ? 999 : (int)t);
+    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "more"))) return;
+    s_needs_list = -1;
+    pro_app_needs(rows, n);
 }
 
 // `needs.text` {id, text}: a card's whole text. One that was cut would ask something else, so it is dropped whole.
@@ -967,6 +1026,15 @@ static void handle_clarify_result(const cJSON *p)
         !request || !request[0] || strlen(request) >= sizeof ((ht_needs_t *)0)->request) return;
     if (message && strlen(message) >= sizeof ((ht_needs_t *)0)->line) message = NULL;
     pro_app_clarify_result(id, request, cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "ok")), message);
+}
+
+// `ask.done` {agentId, ask, ok} (#5643): the answer to one of the pet's asks, whole or not at all.
+static void handle_ask_done(const cJSON *p)
+{
+    const char *agent = str_of(p, "agentId"), *ask = ask_name(str_of(p, "ask"));
+    const cJSON *ok = cJSON_GetObjectItemCaseSensitive(p, "ok");
+    if (!agent_fits(agent) || !ask || !cJSON_IsBool(ok)) { s_bad++; return; }
+    pro_app_ask_done(agent, ask, cJSON_IsTrue(ok));
 }
 
 // ── the player library ──────────────────────────────────────────────────────────────────────────────
@@ -1046,11 +1114,11 @@ static void handle_context(const cJSON *p)
                     cut_of(p, "engine", engine, sizeof engine) ? engine : "");
 }
 
-#if CABLE_SCREEN_MODES
-// ── the Inbox mode's frames (cable.md section 2: `clock` and `recents`) ──────────────────────────────
+// ── the wall clock (cable.md section 2: `clock`) ─────────────────────────────────────────────────
 
-// `clock` {epochS, offsetMin, h24}: the computer's wall clock, taken whole or not at all. A wrong hour on StandBy would be
-// shown as true; none keeps the last one (or no StandBy before the first). A drop names the first field that failed.
+// `clock` {epochS, offsetMin, h24}: the computer's wall clock, taken whole or not at all. The rest screen shows it: a wrong
+// time would be shown as true, so a dropped frame keeps the last one (or none before the first). h24 is checked though the Pro
+// always shows 24-hour time: a frame wrong anywhere is not believed. A drop names the first field that failed.
 static void handle_clock(const cJSON *p)
 {
     double epoch = 0, offset = 0;
@@ -1060,42 +1128,8 @@ static void handle_clock(const cJSON *p)
                       : !cJSON_IsBool(h24)                                 ? "h24"
                                                                            : NULL;
     if (bad) { ESP_LOGI(TAG, "clock dropped: %s", bad); return; }
-    pro_app_wall((uint32_t)epoch, (int)offset, cJSON_IsTrue(h24));
+    pro_app_wall((uint32_t)epoch, (int)offset);
 }
-
-// `recents` {items:[{id, name, engine, host, state, ageS}]}: Talk's Recents, newest first, the whole list replaced. An
-// item whose id is missing or too long is dropped (a cut id names another agent) and the rest are kept; a name or an
-// engine too long is cut on a character; a host that does not fit is "" (a cut app id names another app). A list that is
-// not an array keeps the last one, and its line names the field, as a dropped clock's does.
-static void handle_recents(const cJSON *p)
-{
-    const cJSON *items = cJSON_GetObjectItemCaseSensitive(p, "items"), *it = NULL;
-    if (!cJSON_IsArray(items)) { ESP_LOGI(TAG, "recents dropped: items"); return; }
-    static pod_talked_t rows[POD_TALKED_MAX];   // static: over the cable_link task's 1 KB frame
-    static const char *const states[] = {"needs", "working", "done", "idle"};   // pod_talked_state_t's order
-    _Static_assert(sizeof states / sizeof states[0] == POD_TALKED_IDLE + 1, "a word for each pod_talked_state_t");
-    int n = 0;
-    cJSON_ArrayForEach(it, items) {
-        if (n >= POD_TALKED_MAX) break;
-        pod_talked_t *row = &rows[n];
-        memset(row, 0, sizeof *row);
-        if (!need_text(it, "id", row->id, sizeof row->id, true)) continue;
-        cut_of(it, "name", row->name, sizeof row->name);
-        cut_of(it, "engine", row->engine, sizeof row->engine);
-        const char *host = str_of(it, "host");
-        if (host && strlen(host) < sizeof row->app) strcpy(row->app, host);
-        // A state a later daemon adds reads as idle: the row still lets the person talk to its agent.
-        const char *state = str_of(it, "state");
-        row->state = POD_TALKED_IDLE;
-        for (unsigned s = 0; state && s < sizeof states / sizeof states[0]; s++)
-            if (!strcmp(state, states[s])) row->state = (pod_talked_state_t)s;
-        n++;
-    }
-    pro_app_talked(rows, n);
-    const int dropped = cJSON_GetArraySize(items) - n;   // past 10 as well; how many, never which
-    if (dropped > 0) ESP_LOGI(TAG, "recents: %d kept · %d dropped", n, dropped);
-}
-#endif
 
 // ── voice replies ───────────────────────────────────────────────────────────────────────────────────
 
@@ -1110,14 +1144,22 @@ static void handle_voice_transcript(const char *agent_id, const cJSON *p)
         msg_string(&root, "agentId", agent_id);
         send_json(root);
     }
-    pro_app_voice_result(PRO_VOICE_OK, agent_id ? agent_id : "");
+    pro_app_voice_result(PRO_VOICE_OK, agent_id ? agent_id : "", str_of(p, "uploadId"));
 }
 
 static void handle_voice_error(const cJSON *p)
 {
     if (!upload_matches(str_of(p, "uploadId"))) return;
     const char *message = cut_of(p, "message", s_verb, sizeof s_verb);
-    pro_app_voice_result(PRO_VOICE_ERROR, message ? message : "");
+    pro_app_voice_result(PRO_VOICE_ERROR, message ? message : "", str_of(p, "uploadId"));
+}
+
+// A toast with no words has nothing to show: refused and counted.
+static void handle_toast(const cJSON *p)
+{
+    const char *text = cut_of(p, "text", s_verb, sizeof s_verb);
+    if (!text || !text[0]) { s_bad++; return; }
+    pro_app_toast(text);
 }
 
 // ── session ─────────────────────────────────────────────────────────────────────────────────────────
@@ -1128,6 +1170,7 @@ static void session_up(const cJSON *p)
     // On every welcome, the keepalive one too: a daemon that restarted inside the silence window may say otherwise now.
     pro_app_apps_switch(supports(CABLE_FEATURE_APPS_SWITCH));
     pro_app_needs_on(supports(CABLE_FEATURE_NEEDS), supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT));
+    pro_app_asks_on(supports(CABLE_FEATURE_ASK));
     const cJSON *machine = p ? cJSON_GetObjectItemCaseSensitive(p, "machine") : NULL;
     const char *name = str_of(machine, "name");
     copy_cut(s_machine_name, sizeof s_machine_name, name ? name : "Machine");
@@ -1160,11 +1203,6 @@ static void session_up(const cJSON *p)
     s_agents_torn = false;
     s_agent_count = 0;
     atomic_store(&s_lib_requested, false);
-#if CABLE_SCREEN_MODES
-    // Recents are the session's: this daemon sends its own at session up, and an older one none, so a tap never sends
-    // voice to an agent of the last session. The wall clock stays: the time is the same on any computer.
-    pro_app_talked(NULL, 0);
-#endif
     // The same computer back inside the hold: pro_app would read another link-up as a new host and empty the app ring.
     // It relinks instead, asking again for the library whose request the unplug dropped.
     if (!s_shown || moved) pro_app_link(true, s_machine_name);
@@ -1189,6 +1227,7 @@ static void link_down(const char *why)
     atomic_store(&s_lib_requested, false);
     s_agents_building = false;
     s_agents_torn = false;
+    s_needs_list = -1;
     s_seq_last = -1;
     s_seq_on = false;
     s_forgotten = false;
@@ -1231,7 +1270,7 @@ static void handle_message(const cJSON *root)
     if (!strcmp(t, "agents.begin")) { s_agent_count = 0; s_agents_building = true; s_agents_gaps = s_seq_gaps; return; }
     if (!strcmp(t, "agent")) { handle_agent(p); return; }
     if (!strcmp(t, "agents.end")) { handle_agents_end(p); return; }
-    if (!strcmp(t, "agent.updated")) { send_json(msg("agents.list")); return; }   // cheapest correct answer: re-ask
+    if (!strcmp(t, "agent.updated")) { send_update(msg("agents.list")); return; }   // cheapest correct answer: re-ask
     if (!strcmp(t, "machines.begin")) { cable_machines_begin(&s_machines); return; }
     if (!strcmp(t, "machine")) { stage_machine(p); return; }
     if (!strcmp(t, "machines.end")) { handle_machines_end(p); return; }
@@ -1246,10 +1285,11 @@ static void handle_message(const cJSON *root)
     if (!strcmp(t, "needs")) { handle_needs(p); return; }
     if (!strcmp(t, "needs.text")) { handle_needs_text(p); return; }
     if (!strcmp(t, "clarify.result")) { handle_clarify_result(p); return; }
-#if CABLE_SCREEN_MODES
+    if (!strcmp(t, "ask.done")) { handle_ask_done(p); return; }
     if (!strcmp(t, "clock")) { handle_clock(p); return; }
-    if (!strcmp(t, "recents")) { handle_recents(p); return; }
-#endif
+    if (!strcmp(t, "wake")) { pro_app_host_wake(); return; }
+    if (!strcmp(t, "sleep")) { pro_app_host_sleep(); return; }
+    if (!strcmp(t, "toast")) { handle_toast(p); return; }
 
     if (!strcmp(t, "fw.offer")) {
         // A missing or mistyped field becomes NULL/0, which fw_update refuses (and answers with fw.error).
@@ -1293,13 +1333,13 @@ static void handle_message(const cJSON *root)
     }
 
     // Everything else the round dial uses (carry, draft, form, visit, workspace, selection, metrics,
-    // models, speech, toast, wifi...). Counted, never fatal.
+    // models, speech, wifi...). Counted, never fatal.
     s_unknown++;
     ESP_LOGD(TAG, "unhandled message '%s'", t);
 }
 
-// A refused frame's type for its measure line (the guard's or cJSON's refusal), from the first 32 bytes only: `{"t":"recents"` or `{"t":"clock"` as the
-// daemon writes them (`t` first), else "other". Never the frame's own words: the line carries no name, id or text.
+// A refused frame's type for its measure line (the guard's or cJSON's refusal), from the first 32 bytes only: `{"t":"clock"` as the
+// daemon writes it (`t` first), else "other". Never the frame's own words: the line carries no name, id or text.
 static const char *refused_type(const uint8_t *payload, size_t payload_len)
 {
     static const char head[] = "{\"t\":\"";
@@ -1308,7 +1348,6 @@ static const char *refused_type(const uint8_t *payload, size_t payload_len)
     const uint8_t *name = payload + h, *quote = memchr(name, '"', n - h);
     if (!quote) return "other";
     const size_t len = (size_t)(quote - name);
-    if (len == 7 && !memcmp(name, "recents", 7)) return "recents";
     if (len == 5 && !memcmp(name, "clock", 5)) return "clock";
     return "other";
 }
@@ -1333,7 +1372,7 @@ void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, s
     cable_guard_why_t why;
     if (!cable_json_guard(payload, payload_len, &why)) {
         s_bad++;
-        ESP_LOGW(TAG, "frame refused by the guard: %s · %s · %u B", refused_type(payload, payload_len),
+        ESP_LOGW(TAG, "frame refused by the guard: %s, %s, %u B", refused_type(payload, payload_len),
                  cable_guard_why_name(why), (unsigned)payload_len);
         return;
     }
@@ -1346,7 +1385,7 @@ void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, s
     }
     if (!root) {
         s_bad++;
-        ESP_LOGW(TAG, "frame did not parse: %s · %u B", refused_type(payload, payload_len), (unsigned)payload_len);
+        ESP_LOGW(TAG, "frame did not parse: %s, %u B", refused_type(payload, payload_len), (unsigned)payload_len);
         return;
     }
     s_last_rx_us = esp_timer_get_time();
@@ -1384,8 +1423,8 @@ static void link_resync(void)
         }
         send_json(m);
     } else {   // a daemon that predates `resync`: the old refresh
-        send_json(msg("swarms.list"));
-        send_json(msg("agents.list"));
+        send_update(msg("swarms.list"));
+        send_update(msg("agents.list"));
     }
     s_lost_from = -1;
 }
@@ -1423,6 +1462,7 @@ void pro_cable_tick(void *ctx)
     last_words_phase(LW_CABLE, fw_update_active() ? "ota" : "cable.read");
     last_words_rx((uint32_t)(s_last_rx_us / 1000));
     fw_update_tick((uint32_t)(esp_timer_get_time() / 1000));
+    config_store_tick();   // a brightness held back by its bound, once its second is up (#5477)
     link_resync();
     replug_tick(esp_timer_get_time());
     const int64_t now = esp_timer_get_time();

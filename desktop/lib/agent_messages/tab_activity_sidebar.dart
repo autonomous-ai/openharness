@@ -10,6 +10,7 @@ import '../shared/theme/app_icons.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/widgets/skeleton.dart';
 import '../state/app_state.dart';
+import '../state/harness_activity.dart';
 import '../widgets/desktop_chrome.dart';
 import 'shared_tab_errors.dart';
 import 'shared_tab_placement.dart' show plainSharedText, shortSharedText;
@@ -483,8 +484,7 @@ class _TabActivitySidebarState extends State<TabActivitySidebar> {
     };
     return {
       for (final (m, a) in keys)
-        if (app.machineStates[m]?.processingAgentIds.contains(a) == true)
-          '$m/$a',
+        if (tabMemberActivity(app, m, a) == HarnessActivity.working) '$m/$a',
     };
   }
 
@@ -586,9 +586,9 @@ class _TabActivitySidebarState extends State<TabActivitySidebar> {
       final owner = tab == null || accountId == null
           ? null
           : _ownerOf(tab, accountId);
-      final working =
-          machine?.processingAgentIds.contains(h.agentId) == true ||
-          (!own && h.state == TabHarnessState.working);
+      final activity = !own && h.state == TabHarnessState.working
+          ? HarnessActivity.working
+          : tabMemberActivity(app, h.machineId, h.agentId);
       final summary = h.summary == null ? '' : shortSharedText(h.summary!, 120);
       final String mark;
       final String? line;
@@ -602,17 +602,17 @@ class _TabActivitySidebarState extends State<TabActivitySidebar> {
         line = own || (accountId != null && accountId == me?.accountId)
             ? 'computer away'
             : 'waiting for ${who ?? 'its owner'}\'s computer';
-      } else if (working) {
+      } else if (activity == HarnessActivity.working) {
         mark = '●';
         isSummary = summary.isNotEmpty;
-        line = isSummary ? summary : 'working';
+        line = isSummary ? summary : activity.name;
       } else {
         mark = '○';
         isSummary = summary.isNotEmpty;
         final known = h.state != TabHarnessState.unknown || own;
         line = isSummary
-            ? (known ? 'idle · $summary' : summary)
-            : (known ? 'idle' : null);
+            ? (known ? '${activity.name} · $summary' : summary)
+            : (known ? activity.name : null);
       }
       rows.add(
         _Harness(
@@ -706,7 +706,7 @@ class _TabActivitySidebarState extends State<TabActivitySidebar> {
   Widget build(BuildContext context) {
     grid.AppTheme.watch(context);
     return ListenableBuilder(
-      listenable: Listenable.merge([app, app.sharedTabs]),
+      listenable: Listenable.merge([app, app.agentUnread, app.sharedTabs]),
       builder: (context, _) {
         final tab = _shared;
         final tasks = app.sharedTabs.tasksFor(_tasksKey);

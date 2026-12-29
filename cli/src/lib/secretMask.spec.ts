@@ -41,6 +41,7 @@ describe('maskSecrets', () => {
     ['a Stripe restricted test key', fake('rk_', 'test_', 'F4ke'.repeat(6)), '[secret]'],
     ['a Stripe key after _', fake('KEY_sk_', 'live_', 'F4ke'.repeat(6)), 'KEY_[secret]'],
     ['a private key', fake('got\n-----BEGIN RSA ', 'PRIVATE KEY-----\nF4keF4ke\nF4keF4ke\n-----END RSA ', 'PRIVATE KEY-----\nthen'), 'got\n[secret]\nthen'],
+    ['a private key over more rows', fake('got -----BEGIN\nRSA ', 'PRIVATE KEY-----\nF4keF4ke\n-----END RSA ', 'PRIVATE\nKEY-----\nthen'), 'got [secret]\nthen'],
     ['a private key cut short', fake('got -----BEGIN ', 'PRIVATE KEY-----\nF4keF4ke\nF4ke'), 'got [secret]'],
     ['a PGP private key', fake('got\n-----BEGIN PGP ', 'PRIVATE KEY BLOCK-----\nF4keF4ke\n-----END PGP ', 'PRIVATE KEY BLOCK-----\nthen'), 'got\n[secret]\nthen'],
     ['a JWT', fake('bearer eyJhbGciOiJIUzI1NiJ9', '.eyJzdWIiOiJmYWtlIn0.ZmFrZS1zaWduYXR1cmU ok'), 'bearer [secret] ok'],

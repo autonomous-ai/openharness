@@ -5,10 +5,13 @@
  * Device wrote a person's words to a tab (`wrote`), the harness-device mod the session the Claude app shows (`attach`),
  * `harness device notify` an agent's one line for the dial (`notice`), its open cards (`noticeList`) and the close of
  * one or all of them (`noticeDone`), an agent's Stop hook whether its answer asks the person something (`nudge`),
- * answered with whether it gets a second look and the open cards to remind it of, and `harness eye` an agent's look or
- * listen, a stream keyed by the command's own id that waits its turn in the Eye's line and ends with its answer, the
- * file's path or why there is none (`eyeAsk`), and its line on the Eye's screen (`eyeShow`), both answered by the Eye's
- * module (cable/eye/eye.ts);
+ * answered with whether it gets a second look and the open cards to remind it of, the harness-device plugin's Stop and
+ * StopFailure hook an agent's stop on its usage quota, its kind and reset alone (`quota`), the accounts service that an
+ * agent's limit changed (`limits`), and `harness eye` an agent's
+ * look or listen, a stream keyed by the command's own id that waits its turn in the Eye's line and ends with its answer,
+ * the file's path or why there is none (`eyeAsk`), and its line on the Eye's screen (`eyeShow`), both answered by the
+ * Eye's module (cable/eye/eye.ts); and the Desktop that the computer unlocked (`unlock`), which wakes a Pro's glass, or
+ * locked (`lock`), which turns it off;
  * later device routes register a handler of their own beside these, each with its own body and rate limit.
  *
  * Who may connect is the core's own answer (lib/localSocket.ts): a 0600 socket in a folder that is this account's
@@ -54,6 +57,8 @@ import {
   type NoticeCard, type NoticeResult,
 } from '../lib/dialNotice.js'
 import type { ReminderCard } from '../lib/dialReminder.js'
+import { isQuotaStop, type QuotaStop } from '../cable/quotaStop.js'
+import { NOTICE_TAKE_MS } from '../cable/noticePosts.js'
 
 /** Connections at once for messages, beside every stream the handlers may hold open (`streamsAtMost`). Each type's rate
  *  across them is what this many could send at its rate on one, so a sender that opens one per message is held to that
@@ -78,6 +83,9 @@ export interface ListenerHandler {
   /** The parsed body, `type` included. `REFUSED`, nothing (taken), or the answer, or a promise of one. `gone` aborts
    *  when the sender's connection closes before the answer, or the listener does. */
   handle(message: Record<string, unknown>, gone: AbortSignal): unknown
+  /** How long its answer may take once its message is read, for a type that waits on more than this computer:
+   *  LISTENER_TIMEOUT_MS when absent. Its connection has the 2 s again once it answered. */
+  answerMs?: number
 }
 
 /** Why a stream ended: its client went (it closed, its socket errored, or it sent a second message), a line did not
@@ -210,6 +218,11 @@ export async function openDevicesListener(
   const droppedRate = new PerSecond(LISTENER_DROPPED_PER_SECOND)
   // Each connection's deadline, gone with it.
   const deadlines = new WeakMap<Socket, NodeJS.Timeout>()
+  /** [socket]'s deadline [ms] from now, in place of the one it had. */
+  const deadline = (socket: Socket, ms: number): void => {
+    clearTimeout(deadlines.get(socket))
+    deadlines.set(socket, setTimeout(() => socket.destroy(), ms).unref())
+  }
   const waiting = new Set<AbortController>()
   // The open streams of each type by key ('' for a type that has none), as how to end each; and the connections that
   // hold one.
@@ -372,6 +385,10 @@ export async function openDevicesListener(
     if (body.length > handler.maxBytes) return drop(res, 413, 'oversized')
     if (!allowed(req.socket, type, handler.perSecond)) return drop(res, 429, 'rate')
     if ('open' in handler) return openStream(type, handler, message, req.socket, res)
+    if (handler.answerMs !== undefined) {
+      deadline(req.socket, handler.answerMs)
+      res.once('finish', () => deadline(req.socket, LISTENER_TIMEOUT_MS))
+    }
     const gone = new AbortController()
     waiting.add(gone)
     res.once('close', () => { if (!res.writableFinished) gone.abort() })
@@ -427,9 +444,8 @@ export async function openDevicesListener(
   // 30 s, and keeps a connection idle after its answer for keepAliveTimeout and a second (measured: 30 s for a sender of
   // a byte at a time, 6 s for one that sends nothing more).
   listening.server.on('connection', (socket: Socket) => {
-    const deadline = setTimeout(() => socket.destroy(), LISTENER_TIMEOUT_MS).unref()
-    deadlines.set(socket, deadline)
-    socket.once('close', () => clearTimeout(deadline))
+    deadline(socket, LISTENER_TIMEOUT_MS)
+    socket.once('close', () => clearTimeout(deadlines.get(socket)))
   })
   // Said in each answer (`Keep-Alive: timeout=2`): a Node client lets go of an idle connection a second before the
   // deadline, rather than send on one the listener is closing.
@@ -596,13 +612,25 @@ export function noticeDoneHandler(done: (who: NoticeWho, id: string) => number):
   }
 }
 
+/** How long a notice may take to answer: a take from a dial elsewhere (NOTICE_TAKE_MS) and the second and a half its card
+ *  takes to be read, made and posted, within the 5 s `harness device notify` waits (devices/notice.ts). */
+export const NOTICE_ANSWER_MS = NOTICE_TAKE_MS + 1_500
+
+/** A notice's answer: the id of the card it made, or with `no dial` the names of the account's dial hosts elsewhere that
+ *  took no card (devices/notice.ts says each). */
+export interface NoticeReply { result: NoticeResult; id?: string; missed?: string[] }
+
 /** An agent's notice, from `harness device notify`: handed on as five typed fields, answered `{ result }`, with the id
  *  of the card it made so its agent can close that card without a list. It keeps nothing and logs nothing: the line and
- *  the whole text are the agent's words. */
-export function noticeHandler(notify: (ask: NoticeAsk) => { result: NoticeResult; id?: string }): ListenerHandler {
+ *  the whole text are the agent's words. A notice offered to dials on other computers is answered once they took it or
+ *  not (cable/noticePosts.ts NOTICE_TAKE_MS). */
+export function noticeHandler(notify: (ask: NoticeAsk) => NoticeReply | Promise<NoticeReply>): ListenerHandler {
+  const answer = ({ result, id, missed }: NoticeReply): NoticeReply =>
+    id !== undefined && NOTICE_CARD_ID.test(id) ? { result, id } : missed ? { result, missed } : { result }
   return {
     maxBytes: NOTICE_MAX_BYTES,
     perSecond: NOTICE_PER_SECOND,
+    answerMs: NOTICE_ANSWER_MS,
     handle: (message) => {
       const { text } = message
       // The command cleans the line before it sends: one that differs did not come from it.
@@ -611,8 +639,8 @@ export function noticeHandler(notify: (ask: NoticeAsk) => { result: NoticeResult
       if (whole === REFUSED) return REFUSED
       const caller = callerOf(message)
       if (caller === REFUSED) return REFUSED
-      const { result, id } = notify({ text, ...whole, ...caller })
-      return id !== undefined && NOTICE_CARD_ID.test(id) ? { result, id } : { result }
+      const told = notify({ text, ...whole, ...caller })
+      return told instanceof Promise ? told.then(answer) : answer(told)
     },
   }
 }
@@ -642,6 +670,69 @@ export function nudgeHandler(nudge: (ask: NudgeAsk) => NudgeAnswer): ListenerHan
       if (typeof sessionId !== 'string' || !NOTICE_SESSION.test(sessionId)) return REFUSED
       if (typeof ask !== 'boolean' || (again !== undefined && typeof again !== 'boolean')) return REFUSED
       return nudge({ engine: engine as NudgeAsk['engine'], sessionId, ask, again })
+    },
+  }
+}
+
+/** One a second on a connection: each hook opens its own and sends once, and the devices ring a stop once however often
+ *  Claude Code repeats it. */
+export const QUOTA_PER_SECOND = 1
+/** The longest report taken, a session id as long as NOTICE_SESSION allows (128), a 32-letter model name and the largest
+ *  reset, is 261 bytes: twice that leaves room for a key renamed, never for the agent's text. */
+export const QUOTA_MAX_BYTES = 512
+
+/** An agent's stop on its usage quota, from the harness-device plugin's hook: the engine, the session and the stop handed
+ *  on, answered nothing. Any other key is refused, so the agent's text never reaches the devices. It keeps nothing and
+ *  logs nothing: a refusal is counted in the listener's line, and the id names a person's session. */
+export function quotaHandler(report: (who: { engine: 'claude' | 'codex'; sessionId: string }, stop: QuotaStop) => void): ListenerHandler {
+  return {
+    maxBytes: QUOTA_MAX_BYTES,
+    perSecond: QUOTA_PER_SECOND,
+    handle: ({ type: _type, engine, sessionId, ...stop }) => {
+      if (!NOTICE_ENGINES.has(engine)) return REFUSED
+      if (typeof sessionId !== 'string' || !NOTICE_SESSION.test(sessionId)) return REFUSED
+      if (!isQuotaStop(stop)) return REFUSED
+      report({ engine: engine as 'claude' | 'codex', sessionId }, stop)
+    },
+  }
+}
+
+/** The accounts service sends one at a change of an agent's limit, all that change together in one. */
+export const LIMITS_PER_SECOND = 5
+/** Its message, `{"type":"limits"}`, is 17 bytes. */
+export const LIMITS_MAX_BYTES = 32
+/** An agent's limit has changed (services/accounts.ts): what it is now is read from that service. */
+export function limitsHandler(changed: () => void): ListenerHandler {
+  return bareHandler(LIMITS_MAX_BYTES, LIMITS_PER_SECOND, changed)
+}
+
+/** One a second on a connection: the Desktop sends one at each unlock, and the fleet sends a Pro the same state once in
+ *  5 s however often it comes. */
+export const UNLOCK_PER_SECOND = 1
+/** Its message, `{"type":"unlock"}`, is 17 bytes: room for no more than a key's name. */
+export const UNLOCK_MAX_BYTES = 32
+/** The lock's limits are the unlock's: the Desktop sends one at each lock. Its message, `{"type":"lock"}`, is 15 bytes. */
+export const LOCK_PER_SECOND = UNLOCK_PER_SECOND
+export const LOCK_MAX_BYTES = UNLOCK_MAX_BYTES
+
+/** The computer unlocked, from the Desktop: its bare message alone, any other key refused, handed on. It keeps nothing
+ *  and logs nothing. */
+export function unlockHandler(unlock: () => void): ListenerHandler {
+  return bareHandler(UNLOCK_MAX_BYTES, UNLOCK_PER_SECOND, unlock)
+}
+
+/** The computer locked, from the Desktop: as the unlock, its bare message alone, handed on, nothing kept or logged. */
+export function lockHandler(lock: () => void): ListenerHandler {
+  return bareHandler(LOCK_MAX_BYTES, LOCK_PER_SECOND, lock)
+}
+
+function bareHandler(maxBytes: number, perSecond: number, act: () => void): ListenerHandler {
+  return {
+    maxBytes,
+    perSecond,
+    handle: ({ type: _type, ...rest }) => {
+      if (Object.keys(rest).length) return REFUSED
+      act()
     },
   }
 }

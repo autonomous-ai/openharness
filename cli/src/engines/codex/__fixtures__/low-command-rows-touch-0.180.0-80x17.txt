@@ -1,0 +1,17 @@
+
+  [1mWould you like to run the following command?[0m
+
+  Environment: [1mlocal
+[0m
+  Reason: [3mPrint it?[0m
+
+  $ [38;2;137;180;250mecho[38;2;205;214;244m we put all of the notes in one file for now and then go on to[39m
+  [38;2;205;214;244mstrawberries and so on for each of the beds in the garden as we said when we[39m
+  [38;2;205;214;244mstrawberries and so on for each of the beds in the garden as we said when we[39m
+  [38;2;205;214;244mstrawberries and so on for each of the beds in the garden as we said when we[39m
+  [38;2;205;214;244mstrawberries and so on for each of the beds in the garden as we said when we[39m
+  [38;2;205;214;244mstrawberries and so on for each of the beds in the garden as we said when we[39m
+  [38;2;205;214;244m1. No nothing is lost here and all of it stays as it was before we came to a[39m
+  [38;2;205;214;244m2. No nothing is lost here and all of it stays as it was before we came to a[39m
+[1;7m› 3. No, and tell Codex what to do differently (esc)
+[0m  [2mPress [0;1menter[0;2m to confirm or [0;1mesc[0;2m to cancel

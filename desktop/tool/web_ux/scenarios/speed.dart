@@ -31,12 +31,14 @@ final Map<String, WebUxScenario> speedScenarios = {
   'first-machine-saved': WebUxScenario(() {
     final kept = SavedComputers(HarnessFileStore.shared);
     unawaited(
-      kept.claim(_account).then(
-        (_) => kept.write(_account, const [
-          SavedComputer(id: 'm1', name: 'Studio Mac'),
-          SavedComputer(id: 'm2', name: 'Build server (ubuntu-24)'),
-        ]),
-      ),
+      kept
+          .claim(_account)
+          .then(
+            (_) => kept.write(_account, const [
+              SavedComputer(id: 'm1', name: 'Studio Mac'),
+              SavedComputer(id: 'm2', name: 'Build server (ubuntu-24)'),
+            ]),
+          ),
     );
     return _signedInWithId()..inventoryLoaded = false;
   }),

@@ -16,10 +16,9 @@ The defaults, in the workspace:
 | ⌘R / ⌘D | Split right / down — open the New Pane picker with the requested direction, then choose an existing harness or create one |
 | ⌘N | New Harness — choose an Agent or Harness, Project, and Options, then activate New Harness. Lists filter as you type; Return chooses and Escape returns to the form. Project accepts a folder, a new project name, or a repository. Options include model, permissions, agent profile, branch, and worktree |
 | ⌘B | Boss mode: describe a task, it picks the harness |
-| ⇧⌘H / Alt+Shift+H (Linux, Windows, browser) | Hachi — opens the Hachi tab from anywhere; a second press goes back to the last tab. Only while Settings ▸ Experimental ▸ Hachi is on; unbound when it is off. Command `hachi.open` |
 | ⌘W · ⇧⌘R | Close tab · rename tab |
 | ⇧⌘T | New terminal in the current project |
-| ⇧⌘N | Clone Harness — another harness like the focused pane's (same machine, project, harness, Codex profile, permission mode, named agent) with a fresh conversation. No dialog; fork minus the context |
+| ⇧⌘N | Clone Harness — another harness like the focused pane's (same machine, project, harness, Codex account, permission mode, named agent) with a fresh conversation. No dialog; fork minus the context |
 | ⇧⌘E | Restart Harness — the focused pane's harness starts again in place, resuming its conversation where the engine can. Asks first; the pane, its folder and its settings stay. (Not ⇧⌘R: that renames the tab) |
 | ⌘1 … ⌘9 | Select tab by position |
 | ⇧⌘] · ⇧⌘[ · ⌃Tab · ⌃⇧Tab | Next · previous tab |
@@ -52,8 +51,9 @@ no separate prompt character.
 
 In List, ⌘← and ⌘→ (Alt+← and Alt+→ on Linux and Windows) walk the shown pane, its viewers, then the rail;
 they never switch rows. On a Mac, a focused text field (a composer, Find) that holds text keeps its own ⌘arrows; on Linux
-and Windows, Alt+arrows from a composer switch rows as anywhere else. Split and divider resizing are
-off in List, and zoom hides the column.
+and Windows, Alt+arrows from a composer switch rows as anywhere else. Split and the resize command are
+off in List, and zoom hides the column. The divider beside the pane's viewers is dragged with the pointer; Tab does not
+reach it, and a screen reader's increase and decrease step it.
 
 Use **⌘R / ⌘D** or **File → Split Right / Split Down** to open the pane picker. The split is applied after choosing or creating a harness; Escape leaves the layout unchanged. A pane header reveals its `x` close action on hover; **⇧⌘W** closes the focused pane and **⌘W** closes the tab.
 

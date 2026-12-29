@@ -53,6 +53,8 @@ const history = async (client: LocalClient) =>
 describe('Agent Messages across two computers and two tabs of one account, end to end', () => {
   let fleet: Fleet
   let onA: LocalClient, onB: LocalClient
+  /** The Desktop's case (#5299): a window on A selected onto B, on the relay entry A's messages service reaches B by. */
+  let watchingB: LocalClient
   let lead: Record<string, any>, other: Record<string, any>, builder: Record<string, any>, pm: Record<string, any>
   /** Every harness's one name, as an agent reads it. */
   const name = (agent: Record<string, any>, title: string) => `${title}-${String(agent.id).slice(0, 4)}`
@@ -66,6 +68,7 @@ describe('Agent Messages across two computers and two tabs of one account, end t
     await Promise.all([kept(a.daemon), kept(b.daemon)])
     onA = await LocalClient.connect(a.daemon, { machineId: a.machineId })
     onB = await LocalClient.connect(b.daemon, { machineId: b.machineId })
+    watchingB = await LocalClient.connect(a.daemon, { machineId: b.machineId })
     lead = await create(a.daemon, onA, 'lead')
     other = await create(a.daemon, onA, 'other')
     builder = await create(b.daemon, onB, 'builder')
@@ -88,7 +91,7 @@ describe('Agent Messages across two computers and two tabs of one account, end t
     }
   }, 300_000)
   afterAll(async () => {
-    onA?.close(); onB?.close()
+    onA?.close(); onB?.close(); watchingB?.close()
     await fleet?.close()
   })
   beforeEach(() => onTestFailed(() => {
@@ -117,6 +120,7 @@ describe('Agent Messages across two computers and two tabs of one account, end t
   ])('a message across tabs and computers, %s, is delivered once and logged under both ends\' tabs', async (_way, ends) => {
     const { from, fromName, to, toName, fromTab, toTab, sender, receiver, machine } = ends()
     const text = `From ${fromTab} to ${toTab}: the review is in.`
+    const watched = watchingB.frames.length
     const started = receiver.next((frame) => isTurn('turn_started', to.id)(frame) && String(frame.payload?.userMessage ?? '').includes(text),
       60_000, 'the message to start its turn')
     const ended = started.then(() => receiver.next(isTurn('turn_ended', to.id), 60_000, 'the message\'s turn to end'))
@@ -137,6 +141,46 @@ describe('Agent Messages across two computers and two tabs of one account, end t
     expect((await history(sender)).filter((m) => m.id === id)).toEqual([expect.objectContaining({ tabId: fromTab, otherTabs: { way: 'to', tabIds: [toTab] } })])
     expect(delivered.statuses).toEqual([expect.objectContaining({ agentId: to.id, state: 'delivered' })])
     expect((await history(receiver)).filter((m) => m.id === id)).toEqual([expect.objectContaining({ tabId: toTab, otherTabs: { way: 'from', tabIds: [fromTab] } })])
+    // What A's messages service sends B (A→B its who and deliver, B→A its status push) is answered down the entry the
+    // window watching B shares: that window reads none of those answers, and its own still come (#5299).
+    expect(watchingB.frames.slice(watched).filter((frame) => frame.type === 'agent_messages_result')).toEqual([])
+    const listed = await watchingB.request<{ agents: Array<{ id: string }> }>('agents_list', {}, 30_000)
+    expect(listed.agents.map((agent) => agent.id)).toContain(builder.id)
+  })
+
+  it.each([
+    ['on the sender\'s computer', () => ({ to: other, toName: otherName, receiver: onA })],
+    ['on the other computer', () => ({ to: builder, toName: builderName, receiver: onB })],
+  ])('harness send names a receiver %s whose last turn failed, and why, but not one whose last turn ended well or was stopped (#6228)', async (_where, ends) => {
+    const { to, toName, receiver } = ends()
+    /** What `harness send` adds of the receiver to what became of a message from the lead, once the message's turn is over. */
+    const saidOf = async (text: string) => {
+      const since = receiver.frames.length
+      const sent = await run(lead, 'send', toName, text)
+      expect(sent.code, sent.out + sent.err).toBe(0)
+      // On a busy machine it may still wait to be typed as `send` answers.
+      const [line, said] = sent.out.split('\n')[0].split(/(?= · its last turn)/)
+      expect(line).toMatch(new RegExp(`^\\S+ → ${toName}: (delivered|queued)`))
+      const started = await receiver.waitFor((frame) => isTurn('turn_started', to.id)(frame) && String(frame.payload?.userMessage ?? '').includes(text),
+        60_000, 'the message to start its turn', since)
+      await receiver.waitFor(isTurn('turn_ended', to.id), 60_000, 'the message\'s turn to end', receiver.frames.indexOf(started) + 1)
+      return said
+    }
+    expect((await receiver.turn(to.id, '!fail login')).payload?.error).toBe(true)
+    const listed = await run(lead, 'ps', '--machines')
+    expect(listed.out, listed.err).toMatch(new RegExp(`^${toName.slice(0, -5)} +Claude Code +failed `, 'm'))
+    expect(await saidOf('Is the login back?')).toBe(' · its last turn failed: signed out, run /login')
+    expect(await saidOf('And now?')).toBeUndefined()
+    // An overloaded API, whose row here has no code of Claude Code's: no reason is said.
+    await receiver.turn(to.id, '!fail')
+    expect(await saidOf('Try again.')).toBe(' · its last turn failed')
+    const held = receiver.next(isTurn('turn_started', to.id), 45_000, 'the held turn')
+    receiver.send('message', { agentId: to.id, content: '!hold' })
+    await held
+    // A stop sends no turn_ended (core/turns/cancel.ts): the row says it.
+    receiver.send('cancel', { agentId: to.id })
+    await until('the held turn to be stopped', async () => (await row(receiver, to.id))?.activity?.state !== 'working' || null, 15_000, 100)
+    expect(await saidOf('Go on with this.')).toBeUndefined()
   })
 
   it('show by name reads the builder on the other computer', async () => {

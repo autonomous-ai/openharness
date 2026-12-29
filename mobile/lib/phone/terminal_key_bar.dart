@@ -68,6 +68,7 @@ class TerminalKeyBar extends StatefulWidget {
     required this.terminal,
     required this.enabled,
     required this.onDismissKeyboard,
+    this.onRefused,
     this.onPromptEdited,
     this.onClearPrompt,
     this.onPaste,
@@ -126,6 +127,10 @@ class TerminalKeyBar extends StatefulWidget {
   /// keyboard's place with it) but dims and stops answering.
   final bool enabled;
 
+  /// A key pressed while not [enabled]: the page says why, rather than the key going nowhere in
+  /// silence.
+  final VoidCallback? onRefused;
+
   final VoidCallback onDismissKeyboard;
 
   /// Sending a picture. Null on a pane that cannot take one — an older CLI that
@@ -173,14 +178,23 @@ class _TerminalKeyBarState extends State<TerminalKeyBar>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Back from another app — where the copy usually happened.
-    if (state == AppLifecycleState.resumed) unawaited(_checkClipboard());
+    // Back from another app — where the copy usually happened — it asks at once and polls again;
+    // out of sight, the poll stops ([_watchClipboard]).
+    if (state != AppLifecycleState.inactive) _watchClipboard();
   }
 
   /// Starts asking about the clipboard while there is a `paste` to show, and
   /// stops when there is not.
+  ///
+  /// Nor while the app is out of sight: Android keeps an app in a pocket
+  /// running, and the poll woke it every second there to ask nothing
+  /// ([_checkClipboard] asks only in front).
   void _watchClipboard() {
-    if (widget.onPaste == null) {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (widget.onPaste == null ||
+        lifecycle == AppLifecycleState.paused ||
+        lifecycle == AppLifecycleState.hidden ||
+        lifecycle == AppLifecycleState.detached) {
       _clipboardPoll?.cancel();
       _clipboardPoll = null;
       return;
@@ -217,7 +231,10 @@ class _TerminalKeyBarState extends State<TerminalKeyBar>
   }
 
   void _send(void Function() action) {
-    if (!widget.enabled) return;
+    if (!widget.enabled) {
+      widget.onRefused?.call();
+      return;
+    }
     HapticFeedback.selectionClick();
     action();
   }

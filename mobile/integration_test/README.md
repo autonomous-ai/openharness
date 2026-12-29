@@ -158,8 +158,8 @@ end: it starts the app as a tap on its icon would, with the phone's own
 sign-in, opens one of the owner's own Claude Code agents over the real link,
 takes its terminal as "Take control" does, puts the keyboard away, and runs
 the same scenarios. `CLAUDE_AGENT_NAME` is a comma-separated list of agent
-names tried in turn: the first with 300 rows above its screen once it has
-fetched ahead is measured, else the one with most. The phone must already be
+names: the first found on the phone's computers is measured, so name agents
+with hundreds of rows above their screen first. The phone must already be
 signed in. Opening an agent takes its pane at the phone's size, as opening it
 by hand does, and the scroll sends it wheel events and Page Up/Down — nothing
 is typed; pick agents that are idle.

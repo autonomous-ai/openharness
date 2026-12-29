@@ -81,37 +81,43 @@ TerminalTheme terminalThemeFor(
 /// The ANSI ramp follows the palette's brightness: the dark ramp's pale yellow
 /// and white are unreadable on a light ground, and the light ramp's deep ones
 /// vanish on a dark one.
-TerminalTheme _matchApp(HarnessPalette palette) => _palettes.putIfAbsent(
-  palette,
-  () {
-    final ramp = palette.isDark ? darkTerminalTheme : lightTerminalTheme;
-    return TerminalTheme(
-      cursor: palette.accent,
-      selection: palette.accent.withValues(alpha: 0.3),
-      foreground: palette.foreground,
-      background: palette.background,
-      black: ramp.black,
-      red: ramp.red,
-      green: ramp.green,
-      yellow: ramp.yellow,
-      blue: ramp.blue,
-      magenta: ramp.magenta,
-      cyan: ramp.cyan,
-      white: ramp.white,
-      brightBlack: ramp.brightBlack,
-      brightRed: ramp.brightRed,
-      brightGreen: ramp.brightGreen,
-      brightYellow: ramp.brightYellow,
-      brightBlue: ramp.brightBlue,
-      brightMagenta: ramp.brightMagenta,
-      brightCyan: ramp.brightCyan,
-      brightWhite: ramp.brightWhite,
-      searchHitBackground: ramp.searchHitBackground,
-      searchHitBackgroundCurrent: ramp.searchHitBackgroundCurrent,
-      searchHitForeground: ramp.searchHitForeground,
-    );
-  },
-);
+TerminalTheme _matchApp(HarnessPalette palette) =>
+    _palettes.putIfAbsent(palette, () {
+      final ramp = palette.isDark ? darkTerminalTheme : lightTerminalTheme;
+      return TerminalTheme(
+        cursor: palette.accent,
+        selection: palette.accent.withValues(alpha: 0.3),
+        foreground: palette.foreground,
+        background: palette.background,
+        black: ramp.black,
+        red: ramp.red,
+        green: ramp.green,
+        yellow: ramp.yellow,
+        blue: ramp.blue,
+        magenta: ramp.magenta,
+        cyan: ramp.cyan,
+        white: ramp.white,
+        brightBlack: ramp.brightBlack,
+        brightRed: ramp.brightRed,
+        brightGreen: ramp.brightGreen,
+        brightYellow: ramp.brightYellow,
+        brightBlue: ramp.brightBlue,
+        brightMagenta: ramp.brightMagenta,
+        brightCyan: ramp.brightCyan,
+        brightWhite: ramp.brightWhite,
+        searchHitBackground: ramp.searchHitBackground,
+        searchHitBackgroundCurrent: ramp.searchHitBackgroundCurrent,
+        searchHitForeground: ramp.searchHitForeground,
+      );
+    });
+
+/// The ink of the state Needs you. On a light ground the ramp's yellow is a brown too near the text's black, so
+/// what needs the person stood out least (#6171): there it has one of its own, 4.5 to 1 or better on every light
+/// palette's ground and selected row. The same value in both apps (cli/src/lib/__fixtures__/state-words.json).
+Color needsYouInk(TerminalTheme theme) =>
+    theme.background.computeLuminance() > .5
+    ? const Color(0xff875400)
+    : theme.yellow;
 
 final _palettes = <HarnessPalette, TerminalTheme>{};
 

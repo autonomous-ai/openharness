@@ -537,6 +537,189 @@ describe('E2eeManager revoke', () => {
     } finally { warn.mockRestore() }
   })
 
+  it('a pairing by code is dated as it is made, and an earlier entry of the group does not date it back', async () => {
+    const h = machine()
+    const pub = C.b64e((await fullPair(h, 'cd')).identity.pub)
+    const [{ pairedAt }] = h.mgr.pairedPeers()
+    h.mgr.trustPeer({ pub, kind: 'viewer', label: 'phone' }, pairedAt - 9)
+    expect(h.mgr.pairedPeers()).toEqual([expect.objectContaining({ label: 'phone', pairedAt, linkedAt: pairedAt })])
+  })
+
+  describe('while paired.json cannot be written', () => {
+    const file = () => join(process.env.ADAPTER_DATA_DIR as string, 'e2e', 'paired.json')
+    /** A folder with something in it stands where the file is, so no write can take its place. */
+    const blocked = (): (() => void) => {
+      const text = readFileSync(file(), 'utf8')
+      rmSync(file())
+      mkdirSync(join(file(), 'in the way'), { recursive: true })
+      return () => { rmSync(file(), { recursive: true }); writeFileSync(file(), text, { mode: 0o600 }) }
+    }
+    const saved = () => (JSON.parse(readFileSync(file(), 'utf8')) as Array<{ identityPub: string }>).map((p) => p.identityPub)
+    const ways: Array<[string, (h: ReturnType<typeof machine>, pub: string) => unknown]> = [
+      ['the person unpairs it', (h, pub) => h.mgr.revoke(C.fingerprint(C.b64d(pub)))],
+      ['the group takes it out', (h, pub) => h.mgr.untrustPeer(pub)],
+      ['the person unpairs it from the app', (h, pub) => h.mgr.revokeFromTrustedWeb('app', { selector: C.fingerprint(C.b64d(pub)) })],
+      ['the person unpairs them all', (h) => h.mgr.revokeAll()],
+    ]
+
+    it.each(ways)('a device’s session ends all the same as %s, and once more does it for good', async (_name, takeOut) => {
+      const byPerson = takeOut !== ways[1][1]
+      const unpaired: string[] = []
+      const h = machine({ onUnpaired: (pub) => { unpaired.push(pub) } })
+      const web = await fullPair(h, 'cw')
+      const pub = C.b64e(web.identity.pub)
+      const epoch = h.mgr.wrapUp({ type: 'text_delta', payload: { content: 'x' } })
+      const restore = blocked()
+      try {
+        expect(() => takeOut(h, pub)).toThrow()
+        expect(h.mgr.hasSession('cw')).toBe(false)
+        expect((h.lastFor('cw', 'e2e_denied')!.payload as Record<string, unknown>).reason).toBe('revoked')
+        const next = h.mgr.wrapUp({ type: 'text_delta', payload: { content: 'x' } })
+        expect((next.payload as import('./core.js').WrappedPayload).__e2e.epoch).not.toBe((epoch.payload as import('./core.js').WrappedPayload).__e2e.epoch)
+        h.mgr.handleFrame('cw2', web.hello())
+        expect(h.mgr.hasSession('cw2')).toBe(false)
+        expect(unpaired).toEqual(byPerson ? [pub] : [])
+      } finally { restore() }
+      expect(saved()).toEqual([pub])
+      takeOut(h, pub)
+      expect(saved()).toEqual([])
+      expect(unpaired).toEqual(byPerson ? [pub, pub] : [])
+      expect(h.mgr.revoke(C.fingerprint(C.b64d(pub)))).toEqual({ ok: false, error: 'NOT_FOUND' })
+    })
+
+    it('one taken out goes from the file by itself, a minute after that can be written', async () => {
+      const h = machine()
+      const pub = C.b64e((await fullPair(h, 'cm')).identity.pub)
+      vi.useFakeTimers()
+      const said = vi.spyOn(console, 'log').mockImplementation(() => {})
+      try {
+        const restore = blocked()
+        try {
+          expect(() => h.mgr.untrustPeer(pub)).toThrow()
+          vi.advanceTimersByTime(3 * 60_000)
+        } finally { restore() }
+        expect(saved()).toEqual([pub])
+        vi.advanceTimersByTime(60_000)
+        expect(saved()).toEqual([])
+        expect(vi.getTimerCount()).toBe(0)
+        expect(said.mock.calls.flat().filter((line) => String(line).includes('device taken out'))).toHaveLength(2) // not saved, saved
+      } finally { vi.useRealTimers(); said.mockRestore() }
+    })
+
+    it('the ones all taken out go from the file by themselves, by one timer, and so does the next one', async () => {
+      const h = machine()
+      const pubs = [C.b64e((await fullPair(h, 'c1')).identity.pub), C.b64e((await fullPair(h, 'c2')).identity.pub)]
+      vi.useFakeTimers()
+      const said = vi.spyOn(console, 'log').mockImplementation(() => {})
+      try {
+        let restore = blocked()
+        try {
+          expect(() => h.mgr.revokeAll()).toThrow()
+          expect(vi.getTimerCount()).toBe(1)
+          expect(() => h.mgr.untrustPeer(pubs[0])).toThrow()
+          expect(vi.getTimerCount()).toBe(1)
+        } finally { restore() }
+        vi.advanceTimersByTime(60_000)
+        expect(saved()).toEqual([])
+        h.mgr.trustPeer({ pub: pubs[1], kind: 'viewer', label: 'phone' })
+        restore = blocked()
+        try { expect(() => h.mgr.untrustPeer(pubs[1])).toThrow() } finally { restore() }
+        vi.advanceTimersByTime(60_000)
+        expect(saved()).toEqual([])
+      } finally { vi.useRealTimers(); said.mockRestore() }
+    })
+
+    it('one taken out is not in the file its account leaves behind, nor kept out of the next account', async () => {
+      const h = machine()
+      const pub = C.b64e((await fullPair(h, 'ca')).identity.pub)
+      const theirs = readFileSync(file(), 'utf8')
+      const restore = blocked()
+      try {
+        expect(() => h.mgr.untrustPeer(pub)).toThrow()
+        expect(h.mgr.finishUnpairing()).toBe(false)
+      } finally { restore() }
+      expect(h.mgr.finishUnpairing()).toBe(true)
+      expect(saved()).toEqual([])
+      writeFileSync(file(), theirs, { mode: 0o600 })
+      h.mgr.reloadPaired()
+      expect(h.mgr.pairedPeers()).toHaveLength(1)
+    })
+
+    it('a file that cannot be read is not tried again each minute', () => {
+      const torn = tearPaired()
+      const h = machine()
+      vi.useFakeTimers()
+      try {
+        expect(() => h.mgr.revokeAll()).toThrow()
+        expect(vi.getTimerCount()).toBe(0)
+      } finally { vi.useRealTimers(); rmSync(torn) }
+    })
+
+    it('a file read again while it cannot be read is not written over, and the one taken out goes once it can', async () => {
+      const h = machine()
+      const [gone, stays] = [C.b64e((await fullPair(h, 'c1')).identity.pub), C.b64e((await fullPair(h, 'c2')).identity.pub)]
+      const restore = blocked()
+      try { expect(() => h.mgr.untrustPeer(gone)).toThrow() } finally { restore() }
+      const text = readFileSync(file(), 'utf8')
+      writeFileSync(file(), TORN_PAIRED)
+      h.mgr.reloadPaired()
+      expect(h.mgr.finishUnpairing()).toBe(false)
+      expect(readFileSync(file(), 'utf8')).toBe(TORN_PAIRED)
+      writeFileSync(file(), text)
+      expect(h.mgr.finishUnpairing()).toBe(true)
+      expect(saved()).toEqual([stays])
+    })
+
+    it('what waits is written as it stops, and not tried again after: the file is the next one’s', async () => {
+      const h = machine()
+      const [first, second] = [C.b64e((await fullPair(h, 'c1')).identity.pub), C.b64e((await fullPair(h, 'c2')).identity.pub)]
+      vi.useFakeTimers()
+      const restore = blocked()
+      try {
+        expect(() => h.mgr.untrustPeer(first)).toThrow()
+        h.mgr.stop()
+        expect(vi.getTimerCount()).toBe(0)
+        expect(() => h.mgr.untrustPeer(second)).toThrow()
+        expect(vi.getTimerCount()).toBe(0)
+      } finally { restore(); vi.useRealTimers() }
+      expect(saved()).toEqual([first, second])
+      h.mgr.stop()
+      expect(saved()).toEqual([])
+    })
+
+    it('one taken out gets no session by another’s word while the file cannot be written', async () => {
+      const h = machine()
+      const web = await fullPair(h, 'cg')
+      const pub = C.b64e(web.identity.pub)
+      const restore = blocked()
+      try {
+        expect(() => h.mgr.untrustPeer(pub)).toThrow()
+        expect(() => h.mgr.trustPeer({ pub, kind: 'viewer', label: 'phone' })).toThrow()
+        h.mgr.handleFrame('cg2', web.hello())
+        expect(h.mgr.hasSession('cg2')).toBe(false)
+      } finally { restore() }
+    })
+
+    it('one taken out stays out as the file is read again, and is back by a pairing', async () => {
+      const h = machine()
+      const pub = C.b64e((await fullPair(h, 'cr')).identity.pub)
+      const restore = blocked()
+      try {
+        expect(() => h.mgr.untrustPeer(pub)).toThrow()
+        // Paired again, it is one device, saved or not.
+        expect(() => h.mgr.trustPeer({ pub, kind: 'viewer', label: 'phone' })).toThrow()
+        expect(() => h.mgr.revoke(C.fingerprint(C.b64d(pub)))).toThrow() // found, not one of two
+      } finally { restore() }
+      h.mgr.reloadPaired()
+      expect(h.mgr.pairedPeers()).toEqual([])
+      h.mgr.trustPeer({ pub, kind: 'viewer', label: 'phone' })
+      expect(saved()).toEqual([pub])
+      expect(h.mgr.pairedPeers()).toHaveLength(1)
+      h.mgr.reloadPaired()
+      expect(h.mgr.pairedPeers()).toHaveLength(1)
+    })
+  })
+
   it('a reconnect hello from a revoked identity is answered with e2e_denied (unpaired)', async () => {
     const h = machine()
     const web = await fullPair(h, 'cr')
@@ -899,6 +1082,37 @@ describe('terminal bytes sealed for a session this process never had', () => {
 // (docs/plans/2026-10-19-guest-machine-sharing-plan.md).
 describe('E2eeManager guests', () => {
   type Wrapped = import('./core.js').WrappedPayload
+  /** An owner and a guest, both connected, as 'o' and 'g'. */
+  const connected = () => {
+    const h = machine()
+    const adapterPub = (h.mgr as unknown as { store: { getIdentity(): { pub: Uint8Array } } }).store.getIdentity().pub
+    const owner = new WebPeer(); const guest = new WebPeer()
+    h.mgr.trustPeer({ pub: C.b64e(owner.identity.pub), label: 'own' })
+    h.mgr.trustPeer({ pub: C.b64e(guest.identity.pub), label: 'Mac · kim', kind: 'machine', machineId: 'a'.repeat(32), shared: true, sharedWith: 'kim@acme.io' })
+    for (const [conn, peer] of [['o', owner], ['g', guest]] as const) {
+      h.mgr.handleFrame(conn, peer.hello())
+      peer.onWelcome(h.lastFor(conn, 'e2e_welcome')!, adapterPub)
+    }
+    return { mgr: h.mgr, owner: owner.session!, guest: guest.session! }
+  }
+
+  // Its words can name what is in the agent's prompt, and its id is the app's own (#6057).
+  it('a message\'s outcome is sealed for the owner\'s apps and for a guest\'s own session', () => {
+    const { mgr, owner, guest } = connected()
+    const outcome = { messageId: '0f0e0d0c-0b0a-4908-8706-050403020100', state: 'refused', message: 'Answer it first.' }
+    const frame = { type: 'message_outcome', agentId: 'a1', dbSessionId: 's', payload: outcome }
+    const told = mgr.wrapUp(frame), toldGuest = mgr.wrapFor('g', frame)!
+    expect(told.agentId).toBe('a1')
+    for (const wire of [told, toldGuest].map((sent) => JSON.stringify(sent))) {
+      expect(wire).not.toContain(outcome.message)
+      expect(wire).not.toContain(outcome.messageId)
+    }
+    const opened = (key: Uint8Array, sent: Frame) => C.unwrapPayload(key, (sent.payload as Wrapped).__e2e, 'message_outcome', 's')
+    expect(opened(owner.groupKey, told)).toEqual(outcome)
+    expect(opened(guest.groupKey, told)).toBeNull()
+    expect(opened(guest.s2c, toldGuest)).toEqual(outcome)
+  })
+
   it('welcomes a guest without the machine\'s group key, seals its events for its session alone, and keeps it out of a rekey', () => {
     const h = machine()
     const adapterPub = (h.mgr as unknown as { store: { getIdentity(): { pub: Uint8Array } } }).store.getIdentity().pub
@@ -941,11 +1155,6 @@ describe('E2eeManager guests', () => {
     expect(h.mgr.wrapUp(close)).toEqual(close)
     expect(h.mgr.wrapFor('g', close)).toEqual(close)
     expect(h.mgr.wrapUp({ payload: {} })).toEqual({ payload: {} })
-    // A goal Hachi closed (`hachi_goal_done`, services/goals.ts) carries the person's own words: sealed for the group.
-    const done = { agentId: 'hachi', goalId: 'g1', title: 'flaky login test' }
-    const goal = h.mgr.wrapUp({ type: 'hachi_goal_done', payload: done })
-    expect(JSON.stringify(goal.payload)).not.toContain('flaky')
-    expect(C.unwrapPayload(owner.session!.groupKey, (goal.payload as Wrapped).__e2e, 'hachi_goal_done', undefined)).toEqual(done)
 
     // Sharing with lee ends: the key turns over, and the guest that stays is still handed a throwaway one.
     h.mgr.untrustPeer(C.b64e(other.identity.pub))
@@ -965,5 +1174,99 @@ describe('E2eeManager guests', () => {
     h.mgr.trustPeer({ pub, label: 'Mac', kind: 'machine', machineId: 'c'.repeat(32), shared: true, sharedWith: 'kim@acme.io' })
     h.mgr.trustPeer({ pub, label: 'Mac', kind: 'machine', machineId: 'c'.repeat(32), shared: true, sharedWith: 'kim.n@acme.io' })
     expect(h.mgr.pairedPeers().find((p) => p.identityPub === pub)?.sharedWith).toBe('kim.n@acme.io')
+  })
+})
+
+// With the gateway in the core's own process (every Windows computer, masterProcess.ts `masterEnv`), the core tells an app
+// that joins the questions still open inside `onSessionOpened` (core/questions.ts `reannounceRemote`). In a process of its
+// own that call only posts a notice, and what the core then sends comes after the welcome.
+describe('what is sent as a session opens, with the gateway in the core\'s process', () => {
+  const ASKED = { type: 'commander_question', agentId: 'a1', dbSessionId: 's1', payload: { requestId: 'q1', questions: [{ q: 'Ship it?', options: ['Yes', 'No'] }] } }
+  const OPEN = { type: 'commander_questions_open', payload: { requestIds: ['q1'] } }
+  /** Two paired apps: the owner's, and one of an account this machine is shared with. */
+  const APPS = {
+    owner: { label: 'phone' },
+    guest: { label: 'Mac · kim', kind: 'machine' as const, machineId: 'a'.repeat(32), shared: true as const, sharedWith: 'kim@acme.io' },
+  }
+
+  /** A machine that sends an app both frames as its session opens, sealed as the gateway seals them. Which of them a
+   *  guest may have is the core's to choose (backendSocket.ts `toRemoteApps`). */
+  const telling = () => {
+    const opened: string[] = []
+    const h: ReturnType<typeof machine> = machine({
+      onSessionOpened: (connId) => {
+        opened.push(connId)
+        for (const frame of [ASKED, OPEN]) h.sent.push({ connId, frame: h.mgr.wrapFor(connId, frame)! })
+      },
+    })
+    return { ...h, opened }
+  }
+  const pub = (web: WebPeer) => C.b64e(web.identity.pub)
+
+  it.each(['owner', 'guest'] as const)('the %s\'s app opens every frame sent to it as its session opens, in the order they reach it', async (whose) => {
+    const { RelaySessionCrypto } = await import('./relayClient.js')
+    const h = telling()
+    const web = new WebPeer()
+    h.mgr.trustPeer({ pub: pub(web), ...APPS[whose] })
+    const peerPub = (h.mgr as unknown as { store: { getIdentity(): { pub: Uint8Array } } }).store.getIdentity().pub
+    const app = new RelaySessionCrypto({ machineId: AGENT, selfIdentity: web.identity, peerPub })
+    h.mgr.handleFrame('app', app.helloFrame())
+    // As every client of the relay does: nothing opens before the welcome, and what does not open is dropped.
+    const heard: Frame[] = []
+    for (const { frame } of h.sent) {
+      if (frame.type === 'e2e_welcome') expect(app.handleWelcome(frame.payload as Record<string, unknown>)).toBe(true)
+      else if (app.ready) heard.push(app.unwrapIncoming(frame)!)
+    }
+    expect(app.ready).toBe(true)
+    expect(heard).toEqual([ASKED, OPEN])
+  })
+
+  it('holds the session before it sends anything on it', () => {
+    const held: boolean[] = []
+    const h: ReturnType<typeof machine> = machine({
+      sendTo: (connId) => { held.push(h.mgr.hasSession(connId)) },
+      onSessionOpened: (connId) => { held.push(h.mgr.wrapFor(connId, ASKED) !== null) },
+    })
+    const web = new WebPeer()
+    h.mgr.trustPeer({ pub: pub(web), ...APPS.owner })
+    h.mgr.handleFrame('app', web.hello())
+    expect(held).toEqual([true, true])
+  })
+
+  it('sends a refused hello its refusal alone, and opens nothing', () => {
+    const h = telling()
+    h.mgr.handleFrame('unpaired', new WebPeer().hello())
+    // Paired and signed, over a key no session can be made with.
+    const web = new WebPeer()
+    h.mgr.trustPeer({ pub: pub(web), ...APPS.owner })
+    const eph = new Uint8Array(32)
+    h.mgr.handleFrame('bad', { type: 'e2e_hello', payload: { identityPub: pub(web), ephPub: C.b64e(eph), sig: C.b64e(C.helloSig(web.identity.priv, AGENT, eph)) } })
+    expect(h.sent.map(({ connId, frame }) => [connId, frame.type, (frame.payload as Record<string, unknown>).reason]))
+      .toEqual([['unpaired', 'e2e_denied', 'unpaired'], ['bad', 'e2e_denied', 'bad_key']])
+    expect(h.opened).toEqual([])
+    expect([h.mgr.hasSession('unpaired'), h.mgr.hasSession('bad')]).toEqual([false, false])
+  })
+
+  it('keeps no session whose opening throws: the app\'s first frame is refused by its name, and its next hello opens one', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let broken = true
+    const dropped: string[] = []
+    const h = machine({ onSessionOpened: () => { if (broken) throw new Error('telling broke') }, onSessionDropped: (connId) => { dropped.push(connId) } })
+    const web = new WebPeer()
+    h.mgr.trustPeer({ pub: pub(web), ...APPS.owner })
+    h.mgr.handleFrame('app', web.hello())
+    expect(h.mgr.hasSession('app')).toBe(false)
+    // As any frame sealed for a session this machine does not hold: named, so the app knows it was not taken.
+    expect(h.mgr.sessionGone('app', { type: 'message', payload: { __e2e: { n: 0 } } }))
+      .toEqual({ type: 'e2e_session_unknown', payload: { refused: { type: 'message', n: 0 } } })
+    expect(h.sent.map(({ frame }) => frame.type)).toEqual(['e2e_welcome'])
+    // What was opened of it on the way is let go too.
+    expect(dropped).toEqual(['app'])
+    expect(warn.mock.calls).toEqual([['[e2ee] a session could not be opened: Error']])
+    warn.mockRestore()
+    broken = false
+    h.mgr.handleFrame('app', web.hello())
+    expect(h.sent.at(-1)!.frame.type).toBe('e2e_welcome')
+    expect(h.mgr.hasSession('app')).toBe(true)
   })
 })

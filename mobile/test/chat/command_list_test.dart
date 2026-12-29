@@ -4,6 +4,8 @@ import 'package:harness_mobile/chat/chat_composer.dart';
 import 'package:harness_mobile/chat/command_list.dart';
 import 'package:harness_mobile/core/agent_command.dart';
 
+import 'chat_fixture.dart' show composerAgent;
+
 /// The chat's `/` list as somebody types into it: the agent's own commands, narrowed as the name is typed, and one
 /// tapped into the composer.
 void main() {
@@ -29,6 +31,7 @@ void main() {
           body: Align(
             alignment: Alignment.bottomCenter,
             child: ChatComposer(
+              agent: composerAgent(),
               onSend: (_) async => true,
               onStop: () {},
               working: false,
@@ -112,6 +115,7 @@ void main() {
             body: Align(
               alignment: Alignment.bottomCenter,
               child: ChatComposer(
+                agent: composerAgent(),
                 onSend: (text) async {
                   sent.add(text);
                   return true;

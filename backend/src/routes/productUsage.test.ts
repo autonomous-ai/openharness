@@ -43,6 +43,34 @@ it('keeps a report with a name this backend does not know yet, without that name
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account',
     { ...good, context, counters: { turns_started: 2, health_cli_report_unknown_metric: 1 } })
 })
+it('accepts exactly the 25 Desktop stall names', async () => {
+  const places = ['clipboard', 'process_start', 'file_io', 'file_sync', 'socket_wait', 'webview',
+    'text_layout', 'raster_wait', 'swift_handler', 'dart', 'other']
+  const names = [...places.flatMap(place => [
+    `health_desktop_stall_${place}_1s_to_5s`, `health_desktop_stall_${place}_over_5s`,
+  ]), 'health_desktop_stall_watched', 'health_desktop_stall_day_over_1s', 'health_desktop_stall_day_over_5s']
+  expect(PRODUCT_USAGE_METRICS.filter(name => /^health_\w+_stall_/.test(name)).sort()).toEqual([...names].sort())
+
+  const context = { surface: 'desktop', release: '1.2.73', platform: 'macos', channel: 'production' }
+  const counters = Object.fromEntries(names.map(name => [name, 1]))
+  const payload = { ...good, context, counters }
+  expect((await submit(payload)).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', payload)
+
+  const unknown = { health_desktop_stall_PRIVATE_CANARY_over_5s: 1, health_cli_stall_watched: 1 }
+  const mixed = await submit({ ...payload, counters: { ...counters, ...unknown } })
+  expect(mixed.statusCode).toBe(200)
+  expect(mixed.body).not.toContain('PRIVATE_CANARY')
+  expect(methods.ingestProductUsage).toHaveBeenLastCalledWith('account',
+    { ...payload, counters: { ...counters, health_desktop_report_unknown_metric: 1 } })
+
+  const rejected = await submit({ ...payload, counters: unknown })
+  expect(rejected.statusCode).toBe(400)
+  expect(rejected.body).not.toContain('PRIVATE_CANARY')
+  expect((await app.inject({ method: 'POST', url: '/api/product-usage/report', payload })).statusCode).toBe(401)
+  expect((await submit({ ...payload, counters: { health_desktop_stall_watched: -1 } })).statusCode).toBe(400)
+  expect(methods.ingestProductUsage).toHaveBeenCalledTimes(2)
+})
 it('an older CLI\'s report naming not_leader or leads_tab keeps its known counters and is marked', async () => {
   // Gone with the tab leader (#5165): a CLI from before still counts them, and its report is not refused for it.
   const context = { surface: 'cli', release: '0.7.38', platform: 'macos', channel: 'production' }
@@ -50,6 +78,45 @@ it('an older CLI\'s report naming not_leader or leads_tab keeps its known counte
   expect((await submit({ ...good, context, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account',
     { ...good, context, counters: { agent_keys_sent: 1, health_cli_report_unknown_metric: 1 } })
+})
+it('takes the account switch\'s counters, and drops an end it does not know', async () => {
+  // #5661: a CLI sends these only after the backend that names them is out.
+  const context = { surface: 'cli', release: '0.7.80', platform: 'macos', channel: 'production' }
+  const counters = { account_switch_claude_tap_done: 1, account_switch_codex_auto_no_account: 2, account_offered_claude: 3,
+    account_all_limited_codex: 1, account_codex_went_back_active_writer: 1, account_codex_went_back_launch: 2 }
+  expect((await submit({ ...good, context, counters: { ...counters, account_switch_claude_tap_other: 1 } })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account',
+    { ...good, context, counters: { ...counters, health_cli_report_unknown_metric: 1 } })
+})
+it('takes account add, sign-in and remove counters, and drops an end it does not know', async () => {
+  // #5944: a CLI sends these only after the backend that names them is out.
+  const context = { surface: 'cli', release: '0.7.80', platform: 'macos', channel: 'production' }
+  const counters = { account_add_claude_ok: 1, account_sign_in_codex_expired: 2, account_remove_claude_in_use: 1 }
+  expect((await submit({ ...good, context, counters: { ...counters, account_add_claude_other: 1 } })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account',
+    { ...good, context, counters: { ...counters, health_cli_report_unknown_metric: 1 } })
+})
+it('takes the count of a Codex status run Harness ended, and drops one for Claude Code, which is never ended', async () => {
+  // #5995: a CLI sends it only after the backend that names it is out.
+  const context = { surface: 'cli', release: '0.7.90', platform: 'macos', channel: 'production' }
+  const counters = { account_status_codex_ended_by_harness: 2 }
+  expect((await submit({ ...good, context, counters: { ...counters, account_status_claude_ended_by_harness: 1 } })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account',
+    { ...good, context, counters: { ...counters, health_cli_report_unknown_metric: 1 } })
+})
+it('keeps an older client\'s report minus its Hachi counters, and refuses one made of them alone', async () => {
+  // Gone with Hachi (#5466): a Desktop or CLI from before still counts them, and its report is not refused for it.
+  const desktop = { surface: 'desktop', release: '0.7.40', platform: 'macos', channel: 'production' }
+  expect((await submit({ ...good, context: desktop, counters: { ui_desktop_hachi_switch_on: 1, ui_desktop_sign_in_ok: 1 } })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenLastCalledWith('account',
+    { ...good, context: desktop, counters: { ui_desktop_sign_in_ok: 1, health_desktop_report_unknown_metric: 1 } })
+  const cli = { surface: 'cli', release: '0.7.40', platform: 'linux', channel: 'production' }
+  expect((await submit({ ...good, context: cli, counters: { hachi_turns_person: 2, launch_hachi_started_claude: 1, turns_started: 3 } })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenLastCalledWith('account',
+    { ...good, context: cli, counters: { turns_started: 3, health_cli_report_unknown_metric: 1 } })
+  // Hachi's names alone are refused as any report of unknown names alone is: it loses nothing but Hachi's counts.
+  expect((await submit({ ...good, context: cli, counters: { hachi_goal_done: 1 } })).statusCode).toBe(400)
+  expect(methods.ingestProductUsage).toHaveBeenCalledTimes(2)
 })
 it('keeps a setup report with a name this backend does not know yet, without that name', async () => {
   const setup = { schemaVersion: 1, id: good.id, day: good.day, sharing: 'default',
@@ -459,10 +526,81 @@ it('takes the dial skill\'s names', async () => {
     'dial_notice_installation_days', 'dial_notice_claude', 'dial_notice_codex', 'dial_notice_other',
     'dial_notice_claude_installation_days', 'dial_notice_codex_installation_days', 'dial_notice_other_installation_days',
     'dial_notice_shown', 'dial_notice_no_dial', 'dial_notice_limited', 'dial_notice_proceeding', 'dial_notice_waiting',
-    'dial_notice_plain', 'dial_notice_present', 'dial_notice_present_roused']
+    'dial_notice_plain']
     .map((name) => [name, 1]))
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
+// docs/plans/2026-12-15-dialog-needs-you-design.md, "Measure": written out from it, not from the contract's lists.
+it('takes the dialog rings\' names (#5479)', async () => {
+  const counters = Object.fromEntries(['dial_needs_dialog_account', 'dial_needs_dialog_trust', 'dial_needs_dialog_sign_in',
+    'dial_needs_dialog_update', 'dial_needs_dialog_model'].map((name) => [name, 1]))
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
+// docs/plans/2026-12-17-claude-waiting-screens-design.md, "Measures": written out from it, not from the contract's lists.
+it('takes the new dialog rings\' names (#5622)', async () => {
+  const counters = Object.fromEntries(['dial_needs_dialog_bypass', 'dial_needs_dialog_api_key',
+    'dial_needs_dialog_org_settings', 'dial_needs_dialog_held_message', 'dial_needs_dialog_mcp_input',
+    'dial_needs_dialog_resume', 'dial_needs_dialog_credits', 'dial_needs_dialog_auto_mode',
+    'dial_needs_dialog_renderer'].map((name) => [name, 1]))
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
+// #6144: Claude Code's view scrolled up over its dialog, written out from the issue, not from the contract's lists.
+it('takes the scrolled view\'s dialog ring\'s name (#6144)', async () => {
+  const counters = { dial_needs_dialog_scrolled: 1 }
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
+// #6154: a question cut at its top by a short pane, written out from the issue, not from the contract's lists.
+it('takes the cut question\'s dialog ring\'s name (#6154)', async () => {
+  const counters = { dial_needs_dialog_cut: 1 }
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
+// #6173: Claude Code's permission or question over a draft in its box, written out from the issue, not from the contract's lists.
+it('takes the dialog over a draft\'s ring\'s name (#6173)', async () => {
+  const counters = { dial_needs_dialog_draft: 1 }
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
+// docs/plans/2026-12-17-codex-waiting-screens-design.md: written out from it, not from the contract's lists.
+it('takes Codex\'s new dialog rings\' names (#5623)', async () => {
+  const counters = { dial_needs_dialog_daemon: 1, dial_needs_dialog_sandbox: 1, dial_needs_dialog_verify: 1 }
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
+// docs/plans/2026-12-18-codex-more-waits-design.md: written out from it, not from the contract's lists.
+it('takes Codex\'s safety stop ring\'s name (#5653)', async () => {
+  const counters = { dial_needs_dialog_safety: 1 }
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
+// docs/plans/2026-12-16-codex-queued-question-design.md, "The measure": written out from it, not from the contract's lists.
+it('takes the queued question ring\'s name (#5520)', async () => {
+  const counters = { dial_needs_question_queued: 1 }
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
+// docs/plans/2026-12-17-dial-active-funnel-design.md: written out from it, not from the contract's lists.
+it('takes the active funnel\'s names (#5604)', async () => {
+  const counters = Object.fromEntries(['dial_active_installation_days', 'dial_funnel_connected_installation_days',
+    'dial_active_d1_returning_installations', 'dial_active_d7_returning_installations',
+    'dial_active_d28_returning_installations', 'dial_new_installations', 'dial_new_active_installations',
+    'dial_new_d1_returning_installations', 'dial_new_d7_returning_installations', 'dial_new_d28_returning_installations',
+    'dial_first_attach_installations']
+    .map((name) => [name, 1]))
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
+// docs/product-measurement.md, "How many dials are active, or plugged in, in any 7 days?": written out from it.
+it('takes the active and connected gaps\' names, and no other gap (#6012)', async () => {
+  const counters = Object.fromEntries(['active', 'connected'].flatMap((kind) =>
+    ['1', '2', '3', '4', '5', '6', '7plus'].map((gap) => [`dial_${kind}_gap_${gap}_installation_days`, 1])))
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+  expect((await submit({ ...good, context: cli, counters: { dial_active_gap_7_installation_days: 1 } })).statusCode).toBe(400)
 })
 // docs/plans/2026-12-01-waiting-answered-counts-design.md, "Names": written out from it, not from the contract's lists.
 it('takes the waiting cards\' names', async () => {
@@ -485,7 +623,8 @@ it('takes Claude Code\'s clarified waiting cards, and no other agent\'s', async 
   }
 })
 // Retired names (DIAL_RETIRED_METRICS): an older CLI still sends them, and a report refused for one is sent again for days.
-it.each(['dial_notice_answered_10m', 'dial_notice_present_answered_10m'])(
+it.each(['dial_notice_answered_10m', 'dial_notice_present_answered_10m', 'dial_stop_claude_no_nudge_present',
+  'dial_stop_codex_no_nudge_present', 'dial_notice_present', 'dial_notice_present_roused'])(
   'takes a report with a retired name alone, as an older CLI sends it: %s', async (name) => {
     expect((await submit({ ...good, context: cli, counters: { [name]: 2 } })).statusCode).toBe(200)
     expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters: { [name]: 2 } })
@@ -512,15 +651,27 @@ it('takes the stops heard', async () => {
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
 })
+// docs/plans/2026-12-16-passing-states-capacity-design.md, "The names": written out from it, not from the lists.
+it('takes the rings and passing states', async () => {
+  const counters = Object.fromEntries([
+    ...['harness', 'hook', 'remote'].flatMap((s) => [`dial_ring_wait_${s}`, `dial_ring_wait_${s}_cleared_5s`]),
+    ...['harness', 'hook', 'herdr_core', 'listing', 'remote', 'rollout']
+      .flatMap((s) => [`dial_ring_failed_${s}`, `dial_ring_failed_${s}_cleared_5s`]),
+    ...['quota', 'capacity', 'other'].map((k) => `dial_ring_failed_kind_${k}`), 'dial_ring_installation_days',
+  ].map((name) => [name, 1]))
+  expect(Object.keys(counters)).toHaveLength(22)
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
 // docs/plans/2026-12-07-codex-plugin-daemon-design.md, (ii) and (iii): written out from it, not from the contract's lists.
 it('takes the Codex plugin\'s states and why an ask got no nudge', async () => {
   const counters = Object.fromEntries([
     ...['on_trusted', 'too_old', 'no_codex', 'own_marketplace', 'update_waiting', 'not_trusted', 'absent', 'failed']
       .map((s) => `dial_codex_plugin_${s}_installation_days`),
-    ...['claude', 'codex'].flatMap((e) => ['no_dial', 'rang', 'present', 'clarify', 'cooldown']
+    ...['claude', 'codex'].flatMap((e) => ['no_dial', 'rang', 'clarify', 'cooldown']
       .map((w) => `dial_stop_${e}_no_nudge_${w}`)),
   ].map((name) => [name, 1]))
-  expect(Object.keys(counters)).toHaveLength(18)
+  expect(Object.keys(counters)).toHaveLength(16)
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
 })
@@ -528,6 +679,12 @@ it('takes the Codex plugin\'s states and why an ask got no nudge', async () => {
 it('takes Codex\'s version buckets', async () => {
   const counters = Object.fromEntries(['below_min', 'known', 'newer', 'unknown']
     .map((v) => [`dial_codex_version_${v}_installation_days`, 1]))
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
+it('takes a failed voice\'s new causes and the older check\'s two (#6372)', async () => {
+  const counters = { dial_voice_failed_too_short: 4, dial_voice_failed_silent: 3, dial_voice_failed_speech_no_words: 2,
+    dial_voice_failed_no_speech: 6, dial_voice_failed_no_words: 5 }
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
 })

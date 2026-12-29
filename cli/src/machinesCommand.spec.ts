@@ -20,7 +20,7 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
  * must succeed at refusing WITHOUT reaching the network, so any code path that tries to talk to the
  * backend fails loudly here instead of quietly passing.
  */
-function run(args: string[], session?: Record<string, unknown>) {
+function run(args: string[], session?: Record<string, unknown>, { input = '', e2e = {} }: { input?: string; e2e?: Record<string, unknown> } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'harness-machines-'))
   dirs.push(root)
   const authDir = join(root, 'auth')
@@ -28,9 +28,12 @@ function run(args: string[], session?: Record<string, unknown>) {
     mkdirSync(authDir, { recursive: true })
     writeFileSync(join(authDir, 'session.json'), JSON.stringify(session), { mode: 0o600 })
   }
+  mkdirSync(join(root, 'data', 'e2e'), { recursive: true })
+  for (const [name, value] of Object.entries(e2e)) writeFileSync(join(root, 'data', 'e2e', name), JSON.stringify(value), { mode: 0o600 })
   return spawnSync(process.execPath, [TSX, CLI_SOURCE, ...args], {
     cwd: CLI_ROOT,
     encoding: 'utf8',
+    input,
     env: {
       ...process.env,
       HOME: root,
@@ -85,5 +88,30 @@ describe('harness machines delete', () => {
 
     expect(result.status).toBe(1)
     expect(`${result.stdout}${result.stderr}`).toContain('Not signed in')
+  })
+})
+
+describe('harness link connect', () => {
+  const pins = (byPerson: boolean, count: number) => Array.from({ length: count }, (_, i) =>
+    ({ machineId: i.toString(16).padStart(32, '0'), pub: `k${i}`, label: 'box', linkedAt: 1, ...(byPerson ? { byPerson } : {}) }))
+  const connect = (byPerson: boolean, count = 256, paired: object[] = []) => {
+    const result = run(['link', 'connect', 'c'.repeat(32), '--stdin', '--json'], signedIn, { input: 'a password\n', e2e: { 'machinePeers.json': pins(byPerson, count), 'paired.json': paired } })
+    return { status: result.status, said: JSON.parse(result.stdout.trim().split('\n').at(-1)!) as { ok: boolean; error: string; message: string } }
+  }
+
+  it('says there are too many devices when none can make room, without reaching the backend', () => {
+    expect(connect(true)).toEqual({ status: 1, said: { ok: false, error: 'TOO_MANY', message: 'Your account has too many devices. Remove ones you no longer use.' } })
+  })
+
+  it('counts the phones the person linked too', () => {
+    const phone = { identityPub: 'phone', label: 'phone', pairedAt: 1, role: 'web', kind: 'viewer', byPerson: true }
+    expect(connect(true, 255, [phone]).said.error).toBe('TOO_MANY')
+    for (const other of [{ ...phone, byPerson: undefined }, { ...phone, shared: true }]) expect(connect(true, 255, [other]).said.error).not.toBe('TOO_MANY')
+  })
+
+  it('goes on when a computer another device brought can make room', () => {
+    const { status, said } = connect(false)
+    expect(status).toBe(1)
+    expect(said.error).not.toBe('TOO_MANY')
   })
 })

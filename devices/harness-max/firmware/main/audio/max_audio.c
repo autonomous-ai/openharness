@@ -25,9 +25,12 @@
 
 static const char *TAG = "max_audio";
 
-// The ES8311's analog PGA moves in 6 dB steps (0..42). The Pro's ES7210 records at 37.5; 36 is the nearest step below.
-// Not benched yet.
-#define MAX_MIC_GAIN_DB 36.0f
+// The mic's gain as the codec driver sets it: the ES8311's ADC scale (REG16), 6 dB steps 0..42, after the analog PGA
+// the driver sets at init. 42 is its top. At 36 (the step under the Pro ES7210's 37.5) speech sat under the recorder's
+// gate and the daemon's copy of it, which alone lets an empty transcript be tried again: talk medians 1,024-2,896, a
+// voice of 668 over a floor of 211 (Max USB log 2026-12-22, #5912). The transcriber hears the same either way, as the
+// daemon raises a quiet voice itself (voiceGain.ts).
+#define MAX_MIC_GAIN_DB 42.0f
 
 static i2s_chan_handle_t s_rx, s_tx;
 static const audio_codec_data_if_t *s_data_if;

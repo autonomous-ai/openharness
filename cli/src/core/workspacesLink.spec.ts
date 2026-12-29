@@ -99,6 +99,23 @@ describe('the git workspaces do for the core', () => {
     expect(call).not.toHaveBeenCalled()
   })
 
+  // A large repository's clone waits its turn and may take hours on a slow connection (#5664): the backstop is long, and
+  // the stall watchdog in the workspaces' process is what ends a clone that stopped.
+  it('a create waits up to four hours for its folder', async () => {
+    const { port, call } = asking({ cwd: '/h/harnesses/projects/repo' })
+    await port.prepareFolder(worktree, { cloneFallback: true })
+    expect(call.mock.calls[0]![2]).toBe(14_400_000)
+  })
+
+  it('hands on a counter a service may count', () => {
+    const count = vi.fn()
+    const link = createWorkspacesLink(fakeCore({ count }), vi.fn(() => true), vi.fn(async () => ({})))
+    expect(link.answer('count', { metric: 'agent_browser_enabled' })).toEqual({ ok: true })
+    expect(count).toHaveBeenCalledWith('agent_browser_enabled')
+    expect(link.answer('count', { metric: 'made_up' })).toEqual({ error: 'INVALID_REQUEST' })
+    expect(count).toHaveBeenCalledOnce()
+  })
+
   it('asks for a create\'s folder under the backstop and takes the folder, what its relaunch needs and the alias it got in by', async () => {
     const cwd = '/h/harnesses/worktrees/repo/brave-otter'
     const { port, call } = asking({ cwd, scmLaunchRecord: { kind: 'git' }, clonedVia: { alias: 'gh-work' } })

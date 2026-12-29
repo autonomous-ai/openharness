@@ -1,6 +1,7 @@
 // The Needs you card screen (mockup v3, frame 1), drawn instead of the top frame while nav->card.up: the row's engine
-// logo and name, ✕, the daemon's line, the letter, k/N, then by the row Reply and Clarify, Reply alone, where to answer
-// it, or nothing. While its Reply records or sends: today's listening scene for the row's agent, alone.
+// logo and name, k/N beside Dismiss (#5498), Dismiss (#5603), the daemon's line, the letter and how long ago its agent
+// asked (#5735), then by the row Clarify and Reply, Reply alone, a menu's choices and Send (#5326), where to answer it, or
+// nothing. While its Reply records or sends: today's listening scene for the row's agent, alone.
 #include <stdio.h>
 #include <string.h>
 
@@ -9,9 +10,15 @@
 #include "pro_canvas.h"
 
 #define C(rgb) ht_rgb(rgb)
-enum { TOP = 100, LETTER_X = 40, LETTER_W = 640, NAME_X = 130, NAME_Y = 24, NAME_W = 460, NAME_H = 56,
-       LOGO = 44, LOGO_GAP = 12, X_X = 612, X_W = 84, X_H = 56, X_RIM = 2, X_BOX = 22, LINE_W = 600, KN_Y = 546, KN_H = 44,
-       BTN_Y = 604, BTN_W = 290, BTN_H = 84, BTN_LEFT = 60, BTN_RIGHT = 370, BTN_ALONE = 215, DIM_PCT = 40 };
+// Dismiss (#5603) at the name row's right, in the ✕'s place; the name's room from the letter's x to 16 px short of it.
+enum { TOP = 100, LETTER_X = 40, LETTER_W = 640, NAME_Y = 24, NAME_H = 56, LOGO = 44, LOGO_GAP = 12, LINE_W = 600,
+       KN_GAP = 16, DISMISS_X = 540, DISMISS_W = 156, NAME_X = LETTER_X, NAME_W = DISMISS_X - KN_GAP - NAME_X,
+       BTN_Y = 604, BTN_W = 290, BTN_H = 84, BTN_LEFT = 60, BTN_RIGHT = 370, BTN_ALONE = 215, DIM_PCT = 40,
+       // A menu's letter: two lines, the most any text of its row takes at the Pro's width (y 100..248), and the age in
+       // the row under it (#5735); its three choices from y 306 at the letter's width, 76 tall, 12 apart, to y 558; its
+       // line (no answer), ph_sb_26's 36 px cell, centred in the 46 px between them and Send: y 563..599 of 558..604.
+       MENU_WINDOW = 2 * HT_NEEDS_PITCH, CHOICE_Y = 306, CHOICE_H = 76, CHOICE_STEP = 88, MENU_LINE_CY = 579,
+       AGE_IN = 8 };   // the age's right edge, in from the letter's
 typedef struct { unsigned rim, fill, ink; int edge; } button_t;
 static const button_t REPLY = { 0x3EE05B, 0x1D3320, 0x3EE05B, 3 }, CLARIFY = { PH_BORDER, PH_RAISED, PH_INK, 2 };
 
@@ -32,37 +39,41 @@ static void centre(ht_scene_t *s, int cx, int cy, const ht_pro_font_t *f, unsign
     ph_text(s, cx - w / 2, cy, w + 2, f, rgb, t);
 }
 
-// A stroke of the ✕ from a to b (16ths of a px, on a 45 degree line), 3.2 px wide: a quad of two triangles whose shared
-// edge is inner, so no seam shows. u runs along it and n across it, each 1.6 / sqrt 2 px = 18 sixteenths.
-static void stroke(ht_scene_t *s, int ax, int ay, int bx, int by, uint16_t ink)
+// A pill at x, y: its rim round its fill and the label in `face`; dimmed it is all mixed 40 % over the page's black.
+static void pill(ht_scene_t *s, int x, int y, int w, int h, const button_t *b, const ht_pro_font_t *face,
+                 const char *label, bool on)
 {
-    const int ux = bx > ax ? 18 : -18, uy = by > ay ? 18 : -18, nx = -uy, ny = ux;
-    const int a1x = ax - ux + nx, a1y = ay - uy + ny, a2x = ax - ux - nx, a2y = ay - uy - ny;
-    const int b1x = bx + ux + nx, b1y = by + uy + ny, b2x = bx + ux - nx, b2y = by + uy - ny;
-    pod_tri_inner(s, a1x, a1y, b1x, b1y, b2x, b2y, ink, 4);
-    pod_tri_inner(s, a1x, a1y, b2x, b2y, a2x, a2y, ink, 1);
+    const unsigned pct = on ? 100 : DIM_PCT;
+    ht_pro_rect_aa(s, x, y, w, h, h / 2, C(ph_mix(b->rim, PH_AGENT_BG, pct)));
+    ht_pro_rect_aa(s, x + b->edge, y + b->edge, w - 2 * b->edge, h - 2 * b->edge, h / 2 - b->edge,
+                   C(ph_mix(b->fill, PH_AGENT_BG, pct)));
+    centre(s, x + w / 2, y + h / 2, face, ph_mix(b->ink, PH_AGENT_BG, pct), label);
 }
-// The ✕ pill: raised, a 2 px rim, the cross of the mockup's svg (4..18 in a 22 px box) centred in it.
-static void x_mark(ht_scene_t *s)
-{
-    ht_pro_rect_aa(s, X_X, NAME_Y, X_W, X_H, X_H / 2, C(PH_BORDER));
-    ht_pro_rect_aa(s, X_X + X_RIM, NAME_Y + X_RIM, X_W - 2 * X_RIM, X_H - 2 * X_RIM, X_H / 2 - X_RIM, C(PH_RAISED));
-    const int bx = (X_X + (X_W - X_BOX) / 2) * 16, by = (NAME_Y + (X_H - X_BOX) / 2) * 16, lo = 4 * 16, hi = 18 * 16;
-    stroke(s, bx + lo, by + lo, bx + hi, by + hi, C(PH_INK));
-    stroke(s, bx + hi, by + lo, bx + lo, by + hi, C(PH_INK));
-}
-
-// A button at x: its rim round its fill and the label; dimmed it is all mixed 40 % over the page's black and takes no tap.
+// A button at x: a pill that, dimmed, takes no tap.
 static void button(pod_out_frame_t *f, int x, const button_t *b, const char *label, bool on, pod_action_t action,
                    const ht_needs_t *n)
 {
-    ht_scene_t *s = f->scene;
-    const unsigned pct = on ? 100 : DIM_PCT;
-    ht_pro_rect_aa(s, x, BTN_Y, BTN_W, BTN_H, BTN_H / 2, C(ph_mix(b->rim, PH_AGENT_BG, pct)));
-    ht_pro_rect_aa(s, x + b->edge, BTN_Y + b->edge, BTN_W - 2 * b->edge, BTN_H - 2 * b->edge, BTN_H / 2 - b->edge,
-                   C(ph_mix(b->fill, PH_AGENT_BG, pct)));
-    centre(s, x + BTN_W / 2, BTN_Y + BTN_H / 2, &ph_sb_32, ph_mix(b->ink, PH_AGENT_BG, pct), label);
+    pill(f->scene, x, BTN_Y, BTN_W, BTN_H, b, &ph_sb_32, label, on);
     if (on) pod_hit_add_id(f, x, BTN_Y, BTN_W, BTN_H, action, n->index, n->row[n->index].id);
+}
+
+// Claude Code's usage-limit menu (#5326): the row's choices down the card, the one picked green, and Send under them. A
+// label is in the Pro's line (ph_sb_26 within 600 px), which every label the daemon sends fits. A pick sends nothing;
+// Send sends it, and reads Sending until the list answers. While a send of any page is out or the link is down every
+// one is dimmed and takes no tap; Send is, too, until a choice is picked.
+static void menu(pod_out_frame_t *f, const pod_model_t *m, const ht_need_t *row)
+{
+    const ht_needs_t *n = &m->needs;
+    const bool on = m->linked && !n->sending[0];
+    for (int i = 0; i < row->opts; i++) {
+        char label[HT_NEED_LABEL + 4];
+        ph_fit(label, sizeof label, row->opt[i].label, &ph_sb_26, LINE_W);
+        const int y = CHOICE_Y + i * CHOICE_STEP;
+        pill(f->scene, LETTER_X, y, LETTER_W, CHOICE_H, row->pick == i + 1 ? &REPLY : &CLARIFY, &ph_sb_26, label, on);
+        if (on) pod_hit_add_id(f, LETTER_X, y, LETTER_W, CHOICE_H, POD_A_NEED_PICK, i, row->id);
+    }
+    const bool sending = n->sending_kind == HT_NEED_PICK && !strcmp(n->sending, row->id);
+    button(f, BTN_ALONE, &REPLY, sending ? "Sending" : "Send", on && row->pick, POD_A_NEED_SEND, n);
 }
 
 // The page's text and its lines: the whole text once its slot holds it (laid out the first time it is drawn: its
@@ -81,37 +92,48 @@ static int page_text(pod_model_t *m, const ht_need_t *row, const char **text, co
     return ph_need_layout(row->text, laid, HT_NEEDS_TEXT_LINES);
 }
 
-void ph_need_body(pod_out_frame_t *f, pod_model_t *m, bool full)
+void ph_need_body(pod_out_frame_t *f, pod_model_t *m)
 {
     ht_scene_t *s = f->scene;
     const ht_needs_t *n = &m->needs;
     const ht_need_t *row = ht_needs_page(n);
     m->needs_lines = 0;
     if (!row) return;
-    // The letter before all that sits within 18 px of it: its covers would paint over them.
-    const bool said = !strcmp(n->line_id, row->id);
-    const int top = said ? TOP + HT_NEEDS_PITCH : TOP, window = said ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW;
+    // The letter before all that sits within 18 px of it: its covers would paint over them. A menu's line goes over its
+    // Send, and its letter keeps its two lines.
+    const bool said = !strcmp(n->line_id, row->id), picks = row->act & HT_NEED_PICK;
+    const int top = said && !picks ? TOP + HT_NEEDS_PITCH : TOP;
+    const int window = picks ? MENU_WINDOW : said ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW;
     const char *text;
     const ht_need_line_t *lines;
     const int count = page_text(m, row, &text, &lines);
     m->needs_lines = (uint8_t)count;
-    const int h = ph_need_letter(s, top, window, text, lines, count, row->scroll, !m->linked, full);
+    const int h = ph_need_letter(s, top, window, text, lines, count, row->scroll, !m->linked);
+    {   // How long ago its agent asked (#5735, the owner's spot B): centred in the line under the letter its window gave up,
+        // after the letter's covers, at its right as a message's time. Nothing else is drawn in that line.
+        char age[4];
+        pod_fmt_age(age, sizeof age, (uint32_t)(ht_need_age_ms(row, m->clock_ms) / 1000));
+        const int aw = ht_pro_width(&ph_sb_26, age);
+        ph_text(s, LETTER_X + LETTER_W - AGE_IN - aw, top + h + HT_NEEDS_PITCH / 2, aw + 2, &ph_sb_26, PH_ROOM_MUTED, age);
+    }
     pod_hit_add_id(f, LETTER_X, top, LETTER_W, h, POD_A_NEED_OPEN, n->index, row->id);
+    // With no button, the rest too, to the end of where it is answered: told `Tap to open`, a person taps those words, or
+    // the room a short letter leaves over them (#5823).
+    if (!row->act) pod_hit_add_id(f, LETTER_X, top + h, LETTER_W, BTN_Y + BTN_H - top - h, POD_A_NEED_OPEN_ROOM, n->index, row->id);
     if (said) {
         char line[sizeof n->line + 4];
         ph_fit(line, sizeof line, n->line, &ph_sb_26, LINE_W);
-        centre(s, POD_W / 2, TOP + HT_NEEDS_PITCH / 2, &ph_sb_26, PH_ROOM_INK, line);
+        centre(s, POD_W / 2, picks ? MENU_LINE_CY : TOP + HT_NEEDS_PITCH / 2, &ph_sb_26, PH_ROOM_INK, line);
     }
-    if (n->total >= 2) {
-        char kn[16];
-        snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->total);
-        centre(s, POD_W / 2, KN_Y + KN_H / 2, &ph_sb_26, PH_ROOM_MUTED, kn);
+    if (picks) {
+        menu(f, m, row);
+        return;
     }
     const bool on = m->linked && !n->sending[0], voice = row->act & HT_NEED_VOICE, clarify = row->act & HT_NEED_CLARIFY;
-    if (voice) button(f, clarify ? BTN_LEFT : BTN_ALONE, &REPLY, strcmp(n->again, row->id) ? "Reply" : "Again", on, POD_A_NEED_REPLY, n);
+    if (voice) button(f, clarify ? BTN_RIGHT : BTN_ALONE, &REPLY, strcmp(n->again, row->id) ? "Reply" : "Again", on, POD_A_NEED_REPLY, n);
     if (clarify) {
         const bool sending = n->sending_kind == HT_NEED_CLARIFY && !strcmp(n->sending, row->id);
-        button(f, BTN_RIGHT, &CLARIFY, sending ? "Sending" : "Clarify", on, POD_A_NEED_CLARIFY, n);
+        button(f, BTN_LEFT, &CLARIFY, sending ? "Sending" : "Clarify", on, POD_A_NEED_CLARIFY, n);
     }
     if (!row->act && (row->kind == HT_NEED_PANE || row->where[0])) {   // a proceeding card has nowhere to answer (A2)
         char where[sizeof row->where + 16], label[sizeof where + 4];
@@ -133,28 +155,42 @@ void ph_view_need(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
     s->background = C(PH_AGENT_BG);   // black, as the agent room (#4949); the letter's covers paint this beyond its edges
     const ht_needs_t *n = &m->needs;
     const ht_need_t *row = ht_needs_page(n);
-    x_mark(s);
+    // Dismiss (#5603): the word, not a ✕, which read as "notifications off"; it sets the card aside, as Clarify's pill.
+    pill(s, DISMISS_X, NAME_Y, DISMISS_W, NAME_H, &CLARIFY, &ph_sb_26, "Dismiss", true);
     if (row) {
         char name[64];
         const char *who, *engine;
         pod_model_need_who(m, row, &who, &engine);   // as Notices and Home name it
-        ph_fit(name, sizeof name, who, &ph_sb_32, NAME_W - LOGO - LOGO_GAP);
-        const int nw = ht_pro_width(&ph_sb_32, name), x = POD_W / 2 - (LOGO + LOGO_GAP + nw) / 2;
-        ph_engine_logo(s, x, NAME_Y + (NAME_H - LOGO) / 2, LOGO, engine, PH_AGENT_BG);
-        ph_text(s, x + LOGO + LOGO_GAP, NAME_Y + NAME_H / 2, nw + 2, &ph_sb_32, PH_ROOM_INK, name);
+        // k/N, when several wait, on the name's row beside Dismiss (#5498): the letter grows into the room it had
+        // below. The logo sits at the card's left margin, the letter's edge, and the name after it, cut to what is left
+        // of the row: centred, the row read as shifted left (Diego, 12-18, #5603 option B).
+        int right = DISMISS_X - KN_GAP;
+        if (n->count >= 2) {   // over the rows held, which are all a swipe reaches (#5826)
+            char kn[16];
+            snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->count);
+            const int kw = ht_pro_width(&ph_sb_26, kn), kx = DISMISS_X - KN_GAP - kw;
+            ph_text(s, kx, NAME_Y + NAME_H / 2, kw + 2, &ph_sb_26, PH_ROOM_MUTED, kn);
+            right = kx - KN_GAP;
+        }
+        const int room = right - NAME_X;
+        ph_fit(name, sizeof name, who, &ph_sb_32, room - LOGO - LOGO_GAP);
+        const int nw = ht_pro_width(&ph_sb_32, name);
+        ph_engine_logo(s, NAME_X, NAME_Y + (NAME_H - LOGO) / 2, LOGO, engine, PH_AGENT_BG);
+        ph_text(s, NAME_X + LOGO + LOGO_GAP, NAME_Y + NAME_H / 2, nw + 2, &ph_sb_32, PH_ROOM_INK, name);
         pod_hit_add_id(f, NAME_X, NAME_Y, NAME_W, NAME_H, POD_A_NEED_OPEN, n->index, row->id);
     }
-    ph_need_body(f, m, false);
-    // Last: hits are scanned last to first, so ✕ always wins. Drawn for the page's row: a frame that moved the page
+    ph_need_body(f, m);
+    // Last: hits are scanned last to first, so Dismiss always wins. Drawn for the page's row: a frame that moved the page
     // before the lift makes it stale, and it clears nothing.
-    if (row) pod_hit_add_id(f, X_X, NAME_Y, X_W, X_H, POD_A_NEED_IGNORE, n->index, row->id);
-    else pod_hit_add(f, X_X, NAME_Y, X_W, X_H, POD_A_NEED_IGNORE, 0);
+    if (row) pod_hit_add_id(f, DISMISS_X, NAME_Y, DISMISS_W, NAME_H, POD_A_NEED_IGNORE, n->index, row->id);
+    else pod_hit_add(f, DISMISS_X, NAME_Y, DISMISS_W, NAME_H, POD_A_NEED_IGNORE, 0);
 }
 
 uint32_t ph_need_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
 {
-    (void)m;
     const pod_card_t *c = &nav->card;
     if (c->replying) return ph_talk_scene_next_ms(c->reply_engine, c->reply_name, c->reply_sending, c->reply_ms, now_ms);
-    return 60000;   // nothing on the page moves by itself: what changes it is a model change or a touch, which redraw
+    // Only the age moves by itself: its next turnover. A model change or a touch redraws the rest.
+    const ht_need_t *row = ht_needs_page(&m->needs);
+    return row ? pod_age_next_ms(ht_need_age_ms(row, now_ms)) : 60000;
 }

@@ -13,7 +13,6 @@
  * e2e/update.e2e.ts, so nothing here reaches beyond the machine.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -21,11 +20,10 @@ import { dirname, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, type Frame } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
-import { atVersion, withFault } from './harness/release.js'
+import { atVersion, sha, withFault } from './harness/release.js'
 import { PROBE_COMMAND, runProbe } from '../src/harnessd/reexec.js'
 
 const FIRST = '42.0.1'
-const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
 const count = (text: string, part: string): number => text.split(part).length - 1
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
@@ -189,7 +187,7 @@ describe('the master re-executing itself on an update', () => {
     expect(IsolatedDaemon.alive(master)).toBe(true)
     expect(daemon!.log()).toContain(`[harnessd] master re-executed (pid ${master}) · now v42.0.2`)
     await until('the master to keep the update', () => daemon!.log().includes('the update stayed up — keeping it'), 30_000)
-    expect(installed()).toEqual(releases.get('42.0.2'))
+    expect(sha(installed())).toBe(sha(releases.get('42.0.2')!))
     expect(existsSync(marker())).toBe(false)
     await agentCarriesOn()
     await nothingOrphaned(master!)
@@ -202,7 +200,7 @@ describe('the master re-executing itself on an update', () => {
     await until('the rollback', () => daemon!.log().slice(from).includes('the new bundle\'s master would not start — rolled back to the previous bundle'), 90_000)
     expect(daemon!.log().slice(from)).toContain('did not answer its probe')
     expect(await on('42.0.2')).toMatchObject({ masterPid: master, reexecs: 1 })
-    expect(installed()).toEqual(releases.get('42.0.2'))
+    expect(sha(installed())).toBe(sha(releases.get('42.0.2')!))
     expect(rejected()).toEqual(['42.0.3'])
     expect(existsSync(join(cliDir(), 'update-pending.json'))).toBe(false)
     // A check every second: a few more of them, and the rejected build is not staged again.
@@ -229,7 +227,7 @@ describe('the master re-executing itself on an update', () => {
     offered = '42.0.5'
     await until('the master that re-executed on 42.0.5 to die', () => !IsolatedDaemon.alive(master), 90_000, 200)
     expect(readFileSync(marker(), 'utf8')).toContain(`"pid":${master}`)
-    expect(installed()).toEqual(releases.get('42.0.5'))
+    expect(sha(installed())).toBe(sha(releases.get('42.0.5')!))
     // The core it replaced had exited for the update; nothing was left running in its name. A service
     // the master had stopped can still be on its way out.
     await until('nothing left running in its name', () => daemonProcesses().length === 0 || null, 10_000, 200)
@@ -241,7 +239,7 @@ describe('the master re-executing itself on an update', () => {
     expect(restarted).not.toBe(master)
     expect(daemon!.log().slice(from)).toContain(`the master that re-executed on the new bundle (pid ${master}) never brought a core up — rolled back to the previous bundle`)
     expect(await on('42.0.4')).toMatchObject({ masterPid: restarted, reexecs: 1 })
-    expect(installed()).toEqual(releases.get('42.0.4'))
+    expect(sha(installed())).toBe(sha(releases.get('42.0.4')!))
     expect(rejected()).toEqual(['42.0.3', '42.0.5'])
     await until('the marker to be gone', () => !existsSync(marker()), 30_000)
     await agentCarriesOn()

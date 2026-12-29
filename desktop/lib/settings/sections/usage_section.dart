@@ -115,9 +115,9 @@ class _UsageSectionState extends State<UsageSection> {
   @override
   void initState() {
     super.initState();
-    // Not under test, for the reason `UsageController` does not poll there: this
-    // walks every transcript under a real `~/.claude`, and a test run must
-    // depend on neither the machine it lands on nor whoever was working on it.
+    // Not under test: this walks every transcript under a real `~/.claude`, and
+    // a test run must depend on neither the machine it lands on nor whoever was
+    // working on it.
     // A test that wants figures injects a controller already holding them.
     if (!kUnderTest && !kIsWeb) unawaited(_controller.load());
   }

@@ -8,6 +8,7 @@ import 'package:harness_mobile/state/pending_question.dart';
 import 'package:harness_mobile/state/terminal_pane.dart';
 
 import '../agent_pager_fixture.dart';
+import '../support/cli_dialog_lines.dart';
 
 void main() {
   test('the daemon watches questions, turns and failed starts', () {
@@ -53,6 +54,64 @@ void main() {
     machine.nodeOnline = false;
     seen = observeDaemon(app);
     expect(seen.watch.failing, isEmpty);
+  });
+
+  // A dialog is the engine's own screen: the face says the line its daemon
+  // sent, as it says a question's words (#5694).
+  for (final MapEntry(key: kind, value: line) in cliDialogLines().entries) {
+    test('the daemon counts a $kind dialog as waiting, by its line', () {
+      final app = pagerApp(PagerConn());
+      addTearDown(app.dispose);
+      final machine = app.stateOf('m')!;
+      final second = machine.agents[1].id;
+      PendingQuestion dialog({String? line}) => PendingQuestion.fromPayload(
+        machineId: 'm',
+        agentId: second,
+        payload: {
+          'requestId': 'd_$kind',
+          'questions': <Object>[],
+          'dialog': kind,
+          'line': ?line,
+        },
+        now: DateTime(2026),
+      )!;
+
+      machine.blockedAgents[second] = dialog(line: line);
+      var seen = observeDaemon(app);
+      expect(seen.watch.needs, {'m/$second#d_$kind'});
+      expect(seen.facts.waiting.single.q, line);
+
+      // A daemon from before #5694 sends no line.
+      machine.blockedAgents[second] = dialog();
+      seen = observeDaemon(app);
+      expect(seen.facts.waiting.single.q, 'Needs you');
+    });
+  }
+
+  // Its row says background (#6127): the daemon does not call it working.
+  test('a turn that only waits for its commands is not work', () {
+    final app = pagerApp(PagerConn());
+    addTearDown(app.dispose);
+    final machine = app.stateOf('m')!;
+    final [waits, runsAlong, ...rest] = machine.agents;
+    Agent counted(Agent agent, AgentBackground background) => Agent(
+      id: agent.id,
+      name: agent.name,
+      engine: 'claude',
+      background: background,
+    );
+    machine
+      ..agentsListedAt = DateTime(2026)
+      ..agents = [
+        counted(waits, const AgentBackground(1, waits: true)),
+        counted(runsAlong, const AgentBackground(1)),
+        ...rest,
+      ]
+      ..processingAgentIds.addAll([waits.id, runsAlong.id]);
+
+    final seen = observeDaemon(app);
+    expect(seen.watch.working, {'m/${runsAlong.id}'});
+    expect(seen.facts.working, [runsAlong.name]);
   });
 
   test('a harness open here that failed to start is a failure', () {

@@ -160,7 +160,7 @@ describe.skipIf(!herdrBinary)("herdr's agents on the dial, from a private herdr 
     expect(await speak(dial, relay, id, 'not now', 'spoken-2')).toMatchObject({ t: 'voice.transcript', text: 'not now', agentId: id })
     await said(d, '[device] voice · busy')
     await said(d, `cable: outside hold · held ${String(id)} · 7 chars · queued`)
-    await until('the queued toast', () => toasts().includes('Queued. Sent when api is done.'), 30_000, 50)
+    await until('the queued toast', () => toasts().includes('Queued for api.'), 30_000, 50)
     expect(await herdr.screen(pane)).not.toContain('not now')
     since = dial.messages.length
     await herdr.report(pane, 'idle')
@@ -170,7 +170,7 @@ describe.skipIf(!herdrBinary)("herdr's agents on the dial, from a private herdr 
     await until('the sent toast', () => toasts().includes('Sent to api.'), 30_000, 50)
     await until('the held words in its pane', async () => (await herdr.screen(pane)).includes('GOT[not now]'), 30_000, 100)
     expect((await herdr.screen(pane)).split('GOT[not now]')).toHaveLength(2)
-    expect(toasts()).toEqual(['Queued. Sent when api is done.', 'Sent to api.'])
+    expect(toasts()).toEqual(['Queued for api.', 'Sent to api.'])
     expect(d.log().split('\n').filter((line) => line.includes('cable: outside hold · sent '))).toHaveLength(1)
 
     // 6. A pane told to herdr as an agent that holds only its shell is listed, and herdr types nothing into it.

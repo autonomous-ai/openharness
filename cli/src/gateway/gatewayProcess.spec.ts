@@ -3,6 +3,9 @@
  * other hears as the same call. The relay itself is a stand-in here (gateway/gateway.spec.ts and the socket's
  * specs hold its rules); what this holds is that nothing is lost or renamed on the way between the processes.
  */
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { clearAuthSession, writeAuthSession } from '../lib/authSession.js'
 import type { GatewayEvents, GatewayOps, GatewayPort, WindowRelay } from '../core/api.js'
@@ -13,6 +16,7 @@ import { TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBin
 import type { CoreConnection, ServiceProcessOptions } from '../services/process.js'
 import { b64e, newIdentity } from '../lib/e2ee/core.js'
 import { runGatewayService } from './gatewayProcess.js'
+import { PasteDrops } from './pasteDropFiles.js'
 import type { GatewayHost, StartedGateway } from './start.js'
 import { TabSessions } from './tabKey.js'
 
@@ -27,6 +31,8 @@ function stubGateway() {
     terminalBinary: vi.fn(() => true), observer: vi.fn(() => true), windowOpened: vi.fn(), localClients: vi.fn(), local: vi.fn(async () => {}),
     device: vi.fn(() => true), deviceClient: vi.fn(), stop: vi.fn(async () => {}),
   } satisfies GatewayPort
+  // The gateway's own, not the core's port: where a phone's kept files go (#6162).
+  const keeping = Object.assign(port, { keepFiles: vi.fn((_drops: PasteDrops) => {}) })
   const answer = { status: 200, body: { ok: true } }
   const ops = {
     accessToken: vi.fn(async () => 'never asked: the process answers the core from its own renewal'),
@@ -61,26 +67,27 @@ function stubGateway() {
     acquireIsolated: vi.fn(async () => { throw new RelayConnectError('NO_PEER_LINK') }),
     invalidate: vi.fn(), invalidateIsolated: vi.fn(),
     acquireShare: vi.fn(async (_machineId: string, shareId: string) => {
-      if (shareId === 'ended') throw new RelayConnectError('Sharing ended or invitation expired', 4403)
+      if (shareId === 'ended') throw new RelayConnectError('SHARING_ENDED', 4403)
       const session = { send: vi.fn(async () => {}), sendBinary: vi.fn(async () => {}), detach: vi.fn() }
       sessions.push(session)
       return session
     }),
   } satisfies WindowRelay
   const requests = { gateway_http: vi.fn(async (payload: Record<string, unknown>) => ({ status: 200, body: { devices: [], asked: payload.target } })) }
-  return { port, ops, windowRelay, requests, sessions, stop: vi.fn(async () => {}) }
+  return { port: keeping, ops, windowRelay, requests, sessions, stop: vi.fn(async () => {}) }
 }
 
-function wire() {
+function wire(dataDir = '/data') {
   let options!: ServiceProcessOptions
   const gateways: Array<ReturnType<typeof stubGateway>> = []
   const hosts: GatewayHost[] = []
   const linkStop = vi.fn()
+  const reconnect = vi.fn()
   // The process's own renewal of the sign-in (lib/authRefresh.ts), which reaches no backend here.
   const tokens = { accessToken: vi.fn(async (_options?: { force?: boolean; failedToken?: string }) => 'token-a') }
   const service = runGatewayService({
-    dataDir: '/data', socketPath: '/data/daemon.sock', machineId: 'computer-1', token: 'token', tokens,
-    run: (given) => { options = given; return { stop: linkStop } },
+    dataDir, socketPath: '/data/daemon.sock', machineId: 'computer-1', token: 'token', tokens,
+    run: (given) => { options = given; return { stop: linkStop, reconnect } },
     start: (host) => { hosts.push(host); const stub = stubGateway(); gateways.push(stub); return stub as unknown as StartedGateway },
   })
   const heard = {
@@ -108,7 +115,7 @@ function wire() {
   }
   const connect = () => { options.onConnected!(core); link.connected() }
   const disconnect = () => { options.onDisconnected!(); link.disconnected() }
-  return { link, heard, gateways, hosts, connect, disconnect, tokens, backend, options: () => options, service, linkStop }
+  return { link, heard, gateways, hosts, connect, disconnect, tokens, backend, options: () => options, service, linkStop, reconnect }
 }
 
 describe('the gateway\'s process, spoken to by the core', () => {
@@ -124,6 +131,10 @@ describe('the gateway\'s process, spoken to by the core', () => {
     expect(w.gateways).toHaveLength(1)
     const [gateway] = w.gateways
     expect(w.hosts[0]).toMatchObject({ machineId: 'machine-1', computerId: 'computer-1', autonomousEnv: 'prod', signedIn: true, account: { machineId: 'machine-1', signIn: null } })
+    // To start again, it closes its link to the core, which says start to the next one.
+    expect(w.reconnect).not.toHaveBeenCalled()
+    w.hosts[0].startAgain!()
+    expect(w.reconnect).toHaveBeenCalledOnce()
     expect(gateway.port.holdRequests).toHaveBeenCalled()
     expect(gateway.port.localClients).toHaveBeenCalledWith({ desktop: 1, tui: 2 })
     expect(gateway.ops.reachable).toHaveBeenCalledWith(['m2'])
@@ -191,6 +202,30 @@ describe('the gateway\'s process, spoken to by the core', () => {
     expect(idle.linkStop).toHaveBeenCalledOnce()
   })
 
+  it('keeps a phone\'s files in one store for every start, swept as the process starts and closed as it goes', async () => {
+    const data = mkdtempSync(join(tmpdir(), 'gateway-process-'))
+    onTestFinished(() => rmSync(data, { recursive: true, force: true }))
+    const old = join(data, 'kept-files', 'file-12345678-old.txt')
+    mkdirSync(dirname(old), { recursive: true, mode: 0o700 })
+    writeFileSync(old, 'x', { mode: 0o600 })
+    const dayAgo = new Date(Date.now() - 25 * 60 * 60 * 1000)
+    utimesSync(old, dayAgo, dayAgo)
+    const w = wire(data)
+    await vi.waitFor(() => expect(existsSync(old)).toBe(false))
+    w.connect()
+    w.disconnect()
+    w.connect()
+    const [first, second] = w.gateways
+    const drops = first.port.keepFiles.mock.calls[0]?.[0]
+    expect(drops).toBeInstanceOf(PasteDrops)
+    expect(second.port.keepFiles).toHaveBeenCalledWith(drops)
+    const room = await drops!.reserve(1)
+    expect(room).not.toBeNull()
+    room!.release()
+    await w.service.stop()
+    expect(await drops!.reserve(1)).toBeNull()
+  })
+
   it('starts once it knows the core took its link, though the core says start a frame before', () => {
     const w = wire()
     // The core's link says start as it takes the connection, before the `connected` that tells this process.
@@ -216,6 +251,9 @@ describe('the gateway\'s process, spoken to by the core', () => {
     w.link.port.broadcast({ type: 'turn_started' })
     // A guest's harness's event, named for that guest's sessions (gateway/gateway.ts `broadcast`).
     w.link.port.broadcast({ type: 'turn_started', agentId: 'guests' }, 'kim@acme.io')
+    // One app's alone, the owner's or a guest's (gateway/gateway.ts `broadcast`, #5300).
+    w.link.port.broadcast({ type: 'commander_questions_open' }, undefined, 'phone-1')
+    w.link.port.broadcast({ type: 'commander_question', agentId: 'guests' }, 'kim@acme.io', 'phone-1')
     w.link.port.commander({ type: 'commander_event' })
     w.link.port.user({ type: 'notification' })
     w.link.port.reply('phone-1', 'agents_list', 'r-1', { agents: [] })
@@ -235,6 +273,8 @@ describe('the gateway\'s process, spoken to by the core', () => {
     await w.link.stop()
     expect(port.broadcast).toHaveBeenCalledWith({ type: 'turn_started' })
     expect(port.broadcast).toHaveBeenCalledWith({ type: 'turn_started', agentId: 'guests' }, 'kim@acme.io')
+    expect(port.broadcast).toHaveBeenCalledWith({ type: 'commander_questions_open' }, undefined, 'phone-1')
+    expect(port.broadcast).toHaveBeenCalledWith({ type: 'commander_question', agentId: 'guests' }, 'kim@acme.io', 'phone-1')
     expect(port.commander).toHaveBeenCalledWith({ type: 'commander_event' })
     expect(port.user).toHaveBeenCalledWith({ type: 'notification' })
     expect(port.reply).toHaveBeenCalledWith('phone-1', 'agents_list', 'r-1', { agents: [] })
@@ -254,7 +294,7 @@ describe('the gateway\'s process, spoken to by the core', () => {
     // Stopped: what the core says after is for no gateway, and is dropped.
     expect(w.gateways[0].stop).toHaveBeenCalled()
     w.link.port.broadcast({ type: 'after' })
-    expect(port.broadcast).toHaveBeenCalledTimes(2)
+    expect(port.broadcast).toHaveBeenCalledTimes(4)
   })
 
   it('tells the core everything the gateway says, as the same call', () => {
@@ -487,7 +527,7 @@ describe('the gateway\'s process, spoken to by the core', () => {
     expect(windowRelay.acquireShare).toHaveBeenCalledWith('owner', 'share-1', expect.anything(), expect.any(Function))
     await session.send({ type: 'terminal_open', payload: {} })
     expect(sessions[0].send).toHaveBeenCalledWith({ type: 'terminal_open', payload: {} })
-    await expect(w.link.windowRelay.acquireShare!('owner', 'ended', sink, vi.fn())).rejects.toMatchObject({ message: 'Sharing ended or invitation expired', closeCode: 4403 })
+    await expect(w.link.windowRelay.acquireShare!('owner', 'ended', sink, vi.fn())).rejects.toMatchObject({ message: 'SHARING_ENDED', closeCode: 4403 })
   })
 
   it('refuses a window while it has not started, and drops what it cannot read', async () => {

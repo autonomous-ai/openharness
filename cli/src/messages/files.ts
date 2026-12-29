@@ -78,7 +78,7 @@ export type PacerLimits = { inFlight: number; frames?: undefined; windowMs?: und
 interface Waiter { give(end: () => void): void; letGo?(): void }
 interface Lane { held: number; waiting: Waiter[]; begun: number[]; sleeping: boolean }
 
-const cancelled = (): MessageError => new MessageError('CANCELLED', 'Cancelled.')
+const cancelled = (): MessageError => new MessageError('CANCELLED')
 
 /**
  * Turns for a file's requests, per key (a machine, or a shared tab): given in the order asked, each ended by the

@@ -197,7 +197,10 @@ export async function cursorRoutes(app: FastifyInstance): Promise<void> {
   // Registered inside this plugin's scope, not in server.ts: multipart parsing exists for the STT route
   // and nothing else, so no other endpoint's body handling changes by adding it. The JSON route below
   // is unaffected — Fastify still parses application/json normally.
-  await app.register(multipart, { limits: { fileSize: MAX_AUDIO_BYTES, files: 1 } })
+  // The app may send `lang` as a form field: up to 20 fields, far above what it needs, and the one file.
+  await app.register(multipart, { limits: { fileSize: MAX_AUDIO_BYTES, files: 1, fields: 20, fieldSize: 64 * 1024, parts: 21 } })
+  // What an answered upload still sends is read and dropped, so its connection serves the next request.
+  app.addHook('onResponse', async (req) => { req.raw.resume() })
 
   app.post(CURSOR_STT_PATH, { preHandler: [cursorAuth] }, async (req, reply) => {
     let file

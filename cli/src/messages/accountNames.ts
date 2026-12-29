@@ -1,13 +1,18 @@
+import { cutText } from '../lib/cleanText.js'
+import { SHOWN_LONG_MAX, shownPart } from '../lib/knownLine.js'
 import type { Member } from './directory.js'
-import { NAME_MAX, shown } from './model.js'
+import { MessageError, NAME_MAX } from './model.js'
 import { cleanName } from './roster.js'
 
 /** How much of its agent id a harness's name carries (`api-1a2b`), more only where two would read the same. */
 export const NAME_ID_CHARS = 4
 /** The name of a harness whose computer has not told it yet (a computer away, a stopped harness). */
 export const UNKNOWN_NAME = 'harness'
-/** How many harnesses an ambiguous name's refusal names; one line an agent reads, not the whole account. */
-export const AMBIGUOUS_SHOWN = 6
+/** How many harnesses an ambiguous name's refusal names, and the most of each name it shows: one line an agent reads,
+ *  not the whole account. Ten names of 80 and their tail fit in `SHOWN_LONG_MAX`, so the list is never cut there and
+ *  `…and N more` always reaches the line (#5378). */
+export const AMBIGUOUS_SHOWN = 10
+export const AMBIGUOUS_NAME_MAX = 80
 
 /** `name`: the display name, '' when not known; `account`: another account's label (`bob`), set for another account's
  *  harness only. */
@@ -32,18 +37,12 @@ const ID_MAX = 36
 /** The most of an account's label a name carries (`<label>/`): an address's local part at its longest. */
 const LABEL_MAX = 64
 
-/** `text` cut to `max`, never between the two halves of a character. */
-const cutTo = (text: string, max: number): string => {
-  const cut = text.slice(0, Math.max(0, max))
-  return /[\uD800-\uDBFF]$/u.test(cut) && cut.length < text.length ? cut.slice(0, -1) : cut
-}
-
 /** `<label>/<name>` (`<name>` alone for one of the account's own), cut so that with `-<id>` it fits `NAME_MAX` with as
  *  much of the id as a collision can add (`ID_MAX`), so names stay unique. Only the name is cut: the label, at most
  *  LABEL_MAX, always stays, and another account's harness never reads as one of the account's own. */
 const fit = (name: string, id: string, label?: string): string => {
-  const prefix = label === undefined ? '' : `${cutTo(label, LABEL_MAX)}/`
-  return prefix + cutTo(name, NAME_MAX - 1 - Math.min(id.length, ID_MAX) - prefix.length)
+  const prefix = label === undefined ? '' : `${cutText(label, LABEL_MAX)}/`
+  return prefix + cutText(name, NAME_MAX - 1 - Math.min(id.length, ID_MAX) - prefix.length)
 }
 
 /** How many characters two strings share from their start. */
@@ -55,7 +54,7 @@ const common = (a: string, b: string): number => {
 
 /** How much of its id each of `group` carries: NAME_ID_CHARS, or up to the shortest start of its id no other of the
  *  group shares. Ids are sorted, so that is one more than the longest start a neighbour shares: the directory holds up
- *  to 24 tabs of 64 panes, and comparing every pair of one name would be 1,536² reads. */
+ *  to 24 tabs of 128 panes, and comparing every pair of one name would be 3,072² reads. */
 function idLengths<G extends { id: string }>(group: readonly G[]): Map<G, number> {
   const ids = group.map((g) => g.id.toLowerCase())
   const order = ids.map((_, i) => i).sort((a, b) => (ids[a] < ids[b] ? -1 : ids[a] > ids[b] ? 1 : 0))
@@ -110,7 +109,7 @@ export function nameAll(entries: readonly NameEntry[]): Map<string, string> {
 /** `name`, marked with `~` as many times as it takes, within NAME_MAX, to be none of `taken` (names in lower case). */
 function unlike(name: string, taken: ReadonlySet<string>): string {
   let marked = name
-  for (let n = 1; n <= NAME_MAX && taken.has(marked.toLowerCase()); n++) marked = `${cutTo(name, NAME_MAX - n)}${'~'.repeat(n)}`
+  for (let n = 1; n <= NAME_MAX && taken.has(marked.toLowerCase()); n++) marked = `${cutText(name, NAME_MAX - n)}${'~'.repeat(n)}`
   return marked
 }
 
@@ -188,10 +187,11 @@ function byName<M extends { member: Member; name: string; bare?: string; account
 }
 
 /** The refusal of a name more than one harness could be: `"x" could be A-1a2b or A-9f3c.`, naming at most
- *  `AMBIGUOUS_SHOWN`. `wanted` is shown without what could redraw the asking agent's terminal. */
-export function ambiguousText(wanted: string, found: ReadonlyArray<{ name: string }>): string {
-  const names = found.slice(0, AMBIGUOUS_SHOWN).map((f) => f.name)
+ *  `AMBIGUOUS_SHOWN`, each name cut at `AMBIGUOUS_NAME_MAX`. Every name is shown without what could redraw the asking
+ *  agent's terminal: a candidate's is another computer's word (#5378). */
+export function ambiguousRecipient(wanted: string, found: ReadonlyArray<{ name: string }>): MessageError {
+  const names = found.slice(0, AMBIGUOUS_SHOWN).map((f) => shownPart(f.name, AMBIGUOUS_NAME_MAX))
   const more = found.length - names.length
-  const list = more ? `${names.join(', ')} or ${more} more` : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`
-  return `"${shown(wanted)}" could be ${list}.`
+  const list = more ? `${names.join(', ')} …and ${more} more` : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`
+  return new MessageError('ambiguous_recipient', { name: shownPart(wanted), names: shownPart(list, SHOWN_LONG_MAX) })
 }

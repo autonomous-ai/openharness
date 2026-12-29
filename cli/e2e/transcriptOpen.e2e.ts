@@ -157,10 +157,12 @@ const createOwn = async (d: IsolatedDaemon, c: LocalClient, engine: Own) => {
       await until('its Stop to close the turn', () => closed() > before, 30_000, 100)
       await ended
     },
+    /** With its turn over a Stop presses nothing (#6216): [interrupted] says so at the end. */
     cancelled: async (): Promise<void> => {
       c.send('cancel', { agentId: id })
-      await until('its engine to take it', async () => (await d.capture(pane)).includes('(interrupted)'), 30_000, 100)
-    } }
+      await row(c, id)
+    },
+    interrupted: async (): Promise<boolean> => (await d.capture(pane)).includes('(interrupted)') }
 }
 
 describe.skipIf(process.platform === 'win32')('a transcript that is not a regular file', () => {
@@ -265,7 +267,7 @@ describe.skipIf(process.platform === 'win32')('a transcript that is not a regula
     expect((await row(c, one.id))?.activity?.state).not.toBe('working')
     await one.begins('second')
     await one.stops()
-    expect([one.started('first'), one.started('second')]).toEqual([1, 1])
+    expect([one.started('first'), one.started('second'), await one.interrupted()]).toEqual([1, 1, false])
   }, 240_000)
 
   // The words on the agent tell the person to do exactly this.

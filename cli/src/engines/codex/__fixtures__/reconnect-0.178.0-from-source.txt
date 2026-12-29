@@ -1,0 +1,22 @@
+  >_ OpenAI Codex (v0.178.0)
+     <tmp>/work
+
+  Tip: Use the desktop app. Run codex app to open it. It installs automatically if needed.
+
+
+› Say done.
+
+
+• Done.
+
+  Worked for 6s • 18:40
+
+
+  Couldn't reconnect to the app server
+  Check that the server is running. Copy unsent work before exiting.
+
+
+› 1. Try again
+  2. Exit
+
+  enter select · esc back

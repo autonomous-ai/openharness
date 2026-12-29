@@ -26,8 +26,17 @@ pub const VERSION: &str = match option_env!("HARNESS_INSTALL_VERSION") {
 };
 /// A manifest to use instead of the build's, for tests: the name install.ps1 already reads.
 pub const MANIFEST_ENV: &str = "HARNESS_INSTALL_MANIFEST";
-pub const X64_KEY: &str = "desktop-windows-x64";
-pub const ARM64_KEY: &str = "desktop-windows-arm64";
+/// Tim's keys, which every release from the bridge on publishes (desktop/RELEASE.md, "Tim: the bridge release").
+pub const X64_KEY: &str = "tim-windows-x64";
+pub const ARM64_KEY: &str = "tim-windows-arm64";
+/// The launcher at a Tim zip's root, which installs the app: `<LAUNCHER> --install`.
+pub const LAUNCHER: &str = "Tim.exe";
+/// The old keys, read only while a manifest has none of Tim's: before the bridge they hold Harness's package, whose
+/// launcher is Harness.exe and whose app moves itself to Tim once the bridge reaches it. After the bridge they stay
+/// frozen at it, and Tim's are always there.
+pub const LEGACY_X64_KEY: &str = "desktop-windows-x64";
+pub const LEGACY_ARM64_KEY: &str = "desktop-windows-arm64";
+pub const LEGACY_LAUNCHER: &str = "Harness.exe";
 /// ConPTY, which the terminal host needs, arrived in Windows 10 1809 (install.ps1's Test-HarnessHost).
 pub const MIN_BUILD: u32 = 17763;
 /// A manifest is a few kilobytes; anything near this is not one.
@@ -78,9 +87,9 @@ impl Step {
         match self {
             Step::Check => "Checking this computer",
             Step::Manifest => "Reading the release manifest",
-            Step::Download => "Downloading Harness",
-            Step::Unpack => "Unpacking Harness",
-            Step::Install => "Installing Harness",
+            Step::Download => "Downloading Tim",
+            Step::Unpack => "Unpacking Tim",
+            Step::Install => "Installing Tim",
         }
     }
 
@@ -88,10 +97,10 @@ impl Step {
     pub fn status(self) -> &'static str {
         match self {
             Step::Check => "Checking this computer…",
-            Step::Manifest => "Checking for the latest Harness…",
-            Step::Download => "Downloading Harness…",
-            Step::Unpack => "Unpacking Harness…",
-            Step::Install => "Installing Harness…",
+            Step::Manifest => "Checking for the latest Tim…",
+            Step::Download => "Downloading Tim…",
+            Step::Unpack => "Unpacking Tim…",
+            Step::Install => "Installing Tim…",
         }
     }
 }
@@ -121,7 +130,7 @@ impl Machine {
 pub fn check_build(build: u32) -> Result<(), String> {
     if build < MIN_BUILD {
         return Err(format!(
-            "Harness needs Windows 10 version 1809 or later, and this computer runs build {build}. Update Windows, then run the installer again."
+            "Tim needs Windows 10 version 1809 or later, and this computer runs build {build}. Update Windows, then run the installer again."
         ));
     }
     Ok(())
@@ -172,40 +181,48 @@ pub struct Entry {
     pub url: String,
     pub sha256: String,
     pub size: i64,
+    /// The launcher at the zip's root, which its key's package shape names.
+    pub launcher: &'static str,
 }
 
-fn entry(document: &serde_json::Map<String, Value>, key: &'static str) -> Option<Entry> {
+fn entry(document: &serde_json::Map<String, Value>, key: &'static str, launcher: &'static str) -> Option<Entry> {
     let fields = document.get(key)?.as_object()?;
     let text = |name: &str| fields.get(name).and_then(Value::as_str).map(str::to_owned);
     // PowerShell's ConvertFrom-Json makes a whole number an [int] or [long], which is all install.ps1 takes; 1.5,
     // 1e3, a string or a number past Int64 become another type, and the entry is skipped.
     let size = fields.get("size").filter(|v| v.is_i64() || v.is_u64()).and_then(Value::as_i64)?;
-    Some(Entry { key, version: text("version")?, url: text("url")?, sha256: text("sha256")?, size })
+    Some(Entry { key, version: text("version")?, url: text("url")?, sha256: text("sha256")?, size, launcher })
 }
 
-/// install.ps1's Select-HarnessAppEntry. x64 takes `desktop-windows-x64`. Arm64 takes the newer of the arm64 and x64
-/// entries, and arm64 wins a tie: the x64 app runs emulated until an arm64 build of that version is out.
+/// install.ps1's Select-HarnessAppEntry. x64 takes `tim-windows-x64`. Arm64 takes the newer of the arm64 and x64
+/// entries, and arm64 wins a tie: the x64 app runs emulated until an arm64 build of that version is out. A manifest
+/// with none of Tim's keys for this computer, one from before the bridge, is read the same way on the old keys.
 pub fn select_entry(document: &Value, machine: Machine) -> Result<Entry, String> {
     let none = || {
         format!(
-            "The desktop manifest has no Harness desktop app for this computer ({}) yet.",
+            "The desktop manifest has no Tim app for this computer ({}) yet.",
             machine.platform()
         )
     };
     let document = document.as_object().ok_or_else(none)?;
-    let keys: &[&'static str] = match machine {
-        Machine::X64 => &[X64_KEY],
-        Machine::Arm64 => &[ARM64_KEY, X64_KEY],
+    let shapes: [(&[&'static str], &'static str); 2] = match machine {
+        Machine::X64 => [(&[X64_KEY], LAUNCHER), (&[LEGACY_X64_KEY], LEGACY_LAUNCHER)],
+        Machine::Arm64 => [(&[ARM64_KEY, X64_KEY], LAUNCHER), (&[LEGACY_ARM64_KEY, LEGACY_X64_KEY], LEGACY_LAUNCHER)],
     };
-    let mut best: Option<((u32, u32, u32), Entry)> = None;
-    for &key in keys {
-        let Some(candidate) = entry(document, key) else { continue };
-        let Some(order) = version_key(&candidate.version) else { continue };
-        if best.as_ref().is_none_or(|(current, _)| order > *current) {
-            best = Some((order, candidate));
+    for (keys, launcher) in shapes {
+        let mut best: Option<((u32, u32, u32), Entry)> = None;
+        for &key in keys {
+            let Some(candidate) = entry(document, key, launcher) else { continue };
+            let Some(order) = version_key(&candidate.version) else { continue };
+            if best.as_ref().is_none_or(|(current, _)| order > *current) {
+                best = Some((order, candidate));
+            }
+        }
+        if let Some((_, entry)) = best {
+            return Ok(entry);
         }
     }
-    best.map(|(_, entry)| entry).ok_or_else(none)
+    Err(none())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -335,13 +352,15 @@ pub fn not_the_file(url: &str, status: Result<u32, &str>) -> String {
     }
 }
 
-pub fn no_launcher() -> String {
-    "The download has no Harness.exe, so it is not a Harness desktop app.".to_owned()
+pub fn no_launcher(launcher: &str) -> String {
+    format!("The download has no {launcher}, so it is not the Tim app.")
 }
 
-pub fn install_stopped(code: i32, local_app_data: &str) -> String {
+/// Where [launcher] logs: the folder it installs, Programs\Tim, or Programs\Harness for the old keys' Harness.exe.
+pub fn install_stopped(code: i32, launcher: &str, local_app_data: &str) -> String {
+    let folder = if launcher == LEGACY_LAUNCHER { "Harness" } else { "Tim" };
     format!(
-        "Harness's installer stopped (exit code {code}). Its log is launch.log, in Programs\\Harness under {local_app_data}."
+        "Tim's installer stopped (exit code {code}). Its log is launch.log, in Programs\\{folder} under {local_app_data}."
     )
 }
 
@@ -383,7 +402,7 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["Checking this computer", "Reading the release manifest", "Downloading Harness", "Unpacking Harness", "Installing Harness"]
+            ["Checking this computer", "Reading the release manifest", "Downloading Tim", "Unpacking Tim", "Installing Tim"]
         );
     }
 
@@ -400,7 +419,7 @@ mod tests {
         assert!(check_build(26200).is_ok());
         assert_eq!(
             check_build(17134).unwrap_err(),
-            "Harness needs Windows 10 version 1809 or later, and this computer runs build 17134. Update Windows, then run the installer again."
+            "Tim needs Windows 10 version 1809 or later, and this computer runs build 17134. Update Windows, then run the installer again."
         );
     }
 
@@ -429,7 +448,11 @@ mod tests {
                 other => panic!("{name}: platform {other}"),
             };
             let got = match select_entry(&vector["document"], machine) {
-                Ok(entry) => format!("{} {}", entry.version, entry.url),
+                Ok(entry) => {
+                    // Tim's zip has Tim.exe at its root; the old keys' Harness-shaped zip, Harness.exe.
+                    assert_eq!(entry.launcher, vector["launcher"].as_str().unwrap_or(LAUNCHER), "{name}");
+                    format!("{} {}", entry.version, entry.url)
+                }
                 Err(message) => message,
             };
             assert_eq!(got, vector["expect"].as_str().unwrap(), "{name}");
@@ -464,8 +487,8 @@ mod tests {
     #[test]
     fn a_download_must_be_in_harnesss_release_folders() {
         for good in [
-            "https://cdn.autonomous.ai/harness/desktop/1.2.3/Harness-windows-x64.zip",
-            "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/1.2.3/Harness-windows-arm64.zip",
+            "https://cdn.autonomous.ai/harness/desktop/1.2.3/Tim-windows-x64.zip",
+            "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/1.2.3/Tim-windows-arm64.zip",
         ] {
             assert!(allowed_url(good, false), "{good}");
             assert!(allowed_url(good, true), "{good}");
@@ -492,7 +515,7 @@ mod tests {
     fn an_entrys_file_is_an_allowed_address_or_beside_a_local_manifest() {
         let published = Source::Https(format!("{PRODUCTION_BASE}desktop/metadata.json"));
         let local = Source::File(PathBuf::from("build").join("metadata.json"));
-        let url = "https://cdn.autonomous.ai/harness/desktop/1.2.3/Harness-windows-x64.zip";
+        let url = "https://cdn.autonomous.ai/harness/desktop/1.2.3/Tim-windows-x64.zip";
         assert_eq!(resolve_ref(url, &published, false), Ok(Source::Https(url.into())));
         assert_eq!(resolve_ref(url, &local, false), Ok(Source::Https(url.into())));
         assert_eq!(
@@ -536,6 +559,22 @@ mod tests {
         assert_eq!(
             not_the_file("https://h/x", Err("The operation timed out (Windows error 12002)")),
             "https://h/x sent no answer Harness could read: The operation timed out (Windows error 12002)."
+        );
+    }
+
+    #[test]
+    fn the_zip_is_tims_and_its_launcher_logs_in_tims_install() {
+        assert_eq!(LAUNCHER, "Tim.exe");
+        assert_eq!(no_launcher(LAUNCHER), "The download has no Tim.exe, so it is not the Tim app.");
+        assert_eq!(no_launcher(LEGACY_LAUNCHER), "The download has no Harness.exe, so it is not the Tim app.");
+        assert_eq!(
+            install_stopped(2, LAUNCHER, r"C:\Users\n\AppData\Local"),
+            r"Tim's installer stopped (exit code 2). Its log is launch.log, in Programs\Tim under C:\Users\n\AppData\Local."
+        );
+        // Before the bridge, the old keys' Harness.exe installs, and logs, in Programs\Harness.
+        assert_eq!(
+            install_stopped(2, LEGACY_LAUNCHER, r"C:\Users\n\AppData\Local"),
+            r"Tim's installer stopped (exit code 2). Its log is launch.log, in Programs\Harness under C:\Users\n\AppData\Local."
         );
     }
 

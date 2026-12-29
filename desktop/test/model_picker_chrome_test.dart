@@ -31,7 +31,7 @@ void main() {
           trailing: const Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             mainAxisSize: MainAxisSize.min,
-            children: [Text('43% left'), Text('Healthy')],
+            children: [Text('43% left'), Text('Running low')],
           ),
           meter: 0.43,
         ),
@@ -42,7 +42,7 @@ void main() {
     final check = tester.getRect(find.byIcon(AppIcons.check));
     expect(check.right, meter.right);
     expect(tester.getRect(find.text('43% left')).right, check.left - 8);
-    expect(tester.getRect(find.text('Healthy')).right, check.left - 8);
+    expect(tester.getRect(find.text('Running low')).right, check.left - 8);
   });
 
   testWidgets('the footer button ends on the panel edge, not mid-row', (

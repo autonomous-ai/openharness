@@ -2,9 +2,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readInlineScreen } from '../../testing/inlineScreen.js'
+import type { ScreenReader } from '../../lib/screenReader.js'
 import { screenFor } from '../../engines/screens.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { inspectCloseActivity, type CloseAgentServiceDeps } from '../../lib/closeAgentService.js'
+import { inspectCloseActivity, type AgentCloseRequest, type CloseAgentServiceDeps } from '../../lib/closeAgentService.js'
 import { projectDisplayName, type RegisteredSession } from '../../lib/registry.js'
 import { CLOSE_READ_RECONNECT_MS, createAgentClosing, createCloseRequests, type ClosingDeps } from './close.js'
 import * as TAKEOVER from '../../lib/__fixtures__/takeoverScreens.js'
@@ -69,11 +70,28 @@ describe('closing agents no window shows', () => {
     expect(setup().close.backgroundCommands).toBeUndefined()
   })
 
-  it('reads from its pane whether it waits at a question its engine asks before any conversation', async () => {
-    const at = (screen: string) => setup({ captureTerminal: vi.fn(async () => screen) }).close.atStartupQuestion!(row({ sessionId: '' }))
-    expect(await at(TAKEOVER.CLAUDE_MCP_SERVER_PROMPT)).toBe(true)
-    expect(await at(TAKEOVER.CLAUDE_TRUST_PROMPT)).toBe(true)
-    expect(await at('screen')).toBe(false)
+  // Claude Code 2.1.351's screens, as captured or built from source (#5622), and the trust prompts' fixtures.
+  const claudeScreen = (file: string): [string, string] =>
+    [file, readFileSync(new URL(`../../engines/claude/__fixtures__/${file}`, import.meta.url), 'utf8')]
+  const atStartup = (screen: string, engine: RegisteredSession['engine'] = 'claude') =>
+    setup({ captureTerminal: vi.fn(async () => screen) }).close.atStartupQuestion!(row({ sessionId: '', engine }))
+
+  it.each<[string, string, RegisteredSession['engine']?]>([
+    ...['trust-2.1.351-100x30.txt', 'mcp-approve-one-2.1.351-100x30.txt', 'claudemd-external-imports-2.1.351-100x30.txt',
+      'bypass-warning-2.1.351-100x30.txt', 'apikey-approve-2.1.351-100x30.txt', 'org-settings-2.1.351-from-source.txt',
+      'fullscreen-offer-2.1.351-100x30.txt'].map(claudeScreen),
+    ['CLAUDE_TRUST_PROMPT', TAKEOVER.CLAUDE_TRUST_PROMPT],
+    ['CODEX_TRUST_PROMPT', TAKEOVER.CODEX_TRUST_PROMPT, 'codex'],
+  ])('reads from its pane that it waits at %s, a screen its engine draws before any conversation (#5640)', async (_name, screen, engine) => {
+    expect(await atStartup(screen, engine)).toBe(true)
+  })
+  it.each<[string, string]>([
+    ...['cross-session-held-2.1.351-100x30.txt', 'mcp-elicitation-form-2.1.351-100x30.txt', 'auto-mode-cant-check-2.1.351-100x30.txt',
+      'resume-2.1.351-from-source.txt', 'credits-2.1.351-from-source.txt', 'account-2.1.351-from-source.txt',
+      'question-2opt-2.1.339-60x13.txt'].map(claudeScreen),
+    ['a plain screen', 'screen'],
+  ])('does not read %s as a screen drawn before any conversation (#5640)', async (_name, screen) => {
+    expect(await atStartup(screen)).toBe(false)
   })
 
   it('knows a close of one already closed: not live, and kept stopped with the conversation the close names', () => {
@@ -102,17 +120,42 @@ describe('closing agents no window shows', () => {
 
   describe('what an agent is doing', () => {
     it('uses the registry and turn holds when the core has no separate native recovery gate', async () => {
-      expect(await setup({ nativeRecoveryReady: undefined }).close.activity(row())).toBe('idle')
+      expect(await setup({ nativeRecoveryReady: undefined }).close.activity(row())).toEqual({ activity: 'idle', dialog: null })
     })
 
     it('reads its newest lines first, then its screen, its turn and whether it is asking', async () => {
       const { deps, close } = setup()
-      expect(await close.activity(row())).toBe('idle')
+      expect(await close.activity(row())).toEqual({ activity: 'idle', dialog: null })
       expect(deps.watcher.pollSession).toHaveBeenCalledWith('s1')
       expect(deps.captureTerminal).toHaveBeenCalledWith('a1', 80)
       expect(deps.sessionTurnState).toHaveBeenCalledWith('s1')
       expect(deps.openQuestions.has).toHaveBeenCalledWith('s1')
       expect(inspectCloseActivity).toHaveBeenCalledWith(row(), screenFor('claude').inspect('screen'), false, false)
+    })
+
+    it('names the dialog its screen shows, and no dialog otherwise (#5479)', async () => {
+      // The real rule, once a call: the module mock answers 'idle' for every other test here.
+      const { inspectCloseActivity: real } = await vi.importActual<typeof import('../../lib/closeAgentService.js')>('../../lib/closeAgentService.js')
+      const reading = screenFor('claude').inspect('screen')
+      const at = (over: Partial<ClosingDeps>) => {
+        vi.mocked(inspectCloseActivity).mockImplementationOnce(real)
+        return setup(over).close.activity(row())
+      }
+      // A dialog inside an open turn: the turn waits on the person, not on the engine.
+      expect(await at({ readScreen: vi.fn(async () => ({ ...reading, dialog: 'trust' as const })), sessionTurnState: vi.fn(() => true) }))
+        .toEqual({ activity: 'needs_input', dialog: 'trust' })
+      // A refusal of the conversation says so, for a restart into another home to go ahead at it (#5900); the flag alone.
+      expect(await at({ readScreen: vi.fn(async () => ({ ...reading, dialog: 'open_elsewhere' as const, refusesConversation: true })) }))
+        .toEqual({ activity: 'needs_input', dialog: 'open_elsewhere', refusesConversation: true })
+      expect(await at({ readScreen: vi.fn(async () => ({ ...reading, dialog: 'open_elsewhere' as const })) }))
+        .toEqual({ activity: 'needs_input', dialog: 'open_elsewhere' })
+      // A question waits on the person too, and is answered as one: no dialog. Nor with no screen read at all.
+      expect(await at({ openQuestions: { has: vi.fn(() => true) } })).toEqual({ activity: 'needs_input', dialog: null })
+      expect(await at({ readScreen: vi.fn(async () => null), openQuestions: { has: vi.fn(() => true) } }))
+        .toEqual({ activity: 'needs_input', dialog: null })
+      expect(await at({ sessionTurnState: vi.fn(() => true) })).toEqual({ activity: 'working', dialog: null })
+      // A screen with no composer it knows is unknown, and still no dialog.
+      expect(await at({})).toEqual({ activity: 'unknown', dialog: null })
     })
 
     it('with no session yet, has no lines to read', async () => {
@@ -127,7 +170,7 @@ describe('closing agents no window shows', () => {
       const pollSession = vi.fn().mockRejectedValueOnce(Object.assign(new Error(code), { code })).mockResolvedValue(undefined)
       const session = row({ engine: 'codex' })
       const { deps, close } = setup({ watcher: { pollSession } as unknown as ClosingDeps['watcher'] }, [], session)
-      expect(await close.activity(session)).toBe('idle')
+      expect(await close.activity(session)).toEqual({ activity: 'idle', dialog: null })
       expect(deps.engineReady).toHaveBeenCalledWith('codex', CLOSE_READ_RECONNECT_MS)
       expect(pollSession).toHaveBeenCalledTimes(2)
     })
@@ -169,6 +212,176 @@ describe('closing agents no window shows', () => {
         expect(other).toHaveBeenCalledOnce()
         expect(once.deps.engineReady).not.toHaveBeenCalled()
       }
+    })
+  })
+
+  describe('the same idle check, for one more caller', () => {
+    const composer = (text: string) => `${'─'.repeat(60)}\n❯ ${text}\n${'─'.repeat(60)}\n  ? for shortcuts`
+
+    it.each<[string, string, Partial<ClosingDeps>]>([
+      ['idle', composer(''), {}],
+      ['working', composer(''), { sessionTurnState: vi.fn(() => true) }],
+      ['needs_input', composer(''), { openQuestions: { has: vi.fn(() => true) } }],
+      ['draft', composer('half a thought'), {}],
+    ])('answers %s as agent_close with mode inspect does', async (activity, screen, over) => {
+      // The real rule, once for each of the two reads.
+      const { inspectCloseActivity: real } = await vi.importActual<typeof import('../../lib/closeAgentService.js')>('../../lib/closeAgentService.js')
+      vi.mocked(inspectCloseActivity).mockImplementationOnce(real).mockImplementationOnce(real)
+      const session = row({ runtimes: [] })
+      const registry = { byAgent: vi.fn(() => session), list: vi.fn(() => []) } as unknown as ClosingDeps['registry']
+      const { closing } = setup({ registry, captureTerminal: vi.fn(async () => screen), ...over })
+      expect(await closing.closeAgentService.request({ agentId: 'a1', sessionId: 's1', createdAt: new Date(0).toISOString(), mode: 'inspect' }))
+        .toEqual({ activity })
+      expect(await closing.idle.activity(session)).toEqual({ activity, dialog: null })
+    })
+
+    it('is current until a turn begins', () => {
+      let turnOpen = false
+      const { closing } = setup({ sessionTurnState: vi.fn(() => turnOpen) })
+      expect(closing.idle.current(row())).toBe(true)
+      turnOpen = true
+      expect(closing.idle.current(row())).toBe(false)
+    })
+
+    it('is not current once a question opens, but for the refusal of a conversation its look read, whose dialog it is (#5900)', () => {
+      let turnOpen = false
+      const { closing } = setup({ openQuestions: { has: vi.fn(() => true) }, sessionTurnState: vi.fn(() => turnOpen) })
+      expect(closing.idle.current(row())).toBe(false)
+      expect(closing.idle.current(row(), true)).toBe(true)
+      turnOpen = true
+      expect(closing.idle.current(row(), true)).toBe(false)
+    })
+
+    it('counts the background commands, and says null when they cannot be known', async () => {
+      const count = (backgroundCommands?: ClosingDeps['backgroundCommands']) => setup({ backgroundCommands }).closing.idle.backgroundCommands(row())
+      expect(await count(async () => 2)).toBe(2)
+      expect(await count(async () => { throw new Error('unreadable') })).toBeNull()
+      expect(await count()).toBeNull()
+    })
+  })
+
+  // Codex 0.180.0's and Antigravity 1.6.3's screens, as captured, and Claude Code's box.
+  describe('what still runs once the turn is over, as an inspect says it', () => {
+    const capture = (engine: string, name: string) =>
+      readFileSync(new URL(`../../engines/${engine}/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
+    const ONE_LEFT = capture('codex', 'stop-interrupted-command-left-0.180.0-80x24')
+    const NONE_LEFT = capture('codex', 'stop-idle-0.180.0-80x24')
+    const CLAUDE_BOX = `${'─'.repeat(60)}\n❯ \n${'─'.repeat(60)}\n  ? for shortcuts`
+
+    const inspecting = async (engine: RegisteredSession['engine'], screen: string, over: Partial<ClosingDeps> = {}) => {
+      // The real rule: the module mock answers 'idle' for every other test here, and for a screen that is no capture.
+      const { inspectCloseActivity: real } = await vi.importActual<typeof import('../../lib/closeAgentService.js')>('../../lib/closeAgentService.js')
+      if (screen !== 'screen') vi.mocked(inspectCloseActivity).mockImplementationOnce(real)
+      const session = row({ engine, runtimes: [] })
+      const registry = { byAgent: vi.fn(() => session), list: vi.fn(() => []) } as unknown as ClosingDeps['registry']
+      const { deps, closing } = setup({ registry, captureTerminal: vi.fn(async () => screen), backgroundCommands: vi.fn(async () => null), ...over })
+      const ask = (request: Partial<AgentCloseRequest> = {}) => closing.closeAgentService.request({
+        agentId: 'a1', sessionId: 's1', createdAt: new Date(0).toISOString(), mode: 'inspect', ...request })
+      return { deps, session, ask }
+    }
+
+    it('codex, idle, one drawn: the count, from one capture', async () => {
+      const { deps, ask } = await inspecting('codex', ONE_LEFT)
+      expect(await ask()).toEqual({ activity: 'idle', backgroundCommands: null, background: { count: 1 } })
+      expect(deps.captureTerminal).toHaveBeenCalledTimes(1)
+    })
+
+    it('codex, idle, none drawn: none runs', async () => {
+      expect(await (await inspecting('codex', NONE_LEFT)).ask()).toEqual({ activity: 'idle', backgroundCommands: null, background: { count: 0 } })
+    })
+
+    // On Windows its footer counts, as lib/backgroundCommands.spec.ts holds.
+    it.skipIf(process.platform === 'win32')('claude, idle, two by the table, read once', async () => {
+      const { deps, ask } = await inspecting('claude', CLAUDE_BOX, { backgroundCommands: vi.fn(async () => 2) })
+      expect(await ask()).toEqual({ activity: 'idle', backgroundCommands: 2, background: { count: 2 } })
+      expect(deps.backgroundCommands).toHaveBeenCalledTimes(1)
+    })
+
+    it('hermes: no field', async () => {
+      const { ask } = await inspecting('hermes', 'screen', { backgroundCommands: vi.fn(async () => 2) })
+      expect(await ask()).toEqual({ activity: 'idle', backgroundCommands: 2 })
+    })
+
+    it('codex in a turn, one drawn: no field', async () => {
+      const { deps, ask } = await inspecting('codex', ONE_LEFT, { sessionTurnState: vi.fn(() => true) })
+      expect(await ask()).toEqual({ activity: 'working' })
+      expect(deps.backgroundCommands).not.toHaveBeenCalled()
+    })
+
+    it('says AGENT_CHANGED when the agent changed while it was counted', async () => {
+      const { session, ask } = await inspecting('codex', ONE_LEFT, { backgroundCommands: vi.fn(async () => { session.sessionId = 'another'; return null }) })
+      expect(await ask()).toEqual({ error: 'AGENT_CHANGED' })
+    })
+
+    describe('a turn that only waits', () => {
+      const TRAY = capture('agy', 'idle-background-1.6.3-110x32')
+      // What Antigravity's reader says of a tray with one command: busy by it alone.
+      const drawn: ScreenReader = async (session, screen) => ({ ...(await readInlineScreen(session, screen))!, background: 1, waits: true })
+      const waiting = (over: Partial<ClosingDeps> = {}) =>
+        inspecting('agy', TRAY, { readScreen: drawn, sessionTurnState: vi.fn(() => true), waits: vi.fn(() => true), ...over })
+
+      it('waits: working, with the count, from one capture', async () => {
+        const { deps, ask } = await waiting()
+        expect(await ask()).toEqual({ activity: 'working', background: { count: 1, waits: true } })
+        expect(deps.waits).toHaveBeenCalledWith('s1')
+        expect(deps.captureTerminal).toHaveBeenCalledTimes(1)
+      })
+
+      it('a turn at work: no field', async () => {
+        expect(await (await waiting({ waits: vi.fn(() => false) })).ask()).toEqual({ activity: 'working' })
+      })
+
+      it('waits, and its screen shows it woke: no field', async () => {
+        const { ask } = await waiting({ readScreen: async (session, screen) => ({ ...(await drawn(session, screen))!, waits: undefined }) })
+        expect(await ask()).toEqual({ activity: 'working' })
+      })
+
+      it('waits, and asks the person: no field', async () => {
+        expect(await (await waiting({ openQuestions: { has: vi.fn(() => true) } })).ask()).toEqual({ activity: 'needs_input' })
+      })
+
+      it('waits, one drawn: the clean-up skips it', async () => {
+        const { deps, ask } = await waiting()
+        expect(await ask({ mode: 'idle', background: 'refuse' })).toEqual({ error: 'SESSION_NOT_IDLE', activity: 'working' })
+        expect(deps.stopAgent).not.toHaveBeenCalled()
+      })
+
+      it('its turn closed, a daemon command in its tray: the count, waiting on nothing', async () => {
+        const { deps, ask } = await waiting({ sessionTurnState: vi.fn(() => false), waits: vi.fn(() => false) })
+        expect(await ask()).toEqual({ activity: 'working', background: { count: 1 } })
+        expect(deps.backgroundCommands).not.toHaveBeenCalled()
+      })
+
+      it('nobody knows its turn: no field', async () => {
+        const unknown = { sessionTurnState: vi.fn(() => undefined), waits: vi.fn(() => false) }
+        expect(await (await waiting(unknown)).ask()).toEqual({ activity: 'working' })
+        expect(await (await inspecting('codex', ONE_LEFT, unknown)).ask()).toEqual({ activity: 'unknown' })
+      })
+    })
+
+    it('idle with a draft in its box: the count stays', async () => {
+      const draft = ONE_LEFT.replace('\x1b[2mAsk Codex to do anything\x1b[0m', 'fix the login bug')
+      expect(draft).not.toBe(ONE_LEFT)
+      expect(await (await inspecting('codex', draft)).ask()).toEqual({ activity: 'draft', background: { count: 1 } })
+    })
+
+    it('its turn closed, on a screen it does not know: no field', async () => {
+      expect(await (await inspecting('codex', 'no box here')).ask()).toEqual({ activity: 'unknown' })
+    })
+
+    it('its turn closed, and it asks the person: no field', async () => {
+      expect(await (await inspecting('codex', ONE_LEFT, { openQuestions: { has: vi.fn(() => true) } })).ask()).toEqual({ activity: 'needs_input' })
+    })
+
+    // The core knows no turn after its restart, so the screen alone says that one is at work.
+    it.each<[string, RegisteredSession['engine'], string]>([
+      ['agy, its footer at `esc to cancel`', 'agy', capture('agy', 'idle-background-1.6.3-110x32').replace('? for shortcuts', 'esc to cancel')],
+      ['agy, a helper at work', 'agy', capture('agy', 'idle-subagent-1.6.3-110x30')],
+      ['codex, its working line', 'codex', capture('codex', 'stop-working-command-0.180.0-80x24')],
+      ['claude, its spinner', 'claude', `✻ Pondering… (12s · esc to interrupt)\n\n${CLAUDE_BOX} · 1 shell`],
+    ])('after a restart, a screen at work with a command row: no field (%s)', async (_name, engine, screen) => {
+      const { ask } = await inspecting(engine, screen, { backgroundCommands: vi.fn(async () => 1) })
+      expect(await ask()).toEqual({ activity: 'working' })
     })
   })
 

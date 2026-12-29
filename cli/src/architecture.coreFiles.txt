@@ -46,6 +46,7 @@ core/agents/paneOperations.ts
 core/agents/pendingLaunches.ts
 core/agents/quietTitles.ts
 core/agents/restart.ts
+core/agents/restartHome.ts
 core/agents/restoreLaunch.ts
 core/agents/retarget.ts
 core/agents/swap.ts
@@ -100,6 +101,7 @@ core/guestPolicy.ts
 core/handoffDependencies.ts
 core/handoffPublication.ts
 core/input.ts
+core/leftInBox.ts
 core/main.ts
 core/messagesLink.ts
 core/modelsLink.ts
@@ -138,7 +140,6 @@ core/transcripts/sideReads.ts
 core/transcripts/stores.ts
 core/transcripts/turnReplacement.ts
 core/turns/activity.ts
-core/turns/agyBackstop.ts
 core/turns/cancel.ts
 core/turns/funnel.ts
 core/turns/heartbeats.ts
@@ -146,6 +147,7 @@ core/turns/recaps.ts
 core/turns/shortTurnGuard.ts
 core/turns/summaries.ts
 core/turns/turnHooks.ts
+core/turns/waitBackstop.ts
 core/updateHandoff.ts
 core/updaterBeside.ts
 core/usageLink.ts
@@ -194,6 +196,7 @@ engines/identities.ts
 engines/inProcess.ts
 engines/kilo/contract.ts
 engines/kit/attribution.ts
+engines/kit/claudeHistoryLink.ts
 engines/kit/continuation.ts
 engines/kit/controlIdentity.ts
 engines/kit/downloadMarker.ts
@@ -236,6 +239,8 @@ engines/kit/processFacts.ts
 engines/kit/processRecordEvidence.ts
 engines/kit/projectFolder.ts
 engines/kit/questionPane.ts
+engines/kit/requestMark.ts
+engines/kit/runningSubagents.ts
 engines/kit/runtime.ts
 engines/kit/screen.ts
 engines/kit/sessionIdentity.ts
@@ -285,6 +290,7 @@ engines/worker/protocol.ts
 engines/worker/providerMoveProtocol.ts
 engines/worker/questionControlHost.ts
 engines/worker/questionControlProtocol.ts
+engines/worker/restartProtocol.ts
 engines/worker/resumeRepairProtocol.ts
 engines/worker/runtimeProtocol.ts
 engines/worker/screenProtocol.ts
@@ -307,6 +313,7 @@ lib/agentSettings.ts
 lib/agentUsageWire.ts
 lib/apiConnectionMetadata.ts
 lib/apiInstructions.ts
+lib/askShell.ts
 lib/attachTracker.ts
 lib/attachTranscript.ts
 lib/authSession.ts
@@ -321,6 +328,7 @@ lib/childLocale.ts
 lib/claudeHomes.ts
 lib/closeAgentService.ts
 lib/cloudAgents.ts
+lib/codexHomes.ts
 lib/computerIdentity.ts
 lib/connectors/vaultOps.ts
 lib/conversationIdentity.ts
@@ -334,6 +342,7 @@ lib/deleteAgentFallback.ts
 lib/deleteSecretFile.ts
 lib/deletedSessions.ts
 lib/dialogEnd.ts
+lib/dialogLines.ts
 lib/engineBin.ts
 lib/engineExitOption.ts
 lib/engineHomes.ts
@@ -397,6 +406,7 @@ lib/machineListReply.ts
 lib/machineMcp.ts
 lib/machineNames.ts
 lib/messageHolds.ts
+lib/messagePictures.ts
 lib/mountView.ts
 lib/nativeConversation.ts
 lib/nativeHistoryEvidence.ts
@@ -415,6 +425,7 @@ lib/openclawStore.ts
 lib/osClipboard.ts
 lib/ownerCommands.ts
 lib/paneEngineProcess.ts
+lib/paneServers.ts
 lib/pasteDropFiles.ts
 lib/pasteOnScreen.ts
 lib/pasteText.ts
@@ -423,6 +434,7 @@ lib/pathToWatch.ts
 lib/patientExec.ts
 lib/peerAccount.ts
 lib/piSessionHome.ts
+lib/processEnd.ts
 lib/processEvidence.ts
 lib/processHeldFiles.ts
 lib/processLiveness.ts

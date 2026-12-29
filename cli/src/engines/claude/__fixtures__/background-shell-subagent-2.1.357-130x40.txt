@@ -1,0 +1,40 @@
+
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;248mv2.1.357[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus 5.6 · API Usage Billing[39m
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248m/tmp/work[39m
+
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:Bash {"command":"sleep 300","description":"a","run_in_background":true}[39m
+
+[49m  [38;5;248mRan [1m1[0m[38;5;248m shell command[39m
+
+[38;5;231m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mCooked for 0s · done 8:41 AM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:Agent {"description":"h","prompt":"DO:Bash {\"command\":\"sleep [39m
+  [38;5;231m25\",\"description\":\"w\"}","subagent_type":"general-purpose","run_in_background":true}[39m
+
+[38;5;114m[49m●[39m [1mAgent[0m(h)
+[38;5;248m  ⎿  [39mBackgrounded agent[38;5;248m (↓ to manage · ctrl+o to expand)[39m
+
+[38;5;231m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mWaiting for [1m1[0m[38;5;248m background agent to finish[39m
+
+
+
+
+
+
+
+
+
+
+[38;5;244m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [7m [0m
+[38;5;244m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;248m⏸ manual mode on · [38;5;44m2 background tasks[38;5;248m · ↓ to manage[39m
+
+  [1m● main[0m
+  [38;5;248m◯ general-purpose[39m  [38;5;248mh[39m                                                                                          [38;5;248m5s · ↓ 15 tokens[39m

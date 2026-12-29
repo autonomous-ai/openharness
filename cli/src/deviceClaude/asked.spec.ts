@@ -12,7 +12,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseObservedHook } from '../core/observedHook.js'
 import { hookTokenPath } from '../lib/hookAuth.js'
 import { unixSocketPath } from '../lib/localSocket.js'
-import { askedSummary, daemonPost, runAsked, type AskedBody } from './asked.js'
+import { askedSummary } from '../lib/askedSummary.js'
+import { daemonPost, runAsked, type AskedBody } from './asked.js'
 
 /** Names the daemon's socket only: every daemon here listens on a socket in a throwaway folder, or on a port of its own. */
 const PORT = 4997

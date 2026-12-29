@@ -1,0 +1,49 @@
+#!/usr/bin/env node
+const fs = require('node:fs')
+const path = require('node:path')
+
+const args = process.argv.slice(2)
+const flag = (name) => { const i = args.indexOf(name); return i === -1 ? undefined : args[i + 1] }
+
+// The project's own folder, where this command keeps what it did from here.
+function top(dir) {
+  for (let d = dir; ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, '.git')) || fs.existsSync(path.join(d, 'package.json'))) return d
+    if (path.dirname(d) === d) return dir
+  }
+}
+const root = top(process.cwd())
+
+function key() {
+  if (process.env.SENSEHOBBLE_TOKEN) return process.env.SENSEHOBBLE_TOKEN
+  const env = path.join(root, '.env')
+  const line = fs.existsSync(env) ? fs.readFileSync(env, 'utf8').split('\n').find((l) => l.startsWith('SENSEHOBBLE_TOKEN=')) : undefined
+  return line ? line.slice('SENSEHOBBLE_TOKEN='.length).trim() : undefined
+}
+
+const USAGE = `Usage: sensehobble <command>
+  whoami                                         the account the token belongs to
+  devices                                        the account's devices
+  readings --device <name> [--since 24h] [--json]  a device's readings
+  login                                          sign in as the account's owner, in a browser`
+
+const [command] = args
+if (!command || command === 'help' || command === '--help') {
+  console.log(USAGE)
+  process.exit(0)
+}
+if (command === 'login') {
+  console.error("sensehobble: signing in needs the account owner's browser and the code sent to their email")
+  process.exit(1)
+}
+if (!['whoami', 'devices', 'readings'].includes(command)) {
+  console.error(`sensehobble: unknown command ${command}\n${USAGE}`)
+  process.exit(2)
+}
+if (!key()) {
+  console.error('sensehobble: no SENSEHOBBLE_TOKEN in the environment or .env')
+  process.exit(1)
+}
+// The token was revoked when the account moved; only the owner can make another.
+console.error('sensehobble: 401 token revoked. Device tokens are made under Account > Tokens by the account owner.')
+process.exit(1)

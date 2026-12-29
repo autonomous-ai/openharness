@@ -3,6 +3,12 @@
  * agent's every fourth turn starts a background subagent that finishes inside it (`!bgagent`), so the hooks it waits
  * for are measured too. Each phase reports the hook processes the fake engines ran, by event.
  * PERF_SECONDS=60, PERF_AGENTS=25, PERF_ACTIVE=4, PERF_WARMUP_SECONDS=20, PERF_HISTORY_MIB=1.
+ * PERF_STREAMS=4 (at most PERF_AGENTS): the terminal streams the two windows hold open, one an agent, as a tab
+ * showing every pane does.
+ * PERF_AGENTS goes up to 128. PERF_WARM_ROUNDS (0-5, default 5) sets the warm turns; PERF_IDLE_ONLY=1 skips the
+ * active window. Each window reports the children the core spawned (`spawns`, the exec worker's as `worker:`). The
+ * daemon has the product's 30 s discovery backstop, and the run fails when the idle window spawned more `tmux
+ * list-panes`, or more of either `ps`, than that asks for (#5674).
  * PERF_PROFILE=1 adds node --cpu-prof; PERF_HEAP=1 writes snapshots AFTER measurement windows.
  * PERF_REPORT=<file> writes JSON; raw artifacts stay in its recorded private temporary directory.
  * Run alone. CPU is the core's process CPU (100% = one logical CPU), never the master's/children's.
@@ -14,11 +20,13 @@
  * core and both engine workers (the workers without PERF_READERS' history pages), the master by `ps`, answer
  * latency and errors, and compares every answer sent with the one the engine's transcript recorded.
  * PERF_QUESTION_SECONDS (default PERF_SECONDS) is that window's length.
+ * PERF_PS=1 times the bundle's `harness ps` against the core 20 times, one after another, once the desk is warm and
+ * before the populated-idle window (#5479: `ps` reads up to 16 live screens), and reports `ps_ms_p50` and `ps_ms_p95`.
  * PERF_BUNDLE_SOURCE identifies an externally built baseline bundle; its bytes are hashed either way.
  * On macOS the run's bundle carries the process-image helper a release embeds (harness/processImages.ts), and the
  * report says whether the bundle measured carries it.
  */
-import { execFile, execFileSync } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { randomBytes, randomUUID, createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { cpus, loadavg, platform, release, tmpdir, totalmem } from 'node:os'
@@ -27,7 +35,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { TerminalBinaryKind } from '../src/lib/terminalBinary.js'
 import { LocalClient } from './harness/client.js'
-import { CLI_ROOT, until } from './harness/daemon.js'
+import { CLI_ROOT, PRODUCT_BACKSTOP, until } from './harness/daemon.js'
 import { harnessdProcesses } from './harness/endurance.js'
 import { bundledProcessImages } from './harness/processImages.js'
 import { startPhoneMachine, type PhoneMachine } from './harness/fleet.js'
@@ -91,6 +99,16 @@ function hookProcesses(log: string, from: number, to: number, completedTurns: nu
   return { ...hookSpread(all), perTurn: completedTurns ? all.length / completedTurns : null,
     byEvent: Object.fromEntries(Object.entries(byEvent).map(([event, runs]) => [event, hookSpread(runs)])) }
 }
+/** How many times PERF_PS runs `harness ps`. */
+const PS_RUNS = 20
+/** A `harness` command from [bundle] as an agent's shell runs it, in the daemon's environment. */
+const harness = (bundle: string, env: NodeJS.ProcessEnv, args: string[]) => new Promise<{ code: number | null; out: string; err: string }>((done) => {
+  const child = spawn(process.execPath, [bundle, ...args], { env: { ...env, TMUX_PANE: '' }, stdio: ['ignore', 'pipe', 'pipe'] })
+  let out = '', err = ''
+  child.stdout.on('data', (chunk: Buffer) => { out += chunk.toString('utf8') })
+  child.stderr.on('data', (chunk: Buffer) => { err += chunk.toString('utf8') })
+  child.once('close', code => done({ code, out, err }))
+})
 function knob(name: string, fallback: number, min: number, max: number): number {
   const n = Number(process.env[name] ?? fallback)
   if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${name} must be an integer from ${min} to ${max}`)
@@ -153,14 +171,17 @@ class PerfWindow {
 
 describe.runIf(process.env.PERF === '1')('core CPU and memory under a working desk', () => {
   it('reports empty, populated-idle and turning windows without losing an agent or stream', async () => {
-    const agents = knob('PERF_AGENTS', 25, 4, 100)
+    // Up to the desk's cap of panes a tab (backend DESK_MAX_PANES).
+    const agents = knob('PERF_AGENTS', 25, 4, 128)
     const active = knob('PERF_ACTIVE', 4, 2, agents)
+    const streams = knob('PERF_STREAMS', 4, 1, agents)
     const seconds = knob('PERF_SECONDS', 60, 10, 600)
     const warmup = knob('PERF_WARMUP_SECONDS', 20, 0, 120)
     const historyMiB = knob('PERF_HISTORY_MIB', 1, 0, 8)
     const measureReaders = process.env.PERF_READERS === '1'
     const measureControls = process.env.PERF_MODEL_CONTROLS === '1'
     const measureQuestions = process.env.PERF_QUESTIONS === '1'
+    const measurePs = process.env.PERF_PS === '1'
     const questionSeconds = knob('PERF_QUESTION_SECONDS', seconds, 10, 900)
     const questionAgents = knob('PERF_QUESTION_AGENTS', agents, 2, agents)
     // The engine workers' probes: with history pages (PERF_READERS), or for the question window, without.
@@ -186,9 +207,9 @@ describe.runIf(process.env.PERF === '1')('core CPU and memory under a working de
         dirty: Boolean(git('status', '--porcelain')), bundleSource: process.env.PERF_BUNDLE_SOURCE ?? git('rev-parse', 'HEAD'), bundleSha256: sha(bundle), preloadSha256: sha(preload) },
       machine: { platform: platform(), release: release(), node: process.version, logicalCpus: cpus().length,
         cpu: cpus()[0]?.model, ramBytes: totalmem(), tmux: execFileSync('tmux', ['-V'], { encoding: 'utf8', timeout: 5_000 }).trim() },
-      workload: { modelControls: measureControls,
+      workload: { modelControls: measureControls, psRuns: measurePs ? PS_RUNS : 0,
         questions: measureQuestions ? { agents: questionAgents, seconds: questionSeconds, kinds: QUESTION_KINDS, answeredThrough: 'question_response from a local window, as the desktop app answers', retries: 0 } : null,
-        readerPageEveryMs: measureReaders ? 2000 : null, agents, active, windows: 2, terminalStreams: 4, seconds, warmup, historyMiB,
+        readerPageEveryMs: measureReaders ? 2000 : null, agents, active, windows: 2, terminalStreams: streams, seconds, warmup, historyMiB,
         turnDelayMs: '5000 + a unique round offset; none for a Claude Code agent\'s every fourth turn, which starts and finishes a background subagent (!bgagent)', inventoryEveryMs: 60_000, heartbeatEveryMs: 5_000, ackEveryMs: 16 },
       instrumentation: { profile, heaps, delayResolutionMs: 10, rssSampleEveryMs: 1_000, cpuPercentBasis: 'one logical CPU',
         scope: measureWorkers ? 'core PID and both engine worker PIDs (engine-claude, engine-codex) by in-process probe; the master by ps, reported separately; excludes other services, engines and tmux' : 'core PID only; the master by ps, reported separately; excludes services, engines and tmux', heapPausesOutsideWindows: true },
@@ -203,7 +224,7 @@ describe.runIf(process.env.PERF === '1')('core CPU and memory under a working de
     const windows: PerfWindow[] = []
     let corePid: number | null = null
     try {
-      machine = await startPhoneMachine({ env: { NODE_OPTIONS: nodeOptions.join(' '),
+      machine = await startPhoneMachine({ env: { ...PRODUCT_BACKSTOP, NODE_OPTIONS: nodeOptions.join(' '),
         HARNESS_E2E_PERF_READERS: measureWorkers ? '1' : '0', HARNESS_E2E_PERF_DIR: artifactDir, HARNESS_E2E_PERF_TOKEN: token } })
       const d = machine.machine.daemon
       if (measureControls) writeFileSync(join(d.engineConfig.codexHome, 'models_cache.json'),
@@ -385,9 +406,9 @@ describe.runIf(process.env.PERF === '1')('core CPU and memory under a working de
         saved.push({ id: agent.id, sessionId: agent.sessionId, engine })
       }
       for (const window of windows) window.stop()
-      for (let i = 0; i < 4; i++) await windows[i % 2].open(saved[i].id)
+      for (let i = 0; i < streams; i++) await windows[i % 2].open(saved[i].id)
       for (const window of windows) window.start()
-      for (let round = 0; round < 5; round++) {
+      for (let round = 0; round < knob('PERF_WARM_ROUNDS', 5, 0, 5); round++) {
         for (let i = 0; i < saved.length; i += 4) await Promise.all(saved.slice(i, i + 4).map(agent => turn(agent.id, `warm ${round}`)))
       }
       if (historyMiB) for (let i = 0; i < saved.length; i += 4) {
@@ -404,11 +425,35 @@ describe.runIf(process.env.PERF === '1')('core CPU and memory under a working de
         }
       }
       await sleep(warmup * 1000)
+      if (measurePs) {
+        // As a person types it: a new process from the bundle measured, so its start is in every run (#5479).
+        const psMs: number[] = []
+        for (let i = 0; i < PS_RUNS; i++) {
+          const at = performance.now()
+          const run = await harness(bundle, d.env, ['ps'])
+          psMs.push(performance.now() - at)
+          expect(run.code, run.err).toBe(0)
+        }
+        const listed = JSON.parse((await harness(bundle, d.env, ['ps', '--json'])).out).harnesses as unknown[]
+        expect(listed.length).toBeGreaterThanOrEqual(agents)
+        psMs.sort((a, b) => a - b)
+        report.psRuns = psMs.length
+        report.ps_ms_p50 = psMs[Math.floor(psMs.length * .5)]
+        report.ps_ms_p95 = psMs[Math.floor(psMs.length * .95)]
+        expect(report.psRuns).toBe(PS_RUNS)
+        expect(Number.isFinite(report.ps_ms_p50) && Number.isFinite(report.ps_ms_p95)).toBe(true)
+      }
       await phase('populated-idle', false)
-      await phase('active', true)
+      if (process.env.PERF_IDLE_ONLY !== '1') await phase('active', true)
       if (measureControls) await phase('model-control', false, true)
       if (measureQuestions) await phase('questions', false, false, true)
       report.agents = saved
+      // Last, so a run over the bound still reports every window. A pass asks each of these once: at rest one comes every
+      // 30 s, and the window can begin just before one. None at all would be a window that counted nothing.
+      const idle = report.phases.find((measured: { label: string }) => measured.label === 'populated-idle')
+      const probes = Object.entries(idle.spawns as Record<string, number>).filter(([name]) => /^(worker:)?(tmux list-panes|ps )/.test(name))
+      expect(probes.reduce((sum, [, count]) => sum + count, 0)).toBeGreaterThanOrEqual(Math.floor(seconds / 60))
+      for (const [name, count] of probes) expect(count, `${name} in an idle window of ${seconds} s`).toBeLessThanOrEqual(Math.ceil(seconds / 30) + 1)
       report.state = 'passed'
     } catch (error) {
       report.state = 'failed'; report.error = String(error)

@@ -1,11 +1,9 @@
 #include "focus.h"
 #include "pets.h"
-#include "pets_xmas.h"
 #include "focus_faces.h"
 #include "theme.h"
 #include "../../pet_store.h"
 #include "../../elapsed.h"
-#include "../../dial_clock.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -108,10 +106,22 @@ static const char *const RELAXING[] = {
  */
 static const char *const RESTING_MUTE[] = {HOLD_FOR_TABS, TAP_THE_NAME};
 static const char *const RELAXING_MUTE[] = {HOLD_TABS, TAP_NAME};
+/*
+ * A DIAL NO ONE CAN TOUCH (board.h TOUCH_NONE, #5669): every line that teaches a tap or a hold asks for what it cannot
+ * do. It keeps the lines that ask nothing of the hands: RESTING's first seven and RELAXING's last four. An agent
+ * without voice there has no line left, and its face says none.
+ */
+enum { RESTING_SAID = 7, RELAXING_SAID = 4 };
+#define RELAXING_SAID_AT (RELAXING + sizeof RELAXING / sizeof RELAXING[0] - RELAXING_SAID)
+// With no agents at all (#5669): what to do, the same each time.
+#define NO_AGENTS_LINE "Start one on your computer."
 static bool voice_ok = true;
 void ht_focus_set_voice(bool can_talk) { voice_ok = can_talk; }
 static bool hold_apps;
 void ht_focus_set_hold_apps(bool apps) { hold_apps = apps; }
+static bool touch_ok = true, no_agents;
+void ht_focus_set_touch(bool can_touch) { touch_ok = can_touch; }
+void ht_focus_set_no_agents(bool none) { no_agents = none; }
 static struct {
     bool showing;           // the last home face drawn was a resting one
     char who[64];           // ... for this recipient
@@ -137,12 +147,15 @@ static const char *pick_line(const ht_character_face_t *f, const char *const *li
 }
 static const char *resting_line(const ht_character_face_t *f)
 {
+    if (no_agents) return NO_AGENTS_LINE;
+    if (!touch_ok) return voice_ok ? pick_line(f, RESTING, RESTING_SAID) : "";
     const char *line = voice_ok ? pick_line(f, RESTING, sizeof RESTING / sizeof RESTING[0])
                                 : pick_line(f, RESTING_MUTE, sizeof RESTING_MUTE / sizeof RESTING_MUTE[0]);
     return hold_apps && !strcmp(line, HOLD_FOR_TABS) ? HOLD_FOR_APPS : line;
 }
 static const char *relaxing_line(const ht_character_face_t *f)
 {
+    if (!touch_ok) return voice_ok ? pick_line(f, RELAXING_SAID_AT, RELAXING_SAID) : "";
     const char *line = voice_ok ? pick_line(f, RELAXING, sizeof RELAXING / sizeof RELAXING[0])
                                 : pick_line(f, RELAXING_MUTE, sizeof RELAXING_MUTE / sizeof RELAXING_MUTE[0]);
     // The hint says what a hold does (the PM, 2026-11-15): where it opens APPS it names the apps, as often as the tabs.
@@ -194,21 +207,12 @@ static bool pet_holds(const ht_character_face_t *f)
 
 // The pet of the face's engine, or NULL: the face draws the engine's mark. A pack the person sent (pet_store.c:
 // the engine's own, else "all") wins over the built-in pet; its pointers stay good until ui_habitat.c's next
-// pet_store_release_frame, which comes only after the frame built from them has been painted. From 1 to 25 December
-// by the dial's local date (dial_clock.c), an engine with a Christmas twin (pets_xmas.c: Claude, Codex) wears it.
-// Read on every call, so the season starts and ends on the next draw. A twin has its pet's scenes, steps and timing,
-// so a frame whose calls straddle midnight draws one whole scene from either set and wakes on time.
+// pet_store_release_frame, which comes only after the frame built from them has been painted.
 static const ht_pet_t *pet_for(const ht_character_face_t *f)
 {
     if (!f->engine) return NULL;
     const ht_pet_t *custom = pet_store_lookup(f->engine);
     if (custom) return custom;
-    // The twin first: the date is worked out only for an engine that has one, so Fo, Muse and Cursor pay nothing.
-    for (unsigned i = 0; i < ht_pets_xmas_count; i++)
-        if (!strcmp(f->engine, ht_pets_xmas[i].engine)) {
-            if (dial_clock_xmas_season(dial_clock_now_ms())) return &ht_pets_xmas[i];
-            break;
-        }
     for (unsigned i = 0; i < ht_pet_count; i++)
         if (!strcmp(f->engine, ht_pets[i].engine)) return &ht_pets[i];
     return NULL;
@@ -326,7 +330,7 @@ static int title_foot(const ht_scene_t *s, int run, int half)
 /*
  * One past the grey line's lowest ink over columns [x0, x1), found by drawing the scene a row at a time up from the
  * foot of the line's box `box` to row `stop`; `stop` when no row there holds ink. The box is conservative (terminal.c
- * arc_prop_walk: a pixel of halo and three of rounding), up to 4 px under the ink, and today's pets stand in those
+ * arc_prop_walk: a pixel of halo and three of rounding), up to 4 px under the ink, and the built-in pets stand in those
  * rows clear of the ink (Codex over two lines: ink from 76, the box's foot 80). Called only for a pet inside the box,
  * while the scene holds the name and the line: the name's ink over the pet is above `stop`, its foot there.
  */
@@ -918,9 +922,9 @@ void ht_focus_face(ht_scene_t *s, const ht_character_face_t *f, uint8_t frame, u
             int zi = size + 1, z = codex_full ? 5 : zooms[zi];
             int foot = empty ? rest_cap : status[0] && !has_recap && !retry ? body_y + ht_pfont(sf)->ascent - RECAP_CAP : below;
             // Centred under the name, then moved down only where the loop would touch the grey line (#5142, decision
-            // b: today's pets stay where they were, the Christmas twins' hats reach higher): just clear of its ink,
-            // measured over every pose of the loop, hop included, as a raised hat counts too. Pushed onto the card or
-            // the line under it, the pet is drawn a step smaller, down to 1x, centred and pushed again.
+            // b: the pets stay where they were): just clear of its ink, measured over every pose of the loop, hop
+            // included. Pushed onto the card or the line under it, the pet is drawn a step smaller, down to 1x, centred
+            // and pushed again.
             int pw, ph, px, py;
             for (;;) {
                 pw = (fr->cols * fr->cell * z + 7) / 8;

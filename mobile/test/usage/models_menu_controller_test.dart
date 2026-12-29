@@ -45,10 +45,11 @@ void main() {
     void Function()? onAsk,
   }) {
     final controller = ModelsMenuController(
-      remote: () async {
+      readMachine: (_) async {
         onAsk?.call();
-        return [MachineUsage(machineName: 'Studio', readings: answer())];
+        return MachineUsage(machineName: 'Studio', readings: answer());
       },
+      machineIds: () => const ['studio'],
       now: () => now,
     );
     addTearDown(controller.dispose);
@@ -59,26 +60,21 @@ void main() {
     expect(menu(() => [reading()]).rows, isEmpty);
   });
 
-  test(
-    'a live figure: what the limiting window has left, then each one',
-    () async {
-      final controller = menu(() => [reading(account: '0123456789abcdef')]);
-      await controller.refresh();
-      final row = controller.rows.single;
-      expect(row['title'], 'Anthropic');
-      expect(row['engine'], 'claude');
-      // The opaque account key, shortened — never an email.
-      expect(row['account'], '012345');
-      // The SESSION window: the weekly one reads healthier while the shorter
-      // window is what stops work first.
-      expect(row['status'], '29% remaining');
-      expect(row['details'], [
-        'Limiting window: Session',
-        'Session — 29% remaining · resets in 2h 5m',
-        'Weekly — 60% remaining',
-      ]);
-    },
-  );
+  test("a live figure: what is used of the account's week, then each window", () async {
+    final controller = menu(() => [reading(account: '0123456789abcdef')]);
+    await controller.refresh();
+    final row = controller.rows.single;
+    expect(row['title'], 'Anthropic');
+    expect(row['engine'], 'claude');
+    // The opaque account key, shortened — never an email.
+    expect(row['account'], '012345');
+    // The week, an account's one figure, though the session is fuller (#6267).
+    expect(row['status'], '40% used');
+    expect(row['details'], [
+      'Session — 71% used · resets in 2h 5m',
+      'Weekly — 40% used',
+    ]);
+  });
 
   test(
     'Codex rows are OpenAI\'s, and a key that is not ours shows nothing',
@@ -95,7 +91,27 @@ void main() {
     },
   );
 
-  test('a sliver left is "<1%", never rounded down to nothing', () async {
+  // A spent 5-hour window stops the account though its week is low (#6267): the row says so, as Accounts does.
+  test('a spent 5-hour window says Limited', () async {
+    final controller = menu(
+      () => [
+        reading(
+          windows: [
+            UsageWindow(
+              label: 'Session',
+              usedPercent: 100,
+              resetsAt: now.add(const Duration(minutes: 21, seconds: 30)),
+            ),
+            const UsageWindow(label: kWeeklyWindowLabel, usedPercent: 8),
+          ],
+        ),
+      ],
+    );
+    await controller.refresh();
+    expect(controller.rows.single['status'], 'Limited · resets in 21m');
+  });
+
+  test('a sliver left is 99%, never rounded up to spent', () async {
     final controller = menu(
       () => [
         reading(
@@ -104,30 +120,26 @@ void main() {
       ],
     );
     await controller.refresh();
-    expect(controller.rows.single['status'], '<1% remaining');
+    expect(controller.rows.single['status'], '99% used');
   });
 
-  test(
-    'a spent window is 0%, and a partial balance never reads 100%',
-    () async {
-      final controller = menu(
-        () => [
-          reading(
-            windows: const [
-              UsageWindow(label: 'Session', usedPercent: 100),
-              UsageWindow(label: 'Weekly', usedPercent: 0.4),
-            ],
-          ),
-        ],
-      );
-      await controller.refresh();
-      expect(controller.rows.single['details'], [
-        'Limiting window: Session',
-        'Session — 0% remaining',
-        'Weekly — 99% remaining',
-      ]);
-    },
-  );
+  test('a spent window is 100%, and one just begun never reads 0%', () async {
+    final controller = menu(
+      () => [
+        reading(
+          windows: const [
+            UsageWindow(label: 'Session', usedPercent: 100),
+            UsageWindow(label: 'Weekly', usedPercent: 0.4),
+          ],
+        ),
+      ],
+    );
+    await controller.refresh();
+    expect(controller.rows.single['details'], [
+      'Session — 100% used',
+      'Weekly — <1% used',
+    ]);
+  });
 
   group('a reading that can no longer be stood behind', () {
     test('older than two minutes: unavailable, and says why', () async {
@@ -155,7 +167,8 @@ void main() {
         ],
       );
       await controller.refresh();
-      expect(controller.rows.single['status'], '29% remaining');
+      // A plan with no week says which window its figure is, as Accounts does (#6267).
+      expect(controller.rows.single['status'], 'Session 71% used');
       // The reading is barely a minute old, but the session window reset
       // after it was taken: its 71% describes a window that is gone.
       now = now.add(const Duration(seconds: 45));
@@ -196,13 +209,12 @@ void main() {
       var asked = 0;
       final gate = Completer<void>();
       final controller = ModelsMenuController(
-        remote: () async {
+        readMachine: (_) async {
           asked++;
           await gate.future;
-          return [
-            MachineUsage(machineName: 'Studio', readings: [reading()]),
-          ];
+          return MachineUsage(machineName: 'Studio', readings: [reading()]);
         },
+        machineIds: () => const ['studio'],
         now: () => now,
       );
       addTearDown(controller.dispose);
@@ -220,10 +232,11 @@ void main() {
     test('after the sheet closed, nothing is asked', () async {
       var asked = 0;
       final controller = ModelsMenuController(
-        remote: () async {
+        readMachine: (_) async {
           asked++;
-          return const <MachineUsage>[];
+          return null;
         },
+        machineIds: () => const ['studio'],
         now: () => now,
       );
       controller.dispose();
@@ -232,7 +245,7 @@ void main() {
     });
 
     test('a controller handed in is left for its owner to dispose', () async {
-      final usage = UsageController(autoStart: false);
+      final usage = UsageController();
       final controller = ModelsMenuController(usage: usage, now: () => now);
       controller.dispose();
       // Still usable: disposing it would throw on the listener below.
@@ -245,8 +258,6 @@ void main() {
 /// A usage source whose refresh throws something that must never reach the
 /// menu — an exception can carry authentication data.
 class _ThrowingUsage extends UsageController {
-  _ThrowingUsage() : super(autoStart: false);
-
   @override
   List<UsageAccount> get accounts => [
     UsageAccount(

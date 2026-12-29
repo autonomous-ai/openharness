@@ -112,10 +112,17 @@ class WorkflowTests(unittest.TestCase):
         for line in ("  workflow_dispatch:\n", "      cli_ref:\n", "    - cron: '41 3 * * 1'\n",
                      "permissions:\n  contents: read\n", "    runs-on: ubuntu-24.04\n"):
             self.assertIn(line, text)
-        self.assertEqual(list(workflow_jobs()), ["trust"])
+        # The one weekly engine guard: the hook trust check, and the sign-in pins' check and its one issue writer
+        # (#5412; test_sign_in_pins.py holds their fences). The trust job itself writes nothing.
+        self.assertEqual(list(workflow_jobs()), ["trust", "sign-in-pins", "sign-in-pins-report"])
+        self.assertNotRegex(workflow_jobs()["trust"], r"(?m)^\s+[a-z-]+: write$")
         self.assertRegex(workflow_jobs()["trust"], r"(?m)^    timeout-minutes: \d+$")
-        for absent in ("secrets.", ": write", "gh issue", "gh pr", "git push", "pull_request"):
+        for absent in ("secrets.", "gh pr", "git push", "pull_request"):
             self.assertNotIn(absent, text)
+        # Only the report job writes, and only an issue.
+        report = workflow_jobs()["sign-in-pins-report"]
+        for absent in (": write", "gh issue"):
+            self.assertNotIn(absent, text.replace(report, ""))
 
     def test_ci_health_reads_the_cli_from_the_build_steps_name(self):
         self.assertIn(f"      - name: {ci_health.CLI_STEP}${{{{ steps.ref.outputs.ref }}}}\n", WORKFLOW.read_text())

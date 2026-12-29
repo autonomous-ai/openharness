@@ -63,11 +63,11 @@ describe('Codex activity RPC', () => {
 describe('live terminal fallback', () => {
   it('requires changing busy indicators and refuses a frozen footer or prose', async () => {
     const row = (await session())
-    const capture = vi.fn(async () => '• Working (30s · esc to interrupt)\n› \x1b[2mAsk Codex to do anything\x1b[0m\n? for shortcuts')
+    const capture = vi.fn(async () => '• Working \x1b[2m(30s · \x1b[0;1mesc\x1b[0;2m to interrupt)\x1b[0m\n› \x1b[2mAsk Codex to do anything\x1b[0m\n? for shortcuts')
     const reader = new RuntimeActivityReader({ readScreen: readInlineScreen, codex: async () => 'unknown', capture })
     expect(await reader.read(row)).toBe('unknown')
     expect(await reader.read(row)).toBe('unknown')
-    capture.mockResolvedValue('• Working (35s · esc to interrupt)\n› \x1b[2mAsk Codex to do anything\x1b[0m\n? for shortcuts')
+    capture.mockResolvedValue('• Working \x1b[2m(35s · \x1b[0;1mesc\x1b[0;2m to interrupt)\x1b[0m\n› \x1b[2mAsk Codex to do anything\x1b[0m\n? for shortcuts')
     expect(await reader.read(row)).toBe('working')
     capture.mockResolvedValue('The answer says Working (40s · esc to interrupt).')
     expect(await reader.read(row)).toBe('unknown')

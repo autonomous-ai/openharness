@@ -15,6 +15,10 @@
 # Signed test fixtures: a signature holds for these exact bytes, so core.autocrlf must never rewrite a line end.
 desktop/test/fixtures/tauri_signature/** -text
 
+# The approved command's captured lines: command lines as a process table gave them, byte for byte. One holds a real LF,
+# which core.autocrlf must never rewrite.
+cli/src/cable/hosts/__fixtures__/approved-command/** -text
+
 # The device plugin's hook scripts: sh runs each by its path, and a CRLF would break its lines. cli.js carries their
 # bytes from the checkout it is built in, a Windows one too, where core.autocrlf would otherwise decide.
 plugins/harness-device/hooks/asked text eol=lf

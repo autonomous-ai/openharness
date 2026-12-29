@@ -133,7 +133,7 @@ describe('a cloud harness', () => {
     expect(await service.port.create({ engine: 'devin-cloud', prompt: 'x', repositoryUrl: 'https://gitlab.com/acme/api' })).toMatchObject({ ok: false, error: 'INVALID_REQUEST', detail: expect.stringContaining('not a GitHub repository') })
     expect(devin.start).not.toHaveBeenCalled()
     expect(await service.port.create({ engine: 'devin-cloud', prompt: 'x', repository: 'acme/api' })).toEqual({ ok: false, error: 'NOT_CONNECTED', detail: 'Add your Devin API key' })
-    expect(await service.port.create({ engine: 'fo', prompt: 'x' })).toEqual({ ok: false, error: 'CLOUD_FAILED', detail: 'Fo could not be reached. Try again.' })
+    expect(await service.port.create({ engine: 'fo', prompt: 'x' })).toEqual({ ok: false, error: 'UNREACHABLE', detail: 'Fo could not be reached. Try again.' })
     expect(doors.publish).not.toHaveBeenCalled()
   })
 
@@ -196,6 +196,9 @@ describe('a cloud harness', () => {
     expect(await service.requests.cloud_send!({ agentId, text: 'also the tests' }, owner)).toEqual({ ok: true })
     devin.send = vi.fn(async () => { throw new CloudError('BUSY', 'Devin Cloud is still working.') })
     expect(await service.requests.cloud_send!({ agentId, text: 'more' }, owner)).toEqual({ error: 'BUSY', detail: 'Devin Cloud is still working.' })
+    // No answer, or one cut off: its maker may have the words (#6057).
+    devin.send = vi.fn(async () => { throw new DOMException('The operation timed out.', 'TimeoutError') })
+    expect(await service.port.deliver(agentId, 'more')).toEqual({ ok: false, error: 'UNREACHABLE', detail: 'Devin Cloud could not be reached. Try again.' })
     expect(await service.requests.cloud_send!({ agentId, text: 'more' }, { local: false, owner: false })).toEqual({ error: 'OWNER_REQUIRED' })
     const saved = JSON.parse(readFileSync(join(dataDir, 'cloud', 'harnesses.json'), 'utf8'))
     expect(saved.harnesses[0].remote).toEqual({ id: 'devin-1', run: 'run-2' })

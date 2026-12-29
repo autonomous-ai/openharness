@@ -43,28 +43,6 @@ static const ht_pet_scene_t *scene_of(const ht_pet_t *pet, pod_scene_t which, bo
     default: return NULL;
     }
 }
-// ---- the holiday look ----------------------------------------------------------------------------------
-
-static bool s_xmas;
-void pod_pet_season(bool xmas) { s_xmas = xmas; }
-// The engine's holiday art, NULL out of season or for a pet that has none.
-static const pod_xmas_pet_t *xmas_pet(const char *engine)
-{
-    if (!s_xmas || !engine) return NULL;
-    for (unsigned i = 0; i < pod_xmas_pet_count; i++)
-        if (!strcmp(pod_xmas_pets[i].engine, engine)) return &pod_xmas_pets[i];
-    return NULL;
-}
-static const ht_pet_overlay_t *xmas_of(const ht_pet_t *pet, pod_scene_t scene)
-{
-    const pod_xmas_pet_t *x = xmas_pet(pet->engine);
-    return x ? x->scene[scene] : NULL;
-}
-pod_xmas_reach_t pod_pet_xmas_reach(const char *engine, pod_scene_t scene)
-{
-    const pod_xmas_pet_t *x = xmas_pet(engine);
-    return x ? x->reach[scene] : (pod_xmas_reach_t){0, 0};
-}
 
 bool pod_pet_has(const char *engine, pod_scene_t scene)
 {
@@ -77,9 +55,8 @@ unsigned pod_pet_runs(const char *engine, pod_scene_t scene)
     const ht_pet_t *pet = pod_pet_for(engine);
     if (!pet) return 1 + (pod_mark(engine) ? 1u : POD_DEFAULT_MARK_RUNS);   // the pale cover and the mark
     const ht_pet_scene_t *c = scene_of(pet, scene, false);
-    const unsigned xmas = xmas_of(pet, scene) ? 1u : 0u;
-    if (!c) return 1 + xmas;                            // the small pet, straight on the glass
-    return 1 + xmas + (c->overlay ? 1 : 0) + (c->bars ? 3 : 0) + (c->waves ? 2u * c->waves->count : 0u) +
+    if (!c) return 1;                                   // the small pet, straight on the glass
+    return 1 + (c->overlay ? 1 : 0) + (c->bars ? 3 : 0) + (c->waves ? 2u * c->waves->count : 0u) +
            (c->shapes ? c->shapes->count : 0u);
 }
 
@@ -109,13 +86,11 @@ typedef struct {
     int bx, by, side;      // the square
     int ox, oy;            // where the scene's top-left sits
     unsigned z;            // zoom in sixteenths (16 = 1x)
-    unsigned zmax;         // 16, or 32 when the square is the 2x one (an hd pet's is 16)
+    unsigned zmax;         // 16, or twice zoom8 when the square is a zoomed one (32 at 2x; an hd pet's is 16)
     uint32_t ground;       // 0xRRGGBB the listening waves fade toward
     bool flat;             // the ground under the scene's main frame is the one colour `ground` (pod_pet_draw_flat): a frame below 1x is baked
     bool beat;             // Pets: a step shorter than the 66 ms beat lasts one beat (see beat_step_ms)
     bool hd;               // pod_codex_pet: stored at the size it is shown, so never zoomed above 1x, and below it in sixteenths (the square may still be the 2x one)
-    const ht_pet_overlay_t *xmas;   // the holiday sprites, NULL out of season
-    int xmas_run;          // the run the holiday sprite took, -1 for none: the "?" bubble is placed as if it were not there
 } ctx_t;
 
 static void rect_in(const ctx_t *c, int *x, int *y, int w, int h)
@@ -129,17 +104,6 @@ static void put_frame(const ctx_t *c, int x, int y, const ht_cell_frame_t *f, bo
     rect_in(c, &x, &y, w, h);
     if (main_frame && c->flat) pod_cell_flat16(c->s, x, y, f, c->z, ht_rgb(c->ground));   // only the main frame: an overlay lands on the frame, not on the ground
     else pod_cell16(c->s, x, y, f, c->z);
-}
-// The step's frame, then its holiday sprite from the frame's top-left at the frame's zoom (crisp: it is not anti-aliased toward black).
-static void put_main_frame(ctx_t *c, int x, int y, const ht_cell_frame_t *f, unsigned step)
-{
-    const int at = c->s->count;
-    put_frame(c, x, y, f, true);
-    if (!c->xmas || c->s->count == at) return;
-    const ht_run_t *r = &c->s->runs[at];
-    const int16_t *off = c->xmas->at[step];
-    c->xmas_run = c->s->count;
-    pod_cell16_crisp(c->s, r->x + sc(off[0], c->z), r->y + sc(off[1], c->z), &c->xmas->frames[c->xmas->loop[step]], c->z);
 }
 static void put_overlay(const ctx_t *c, const ht_pet_scene_t *e, unsigned level, unsigned step)
 {
@@ -197,7 +161,7 @@ static void play_scene(ctx_t *c, const ht_pet_scene_t *e, unsigned level, unsign
             for (int k = 0; k < e->waves->count; k++) put_wave(c, e, side, k, level, clock_ms);
     if (e->overlay && e->bars) put_overlay(c, e, level, step);
     int dy = e->step_dy ? e->step_dy[at] : 0;
-    put_main_frame(c, c->ox, c->oy + sc(dy, c->z), &e->frames[e->loop[at]], step);
+    put_frame(c, c->ox, c->oy + sc(dy, c->z), &e->frames[e->loop[at]], true);
     if (e->bars)
         for (int j = 0; j < 3; j++) put_bar(c, e, j, level, clock_ms);
     if (e->overlay && !e->bars) put_overlay(c, e, level, step);
@@ -219,7 +183,7 @@ static extent_t scene_extent(const ht_pet_scene_t *e, unsigned level)
     extent_t u = {0x7fff, 0x7fff, -0x7fff, -0x7fff};
     for (unsigned n = 0; n < 24 + 128; n++) {
         uint32_t clock_ms = n < 24 ? n * e->step_ms : (n - 24) * 41u;
-        ctx_t c = {&scratch, -4000, -4000, 8000, 0, 0, 16, 16, 0xffffff, false, false, false, NULL, -1};   // the art's own reach: no holiday sprite
+        ctx_t c = {&scratch, -4000, -4000, 8000, 0, 0, 16, 16, 0xffffff, false, false, false};
         scratch.count = 0;
         play_scene(&c, e, level, scene_clock_step(e, clock_ms, false), clock_ms);
         for (int i = 0; i < scratch.count; i++) {
@@ -286,10 +250,11 @@ static int rest_zoom(int side, int fw, int fh, unsigned zmax, bool hd)
     z = clampi(z, 4, (int)zmax);
     return !hd && z > 16 && z < 32 ? 16 : z;
 }
-// A scene's zoom: 2x when the square is the 2x one and it fits at 2x, 1x when it fits, else down to fit the room (3 px margin), never under 4/8 (4/16 for hd).
+// A scene's zoom: the square's own above 1x (2x, or the Max's 1.75x) when it fits at that zoom, 1x when it fits, else down to fit the room
+// (3 px margin), never under 4/8 (4/16 for hd).
 static unsigned fit_zoom(int big, int room, unsigned zmax, bool hd)
 {
-    if (zmax == 32 && big * 2 <= room) return 32;
+    if (zmax > 16 && big * (int)zmax <= room * 16) return zmax;
     if (big <= room) return 16;
     return hd ? (unsigned)imax(4, 16 * room / big) : 2u * (unsigned)imax(4, 8 * room / big);
 }
@@ -309,7 +274,7 @@ static void play_rest(ctx_t *c, const ht_pet_t *pet, ht_pet_state_t state, uint3
     int px = c->bx + (c->side - pw) / 2;
     int py = c->by + (c->side - ink_h) / 2 - ink_top + p->dy * z / 8;
     c->z = (unsigned)z;
-    put_main_frame(c, px, py, fr, step);
+    put_frame(c, px, py, fr, true);
 }
 
 // ---- when the drawing next changes ----------------------------------------------------------------------
@@ -407,7 +372,7 @@ int pod_pet_ink_h(const char *engine, pod_scene_t scene, int side, unsigned zoom
 {
     const ht_pet_t *pet = pod_pet_for(engine);
     if (!pet) return 0;
-    unsigned zmax = zoom8 > 8 && zoom8 <= 16 ? zoom8 : 8u;
+    unsigned zmax = zoom8 > 8 && zoom8 <= 24 ? zoom8 : 8u;
     if (zmax > 8) side = side * (int)zmax / 8;
     const bool hd = is_hd(pet);
     zmax = hd ? 16 : 2 * zmax;
@@ -435,8 +400,7 @@ static void put_ask_bubble(const ctx_t *c, int from, unsigned loop_ms, uint32_t 
     ht_scene_t *s = c->s;
     if (s->count <= from) return;
     int top = s->runs[from].y, right = 0;
-    for (int i = from; i < s->count; i++)
-        if (i != c->xmas_run) { top = imin(top, s->runs[i].y); right = imax(right, s->runs[i].x + s->runs[i].w); }
+    for (int i = from; i < s->count; i++) { top = imin(top, s->runs[i].y); right = imax(right, s->runs[i].x + s->runs[i].w); }
     uint32_t u = age % loop_ms;
     float v = 4.0f * fsin(6.2831853f * (float)u / (float)loop_ms);
     int bob = (int)(v + (v >= 0 ? 0.5f : -0.5f));
@@ -448,7 +412,7 @@ enum { DRAW_BEAT = 1, DRAW_FLAT = 2, DRAW_BLACK = 4 };   // DRAW_BLACK: the pet'
 static void draw(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
                  uint32_t clock_ms, uint32_t started_ms, uint32_t ground_rgb, unsigned zoom8, unsigned flags)
 {
-    unsigned zmax = zoom8 > 8 && zoom8 <= 16 ? zoom8 : 8u;   // 9..15 only grow the square
+    unsigned zmax = zoom8 > 8 && zoom8 <= 24 ? zoom8 : 8u;   // 9..24 grow the square and draw at that zoom (fit_zoom)
     if (zmax > 8) { int grown = side * (int)zmax / 8; x -= (grown - side) / 2; y -= (grown - side) / 2; side = grown; }   // the zoomed square, same centre
     const ht_pet_t *pet = pod_pet_for(engine);
     if (!pet) {   // the logo, big, on a pale box; a light mark (Cursor's) on a dark one, else it would vanish
@@ -461,8 +425,7 @@ static void draw(ht_scene_t *s, int x, int y, int side, const char *engine, pod_
     }
     // Codex's frames are HD (pets_codex.c, K = 1.6 of the 192 x 208 art): drawn at 1x or below, in a square that is still the 2x one.
     const bool hd = is_hd(pet);
-    ctx_t c = {s, x, y, side, x, y, 16, hd ? 16u : 2 * zmax, ground_rgb, (flags & DRAW_FLAT) != 0, (flags & DRAW_BEAT) != 0, hd,
-               xmas_of(pet, scene), -1};
+    ctx_t c = {s, x, y, side, x, y, 16, hd ? 16u : 2 * zmax, ground_rgb, (flags & DRAW_FLAT) != 0, (flags & DRAW_BEAT) != 0, hd};
     const bool black = (flags & DRAW_BLACK) != 0;
     const ht_pet_scene_t *e = scene_of(pet, scene, false);   // the warm scene places, sizes and times the art, so the twin lands exactly where it would
     const int first = s->count;
@@ -513,34 +476,3 @@ void pod_pet_draw_on(ht_scene_t *s, int x, int y, int side, const char *engine, 
 {
     draw(s, x, y, side, engine, scene, clock_ms, started_ms, ground_rgb, zoom8, 0);
 }
-
-// ---- snow -----------------------------------------------------------------------------------------------
-
-// The #5140 mockup's snow: a fixed set of flakes, each falling SNOW_FALL px over SNOW_MS (about 45 px a second, 20 steps) with a small
-// sway (two swings a fall), then starting over where it began; most are big (2 x 2 cells) in mid-fall, every one is small (1 cell) as it
-// comes and goes. Cells of 2 px, the 2x pets' own grid. The positions come from a fixed LCG seed, so the same clock draws the same flakes
-// on every device. It steps every SNOW_STEP_MS (3 beats, 198 ms, as the asleep Claude's 200 ms and on the beat grid the room's wake keeps
-// to, so a step costs no extra wake): ~5 redraws a second for the snow, not the beat's 15; a flake falls 9 px a step.
-enum { SNOW_STEP_MS = 3 * POD_PH_ANIM_MS, SNOW_MS = 20 * SNOW_STEP_MS, SNOW_FALL = 180, SNOW_SWAY = 5, SNOW_CELL = 2 };
-static float snow_rand(uint32_t *seed) { *seed = *seed * 1664525u + 1013904223u; return (float)(*seed >> 8) / 16777216.0f; }
-void pod_pet_snow(ht_scene_t *s, const char *engine, int x, int y, int side, uint32_t clock_ms)
-{
-    if (!xmas_pet(engine)) return;
-    const int box = 2 * side;
-    x -= side / 2; y -= side / 2;
-    const uint32_t t = (clock_ms - clock_ms % SNOW_STEP_MS) % SNOW_MS;   // moves on its step
-    const uint16_t white = ht_rgb(0xF6F3EE);
-    uint32_t seed = 5141u;
-    for (int i = 0; i < POD_SNOW_FLAKES; i++) {
-        const float fx = snow_rand(&seed), fy = snow_rand(&seed), ph = snow_rand(&seed), size = snow_rand(&seed);
-        float u = (float)t / (float)SNOW_MS + ph;
-        if (u >= 1.0f) u -= 1.0f;
-        const int d = u > 0.14f && u < 0.86f && size > 0.35f ? 2 * SNOW_CELL : SNOW_CELL;
-        const float sway = (float)SNOW_SWAY * fsin(6.2831853f * (2.0f * u + ph));
-        int fx_px = SNOW_SWAY + (int)(fx * (float)(box - 2 * SNOW_SWAY - d)) + round_pos(sway + (float)SNOW_SWAY) - SNOW_SWAY;
-        int fy_px = (int)(fy * (float)(box - SNOW_FALL - d)) + (int)(u * (float)SNOW_FALL);
-        fx_px -= fx_px % SNOW_CELL; fy_px -= fy_px % SNOW_CELL;
-        ht_pro_rect(s, x + fx_px, y + fy_px, d, d, 0, white);
-    }
-}
-uint32_t pod_pet_snow_next_ms(const char *engine, uint32_t clock_ms) { return xmas_pet(engine) ? SNOW_STEP_MS - clock_ms % SNOW_STEP_MS : UINT32_MAX; }

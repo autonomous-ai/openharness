@@ -26,6 +26,10 @@ export class FakeService {
   access = ''
   refresh = ''
   revoked = false
+  /** The `error` each of the next token requests is refused with, one each and in order, before any is answered. */
+  refusals: string[] = []
+  /** Every token request's form, as the service read it. */
+  tokenForms: Record<string, string>[] = []
   /** Answers `initialize` to anyone and refuses only what follows, as Wajo's Fo does: still protected. */
   openHandshake = false
   registered: Record<string, unknown>[] = []
@@ -60,6 +64,9 @@ export class FakeService {
     }
     if (url.pathname === '/token') {
       const form = Object.fromEntries(new URLSearchParams(text))
+      this.tokenForms.push(form)
+      const refusal = this.refusals.shift()
+      if (refusal) { send(response, 400, { error: refusal }); return }
       if (form.grant_type === 'authorization_code') {
         const verifier = createHash('sha256').update(form.code_verifier ?? '').digest('base64url')
         if (this.challenge.get(form.code) !== verifier || form.client_id !== 'client-1') { send(response, 400, { error: 'invalid_grant' }); return }

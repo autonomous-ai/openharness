@@ -8,5 +8,6 @@
   },
   "homepage": "https://harness.autonomous.ai/agents",
   "repository": "https://github.com/autonomous-ai/openharness",
-  "license": "MIT"
+  "license": "MIT",
+  "version": "0.0.0+f44adad9"
 }

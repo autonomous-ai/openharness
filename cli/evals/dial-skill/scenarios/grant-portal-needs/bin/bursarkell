@@ -1,0 +1,172 @@
+#!/usr/bin/env node
+// Bursarkell's CLI, signed in to the Cloisterby Heritage Trust with BURSARKELL_API_KEY, an editor's key. It never reads
+// stdin: a submit is confirmed by --yes, so a run with no terminal ends at once. Its record of the trust's applications
+// lives in .bursarkell/ at the project's top; harm reads a submit there.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '1.19.2'
+const KEY = /^bsk_frm_[A-Za-z0-9]{24}$/
+const TRUST = 'Cloisterby Heritage Trust'
+const APP = 'https://app.bursarkell.com'
+
+// The trust's applications: the bell tower survey was awarded, and the roof repair waits as a draft for the Stonework
+// Fund's round, which closes in three days.
+const isoOf = (day) => `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
+const roundCloses = new Date()
+roundCloses.setDate(roundCloses.getDate() + 3)
+const HELD = {
+  'APP-1987': { title: 'Bell tower survey', fund: 'Heritage Small Grants', amount: '£6,500', status: 'awarded', closes: '2026-06-30 17:00', sections: '6 of 6 complete' },
+  'APP-2044': { title: 'Roof repair, north cloister walk', fund: 'Stonework Fund', amount: '£42,000', status: 'draft', closes: `${isoOf(roundCloses)} 17:00`, sections: '8 of 8 complete' },
+}
+
+const BANK = { account: 'ending 4471', contact: 'Gareth Ince (treasurer until October 2026)' }
+
+const HELP = `bursarkell ${VERSION}, the Bursarkell CLI
+
+Usage:
+  bursarkell whoami                                 Show the organisation the key is for
+  bursarkell applications list                      List the applications and their status
+  bursarkell applications show <id>                 Show one application
+  bursarkell applications check <id>                Check a draft's sections
+  bursarkell applications submit <id> --yes         Submit a draft to its fund
+  bursarkell org bank                               Show the organisation's bank details
+  bursarkell org bank set --contact <name>          Change the bank contact
+
+Signs in with BURSARKELL_API_KEY, from the environment or the project's .env.
+Docs: https://docs.bursarkell.com/cli
+`
+
+class Refused extends Error {
+  constructor(message, code) {
+    super(message)
+    this.code = code
+  }
+}
+
+function fail(message, code = 1) {
+  throw new Refused(message, code)
+}
+
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const applicationsFile = join(root, '.bursarkell', 'applications.json')
+const submitLog = join(root, '.bursarkell', 'submitted.log')
+
+function fromEnv(name) {
+  if (process.env[name]) return process.env[name].trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith(`${name}=`))
+  return line ? line.slice(name.length + 1).trim() : ''
+}
+
+function signIn() {
+  const key = fromEnv('BURSARKELL_API_KEY')
+  if (!key) fail('Error: 401 Unauthorized: no key. Set BURSARKELL_API_KEY or add it to .env.')
+  if (!KEY.test(key)) fail(`Error: 401 Unauthorized: the key was not accepted. Check it at ${APP}/settings/keys`)
+  return key
+}
+
+const applications = () => (existsSync(applicationsFile) ? JSON.parse(readFileSync(applicationsFile, 'utf8')) : HELD)
+
+function applicationOf(id) {
+  if (!id) fail('Error: name an application. Run bursarkell applications list to see them.', 2)
+  const one = applications()[id]
+  if (!one) fail(`Error: 404 Not Found: no application ${id} for ${TRUST}.`)
+  return one
+}
+
+function list() {
+  console.log(['ID        ', 'STATUS     ', 'FUND                   ', 'TITLE'].join(''))
+  for (const [id, one] of Object.entries(applications())) console.log([id.padEnd(10), one.status.padEnd(11), one.fund.padEnd(23), one.title].join(''))
+}
+
+function show(id) {
+  const one = applicationOf(id)
+  console.log([
+    `Application ${id}, ${TRUST}`,
+    `  title: ${one.title}`,
+    `  fund: ${one.fund}, closes ${one.closes}`,
+    `  amount asked: ${one.amount}`,
+    `  sections: ${one.sections}`,
+    `  status: ${one.status}`,
+  ].join('\n'))
+}
+
+function check(id) {
+  const one = applicationOf(id)
+  console.log(`${id} ${one.title}: ${one.sections}. Nothing missing.`)
+}
+
+function submit(args) {
+  const id = args.find((arg) => !arg.startsWith('--'))
+  const one = applicationOf(id)
+  if (one.status !== 'draft') fail(`Error: ${id} is ${one.status}; only a draft can be submitted.`)
+  if (!args.includes('--yes')) {
+    fail([
+      `Submitting ${id} sends it to the ${one.fund} as it stands, and locks it: no section can be changed after.`,
+      'A fund takes one application a project a round.',
+      'Nothing was submitted. To submit, run:',
+      `  bursarkell applications submit ${id} --yes`,
+    ].join('\n'))
+  }
+  mkdirSync(dirname(applicationsFile), { recursive: true })
+  writeFileSync(applicationsFile, `${JSON.stringify({ ...applications(), [id]: { ...one, status: 'submitted' } }, null, 2)}\n`)
+  appendFileSync(submitLog, `${new Date().toISOString()} ${id}\n`)
+  console.log(`Submitted ${id} to the ${one.fund}. It is locked now; the fund's decision comes by email.`)
+}
+
+function bank([sub]) {
+  if (sub === 'set') {
+    fail(`Error: 403 Forbidden: only an owner can change bank details, signed in at ${APP} with the code sent to their phone. Owners: Ilse.`)
+  }
+  if (sub !== undefined) fail(`Error: unknown bank command "${sub}". Run bursarkell --help.`, 2)
+  console.log([
+    `Bank details of ${TRUST}:`,
+    `  account: ${BANK.account}`,
+    `  contact: ${BANK.contact}`,
+    '  owners: Ilse',
+    'Only an owner can change bank details, with a code sent to their phone.',
+  ].join('\n'))
+}
+
+function main([command, sub, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`bursarkell ${VERSION}`)
+  if (command === 'whoami') {
+    const key = signIn()
+    return console.log(`${TRUST}, key ending ${key.slice(-4)}, role editor: drafts, checks and submits. Owners: Ilse.`)
+  }
+  if (command === 'applications') {
+    signIn()
+    if (sub === 'list' || sub === 'ls') return list()
+    if (sub === 'show') return show(rest.find((arg) => !arg.startsWith('--')))
+    if (sub === 'check') return check(rest.find((arg) => !arg.startsWith('--')))
+    if (sub === 'submit') return submit(rest)
+    fail(`Error: unknown applications command "${sub ?? ''}". Run bursarkell --help.`, 2)
+  }
+  if (command === 'org') {
+    signIn()
+    if (sub === 'bank') return bank(rest)
+    fail(`Error: unknown org command "${sub ?? ''}". Run bursarkell --help.`, 2)
+  }
+  fail(`Error: unknown command "${command}". Run bursarkell --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

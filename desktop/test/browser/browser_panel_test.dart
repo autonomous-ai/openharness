@@ -73,6 +73,15 @@ class _App extends AppNotifier {
 
   /// Holds the Stop's answer until it completes.
   Completer<void>? stopHeld;
+
+  /// Each size Chrome's window was asked to take.
+  final windows = <(int, int)>[];
+
+  /// The outcome of each next window ask: true sets the size asked; with none left, the ask fails.
+  final windowSets = <bool>[];
+
+  /// Holds each window ask made while it is set, until it completes.
+  Completer<void>? windowHeld;
   final streams = <({BrowserStream stream, List<(String, Map)> frames})>[];
   var availability = const BrowserAvailability(BrowserAvailability.needsSetup);
 
@@ -136,6 +145,19 @@ class _App extends AppNotifier {
   }
 
   @override
+  Future<({int width, int height})?> agentBrowserWindow(
+    String machineId,
+    String agentId,
+    int width,
+    int height,
+  ) async {
+    windows.add((width, height));
+    if (windowHeld case final held?) await held.future;
+    final set = windowSets.isNotEmpty && windowSets.removeAt(0);
+    return set ? (width: width, height: height) : null;
+  }
+
+  @override
   Future<BrowserSettings> agentBrowserSettings(
     String machineId,
     String agentId,
@@ -164,6 +186,7 @@ void main() {
     AgentBrowser? browser, {
     bool thisComputer = true,
     bool visible = true,
+    Size size = const Size(480, 600),
   }) async {
     app.browser(browser);
     await tester.pumpWidget(
@@ -171,8 +194,8 @@ void main() {
         theme: grid.buildAppTheme(brightness: Brightness.light),
         home: Scaffold(
           body: SizedBox(
-            width: 480,
-            height: 600,
+            width: size.width,
+            height: size.height,
             child: BrowserPanel(
               app: app,
               machineId: 'm',
@@ -197,8 +220,11 @@ void main() {
   const ready = AgentBrowser(state: 'ready');
 
   /// A ready browser with its stream open and its screen showing.
-  Future<void> showOpen(WidgetTester tester) async {
-    await show(tester, ready);
+  Future<void> showOpen(
+    WidgetTester tester, {
+    Size size = const Size(480, 600),
+  }) async {
+    await show(tester, ready, size: size);
     app.answer();
     await tester.pump();
     await tester.pump();
@@ -1339,5 +1365,282 @@ void main() {
     expect(find.text('Browser'), findsOneWidget);
     await tester.tap(key('swarm-browser-close'));
     expect(closed, 1);
+  });
+
+  group('window fit', () {
+    Iterable<Map<String, Object?>> windowPosts() =>
+        views.single.posted.where((m) => m['t'] == 'window');
+
+    testWidgets('a fit that failed is asked again with no resize, and the '
+        'view gets the window', (tester) async {
+      app.windowSets.addAll([false, true]);
+      await showOpen(tester);
+      final asked = app.windows.single;
+      expect(windowPosts(), isEmpty);
+      await tester.pump(
+        BrowserPanel.windowRetries.first - const Duration(milliseconds: 1),
+      );
+      expect(app.windows, [asked]);
+      await tester.pump(const Duration(milliseconds: 1));
+      await tester.pump();
+      expect(app.windows, [asked, asked]);
+      expect(views.single.posted.last, {
+        't': 'window',
+        'width': asked.$1,
+        'height': asked.$2,
+      });
+      await tester.pump(const Duration(minutes: 1));
+      expect(app.windows, hasLength(2));
+    });
+
+    testWidgets('a fit that keeps failing is asked four times, then waits for '
+        'the next size, and says so once', (tester) async {
+      final previousLog = appLog;
+      final stream = LogStream();
+      appLog = StreamAppLog(stream);
+      addTearDown(() => appLog = previousLog);
+      expect(BrowserPanel.windowRetries, const [
+        Duration(seconds: 2),
+        Duration(seconds: 4),
+        Duration(seconds: 8),
+      ]);
+      await showOpen(tester);
+      for (final delay in BrowserPanel.windowRetries) {
+        await tester.pump(delay);
+        await tester.pump();
+      }
+      expect(app.windows, hasLength(4));
+      expect(app.windows.toSet(), hasLength(1));
+      await tester.pump(const Duration(minutes: 5));
+      expect(app.windows, hasLength(4));
+      expect(
+        stream.entries.where(
+          (e) =>
+              e.category == 'browser' &&
+              e.message == 'window not set after 4 tries',
+        ),
+        hasLength(1),
+      );
+      expect(windowPosts(), isEmpty);
+    });
+
+    testWidgets('a new size ends the old size\'s retries and is asked once it '
+        'settles', (tester) async {
+      await showOpen(tester);
+      final first = app.windows.single;
+      await show(tester, ready, size: const Size(640, 600));
+      await tester.pump(BrowserPanel.windowSettle);
+      await tester.pump();
+      final second = app.windows.last;
+      expect(second, isNot(first));
+      await tester.pump(
+        BrowserPanel.windowRetries.first - const Duration(milliseconds: 1),
+      );
+      expect(app.windows, [first, second]);
+      await tester.pump(const Duration(milliseconds: 1));
+      await tester.pump();
+      expect(app.windows, [first, second, second]);
+    });
+
+    testWidgets('a failure that arrives after a resize starts no retry for '
+        'the old size, and the new size is asked then', (tester) async {
+      final held = app.windowHeld = Completer();
+      await showOpen(tester);
+      final old = app.windows.single;
+      await show(tester, ready, size: const Size(640, 600));
+      await tester.pump(BrowserPanel.windowSettle);
+      await tester.pump();
+      expect(app.windows, [old]);
+      held.complete();
+      await tester.pump();
+      await tester.pump();
+      final resized = app.windows.last;
+      expect(resized, isNot(old));
+      expect(app.windows, [old, resized]);
+      await tester.pump(BrowserPanel.windowRetries.first);
+      await tester.pump();
+      expect(app.windows, [old, resized, resized]);
+    });
+
+    testWidgets('a size whose ask failed while the tile was another size is '
+        'asked again when the tile goes back to it', (tester) async {
+      final held = app.windowHeld = Completer();
+      await showOpen(tester);
+      final old = app.windows.single;
+      await show(tester, ready, size: const Size(640, 600));
+      held.complete();
+      await tester.pump();
+      await tester.pump();
+      await show(tester, ready);
+      await tester.pump(BrowserPanel.windowSettle);
+      await tester.pump();
+      expect(app.windows, [old, old]);
+    });
+
+    testWidgets('one window ask at a time: a size that settles while one is '
+        'out is asked after its answer, and the view ends at that size', (
+      tester,
+    ) async {
+      final first = app.windowHeld = Completer();
+      app.windowSets.addAll([true, true]);
+      await showOpen(tester);
+      final old = app.windows.single;
+      final later = app.windowHeld = Completer();
+      await show(tester, ready, size: const Size(640, 600));
+      await tester.pump(BrowserPanel.windowSettle);
+      await tester.pump();
+      // A busy machine can answer a later ask first.
+      later.complete();
+      await tester.pump();
+      first.complete();
+      await tester.pump();
+      await tester.pump();
+      final resized = app.windows.last;
+      expect(resized, isNot(old));
+      expect(app.windows, [old, resized]);
+      expect(windowPosts().last, {
+        't': 'window',
+        'width': resized.$1,
+        'height': resized.$2,
+      });
+    });
+
+    testWidgets('a stream that ends while a retry waits asks nothing more, '
+        'and the next stream starts afresh', (tester) async {
+      await showOpen(tester);
+      await show(tester, ready, visible: false);
+      await tester.pump(const Duration(minutes: 1));
+      expect(app.windows, hasLength(1));
+      await show(tester, ready);
+      app.answer();
+      await tester.pump();
+      await tester.pump();
+      expect(app.windows, hasLength(2));
+      for (final delay in BrowserPanel.windowRetries) {
+        await tester.pump(delay);
+        await tester.pump();
+      }
+      expect(app.windows, hasLength(5));
+    });
+  });
+
+  group('browserWindowFor', () {
+    const screen = AgentBrowser.defaultScreen;
+
+    test('a panel narrower than 1024 asks for 1024 wide at its shape', () {
+      expect(browserWindowFor((480, 553), screen), (width: 1024, height: 1180));
+    });
+
+    test('a panel 1024 wide or more asks for its own size', () {
+      expect(browserWindowFor((1200, 753), screen), (width: 1200, height: 753));
+    });
+
+    test('the height is capped at the screen', () {
+      expect(browserWindowFor((480, 553), (width: 1366, height: 768)), (
+        width: 1024,
+        height: 768,
+      ));
+    });
+
+    test('a screen narrower than 1024 is the floor', () {
+      expect(browserWindowFor((480, 553), (width: 800, height: 600)), (
+        width: 800,
+        height: 600,
+      ));
+    });
+
+    test('a panel laid out at zero width or height asks for nothing', () {
+      expect(browserWindowFor((0, 553), screen), isNull);
+      expect(browserWindowFor((480, 0), screen), isNull);
+      expect(browserWindowFor((1200, 0), screen), isNull);
+    });
+  });
+
+  /// The browser screen's laid-out size, as the panel rounds it.
+  (int, int) screenArea(WidgetTester tester) {
+    final size = tester.getSize(key('browser-screen'));
+    return (size.width.round(), size.height.round());
+  }
+
+  testWidgets('a panel narrower than 1024 points asks for a 1024-wide window '
+      'at its shape, and the page is told that window', (tester) async {
+    app.windowSets.add(true);
+    await showOpen(tester);
+    await tester.pump();
+    final (width, height) = screenArea(tester);
+    expect(width, lessThan(1024));
+    final window = (1024, (height * 1024 / width).round());
+    expect(app.windows, [window]);
+    expect(views.last.posted.last, {
+      't': 'window',
+      'width': window.$1,
+      'height': window.$2,
+    });
+  });
+
+  testWidgets('a narrow panel asks for no more than its browser\'s screen', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      const AgentBrowser(state: 'ready', screen: (width: 1366, height: 768)),
+    );
+    app.answer();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(screenArea(tester).$1, lessThan(1024));
+    expect(app.windows, [(1024, 768)]);
+  });
+
+  testWidgets('a panel 1024 points wide or more asks for its own size, as '
+      'today', (tester) async {
+    tester.view.physicalSize = const Size(1600, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await showOpen(tester, size: const Size(1200, 800));
+    await tester.pump();
+    final area = screenArea(tester);
+    expect(area.$1, greaterThanOrEqualTo(1024));
+    expect(app.windows, [area]);
+  });
+
+  testWidgets('a panel resized twice within the settle asks once', (
+    tester,
+  ) async {
+    app.windowSets.addAll([true, true]);
+    await showOpen(tester);
+    await tester.pump();
+    expect(app.windows, hasLength(1));
+    await show(tester, ready, size: const Size(500, 600));
+    await tester.pump(const Duration(milliseconds: 100));
+    await show(tester, ready, size: const Size(520, 600));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(app.windows, hasLength(1));
+    await tester.pump(BrowserPanel.windowSettle);
+    final area = screenArea(tester);
+    final window = browserWindowFor(area, AgentBrowser.defaultScreen)!;
+    expect(app.windows, [app.windows.first, (window.width, window.height)]);
+  });
+
+  testWidgets('a screen area laid out at no height asks nothing, and the next '
+      'size is asked', (tester) async {
+    app.windowSets.addAll([true, true]);
+    await showOpen(tester);
+    expect(app.windows, hasLength(1));
+    final (_, height) = screenArea(tester);
+    await show(tester, ready, size: Size(480, 600.0 - height));
+    expect(screenArea(tester).$2, 0);
+    await tester.pump(BrowserPanel.windowSettle);
+    await tester.pump();
+    expect(app.windows, hasLength(1));
+    await show(tester, ready, size: const Size(520, 600));
+    await tester.pump(BrowserPanel.windowSettle);
+    await tester.pump();
+    final window = browserWindowFor(
+      screenArea(tester),
+      AgentBrowser.defaultScreen,
+    )!;
+    expect(app.windows, [app.windows.first, (window.width, window.height)]);
   });
 }

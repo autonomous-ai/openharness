@@ -23,6 +23,13 @@ enum HarnessControlSymbols {
   }
 }
 
+/// A window whose opening maximise can skip AppKit's resize animation (task #3559).
+/// MainFlutterWindow is the one; the title bar names only this, so the native
+/// window checks build it without the app's window and its Flutter services.
+protocol InstantResizing: NSWindow {
+  var resizesInstantly: Bool { get set }
+}
+
 /// Real AppKit controls in the title bar, beside the system traffic lights.
 /// https://developer.apple.com/documentation/appkit/nstitlebaraccessoryviewcontroller/layoutattribute
 /// One point of the workspace's color. Takes no clicks, so the title bar under
@@ -48,7 +55,6 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
   private let strip = SwarmTabStrip(frame: NSRect(x: 0, y: 0, width: 900, height: 40))
   /// The strip's bottom rule, carried on under the traffic lights.
   private let ruleLead = SwarmRuleLead()
-  private var statusMenu: HarnessStatusMenu?
   private var statusBarHeight: NSLayoutConstraint?
   private var observers: [NSObjectProtocol] = []
   private var configured = false
@@ -82,18 +88,11 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
   private var flutterKeyContext = "workspace"
   private var tabActionGeneration = 0
 
-  init(window: NSWindow, messenger: FlutterBinaryMessenger, installStatusItem: Bool = true) {
+  init(window: NSWindow, messenger: FlutterBinaryMessenger) {
     self.window = window
     channel = FlutterMethodChannel(name: "harness/swarm_tabs", binaryMessenger: messenger)
     appMenuChannel = FlutterMethodChannel(name: "harness/app_menu", binaryMessenger: messenger)
     super.init()
-    statusMenu = HarnessStatusMenu(installStatusItem: installStatusItem, showWindow: { [weak window] in
-      NSApp.activate(ignoringOtherApps: true)
-      if window?.isMiniaturized == true { window?.deminiaturize(nil) }
-      window?.makeKeyAndOrderFront(nil)
-    }, emit: { [weak self] method, args in
-      self?.sendTabAction(method, arguments: args)
-    })
     strip.emit = { [weak self] method, args in
       guard let self else { return }
       self.sendTabAction(method, arguments: args, fromRow: true)
@@ -108,7 +107,7 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
       case "maximize":
         // The opening maximise, without AppKit's animation. The zoom itself is
         // unchanged, so the green button still returns to the frame it left.
-        if let window = self.window as? MainFlutterWindow, !window.isZoomed {
+        if let window = self.window as? InstantResizing, !window.isZoomed {
           window.resizesInstantly = true
           window.zoom(nil)
           window.resizesInstantly = false
@@ -132,7 +131,6 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
         self.canGoForward = state["canGoForward"] as? Bool == true
         self.updateHistory(state["history"] as? [[String: Any]] ?? [], closed: state["closedHistory"] as? [[String: Any]] ?? [])
         self.strip.update(state)
-        self.statusMenu?.update(state)
         self.statusBarHeight?.constant = self.strip.preferredStatusBarHeight
         // A new background repaints the whole window, title bar included: only on a change.
         if let window = self.window, window.backgroundColor != self.strip.palette.tabBar {
@@ -198,7 +196,7 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
       name = "rowAction"
       payload = wrapped
     }
-    guard ["daemon", "subscriptions", "focusedContext", "harnessControls", "resourceMonitor", "machineControls", "modelControls", "select", "close", "new", "rename", "commands", "notifications", "notificationInbox", "openStatusHarness", "store", "devices", "sessions", "models", "addAgent", "newAgent", "newTerminal", "cloneAgent", "restartAgent", "shareAgent", "removeFromTab", "toggleTabActivity", "toggleViewer", "toggleComposer", "movePaneToTab", "runLocalModel", "splitRight", "splitDown", "zoomPane", "pinPane", "machineDestination", "machineAgent", "manageMachines", "machineList"].contains(method) else {
+    guard ["daemon", "subscriptions", "focusedContext", "harnessControls", "resourceMonitor", "machineControls", "modelControls", "select", "close", "new", "rename", "commands", "notifications", "notificationInbox", "store", "devices", "sessions", "models", "addAgent", "newAgent", "newTerminal", "cloneAgent", "restartAgent", "shareAgent", "removeFromTab", "toggleTabActivity", "toggleViewer", "toggleComposer", "movePaneToTab", "runLocalModel", "splitRight", "splitDown", "zoomPane", "pinPane", "machineDestination", "machineAgent", "manageMachines", "machineList"].contains(method) else {
       channel.invokeMethod(name, arguments: payload)
       return
     }
@@ -260,7 +258,6 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
   private func syncMenuKeys() {
     guard let keymap, let main = NSApp.mainMenu else { return }
     keymap.applyMenuKeys(to: main, context: flutterKeyContext)
-    statusMenu?.updateKeymap(keymap, context: flutterKeyContext)
   }
 
   private func configure(palette: [String: Any]? = nil) {
@@ -275,7 +272,7 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
     configured = true
     NSWindow.allowsAutomaticWindowTabbing = false
     window.tabbingMode = .disallowed
-    window.title = "Harness"
+    window.title = "Tim"
     window.titleVisibility = .hidden
     window.titlebarAppearsTransparent = true
     window.styleMask.remove(.fullSizeContentView)
@@ -458,6 +455,10 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
     if let view = main.item(withTitle: "View")?.submenu {
       view.addItem(.separator())
+      // The way into the inbox: Harness has no menu-bar icon of its own, the Harness Device app's is the one
+      // (#5341), and the Mac's title bar has no bell. No shortcut. Where the in-window menu on Windows and Linux
+      // has it too, View (Windows' ☰ has no Window menu).
+      add(view, "Notifications…", "", "notificationInbox")
       add(view, "Harnesses Needing Input…", "i", "notifications", [.command, .shift])
       add(view, "Machines", "m", "machineList")
       add(view, "Models", "i", "models")
@@ -1474,6 +1475,27 @@ private struct SwarmStatusSegment {
   let foreground: NSColor
   let background: NSColor?
   let branchSymbol: Bool
+  /// Left out first where the context is too wide: the account's figure.
+  var dropsFirst = false
+  /// Its own tooltip and VoiceOver name, where it is one account's figure among several. Those next to each other with
+  /// the same tooltip are one.
+  var tooltip: String? = nil
+  var label: String? = nil
+}
+
+/// One account's figure in a control of several, for VoiceOver: named, and pressed as its control is.
+private final class SwarmFigureElement: NSAccessibilityElement {
+  weak var button: SwarmContextButton?
+  var rect = NSRect.zero
+  override func accessibilityFrame() -> NSRect {
+    guard let button, button.window != nil else { return .zero }
+    return NSAccessibility.screenRect(fromView: button, rect: rect)
+  }
+  override func accessibilityPerformPress() -> Bool {
+    guard let button, button.isEnabled else { return false }
+    button.performClick(nil)
+    return true
+  }
 }
 
 /// Same one-cell branch drawing as Flutter; no private-use font glyphs.
@@ -1499,7 +1521,7 @@ private func drawStatusBranch(in rect: NSRect, color: NSColor) {
 
 /// Dart sends the same resolved segments that Flutter uses for its previews.
 /// Shapes are drawn in cells; no Powerline/Nerd Font installation is needed.
-private final class SwarmContextButton: SwarmIconButton {
+private final class SwarmContextButton: SwarmIconButton, NSViewToolTipOwner {
   fileprivate static var statusIcons = SwarmHistoryIcons()
   var onField: ((String, Int) -> Void)?
   fileprivate private(set) var fieldButtons: [SwarmContextButton] = []
@@ -1520,7 +1542,15 @@ private final class SwarmContextButton: SwarmIconButton {
   private var iconSize: CGFloat { iconEngine == nil ? textFont.pointSize : textFont.pointSize * 14 / 13 }
   private var iconWidth: CGFloat { iconAsset == nil && iconEngine == nil ? 0 : iconSize + cellWidth }
   private var overflowButton: SwarmContextButton?
-  private var segments: [SwarmStatusSegment] = []
+  private var allSegments: [SwarmStatusSegment] = []
+  /// False while the context is too wide for what goes first (Flutter's `StatusLineParts.narrow`).
+  private var showsAll = true { didSet { if showsAll != oldValue { needsDisplay = true } } }
+  private var segments: [SwarmStatusSegment] { showsAll ? allSegments : allSegments.filter { !$0.dropsFirst } }
+  /// Each figure's tooltip, over where it is drawn, and its VoiceOver element.
+  fileprivate private(set) var figureTips: [(rect: NSRect, tooltip: String)] = []
+  fileprivate private(set) var figureElements: [SwarmFigureElement] = []
+  /// The fields VoiceOver reaches; a field of several figures is reached figure by figure.
+  private var accessibleFields: [SwarmContextButton]?
   private var segmented = false
   private var roundedSeparators = false
   private var roundedStart = false
@@ -1540,18 +1570,25 @@ private final class SwarmContextButton: SwarmIconButton {
       return (match.range, cellWidth * ((cells ?? length) - length))
     }
   }
-  private var naturalWidths: [CGFloat] {
-    segments.enumerated().map { index, segment in
+  private var naturalWidths: [CGFloat] { widths(of: segments) }
+  private func widths(of parts: [SwarmStatusSegment]) -> [CGFloat] {
+    parts.enumerated().map { index, segment in
       workspaceBarTextWidth(segment.text, font: textFont) + (segment.branchSymbol ? cellWidth * 2 : 0)
         + spacingAdjustments(segment.text).reduce(0) { $0 + $1.1 }
         + (index == 0 ? iconWidth : 0)
     }
   }
+  private func width(of parts: [SwarmStatusSegment]) -> CGFloat {
+    ceil(widths(of: parts).reduce(0, +) + contentPadding + (trailingContentPadding ?? contentPadding)
+      + (segmented ? CGFloat(parts.count) * cellWidth * 3 : 0))
+  }
+  /// With every segment, however it is drawn now.
   var preferredWidth: CGFloat {
     if !fieldButtons.isEmpty { return fieldButtons.reduce(0) { $0 + $1.preferredWidth } }
-    return ceil(naturalWidths.reduce(0, +) + contentPadding + (trailingContentPadding ?? contentPadding)
-      + (segmented ? CGFloat(segments.count) * cellWidth * 3 : 0))
+    return width(of: allSegments)
   }
+  /// Without what goes first.
+  private var narrowWidth: CGFloat { width(of: allSegments.filter { !$0.dropsFirst }) }
 
   func update(_ context: [String: Any]?, enabled: Bool) {
     text = context?["text"] as? String ?? ""
@@ -1565,12 +1602,14 @@ private final class SwarmContextButton: SwarmIconButton {
     roundedSeparators = context?["roundedSeparators"] as? Bool == true
     roundedStart = context?["roundedStart"] as? Bool == true
     roundedEnd = context?["roundedEnd"] as? Bool == true
-    segments = (context?["segments"] as? [[String: Any]] ?? []).compactMap { part in
+    allSegments = (context?["segments"] as? [[String: Any]] ?? []).compactMap { part in
       guard let text = part["text"] as? String else { return nil }
       return SwarmStatusSegment(text: text,
         foreground: statusColor(part["foreground"], fallback: foreground),
         background: part["background"] == nil ? nil : statusColor(part["background"], fallback: foreground),
-        branchSymbol: part["branchSymbol"] as? Bool == true)
+        branchSymbol: part["branchSymbol"] as? Bool == true,
+        dropsFirst: part["dropsFirst"] as? Bool == true,
+        tooltip: part["tooltip"] as? String, label: part["label"] as? String)
     }
     let fields = context?["fields"] as? [[String: Any]] ?? []
     while fieldButtons.count > fields.count { fieldButtons.removeLast().removeFromSuperview() }
@@ -1588,9 +1627,10 @@ private final class SwarmContextButton: SwarmIconButton {
       button.foreground = foreground
       button.contentPadding = context?["paddedFields"] as? Bool == true ? contentPadding : 0
       button.update(values, enabled: enabled)
-      button.setAccessibilityLabel(values["detail"] as? String ?? values["text"] as? String)
+      // A field whose tooltip says more is named apart: `Work, 65% used`.
+      button.setAccessibilityLabel(values["label"] as? String ?? values["detail"] as? String ?? values["text"] as? String)
     }
-    setAccessibilityChildren(fields.isEmpty ? nil : fieldButtons.filter { $0.field != nil })
+    accessibleFields = fields.isEmpty ? nil : fieldButtons.filter { $0.field != nil }
     field = context?["field"] as? String
     paneId = context?["paneId"] as? Int
     if context?["overflowFields"] as? Bool == true {
@@ -1619,8 +1659,63 @@ private final class SwarmContextButton: SwarmIconButton {
     needsLayout = true
   }
 
+  override func accessibilityChildren() -> [Any]? {
+    guard let accessibleFields else { return super.accessibilityChildren() }
+    return accessibleFields.flatMap { field -> [Any] in field.figureElements.isEmpty ? [field] : field.figureElements }
+  }
+
+  /// Where each figure with a tooltip of its own is drawn: the first with the mark and gutter before it, the last
+  /// with the room after it, each ` · ` with the figure after it.
+  private func figureParts() -> [(rect: NSRect, tooltip: String, label: String?)] {
+    guard !isSegmented, segments.contains(where: { $0.tooltip != nil }) else { return [] }
+    var parts: [(rect: NSRect, tooltip: String, label: String?)] = []
+    var x = min(contentPadding, bounds.width / 2) + iconWidth
+    for segment in segments {
+      let width = attributed(segment.text, segment.foreground).size().width
+      if let tooltip = segment.tooltip {
+        if let last = parts.last, last.tooltip == tooltip {
+          parts[parts.count - 1].rect.size.width = x + width - last.rect.minX
+        } else {
+          let start = parts.isEmpty ? 0 : x
+          parts.append((NSRect(x: start, y: 0, width: x + width - start, height: bounds.height), tooltip, segment.label))
+        }
+      }
+      x += width
+    }
+    if let last = parts.last { parts[parts.count - 1].rect.size.width = max(0, bounds.width - last.rect.minX) }
+    return parts.filter { $0.rect.minX < bounds.width }
+  }
+
+  func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint,
+    userData data: UnsafeMutableRawPointer?) -> String {
+    figureTips.first { $0.rect.contains(point) }?.tooltip ?? ""
+  }
+
+  /// Tool-tip rects and VoiceOver elements, one for each figure, again at each layout.
+  private func updateFigureTips() -> Bool {
+    let parts = figureParts()
+    if !figureTips.isEmpty { removeAllToolTips() }
+    figureTips = parts.map { ($0.rect, $0.tooltip) }
+    figureElements = parts.map { part in
+      let element = SwarmFigureElement()
+      element.button = self
+      element.rect = part.rect
+      element.setAccessibilityRole(.button)
+      element.setAccessibilityLabel(part.label ?? part.tooltip)
+      element.setAccessibilityHelp(part.tooltip)
+      element.setAccessibilityParent(superview)
+      return element
+    }
+    guard !parts.isEmpty else { return false }
+    toolTip = nil
+    for part in parts { addToolTip(part.rect, owner: self, userData: nil) }
+    setAccessibilityHelp(nil)
+    return true
+  }
+
   private func updateTooltip() {
     guard fieldButtons.isEmpty else { toolTip = nil; return }
+    if updateFigureTips() { return }
     let extra = detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     let hints = [
       preferredWidth > bounds.width && !text.isEmpty ? text : nil,
@@ -1629,6 +1724,13 @@ private final class SwarmContextButton: SwarmIconButton {
     toolTip = hints.isEmpty ? nil : hints.joined(separator: "\n")
     setAccessibilityHelp(toolTip)
   }
+
+  /// Its fields, each a button of its own, which accessibility lists as its children.
+  private var holdsFields: Bool { fieldButtons.contains { $0.field != nil } }
+  // A holder of fields is never pressed itself, so it stays disabled, and accessibility read it as a disabled button while
+  // its fields worked (#5852): it is a group of them instead.
+  override func accessibilityRole() -> NSAccessibility.Role? { holdsFields ? .group : super.accessibilityRole() }
+  override func isAccessibilityEnabled() -> Bool { holdsFields || super.isAccessibilityEnabled() }
 
   @objc private func openField(_ sender: SwarmContextButton) {
     guard fieldButtons.contains(where: { $0 === sender }), sender.isEnabled,
@@ -1645,8 +1747,14 @@ private final class SwarmContextButton: SwarmIconButton {
     super.layout()
     updateTooltip()
     guard !fieldButtons.isEmpty else { return }
-    let natural = fieldButtons.map { $0.preferredWidth }
+    var natural = fieldButtons.map { $0.preferredWidth }
     if let overflowButton {
+      // Where every figure has no room, each engine keeps its first alone; then engines go under +N.
+      let narrow = natural.reduce(0, +) > bounds.width
+      for (index, button) in fieldButtons.enumerated() where button.allSegments.contains(where: { $0.dropsFirst }) {
+        button.showsAll = !narrow
+        if narrow { natural[index] = button.narrowWidth }
+      }
       var count = fieldButtons.count
       var occupied = natural.reduce(0, +)
       func overflowWidth(_ hidden: Int) -> CGFloat {
@@ -1671,10 +1779,16 @@ private final class SwarmContextButton: SwarmIconButton {
         "interactive": true, "segments": [["text": "+\(hidden)"]]], enabled: isEnabled)
       overflowButton.setAccessibilityLabel(label)
       overflowButton.frame = NSRect(x: x, y: 0, width: min(overflowWidth(hidden), max(0, bounds.width - x)), height: bounds.height)
-      setAccessibilityChildren(fieldButtons.filter { !$0.isHidden } + (hidden == 0 ? [] : [overflowButton]))
+      accessibleFields = fieldButtons.filter { !$0.isHidden } + (hidden == 0 ? [] : [overflowButton])
       return
     }
     var widths = natural
+    // The account's figure goes first and its name stays; then the branch is shortened, then all are capped.
+    let narrow = widths.reduce(0, +) > bounds.width
+    for (index, button) in fieldButtons.enumerated() where button.allSegments.contains(where: { $0.dropsFirst }) {
+      button.showsAll = !narrow
+      if narrow { widths[index] = button.narrowWidth }
+    }
     var excess = max(0, widths.reduce(0, +) - bounds.width)
     for (index, button) in fieldButtons.enumerated() where button.field == "branch" {
       let reduction = min(excess, max(0, widths[index] - cellWidth * 12))
@@ -1750,7 +1864,8 @@ private final class SwarmContextButton: SwarmIconButton {
     if !drawsSegments {
       let line = NSMutableAttributedString(string: "")
       if segmented {
-        line.append(attributed(text, foreground, alignment: textAlignment))
+        line.append(attributed(showsAll ? text : segments.map(\.text).joined(separator: "  "), foreground,
+          alignment: textAlignment))
       } else {
         for segment in segments {
           if segment.branchSymbol { line.append(branchAttachment(segment.foreground)) }
@@ -2177,7 +2292,7 @@ private final class SwarmTabStrip: NSView {
     subscriptionUsageButton.textAlignment = .center
     subscriptionUsageButton.target = self
     subscriptionUsageButton.action = #selector(openSubscriptions)
-    subscriptionUsageButton.setAccessibilityLabel("Remaining subscription allowance")
+    subscriptionUsageButton.setAccessibilityLabel("Subscription usage")
     subscriptionUsageButton.onField = { [weak self] id, _ in
       guard let self, self.actionsEnabled else { return }
       self.emit?("subscriptions", id.isEmpty ? nil : ["id": id])
@@ -2363,6 +2478,16 @@ private final class SwarmTabStrip: NSView {
     setShortcutHintsVisible(window?.isKeyWindow == true && NSEvent.modifierFlags.contains(.command))
   }
 
+  override func viewDidHide() {
+    super.viewDidHide()
+    syncActivityAnimation()
+  }
+
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    syncActivityAnimation()
+  }
+
   private func setShortcutHintsVisible(_ visible: Bool) {
     shortcutHintsVisible = visible
     for tab in tabs { tab.showsShortcutHint = showsShortcutHints }
@@ -2403,7 +2528,7 @@ private final class SwarmTabStrip: NSView {
     let nextPalette = SwarmNativePalette(values)
     guard nextPalette != palette else { return }
     palette = nextPalette
-    // Menus, the About panel, the traffic lights and every system color below
+    // Menus, the traffic lights and every system color below
     // (`labelColor` in the hover wells) follow the app's appearance, not the
     // Flutter theme, so a light palette has to say so here.
     NSApp.appearance = NSAppearance(named: palette.dark ? .darkAqua : .aqua)
@@ -2602,7 +2727,6 @@ private final class SwarmTabStrip: NSView {
       tab.activity = HarnessNativeActivity(row["activity"] as? [String: Any])
       tab.canShowAgentMessages = row["canShowAgentMessages"] as? Bool == true
       tab.canInvitePeople = row["canInvitePeople"] as? Bool == true
-      tab.fixed = row["fixed"] as? Bool == true
       tab.applyShared(row["shared"] as? [String: Any])
       tab.emit = { [weak self, weak tab] method, args in
         guard let self, let tab, self.actionsEnabled,
@@ -3042,11 +3166,6 @@ private final class SwarmTabButton: NSView, NSDraggingSource, NSMenuItemValidati
   var canInvitePeople = false {
     didSet { if canInvitePeople != oldValue { updateMessagesItems() } }
   }
-  /// Hachi's tab (docs/design/2026-11-12-hachi.md): first, with no ×, and not renamed, moved or closed here.
-  var fixed = false {
-    didSet { if fixed != oldValue { updateMessagesItems(); updateAccessoryVisibility() } }
-  }
-  private var fixedItems: [NSMenuItem] = []
   func applyShared(_ shared: [String: Any]?) {
     let count = shared?["count"] as? Int
     let role = count == nil ? nil : shared?["role"] as? String
@@ -3089,15 +3208,40 @@ private final class SwarmTabButton: NSView, NSDraggingSource, NSMenuItemValidati
   var selected = false { didSet { if selected != oldValue { invalidateLabel(); updateAccessibility() } } }
   var attention = false { didSet { if attention != oldValue { invalidateLabel(); updateAccessibility() } } }
   var activity: HarnessNativeActivity? {
-    didSet { if activity != oldValue { invalidateLabel(); updateAccessibility() } }
+    didSet {
+      guard activity != oldValue else { return }
+      if activity?.working == true {
+        if workingGlyph == nil {
+          let glyph = WorkingGlyph()
+          glyph.owner = self
+          glyph.wantsLayer = true
+          addSubview(glyph)
+          workingGlyph = glyph
+        }
+        workingGlyph?.needsDisplay = true
+      } else {
+        workingGlyph?.removeFromSuperview()
+        workingGlyph = nil
+      }
+      invalidateLabel()
+      updateAccessibility()
+    }
   }
+  // A dirty rect on the tab still runs its entire draw method, including the
+  // title. Only a moving mark needs a layer of its own.
+  private final class WorkingGlyph: NSView {
+    weak var owner: SwarmTabButton?
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) { owner?.drawActivity(in: bounds) }
+  }
+  private var workingGlyph: WorkingGlyph?
   var activityFrame = 0 {
     didSet {
-      if activityFrame != oldValue, activity?.working == true { setNeedsDisplay(activityRect) }
+      if activityFrame != oldValue { workingGlyph?.needsDisplay = true }
     }
   }
   // Keep the old question payload useful for an older Flutter fixture/runner.
-  private var activityLabel: String? { activity?.label ?? (attention ? "Needs your input" : nil) }
+  private var activityLabel: String? { activity?.label ?? (attention ? "Needs you" : nil) }
   private var activityMark: String? {
     if let activity { return activity.symbol(frame: activityFrame) }
     return attention ? "?" : nil
@@ -3212,7 +3356,7 @@ private final class SwarmTabButton: NSView, NSDraggingSource, NSMenuItemValidati
       menu.addItem(item)
       return item
     }
-    fixedItems.append(item("Rename Tab…", #selector(renameSwarm)))
+    _ = item("Rename Tab…", #selector(renameSwarm))
     let separator = NSMenuItem.separator()
     menu.addItem(separator)
     messagesSeparator = separator
@@ -3223,9 +3367,8 @@ private final class SwarmTabButton: NSView, NSDraggingSource, NSMenuItemValidati
     shareItems["stopSharingTab"] = item("Stop Sharing Tab", #selector(stopSharing))
     shareItems["moveTabHere"] = item("Move Here", #selector(moveHere))
     shareItems["leaveTab"] = item("Leave Tab", #selector(leaveTab))
-    let closeSeparator = NSMenuItem.separator()
-    menu.addItem(closeSeparator)
-    fixedItems += [closeSeparator, item("Close Tab", #selector(closeSwarm))]
+    menu.addItem(.separator())
+    _ = item("Close Tab", #selector(closeSwarm))
     self.menu = menu
     updateMessagesItems()
     updateAccessibility()
@@ -3235,6 +3378,8 @@ private final class SwarmTabButton: NSView, NSDraggingSource, NSMenuItemValidati
     super.layout()
     selectButton.frame = bounds
     closeButton.frame = SwarmTabGeometry.closeFrame(in: bounds)
+    workingGlyph?.frame = activityCell
+    workingGlyph?.isHidden = displaysShortcut
     let fullName = name.trimmingCharacters(in: .whitespacesAndNewlines)
     var hints: [String] = []
     // A tooltip shows under the pointer, where the name has its revealed room.
@@ -3265,7 +3410,7 @@ private final class SwarmTabButton: NSView, NSDraggingSource, NSMenuItemValidati
   /// Hovering reveals the tab's ×; at rest it shows its name and status.
   var isRevealed: Bool { actionsEnabled && hovered }
   private func updateAccessoryVisibility() {
-    closeButton.isHidden = !isRevealed || fixed
+    closeButton.isHidden = !isRevealed
   }
   /// Whether each sharing row applies: Invite People… for an unshared tab or the owner's; Stop Sharing Tab and
   /// Move Here (another of the owner's computers) for the owner; Leave Tab for a member.
@@ -3283,7 +3428,6 @@ private final class SwarmTabButton: NSView, NSDraggingSource, NSMenuItemValidati
   private func updateMessagesItems() {
     for item in messagesItems { item.isHidden = !canShowAgentMessages }
     for (action, item) in shareItems { item.isHidden = !offers(action) }
-    for item in fixedItems { item.isHidden = fixed }
     messagesSeparator?.isHidden = (messagesItems + Array(shareItems.values)).allSatisfy(\.isHidden)
   }
   private func invalidateLabel() {
@@ -3409,17 +3553,26 @@ private final class SwarmTabButton: NSView, NSDraggingSource, NSMenuItemValidati
         width: titleRect.width, height: text.size.height))
       drawSharedMark()
     }
-    let status = NSRect(x: activityRect.minX, y: contentCenterY - 8, width: activityRect.width, height: 16)
-    if !displaysShortcut, let activityMark {
-      NSGraphicsContext.saveGraphicsState()
-      bounds.clip()
-      HarnessNativeActivity.draw(activityMark, in: status, color: activity?.color ?? .systemOrange)
-      NSGraphicsContext.restoreGraphicsState()
-    }
+    if workingGlyph == nil { drawActivity(in: activityCell) }
     if displaysShortcut, let shortcut = shortcutLayout {
       shortcut.text.draw(in: NSRect(x: indicatorRect.minX, y: contentCenterY - shortcut.size.height / 2,
         width: indicatorRect.width, height: shortcut.size.height))
     }
+  }
+  private var activityCell: NSRect {
+    NSRect(x: activityRect.minX, y: contentCenterY - 8, width: activityRect.width, height: 16)
+  }
+  private func drawActivity(in cell: NSRect) {
+    guard !displaysShortcut, let activityMark else { return }
+    NSGraphicsContext.saveGraphicsState()
+    bounds.clip()
+    HarnessNativeActivity.draw(activityMark, in: cell, color: activity?.color ?? .systemOrange)
+    NSGraphicsContext.restoreGraphicsState()
+  }
+  // A drag image draws the tab directly, so include its separate glyph too.
+  func drawSnapshot() {
+    draw(bounds)
+    if workingGlyph != nil { drawActivity(in: activityCell) }
   }
   /// "Shared tab, 7 harnesses": the mark, said. The label stays "Select <name>" (UI tests find tabs by it).
   private var sharedHelp: String? {
@@ -3450,7 +3603,7 @@ private final class SwarmTabButton: NSView, NSDraggingSource, NSMenuItemValidati
     // AppKit's click count can span different controls, especially after a
     // close shifts the next tab under the pointer. Rename only when this tab
     // owned the first press as well.
-    if event.clickCount == 2, !fixed, let first,
+    if event.clickCount == 2, let first,
        event.timestamp - first.time <= NSEvent.doubleClickInterval,
        hypot(event.locationInWindow.x - first.point.x,
              event.locationInWindow.y - first.point.y) <= 4 {
@@ -3472,19 +3625,19 @@ private final class SwarmTabButton: NSView, NSDraggingSource, NSMenuItemValidati
   }
   override func otherMouseUp(with event: NSEvent) {
     defer { middleDown = false }
-    guard middleDown, event.buttonNumber == 2, actionsEnabled, !fixed else { return }
+    guard middleDown, event.buttonNumber == 2, actionsEnabled else { return }
     guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     emit?("close", ["id": swarmId])
   }
   override func mouseDragged(with event: NSEvent) {
-    guard actionsEnabled, !fixed else { return }
+    guard actionsEnabled else { return }
     if hypot(event.locationInWindow.x - downPoint.x, event.locationInWindow.y - downPoint.y) < 5 { return }
     let item = NSPasteboardItem()
     item.setString(swarmId, forType: swarmPasteboardType)
     let dragging = NSDraggingItem(pasteboardWriter: item)
     let snapshot = NSImage(size: bounds.size)
     snapshot.lockFocus()
-    draw(bounds)
+    drawSnapshot()
     snapshot.unlockFocus()
     dragging.setDraggingFrame(bounds, contents: snapshot)
     beginDraggingSession(with: [dragging], event: event, source: self)

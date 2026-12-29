@@ -47,6 +47,7 @@ export type SweepRule = typeof SWEEP_RULES[number]
  * refused. A sender that still means to send it begins it again.
  */
 const ORPHAN_IDLE = 10 * 60_000
+const MiB = 1024 * 1024
 // copyIn's transfer is begun and ended within one call, so no sender's request can come between: no machine has this id.
 const HERE: FileFrom = { machineId: '', agentId: '' }
 
@@ -54,9 +55,9 @@ const sameSender = (a: FileFrom, b: FileFrom): boolean => a.machineId === b.mach
 const progress = (t: Transfer): FileProgress => (t.done ? { whole: true } : { have: t.next - 1 })
 /** An open transfer holds its size in whole chunks, at least one, so the room bounds how many can be open at once. */
 const reserved = (size: number): number => Math.max(1, chunkCount(size)) * CHUNK_BYTES
-const corrupt = (): MessageError => new MessageError('FILE_CORRUPT', 'The file arrived damaged.')
-const refused = (): MessageError => new MessageError('REFUSED', 'That message\'s file comes from another harness.')
-const full = (): MessageError => new MessageError('RECEIVED_FULL', 'This computer holds 500 MB of received files still waiting to be read.')
+const corrupt = (): MessageError => new MessageError('FILE_CORRUPT')
+const refused = (): MessageError => new MessageError('file_from_other_harness')
+const full = (): MessageError => new MessageError('received_full', { count: LIMITS.receivedBytes / MiB })
 /** Times on disk are the clock's this was given, so its age and idle rules read one clock. */
 const stamp = (path: string, now: number): void => utimesSync(path, now / 1000, now / 1000)
 
@@ -80,7 +81,7 @@ export class ReceivedFiles {
   begin(messageId: string, from: FileFrom, header: FileHeader, message: (messageId: string) => FileMessage, now: number): FileProgress {
     const dir = this.dir(messageId)
     const file = parseFileHeader(header)
-    if (!file) throw new MessageError('INVALID_FILE', 'That is not a file\'s header.')
+    if (!file) throw new MessageError('not_a_file_header')
     const known = this.transfers.get(messageId)
     if (known) {
       if (!sameSender(known.from, from)) throw refused()
@@ -112,7 +113,7 @@ export class ReceivedFiles {
   /** Writes the sender's next chunk; any other is answered with how far it got, and nothing is written. */
   chunk(messageId: string, from: FileFrom, index: number, data: Buffer, now: number): FileProgress {
     const transfer = this.transfers.get(messageId)
-    if (!transfer) throw new MessageError('FILE_NOT_BEGUN', 'That file was not begun here.')
+    if (!transfer) throw new MessageError('FILE_NOT_BEGUN')
     if (!sameSender(transfer.from, from)) throw refused()
     if (transfer.done || index !== transfer.next) return progress(transfer)
     const { size, name } = transfer.header
@@ -211,7 +212,7 @@ export class ReceivedFiles {
   }
 
   private dir(messageId: string): string {
-    if (!isMessageId(messageId)) throw new MessageError('INVALID_MESSAGE', 'That is not a message.')
+    if (!isMessageId(messageId)) throw new MessageError('INVALID_MESSAGE')
     return join(this.root, messageId)
   }
 

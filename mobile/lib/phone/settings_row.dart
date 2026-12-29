@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -169,9 +171,11 @@ class SettingsRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     AppTheme.watch(context);
-    final titleColor = destructive
-        ? AppPalette.dangerFill
-        : AppPalette.textPrimary;
+    final titleStyle = TextStyle(
+      color: destructive ? AppPalette.dangerFill : AppPalette.textPrimary,
+      fontSize: 15,
+      fontWeight: FontWeight.w500,
+    );
     final row = Container(
       // A floor rather than a fixed height, so a row with a two-line detail still grows. Every row
       // in a group clears the same bar — without it a row carrying a stepper (34pt tall) stands
@@ -183,119 +187,126 @@ class SettingsRow extends StatelessWidget {
         _rowPadding,
         8,
       ),
-      child: Row(
-        children: [
-          if (leading != null) ...[
-            leading!,
-            const SizedBox(width: _rowGlyphGap),
-          ],
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: titleColor,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w500,
+      child: LayoutBuilder(
+        builder: (context, constraints) => Row(
+          children: [
+            if (leading != null) ...[
+              leading!,
+              const SizedBox(width: _rowGlyphGap),
+            ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: titleStyle,
+                  ),
+                  if (detail != null) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      detail!,
+                      maxLines: detailLines,
+                      // ⚠️ Not `ellipsis` when the detail may take every line: an ellipsis with no
+                      // `maxLines` still cuts the text to ONE line (measured on iOS and in a widget
+                      // test), which is exactly the clipping `detailLines: null` is meant to prevent.
+                      overflow: detailLines == null
+                          ? TextOverflow.clip
+                          : TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: AppPalette.textSecondary,
+                        fontSize: 12.5,
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                  if (below case final below?) ...[
+                    const SizedBox(height: 5),
+                    below,
+                  ],
+                ],
+              ),
+            ),
+            // Everything on the right sits in one run, so a value + chevron and a stepper end on the
+            // same margin.
+            //
+            // ⚠️ NOT wrapped in `Flexible`, and that is the whole fix. MEASURED on an iPhone 17 Pro:
+            // with a `Flexible` here the value text ended 112pt from the card's right edge and
+            // "1.0.0" ended 140pt from it, while the stepper below sat correctly at 14pt.
+            //
+            // The reason is the title's `Expanded` above, which takes ALL the width left over before
+            // a `Flexible` sibling gets to ask for any. `MainAxisAlignment.end` then aligned the run
+            // inside that already-collapsed box — flush against a box that had itself been pushed in,
+            // which puts the value right after the title instead of at the card's edge. The narrower
+            // the value, the further in it landed, which is exactly why Version looked worse than
+            // Font. The stepper escaped only because it is passed through bare, so it keeps its own
+            // intrinsic width.
+            //
+            // Giving the run its intrinsic width makes `Expanded` yield that much instead, and a long
+            // value still can't run away with the row: the inner `Flexible` below caps it and
+            // ellipsises, so the title keeps its space.
+            if (trailing != null)
+              trailing!
+            else if (value != null || onTap != null)
+              ConstrainedBox(
+                // All the width the title leaves, the title whole first (#6278): a value is often what
+                // the row is opened for (an account's reset), and half the row cut "Limited · resets in
+                // 3h 11m" on a 390-point phone. A longer value still ends in an ellipsis. Below that the
+                // run is sized by its content and ends on the margin.
+                constraints: BoxConstraints(
+                  // Never less than the chevron and the value's gap, which don't shrink: a title too long
+                  // for the row ends in an ellipsis before they would overflow it.
+                  maxWidth: math.max(
+                    (onTap == null ? 0 : 24) + (value == null ? 0 : 10),
+                    constraints.maxWidth -
+                        (leading == null ? 0 : _rowGlyph + _rowGlyphGap) -
+                        _titleWidth(context, titleStyle),
                   ),
                 ),
-                if (detail != null) ...[
-                  const SizedBox(height: 3),
-                  Text(
-                    detail!,
-                    maxLines: detailLines,
-                    // ⚠️ Not `ellipsis` when the detail may take every line: an ellipsis with no
-                    // `maxLines` still cuts the text to ONE line (measured on iOS and in a widget
-                    // test), which is exactly the clipping `detailLines: null` is meant to prevent.
-                    overflow: detailLines == null
-                        ? TextOverflow.clip
-                        : TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: AppPalette.textSecondary,
-                      fontSize: 12.5,
-                      height: 1.4,
-                    ),
-                  ),
-                ],
-                if (below case final below?) ...[
-                  const SizedBox(height: 5),
-                  below,
-                ],
-              ],
-            ),
-          ),
-          // Everything on the right sits in one run, so a value + chevron and a stepper end on the
-          // same margin.
-          //
-          // ⚠️ NOT wrapped in `Flexible`, and that is the whole fix. MEASURED on an iPhone 17 Pro:
-          // with a `Flexible` here the value text ended 112pt from the card's right edge and
-          // "1.0.0" ended 140pt from it, while the stepper below sat correctly at 14pt.
-          //
-          // The reason is the title's `Expanded` above, which takes ALL the width left over before
-          // a `Flexible` sibling gets to ask for any. `MainAxisAlignment.end` then aligned the run
-          // inside that already-collapsed box — flush against a box that had itself been pushed in,
-          // which puts the value right after the title instead of at the card's edge. The narrower
-          // the value, the further in it landed, which is exactly why Version looked worse than
-          // Font. The stepper escaped only because it is passed through bare, so it keeps its own
-          // intrinsic width.
-          //
-          // Giving the run its intrinsic width makes `Expanded` yield that much instead, and a long
-          // value still can't run away with the row: the inner `Flexible` below caps it and
-          // ellipsises, so the title keeps its space.
-          if (trailing != null)
-            trailing!
-          else if (value != null || onTap != null)
-            ConstrainedBox(
-              // Half the row, so a very long value ellipsises rather than crushing the title to
-              // nothing. Below that the run is sized by its content and ends on the margin.
-              constraints: BoxConstraints(
-                maxWidth: MediaQuery.sizeOf(context).width / 2,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  if (value != null)
-                    Flexible(
-                      child: Padding(
-                        padding: const EdgeInsets.only(left: 10),
-                        child: Text(
-                          value!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.end,
-                          style: TextStyle(
-                            color: AppPalette.textSecondary,
-                            fontSize: 14,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    if (value != null)
+                      Flexible(
+                        child: Padding(
+                          padding: const EdgeInsets.only(left: 10),
+                          child: Text(
+                            value!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.end,
+                            style: TextStyle(
+                              color: AppPalette.textSecondary,
+                              fontSize: 14,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  if (onTap != null)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 4),
-                      child: Transform.translate(
-                        // Nudged right by the blank the glyph brings with it — see [kChevronInk].
-                        // Translate rather than a negative right padding, which `EdgeInsets`
-                        // rejects: this has to move the ink WITHOUT giving the row a wider
-                        // trailing box, or the chevron would simply take its padding back.
-                        offset: const Offset(kChevronInk, 0),
-                        child: Icon(
-                          LucideIcons.chevronRight300,
-                          size: 20,
-                          color: AppPalette.textFaint,
+                    if (onTap != null)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 4),
+                        child: Transform.translate(
+                          // Nudged right by the blank the glyph brings with it — see [kChevronInk].
+                          // Translate rather than a negative right padding, which `EdgeInsets`
+                          // rejects: this has to move the ink WITHOUT giving the row a wider
+                          // trailing box, or the chevron would simply take its padding back.
+                          offset: const Offset(kChevronInk, 0),
+                          child: Icon(
+                            LucideIcons.chevronRight300,
+                            size: 20,
+                            color: AppPalette.textFaint,
+                          ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
     if (onTap == null) return row;
@@ -303,6 +314,29 @@ class SettingsRow extends StatelessWidget {
       color: Colors.transparent,
       child: InkWell(onTap: onTap, child: row),
     );
+  }
+
+  /// How wide [title] is drawn on one line, as its [Text] draws it: the text scale, and bold where the system asks.
+  double _titleWidth(BuildContext context, TextStyle style) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: title,
+        style: DefaultTextStyle.of(context).style
+            .merge(style)
+            .merge(
+              MediaQuery.boldTextOf(context)
+                  ? const TextStyle(fontWeight: FontWeight.bold)
+                  : null,
+            ),
+      ),
+      textScaler: MediaQuery.textScalerOf(context),
+      textDirection: Directionality.of(context),
+      maxLines: 1,
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    // A pixel to spare, so rounding never cuts the title's last letter.
+    return width.ceilToDouble() + 1;
   }
 }
 

@@ -21,13 +21,13 @@ class LastOpenedAgent {
   final LocalKeyValueStore? _storage;
   static const _key = 'phone_last_agent_v1';
 
-  /// The desk tab the phone was in — kept beside the agent because it is what a relaunch falls back
-  /// on when that agent cannot be opened (`AgentHome._firstOfLastTab`). Its own key: the two are
-  /// written at different moments, and neither should cost the other a rewrite.
+  /// The desk tab picked — Find's chip and Home's tab alike — kept beside the agent so a relaunch
+  /// opens in it, and falls back on it when that agent cannot be opened
+  /// (`AgentHome._firstOfLastTab`). No value is All. Its own key: the two are written at different
+  /// moments, and neither should cost the other a rewrite.
   static const _tabKey = 'phone_last_tab_v1';
 
   AgentRef? _value;
-  String? _tab;
 
   /// The agent this record names right now, as far as this run knows — the last one [remember]ed,
   /// or what the previous run left once a read has brought it in. Null when neither has happened.
@@ -90,7 +90,7 @@ class LastOpenedAgent {
     }
   }
 
-  /// The tab the previous run was last in, or null. Anything unreadable reads as nothing.
+  /// The tab the previous run had picked, or null for All. Anything unreadable reads as nothing.
   Future<String?> readTab() async {
     try {
       final raw = await _storage?.read(_tabKey);
@@ -100,10 +100,15 @@ class LastOpenedAgent {
     }
   }
 
-  void rememberTab(String tabId) {
-    if (_tab == tabId) return;
-    _tab = tabId;
-    _write((storage) => storage.write(_tabKey, tabId));
+  /// Keeps the tab picked, or null for All. No de-duplication: `PhoneDesk` hands on only changes.
+  void rememberTab(String? tabId) {
+    // All deletes the key rather than writing an empty value: a stale id left behind would put the
+    // next launch back in a tab the person left.
+    _write(
+      (storage) => tabId == null
+          ? storage.delete(_tabKey)
+          : storage.write(_tabKey, tabId),
+    );
   }
 
   void remember(AgentRef agent) {

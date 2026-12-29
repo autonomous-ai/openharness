@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/git_worktree.dart';
-import 'package:harness/core/repository_clone.dart';
+import 'package:harness/core/project_folder.dart';
 
 class _DiscardInput implements StreamConsumer<List<int>> {
   @override
@@ -71,7 +71,8 @@ void main() {
   test('a folder linked into a checkout is read as part of it', () async {
     final root = await Directory.systemTemp.createTemp('harness-linked-');
     addTearDown(() => root.delete(recursive: true));
-    final repo = await Directory('${root.path}/repo/packages/app').create(recursive: true);
+    final repo = await Directory('${root.path}/repo/packages/app')
+        .create(recursive: true);
     await Directory('${root.path}/repo/.git').create();
     final link = await Link('${root.path}/proj').create(repo.path);
     var started = 0;
@@ -172,7 +173,11 @@ void main() {
   test('excessive Git output is bounded and the process is killed', () async {
     final process = _GitProcess(bytes: Uint8List(1024 * 1024 + 1));
     expect(
-      await readLocalGitProject('/repo',insideCheckout: _checkout, startProcess: (_, _) async => process),
+      await readLocalGitProject(
+        '/repo',
+        insideCheckout: _checkout,
+        startProcess: (_, _) async => process,
+      ),
       {'error': 'GIT_UNAVAILABLE'},
     );
     expect(process.signals, [ProcessSignal.sigkill]);
@@ -231,7 +236,7 @@ void main() {
           startProcess: _commands(fail: 'worktree add'),
         ),
         throwsA(
-          isA<RepositoryCloneException>().having(
+          isA<ProjectFolderException>().having(
             (e) => e.message,
             'message',
             contains('Could not create the worktree at'),
@@ -263,7 +268,7 @@ void main() {
             ),
           ),
           throwsA(
-            isA<RepositoryCloneException>().having(
+            isA<ProjectFolderException>().having(
               (error) => error.message,
               'message',
               'Not enough disk space to create the worktree. Free space on this machine, then retry.',
@@ -291,7 +296,7 @@ void main() {
           branchRef: ref,
           startProcess: _commands(fail: failure),
         ),
-        throwsA(isA<RepositoryCloneException>()),
+        throwsA(isA<ProjectFolderException>()),
       );
     }
     await expectLater(
@@ -301,7 +306,7 @@ void main() {
         worktree: true,
         startProcess: _commands(prefix: 'sub/'),
       ),
-      throwsA(isA<RepositoryCloneException>()),
+      throwsA(isA<ProjectFolderException>()),
     );
     await expectLater(
       prepareGitProject(
@@ -310,7 +315,7 @@ void main() {
         worktree: false,
         startProcess: _commands(),
       ),
-      throwsA(isA<RepositoryCloneException>()),
+      throwsA(isA<ProjectFolderException>()),
     );
   });
 }

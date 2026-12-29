@@ -59,6 +59,7 @@ static int64_t s_last_rx_us, clock_us, s_host_at_us = -1;
 static uint32_t s_bad, s_unknown, s_agents_generation;
 static int s_agents_lock, s_agent_count, s_agents_total, s_machines;
 static bool s_has_window, s_agents_machine_view, s_agents_building;
+static int s_needs_list = -1;
 static char s_agents_tab[48], s_machine_name[40], s_machine_id[48];
 static unsigned allocations, live, fail_at;
 static void *allocate(size_t n) {
@@ -258,17 +259,17 @@ static void lists(void) {
         assert(needs.total == (totals[i].total > 1 ? totals[i].total : 1));
     }
     say("{\"t\":\"needs\",\"items\":[]}"); assert(!row_count && !row_total && !needs.count);
-    // Nine rows: the first eight. A row that was dropped takes nobody's place.
+    // One more than are held: the first HT_NEEDS_MAX. A row that was dropped takes nobody's place.
     for (int bad = 0; bad < 2; bad++) {
-        begin("9");
-        for (int i = 0; i < 9; i++) {
+        begin("21");
+        for (int i = 0; i <= HT_NEEDS_MAX; i++) {
             char id[16]; snprintf(id, sizeof id, "row-%d", i);
             if (i) strcat(wire, ",");
-            row(id, bad && !i ? "text" : i == 8 ? "ring" : NULL, bad && !i ? "\"\"" : "true");
+            row(id, bad && !i ? "text" : i == HT_NEEDS_MAX ? "ring" : NULL, bad && !i ? "\"\"" : "true");
         }
         unsigned before = beeps; end();
-        assert(row_count == 8 && row_total == 9 && beeps == before + (unsigned)bad && needs.count == 8);
-        for (int i = 0; i < 8; i++) { char id[16]; snprintf(id, sizeof id, "row-%d", i + bad); assert(!strcmp(rows[i].id, id)); }
+        assert(row_count == HT_NEEDS_MAX && row_total == 21 && beeps == before + (unsigned)bad && needs.count == HT_NEEDS_MAX);
+        for (int i = 0; i < HT_NEEDS_MAX; i++) { char id[16]; snprintf(id, sizeof id, "row-%d", i + bad); assert(!strcmp(rows[i].id, id)); }
     }
     begin("1"); strcat(wire, "7,\"row\",null,[],{},"); row("only", NULL, NULL); end();
     assert(row_count == 1 && !strcmp(rows[0].id, "only"));
@@ -301,6 +302,31 @@ static void lists(void) {
     before = replaces;
     for (unsigned i = 1; i <= count; i++) { fail_at = allocations + i; deliver(); assert(replaces == before && needs.count == 2); }
     fail_at = 0;
+}
+// One frame of list `list`, its rows named `id` and their place, `more` or the last (#5826).
+static void part(int list, int offset, int count, bool more, const char *id) {
+    snprintf(wire, sizeof wire, "{\"t\":\"needs\",\"total\":20,\"list\":%d,\"offset\":%d,%s\"items\":[", list, offset,
+             more ? "\"more\":true," : "");
+    for (int i = 0; i < count; i++) {
+        char name[16]; snprintf(name, sizeof name, "%s%d", id, offset + i);
+        if (i) strcat(wire, ",");
+        row(name, i ? NULL : "ring", "true");
+    }
+    end();
+}
+// Twenty rows come in three frames and land once, whole, with the last. A list with a frame missing, or with another's,
+// lands nothing: the dial's rows stay, and the next whole list is taken.
+static void parts(void) {
+    unsigned r = replaces, b = beeps;
+    part(1, 0, 8, true, "a"); part(1, 8, 8, true, "a"); assert(replaces == r);
+    part(1, 16, 4, false, "a"); assert(replaces == ++r && needs.count == 20 && beeps == ++b);
+    for (int i = 0; i < 20; i++) { char id[16]; snprintf(id, sizeof id, "a%d", i); assert(!strcmp(needs.row[i].id, id)); }
+    part(2, 0, 8, true, "b"); part(2, 16, 4, false, "b");
+    part(3, 0, 8, true, "b"); part(4, 8, 8, true, "b"); part(3, 8, 8, true, "b"); part(3, 16, 4, false, "b");
+    assert(replaces == r && !strcmp(needs.row[0].id, "a0") && beeps == b);
+    part(5, 0, 8, true, "c"); link_down("unplug"); say(WELCOME_NEEDS); part(5, 8, 2, false, "c"); assert(replaces == r);
+    part(6, 0, 8, true, "c"); part(6, 8, 2, false, "c"); part(6, 8, 2, false, "c");
+    assert(replaces == ++r && needs.count == 10 && !strcmp(needs.row[9].id, "c9"));
 }
 static void clarify(void) {
     unsigned before = results;
@@ -426,9 +452,9 @@ static void timed(void) {
 }
 int main(void) {
     cJSON_Hooks hooks = {.malloc_fn = allocate, .free_fn = deallocate}; cJSON_InitHooks(&hooks);
-    capability(); text_fields(); other_fields(); lists(); clarify(); whole_texts(); hold(); timed();
+    capability(); text_fields(); other_fields(); lists(); parts(); clarify(); whole_texts(); hold(); timed();
     assert(!s_unknown);
-    printf("Needs off the wire: each field at and over its limit, nine rows, lists that are none, every allocation failure, "
+    printf("Needs off the wire: each field at and over its limit, one row too many, lists that are none, a list in several frames, every allocation failure, "
            "the capability and the session's end, whole texts, the hold through an unplug, the timed welcome; %u lists and %u results, the fullest %zu B PASS\n", replaces,
            results, fullest);
 }

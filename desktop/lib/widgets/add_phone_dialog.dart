@@ -14,7 +14,7 @@ import '../core/phone_app_links.dart';
 import '../shared/theme/app_icons.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shortcuts/app_keymap.dart';
-import '../state/account_devices.dart' show NewDeviceNotice;
+import '../state/account_devices.dart' show DeviceJoin;
 import '../state/app_state.dart';
 import '../measurement/product_measurement.dart' show AddPhoneOpening;
 import '../ws/ws_conn.dart' show WsRequestFailure, WsRequestTimeout;
@@ -28,7 +28,7 @@ import 'terminal_prompt.dart';
 ///
 /// **The code first, and few words (owner, 2026-10-13).** Desktop asks for an
 /// account before its workspace opens, so Add Phone opens on its QR: the code,
-/// "Scan with the Harness mobile app.", and the stores for a phone without
+/// "Scan with Tim on your phone.", and the stores for a phone without
 /// the app.
 /// The phone's welcome leads with Scan QR code (mobile `phone_welcome.dart`):
 /// the scan signs it in to this account with nothing to type, so it cannot
@@ -337,7 +337,7 @@ class AddPhoneDialog extends StatefulWidget {
   /// (owner, 2026-10-12). Not "devices": the tab row's Devices is the Harness
   /// hardware. The dialog closes; the caller opens Machines after.
   final VoidCallback? onManageDevices;
-  final ValueChanged<NewDeviceNotice>? onPhoneJoined;
+  final ValueChanged<DeviceJoin>? onPhoneJoined;
 
   @override
   State<AddPhoneDialog> createState() => _AddPhoneDialogState();
@@ -413,7 +413,7 @@ class _AddPhoneDialogState extends State<AddPhoneDialog> {
   /// The stores' code is up in the Harness code's place ([_stores]).
   bool _showingStores = false;
 
-  StreamSubscription<NewDeviceNotice>? _joins;
+  StreamSubscription<DeviceJoin>? _joins;
 
   /// No pairing to be had from this daemon — asking stopped for good.
   bool _stopped = false;
@@ -475,7 +475,7 @@ class _AddPhoneDialogState extends State<AddPhoneDialog> {
 
   /// A device joined the account while this was open. A computer is not the
   /// phone; anything else signed in with this account is.
-  void _deviceJoined(NewDeviceNotice device) {
+  void _deviceJoined(DeviceJoin device) {
     if (_closed || device.kind == 'machine' || _signedOut) return;
     widget.onPhoneJoined?.call(device);
     if (_ready != null) return;
@@ -950,11 +950,11 @@ class _AddPhoneDialogState extends State<AddPhoneDialog> {
         ),
       ],
       const SizedBox(height: 14),
-      // The phone's welcome leads with Scan QR code: the Harness mobile app is
-      // where to scan, so nobody reaches for the Camera. "Mobile", because on
-      // this computer "the Harness app" read as the one already open.
+      // The phone's welcome leads with Scan QR code: Tim on the phone is where
+      // to scan, so nobody reaches for the Camera. "On your phone", because on
+      // this computer Tim is the app already open.
       Text(
-        'Scan with the Harness mobile app.',
+        'Scan with Tim on your phone.',
         textAlign: TextAlign.center,
         style: DesktopChrome.text(size: 15, medium: true),
       ),
@@ -1009,7 +1009,7 @@ class _AddPhoneDialogState extends State<AddPhoneDialog> {
       QrCodeView(
         data: kPhoneAppUrl,
         side: qrSide,
-        semanticLabel: 'QR code for Harness on the App Store or Google Play',
+        semanticLabel: 'QR code for Tim on the App Store or Google Play',
       ),
       const SizedBox(height: 12),
       const _StoreMarks(),

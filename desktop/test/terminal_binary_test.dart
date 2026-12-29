@@ -189,6 +189,38 @@ void main() {
     expect(decodeTerminalLocal(invalid), isNull);
   });
 
+  test('a received frame reads its message in place', () {
+    for (final kind in [
+      TerminalBinaryKind.output,
+      TerminalBinaryKind.keyframe,
+      TerminalBinaryKind.browser,
+    ]) {
+      final encoded = encodeTerminalLocal(
+        TerminalBinaryFrame(
+          kind: kind,
+          streamId: streamId,
+          seq: 5,
+          bytes: Uint8List.fromList(utf8.encode('xin chào')),
+          compressed: false,
+          cols: kind == TerminalBinaryKind.keyframe ? 80 : null,
+          rows: kind == TerminalBinaryKind.keyframe ? 24 : null,
+        ),
+      )!;
+      // A message can itself be a part of a larger read.
+      final read = Uint8List(encoded.length + 9)..setAll(7, encoded);
+      final message = Uint8List.sublistView(read, 7, 7 + encoded.length);
+
+      final frame = decodeTerminalLocal(message)!;
+
+      expect(utf8.decode(frame.bytes), 'xin chào');
+      expect(frame.streamId, streamId);
+      expect(frame.seq, 5);
+      // The same memory: what is written there is read here.
+      read[7 + encoded.length - 1] = 0x21;
+      expect(frame.bytes.last, 0x21, reason: '$kind');
+    }
+  });
+
   test('browser kind round-trips the local encoding', () {
     final frame = TerminalBinaryFrame(
       kind: TerminalBinaryKind.browser,

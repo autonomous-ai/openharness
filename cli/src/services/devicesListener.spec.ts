@@ -13,13 +13,14 @@ import { listenLocalSocket } from '../lib/localSocket.js'
 import { newPipeNonce, PIPE_AUTH_HEADER, PIPE_PROOF_HEADER, pipeAuthValue, pipeProofValue, readDaemonToken } from '../lib/windows/pipeAuth.js'
 import {
   ATTACH_MAX_BYTES, ATTACH_PER_SECOND, attachHandler, DIAL_MAX_BYTES, DIAL_NAME_MAX, DIAL_PER_SECOND, dialStream, FRONT_MAX_BYTES, FRONT_PER_SECOND,
-  frontHandler, LISTENER_DROPPED_PER_SECOND, LISTENER_MAX_CONNECTIONS, NOTICE_CARDS_MAX_BYTES, NOTICE_CARDS_PER_SECOND, NOTICE_MAX_BYTES,
+  frontHandler, LISTENER_DROPPED_PER_SECOND, LISTENER_MAX_CONNECTIONS, NOTICE_ANSWER_MS, NOTICE_CARDS_MAX_BYTES, NOTICE_CARDS_PER_SECOND, NOTICE_MAX_BYTES,
   NOTICE_PER_SECOND, noticeDoneHandler, noticeHandler, noticeListHandler, NOTIFY_MAX_BYTES, NUDGE_MAX_BYTES, NUDGE_PER_SECOND, nudgeHandler, type NudgeAnswer, type NudgeAsk,
-  NOTIFY_PER_SECOND, notifyHandler, openDevicesListener, ORCA_FRONT_MAX_BYTES, ORCA_FRONT_MAX_TERMINALS, ORCA_FRONT_MAX_WORKSPACE, ORCA_FRONT_PER_SECOND, orcaFrontHandler,
-  REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, tabHandler, THREAD_MAX_BYTES, THREAD_PER_SECOND, threadHandler,
-  TABS_MAX_BYTES, TABS_PER_SECOND, tabsStream, WRITES_PENDING, WROTE_MAX_BYTES, WROTE_PER_SECOND,
-  type DevicesListener, type ListenerHandler, type ListenerStream, type ListenerStreamHandler, type NoticeWho, type StreamEnd,
+  NOTIFY_PER_SECOND, notifyHandler, openDevicesListener, QUOTA_MAX_BYTES, QUOTA_PER_SECOND, quotaHandler, ORCA_FRONT_MAX_BYTES, ORCA_FRONT_MAX_TERMINALS, ORCA_FRONT_MAX_WORKSPACE, ORCA_FRONT_PER_SECOND, orcaFrontHandler,
+  LIMITS_MAX_BYTES, LIMITS_PER_SECOND, limitsHandler, LOCK_MAX_BYTES, LOCK_PER_SECOND, lockHandler, REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, tabHandler, THREAD_MAX_BYTES, THREAD_PER_SECOND, threadHandler,
+  TABS_MAX_BYTES, TABS_PER_SECOND, tabsStream, UNLOCK_MAX_BYTES, UNLOCK_PER_SECOND, unlockHandler, WRITES_PENDING, WROTE_MAX_BYTES, WROTE_PER_SECOND,
+  type DevicesListener, type ListenerHandler, type ListenerStream, type ListenerStreamHandler, type NoticeReply, type NoticeWho, type StreamEnd,
 } from './devicesListener.js'
+import { NOTICE_TAKE_MS } from '../cable/noticePosts.js'
 import type { TabsWrite } from '../cable/hosts/tabsLines.js'
 import { composeNotice, NOTICE_FULL, type NoticeAsk, type NoticeCard, type NoticeResult } from '../lib/dialNotice.js'
 import { noticeCaller } from '../devices/notice.js'
@@ -557,6 +558,32 @@ describe.skipIf(process.platform === 'win32')('the devices listener', () => {
       later.state.answer!({ n: 2 })
       expect(await answer).toMatchObject({ status: 200, body: '{"n":2}' })
       expect(later.state.gone!.aborted).toBe(false)
+    })
+
+    // #5597: a notice offered to the account's dials elsewhere is answered once one took it, NOTICE_TAKE_MS at most: cut
+    // at the 2 s every connection has, `notify` read ECONNRESET.
+    it('a notice has its take\'s time to answer, and its connection is back to the 2 s once it answered', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      let answer!: (reply: NoticeReply) => void
+      let entered!: () => void
+      const called = new Promise<void>((resolve) => { entered = resolve })
+      const { path } = await open({ notice: noticeHandler(() => new Promise<NoticeReply>((resolve) => { answer = resolve; entered() })) })
+      const { socket, read } = bare(path, post(JSON.stringify({ type: 'notice', text: 'Connect the VPN' })))
+      let got = ''
+      const answered = new Promise<string>((resolve) => socket.on('data', (chunk: string) => {
+        got += chunk
+        if (got.endsWith('}')) resolve(got)
+      }))
+      await called
+      await vi.advanceTimersByTimeAsync(NOTICE_TAKE_MS)
+      answer({ result: 'shown', id: '3f9a1c2e' })
+      expect(await Promise.race([answered, read])).toMatch(/^HTTP\/1\.1 200 [\s\S]*\r\n\r\n\{"result":"shown","id":"3f9a1c2e"\}$/)
+      let closed = false
+      void read.then(() => { closed = true })
+      await vi.advanceTimersByTimeAsync(1_999)
+      expect(closed).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await read
     })
 
     it('gone aborts when the sender\'s connection closes before the answer', async () => {
@@ -1564,7 +1591,7 @@ describe('front', () => {
     for (const app of [...APP_IDS, FRONT_NONE]) expect(handler.handle({ type: 'front', app }, gone), app).toBeUndefined()
     expect(fronts).toEqual([...APP_IDS, FRONT_NONE])
     expect(fronts).toContain('terminal')
-    expect(fronts).toHaveLength(20)
+    expect(fronts).toHaveLength(21)
   })
 
   it('front refuses an unknown app id', () => {
@@ -2791,6 +2818,15 @@ describe('notice', () => {
     expect(noticeHandler(() => ({ result: 'limited' })).handle(notice({ text: 'Connect the VPN' }), gone)).toStrictEqual({ result: 'limited' })
   })
 
+  // #5597: with no dial here, the card is offered to the account's dials elsewhere, and its answer comes once they did.
+  it('answers the hosts that missed a no dial', async () => {
+    const handler = noticeHandler(async () => ({ result: 'no dial', missed: ['Studio', 'Mini'] }))
+    expect(await handler.handle(notice({ text: 'Connect the VPN' }), gone)).toStrictEqual({ result: 'no dial', missed: ['Studio', 'Mini'] })
+    // One a dial elsewhere took answers its id, as one here does.
+    expect(await noticeHandler(async () => ({ result: 'shown', id: '3f9a1c2e' })).handle(notice({ text: 'Connect the VPN' }), gone))
+      .toStrictEqual({ result: 'shown', id: '3f9a1c2e' })
+  })
+
   it('notice hands on not needed as it came', () => {
     expect(noticeHandler(() => ({ result: 'not needed' })).handle(notice({ text: 'Connect the VPN' }), gone)).toStrictEqual({ result: 'not needed' })
   })
@@ -2864,11 +2900,14 @@ describe('notice', () => {
     expect(sameLetters).toBeGreaterThan(0)
   })
 
-  it('the notice handler is its two limits and handle; the longest notice fits', () => {
+  it('the notice handler is its two limits, its answer\'s time and handle; the longest notice fits', () => {
     const handler = noticeHandler(() => ({ result: 'shown' }))
-    expect(Object.keys(handler).sort()).toEqual(['handle', 'maxBytes', 'perSecond'])
-    expect(handler).toMatchObject({ maxBytes: NOTICE_MAX_BYTES, perSecond: NOTICE_PER_SECOND })
+    expect(Object.keys(handler).sort()).toEqual(['answerMs', 'handle', 'maxBytes', 'perSecond'])
+    expect(handler).toMatchObject({ maxBytes: NOTICE_MAX_BYTES, perSecond: NOTICE_PER_SECOND, answerMs: NOTICE_ANSWER_MS })
     expect([NOTICE_MAX_BYTES, NOTICE_PER_SECOND]).toEqual([4096, 1])
+    // Past a dial's take elsewhere, within the 5 s `harness device notify` waits.
+    expect(NOTICE_ANSWER_MS).toBeGreaterThan(NOTICE_TAKE_MS)
+    expect(NOTICE_ANSWER_MS).toBeLessThan(5_000)
     const longest = notice({ text: '🙏'.repeat(120), engine: 'claude', sessionId: 'a'.repeat(128), folder: '🙏'.repeat(64) })
     expect(handler.handle(longest, gone)).toStrictEqual({ result: 'shown' })
     expect(Buffer.byteLength(JSON.stringify(longest))).toBeLessThanOrEqual(NOTICE_MAX_BYTES)
@@ -2962,6 +3001,76 @@ describe('nudge', () => {
       await open({ nudge: nudgeHandler(({ again }) => again ? { nudge: false } : { nudge: true, cards }) }, { path: devicesListenerPath(dir)! })
       expect(await askDevices(dir, { type: 'nudge', engine: 'claude', sessionId: 's-1', ask: true, again: false })).toStrictEqual({ nudge: true, cards })
       expect(await askDevices(dir, { type: 'nudge', engine: 'claude', sessionId: 's-1', ask: false, again: true })).toStrictEqual({ nudge: false })
+    })
+  })
+})
+
+describe('quota', () => {
+  const gone = new AbortController().signal
+  const quota = (fields: Record<string, unknown>): Record<string, unknown> => ({ type: 'quota', engine: 'claude', sessionId: 'S1', ...fields })
+
+  it('quota hands on the engine, the session and the stop, and answers nothing', () => {
+    const report = vi.fn()
+    const handler = quotaHandler(report)
+    expect(handler.handle(quota({ kind: 'model', limit: 'Opus', resets: 1797237900000 }), gone)).toBeUndefined()
+    expect(handler.handle(quota({ engine: 'codex', sessionId: 's-2', kind: 'usage' }), gone)).toBeUndefined()
+    expect(report.mock.calls).toStrictEqual([
+      [{ engine: 'claude', sessionId: 'S1' }, { kind: 'model', limit: 'Opus', resets: 1797237900000 }],
+      [{ engine: 'codex', sessionId: 's-2' }, { kind: 'usage' }],
+    ])
+  })
+
+  // `monthly` is a kind since Task 1 took the monthly spend limit in: an unknown kind stands for it here.
+  it.each<[string, Record<string, unknown>]>([
+    ['engine gemini', { engine: 'gemini', kind: 'usage' }],
+    ['no engine', { engine: undefined, kind: 'usage' }],
+    ['a bad session id', { sessionId: 'a/b', kind: 'usage' }],
+    ['a session id too long', { sessionId: 'a'.repeat(129), kind: 'usage' }],
+    ['no session id', { sessionId: undefined, kind: 'usage' }],
+    ['an unknown kind', { kind: 'daily' }],
+    ['no kind', {}],
+    ['limit on kind session', { kind: 'session', limit: 'Opus' }],
+    ['limit a<b', { kind: 'model', limit: 'a<b' }],
+    ['resets 1.5', { kind: 'weekly', resets: 1.5 }],
+    ["resets '1'", { kind: 'weekly', resets: '1' }],
+    ['an extra text key', { kind: 'usage', text: "You've hit your limit" }],
+    ['an extra last_assistant_message key', { kind: 'usage', last_assistant_message: "You've hit your limit" }],
+  ])('quota refuses %s', (_name, fields) => {
+    const report = vi.fn()
+    expect(quotaHandler(report).handle(quota(fields), gone)).toBe(REFUSED)
+    expect(report).not.toHaveBeenCalled()
+  })
+
+  // The longest report the handler takes: a session id as long as NOTICE_SESSION allows, the longest model name and the
+  // largest reset. At 256 bytes a 128-letter id with a 32-letter name and a 13-digit reset (258 bytes) was dropped.
+  const LONGEST = quota({ sessionId: 'a'.repeat(128), kind: 'model', limit: 'A'.repeat(32), resets: Number.MAX_SAFE_INTEGER })
+
+  it('its bounds: the longest report it takes fits', () => {
+    const handler = quotaHandler(() => {})
+    expect(Object.keys(handler).sort()).toEqual(['handle', 'maxBytes', 'perSecond'])
+    expect(handler).toMatchObject({ maxBytes: QUOTA_MAX_BYTES, perSecond: QUOTA_PER_SECOND })
+    expect([QUOTA_MAX_BYTES, QUOTA_PER_SECOND]).toEqual([512, 1])
+    expect(handler.handle(LONGEST, gone)).toBeUndefined()
+    expect(Buffer.byteLength(JSON.stringify(LONGEST))).toBeLessThanOrEqual(QUOTA_MAX_BYTES)
+    expect(Buffer.byteLength(JSON.stringify(quota({ sessionId: 'a'.repeat(128), kind: 'model', limit: 'A'.repeat(32), resets: 1797237900000 })))).toBe(258)
+  })
+
+  describe.skipIf(process.platform === 'win32')('on a real listener', () => {
+    it('askDevices with a quota report hands it on and is answered nothing', async () => {
+      const dir = shortDir()
+      const report = vi.fn()
+      await open({ quota: quotaHandler(report) }, { path: devicesListenerPath(dir)! })
+      await askDevices(dir, { type: 'quota', engine: 'claude', sessionId: 's-1', kind: 'weekly', resets: 1797522600000 })
+      expect(report).toHaveBeenCalledExactlyOnceWith({ engine: 'claude', sessionId: 's-1' }, { kind: 'weekly', resets: 1797522600000 })
+    })
+
+    it('the longest report it takes is handed on whole', async () => {
+      const dir = shortDir()
+      const report = vi.fn()
+      await open({ quota: quotaHandler(report) }, { path: devicesListenerPath(dir)! })
+      await askDevices(dir, LONGEST as { type: 'quota' })
+      expect(report).toHaveBeenCalledExactlyOnceWith({ engine: 'claude', sessionId: 'a'.repeat(128) },
+        { kind: 'model', limit: 'A'.repeat(32), resets: Number.MAX_SAFE_INTEGER })
     })
   })
 })
@@ -3076,5 +3185,115 @@ describe('notify', () => {
     expect(handler).toMatchObject({ maxBytes: NOTIFY_MAX_BYTES, perSecond: NOTIFY_PER_SECOND })
     expect([NOTIFY_MAX_BYTES, NOTIFY_PER_SECOND]).toEqual([64, 2])
     expect(Buffer.byteLength('{"type":"notify","mode":"full"}')).toBeLessThanOrEqual(NOTIFY_MAX_BYTES)
+  })
+})
+
+describe('limits', () => {
+  const gone = new AbortController().signal
+
+  it('takes its bare message and calls back once, answering nothing; with anything more it is refused', () => {
+    const changed = vi.fn(), handler = limitsHandler(changed)
+    expect(handler.handle({ type: 'limits', agentId: 'one' }, gone)).toBe(REFUSED)
+    expect(changed).not.toHaveBeenCalled()
+    expect(handler.handle({ type: 'limits' }, gone)).toBeUndefined()
+    expect(changed).toHaveBeenCalledOnce()
+    expect([handler.maxBytes, handler.perSecond]).toEqual([LIMITS_MAX_BYTES, LIMITS_PER_SECOND])
+  })
+})
+
+describe('unlock', () => {
+  const gone = new AbortController().signal
+
+  it('unlock takes its bare message and calls back once, answering nothing', () => {
+    const unlock = vi.fn()
+    expect(unlockHandler(unlock).handle({ type: 'unlock' }, gone)).toBeUndefined()
+    expect(unlock).toHaveBeenCalledOnce()
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['an extra field', { at: 1 }],
+    ['a person\'s name', { user: 'someone' }],
+    ['an empty extra field', { reason: '' }],
+  ])('unlock refuses %s', (_name, fields) => {
+    const unlock = vi.fn()
+    expect(unlockHandler(unlock).handle({ type: 'unlock', ...fields }, gone)).toBe(REFUSED)
+    expect(unlock).not.toHaveBeenCalled()
+  })
+
+  it('the unlock handler is its two limits and handle, and its message fits', () => {
+    const handler = unlockHandler(() => {})
+    expect(Object.keys(handler).sort()).toEqual(['handle', 'maxBytes', 'perSecond'])
+    expect(handler).toMatchObject({ maxBytes: UNLOCK_MAX_BYTES, perSecond: UNLOCK_PER_SECOND })
+    expect([UNLOCK_MAX_BYTES, UNLOCK_PER_SECOND]).toEqual([32, 1])
+    expect(Buffer.byteLength('{"type":"unlock"}')).toBe(17)
+  })
+
+  describe.skipIf(process.platform === 'win32')('on a real listener', () => {
+    it('an unlock is handed on and answered nothing; an extra field, another type and an oversize body are dropped', async () => {
+      const unlock = vi.fn()
+      const { path } = await open({ unlock: unlockHandler(unlock) }, { now: () => 0 })
+      const { send } = connection(path)
+      expect((await send('{"type":"unlock"}')).status).toBe(204)
+      expect(unlock).toHaveBeenCalledOnce()
+      // A second on its connection inside the second is over its rate; one on a connection of its own is taken.
+      expect((await send('{"type":"unlock"}')).status).toBe(429)
+      expect(await once(path, '{"type":"unlock"}')).toBe(204)
+      expect(unlock).toHaveBeenCalledTimes(2)
+      const other = connection(path)
+      expect((await other.send('{"type":"unlock","at":1}')).status).toBe(400)
+      expect((await connection(path).send('{"type":"Unlock"}')).status).toBe(404)
+      expect((await connection(path).send('{"type":7}')).status).toBe(400)
+      const oversize = JSON.stringify({ type: 'unlock', pad: 'x'.repeat(UNLOCK_MAX_BYTES) })
+      expect((await connection(path).send(oversize)).status).toBe(413)
+      expect(unlock).toHaveBeenCalledTimes(2)
+    })
+  })
+})
+
+describe('lock', () => {
+  const gone = new AbortController().signal
+
+  it('lock takes its bare message and calls back once, answering nothing', () => {
+    const lock = vi.fn()
+    expect(lockHandler(lock).handle({ type: 'lock' }, gone)).toBeUndefined()
+    expect(lock).toHaveBeenCalledOnce()
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['an extra field', { at: 1 }],
+    ['a person\'s name', { user: 'someone' }],
+    ['an empty extra field', { reason: '' }],
+  ])('lock refuses %s', (_name, fields) => {
+    const lock = vi.fn()
+    expect(lockHandler(lock).handle({ type: 'lock', ...fields }, gone)).toBe(REFUSED)
+    expect(lock).not.toHaveBeenCalled()
+  })
+
+  it('the lock handler is its two limits and handle, the unlock\'s, and its message fits', () => {
+    const handler = lockHandler(() => {})
+    expect(Object.keys(handler).sort()).toEqual(['handle', 'maxBytes', 'perSecond'])
+    expect(handler).toMatchObject({ maxBytes: LOCK_MAX_BYTES, perSecond: LOCK_PER_SECOND })
+    expect([LOCK_MAX_BYTES, LOCK_PER_SECOND]).toEqual([UNLOCK_MAX_BYTES, UNLOCK_PER_SECOND])
+    expect(Buffer.byteLength('{"type":"lock"}')).toBe(15)
+  })
+
+  describe.skipIf(process.platform === 'win32')('on a real listener', () => {
+    it('a lock is handed on and answered nothing; an extra field, another type and an oversize body are dropped', async () => {
+      const lock = vi.fn()
+      const { path } = await open({ lock: lockHandler(lock) }, { now: () => 0 })
+      const { send } = connection(path)
+      expect((await send('{"type":"lock"}')).status).toBe(204)
+      expect(lock).toHaveBeenCalledOnce()
+      // A second on its connection inside the second is over its rate; one on a connection of its own is taken.
+      expect((await send('{"type":"lock"}')).status).toBe(429)
+      expect(await once(path, '{"type":"lock"}')).toBe(204)
+      expect(lock).toHaveBeenCalledTimes(2)
+      expect((await connection(path).send('{"type":"lock","at":1}')).status).toBe(400)
+      expect((await connection(path).send('{"type":"Lock"}')).status).toBe(404)
+      expect((await connection(path).send('{"type":7}')).status).toBe(400)
+      const oversize = JSON.stringify({ type: 'lock', pad: 'x'.repeat(LOCK_MAX_BYTES) })
+      expect((await connection(path).send(oversize)).status).toBe(413)
+      expect(lock).toHaveBeenCalledTimes(2)
+    })
   })
 })

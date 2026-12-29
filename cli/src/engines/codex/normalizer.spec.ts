@@ -1,5 +1,6 @@
+import { runInNewContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
-import { CodexNormalizer, codexMessagesToEvents, codexTaskError, lastCodexTurnText, windowCodexLines } from './normalizer.js'
+import { CodexNormalizer, codexGoalOf, codexMessagesToEvents, codexTaskError, codexTurnMark, lastCodexTurnText, windowCodexLines } from './normalizer.js'
 import type { CodexSubagentResolver } from './subagent.js'
 
 const line = (type: string, payload: Record<string, unknown>) => JSON.stringify({ type, payload })
@@ -496,6 +497,49 @@ describe('Codex `/goal` turns', () => {
   })
 })
 
+describe('the tags in a message Codex writes itself', () => {
+  const message = (text: string) => line('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text }] })
+  const goal = (body: string) => message(`<codex_internal_context source="goal">${body}</codex_internal_context>`)
+  const done = JSON.stringify({ agent_path: 'child-1', status: { completed: 'Built' } })
+  /** What a message closes after child-1 was launched. */
+  const closes = (text: string) => {
+    const normalizer = new CodexNormalizer('live')
+    for (const raw of [
+      line('event_msg', { type: 'task_started' }),
+      line('response_item', { type: 'function_call', call_id: 'spawn-1', name: 'spawn_agent', arguments: JSON.stringify({ message: 'Build.' }) }),
+      line('response_item', { type: 'function_call_output', call_id: 'spawn-1', output: JSON.stringify({ agent_id: 'child-1' }) }),
+    ]) normalizer.ingest(raw)
+    return normalizer.ingest(message(text)).map((event) => event.type)
+  }
+
+  it.each([
+    ['space around it', '<objective> \n ship it\n </objective>', 'ship it'],
+    ['an empty one', '<objective> \n </objective>', null],
+    ['two: the first', '<objective>a</objective><objective>b</objective>', 'a'],
+    ['a second opening tag, which is text', '<objective>a<objective>b</objective>', 'a<objective>b'],
+    ['a closing tag before the opening one', '</objective><objective>a</objective>', 'a'],
+    ['no closing tag', '<objective>a', null],
+  ])('the objective of a goal: %s', (_name, body, objective) => { expect(codexGoalOf(goal(body))).toBe(objective) })
+
+  it.each([
+    ['closes its Task', `<subagent_notification>\n${done}\n</subagent_notification>`, ['tool_end']],
+    ['is read with text around it', `a <subagent_notification>${done}</subagent_notification> b`, ['tool_end']],
+    ['closes nothing when it is empty', '<subagent_notification> </subagent_notification>', []],
+    ['closes nothing without its closing tag', `<subagent_notification>${done}`, []],
+  ])('the notice of a subagent %s', (_name, text, events) => { expect(closes(text)).toEqual(events) })
+
+  // Only vm can hold the test's own thread to a limit, a generous one: they ask for an answer, not a speed.
+  it('the objective of a goal answers for a long text', () => {
+    const raw = goal(`<objective>${' '.repeat(64_000)}x`)
+    expect(runInNewContext('read()', { read: () => codexGoalOf(raw) }, { timeout: 5_000 })).toBeNull()
+  }, 30_000)
+
+  it('the notice of a subagent answers for a long text', () => {
+    const text = `<subagent_notification>${' '.repeat(64_000)}x`
+    expect(runInNewContext('read()', { read: () => closes(text) }, { timeout: 5_000 })).toEqual([])
+  }, 30_000)
+})
+
 describe('codex turn failure', () => {
   // Verbatim from a real rollout: the turn ends, but with no agent message and the reason tucked into
   // task_complete — which is why the web used to show a turn that finished having said nothing.
@@ -897,5 +941,25 @@ describe('Codex: a turn the person stopped', () => {
     const replay = new CodexNormalizer('replay')
     say(replay, { type: 'user_message', message: 'go' })
     expect(say(replay, { type: 'turn_aborted' }).filter((event) => event.type === 'turn_ended')).toEqual([])
+  })
+})
+
+// The devices read a rollout newest first when Codex died, to tell a turn it left open from one it ended (#5545): the
+// newest record with a word is the task's state (lastAnswer.spec.ts readTurnOpen).
+describe('codexTurnMark', () => {
+  it('task_started opens a task', () => {
+    expect(codexTurnMark(line('event_msg', { type: 'task_started', turn_id: 'turn-1' }))).toBe(true)
+  })
+
+  it('task_complete and turn_aborted end it', () => {
+    expect(codexTurnMark(line('event_msg', { type: 'task_complete', turn_id: 'turn-1' }))).toBe(false)
+    expect(codexTurnMark(line('event_msg', { type: 'turn_aborted', reason: 'interrupted' }))).toBe(false)
+  })
+
+  it('a message whose text names task_complete, a response item of that type, or a line that is not JSON: nothing', () => {
+    expect(codexTurnMark(line('event_msg', { type: 'agent_message', message: '{"type":"task_complete"}' }))).toBeNull()
+    expect(codexTurnMark(line('response_item', { type: 'task_complete' }))).toBeNull()
+    expect(codexTurnMark(line('event_msg', { type: 'agent_message', message: 'working' }))).toBeNull()
+    expect(codexTurnMark('not json')).toBeNull()
   })
 })

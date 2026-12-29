@@ -16,7 +16,7 @@
  *
  * The script claims each file by renaming it into `claimed/`: whatever claims a file first delivers it, so the
  * daemon typing it into an idle agent and this hook never both do. It prints nothing it did not claim, and always
- * exits 0: an engine shows a failing hook's output to the model, which a message must never be. A Claude Code
+ * ends with 0, by itself: an engine shows a failing hook's output to the model, which a message must never be. A Claude Code
  * sub-agent's tool call carries its own `agent_id`, and a Codex sub-agent's another session: neither takes the
  * agent's messages.
  */
@@ -47,12 +47,14 @@ function arg(name) {
 function readInput() {
   return new Promise((resolve) => {
     let raw = ''
-    const done = () => { try { resolve(JSON.parse(raw)) } catch { resolve({}) } }
-    const timer = setTimeout(done, 1000)
+    const parsed = () => { try { return JSON.parse(raw) } catch { return {} } }
+    // The hook ends by itself: input that never closes is let go of after the wait or past the cap, or it holds it open.
+    const settle = (input) => { clearTimeout(timer); process.stdin.destroy(); resolve(input) }
+    const timer = setTimeout(() => settle(parsed()), 1000)
     process.stdin.setEncoding('utf8')
-    process.stdin.on('data', (chunk) => { raw += chunk; if (raw.length > MAX_INPUT) { clearTimeout(timer); resolve({}) } })
-    process.stdin.on('end', () => { clearTimeout(timer); done() })
-    process.stdin.on('error', () => { clearTimeout(timer); resolve({}) })
+    process.stdin.on('data', (chunk) => { raw += chunk; if (raw.length > MAX_INPUT) settle({}) })
+    process.stdin.on('end', () => settle(parsed()))
+    process.stdin.on('error', () => settle({}))
   })
 }
 
@@ -91,11 +93,15 @@ async function main() {
   const event = typeof input?.hook_event_name === 'string' ? input.hook_event_name : 'PostToolUse'
   // The person sees a line per message in the pane (systemMessage), the model reads them whole (additionalContext).
   const output = { ...(notices.length ? { systemMessage: notices.join('\\n') } : {}), hookSpecificOutput: { hookEventName: event, additionalContext: texts.join('\\n\\n') } }
-  // A pipe is written asynchronously on macOS: exit only once the engine has it all.
+  // A pipe is written asynchronously on macOS: end only once the engine has it all.
   await new Promise((resolve) => process.stdout.write(JSON.stringify(output), resolve))
 }
 
-main().catch(() => {}).finally(() => process.exit(0))
+// An engine that closed its end of the output: unheard, the error would crash the hook with a stack and code 1.
+process.stdout.on('error', () => {})
+// It ends by itself, never by process.exit, which can hang in Node (nodejs/node#54918; #5775: 24 of 120 runs hung
+// with it, 0 of 120 ending by themselves; #5784).
+main().catch(() => {}).finally(() => { process.exitCode = 0 })
 `
 
 function shellQuote(value: string): string {

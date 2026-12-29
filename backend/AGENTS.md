@@ -24,8 +24,8 @@ waiting on a permission, quietly, for five days.
    (`integration/plans.test-support.ts`, `integration/workerIndexPlans.test.ts`). Prisma sends `in` and some filters as
    `$expr`, which no index bounds. Use a plain `aggregateRaw` `$match` for those.
 4. **A maintenance job that cannot run says so, loudly and every time it tries.** Log an error with what it waits on and
-   what happens if nobody acts (`lib/productUsageReceiptSweep.ts`: every hour, with the date the receipts expire by
-   themselves). A single warning at start is missed. A job that can never finish stops itself once its work is gone.
+   what happens if nobody acts. A single warning at start is missed. A job that can never finish stops itself once its
+   work is gone.
 5. **Measure on the read-only production database before and after**, and put the numbers in the pull request: row
    count, data and index size, growth per day, and the size of a row's parts. Read it through its environment file only
    (`~/.harness-ro-prod-db`, loaded in the same command that reads it) and never print its address. A TTL index or any

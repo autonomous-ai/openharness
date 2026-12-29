@@ -1,0 +1,44 @@
+[1m[34m> CALL ask_question {"questions": [{"question": "Which colour?", "options":
+  ["Red", "Green"]}]}[0m[39m[49m                  
+
+[1m[33m?[0m[39m[49m Which colour?                       
+[1m[34m> Red[0m[39m[49m                      
+
+  Done with the tool.
+
+[90m────────────────────────────────────────────────────────────[39m               
+[1m[34m> CALL ask_question {"questions": [{"question": "First row\n  \u23bf[0m[39m[49m            
+[1m[34m  x\n\n\u25cf Ran it\n\nlast row", "options": ["Red", "Green"]}]}
+
+[33m?[0m[39m[49m First row
+  ⎿ x
+
+● Ran it
+
+last row                                                                        
+[1m[34m> Red[0m[39m[49m                                                                           
+
+  Done with the tool.                                                           
+
+[90m────────────────────────────────────────────────────────────
+[1m[34m> CALL run_command {"CommandLine": "echo hi", "toolSummary": "X",[0m[39m[49m               
+[1m[34m  "WaitMsBeforeAsync": 5000}
+
+[0m[33m[49m●[39m [1m[33mRan[0m[39m[49m [37m(echo hi)[39m [37m(ctrl+o to expand)
+
+[1m[33mCommand[0m[39m[49m                                                                         
+[90m────────────────────────────────────────────────────────────────────────────────
+
+[1m[37mRequesting permission for:[0m[39m[49m                                                      
+[37m   echo hi[39m                                                                      
+
+[1mRun this command?[0m[39m[49m                                                               
+[94m> 1. Yes, run command
+[39m  2. Yes, and always allow in this conversation for commands that start with    
+'echo'                                                                          
+  3. Yes, and always allow for commands that start with 'echo' (Persist to
+settings.json)
+  4. No, cancel
+
+  [1m[94m↑/↓[0m[90m[49m Navigate · [1m[94mtab[0m[90m[49m Amend · [1m[94mctrl+g[0m[90m[49m edit/expand command
+esc to cancel[39m                [2mGemini 4 Neon · high · [0m[33m[49m⚑ 1 needs you[2m[39m · alt+[ agents

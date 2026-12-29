@@ -107,7 +107,8 @@ describe('GridSwitchDriver (talks to the daemon like the app)', () => {
       res.statusCode = 404
       res.end()
     })
-    local = attachLocalWsServer(server, { machineId, backend: daemon, ...(localCredential ? { localCredential } : {}) })
+    // Who is calling answers at once: the real lookup is lsof, which on a busy Mac passes its limit (#6138).
+    local = attachLocalWsServer(server, { machineId, backend: daemon, peerAccount: async () => true, ...(localCredential ? { localCredential } : {}) })
     await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
     const port = (server.address() as AddressInfo).port
     return `ws://127.0.0.1:${port}${LOCAL_WS_PATH}`

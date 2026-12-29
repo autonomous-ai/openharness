@@ -49,7 +49,7 @@ class PaneLayoutStore {
   /// first-run state. A corrupt state file is a reason to open the app the way
   /// a new user sees it, not a reason to refuse to start.
   ///
-  /// The desk's ceiling ([deskMaxPanes]) is enforced on the way in: a file
+  /// The one cap on a tab ([deskMaxPanes]) is enforced on the way in: a file
   /// written by a future build that allows more must not make this one try to
   /// open terminals it has nowhere to put.
   Future<List<PaneLayoutEntry>> load() async {

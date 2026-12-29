@@ -7,6 +7,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/daemons/pair_rules_file.dart';
 
+import '../support/test_home.dart';
+
 /// JSON with `//` comments and trailing commas, read the way rules.ts does.
 Object? _jsonc(String text) {
   final lines = [
@@ -17,6 +19,14 @@ Object? _jsonc(String text) {
 }
 
 void main() {
+  test(
+    'with no environment handed in, the path is in the test home (#5923)',
+    () {
+      useEnvironment({'HOME': '/h', 'USERPROFILE': '/h'});
+      expect(pairRulesPath(), '/h/.config/harness/pair.jsonc');
+    },
+  );
+
   test('the path follows XDG_CONFIG_HOME when it is absolute', () {
     expect(
       pairRulesPath(environment: {'HOME': '/Users/pat'}),
@@ -54,7 +64,11 @@ void main() {
           '"b": [1, 2,], "c": "q\\"//",\n}',
         ),
       ),
-      {'a': 'http://x // not a comment', 'b': [1, 2], 'c': 'q"//'},
+      {
+        'a': 'http://x // not a comment',
+        'b': [1, 2],
+        'c': 'q"//',
+      },
     );
   });
 
@@ -86,15 +100,18 @@ void main() {
     expect(pairConfigTurnsOn('pair.jsonc (0 rules):\n{ not json'), isEmpty);
   });
 
-  test('a missing file is written once; an existing one is never touched', () async {
-    final dir = await Directory.systemTemp.createTemp('pair-rules');
-    addTearDown(() => dir.delete(recursive: true));
-    final env = {'HOME': '/nowhere', 'XDG_CONFIG_HOME': dir.path};
-    final file = await ensurePairRules(environment: env);
-    expect(file.path, '${dir.path}/harness/pair.jsonc');
-    expect(await file.readAsString(), pairRulesTemplate);
-    await file.writeAsString('{"rules": [], "model": true}');
-    await ensurePairRules(environment: env);
-    expect(await file.readAsString(), '{"rules": [], "model": true}');
-  });
+  test(
+    'a missing file is written once; an existing one is never touched',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('pair-rules');
+      addTearDown(() => dir.delete(recursive: true));
+      final env = {'HOME': '/nowhere', 'XDG_CONFIG_HOME': dir.path};
+      final file = await ensurePairRules(environment: env);
+      expect(file.path, '${dir.path}/harness/pair.jsonc');
+      expect(await file.readAsString(), pairRulesTemplate);
+      await file.writeAsString('{"rules": [], "model": true}');
+      await ensurePairRules(environment: env);
+      expect(await file.readAsString(), '{"rules": [], "model": true}');
+    },
+  );
 }

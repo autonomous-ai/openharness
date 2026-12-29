@@ -6,11 +6,13 @@ import type { TabFrame, TabLink, TabRelay } from '../core/api.js'
 import { TabSessions } from '../gateway/tabKey.js'
 import { b64d, b64e, fingerprint, newIdentity, sign, verify, type Identity } from '../lib/e2ee/core.js'
 import { keyChangeBytes, parseRoster, ROSTER_LIMITS, type Roster, type RosterHarness, type SignedRoster } from './roster.js'
+import { MESSAGE_LINES } from './messageLines.js'
 import { MessageError } from './model.js'
 import { RequestStore, type QueuedRequest } from './requestStore.js'
 import { ConsentStore } from './consentStore.js'
 import { rosterGrants } from '../sharing/rosterGrants.js'
 import { RosterStore } from './rosterStore.js'
+import { memberDeskTabId } from './sharedDirectory.js'
 import { NoticeStore } from './noticeStore.js'
 import { HELLO_RETRY_MS, PULL_BACKOFF_MS, PULL_RETRY_MS, RELAY_TAKEOVER_MS, RELAY_TAKEOVER_WINDOW_MS, RETRY_MS, SharedTabs as Service, type SharedNotice, type SharedTabsDeps } from './sharedTabs.js'
 import { FakeBackend, ok, resign, shareIdOf, type Pane } from './sharedTabsFixtures.js'
@@ -87,7 +89,7 @@ async function remote(target: Machine, payload: Record<string, unknown>): Promis
   if (payload.action === 'tab_pin') return target.shared.pinOf(id)
   if (payload.action === 'tab_pin_changed') { await target.shared.pinChanged(id); return { ok: true } }
   if (payload.action === 'tab_keychange') return target.shared.keyChange(id, payload.nextPub, payload.machineId)
-  throw new MessageError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')
+  throw new MessageError('UNKNOWN_ACTION')
 }
 
 function world(ids: { alice?: string; bob?: string } = {}) {
@@ -1204,9 +1206,9 @@ describe('a member', () => {
     w.bob.answer = async () => null
     await expect(w.bob.shared.addHarness(id, laptop)).rejects.toMatchObject({ code: 'MACHINE_AWAY' })
     expect(w.bob.shared.pending()).toEqual([])
-    // It refuses: its refusal is told as it said it, never as a machine away.
+    // It refuses: its refusal is told by its code in this computer's words, never as a machine away.
     w.bob.answer = async () => ({ error: { code: 'MESSAGES_OFF', message: 'Agent Messages are off there.' } })
-    await expect(w.bob.shared.addHarness(id, laptop)).rejects.toMatchObject({ code: 'MESSAGES_OFF', message: 'Agent Messages are off there.' })
+    await expect(w.bob.shared.addHarness(id, laptop)).rejects.toMatchObject({ code: 'MESSAGES_OFF', message: MESSAGE_LINES.MESSAGES_OFF })
     expect(w.bob.shared.pending()).toEqual([])
     await expect(w.bob.shared.addHarness(id, { machineId: '', agentId: 'x', name: 'x', engine: 'codex' })).rejects.toMatchObject({ code: 'INVALID_HARNESS' })
     await expect(w.bob.shared.addHarness(id, null as never)).rejects.toMatchObject({ code: 'INVALID_HARNESS' })
@@ -1265,9 +1267,9 @@ describe('a member', () => {
     await expect(w.bob.shared.removeHarness(id, 'm8-bob', 'web')).rejects.toMatchObject({ code: 'MACHINE_AWAY' })
     expect(laptop.consent.keys()).toEqual(new Set([`${id}\nm8-bob\nweb`]))
     laptop.online = true
-    // Its refusal is told as it said it.
+    // Its refusal is told by its code, in this computer's words.
     w.bob.answer = async () => ({ error: { code: 'MESSAGES_OFF', message: 'Agent Messages are off there.' } })
-    await expect(w.bob.shared.removeHarness(id, 'm8-bob', 'web')).rejects.toMatchObject({ code: 'MESSAGES_OFF', message: 'Agent Messages are off there.' })
+    await expect(w.bob.shared.removeHarness(id, 'm8-bob', 'web')).rejects.toMatchObject({ code: 'MESSAGES_OFF', message: MESSAGE_LINES.MESSAGES_OFF })
     w.bob.answer = undefined
     // Taken out from the studio: the laptop's consent goes at once, before the owner applies it, and the laptop asks.
     w.alice.online = false
@@ -1300,10 +1302,10 @@ describe('a member', () => {
     await expect(w.bob.shared.removeHarness(id, w.bob.id, 'theirs')).rejects.toMatchObject({ code: 'NOT_YOURS' })
   })
 
-  it('tells a real machine\'s refusal of a forwarded add as it said it, and refuses to hand one on a second time', async () => {
+  it('tells a real machine\'s refusal of a forwarded add by its code, and refuses to hand one on a second time', async () => {
     const w = world()
     const id = await joined(w)
-    // Bob's laptop is on but holds no such tab yet: its NOT_SHARED comes back as it is.
+    // Bob's laptop is on but holds no such tab yet: its NOT_SHARED comes back as that code.
     const laptop = w.make('m8-bob', 'u-bob', 'bob@y.io')
     await expect(w.bob.shared.addHarness(id, harnessOf(laptop, 'web'))).rejects.toMatchObject({ code: 'NOT_SHARED', message: 'This computer holds no such shared tab.' })
     laptop.online = false
@@ -2017,6 +2019,66 @@ describe('trusting the owner again without a new invitation', () => {
   })
 })
 
+// `harness new --tab` refuses a shared tab (#5656): one missing from a list that looks whole would put a harness in front
+// of another account with no one asked.
+describe('the desk tabs shared with other accounts', () => {
+  it('lists the desk tab of every shared tab, either way round, held here or not', async () => {
+    const w = world()
+    const id = await share(w)
+    // Shared with no one yet: an invitation waits, and whoever takes it sees every harness of the tab.
+    await w.alice.shared.invite(id, ['bob@y.io'], 7)
+    await w.alice.shared.untrusted()
+    expect(w.alice.shared.listedDeskTabs()).toEqual(['tab-1'])
+    // Another of Alice's computers, which holds no roster of it.
+    const laptop = w.make('m9-alice', 'u-alice', 'alice@x.io')
+    await laptop.shared.untrusted()
+    expect(laptop.shared.rosters()).toEqual([])
+    expect(laptop.shared.listedDeskTabs()).toEqual(['tab-1'])
+    // A member, whose computer lost the owner's key and so holds no roster either.
+    await w.bob.shared.accept((await w.bob.shared.invites())[0].id)
+    w.bob.store.forget(id)
+    await w.bob.shared.untrusted()
+    expect(w.bob.shared.rosters()).toEqual([])
+    expect(w.bob.shared.listedDeskTabs()).toEqual([memberDeskTabId(id)])
+    const carol = w.make('m0-carol', 'u-carol', 'carol@z.io')
+    await carol.shared.untrusted()
+    expect(carol.shared.listedDeskTabs()).toEqual([])
+  })
+
+  it('says it does not know them before a read, and when the backend lists a share that names no tab', async () => {
+    const w = world()
+    await share(w)
+    expect(w.alice.shared.listedDeskTabs()).toBeNull()
+    const [listed] = ((await w.alice.deps.backend('GET', '/api/agent-messages/shares')).body.data as { shares: Record<string, unknown>[] }).shares
+    let shares: unknown[] = []
+    const reader = new SharedTabs({ ...w.alice.deps, backend: async () => ok({ shares }) })
+    for (const bad of ['nonsense', { ...listed, sharedTabId: 'no id' }, { ...listed, sharedTabId: 'b'.repeat(24), tabId: undefined }]) {
+      shares = [listed, bad]
+      // The windows read on with what can be read, as before.
+      expect(await reader.untrusted()).toEqual([])
+      expect(reader.listedDeskTabs()).toBeNull()
+    }
+    shares = [listed]
+    await reader.untrusted()
+    expect(reader.listedDeskTabs()).toEqual(['tab-1'])
+  })
+
+  it('keeps the newest of two reads at once, whichever answers last', async () => {
+    const w = world()
+    const before = await w.alice.deps.backend('GET', '/api/agent-messages/shares')
+    await share(w)
+    const after = await w.alice.deps.backend('GET', '/api/agent-messages/shares')
+    const answers: Array<(reply: typeof before) => void> = []
+    const reader = new SharedTabs({ ...w.alice.deps, backend: () => new Promise((answer) => { answers.push(answer) }) })
+    const older = reader.untrusted(), newer = reader.untrusted()
+    answers[1](after)
+    await newer
+    answers[0](before)
+    await older
+    expect(reader.listedDeskTabs()).toEqual(['tab-1'])
+  })
+})
+
 describe('frames between machines', () => {
   it('refuses a hello from a machine that is not in the roster, and opens nothing it sends', async () => {
     const w = world()
@@ -2174,7 +2236,7 @@ describe('frames between machines', () => {
     expect(w.alice.store.pinned(id)).toBeNull()
     // So does a computer that cannot read its account as the 4403 comes (just restarted): the tab goes all the same.
     expect(w.bob.store.offer(resign(w.alice.identity, { ...held, version: held.version + 2 }))).toMatchObject({ roster: { version: held.version + 2 } })
-    const restarted = new SharedTabs({ ...w.bob.deps, self: async () => { throw new MessageError('ACCOUNT_UNAVAILABLE', 'not yet') } })
+    const restarted = new SharedTabs({ ...w.bob.deps, self: async () => { throw new MessageError('ACCOUNT_UNAVAILABLE') } })
     await restarted.onFrame({ sharedTabId: id, closed: { code: 4403, reason: 'not in the tab' } })
     expect(w.bob.store.pinned(id)).toBeNull()
   })
@@ -2475,10 +2537,10 @@ describe('Agent Messages\' requests between accounts', () => {
     const w = world()
     const id = await added(w)
     const ask = async () => { const reply = w.alice.shared.request(id, w.bob.id, { action: 'deliver' }, 5_000); await w.net.settle(); return reply }
-    w.bob.deps.answer = async () => { throw new MessageError('MAILBOX_FULL', 'Too many messages are waiting on that machine.') }
-    expect(await ask()).toEqual({ error: 'MAILBOX_FULL', detail: 'Too many messages are waiting on that machine.' })
+    w.bob.deps.answer = async () => { throw new MessageError('MAILBOX_FULL') }
+    expect(await ask()).toEqual({ error: 'MAILBOX_FULL', detail: MESSAGE_LINES.MAILBOX_FULL })
     w.bob.deps.answer = async () => { throw new Error('boom') }
-    expect(await ask()).toEqual({ error: 'MESSAGES_UNAVAILABLE', detail: expect.any(String) })
+    expect(await ask()).toEqual({ error: 'MESSAGES_UNAVAILABLE', detail: MESSAGE_LINES.MESSAGES_UNAVAILABLE })
     // The answer's own `kind` and `rid` never replace the reply's framing.
     w.bob.deps.answer = async () => ({ kind: 'roster', rid: 'other', ok: true })
     expect(await ask()).toEqual({ ok: true })
@@ -2863,5 +2925,117 @@ describe('what the directory reads of shared tabs', () => {
     await w.bob.shared.leave(id)
     await w.bob.shared.refresh()
     expect(w.bob.shared.memberTabs()).toEqual(new Set())
+  })
+})
+
+describe('another program\'s words (#5366)', () => {
+  /** A backend's (or another daemon's) message is data: one long, odd one, which must reach no reply or notice. */
+  const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
+  const refusing = (deps: SharedTabsDeps, ending: string, status: number, code: string): SharedTabsDeps => ({ ...deps,
+    backend: async (method, path, body) => path.endsWith(ending)
+      ? { status, body: { success: false, error: { code, message: OUTSIDE } } } : deps.backend(method, path, body) })
+  /** The refusal [work] rejects with, as the service sends it on: its code and its words. */
+  const told = async (work: Promise<unknown>): Promise<{ code: string; message: string }> => {
+    const error = await work.then(() => null, (e: unknown) => e) as MessageError
+    expect(error).toBeInstanceOf(MessageError)
+    // Its words are a line of the messages table, chosen by a kind (#5378).
+    expect(error.kind).toBeDefined()
+    const seen = { code: error.code, message: error.message }
+    expect(JSON.stringify(seen)).not.toContain('OUTSIDE-WORDS-5366')
+    return seen
+  }
+
+  it('a backend refusal is told in Harness\'s own line for its code, never the backend\'s words (#5366)', async () => {
+    const w = world()
+    const id = await share(w)
+    await w.alice.shared.invite(id, ['bob@y.io'], 7)
+    const [invite] = await w.bob.shared.invites()
+    expect(await told(new SharedTabs(refusing(w.bob.deps, '/accept', 404, 'NOT_FOUND')).accept(invite.id)))
+      .toEqual({ code: 'NOT_FOUND', message: 'This invitation is no longer available.' })
+    expect(await told(new SharedTabs(refusing(w.bob.deps, '/accept', 410, 'EXPIRED')).accept(invite.id)))
+      .toEqual({ code: 'EXPIRED', message: 'This invitation expired.' })
+    // A move's refusals mean something else than the same codes elsewhere: told in lines of their own.
+    const laptop = w.make('m4-alice', 'u-alice', 'alice@x.io')
+    w.alice.keys.set(laptop.id, laptop.pub)
+    laptop.keys.set(w.alice.id, w.alice.pub)
+    laptop.panes.set('tab-1', [{ machineId: w.alice.id, agentId: 'lead', name: 'lead', engine: 'codex' }])
+    await laptop.shared.refresh()
+    expect(await told(new SharedTabs(refusing(laptop.deps, '/move', 403, 'FORBIDDEN')).move(id)))
+      .toEqual({ code: 'FORBIDDEN', message: 'Only the tab\'s owner can move it, to a computer of theirs that is signed in.' })
+    expect(await told(new SharedTabs(refusing(laptop.deps, '/move', 404, 'NOT_FOUND')).move(id)))
+      .toEqual({ code: 'NOT_FOUND', message: 'This tab is no longer shared.' })
+    // A code Harness does not know keeps its code, when it is one, and is told in Harness's general line.
+    expect(await told(new SharedTabs(refusing(w.alice.deps, `/invites/${invite.id}`, 409, 'WHO_KNOWS')).revoke(invite.id)))
+      .toEqual({ code: 'WHO_KNOWS', message: 'Harness refused it. Try again in a moment.' })
+    expect(await told(new SharedTabs(refusing(w.alice.deps, `/invites/${invite.id}`, 409, OUTSIDE)).revoke(invite.id)))
+      .toEqual({ code: 'BACKEND_REFUSED', message: 'Harness refused it. Try again in a moment.' })
+  })
+
+  // Messages' backend calls go through the gateway's accountHttp, whose own failures carry a code: a call the backend
+  // never answered is no answer, and a sign-in gone is said as one, never as a refusal Harness gave (#5366).
+  it('the gateway\'s own no-answer and signed-out codes are told as such, not as a refusal (#5366)', async () => {
+    const w = world()
+    const id = await share(w)
+    await w.alice.shared.invite(id, ['bob@y.io'], 7)
+    const [invite] = await w.bob.shared.invites()
+    const revoked = (status: number, code: string) =>
+      told(new SharedTabs(refusing(w.alice.deps, `/invites/${invite.id}`, status, code)).revoke(invite.id))
+    for (const [status, code] of [[502, 'BACKEND_UNREACHABLE'], [504, 'BACKEND_TIMEOUT'], [502, 'AUTH_UNAVAILABLE']] as const) {
+      expect(await revoked(status, code)).toEqual({ code: 'BACKEND_UNAVAILABLE', message: 'Harness could not reach the backend. Try again in a moment.' })
+    }
+    expect(await revoked(401, 'NOT_SIGNED_IN')).toEqual({ code: 'NOT_SIGNED_IN', message: 'Not signed in. Sign in again with harness login.' })
+  })
+
+  // INVALID_TAB names a tab of the desk only on the roster PUT; the member, delete, move and invite routes name a shared
+  // tab with it, as the backend's own words do.
+  it('INVALID_TAB says a desk tab on the roster put, a shared tab elsewhere (#5366)', async () => {
+    const w = world()
+    expect(await told(new SharedTabs(refusing(w.alice.deps, '/roster', 400, 'INVALID_TAB')).share('tab-1', 'app')))
+      .toEqual({ code: 'INVALID_TAB', message: 'Choose a tab on your desk.' })
+    const id = await share(w)
+    expect(await told(new SharedTabs(refusing(w.alice.deps, '/members/u-bob', 400, 'INVALID_TAB')).removeMember(id, 'u-bob')))
+      .toEqual({ code: 'INVALID_TAB', message: 'Choose a shared tab.' })
+    expect(await told(new SharedTabs(refusing(w.alice.deps, `/shares/${id}`, 400, 'INVALID_TAB')).stop(id)))
+      .toEqual({ code: 'INVALID_TAB', message: 'Choose a shared tab.' })
+  })
+
+  // Another machine's refusal is its daemon's words: only its code crosses, and this computer's table words it (#5378).
+  it('a forwarded add or removal the other machine refused is told in this computer\'s words, by its code (#5378)', async () => {
+    const w = world()
+    const id = await joined(w)
+    const laptop = w.make('m8-bob', 'u-bob', 'bob@y.io')
+    await laptop.shared.pinChanged(id)
+    await w.net.settle()
+    await w.bob.shared.addHarness(id, harnessOf(laptop, 'web'))
+    await w.net.settle()
+    await w.bob.shared.refresh()
+    await w.net.settle()
+    expect(agents(roster(w.bob, id))).toContain('m8-bob/web')
+    const asks = [() => w.bob.shared.addHarness(id, harnessOf(laptop, 'api')), () => w.bob.shared.removeHarness(id, 'm8-bob', 'web')]
+    for (const ask of asks) {
+      for (const [code, seen] of [
+        ['NOT_SHARED', { code: 'NOT_SHARED', message: 'This computer holds no such shared tab.' }],
+        ['ODD', { code: 'ODD', message: 'That computer refused it.' }],
+        ['words <b>', { code: 'REFUSED', message: 'That computer refused it.' }],
+        [OUTSIDE, { code: 'REFUSED', message: 'That computer refused it.' }],
+      ] as const) {
+        w.bob.answer = async () => ({ error: { code, message: OUTSIDE } })
+        expect(await told(ask()), code.slice(0, 20)).toEqual(seen)
+      }
+    }
+  })
+
+  it('a roster refusal from another machine is noticed by a code alone (#5366)', async () => {
+    const w = world()
+    w.alice.panes.set('tab-1', Array.from({ length: ROSTER_LIMITS.harnesses - 1 }, (_, i) => ({ machineId: w.alice.id, agentId: `a${i}`, name: `a${i}`, engine: 'codex' })))
+    const id = await added(w, 'api')
+    // Alice refuses Bob's add, as at the harness limit, but in words, as another daemon could.
+    const seal = w.alice.key.seal.bind(w.alice.key)
+    vi.spyOn(w.alice.key, 'seal').mockImplementation((link, frame) => seal(link, frame.kind === 'roster_refused' ? { ...frame, error: OUTSIDE } : frame))
+    await w.bob.shared.addHarness(id, harnessOf(w.bob, 'more'))
+    await w.net.settle()
+    const notices = readAll(w.bob.shared)
+    expect(notices).toEqual([{ id: expect.any(String), sharedTabId: id, kind: 'refused', error: 'REFUSED', machineId: w.bob.id, agentId: 'more', at: expect.any(String) }])
+    expect(JSON.stringify(notices)).not.toContain('OUTSIDE-WORDS-5366')
   })
 })

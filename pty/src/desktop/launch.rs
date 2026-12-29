@@ -1,4 +1,4 @@
-//! The launch path: `Harness.exe [--wait-pid <pid>] [<link>...]` starts `app\<current>\harness-desktop.exe` from its
+//! The launch path: `Tim.exe [--wait-pid <pid>] [<link>...]` starts `app\<current>\harness-desktop.exe` from its
 //! version folder with the same arguments, records the start and exits. rollback.rs decides when to go back;
 //! an install-scoped OS guard serializes its history with folder replacement. Diagnostics go to `launch.log`
 //! beside the launcher, kept to [LOG_MAX_BYTES].
@@ -15,7 +15,7 @@ use super::pointer::{self, CURRENT, PREVIOUS};
 use super::rollback::{self, Choice, LaunchHistory, Looked, Record, Start};
 use super::system::System;
 use super::{APP_DIR, APP_EXE, EXIT_BROKEN, EXIT_FAILED, EXIT_OK, EXIT_SPAWN};
-use super::{LAUNCHER_EXE, registry};
+use super::registry;
 
 pub const LOG: &str = "launch.log";
 pub const STATE: &str = "launch-state.json";
@@ -36,7 +36,8 @@ pub fn log(root: &Path, message: &str) {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let prefix = format!("{seconds} Harness.exe: ");
+    // Tim.exe, or Harness.exe in an install from before Tim: the log is beside it either way.
+    let prefix = format!("{seconds} launcher: ");
     let budget = LOG_MAX_BYTES as usize / 2 - prefix.len() - 4;
     let mut from = message.len().saturating_sub(budget);
     while !message.is_char_boundary(from) {
@@ -108,7 +109,7 @@ impl HistoryGuard {
                     if left.is_zero() {
                         return Err(io::Error::new(
                             io::ErrorKind::TimedOut,
-                            "another Harness launch or install is still finishing. Try again",
+                            "another Tim launch or install is still finishing. Try again",
                         ));
                     }
                     std::thread::sleep(left.min(Duration::from_millis(50)));
@@ -184,7 +185,7 @@ pub fn look(root: &Path, state: &State, system: &mut impl System) -> LaunchHisto
 
 /// The `harness://` key names this launcher; rewritten when it names anything else. One registry read when it does.
 pub fn heal_protocol_key(root: &Path, registry_root: &str, system: &mut impl System) {
-    let launcher = root.join(LAUNCHER_EXE);
+    let launcher = super::launcher_in(root);
     let want = registry::open_command(&launcher);
     let key = registry::protocol_command_key(registry::SCHEME);
     if system.read_value(registry_root, &key, "").as_deref() == Some(want.as_os_str()) {
@@ -242,7 +243,7 @@ pub(super) fn wait_for_replaced(
     system: &mut impl System,
 ) -> Result<(), String> {
     if let Some(pid) = wait_pid {
-        system.wait_for_exit(pid, WAIT_FOR_REPLACED).map_err(|error| format!("could not wait for previous Harness process {pid}: {error}. Close Harness and try again"))?;
+        system.wait_for_exit(pid, WAIT_FOR_REPLACED).map_err(|error| format!("could not wait for previous Tim process {pid}: {error}. Close Tim and try again"))?;
     }
     Ok(())
 }
@@ -256,7 +257,7 @@ pub(super) fn wait_before_launch(
         Ok(()) => true,
         Err(reason) => {
             log(root, &reason);
-            system.say(&format!("Harness could not start: {reason}."));
+            system.say(&format!("Tim could not start: {reason}."));
             false
         }
     }
@@ -265,10 +266,10 @@ pub(super) fn wait_before_launch(
 /// B's fallback warning belongs to this install for either a launcher or app child.
 #[cfg(any(windows, test))]
 pub(super) fn start_warning(exe: &Path, dir: &Path, warning: &str) {
-    let root = if exe
-        .file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case(LAUNCHER_EXE))
-    {
+    let root = if exe.file_name().is_some_and(|name| {
+        name.eq_ignore_ascii_case(super::NAMES.launcher)
+            || name.eq_ignore_ascii_case(super::LEGACY.launcher)
+    }) {
         dir
     } else {
         dir.parent().and_then(Path::parent).unwrap_or(dir)
@@ -279,7 +280,7 @@ pub(super) fn start_warning(exe: &Path, dir: &Path, warning: &str) {
 fn broken(root: &Path, reason: &str, system: &mut impl System) -> i32 {
     log(root, reason);
     system.say(&format!(
-        "Harness cannot start: {reason}. Download Harness again and open it to repair it."
+        "Tim cannot start: {reason}. Download Tim again and open it to repair it."
     ));
     EXIT_BROKEN
 }
@@ -289,7 +290,7 @@ pub fn run(root: &Path, wait_pid: Option<u32>, args: &[OsString], system: &mut i
     if !wait_before_launch(root, wait_pid, system) {
         return EXIT_FAILED;
     }
-    run_after_wait(root, args, None, system)
+    run_after_wait(root, args, None, true, system)
 }
 
 fn go_back(root: &Path, to: &str, guard: &HistoryGuard) -> io::Result<()> {
@@ -300,10 +301,13 @@ fn go_back(root: &Path, to: &str, guard: &HistoryGuard) -> io::Result<()> {
 
 /// Dispatch and public run have already waited. Acquire once before healing and
 /// keep the history/folder decision protected through spawn and recording.
+/// Without [count_start] the start is not recorded: one that proves nothing about
+/// the version (a legacy app mid-move hands it to Tim, legacy.rs) never rolls it back.
 pub(super) fn run_after_wait(
     root: &Path,
     args: &[OsString],
     heal_registry: Option<&str>,
+    count_start: bool,
     system: &mut impl System,
 ) -> i32 {
     if matches!(fs::metadata(root), Err(error) if error.kind() == io::ErrorKind::NotFound) {
@@ -318,7 +322,7 @@ pub(super) fn run_after_wait(
         Err(error) => {
             let reason = format!("could not coordinate this launch: {error}");
             log(root, &reason);
-            system.say(&format!("Harness could not start: {reason}."));
+            system.say(&format!("Tim could not start: {reason}."));
             return EXIT_FAILED;
         }
     };
@@ -351,7 +355,7 @@ pub(super) fn run_after_wait(
                 return match system.start_app(&exe, &dir, args) {
                     Ok((pid, created)) => {
                         log(root, &format!("started {version} (process {pid})"));
-                        if record != Record::Keep {
+                        if count_start && record != Record::Keep {
                             let start = Start {
                                 version,
                                 at_ms: history.now_ms,
@@ -367,7 +371,7 @@ pub(super) fn run_after_wait(
                     }
                     Err(error) => {
                         log(root, &format!("could not start {}: {error}", exe.display()));
-                        system.say(&format!("Harness could not start: {error}."));
+                        system.say(&format!("Tim could not start: {error}."));
                         EXIT_SPAWN
                     }
                 };
@@ -442,12 +446,12 @@ mod tests {
             );
             assert!(system.started.is_empty());
             assert_eq!(system.waited, vec![77]);
-            assert!(system.said[0].contains("Close Harness and try again"));
+            assert!(system.said[0].contains("Close Tim and try again"));
         }
         assert!(
             fs::read_to_string(dir.path().join(LOG))
                 .unwrap()
-                .contains("could not wait for previous Harness process 77")
+                .contains("could not wait for previous Tim process 77")
         );
     }
 
@@ -457,7 +461,7 @@ mod tests {
         let mut system = Fake::default();
         assert_eq!(run(dir.path(), None, &[], &mut system), EXIT_BROKEN);
         assert!(
-            system.said[0].contains("Download Harness again"),
+            system.said[0].contains("Download Tim again"),
             "{:?}",
             system.said
         );
@@ -507,7 +511,7 @@ mod tests {
             "{}",
             text.len()
         );
-        assert!(text.starts_with('x') && text.ends_with("Harness.exe: the newest line\n"));
+        assert!(text.starts_with('x') && text.ends_with("launcher: the newest line\n"));
     }
 
     #[test]
@@ -521,7 +525,7 @@ mod tests {
         log(dir.path(), "afterwards");
         let text = fs::read_to_string(dir.path().join(LOG)).unwrap();
         assert!(text.len() as u64 <= LOG_MAX_BYTES, "{}", text.len());
-        assert!(text.contains(" newest\n") && text.ends_with("Harness.exe: afterwards\n"));
+        assert!(text.contains(" newest\n") && text.ends_with("launcher: afterwards\n"));
     }
     #[test]
     fn start_warnings_stay_beside_the_launcher_for_both_child_kinds() {
@@ -529,10 +533,16 @@ mod tests {
         let root = dir.path().join("Harness");
         let app = root.join("app/1.2.3");
         fs::create_dir_all(&app).unwrap();
-        start_warning(&root.join(LAUNCHER_EXE), &root, "launcher fallback");
+        start_warning(&root.join(crate::desktop::NAMES.launcher), &root, "launcher fallback");
+        start_warning(
+            &root.join(crate::desktop::LEGACY.launcher),
+            &root,
+            "legacy launcher fallback",
+        );
         start_warning(&app.join(APP_EXE), &app, "app fallback");
         let text = fs::read_to_string(root.join(LOG)).unwrap();
         assert!(text.contains("launcher fallback") && text.contains("app fallback"));
+        assert!(text.contains("legacy launcher fallback"));
         assert!(!dir.path().join(LOG).exists());
         assert!(!app.join(LOG).exists());
     }

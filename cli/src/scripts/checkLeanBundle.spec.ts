@@ -63,8 +63,8 @@ describe('check-lean-bundle.mjs', () => {
 
   it('is run by both upload scripts on the cli.js they upload, with or without --no-build, before anything is uploaded', () => {
     for (const [name, call, upload] of [
-      ['upload-cli.sh', 'node "$ADAPTER_DIR/scripts/check-lean-bundle.mjs" "$CLI"', 'gcs_refuse_republish "gs://'],
-      ['publish-cli-staging.sh', 'node "$ROOT/scripts/check-lean-bundle.mjs" "$CLI"', 'gcloud storage cp'],
+      ['upload-cli.sh', 'node "$ADAPTER_DIR/scripts/check-lean-bundle.mjs" "$CLI"', 'python3 -I "$PUT_ONCE"'],
+      ['publish-cli-staging.sh', 'node "$ROOT/scripts/check-lean-bundle.mjs" "$CLI"', 'python3 -I "$ROOT/../scripts/gcs_put_once.py"'],
     ]) {
       const source = readFileSync(join(process.cwd(), 'scripts', name), 'utf8')
       const at = source.indexOf(call)

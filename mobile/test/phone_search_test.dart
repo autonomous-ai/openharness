@@ -706,7 +706,7 @@ void main() {
       // The empty box says what it searches.
       expect(find.text(kPhoneSearchHint), findsOneWidget);
       // One flat list: nothing is asking, so no `needs you` heading, and no folder headings.
-      expect(find.text('needs you'), findsNothing);
+      expect(find.widgetWithText(FindHeader, 'needs you'), findsNothing);
       // ⚠️ Agents only in a plain query — the desktop lists no machine or project
       // row either until `@` or `#` asks for one. A `Machine · …` line here would
       // be the phone inventing a row the desktop has never had.
@@ -995,9 +995,8 @@ void main() {
       await tester.pumpWidget(_findOver(app));
       await tester.pump();
 
-      // `paused` would promise a resume the machine can only refuse.
+      // One word, resumable or not (#6169): the row takes no tap.
       expect(_state('stopped'), findsOneWidget);
-      expect(_state('paused'), findsNothing);
       final blank = _agentRows(app)
           .firstWhere((row) => row.entry!.agent.id == 'blank');
       expect(blank.entry!.isOpenable, isFalse);
@@ -1023,9 +1022,8 @@ void main() {
       await tester.pump();
 
       // The desktop's `canPauseAndResume`: a current daemon resumes every engine, some as a new
-      // conversation, so the row is paused work a tap brings back.
-      expect(_state('paused'), findsOneWidget);
-      expect(_state('stopped'), findsNothing);
+      // conversation, so the row is stopped work a tap brings back.
+      expect(_state('stopped'), findsOneWidget);
       expect(_agentRows(app).single.entry!.isOpenable, isTrue);
       await tester.pump(const Duration(milliseconds: 100));
     });
@@ -1041,9 +1039,9 @@ void main() {
       await tester.pumpWidget(_findOver(app));
       await tester.pump();
 
-      // `paused` says a tap will bring it back; `exited` would say a tap does
+      // `stopped` is saved work a tap brings back; `exited` would say a tap does
       // nothing. The two must not be confused for each other.
-      expect(_state('paused'), findsOneWidget);
+      expect(_state('stopped'), findsOneWidget);
       expect(_state('exited'), findsNothing);
     });
   });
@@ -1465,7 +1463,7 @@ void main() {
       final was = {
         for (final id in ['3188', '2312', '9999']) id: top('work · $id'),
       };
-      expect(find.text('needs you'), findsNothing);
+      expect(find.widgetWithText(FindHeader, 'needs you'), findsNothing);
 
       // The bottom one starts asking, and another one does something new, while Find is open.
       _markWaiting(machine, '9999');
@@ -1474,7 +1472,7 @@ void main() {
       await tester.pump();
 
       // Nothing moved: no `needs you` pushed in above, and every row is where it was.
-      expect(find.text('needs you'), findsNothing);
+      expect(find.widgetWithText(FindHeader, 'needs you'), findsNothing);
       for (final MapEntry(key: id, value: dy) in was.entries) {
         expect(top('work · $id'), dy, reason: id);
       }

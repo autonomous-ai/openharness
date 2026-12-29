@@ -22,9 +22,6 @@ import { appEngineOps, scanAppModels } from '../lib/appModels.js'
 import { listClaudeCommands } from '../engines/claude/lists.js'
 import { CODEX_COMMANDS } from '../engines/codex/commandList.js'
 import { listOpencodeCommands } from '../engines/opencode/commandList.js'
-import { linkClaudeProfile } from '../lib/claudeProfiles.js'
-import { listClaudeProfiles, profileId } from '../lib/claudeHomes.js'
-import { defaultCodexHome, linkCodexProfile, listCodexProfiles } from '../lib/codexProfiles.js'
 import { createGridAccess, gridNamesLocal, reconcileGridAttach } from '../lib/gridAttach.js'
 import { deriveHarnessGridName, resetGridDeriveMemo, signedInGridEmail } from '../lib/gridDerive.js'
 import { ensureHarnessGrid } from '../lib/gridEnsure.js'
@@ -126,12 +123,12 @@ export function startModels(core: CoreApi, ports: CorePorts): ServiceRequests {
 
   // An agent's frame says what its grid's picture says (`grid.state`, and a `grid.note` when its model
   // will not answer). The picture changes on reads nobody waited for, so the frames of the agents whose
-  // annotation moved are pushed again — only those, and only when it moved — and the windows are pushed
-  // the list. In a process of its own the core reads the notes from what it is told
-  // (services/modelsProcess.ts) and the core API there has no agents to push: the core does that itself.
+  // annotation moved are pushed again — only those, and only when it moved. The windows are told nothing:
+  // a window learns of a change on its next ask. In a process of its own the core reads the notes from
+  // what it is told (services/modelsProcess.ts) and the core API there has no agents to push: the core
+  // does that itself.
   const announcedGrid = new Map<string, string>()
   onGridModelsChanged(() => {
-    core.clients.gridModelsChanged()
     const onGrid = core.agents.advertised().filter((s) => s.grid)
     const present = new Set(onGrid.map((s) => s.agentId))
     for (const agentId of [...announcedGrid.keys()]) if (!present.has(agentId)) announcedGrid.delete(agentId)
@@ -168,14 +165,6 @@ export function startModels(core: CoreApi, ports: CorePorts): ServiceRequests {
     gridLaunch: async (request) => answerGridLaunch(request, refreshApiFor(savedApis)),
     apiTarget: (request) => apiTargetAnswer(savedApis, request.connectionId, request.model),
     privateGridName,
-    // `grid_models_changed` to the windows: the same payload `grid_models_list` answers, built from the
-    // pictures as they stand — no read is started to build it, so a push never causes one. Each window
-    // gets it in the form it asked for (`gridModelsPayload`).
-    lists: async () => {
-      const gridName = await privateGridName()
-      const grids = await listAllGridModels(gridName, { refresh: false })
-      return { plain: gridModelsPayload(gridName, grids, false), rowState: gridModelsPayload(gridName, grids, true) }
-    },
     // Which of the owner's other computers have been reading offline — a label on the models only they
     // serve on a sleeping grid, never a removal (grid-reads-without-waking issue 03).
     machines: (body, computerId) => observeMachineList(body, computerId),
@@ -245,13 +234,13 @@ type LocalModelRequest = 'grid_fleet_models_list' | 'grid_fleet_model_download' 
 function modelsRequests(core: CoreApi, grid: GridSetUp, privateGridName: () => Promise<string | null>): ServiceRequests {
   // The Model Manager reads the grid it runs on through the same credential-less reader as every picker
   // (never `grid engines`, which carries the grid credential and so wakes a sleeping grid on every tick),
-  // and a start or stop it finishes makes every list read again — pushed to the window when it changes.
+  // and a start or stop it finishes makes every list read again on its next ask.
   const localModels = new LocalModels({
     stateDir: join(core.dataDir, 'local-models'),
     machineName: () => core.account.machineName(),
     inventory: gridInventory,
     servingNodes: gridServingNodes,
-    onChanged: () => { forgetGridModels(); core.clients.gridModelsChanged() },
+    onChanged: () => forgetGridModels(),
     // Models Ollama, LM Studio and llama.cpp downloaded here, found by the Model Manager's own scan (the
     // bundled harness), so the picker and that harness agree on what is here and what starts it.
     appModels: () => scanAppModels({ node: baseNode(process.execPath), packageDir: installedDsh(MODEL_MANAGER_ID)?.realDir ?? null, env: process.env }),
@@ -278,7 +267,6 @@ function modelsRequests(core: CoreApi, grid: GridSetUp, privateGridName: () => P
       if (list) {
         const snapshot = await localModels.list(gridName, payload.refresh === true || setup)
         const needed = !grid.setUp()
-        if (setup && !unready) core.clients.gridModelsChanged()
         return { ...snapshot, ...(needed ? { gridSetupNeeded: true } : {}), ...(unready ? { gridSetupError: unready } : {}) }
       }
       if (unready) return { error: unready }
@@ -310,11 +298,11 @@ function modelsRequests(core: CoreApi, grid: GridSetUp, privateGridName: () => P
       // on every connect) would spawn another `grid ls` for the same answer. Later askers share the one
       // in flight; each grid's reads are single-flight in `gridModels.ts`.
       //
-      // `rowState: true` — a window that draws row state gets offline labels as `unavailable` (and the
-      // socket pushes it the list's changes in that form); `wake: [name]` — a person pressed "Show
-      // models" / "Wake now", and the answer (with those sections "waking") comes back at once while the
-      // wake runs behind it (grid-reads-without-waking issue 03). A wake never joins a listing already
-      // out: that one was built before the wake began, and would not say "waking".
+      // `rowState: true` — a window that draws row state gets offline labels as `unavailable`;
+      // `wake: [name]` — a person pressed "Show models" / "Wake now", and the answer (with those sections
+      // "waking") comes back at once while the wake runs behind it (grid-reads-without-waking issue 03).
+      // A wake never joins a listing already out: that one was built before the wake began, and would not
+      // say "waking".
       const rowState = payload.rowState === true
       const wake = Array.isArray(payload.wake)
         ? payload.wake.filter((name): name is string => typeof name === 'string' && !!name.trim()).map((name) => name.trim()).slice(0, MAX_WAKES_PER_ASK)
@@ -401,9 +389,9 @@ function gridCommands(): ServiceRequests {
 }
 
 /**
- * What an agent can be launched on besides a model: the saved APIs and the Codex profiles, moved out of the
- * socket's switch (docs/design/2026-10-06-core-boundary-next.md, step 4). Its own function so the socket's
- * specs can serve it alone behind the gates.
+ * What an agent can be launched on besides a model: the saved APIs, moved out of the socket's switch
+ * (docs/design/2026-10-06-core-boundary-next.md, step 4). The folders linked by hand are the accounts service's
+ * (accounts/profileLists.ts, #5896). Its own function so the socket's specs can serve it alone behind the gates.
  */
 export function launchTargetRequests(core: CoreApi): ServiceRequests {
   // The saved APIs, a file in the data folder (lib/apiConnections.ts): read afresh on every request.
@@ -418,52 +406,6 @@ export function launchTargetRequests(core: CoreApi): ServiceRequests {
       if (payload.action === 'save') rememberSavedApis(apiConnections)
       return reply
     }),
-
-    // Which CODEX_HOME folders THIS machine can offer — answered here, on the machine in question, for
-    // the same reason `engines_probe` is: a Codex profile is a folder on disk, and a folder on a Mac means
-    // nothing on the Docker rig it was asked about instead.
-    codex_profiles_list: internalOnThrow('codex_profiles_list', (payload, asker) => {
-      if (!asker.owner) return { error: 'OWNER_REQUIRED' }
-      const observed = Array.isArray(payload.observedPaths)
-        ? payload.observedPaths.filter((p): p is string => typeof p === 'string')
-        : []
-      try {
-        const machineId = core.daemon.machineId(), defaultHome = defaultCodexHome()
-        // Each account's one id (the default's is shared with the machine report); the default is marked, as Claude's is.
-        return { profiles: listCodexProfiles(observed).map((p) => p.path === defaultHome
-          ? { ...p, id: profileId(machineId, 'codex', 'default'), default: true } : { ...p, id: profileId(machineId, 'codex', p.path) }) }
-      } catch {
-        return { error: 'CODEX_PROFILES_FAILED' }
-      }
-    }),
-
-    codex_profile_link: internalOnThrow('codex_profile_link', (payload, asker) => {
-      if (!asker.owner) return { error: 'OWNER_REQUIRED' }
-      const path = typeof payload.path === 'string' ? payload.path : ''
-      const result = linkCodexProfile(path)
-      if ('error' in result) return { error: result.error }
-      return { profile: result }
-    }),
-
-    // The Claude counterpart: CLAUDE_CONFIG_DIR folders, with their ids and labels.
-    // Paths and account names are the owner's alone, so a guest gets nothing.
-    claude_profiles_list: internalOnThrow('claude_profiles_list', (payload, asker) => {
-      if (!asker.owner) return { error: 'OWNER_REQUIRED' }
-      const observed = Array.isArray(payload.observedPaths)
-        ? payload.observedPaths.filter((p): p is string => typeof p === 'string')
-        : []
-      try {
-        return { profiles: listClaudeProfiles(observed, { machineId: core.daemon.machineId() }) }
-      } catch {
-        return { error: 'CLAUDE_PROFILES_FAILED' }
-      }
-    }),
-
-    claude_profile_link: internalOnThrow('claude_profile_link', (payload, asker) => {
-      if (!asker.owner) return { error: 'OWNER_REQUIRED' }
-      return linkClaudeProfile(typeof payload.path === 'string' ? payload.path : '', core.daemon.machineId())
-    }),
-
   }
 }
 

@@ -29,8 +29,9 @@ export interface Run {
   /** The throwaway root it runs under; its pid file and tmux socket are found there. */
   readonly root: string
   readonly label: string
-  /** When it was started, ms. */
-  readonly started: number
+  /** Its pid file as it was just before the run started, null when there was none: a file still as it was is the
+   *  test's own, not the run's. */
+  readonly pidFileBefore: PidFileSeen | null
   /** When its own process started, ms, as `ps` gives it (NaN when unread): what its daemon's start is measured from. */
   readonly leaderStarted: number
   /** Settles when the run's own process has exited, with its status. */
@@ -68,23 +69,29 @@ export function processTree(table: readonly ProcessRow[], roots: Iterable<number
   return table.filter((row) => tree.has(row.pid))
 }
 
-/** The lines `ps -p` prints of [columns] for each of [pids] still running: never of a process not asked of. */
-function psLines(pids: readonly number[], columns: string): string[] {
-  if (pids.length === 0) return []
-  // It exits 1 once none of them runs: what it printed is read whatever its status. C's dates, so every read prints a
-  // start alike and Date reads it.
+/** The lines `ps -p` prints of [columns] for each of [pids] still running, never of a process not asked of, and whether
+ *  the read itself failed: ps could not start, ran out of time or was killed, or refused it, saying why. */
+function psRead(pids: readonly number[], columns: string): { lines: string[]; failed: boolean } {
+  if (pids.length === 0) return { lines: [], failed: false }
+  // It exits 1 once none of them runs, saying nothing: what it printed is read whatever its status. C's dates, so every
+  // read prints a start alike and Date reads it.
   const listed = spawnSync('ps', ['-ww', '-o', columns, '-p', pids.join(',')],
     { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' }, maxBuffer: 64 * 1024 * 1024, timeout: 10_000 })
-  return String(listed.stdout ?? '').split('\n')
+  const refused = listed.status !== 0 && String(listed.stderr ?? '').trim() !== ''
+  return { lines: String(listed.stdout ?? '').split('\n'), failed: listed.status === null || refused }
 }
 
+const psLines = (pids: readonly number[], columns: string): string[] => psRead(pids, columns).lines
+
+/** The field after the pid on each of [lines], by pid. */
+const fieldsOf = (lines: readonly string[]): Map<number, string> => new Map(lines.flatMap((line) => {
+  const match = /^\s*(\d+)\s+(.*?)\s*$/.exec(line)
+  return match ? [[Number(match[1]), match[2]!] as const] : []
+}))
+
 /** [field] of each of [pids] still running, by pid, as `ps -p` prints it. */
-function psOf(pids: readonly number[], field: 'command' | 'comm' | 'lstart' | 'tpgid'): Map<number, string> {
-  return new Map(psLines(pids, `pid=,${field}=`).flatMap((line) => {
-    const match = /^\s*(\d+)\s+(.*?)\s*$/.exec(line)
-    return match ? [[Number(match[1]), match[2]!] as const] : []
-  }))
-}
+const psOf = (pids: readonly number[], field: 'command' | 'comm' | 'lstart' | 'tpgid'): Map<number, string> =>
+  fieldsOf(psLines(pids, `pid=,${field}=`))
 
 /** The command line of each of [pids], processes of the test's own tree. */
 export const commandLines = (pids: readonly number[]): Map<number, string> => psOf(pids, 'command')
@@ -148,15 +155,37 @@ const described = (pids: readonly number[]): string[] => {
  *  removal's own retries (removeRoot.ts, about half a second) were not enough under load (#5028). */
 export const PANES_END_MS = 5_000
 
+/** A zombie's state, or Linux's for one its parent is reaping: X, x on older kernels (lib/processEvidence.ts). macOS's
+ *  first letter is never an X. */
+const ENDED_STATE = /^[ZXx]/
+
+/** Those of [pids] still running: alive by kill -0, then printed by one `ps` read, for the pids kill -0 keeps, with a
+ *  state other than a zombie's or a dead one's. A zombie has exited, yet answers kill -0 until its parent reaps it, and in
+ *  a container with no init (the Codex hook trust workflow's, whose pid 1 is the npx that runs vitest) nobody ever does
+ *  (#5584). A pid ps does not print, or shows dead, has ended, whatever kill -0 said: it was reaped between the two, and
+ *  counted as running it failed a teardown that had already seen it end (#5629). Only when the read itself failed does a
+ *  pid keep kill -0's answer. */
+export function running(pids: readonly number[]): number[] {
+  const live = pids.filter(alive)
+  const read = psRead(live, 'pid=,stat=')
+  const states = fieldsOf(read.lines)
+  return live.filter((pid) => {
+    const state = states.get(pid)
+    return state === undefined ? read.failed : !ENDED_STATE.test(state)
+  })
+}
+
 /**
- * Returns once every one of [pids] has ended, and fails naming those still alive after PANES_END_MS. kill-server returns
- * before its panes' processes have exited, and a zsh among them writes its history into its home as it ends: a removal
- * of that home meanwhile lost with ENOTEMPTY, failing a passing test in its teardown (#5028).
+ * Returns once every one of [pids] has ended, and fails naming those still running after PANES_END_MS. kill-server
+ * returns before its panes' processes have exited, and a zsh among them writes its history into its home as it ends: a
+ * removal of that home meanwhile lost with ENOTEMPTY, failing a passing test in its teardown (#5028). A zombie counts as
+ * ended: it has exited, so it writes nothing more (#5584). So does a pid reaped while it is checked: once ended, a pane
+ * never counts as running again on the check after (#5629).
  */
 export async function panesEnded(pids: readonly number[]): Promise<void> {
   const deadline = Date.now() + PANES_END_MS
-  while (pids.some(alive) && Date.now() < deadline) await sleep(50)
-  const left = pids.filter(alive)
+  while (running(pids).length && Date.now() < deadline) await sleep(50)
+  const left = running(pids)
   if (left.length) throw new Error(`tmux panes still running ${PANES_END_MS} ms after kill-server: ${described(left).join('; ')}`)
 }
 
@@ -175,12 +204,12 @@ export class SpawnedRuns {
 
   /** Start `node [argv]` as the leader of a new process group, under [root]. */
   start(root: string, argv: string[], options: { env?: NodeJS.ProcessEnv; cwd?: string; label?: string } = {}): Run {
-    const started = Date.now()
+    const pidFileBefore = pidFileOf(root)
     const child = spawn(process.execPath, argv, { cwd: options.cwd, env: options.env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
     // Read before returning to the event loop: Node cannot have reaped the child yet, so `ps` still lists it.
     const leaderStarted = child.pid === undefined ? Number.NaN : Date.parse(startTimes([child.pid]).get(child.pid) ?? '')
     const run: Run = {
-      child, pgid: child.pid ?? -1, root, label: options.label ?? argv.join(' ').slice(0, 120), started, leaderStarted,
+      child, pgid: child.pid ?? -1, root, label: options.label ?? argv.join(' ').slice(0, 120), pidFileBefore, leaderStarted,
       exited: new Promise((resolve) => child.once('exit', (code) => resolve(code))),
       stdout: '', stderr: '',
     }
@@ -285,29 +314,36 @@ function groupIsOurs(run: Run, table: ProcessRow[]): boolean {
   return run.pgid > 1 && !(exited(run) && table.some((row) => row.pid === run.pgid))
 }
 
-function readPid(file: string): number | null {
-  try {
-    const pid = Number.parseInt(readFileSync(file, 'utf8').trim(), 10)
-    return Number.isSafeInteger(pid) && pid > 1 ? pid : null
-  } catch { return null }
+function pidIn(text: string): number | null {
+  const pid = Number.parseInt(text.trim(), 10)
+  return Number.isSafeInteger(pid) && pid > 1 ? pid : null
+}
+
+/** A pid file as seen: when it was last written, ms, and what it says. */
+export interface PidFileSeen { written: number; text: string }
+
+/** The pid file under [root], as it is now; null when there is none. */
+export function pidFileOf(root: string): PidFileSeen | null {
+  const file = join(root, 'data', 'adapter.pid')
+  try { return { written: statSync(file).mtimeMs, text: readFileSync(file, 'utf8') } } catch { return null }
 }
 
 /**
- * The daemon [run]'s pid file names, when the file was written in the run's time, while that pid is still the process
- * it was written for: started no sooner than the run's own process, and no later than the file was written. Both start
- * times come from `ps`, like with like: Linux's lstart is the boot time truncated to the second plus the process's age,
- * truncated again, so it can name the second before the one the wall clock was in, and compared with `run.started` it
- * would reject the run's real daemon.
- * A file a test wrote before the run names a process of its own, and a pid file can outlive its process, the number
- * somebody else's by then: of that process its start time alone is read.
+ * The daemon [run]'s pid file names, when the run wrote the file, while that pid is still the process it was written
+ * for: started no sooner than the run's own process, and no later than the file was written.
+ * A file a test wrote before the run names a process of its own: told by the file itself, never by a clock, as a
+ * file's mtime and `Date.now()` disagree within a millisecond (#5527).
+ * Both start times come from `ps`, like with like: Linux's lstart is the boot time truncated to the second plus the
+ * process's age, truncated again, so it can name the second before the one the wall clock was in.
+ * A pid file can outlive its process, the number somebody else's by then: of that process its start time alone is read.
  */
 function daemonOf(run: Run, table: readonly ProcessRow[]): number | undefined {
-  const file = join(run.root, 'data', 'adapter.pid')
-  const written = statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Number.NaN
-  const pid = readPid(file)
-  if (!(written >= run.started) || pid === null || !table.some((row) => row.pid === pid)) return undefined
+  const now = pidFileOf(run.root)
+  if (now === null || (now.written === run.pidFileBefore?.written && now.text === run.pidFileBefore.text)) return undefined
+  const pid = pidIn(now.text)
+  if (pid === null || !table.some((row) => row.pid === pid)) return undefined
   const started = Date.parse(startTimes([pid]).get(pid) ?? '')
-  return started >= run.leaderStarted && started <= written ? pid : undefined
+  return started >= run.leaderStarted && started <= now.written ? pid : undefined
 }
 
 /** The socket a tmux server started by a run would listen on: the run's TMUX_TMPDIR is its root. */

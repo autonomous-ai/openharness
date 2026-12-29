@@ -102,7 +102,7 @@ Agent traffic never interrupts the person. Harness alerts only when the rate lim
 ```
 harness send <name>[,<name>…] "text"      # or --text-file PATH, a file in the temporary folder
 harness send                              # every harness of the account, by tab, the rules, your last messages
-harness send <name> --fyi "text"          # news no one must act on now: it waits for their next tool call
+harness send <name> --fyi "text"          # news no one must act on now: it starts no turn of theirs
 harness send <name> "text" --file PATH    # and one file, from the temporary folder (Files, below)
 ```
 
@@ -177,6 +177,15 @@ message to it waited "for its next tool call" for an hour while it read them wit
 the hook and a typed prompt never give it again, and a restart does not replay an hour of them. A message that has
 waited ten minutes on a working agent's hook stops promising the next tool call and says it may have started
 before Agent Messages, that it reads them with `harness send`, and that restarting it gives them at once.
+
+Only Claude Code and Codex have that hook (`inbox` in their hook contracts). A working Antigravity (`agy`) is typed into
+at once all the same, because it queues what is typed while it works, and it reads the message at its next step, or when
+its turn ends where Harness can't send it sooner ([when](../in-flight-agent-input.md#engine-behavior)). While something
+holds the typing, its sender reads what: a dialog (`PANE_DIALOG`), someone typing (`PANE_DRAFT`), else that it waits to
+be written (`PANE_WRITE_WAITING`). A message to any other engine's working agent is typed once its turn ends, so its
+sender reads that (`AGENT_IN_TURN`), however long it waits. News to an agent without the hook arrives only when it lists
+its messages (`NEWS_UNTIL_READ`). When its turn is over but its prompt can't be read, the sender
+reads that the message arrives when the agent reads its messages (`PROMPT_UNREAD`).
 
 So that a reply never waits on a permission question, the daemon allows `harness send` in each engine's own
 rules when it installs the messages hook: `Bash(harness send:*)` in Claude Code's `permissions.allow`, beside
@@ -273,9 +282,20 @@ its own directory and its own setting too (a hand-over to a computer with it off
 computer"), and holds its deliveries until it has read the directory. Only another of the owner's machines hands a
 message over (`deliver`), never a process on this one. The sending computer is the relay's record of who asked
 (`Asker.machine`), never the request's own `machineId`: a request that names another is refused, `That request did
-not come from the computer it names.`; the same holds for a file's chunks, keys, and `tell`, `started` and `handed`
-from another computer. A message between two tabs is logged under each end's tabs, marked `to <tab>` or `from <tab>`,
-never twice in one tab, and the recipient reads which tab it came from.
+not come from the computer it names.`; the same holds for a file's chunks, keys, and `tell`, `started`,
+`starter_stopped`, `children_live`, `keep_children { from }` and `handed` from another computer; `children_live` and
+`keep_children { from }` are refused from a pane here too (`REMOTE_ONLY`). Closing an agent that started harnesses
+(#5704) adds two requests for the person's own CLI, windows and phone, taken as every request is from whatever may
+control this computer: any process on it counts, an agent's pane here among them, and a device or an observer is
+refused (`OWNER_REQUIRED`). A guest's never reaches the service: the core's guest policy refuses every `agent_messages`
+of a guest with `GUEST_NOT_ALLOWED` (`core/guestPolicy.ts`), and the clients read exactly that code as nothing to count,
+so a guest's close goes as before, with no warning. That is safe: a guest may close only a harness it started, and that
+harness runs as the guest's own user with no Harness token, so it starts no harnesses. The two requests are
+`children`, how many live harnesses the agents started here and on each other computer,
+less those the same close closes (`closing`, 128 at most: a tab's on the Desktop, the agent alone on the phone and the
+CLI), which no computer is asked about, and `keep_children`, Only's keep or, with `keep: false`, Close all's drop. A
+message between two tabs is logged under each end's tabs, marked `to <tab>` or `from <tab>`, never twice in one tab,
+and the recipient reads which tab it came from.
 
 An older computer, whose `who` answer carries no account mark, takes a message only inside a tab it shares with the
 sender; outside one the sender refuses first with `Update Harness on <computer>.` `show` by name reaches it, as
@@ -291,11 +311,17 @@ computer that refused it) and `too_old`.
 
 Each recipient's daemon owns its delivery. A message for an agent on another machine is handed to that
 machine's daemon over the existing paired E2EE relay (`agent_messages` in the
-application-frame sets); the sender's daemon keeps it in an outbox until that machine takes it, and asks it later
-what became of it.
+application-frame sets); the sender's daemon keeps it in an outbox until that machine takes it. The receiving
+daemon then tells the sender each time the delivery moves (`status_changed`), and says in its answers that it does
+(`pushes`). The sender asks what became of it once as it wakes and then every 15 minutes, in case a push was lost;
+a daemon from before the push is asked every 15 s, and about a message 7 days old only every 15 minutes, which
+reads "Waiting on <machine>; its Harness is too old to end this message. Update it." On another account's computer
+it reads "Waiting on <owner>'s computer; its Harness is too old to end this message.": that computer is its owner's
+to update.
 
-A delivery waits in the recipient daemon's `agent-messages/` state until it is delivered. **It never
-expires** and is never dropped. Two routes race for it, and an atomic rename decides which one takes it:
+A delivery waits in the recipient daemon's `agent-messages/` state until it is delivered. **It fails at 7 days**
+(`EXPIRED`), saying why it waited, and is never dropped. Two routes race for it, and an atomic rename decides which
+one takes it:
 
 1. **The messages hook, while the agent works.** Claude Code 2.1.296 and Codex 0.162.1 both accept
    `hookSpecificOutput.additionalContext` from a PostToolUse hook and add it to the model's context before
@@ -303,14 +329,14 @@ expires** and is never dropped. Two routes race for it, and an atomic rename dec
    it and prints it. No keystroke touches the pane, so a draft or an open permission dialog is never at risk,
    and the text does not arrive as the person's.
 2. **A typed prompt, when the agent is idle.** A hook only fires on a tool call, so an idle agent is woken by
-   the core's existing team delivery: written only into an empty composer, never over a draft, a dialog or
-   a running turn (`teamHold`), never pressed Enter on twice. The service reclaims the inbox file before it
-   says the delivery may be written, so the two routes never both deliver. A refusal that proves nothing was
-   typed (the agent is working, a draft, a dialog) puts the file back for the hook; one that may have left text
+   the core's existing team delivery: written only into an empty composer, never over a draft or a
+   dialog, nor into a running turn unless the engine takes typing mid-turn (`teamHold`), never pressed Enter
+   on twice. The service reclaims the inbox file before it says the delivery may be written, so the two routes
+   never both deliver. A refusal that proves nothing was typed (the agent is working, a draft, a dialog, a Stop) puts the file back for the hook; one that may have left text
    (`enter_withheld`, `paste_failed`) ends the delivery there: `enter_withheld` as failed, since the text waits
 unsent in the agent's input box (Enter in its pane sends it), the other as delivered but unconfirmed. The core holds a delivery behind a running turn
-   until the turn ends: one it has held 20 s is parked, given back to the hook and no longer writable. A
-   restart, or a new core, gives every attempt in flight back to the hook.
+   until the turn ends, where the engine is typed into between turns only: one it has held 20 s is parked, given
+   back to the hook and no longer writable. A restart, or a new core, gives every attempt in flight back to the hook.
 
 The hook is the daemon's own command, apart from the core's `notify.mjs`, which stays free of model-visible output
 (#684, `coreIsolation.spec.ts`). The daemon writes its script into `~/.harness/agent-messages/hook.mjs` rather than
@@ -326,8 +352,23 @@ and a pane number tmux gives out again is another's. A stopped harness's files a
 returns; a start sweeps old files nothing waits on.
 
 States: **queued**, **delivered** (claimed by the hook, or typed; "unconfirmed" when the core could not say),
-**failed** (the recipient left the tab, or Agent Messages were turned off on its computer), each with the time, the
-route and a reason.
+**failed** (the recipient left the tab, Agent Messages were turned off on its computer, or it waited 7 days), each
+with the time, the route and a reason. The recipient's computer writes each reason beside its code, one of a closed
+list both computers share (`DELIVERY_CODES`), and the sender shows its own line for that code, the same words; it
+never shows another computer's words. A code outside the list reads "That computer refused it." when failed and
+nothing while it waits, and a status with no code, an older computer's, shows no reason (#5446, #5463).
+
+A message ends at 7 days on the machine that holds it. The recipient's daemon fails a delivery still queued 7 days
+after it took it, and the sender's fails a text message still in its outbox 7 days after it was sent (its receiver
+never came back): both `EXPIRED`, reading "Not delivered in 7 days: <why it waited>.", the first clause of the reason
+it waited, or just "Not delivered in 7 days." when that is no words for a person (a code, news); another computer's
+`EXPIRED` reads the same line, its days from the limit, never the shared-tab invitation's. The sender never ends
+a message it handed over, which the receiver may still type. A receiver asked about an id it does not hold as a
+message from the asker (its history let it go, or it never came) answers `failed`, `EXPIRED`, with no recipient and
+no reason, the same whether it holds another sender's message by that id or none; the sender then ends its
+recipients there still queued, reading "Not delivered: <machine> no longer holds it". A daemon reads at most 20
+pushes in 10 s from one machine; past that a push is not read, and that machine is asked within 15 s for what it
+said.
 
 A delivery no tab carries any more (Agent Messages turned off on the recipient's computer, or the two no longer
 share a tab) is held for 5 minutes before it fails: out of the hook's reach and never typed, so off still means
@@ -355,6 +396,8 @@ Files (below; MB means MiB):
 | A receiver whose disk is full | — | `DISK_FULL` |
 | Files arriving on one machine | 30 from one harness, 500 in all | `RATE_LIMITED`, sent again later |
 | A shared tab's relay | 10 file frames per 1.1 s per tab, a computer's chunks and its replies together; 4 chunks in flight per tab | none: paced |
+| A message not delivered | 7 days | `EXPIRED`, with why it waited |
+| A message its receiver no longer holds | — | `EXPIRED` ("Not delivered: <machine> no longer holds it") |
 | A file not delivered | 7 days | `FILE_EXPIRED`, the spool copy deleted |
 | A file damaged on the way | sent again once | `FILE_CORRUPT` |
 | A receiver without files | — | `FILE_UNSUPPORTED` ("update Harness on <machine name>"; another account's: "<owner>'s computer's Harness cannot take files") |

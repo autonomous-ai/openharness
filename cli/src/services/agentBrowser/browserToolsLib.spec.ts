@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error — the tool server's helpers are plain ESM, run by Node inside the browser's container.
-import { answer, connectWithRetry, roleSnapshot, setWindow, withTimeout } from '../../../assets/browser/browser-tools-lib.mjs'
+import { answer, connectWithRetry, roleSnapshot, setWindow, windowWithin, withTimeout } from '../../../assets/browser/browser-tools-lib.mjs'
 
 describe('roleSnapshot', () => {
   it('gives each interactive line a ref', () => {
@@ -90,12 +90,66 @@ describe('answer', () => {
   })
 })
 
+// A fake CDP `send` that behaves as Chrome on the image was measured to (#5308): on a window that is not `normal`,
+// `setWindowBounds` with `windowState: 'normal'` only restores the window's old size (`restore`) and drops any size
+// it carries; on a `normal` window a size is taken, kept inside the 1080x1920 screen. A state of `undefined` is a
+// window whose `getWindowForTarget` bounds carry no `windowState`, which CDP means as `normal`.
+function measuredChrome(windowState: string | undefined, restore = { width: 508, height: 590 }) {
+  const sent: Array<[string, unknown]> = []
+  let bounds = { left: 0, top: 0, width: 1080, height: 1920, windowState: windowState ?? 'normal' }
+  const send = async (method: string, params?: { bounds?: { left?: number; top?: number; width?: number; height?: number; windowState?: string } }) => {
+    sent.push([method, params])
+    if (method === 'Browser.getWindowForTarget') {
+      const { windowState: state, ...rest } = bounds
+      return { windowId: 7, bounds: windowState === undefined ? rest : { ...rest, windowState: state } }
+    }
+    if (method === 'Browser.getWindowBounds') return { bounds }
+    const asked = params?.bounds ?? {}
+    if (bounds.windowState !== 'normal') {
+      if (asked.windowState === 'normal') bounds = { ...bounds, ...restore, windowState: 'normal' }
+      return {}
+    }
+    bounds = {
+      left: asked.left ?? bounds.left,
+      top: asked.top ?? bounds.top,
+      width: Math.min(asked.width ?? bounds.width, 1080),
+      height: Math.min(asked.height ?? bounds.height, 1920),
+      windowState: asked.windowState ?? bounds.windowState,
+    }
+    return {}
+  }
+  return { send, sent }
+}
+
 describe('setWindow', () => {
+  it('a maximized, minimized or full-screen window is restored alone first, then sized: the answer is the size asked for', async () => {
+    for (const state of ['maximized', 'minimized', 'fullscreen']) {
+      const chrome = measuredChrome(state)
+      await expect(setWindow(chrome.send, { width: 900, height: 1000 })).resolves.toEqual({ width: 900, height: 1000 })
+      expect(chrome.sent).toEqual([
+        ['Browser.getWindowForTarget', undefined],
+        ['Browser.setWindowBounds', { windowId: 7, bounds: { windowState: 'normal' } }],
+        ['Browser.setWindowBounds', { windowId: 7, bounds: { left: 0, top: 0, width: 900, height: 1000, windowState: 'normal' } }],
+        ['Browser.getWindowBounds', { windowId: 7 }],
+      ])
+    }
+  })
+
+  it('a normal window, or one whose state is missing, is sized in one call', async () => {
+    for (const state of ['normal', undefined]) {
+      const chrome = measuredChrome(state)
+      await expect(setWindow(chrome.send, { width: 900, height: 1000 })).resolves.toEqual({ width: 900, height: 1000 })
+      expect(chrome.sent.filter(([method]) => method === 'Browser.setWindowBounds')).toEqual([
+        ['Browser.setWindowBounds', { windowId: 7, bounds: { left: 0, top: 0, width: 900, height: 1000, windowState: 'normal' } }],
+      ])
+    }
+  })
+
   it('asks for the window, sets it at 0,0 with the size and windowState normal, and answers the bounds Chrome reports', async () => {
     const sent: Array<[string, unknown]> = []
     const send = async (method: string, params?: unknown) => {
       sent.push([method, params])
-      if (method === 'Browser.getWindowForTarget') return { windowId: 7, bounds: { left: 40, top: 30, width: 1920, height: 1080, windowState: 'maximized' } }
+      if (method === 'Browser.getWindowForTarget') return { windowId: 7, bounds: { left: 40, top: 30, width: 1920, height: 1080, windowState: 'normal' } }
       if (method === 'Browser.getWindowBounds') return { bounds: { left: 0, top: 0, width: 1920, height: 1040, windowState: 'normal' } }
       return {}
     }
@@ -114,5 +168,72 @@ describe('setWindow', () => {
       return { windowId: 7, bounds: {} }
     }
     await expect(setWindow(send, { width: 1280, height: 800 })).rejects.toThrow('Browser window not found')
+  })
+})
+
+describe('windowWithin', () => {
+  const size = { width: 900, height: 1000 }
+
+  /**
+   * A normal window's CDP session: what it was sent, whether it was detached, and an answer to the window held by
+   * `gate`, whose ask `asking` says is out.
+   */
+  function session(gate: Promise<void> = Promise.resolve()) {
+    const sent: string[] = []
+    let detach!: () => void
+    const detached = new Promise<void>((done) => { detach = done })
+    let out!: () => void
+    const asking = new Promise<void>((done) => { out = done })
+    const send = async (method: string) => {
+      sent.push(method)
+      if (method === 'Browser.getWindowForTarget') {
+        out()
+        await gate
+        return { windowId: 7, bounds: { windowState: 'normal' } }
+      }
+      if (method === 'Browser.getWindowBounds') return { bounds: { ...size, windowState: 'normal' } }
+      return {}
+    }
+    return { sent, detached, asking, send, detach: async () => detach() }
+  }
+
+  it('sizes the window through the session it opens, and detaches it', async () => {
+    const cdp = session()
+    await expect(windowWithin(async () => cdp, size, 1_000)).resolves.toEqual(size)
+    await cdp.detached
+    expect(cdp.sent).toEqual(['Browser.getWindowForTarget', 'Browser.setWindowBounds', 'Browser.getWindowBounds'])
+  })
+
+  // The daemon has answered it as failed, and the panel may already have asked another size (#5308).
+  it('a session that opens after its time sends Chrome nothing, and is detached', async () => {
+    const cdp = session()
+    let open!: (opened: typeof cdp) => void
+    await expect(windowWithin(() => new Promise((done) => { open = done }), size, 5)).rejects.toThrow('window timed out')
+    open(cdp)
+    await cdp.detached
+    expect(cdp.sent).toEqual([])
+  })
+
+  it('a CDP answer that comes after its time sets no size', async () => {
+    let answer!: () => void
+    const cdp = session(new Promise((done) => { answer = done }))
+    await expect(windowWithin(async () => cdp, size, 5)).rejects.toThrow('window timed out')
+    answer()
+    await cdp.detached
+    expect(cdp.sent).toEqual(['Browser.getWindowForTarget'])
+  })
+
+  // A stream that ends and opens again, or a panel built anew, asks while its old ask is still out (#5308).
+  it('a window asked again meanwhile sends Chrome nothing more for the older size, and only the newer is set', async () => {
+    let answer!: () => void
+    const older = session(new Promise((done) => { answer = done }))
+    const asked = windowWithin(async () => older, { width: 640, height: 600 }, 1_000)
+    await older.asking
+    const newer = session()
+    await expect(windowWithin(async () => newer, size, 1_000)).resolves.toEqual(size)
+    answer()
+    await expect(asked).rejects.toThrow('window asked again')
+    await older.detached
+    expect(older.sent).toEqual(['Browser.getWindowForTarget'])
   })
 })

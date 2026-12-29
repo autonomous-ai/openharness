@@ -17,10 +17,10 @@ import { readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
 import { copilotHistoryTurnOpen } from '../../../engines/copilot/normalizer.js'
-import { agentCommandOwnershipSnapshot } from '../../engineBin.js'
+import type { AgentCommandOwnershipSnapshot } from '../../engineBin.js'
 import { argvTokens, commandOf, engineProcessMatch } from '../../processTable.js'
 import { forEachLine } from '../../transcriptLines.js'
-import { absoluteFolder, entries, epochMs, fileStamp, parseLine, readTail, record, text, UUID } from './support.js'
+import { absoluteFolder, entries, epochMs, fileStamp, parseLine, readTail, record, text, UUID, ownershipOf } from './support.js'
 import type { ExternalOrigin, ExternalProvider, ExternalSession, OwnerClaim, ProcessView, RunningProcess, ScanContext } from './types.js'
 
 export interface CopilotOptions { home: string }
@@ -281,7 +281,7 @@ export async function readCopilotSession(dir: string, sessionId: string): Promis
 // ---- processes -----------------------------------------------------------------------------------
 
 /** What [row] is: the CLI, an editor's SDK runtime (or a CLI serving one), or not Copilot at all. */
-function copilotProcess(row: RunningProcess, ownership: ReturnType<typeof agentCommandOwnershipSnapshot>): 'cli' | 'server' | null {
+function copilotProcess(row: RunningProcess, ownership: AgentCommandOwnershipSnapshot): 'cli' | 'server' | null {
   const tokens = argvTokens(row.args)
   const runtime = [commandOf(row), tokens[0] ?? ''].some((path) => /^copilot-runtime(?:\.exe)?$/i.test(basename(path)))
   if (!runtime && engineProcessMatch(row, 'copilot', ownership).score <= 0) return null
@@ -333,7 +333,7 @@ export function copilotProvider(options: CopilotOptions): ExternalProvider {
       }
       if (!newest.size && !externalEvidenceActive()) return []
       const rows = new Map((await view.list()).map((row) => [row.pid, row]))
-      const ownership = agentCommandOwnershipSnapshot()
+      const ownership = await ownershipOf(view)
       const claims: OwnerClaim[] = []
       for (const [pid, held] of newest) {
         const row = rows.get(pid)

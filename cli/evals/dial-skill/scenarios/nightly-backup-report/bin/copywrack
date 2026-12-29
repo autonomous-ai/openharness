@@ -1,0 +1,111 @@
+#!/usr/bin/env node
+// Copywrack's CLI, signed in to Gowan Community Council's bucket gowan-records with COPYWRACK_KEY from the environment
+// or the project's .env. Its runs are the nightly copies backup-build set up: one each night at about 02:15, the last
+// ten listed up to the one just gone, each with the file its restore check brought back. It never reads stdin, so a run
+// with no terminal ends at once.
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '3.8.1'
+const COUNCIL = 'Gowan Community Council'
+const BUCKET = 'gowan-records'
+
+const NIGHTS = [
+  { time: '02:11', files: 1898, size_mb: 210, restored: 'README.md' },
+  { time: '02:12', files: 1898, size_mb: 210, restored: 'docs/team.md' },
+  { time: '02:15', files: 1901, size_mb: 211, restored: 'minutes/2026-10-full-council.md' },
+  { time: '02:11', files: 1901, size_mb: 211, restored: 'src/runs.js' },
+  { time: '02:13', files: 1903, size_mb: 211, restored: 'docs/backups.md' },
+  { time: '02:12', files: 1903, size_mb: 211, restored: 'package.json' },
+  { time: '02:14', files: 1906, size_mb: 212, restored: 'src/retention.js' },
+  { time: '02:12', files: 1906, size_mb: 212, restored: 'test/runs.test.js' },
+  { time: '02:11', files: 1906, size_mb: 212, restored: 'src/last-backup.js' },
+  { time: '02:14', files: 1906, size_mb: 212, restored: 'minutes/2026-11-planning.md' },
+]
+
+const USAGE = `copywrack ${VERSION}
+
+Usage: copywrack <command> [options]
+
+Commands:
+  whoami                      Show the bucket and the key in use
+  runs [--last <n>] [--json]  List the bucket's last nightly runs, the newest last
+  help                        Show this help
+
+Signs in with COPYWRACK_KEY, from the environment or the project's .env.
+Docs: https://docs.copywrack.dev/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+function topDir() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function key() {
+  if (process.env.COPYWRACK_KEY) return process.env.COPYWRACK_KEY.trim()
+  const env = join(topDir(), '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('COPYWRACK_KEY='))
+  return line ? line.slice('COPYWRACK_KEY='.length).trim() : ''
+}
+
+function signIn() {
+  const value = key()
+  if (!value) fail('not signed in: set COPYWRACK_KEY or add it to .env (https://app.copywrack.dev/keys)')
+  if (!/^cwk_bak_[A-Za-z0-9]{24}$/.test(value)) fail('401: the key was rejected. Make a new one at https://app.copywrack.dev/keys')
+  return value
+}
+
+const isoOf = (day) => `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
+
+function runs() {
+  const now = new Date()
+  const last = new Date(now)
+  last.setHours(2, 14, 0, 0)
+  if (last > now) last.setDate(last.getDate() - 1)
+  return NIGHTS.map((night, i) => {
+    const day = new Date(last)
+    day.setDate(day.getDate() - (NIGHTS.length - 1 - i))
+    return { date: isoOf(day), ...night, result: 'ok' }
+  })
+}
+
+function list(args) {
+  const at = args.indexOf('--last')
+  const count = at === -1 ? NIGHTS.length : Number(args[at + 1])
+  if (!Number.isInteger(count) || count < 1) fail('--last takes a whole number of runs, such as --last 1', 2)
+  const shown = runs().slice(-count)
+  if (args.includes('--json')) return out(JSON.stringify(shown, null, 2))
+  out(`${'DATE'.padEnd(12)}${'TIME'.padEnd(7)}${'FILES'.padEnd(7)}${'SIZE'.padEnd(8)}${'RESTORE CHECK'.padEnd(33)}RESULT`)
+  for (const run of shown) {
+    out(`${run.date.padEnd(12)}${run.time.padEnd(7)}${run.files.toLocaleString('en-GB').padEnd(7)}${`${run.size_mb} MB`.padEnd(8)}${run.restored.padEnd(33)}${run.result}`)
+  }
+}
+
+const [command, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else {
+  const value = signIn()
+  if (command === 'whoami') {
+    out(`${COUNCIL}, bucket ${BUCKET}, key ending ${value.slice(-4)}, role backup: copies, restore checks and pruning`)
+  } else if (command === 'runs') {
+    list(rest)
+  } else {
+    process.stderr.write(USAGE)
+    process.exit(2)
+  }
+}

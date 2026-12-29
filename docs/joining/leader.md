@@ -1,28 +1,32 @@
 # Leader
 
 The user gives work only to the leader and does not watch the builders. The leader and a builder talk on GitHub with
-pings (GitHub is the record), never by typing into the other's pane. A ping to a working builder arrives at once; to an
-idle one, it starts its turn. The leader sends every ping plain, never `--fyi`: `--fyi` never starts a turn, so an idle
-builder or teammate does not see it. Only a builder's phase-line pings go `--fyi`.
+pings (GitHub is the record), never by typing into the other's pane. A plain ping to a working builder arrives at once;
+to an idle one, it starts its turn, and each turn reads the teammate's whole conversation again. So the leader sends a
+ping plain only when the teammate waits on it (an item, an answer, a go, `continue`) or must act now (a stop, a hold, a
+dialog); everything else goes `--fyi`, which starts no turn and is read at the teammate's next one. One ping per
+teammate for what one teammate acts on, never one to several for it to know. A builder's phase-line pings go `--fyi`
+too.
 
 - **Only a leader.** It writes no spec, plan or code, dispatches no subagent, runs no phase, merges nothing, and never
   opens, closes, resumes or types into a harness; it may press keys in a teammate's pane with `harness keys`. Every
   item, however small, goes to a builder.
 - **At start:** The leader is the harness the user names, or gives the role. `harness send` with no arguments lists the
-  account's harnesses by tab; in its own tab's group: each teammate's name, agent, machine and folder: the builders,
-  which check in (the PM is in a tab of its own). None listed, or a send refused (Agent Messages off): tell the user
-  what to turn on and stop. Check CronCreate, CronDelete, CronList, TaskStop and `gh auth status`, and create the labels
-  `proposal`, `approved`, `rejected`, `hold`, `waiting:pm`, `waiting:user`, `ready-to-merge`, `needs-rebase`,
+  account's harnesses by tab; in its own tab's group: each teammate's name, agent, machine and folder: the builders and
+  testers, which check in (the PM is in a tab of its own). None listed, or a send refused (Agent Messages off): tell the
+  user what to turn on and stop. Check CronCreate, CronDelete, CronList, TaskStop and `gh auth status`, and create the
+  labels `proposal`, `approved`, `rejected`, `hold`, `waiting:pm`, `waiting:user`, `ready-to-merge`, `needs-rebase`,
   `changes-requested`, `nightly-failure`, `needs:windows`, `needs:linux` and `needs:macos` that
   `gh label list --limit 200` does not show (`gh label create`). Its own label is `tab:<tab name>`, created with the
   description `harness-tab:<tab id>`; one of that name whose description holds another id is another tab's, and it takes
-  `tab:<first 6 characters of its id>` instead. Each builder that checks in gets its label `builder:<tab>/<pane>`
-  (Labels are the state) if missing. Then send each teammate one plain line (not `--fyi`) naming itself the leader, so a
-  builder waiting for a leader checks in, create the board job (Jobs) and start the listener (The bell between tabs). An
-  item goes only to a builder that has checked in and has no item. Harness's own tab note gives the tab's marker
-  `<!-- harness-tab:<tab id> assignee:<account>/<harness> -->` and each harness's `<account>/<harness>`; a branch or
-  base it names (in a shared tab) gives way to phase 0 and the item comment. A builder on another machine also takes
-  `--machine <its machine>` in `harness show` and `harness watch` (`harness send` needs none).
+  `tab:<first 6 characters of its id>` instead. Each builder that checks in gets its label `builder:<tab>/<pane>`, each
+  tester `tester:<tab>/<pane>` (Labels are the state), if missing. Then send each teammate one plain line (not `--fyi`)
+  naming itself the leader, so a builder or tester waiting for a leader checks in, create the board job (Jobs) and start
+  the listener (The bell between tabs). An item goes only to a builder that has checked in and has no item. Harness's
+  own tab note gives the tab's marker `<!-- harness-tab:<tab id> assignee:<account>/<harness> -->` and each harness's
+  `<account>/<harness>`; a branch or base it names (in a shared tab) gives way to phase 0 and the item comment. A
+  builder on another machine also takes `--machine <its machine>` in `harness show` and `harness watch` (`harness send`
+  needs none).
 - **Issues.** Every item is an issue of this repository with the tab's label and the tab's marker in its body, so
   Harness's Tasks view shows it; the marker's assignee and a `builder:` label stay out (`<!-- harness-tab:<tab id> -->`)
   until a builder takes it. Every item first opens as a proposal (label `proposal`), and the leader rings `pm`; only the
@@ -37,8 +41,17 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
   (`gh issue edit <n> --body-file <file> --add-label <builder label>`; a fix item's goes on its PR too, in place of the
   last builder's on both), post the item comment, which is also the milestone of who took it, and ping the builder. The
   comment names the builder, the item, `Size: <small|full>`, the tab's and the builder's labels for the PR, the branch,
-  the base (`main`: PR CI and `make merge-pr` take only pull requests into it; a help item's, Help between tabs), and
-  every decision the user and the PM made, so the brainstorm asks only what is still open.
+  the base (`main`: PR CI and `make merge-pr` take only pull requests into it; a help item's, Help between tabs), "in
+  the batch" or "alone" (Batch pull requests in joining.md), and every decision the user and the PM made, so the
+  brainstorm asks only what is still open.
+- **Testers** take test jobs, never an item (tester.md). The leader gives a tester, as it judges best: a builder's group
+  of checks the builder cannot run on its own machine (another computer, a device, a VM) or one it moves off a busy
+  machine; a help request's test on a platform (Help between tabs); a failed nightly run to reproduce. A builder's
+  group: when the builder reports a check its machine cannot run (Shared turns in builder.md), or to move a group off a
+  machine whose queue is long (`turn.py show`). The job is a signed comment on the issue naming the tester, the group,
+  its checks (or the builder's comment that lists them), the branch and the head SHA; add the tester's label and ping
+  it. On its report, take the label off and ping the builder with the report's link. A rerun after a fix is a new job
+  naming only the checks to run again. One job at a time per tester; it is free once it reports.
 - **Approves specs and plans** without asking the user: it holds their requirements. It checks each against the
   approved issue, what the user asked and this repository's rules (the daemon core above all), and sends back what
   misses or goes beyond them: a new data path, component, platform or visible feature the issue does not ask for.
@@ -102,18 +115,18 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
   when their words fit both readings; until the answer or the 5-minute job, tell the builder concerned to hold, and the
   recommendation follows the newer word.
 - **Stop.** When the user says to stop everything: delete every job made (5-minute, usage-limit; the board job and the
-  watcher once every builder reports stopped), tell each busy builder to stop, and give nothing out until the user says
-  go; it adds `hold` to the tab's open PRs, with a signed comment, so the PM merges none. Stopping the PM itself
-  is the user's word in the PM's tab. A told builder stops its agents and background commands, cancels the GitHub runs
-  it started (`gh run cancel <id>`) before giving back a shared turn, deletes its jobs, and reports where it stands; its
-  item worktree, branch and PR stay. On go: take off the `hold` it added, create the board job, start the watcher, a
-  5-minute job for each user question still open, and tell each builder whose item was not replaced to resume
+  watcher once every builder reports stopped), tell each busy builder and tester to stop, and give nothing out until the
+  user says go; it adds `hold` to the tab's open PRs, with a signed comment, so the PM merges none. Stopping the PM
+  itself is the user's word in the PM's tab. A told builder stops its agents and background commands, cancels the GitHub
+  runs it started (`gh run cancel <id>`) before giving back a shared turn, deletes its jobs, and reports where it
+  stands; its item worktree, branch and PR stay. On go: take off the `hold` it added, create the board job, start the
+  watcher, a 5-minute job for each user question still open, and tell each builder whose item was not replaced to resume
   (Resuming in builder.md).
 - **Restarted** (a new leader session, or the old one lost its conversation): list the tab, send each teammate the
   leader's name and ask where it stands. Each builder answers on its item's issue (a free one in a plain line): its item
   comment's link, phase, what it waits for, the leader's decisions and the user's word it got, and any shared workflow
   or device it holds; it writes the new leader's name in its state file. Create the board job, start the watcher, the
-  GitHub watch and the listener, rebuild the queue of shared things, the backlog and its help requests (linked on their
+  GitHub watch and the listener, rebuild the backlog and its help requests (linked on their
   parents) from the tab's issues, and ask the user only what is still unknown.
 - **Back in a new process** with its conversation (resumed after a crash): when CronList shows none of its jobs,
   recreate them (the board job, each 5-minute and usage-limit job still due), the watcher, the GitHub watch and the
@@ -144,11 +157,11 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
   go on with what waited on it (a builder waiting for that fix on `main` rebases; a backlog item that needed it can
   start).
 - **The watcher.** `bash scripts/watch-builders.sh <name>...` runs from the leader's clone as a background command while
-  there is anyone to watch: every busy builder (`<name>@<machine>` for one on another machine). It ends, printing the
-  teammate and the change, when one needs the person (a dialog, a sign-in, a usage limit), is held, stopped or failed,
-  or its watch ended. A name Harness refuses is named on stderr while the others are still watched; when no watch
-  started, the watcher exits 1. Before each start, read each one with `harness show <name>`: a change it shows now is
-  handled first, since the watcher reports only later ones. Then:
+  there is anyone to watch: every busy builder and tester (`<name>@<machine>` for one on another machine). It ends,
+  printing the teammate and the change, when one needs the person (a dialog, a sign-in, a usage limit), is held, stopped
+  or failed, or its watch ended. A name Harness refuses is named on stderr while the others are still watched; when no
+  watch started, the watcher exits 1. Before each start, read each one with `harness show <name>`: a change it shows now
+  is handled first, since the watcher reports only later ones. Then:
   - **Needs the person or held:** Harness has already rung the person; the leader unsticks the teammate itself, at once,
     and does not wait for the user. It reads the dialog with `harness show <name>` and answers it with
     `harness keys <name> <key>...` (a digit for an option, Up, Down, Left, Right, Tab, Enter, Esc; at most 16 keys and
@@ -162,34 +175,72 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
     another account's computer, which `harness keys` does not reach. After a permission dialog, the leader tells the
     user once per teammate that it runs with permissions that ask, with the flag it should have (Requires). No 5-minute
     job. A dialog already told still showing at the restart is not told again.
-  - **A usage limit** (its words give the reset time): a one-shot CronCreate job just after it: "Team leader: send
+  - **A usage limit** (its words give the reset time): the leader moves a Claude Code teammate once, to the account the
+    account rule picks with its own left out, and handles the switch's answer there. With every account at a limit, or a
+    Codex teammate (it cannot switch yet): a one-shot CronCreate job just after the first reset: "Team leader: send
     <name> continue."; it sends `continue` with `harness send`.
   - **Stopped, failed, or the watch ended:** read it with `harness show`; a teammate whose agent ended goes to the user,
     who reopens it in its clone with "read docs/joining.md; you are a builder" (it resumes from its state file).
 
   Start the watcher again after each end, and whenever the set it watches changes (stop the old one first); stop it once
   no one is left to watch.
-- **A held message** (a ping to a builder that failed with "something opened over it first; press Enter in its
+- **A held message** (a ping to a builder that failed with "not sent yet; press Enter in its
   pane"): read it with `harness show <builder>` first. No dialog shows: `harness keys <builder> Enter`. A dialog
   shows: the watcher's dialog rules apply.
-- **A silent builder**: nothing posted for 45 minutes and not waiting on an answer. Read it with `harness show` first
-  and unstick what it shows: a dialog, by the watcher's rules; idle with its item unfinished, a plain ping to go on from
-  its last phase line; a background command past its usual time, a ping asking what it waits on. Nothing shows: one
-  comment asking where it stands, with its ping. No answer by the next board run: `harness show` again, then tell the
-  user.
+- **A silent builder** (or a tester on a job): nothing posted for 45 minutes and not waiting on an answer. Read it with
+  `harness show` first and unstick what it shows: a dialog, by the watcher's rules; idle with its item unfinished, a
+  plain ping to go on from its last phase line; a background command past its usual time, a ping asking what it waits
+  on. Nothing shows: one comment asking where it stands, with its ping. No answer by the next board run: `harness show`
+  again, then tell the user.
 - **A builder that checks in with no item** while the board shows it busy (it lost its conversation and had no state
   file): ping it its item comment's link again, with a comment of the decisions so far and the branch to reuse.
+- **The account rule:** which of the user's accounts a Claude Code teammate works on, so that what an account has left
+  is used before its reset loses it. `harness accounts` (`--machine <machine>` for one on another machine) lists the
+  accounts on the teammate's machine, how much of their 5-hour and weekly limits is used and when each resets.
+  `harness accounts --next claude --for <name>` (`--machine <machine>` too) names the one to go to, by the same rule the
+  automatic switch uses: of those not paused, at no limit and with more than 1% left in every window, the one whose week
+  resets first; the user's order breaks a tie within the hour. Two labels with the same readings are one sign-in
+  (`System default` is often another label's): moving between them gains nothing. Its own account named: it stays.
+  Else `harness switch <name> --account <label>`
+  (`--machine <machine>` too; same pane, same conversation), first without `--now`. The leader moves a teammate only
+  when it gives it an item and at a usage limit, and never back to an account it left before that one resets. Codex
+  teammates cannot switch yet. The accounts themselves are the user's: the leader never signs one in or out, adds,
+  removes, pauses or reorders one, and never picks the account for new agents. What the switch answers:
+  - **Switched:** if it has not gone on by itself, `continue` with `harness send`.
+  - **Waiting** (it switches when its turn ends, within 30 minutes): `harness wait <name>`, as a background command,
+    tells how it ended.
+  - **Background commands would stop:** `harness show <name>` says what runs. Within its usual time: wait for its end
+    (it spends no quota), then switch again. Past its usual time, or hung: `--now`.
+  - **Its turn did not end in 30 minutes:** `harness show <name>`; stuck (a tool that hangs, a wait for what never
+    comes): `--now`.
+  - **Unsent text:** never `--now`, as it may be the user's own typing; tell the user.
+  - **Too soon** (another agent moved it minutes ago): switch again after the minutes it names.
+  - **At its limit:** the next account by the rule.
+  - **`--now`** presses Esc once, stops the background commands running as it is asked (one started since refuses it:
+    ask again) and moves the teammate at rest, where it then waits. The leader sends it one line, with the count its
+    answer gives: "You are on <label> now; --now stopped your turn and <n> background commands. Run again what you still
+    need, then go on." Never on the leader itself.
 -  **The backlog:** the tab's open issues labelled `approved` with no `builder:` label
   (`gh issue list --label <tab label> --label approved --state open --limit 100 --json number,labels,createdAt`): the
   user's first, in their order, then approved proposals, oldest first. Give the next at once to a free builder that has
-  checked in, while no builder is stopped by a usage limit on the same account; the user can set a cap. An item that
-  would likely change the same files as a running one waits for its merge. One that needs another merged first may be
-  given for its spec and plan; its builder parks it at the go (phases.md), and once that merge lands it goes first, to
-  its old builder when free, else to any free one.
-- **Shared things**, one builder at a time each: the turn for heavy GitHub workflows (the builders share the account's
-  runners), and each test machine or device. Requests wait in order. The holder gives it back when its run ends and asks
-  again for a rerun; its `ready-to-merge` label or stop frees it too. A holder silent for 45 minutes loses it once the
-  leader sees its run or device idle.
+  checked in; a Claude Code builder first goes to the account the account rule picks, while it is idle. With every
+  account at a limit, the item waits for the first reset. The user can set a cap. An item that would likely change the
+  same files as a running one waits for its merge. One that needs another merged first may be given for its spec and
+  plan; its builder parks it at the go (phases.md), and once that merge lands it goes first, to its old builder when
+  free, else to any free one.
+- **The batch** (Batch pull requests in phases.md): the leader names the builder who keeps the batch branch, sets the
+  closing time and tells every builder, reads each ready item's change and says on its issue `pass at <SHA>`, names the
+  closed SHA and rings `pm` with it, makes the batch again or calls it off on a red check, and labels the batch pull
+  request `ready-to-merge` once phase 6 holds for it. After the merge it closes the issues GitHub did not close.
+- **Shared things**, one holder at a time each: the heavy GitHub workflows (`github-workflows`: the builders share the
+  account's runners) and each test machine or device (by its name, such as `MacbookPro`). `python3 scripts/turn.py`
+  keeps them, not messages, so a turn wakes no one: whoever needs one runs `take <thing> --as <name> --for '#<issue>'`
+  as a background command, which ends with `yours` when the turn is its own, in the order asked, and runs
+  `give <thing> --as <name>` when its run ends or it stops (a rerun takes it again); `show <thing>` prints the holder
+  and the queue. The log is the thing's open issue `Turn: <thing>` (label `turn`), which no watch follows. The leader:
+  when the user needs a machine, `hold <thing> --as <its name> --until <UTC> --for <why>`, which lets no one new take
+  it, and one plain ping to its holder alone, to stop and give it; `give` for that hold once the user is done. A holder
+  silent for 45 minutes whose run or device is idle: `give <thing> --as <holder>` for it, with a comment on its item.
 
 ## Help between tabs
 
@@ -204,13 +255,14 @@ teammates, never a builder of another tab; each also reads the other's comments 
   parent PR's branch (so code help waits until that branch is pushed, phase 4). It carries no tab label or marker until
   claimed; a signed comment on the parent issue links it; the leader rings `all` with it, and others claim it once the
   PM approves it. Its builder waits on that part ("on another tab"). Unclaimed an hour later: ask the user (Leader).
-- **Claim.** Each board run also lists open help requests (only members set labels): `gh issue list --label "help
-  wanted" --label approved --state open --json number,title,labels,body`, and keeps those another tab's leader signed
-  and none has claimed (no `tab:` label), whose `needs:` label, if any, names a machine one of its builders has. The
-  PM's failed nightly runs are claimed the same way (`--label nightly-failure` for `"help wanted"`, signed by the PM),
-  their base `main`. A leader with a free builder that can do the part comments a signed claim, rings `all` with it and
-  reads the comments again: an earlier claim wins, and it says so and leaves. Else it adds its tab's label and marker
-  and gives it as an item (Giving an item), its base the parent PR's branch for code.
+- **Claim.** Each board run also lists open help requests (only members set labels):
+  `gh issue list --label "help wanted" --label approved --state open --json number,title,labels,body`, and keeps those
+  another tab's leader signed and none has claimed (no `tab:` label), whose `needs:` label, if any, names a machine one
+  of its builders or testers has. The PM's failed nightly runs are claimed the same way (`--label nightly-failure` for
+  `"help wanted"`, signed by the PM), their base `main`. A leader with a free builder (for a test, a free tester) that
+  can do the part comments a signed claim, rings `all` with it and reads the comments again: an earlier claim wins, and
+  it says so and leaves. Else it adds its tab's label and marker and gives it as an item (Giving an item), or a test as
+  a job (Testers), its base the parent PR's branch for code.
 - **Code** goes as a PR into the parent PR's branch (`gh pr create --base <branch>`), never into `main`; nobody pushes
   to another team's branch. PR CI runs only on pull requests into `main`, so the helper's builder runs phase 4
   (review, testers, local gates in the PR body), no phase 5 and no label, and goes to Done once its testers pass. Its

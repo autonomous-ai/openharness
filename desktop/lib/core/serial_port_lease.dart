@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'harness_file_store.dart';
 import 'harness_home.dart';
+import 'runtime_platform.dart';
 
 /// Held while `harness flash` needs the dial's USB serial port to itself.
 ///
@@ -22,7 +23,7 @@ abstract final class SerialPortLease {
   /// Where the flasher keeps downloads and its `flashing` flag.
   /// Honours the script's override so both sides look in the same folder.
   static String flasherDirectory({Map<String, String>? environment}) {
-    final env = environment ?? Platform.environment;
+    final env = environment ?? RuntimePlatform.environment;
     return env['HARNESS_FLASHER_CACHE'] ??
         HarnessFileStore.defaultDirectoryPath(
           environment: environment,

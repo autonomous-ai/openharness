@@ -1,0 +1,57 @@
+┃
+  ┃  hello there
+  ┃
+
+     Done.
+
+     ▣  Code · Stub Model
+     · 1.2s
+
+  ┃
+  ┃  hello there
+  ┃
+
+     Done.
+
+     ▣  Code · Stub Model
+     · 498ms
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃
+  ┃
+  ┃  Code ·Stub Model S
+  ┃                   t
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   15 (0%) ctrl+p commands

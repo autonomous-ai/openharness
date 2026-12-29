@@ -145,7 +145,7 @@ describe('Agent Messages in its own process, as the core keeps it', () => {
     const { link: l } = link({ count })
     expect(l.answer('count', { metric: 'agent_keys_sent' })).toEqual({ ok: true })
     expect(l.answer('count', { metric: 'agent_keys_refused_not_yours' })).toEqual({ ok: true })
-    for (const metric of ['hachi_person_turn_days', 'not_a_metric', 7]) {
+    for (const metric of ['not_a_metric', 7]) {
       expect(l.answer('count', { metric })).toEqual({ error: 'INVALID_REQUEST' })
     }
     expect(count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_refused_not_yours']])

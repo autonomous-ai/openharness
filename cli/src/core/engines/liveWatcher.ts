@@ -69,7 +69,7 @@ export function createLiveWatcher(local: Watcher, deps: Omit<LiveSessionDeps, 'w
       transcriptWaits.cancel(path)
     },
   })
-  const watcher: Pick<Watcher, 'on' | 'start' | 'stop' | 'addSession' | 'removeSession' | 'hold' | 'tails' | 'setTail' | 'pollSession' | 'pollAll'> = {
+  const watcher: Pick<Watcher, 'on' | 'start' | 'stop' | 'addSession' | 'removeSession' | 'hold' | 'tails' | 'setTail' | 'pollSession' | 'caughtUp' | 'pollAll'> = {
     on: local.on.bind(local),
     start() {
       local.start()
@@ -96,13 +96,21 @@ export function createLiveWatcher(local: Watcher, deps: Omit<LiveSessionDeps, 'w
       if (!deps.handles(session.engine)) return local.addSession(session, options)
       await local.removeSession(session.sessionId)
       const bound = deps.bySession(session.sessionId)
-      if (bound?.transcriptPath === session.transcriptPath) await live.follow(bound)
+      if (bound?.transcriptPath === session.transcriptPath) await live.follow(bound, options)
     },
     async removeSession(id) { await Promise.all([local.removeSession(id), live.removeSession(id)]) },
-    hold: (id, path, timeout) => live.tails(id, path) ? live.hold(id, path, timeout) : local.hold(id, path, timeout),
+    // The engine worker's tail first: a spelling other than its own may name its file still (#6088).
+    hold: async (id, path, timeout, attach) => await live.hold(id, path, timeout, attach) ?? local.hold(id, path, timeout, attach),
     tails: (id, path) => live.tails(id, path) || local.tails(id, path),
     setTail(id, offset) { local.setTail(id, offset); live.setTail(id, offset) },
     async pollSession(id) { await Promise.all([local.pollSession(id), live.pollSession(id), others.drain(id)]) },
+    // Under a master that runs no engine worker the session's tail is this process's own.
+    async caughtUp(id) {
+      const session = deps.bySession(id)
+      if (!session || deps.handles(session.engine)) return live.pollSession(id)
+      // Its lines are dropped while either is held (transcripts/ingest.ts).
+      return await local.caughtUp(id) && !session.identityHold && !session.interpretationHold
+    },
     async pollAll() { await Promise.all([local.pollAll(), live.pollAll(), others.drainAll()]) },
   }
   return { live, watcher }

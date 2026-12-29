@@ -31,6 +31,106 @@ void pod_utf8_trim(char *s) {
     if (n - (i - 1) < need) s[i - 1] = 0;
 }
 
+// ── the cable's texts and id tables, as the Pro and the Max read them (#5509: one copy for both boards) ──────────
+
+// UH recap_preview: collapses whitespace, keeps whole UTF-8 characters, replaces invalid bytes with '?', and with `plus`
+// rewrites a trailing U+2026 to '+', as the `action` sentence under the pet wants (R3). A needs text keeps its "…": the
+// daemon cuts it whole-character with one, and the font draws it (#5498, #5508).
+void pod_recap_preview(char *dst, size_t cap, const char *src, bool plus)
+{
+    if (!cap) return;
+    size_t used = 0;
+    bool space = false;
+    const unsigned char *p = (const unsigned char *)(src ? src : "");
+    while (*p) {
+        if (*p == ' ' || (*p >= '\t' && *p <= '\r')) {
+            space = used > 0;
+            p++;
+            continue;
+        }
+        size_t n = *p < 0x80 ? 1 : *p >= 0xc2 && *p <= 0xdf ? 2 : *p >= 0xe0 && *p <= 0xef ? 3 : *p >= 0xf0 && *p <= 0xf4 ? 4 : 0;
+        for (size_t i = 1; i < n; i++) {
+            if ((p[i] & 0xc0) != 0x80) {
+                n = 0;
+                break;
+            }
+        }
+        size_t bytes = n ? n : 1;
+        if (used + space + bytes >= cap) break;   // keep whole UTF-8 characters, including at the buffer edge
+        if (space) dst[used++] = ' ';
+        if (n) memcpy(dst + used, p, n);
+        else dst[used] = '?';
+        used += bytes;
+        p += bytes;
+        space = false;
+    }
+    if (plus && used >= 3 && !memcmp(dst + used - 3, "\xe2\x80\xa6", 3)) {
+        dst[used - 3] = '+';
+        used -= 2;
+    }
+    if (plus && used > 1 && dst[used - 1] == '+' && dst[used - 2] != '+' && dst[used - 2] != ' ' && used + 1 < cap) {
+        dst[used - 1] = ' ';
+        dst[used++] = '+';
+    }
+    dst[used] = 0;
+}
+
+// UH activity_text: the engine's word without the spinner dots (R2).
+void pod_activity_text(char *dst, size_t cap, const char *src)
+{
+    while (src && (*src == ' ' || *src == '\t' || *src == '\r' || *src == '\n')) src++;
+    pod_copy_str(dst, cap, src);
+    size_t n = strlen(dst);
+    while (n && (dst[n - 1] == ' ' || dst[n - 1] == '\t' || dst[n - 1] == '\r' || dst[n - 1] == '\n')) dst[--n] = 0;
+    if (n >= 3 && (!memcmp(dst + n - 3, "...", 3) || !memcmp(dst + n - 3, "\xe2\x80\xa6", 3))) {
+        n -= 3;
+        dst[n] = 0;
+    }
+    while (n && dst[n - 1] == ' ') dst[--n] = 0;
+}
+
+// The engine's own words for no turn in particular, which say nothing of the work (R2).
+bool pod_generic_label(const char *text)
+{
+    return !strcmp(text, "Processing") || !strcmp(text, "Summarizing...") || !strcmp(text, "Summarizing\xe2\x80\xa6");
+}
+
+// ── tables keyed by agent id: a board's busy and question tables, POD_AGENTS_MAX ids each ("" = a free slot) ──
+
+bool pod_model_holds(const pod_model_t *m, const char *id) { return pod_model_find(m, id) != NULL; }
+
+bool pod_id_ok(const char *id) { return id && id[0] && strnlen(id, ID_MAX) < ID_MAX; }
+
+int pod_id_set_find(const char (*set)[ID_MAX], const char *id)
+{
+    for (int i = 0; i < POD_AGENTS_MAX; i++)
+        if (set[i][0] && !strcmp(set[i], id)) return i;
+    return -1;
+}
+
+// Add `id`; a full table first drops entries for agents [m] no longer holds. False when it is still full.
+bool pod_id_set_add(const pod_model_t *m, char (*set)[ID_MAX], const char *id)
+{
+    if (pod_id_set_find(set, id) >= 0) return true;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < POD_AGENTS_MAX; i++) {
+            if (!set[i][0]) {
+                pod_copy_str(set[i], ID_MAX, id);
+                return true;
+            }
+        }
+        for (int i = 0; i < POD_AGENTS_MAX; i++)
+            if (!pod_model_holds(m, set[i])) set[i][0] = 0;
+    }
+    return false;
+}
+
+void pod_id_set_remove(char (*set)[ID_MAX], const char *id)
+{
+    const int i = pod_id_set_find(set, id);
+    if (i >= 0) set[i][0] = 0;
+}
+
 static bool same(const char *a, const char *b) { return a && b && !strcmp(a, b); }
 
 // ── model ────────────────────────────────────────────────────────────────────────────────────────────
@@ -39,7 +139,6 @@ void pod_model_reset(pod_model_t *m) { memset(m, 0, sizeof *m); }
 
 static uint32_t (*s_random)(void);
 void pod_model_random(uint32_t (*rnd)(void)) { s_random = rnd; }
-uint32_t pod_model_rand(void) { return s_random ? s_random() : 0; }
 
 // The model's own idea of "now": the newest now_ms any feed or the renderer has shown it. It only moves forward
 // (by signed difference, so it survives the uint32 wrap), and lets every reader apply the same stale rule.
@@ -61,6 +160,7 @@ void pod_model_clock(pod_model_t *m, uint32_t now_ms) {
         m->clock_set = true;
         unread_expire(m);   // every tick that moves the clock
         wall_roll(&m->wall, now_ms);
+        ht_needs_roll(&m->needs, now_ms);   // the same for each Needs you row's age (#5735)
     }
 }
 
@@ -531,6 +631,7 @@ static void set_state(pod_model_t *m, pod_agent_t *a, pod_state_t s, uint32_t no
     }
     if (s == POD_WORKING && a->state != POD_WORKING && a->state != POD_ASKING) {   // a new turn without a turn.started
         a->failed = false;
+        a->turn++;
         a->step_total = -1;
         a->work_alt = s_random && (s_random() & 1u);   // chef or builder, for the whole turn
     }
@@ -570,6 +671,7 @@ void pod_model_turn(pod_model_t *m, const char *id, const char *kind, const char
         a->step_total = 0;
         a->turn_started = true;
         a->failed = false;
+        if (was_busy) a->turn++;   // set_state counted a turn that starts from rest
         a->tests_passed = a->tests_failed = a->commits = a->tokens_in = a->tokens_out = -1;
     } else if (!strcmp(kind, "verb")) {
         if (a->state == POD_ASKING) return;
@@ -823,7 +925,7 @@ static const struct { const char *id, *name, *see_it; } k_hosts[] = {
     HOST("tmux", "tmux"),       HOST("kitty", "kitty"),     HOST("wezterm", "WezTerm"), HOST("ghostty", "Ghostty"),
     HOST("cmux", "cmux"),       HOST("iterm", "iTerm2"),    HOST("vscode", "VS Code"),  HOST("cursor", "Cursor"),
     HOST("warp", "Warp"),       HOST("claude", "Claude"),   HOST("codex", "ChatGPT"),   HOST("opencode", "opencode"),
-    HOST("harness", "Harness"), HOST(NULL, "Terminal"),
+    HOST("cterm", "CTerm"),     HOST("harness", "Tim"),     HOST(NULL, "Terminal"),
 };
 #undef HOST
 static size_t host_idx(const char *host) {
@@ -967,8 +1069,15 @@ void pod_model_unread_add(pod_model_t *m, const char *agent, const char *name, c
     u->elapsed_s = elapsed_s;
     const pod_agent_t *a = pod_model_find(m, agent);
     u->kind = a && a->failed ? POD_UNREAD_FAILED : POD_UNREAD_FINISHED;
+    u->turn = a ? a->turn : 0;
     m->unread_count++;
     m->revision++;
+}
+
+bool pod_model_turn_failed(const pod_model_t *m, const pod_agent_t *a) {
+    if (a->failed) return true;
+    const pod_unread_t *u = pod_model_unread_find(m, a->id);
+    return u && u->kind == POD_UNREAD_FAILED && u->turn == a->turn;
 }
 
 void pod_model_unread_ask(pod_model_t *m, const char *agent, const char *name, const char *text, uint32_t now_ms) {
@@ -1086,11 +1195,11 @@ void pod_model_needs_on(pod_model_t *m, bool on, bool text) {
     if (changed) m->revision++;
 }
 
-bool pod_model_needs(pod_model_t *m, const ht_need_t *rows, int count, int total, uint32_t now_ms) {
+bool pod_model_needs(pod_model_t *m, const ht_need_t *rows, int count, uint32_t now_ms) {
     if (!m->needs_on) return false;   // a frame the welcome did not ask for: the rows it would bring are forgotten
     pod_model_clock(m, now_ms);
     m->revision++;   // the daemon sends the rows when they change (and at resync): each frame is worth a redraw
-    return ht_needs_replace(&m->needs, rows, count, total, now_ms);
+    return ht_needs_replace(&m->needs, rows, count, now_ms);
 }
 
 int pod_model_take_reads(pod_model_t *m, pod_read_out_t out[], int max) {
@@ -1101,63 +1210,28 @@ int pod_model_take_reads(pod_model_t *m, pod_read_out_t out[], int max) {
     return n;
 }
 
-// ── the Needs mode ───────────────────────────────────────────────────────────────────────────────────
+// ── the wall clock ───────────────────────────────────────────────────────────────────────────────────
 
-bool pod_model_mode(pod_model_t *m, pod_mode_t mode) {
-    if (m->mode == mode) return false;
-    m->mode = mode;
-    m->revision++;
-    return true;
-}
-
-void pod_model_wall(pod_model_t *m, uint32_t epoch_s, int offset_min, bool h24, uint32_t now_ms) {
-    m->wall = (pod_wall_t){.set = true, .h24 = h24, .epoch_s = epoch_s, .at_ms = now_ms, .offset_min = (int16_t)offset_min};
+void pod_model_wall(pod_model_t *m, uint32_t epoch_s, int offset_min, uint32_t now_ms) {
+    m->wall = (pod_wall_t){.set = true, .epoch_s = epoch_s, .at_ms = now_ms, .offset_min = (int16_t)offset_min};
     m->revision++;
 }
 
-// A name or an engine that may hold no NUL, into a zeroed field of its size: cut there on a whole character.
-static void talked_text(char *dst, const char *src, size_t size) {
-    memcpy(dst, src, strnlen(src, size - 1));
-    pod_utf8_trim(dst);
+int pod_home_working(const pod_model_t *m)
+{
+    int n = 0;
+    for (int i = 0; i < m->agent_count; i++) n += pod_model_eff(m, &m->agents[i]) == POD_WORKING;
+    return n;
 }
 
-void pod_model_talked(pod_model_t *m, const pod_talked_t *rows, int n) {
-    if (!rows || n < 0) n = 0;
-    if (n > POD_TALKED_MAX) n = POD_TALKED_MAX;
-    bool changed = !m->talked_known;
-    int from = 0, kept = 0;
-    // One row at a time: the whole list is over the cable task's 1 KB frame cap.
-    for (int i = 0; i < POD_TALKED_MAX; i++) {
-        pod_talked_t r;
-        memset(&r, 0, sizeof r);
-        // An id or an app is never cut (a cut one names another agent or app): an id with no NUL drops its row.
-        while (from < n && !memchr(rows[from].id, 0, sizeof rows[from].id)) from++;
-        if (from < n) {
-            const pod_talked_t *s = &rows[from++];
-            memcpy(r.id, s->id, strlen(s->id));
-            talked_text(r.name, s->name, sizeof r.name);
-            talked_text(r.engine, s->engine, sizeof r.engine);
-            if (memchr(s->app, 0, sizeof s->app)) memcpy(r.app, s->app, strlen(s->app));
-            r.state = s->state <= POD_TALKED_IDLE ? s->state : POD_TALKED_IDLE;
-            kept++;
-        }
-        if (memcmp(&r, &m->talked[i], sizeof r)) { m->talked[i] = r; changed = true; }
+int pod_model_tab_agents(const pod_model_t *m, int tab, const pod_agent_t *out[], int max) {
+    int n = 0;
+    if (tab == POD_TAB_RECENT) return pod_model_recent(m, out, max < POD_RECENT_MAX ? max : POD_RECENT_MAX);
+    if (tab < 0 || tab >= m->tab_count) return 0;
+    const pod_tab_t *t = &m->tabs[tab];
+    for (int k = 0; k < t->count && k < POD_PANES_MAX && n < max; k++) {
+        int a = t->agent[k];
+        if (a >= 0 && a < m->agent_count) out[n++] = &m->agents[a];
     }
-    changed = changed || m->talked_count != kept;
-    m->talked_count = (uint8_t)kept;
-    m->talked_known = true;
-    if (changed) m->revision++;
-}
-
-pod_calm_t pod_model_calm_pick(const pod_model_t *m) {
-    // StandBy is the clock: without the wall clock (D8) it has nothing to show.
-    if (!m->wall.set) return POD_CALM_ORBIT;
-    return pod_model_rand() % 2 ? POD_CALM_ORBIT : POD_CALM_STANDBY;
-}
-
-const char *pod_model_app_name(const pod_model_t *m, const char *app_id) {
-    if (!app_id || !app_id[0]) return NULL;
-    for (int i = 0; i < m->app_count; i++)
-        if (!strcmp(m->apps[i].id, app_id)) return m->apps[i].name;
-    return NULL;
+    return n;
 }

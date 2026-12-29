@@ -181,7 +181,7 @@ describe('remoteCommand', () => {
     for (const tmuxPane of [undefined, '', '%x']) {
       const d = deps({ tmuxPane })
       expect(await remoteCommand(d)).toBe(1)
-      expect(d.errors[0]).toContain('inside a Harness terminal tile')
+      expect(d.errors[0]).toContain('inside a Tim terminal tile')
       expect(d.io.written()).toBe('')
     }
   })
@@ -272,7 +272,7 @@ describe('remoteCommand', () => {
     await new Promise((resolve) => setTimeout(resolve, 5))
     d.io.press('enter')
     expect(await run).toBe(0)
-    expect(d.io.written()).toContain('No Harness window is open here')
+    expect(d.io.written()).toContain('No Tim window is open here')
   })
 
   it('a pin the daemon does not accept is linked again, once, and the open retried', async () => {
@@ -302,7 +302,7 @@ describe('remoteCommand', () => {
 
   it('remoteFailureLine puts the daemon\'s codes into words', () => {
     const box = machines[1]
-    expect(remoteFailureLine(new LoopbackError('NOT_A_HARNESS_PANE'), box)).toContain('inside a Harness terminal')
+    expect(remoteFailureLine(new LoopbackError('NOT_A_HARNESS_PANE'), box)).toContain('Run `harness remote` inside a Tim terminal tile.')
     expect(remoteFailureLine(new LoopbackError('DAEMON_UNREACHABLE', 'ECONNREFUSED'), box)).toContain('harness start')
     expect(remoteFailureLine(new LoopbackError('WEIRD', 'because'), box)).toBe('WEIRD: because')
     expect(remoteFailureLine(new Error('plain'), box)).toBe('plain')

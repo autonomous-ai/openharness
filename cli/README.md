@@ -49,11 +49,12 @@ A harness is named `Name-xxxx`, its name and the first 4 characters of its id, i
 pane says who is sending, and the tab it came from when that is another; a message goes to any harness of the account
 that is in a tab, on this machine or another of the owner's paired machines, while the account has Agent Messages on
 (as each of the two computers last read it). In a tab shared with another account, its harnesses are reached in that
-tab only. A working agent reads a message at its next tool call, through Harness's PostToolUse hook, with nothing
-typed into its pane; an idle agent gets it as a prompt, typed only into an empty composer. Each message arrives under
-one header line naming its sender, never as the person's words, and waits until it is delivered. `harness keys` goes
-from any harness of the account into another, on the account's own computers, and never presses `C-c`;
-the computer of the pane checks it. See the [design](../docs/design/2026-10-10-agent-messages.md).
+tab only. An idle agent gets a message as a prompt, typed only into an empty composer. A working Claude Code or Codex
+gets it the same way, or at its next tool call through Harness's PostToolUse hook, whichever comes first; a
+working Antigravity gets it the same way, read at its next step, or when its turn ends where Harness can't send it
+sooner ([when](../docs/in-flight-agent-input.md#engine-behavior)); any other working agent, when its turn ends. Each
+message arrives under one header line naming its sender, never as the person's words, and waits until it is delivered. `harness keys` goes from any harness of the account into another, on the
+account's own computers, and never presses `C-c`; the computer of the pane checks it. See the [design](../docs/design/2026-10-10-agent-messages.md).
 
 ## Remote media previews
 
@@ -301,8 +302,8 @@ report all fields.
 | `TERMINAL_BACKENDS` | *(auto)* | pin the set: `tmux`, `ptyhost`, or both (auto: `ptyhost` on Windows, `tmux` elsewhere); a retired `herdr` is dropped with a warning |
 | `HARNESS_PTY_DIR` | `~/.harness/pty` | the PTY host's home (`run/`, `logs/`) |
 | `HARNESS_PTY_BIN` | *(bundled)* | the `harness-pty` binary to run, used as it is |
-| `TERMINAL_RECONCILE_INTERVAL_MS` | `5000` | backend-neutral discovery interval; minimum 5000 ms |
-| `TMUX_REAP_INTERVAL_MS` | `5000` | process discovery interval (removal requires two confirmed misses) |
+| `TERMINAL_RECONCILE_INTERVAL_MS` | `30000` | the most a discovery pass waits with no activity (with activity, a pass within 5 s); minimum 5000 ms |
+| `TMUX_REAP_INTERVAL_MS` | `30000` | its legacy name (removal requires two confirmed misses, the second within 5 s of the first) |
 | `ADAPTER_UPDATE_URL` | `…/adapter/metadata.json` | GCS release manifest the daemon polls for a newer build |
 | `ADAPTER_UPDATE_KEY` | `cli` | manifest key for this CLI |
 | `ADAPTER_UPDATE_CHECK_MS` | `60000` | how often (ms) to poll for a newer build (no check on start — `harness start` already staged the newest) |

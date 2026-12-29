@@ -4,8 +4,8 @@ import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/git_worktree.dart';
+import 'package:harness/core/home_dir.dart';
 import 'package:harness/core/project_folder.dart';
-import 'package:harness/core/repository_clone.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
@@ -130,6 +130,24 @@ void main() {
       expect(await git(['branch', '--show-current'], clone), 'main');
     },
   );
+
+  // The person's git config and hooks never apply to a test's git (#5923).
+  test('git runs in the test home, never the real one', () async {
+    final homes = <String?>[];
+    Future<Process> start(List<String> argv, Map<String, String> env) {
+      homes.add(env['HOME']);
+      return Process.start(
+        'git',
+        argv,
+        environment: env,
+        includeParentEnvironment: false,
+      );
+    }
+
+    await discardPreparedWorktree(repo, startProcess: start);
+    expect(homes, isNotEmpty);
+    expect(homes, everyElement(homeDir()));
+  });
 
   test('refresh coalesces requests for one repository and preserves offline choices', () async {
     final remote = p.join(root.path, 'remote.git');
@@ -296,7 +314,7 @@ void main() {
       await Directory(p.join(repo, 'untracked')).create();
       await expectLater(
         worktree(folder: p.join(repo, 'untracked')),
-        throwsA(isA<RepositoryCloneException>()),
+        throwsA(isA<ProjectFolderException>()),
       );
     },
   );
@@ -308,10 +326,7 @@ void main() {
     ).prepareLocal(projectHome: root.path);
     expect(await switchTo('feature'), repo);
     await File(p.join(repo, 'src', 'value')).writeAsString('keep this');
-    await expectLater(
-      switchTo('main'),
-      throwsA(isA<RepositoryCloneException>()),
-    );
+    await expectLater(switchTo('main'), throwsA(isA<ProjectFolderException>()));
     expect(
       await File(p.join(repo, 'src', 'value')).readAsString(),
       'keep this',
@@ -321,10 +336,7 @@ void main() {
     expect(await switchTo('feature'), repo);
     await git(['checkout', '--', '.']);
     await File(p.join(repo, 'notes.txt')).writeAsString('untracked');
-    await expectLater(
-      switchTo('main'),
-      throwsA(isA<RepositoryCloneException>()),
-    );
+    await expectLater(switchTo('main'), throwsA(isA<ProjectFolderException>()));
     expect(await git(['branch', '--show-current']), 'feature');
   });
 
@@ -349,7 +361,7 @@ void main() {
           'refs/heads/feature',
           newBranch: 'feature',
         ).prepareLocal(projectHome: root.path),
-        throwsA(isA<RepositoryCloneException>()),
+        throwsA(isA<ProjectFolderException>()),
       );
     },
   );
@@ -414,11 +426,11 @@ void main() {
     );
     await expectLater(
       worktree(name: 'fix/login'),
-      throwsA(isA<RepositoryCloneException>()),
+      throwsA(isA<ProjectFolderException>()),
     );
     await expectLater(
       worktree(name: 'bad..name'),
-      throwsA(isA<RepositoryCloneException>()),
+      throwsA(isA<ProjectFolderException>()),
     );
   });
 
@@ -444,7 +456,7 @@ void main() {
     );
     await expectLater(
       worktree(name: 'witty-finch'),
-      throwsA(isA<RepositoryCloneException>()),
+      throwsA(isA<ProjectFolderException>()),
     );
   });
 
@@ -595,7 +607,7 @@ void main() {
       expect(await File(p.join(path, 'src', 'value')).readAsString(), 'main');
       await expectLater(
         worktree(ref: 'refs/heads/topic', name: 'topic', existing: true),
-        throwsA(isA<RepositoryCloneException>()),
+        throwsA(isA<ProjectFolderException>()),
       );
     },
   );
@@ -723,7 +735,7 @@ void main() {
     ]) {
       await expectLater(
         worktree(ref: ref),
-        throwsA(isA<RepositoryCloneException>()),
+        throwsA(isA<ProjectFolderException>()),
       );
     }
     final empty = await Directory(p.join(root.path, 'empty')).create();
@@ -732,7 +744,7 @@ void main() {
     await expectLater(
       ProjectFolderRequest.worktree(empty.path)
           .prepareLocal(projectHome: root.path),
-      throwsA(isA<RepositoryCloneException>()),
+      throwsA(isA<ProjectFolderException>()),
     );
   });
 
@@ -745,7 +757,7 @@ void main() {
       await expectLater(
         runLocalGit(repo, ['rev-parse', '--git-dir'], program: program),
         throwsA(
-          isA<RepositoryCloneException>().having(
+          isA<ProjectFolderException>().having(
             (error) => error.message,
             'message',
             'Git could not start. Install Git, then retry.',

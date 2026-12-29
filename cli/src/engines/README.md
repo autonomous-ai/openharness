@@ -498,7 +498,7 @@ Only needed for the capabilities your agent actually has. Skip what does not app
 
 | File | What to add |
 |---|---|
-| `lib/sessionInput.ts` | How text is submitted, and how long to wait before deciding the submit failed. Muse writes its `started` record as soon as it accepts a prompt, so 6 seconds is enough; a slower agent needs a longer window. Claude Code and Codex declare theirs in `<engine>/submissionPolicy.ts` and read their composer in `<engine>/submission.ts`, in their worker |
+| `lib/sessionInput.ts` | How text is submitted, and how long to wait before deciding the submit failed. Muse writes its `started` record as soon as it accepts a prompt, so 6 seconds is enough; a slower agent needs a longer window. Claude Code and Codex declare theirs in `<engine>/submissionPolicy.ts` and read their composer in `<engine>/submission.ts`, in their worker. Antigravity declares its own in `agy/contract.ts` and reads its composer in `agy/submission.ts`, in the core's process, as it has no worker |
 | `lib/sessionRepair.ts` | Rebinding a pane to its session after a restart. Claude Code and Codex declare their store in `<engine>/sessionStore.ts` instead, and `findLiveSession` applies it |
 | `lib/oneshot.ts` | Running a single prompt outside an interactive session |
 

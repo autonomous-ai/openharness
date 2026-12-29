@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { accountList, chunkCount, chunkLength, fileSizeText, header, LIST_MAX, moreLine, note, parseMessage, rendered, RULES, type Teammate } from './model.js'
+import { lineOf } from '../lib/knownLine.js'
+import { MESSAGE_LINES } from './messageLines.js'
+import { accountList, chunkCount, chunkLength, deliveryLine, expiredReason, fileSizeText, header, LIMITS, LIST_MAX, moreLine, note, parseMessage, rendered, RULES, shownReason, typedHash, type Teammate } from './model.js'
 
 /* The note an agent reads (docs/design/2026-10-10-agent-messages.md, "The agent's side"), and the section a tab shared
  * with other accounts adds (docs/superpowers/specs/2026-10-15-agent-messages-across-accounts-design.md, "The tab's note"). */
@@ -233,5 +236,98 @@ describe('a file header', () => {
     expect([chunkCount(0), chunkCount(65536), chunkCount(65537)]).toEqual([0, 1, 2])
     expect(chunkLength(65537, 0)).toBe(65536)
     expect(chunkLength(65537, 1)).toBe(1)
+  })
+})
+
+/* A message that waited 7 days fails `EXPIRED` (docs/plans/2026-12-14-messages-status-push-design.md, section 4): its
+ * reason says why it waited, as the person read it then. */
+describe('an expired message', () => {
+  /** LIMITS.expiry in days, as the line counts them. */
+  const days = LIMITS.expiry / (24 * 60 * 60_000)
+
+  it('is the table\'s one line, its days from LIMITS.expiry', () => {
+    expect(expiredReason()).toBe(lineOf(MESSAGE_LINES, 'delivery_expired', { count: days }))
+    expect(expiredReason()).toBe(`Not delivered in ${days} days.`)
+  })
+
+  it('says why a message waited when it expired', () => {
+    expect(expiredReason('its harness is stopped')).toBe(`Not delivered in ${days} days: its harness is stopped.`)
+    expect(expiredReason('that machine is away: it is handed over once it is back')).toBe(`Not delivered in ${days} days: that machine is away.`)
+    expect(expiredReason(undefined)).toBe(`Not delivered in ${days} days.`)
+    expect(expiredReason('')).toBe(`Not delivered in ${days} days.`)
+  })
+
+  it('says why only in words a person reads: never a code the core gave, nor news\'s mark', () => {
+    // A refusal the mailbox keeps as the core gave it, a hold, a refusal with no reason, and news, which waits for its
+    // reader by design.
+    for (const waited of ['queue_full', 'permission_open', 'cancelled', 'waiting', deliveryLine('NEWS_WAITS')]) expect(expiredReason(waited)).toBe(`Not delivered in ${days} days.`)
+    expect(expiredReason('terminal control lease is unavailable or changed')).toBe(`Not delivered in ${days} days: terminal control lease is unavailable or changed.`)
+    expect(expiredReason(deliveryLine('NO_TOOL_CALL'))).toBe(`Not delivered in ${days} days: working, and no tool call has taken it.`)
+  })
+})
+
+describe('a reason a receiving computer writes, by its code (#5463)', () => {
+  /** Each code a receiving computer writes beside its own words, and those words as it wrote them before it had a code
+   *  (e0a1b36c84), character for character: the person reads the same line on either computer. */
+  const TODAY = {
+    AGENT_WORKING: 'working: arrives at its next tool call',
+    NO_TOOL_CALL: 'working, and no tool call has taken it: it may have started before Agent Messages. It reads its messages with `harness send`; restarting it gives it them at once',
+    NEWS_WAITS: 'news: arrives at its next tool call, or when it reads its messages; it starts no turn',
+    PANE_DRAFT: 'someone is typing in its pane',
+    PANE_DIALOG: 'a dialog is open in its pane',
+    PANE_UNAVAILABLE: 'its pane is unavailable',
+    PANE_WRITE_WAITING: 'waiting to be written',
+    ENTER_WITHHELD: 'typed into its input box but not sent yet; press Enter in its pane to send it now',
+    PANE_UNCONFIRMED: 'unconfirmed: inspect its pane',
+    PANE_LEASE: 'terminal control lease is unavailable or changed',
+    STOPPED: 'its harness is stopped',
+    OFF_THERE: 'Agent Messages are off on its computer',
+    OFF_HELD: 'Agent Messages are off on its computer: it waits 5 minutes for them to be on again, then fails',
+    OFF_ENDED: 'Agent Messages were turned off on its computer',
+    NO_TAB: 'it is in no tab the sender reaches',
+    NO_TAB_HELD: 'it is in no tab the sender reaches: it waits 5 minutes for that to change, then fails',
+    NO_TAB_ENDED: 'it is no longer in a tab the sender reaches',
+  } as const
+
+  it('is the words it wrote before, and the sender reads the same words by the code alone', () => {
+    for (const [code, words] of Object.entries(TODAY) as Array<[keyof typeof TODAY, string]>) {
+      expect(deliveryLine(code), code).toBe(words)
+      for (const state of ['queued', 'delivered', 'failed'] as const) expect(shownReason({ state, code }), `${code} ${state}`).toBe(words)
+    }
+  })
+
+  it('an engine with no messages hook has codes of its own, whose words name no tool call (#6050)', () => {
+    expect(shownReason({ state: 'queued', code: 'AGENT_IN_TURN' })).toBe('working: arrives when its turn ends')
+    expect(shownReason({ state: 'queued', code: 'PROMPT_UNREAD' })).toBe("idle, but its prompt can't be read: arrives when it reads its messages")
+    expect(shownReason({ state: 'queued', code: 'NEWS_UNTIL_READ' })).toBe('news: arrives when it reads its messages; it starts no turn')
+    // Neither first clause says why it waited, as with the hook's own two.
+    for (const waited of ['working: arrives when its turn ends', 'news: arrives when it reads its messages; it starts no turn']) expect(expiredReason(waited)).toBe('Not delivered in 7 days.')
+    expect(expiredReason(shownReason({ state: 'queued', code: 'PROMPT_UNREAD' }))).toBe("Not delivered in 7 days: idle, but its prompt can't be read.")
+  })
+
+  it('a code it does not know reads as refused when failed and as nothing otherwise, never as the code; none reads nothing', () => {
+    for (const code of ['NO_SUCH_CODE', 'TELL_OFF', 'MESSAGES_OFF']) {
+      expect(shownReason({ state: 'failed', code })).toBe(lineOf(MESSAGE_LINES, 'REFUSED'))
+      expect(shownReason({ state: 'queued', code })).toBeUndefined()
+      expect(shownReason({ state: 'delivered', code })).toBeUndefined()
+    }
+    // An older computer's status: its words alone, never shown, whichever they are.
+    for (const state of ['queued', 'delivered', 'failed'] as const) expect(shownReason({ state, reason: TODAY.PANE_DIALOG })).toBeUndefined()
+  })
+})
+
+// #6168: the rows a typed message became in real transcripts, as the daemon's readers give them to the phone: Claude Code
+// 2.1.358 wraps a pasted prompt and writes a tab as four spaces, Codex 0.180.0 trims its ends, Pi 1.11.0 writes a tab as
+// four spaces. The phone unwraps a row that is one paste envelope, then hashes it as `typedHash` does.
+describe('typedHash, against what the engines keep of a typed message', () => {
+  const recorded = JSON.parse(readFileSync(new URL('./__fixtures__/typed-rows.json', import.meta.url), 'utf8')) as
+    { typed: string; rows: Record<string, { version: string; content: string }> }
+  const unwrapped = (row: string) => /^\s*<pasted_content id="([a-f0-9]+)">\n([\s\S]*)\n<\/pasted_content id="\1">\s*$/.exec(row)?.[2] ?? row
+  for (const [engine, { version, content }] of Object.entries(recorded.rows)) {
+    it(`matches ${engine} ${version}'s row`, () => expect(typedHash(unwrapped(content))).toBe(typedHash(recorded.typed)))
+  }
+  it('tells other words apart, and takes control characters as the daemon pastes them', () => {
+    expect(typedHash(`${recorded.typed} more`)).not.toBe(typedHash(recorded.typed))
+    expect(typedHash('a\x1bb\r\nc')).toBe(typedHash('a^[b\nc'))
   })
 })

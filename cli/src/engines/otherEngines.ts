@@ -4,6 +4,7 @@
  * and which loads none of their code.
  */
 import type { ProcessEngine } from './types.js'
+import { AGY_WAIT_WATCH } from './agy/contract.js'
 
 export const OTHER_ENGINES = ['opencode', 'cursor', 'kilo', 'devin', 'hermes', 'amp', 'agy', 'grok', 'copilot', 'commandcode', 'muse', 'pi', 'omp', 'openclaw'] as const satisfies readonly ProcessEngine[]
 export type OtherEngine = (typeof OTHER_ENGINES)[number]
@@ -58,8 +59,24 @@ export interface OtherStopRule {
   errorIfSilent?: string
   /** The close says a plain turn end, not what the parser emits closing. */
   plainEnd?: true
-  /** A Stop that says the engine waits for its sub-agents closes nothing and watches the pane instead (core/turns/agyBackstop.ts). */
-  backstop?: true
+  /** A Stop that says the engine still waits closes nothing and watches the pane instead (core/turns/waitBackstop.ts). */
+  backstop?: WaitWatch
+}
+
+/**
+ * How the core watches a turn whose engine said it still waits, for a final Stop that never comes, as the engine
+ * declares it: the pane read every `everyMs`, every `slowEveryMs` once `slowAfterMs` went by. The turn stays open while
+ * `runs` reads the pane, closes when `idle` reads it with nothing running, and closes when it reads neither for `limitMs`.
+ */
+export interface WaitWatch {
+  idle: (capture: string) => boolean
+  runs: (capture: string) => boolean
+  /** How many rows of the pane's history to read with it. */
+  lines: number
+  everyMs: number
+  slowAfterMs: number
+  slowEveryMs: number
+  limitMs: number
 }
 
 export const STOP_RULES: Partial<Record<OtherEngine, OtherStopRule>> = {
@@ -79,6 +96,6 @@ export const STOP_RULES: Partial<Record<OtherEngine, OtherStopRule>> = {
   copilot: { drain: true, grace: true, error: 'Copilot ended the turn early' },
   // agy's Stop hook is the ONLY turn boundary it has. Nothing in the transcript says a turn ended: a backgrounded step is
   // written `status: RUNNING` and, the file being append-only, stays that way forever.
-  agy: { drain: true, grace: true, error: 'agy ended the turn early', backstop: true },
+  agy: { drain: true, grace: true, error: 'agy ended the turn early', backstop: AGY_WAIT_WATCH },
   grok: { drain: true, always: true, onlyError: true, error: 'Grok ended the turn with an error' },
 }

@@ -11,6 +11,7 @@
 
 #include "app/pod_glue.h"
 #include "terminal.h"
+#include "sys/ram_telemetry.h"
 
 // Bring Pod up and start the render task (24 KB stack, core 1, priority 5). Needs pro_display_init() to have run.
 void pro_app_start(void);
@@ -23,10 +24,26 @@ void pro_app_unlock(void);
 bool pro_app_touch(bool down, int x, int y);
 void pro_app_touch_cancel(void);
 
-// ---- the screen's power. Idle for 300 s sleeps it; a touch or the power key wakes it. ----
+// ---- the screen's power (#5553, Diego 2026-12-16). The computer's lock or the button's hold darkens the glass, never
+// time alone; a touch, the button, an alert, an update or the computer's unlock lights it. ----
 bool pro_app_asleep(void);
-void pro_app_sleep(void);
-void pro_app_wake(void);
+// What darkened the glass, counted on the glass line (#5553): the computer locked (the daemon's `sleep`), the button's
+// hold, or the locked minute (pod_wake.h).
+typedef enum { PRO_SLEEP_LOCK, PRO_SLEEP_BUTTON, PRO_SLEEP_LOCKED, PRO_SLEEP_KINDS } pro_sleep_t;
+// False: it was dark already, or an update being written keeps it lit.
+bool pro_app_sleep(pro_sleep_t why);
+// What lit the glass, counted on the RAM line (#5478): a touch, the button, an alert, an update, or the computer
+// unlocked (the daemon's `wake`, #5553).
+typedef enum { PRO_WAKE_TOUCH, PRO_WAKE_BUTTON, PRO_WAKE_ALERT, PRO_WAKE_UPDATE, PRO_WAKE_UNLOCK, PRO_WAKE_KINDS } pro_wake_t;
+void pro_app_wake(pro_wake_t why);
+// The lit glass's own steps (pod_wake.h), on the render loop (at least once a second): nothing new for 10 min and it
+// shows the rest screen, or the Needs you card that waits in its place, with no beep; while the computer stays locked,
+// a glass lit again goes dark after 1 min with no touch.
+void pro_app_glass_tick(void);
+// The field measures for the RAM line (#5478): the minute's longest lock wait and hold, scene build and cable send,
+// each then started again from 0; awake and asleep seconds and the wakes by kind, since boot; and for the glass line
+// (#5553) the sleeps by kind, the computer's locks a voice held off and the rest screens shown, since boot.
+void pro_app_field_measures(field_measures_t *out);
 void pro_app_bump_activity(void);
 
 // ---- the side button (board/ptt_pro.c, its own task). A press wakes a sleeping screen, else abandons a recording or

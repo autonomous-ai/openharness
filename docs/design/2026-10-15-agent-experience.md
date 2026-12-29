@@ -63,7 +63,7 @@ Three lines at most:
 ```
 You: <agent> "<name>" (<id>), inside Harness, on <machine>.
 Can start harnesses: <yes, or no and why>. <who can change it, and the command>
-Yours: <open> open of <max> · <starts> of <max starts> starts in the last <minutes> minutes · other machines: <machine> (<state>), …
+Yours: <open> open · <starts> of <max starts> starts in the last <minutes> minutes · other machines: <machine> (<state>), …
 ```
 
 Line 2, by case, in the order `spawnRefusal()` checks them:
@@ -74,9 +74,8 @@ Line 2, by case, in the order `spawnRefusal()` checks them:
 | switch off | `Can start harnesses: no. The person has not turned on "Agents can start other agents". Ask them to run, in their own terminal: harness settings agents-start-agents on` |
 | this computer signed out | `Can start harnesses: no. This computer is signed out of Harness, and starting is the account's choice. Ask the person to run, in their own terminal: harness login, then harness settings agents-start-agents on` |
 | started by an agent (depth) | `Can start harnesses: no. An agent started you, and only one level is allowed. Do the work yourself, or say in your answer what else is needed.` |
-| the most open (8) | `Can start harnesses: no. You have <open> open, the most. To free a place: harness close <name>` |
 | the most starts (20 in 10 minutes) | `Can start harnesses: not until <time> (<max starts> starts in <minutes> minutes).` |
-| the most on this machine (40) | `Can start harnesses: no. Agents have <n> harnesses running on this machine, the most allowed. Close some first.` |
+| its tab is full (`whoami` only) | `Can start harnesses: only in another tab. "<tab>" is full: a tab holds 128 harnesses. Close one in it, or: harness new … --tab "<name>"` |
 | a pane whose harness is gone | `Can start harnesses: no. This pane's harness is no longer running. Only the person can start or close harnesses here.` |
 | a person | line 2 and 3 left out |
 
@@ -96,18 +95,19 @@ Outside Harness, line 1 reads `You: <agent>, outside Harness, on <machine>. Noth
 "context": {
   "caller": { "kind": "agent" | "person", "agent": "<agent>" | null, "name": "<name>" | null, "id": "<id>" | null, "inside": <boolean>, "machine": "<machine>" },
   "canStart": { "ok": <boolean>, "reason": "<reason>" | null, "message": "<why>", "fix": "<command>" | null, "fixBy": "person" | "you" | null } | null,
-  "quota": { "open": <n>, "maxOpen": <n>, "starts": <n>, "maxStarts": <n>, "windowMinutes": <n>, "depth": <n>, "maxDepth": <n>, "nextStartAt": "<ISO time>" | null } | null,
+  "quota": { "open": <n>, "starts": <n>, "maxStarts": <n>, "windowMinutes": <n>, "depth": <n>, "maxDepth": <n>, "nextStartAt": "<ISO time>" | null } | null,
   "machines": [ { "name": "<machine>", "state": "<state>" } ]
 }
 ```
 
-`reason` is one of `SIGNED_OUT`, `SWITCH_OFF`, `ORPHAN`, `DEPTH`, `OPEN_LIMIT`, `MACHINE_LIMIT`, `START_RATE`;
+`reason` is one of `SIGNED_OUT`, `SWITCH_OFF`, `ORPHAN`, `DEPTH`, `START_RATE`, `TAB_FULL`;
 `fixBy` is `person` or `you`.
 
 **Cost.** Switches and the record of starts are local files. The machines line uses the account's machine list
-the daemon already holds; it does not ask each machine, so `ps` stays fast. The count of this agent's harnesses
-on other machines stays exact only in `new`, as today, so the header can count fewer open than `new` does; `new`
-still refuses correctly and says so.
+the daemon already holds; it does not ask each machine, so `ps` stays fast. `open` counts this machine's harnesses
+only, and no limit reads it. `whoami` alone also reads the desk, once, for an agent in a pane that nothing else
+refuses: up to 3 s, and a desk it cannot read is not called full. `ps` does not read it, so only `whoami` and `new`
+say a tab is full.
 
 ## Part 2. Every verb answers the same way: result, effect, Next
 
@@ -124,7 +124,7 @@ Each verb's text ends with:
 | `ps` | the block, then rows: yours first, then working or waiting, then the rest (part 4) | none open: `Next: harness new …`; one idle: `Next: harness show <name>, then harness close <name>` |
 | `show` | `<name> on <machine>: idle · asked … · answer …` | yours and idle: `Next: harness close --machine <machine> <name>`; working: `Next: harness wait …`; needs the person: `Next: tell the person (it waits on a question or a permission), or answer it with harness keys.` |
 | `wait` | one line per harness (today's lines) | adds a Next to `gone`: `Next: harness ps --all --machine <machine>, to see if it was closed` |
-| `close` | `<name> on <machine>: closed. Its conversation is kept; the person can resume it.` | `Next: nothing; you have <open> open of <max>.` |
+| `close` | `<name> on <machine>: closed. Its conversation is kept; the person can resume it.` | `Next: nothing; you have <open> open.` |
 | `send` | `sent to <name> (read <time>)` | `Next: harness wait <name>` |
 | `whoami` | the block | when it cannot start: who must do what |
 
@@ -160,7 +160,7 @@ One set of states, the same words in `ps`, `show`, `wait`, `--json` and MCP:
   shows at start (Codex and Claude Code print a sign-in prompt), only where it is detected reliably; otherwise
   it stays `needs-person`.
 - **Refusals** (`SPAWN_LIMIT`, `NOT_YOURS`, the switch off) exit **5** (new; today 1) with the error code in
-  `--json` (`{"error": {"code": "SPAWN_LIMIT", "reason": "OPEN_LIMIT", "message": "…", "next": [...]}}`). A refusal
+  `--json` (`{"error": {"code": "SPAWN_LIMIT", "reason": "TAB_FULL", "message": "…", "next": [...]}}`). A refusal
   is not a failure: the agent should not retry, it should tell the person or do the work itself.
 - Exit codes are the same with or without `--json`. They are listed in one place: `harness help agents`.
 
@@ -190,7 +190,8 @@ this machine can reach it now: `yes`, `offline`, `older Harness (0.3.x): update 
 - **`ps --machine all`**: every reachable machine, one section each, the block once. A machine that does not answer
   in 3 seconds is listed as `not answering` and skipped.
 - **Clean up across machines**: closing a harness closes the harnesses it started on other machines too, through
-  the same relay `close --machine` uses. Today each machine's cleanup sees only its own.
+  the same relay `close --machine` uses. Since #5693 each such machine is told the stop and closes them by its own
+  record, and one that was off asks once as its cleanup starts.
 - **Older Harness on the other machine**: `new --machine` says so before it starts and names the update
   (`harness update` on `<machine>`), instead of a vague failure.
 - **Fix from #1333**: `ps`/`show --machine` label a harness that machine's own agent started as "started by person";

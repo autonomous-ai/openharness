@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { LONG_ANSWERS, MESSAGES_REQUESTS } from '../core/api.js'
 import { createServiceLinks } from '../core/serviceLinks.js'
+import { SHOWN_NAME_MAX } from '../lib/knownLine.js'
 import { terminalLogicalKey } from '../lib/terminalBackendCoordinator.js'
 import {
-  checkKeys, KEY_NAMES, KEYS_TIMES, KeyRate, keysLabel, keysLogLine, keysMessage, keysRefusal, parseKeyPress, parseKeysEntry,
-  terminalKey, type KeysCode,
+  checkKeys, KEY_NAMES, KEYS_KIND, KEYS_TIMES, KeyRate, keysError, keysLabel, keysLogLine, keysMessage, keysRefusal, parseKeyPress,
+  parseKeysEntry, terminalKey, type KeysCode,
 } from './keys.js'
+import { codeOfKind } from './messageLines.js'
 import { NOT_FROM_ASKER, parseMessage } from './model.js'
 
 /* The keys `harness keys` sends, its limits and its words (docs/plans/2026-12-08-leader-sends-keys-design.md). */
@@ -96,6 +98,31 @@ describe('keysRefusal', () => {
     expect(NOT_FROM_ASKER).toBe('That request did not come from the computer it names.')
     expect(keysRefusal('TOO_OLD', { name: 'api-1a2b', computer: 'laptop' })).toBe('Update Harness on laptop.')
     expect(keysRefusal('UNKNOWN_RECIPIENT', { name: 'x' })).toBe('No harness named "x" in your account. harness send lists them.')
+  })
+})
+
+describe('the keys lines (#5378)', () => {
+  it('each key code is told in its table line, its code kept (#5378)', () => {
+    for (const code of Object.keys(KEYS_KIND) as KeysCode[]) {
+      expect(codeOfKind(KEYS_KIND[code]), code).toBe(code)
+      expect(keysError(code, { name: 'api', computer: 'laptop' }), code)
+        .toMatchObject({ code, kind: KEYS_KIND[code], message: keysRefusal(code, { name: 'api', computer: 'laptop' }) })
+    }
+  })
+
+  it('a teammate\'s name reaches a keys line without a bidi override, and cut at 200 (#5378)', () => {
+    expect(keysRefusal('OFFLINE', { name: 'pi\u202exel' })).toBe('pixel\'s computer is offline.')
+    expect(keysRefusal('OFFLINE', { name: 'x'.repeat(300) })).toBe(`${'x'.repeat(SHOWN_NAME_MAX - 1)}…'s computer is offline.`)
+    expect(keysRefusal('TOO_OLD', { computer: 'lap\u202etop' })).toBe('Update Harness on laptop.')
+    expect(keysRefusal('BAD_KEY', { key: '\u001b[2JSpace' })).toBe(`[2JSpace is not a key harness keys sends: ${LIST}.`)
+    // A key that cleans to nothing is named as none was.
+    expect(keysRefusal('BAD_KEY', { key: '\u202e' })).toBe(`That is not a key harness keys sends: ${LIST}.`)
+    expect(keysRefusal('OFFLINE', {})).toBe('the teammate\'s computer is offline.')
+  })
+
+  it('the rate\'s numbers come from KEYS_LIMITS and the wait (#5378)', () => {
+    expect(keysRefusal('RATE_LIMITED', { retryIn: 23 })).toBe('60 keys a minute: try again in 23 s.')
+    expect(keysRefusal('RATE_LIMITED', {})).toBe('60 keys a minute: try again in 60 s.')
   })
 })
 

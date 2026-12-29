@@ -14,6 +14,10 @@ export const inviteSchema = z.object({
   days: z.union([z.literal(7), z.literal(30), z.literal(90)]).optional(),
   permission: permissionSchema,
 })
+/** Where the agent's transcript stood when a guest got access: its session then, and that session's newest turn cursor
+ *  (the core's own opaque `before`), null for the session's start. Both bounded, so a grant record stays small. */
+const markSchema = z.object({ sessionId: z.string().min(1).max(256).nullable(), cursor: z.string().min(1).max(256).nullable() })
+export type ChatMark = z.infer<typeof markSchema>
 const grantSchema = z.object({
   id: z.string().uuid(), machineId: z.string().min(1), agentId: z.string().min(1),
   recipientEmail: emailSchema, name: z.string(), engine: z.string().nullable(),
@@ -28,10 +32,13 @@ const grantSchema = z.object({
   // Every grant saved before write invitations reads as read, and so does one a later version saved with a permission
   // this one does not know: the file stays readable, as every invitation of this machine is in it.
   permission: permissionSchema.catch('read'),
+  // The guest's Chat holds only the turns after it. Null until Share takes it, and for every grant saved before Chat. One
+  // a later version saved that this one cannot read is taken again: the file stays readable.
+  mark: markSchema.nullable().default(null).catch(null),
 })
 export type HarnessGrant = z.infer<typeof grantSchema>
 /** What a person gives in an invitation; a permission left out is read. */
-type Invitation = Omit<HarnessGrant, 'id' | 'createdAt' | 'pending' | 'revoked' | 'publicationError' | 'tab' | 'failedAt' | 'permission'>
+type Invitation = Omit<HarnessGrant, 'id' | 'createdAt' | 'pending' | 'revoked' | 'publicationError' | 'tab' | 'failedAt' | 'permission' | 'mark'>
   & Partial<Pick<HarnessGrant, 'permission'>>
 /** Whether a grant's guest may control the terminal: only an invitation a person made as write. A shared tab's grant
  *  is never one, whatever its file says. */
@@ -70,13 +77,51 @@ export class HarnessGrantStore {
   list(machineId: string, agentId: string): HarnessGrant[] {
     return this.all().filter(g => g.machineId === machineId && g.agentId === agentId && !g.revoked && g.tab === null)
   }
+  /** The mark a grant given over [previous] keeps. A guest who gets access afresh (none before, removed, or expired) reads
+   *  only the turns from then on, so theirs is taken again; a live grant renewed, renamed or switched keeps its own. */
+  private markKept(previous: HarnessGrant | undefined): ChatMark | null {
+    return !previous || previous.revoked || Date.parse(previous.expiresAt) <= this.now() ? null : previous.mark
+  }
   invite(input: Invitation): HarnessGrant {
     const previous = this.grants.find(g => g.machineId === input.machineId && g.agentId === input.agentId
       && g.recipientEmail === input.recipientEmail)
     const grant = grantSchema.parse({ ...input, id: previous?.id ?? randomUUID(),
-      createdAt: previous?.createdAt ?? new Date(this.now()).toISOString(), pending: true, revoked: false, publicationError: null })
+      createdAt: previous?.createdAt ?? new Date(this.now()).toISOString(), pending: true, revoked: false, publicationError: null,
+      mark: this.markKept(previous) })
     this.save([...this.grants.filter(g => g.id !== grant.id), grant])
     return { ...grant }
+  }
+  /**
+   * Save the mark Share read for a grant, only while the grant is as it was when the read began: one revoked, given
+   * again with another expiry (an add after a revoke) or marked meanwhile keeps what it has, as that read may predate
+   * the guest's access. A mark out of the file's bounds is refused, or the store would hold one a reload drops.
+   */
+  marked(id: string, expiresAt: string, mark: ChatMark): boolean {
+    const parsed = markSchema.safeParse(mark)
+    const grant = this.grants.find(g => g.id === id)
+    if (!parsed.success || !grant || grant.revoked || grant.mark !== null || grant.expiresAt !== expiresAt) return false
+    this.save(this.grants.map(g => g.id === id ? { ...g, mark: parsed.data } : g))
+    return true
+  }
+  /**
+   * Save the mark of the session Share met for a grant whose mark found none, under `marked`'s checks. A Codex agent binds
+   * its thread only once its first turn has started, so a grant given in that moment finds no session, and that first
+   * turn may have begun before the grant: the mark is the session's newest turn then, never its start (leader,
+   * 2026-12-18). Saved, so the guest's next windows begin there too, not only the one open as it was met.
+   */
+  sessionMarked(id: string, expiresAt: string, mark: ChatMark): boolean {
+    const parsed = markSchema.safeParse(mark)
+    const grant = this.grants.find(g => g.id === id)
+    if (!parsed.success || parsed.data.sessionId === null || parsed.data.cursor === null || !grant || grant.revoked
+      || grant.mark?.sessionId !== null || grant.expiresAt !== expiresAt) return false
+    this.save(this.grants.map(g => g.id === id ? { ...g, mark: parsed.data } : g))
+    return true
+  }
+  /** This machine's live grants still to mark: those with no mark yet (fresh ones whose agent Share could not resolve,
+   *  and those saved before Chat), and those whose mark found no session (`sessionMarked`). */
+  unmarked(machineId: string): HarnessGrant[] {
+    return this.all().filter(g => g.machineId === machineId && !g.revoked && (g.mark === null || g.mark.sessionId === null)
+      && Date.parse(g.expiresAt) > this.now())
   }
   synced(id: string): void {
     this.save(this.grants.map(g => g.id === id ? { ...g, pending: false } : g))
@@ -124,7 +169,7 @@ export class HarnessGrantStore {
         name: w.name, engine: w.engine, ownerPublicKey: w.ownerPublicKey, expiresAt,
         createdAt: previous?.createdAt ?? new Date(this.now()).toISOString(), pending: true, revoked: false, publicationError: null, tab: w.tab,
         // A roster lets its members watch; control is only ever given by a person, one invitation at a time.
-        permission: 'read' })
+        permission: 'read', mark: this.markKept(previous) })
       next = [...next.filter(g => g.id !== grant.id), grant]
       invited.push({ ...grant })
     }

@@ -26,17 +26,17 @@ import type { AutonomousDeviceAgent, AutonomousDeviceDelivery } from '../lib/aut
 import type { StoreAgent } from '../lib/autonomous-device/store.js'
 import type { DshLaunchAnswer, DshLaunchRequest, DshMaterializeAnswer, DshMaterializeRequest } from '../dsh/launchWire.js'
 import type { AgentDshContext } from '../lib/agentFrame.js'
+import type { TranscriptHome } from '../lib/sessionRepair.js'
 import type { GridAccess } from '../lib/gridAttach.js'
 import type { createHarnessResourcesReader } from '../lib/harnessResources.js'
 import type { createHarnessStorageReader } from '../lib/harnessTelemetry.js'
 import type { AgentGridTarget, GridAnnotation } from '../lib/gridAnnotation.js'
-import { HACHI_ID } from '../dsh/builtinIds.js'
 import { GRID_FLEET_MAX_TIMEOUT_MS } from '../lib/gridFleetProtocol.js'
 import type { GridLaunchAnswer, GridLaunchOverride, GridLaunchRequest } from '../lib/gridLaunchWire.js'
 import type { NewAgentModel } from '../lib/newAgentModel.js'
 import type { LastTurnText, LiveEvent } from '../engines/kit/events.js'
 import type { SessionRecaps } from '../lib/recapReads.js'
-import type { SessionInputDelivery } from '../lib/sessionInput.js'
+import type { SessionInputDelivery, StopSource } from '../lib/sessionInput.js'
 import type { AgentCloseRequest, AgentCloseResult } from '../lib/closeAgentService.js'
 import type { GitProjectFolder } from '../lib/projectFolder.js'
 import type { WorkspaceInspection, WorkspaceTarget, WorktreeReview } from '../lib/worktreeDeletion.js'
@@ -115,7 +115,7 @@ export interface ConversationReads {
   recaps(sessionId: string, n: number): Promise<string[]>
   /** The core verifies process birth, ownership and deletion; discovery never binds the agent. */
   discover(agentId: string): Promise<{ engine: AgentEngine; sessionId: string; transcriptPath: string | null } | null>
-  findTranscript(engine: AgentEngine, sessionId: string, options: { codexHome?: string }): Promise<string | null>
+  findTranscript(engine: AgentEngine, sessionId: string, options: TranscriptHome): Promise<string | null>
   transcriptOk(engine: AgentEngine, path: string, codexHome: string | null): Promise<boolean>
 }
 
@@ -136,11 +136,6 @@ export interface UsagePort {
   stop(): void
 }
 export const USAGE_FALLBACKS: PortFallbacks<UsagePort> = { read: later(FAIL), stop: undefined }
-
-/** What `hachi_goal_done` tells the windows: Hachi's harness (the pane in view gets no notice), the goal and its title. */
-export interface HachiGoalDone { agentId: string; goalId: string; title: string }
-/** The longest title a goal keeps (services/goals.ts `GOAL_TITLE_MAX`), and so the longest a notice carries. */
-export const HACHI_GOAL_TITLE_MAX = 80
 
 export interface CoreApi {
   /** Last aggregate observation, never a transcript read. Optional for services that do not ask. */
@@ -242,8 +237,10 @@ export interface CoreApi {
   turns: {
     /** Deliver text into a live agent. */
     send(agentId: string, text: string): void
-    /** Stop a live agent's turn. */
-    stop(agentId: string): void
+    /** Stop a live agent's turn: a dial's press (`device`), or a program's. Whose it is says whether the person's next message
+     *  may take the place of the words it put back (#6252). False when the Stop failed, up to about 6 s later, so the dial can
+     *  say so; true too where nothing went on (#6216). */
+    stop(agentId: string, source: Exclude<StopSource, 'app'>): Promise<boolean>
     /** A live agent's last `n` completed turns, newest first. A promise, so that the devices in their own
      *  process ask it of the core when they need it. */
     recent(agentId: string, n: number): Promise<RecentTurn[]>
@@ -267,6 +264,9 @@ export interface CoreApi {
     answer(agentId: string, requestId: string, answers: Record<string, string>): void
     /** Answer it with the selections a device reviewed; resolves whether the terminal confirmed it. */
     answerReviewed(answer: ReviewedAnswer): Promise<boolean>
+    /** The id of the question this agent has open now, or null: what the core already holds, with no read of
+     *  the pane. */
+    open(agentId: string): Promise<string | null>
   }
   transcripts: {
     /** How to read a conversation its engine keeps in a database instead of a transcript file;
@@ -340,9 +340,6 @@ export interface CoreApi {
     browserBytes?(frame: Uint8Array): boolean
     /** The account's grid has a name: the models picker answers with it at once. */
     gridNamed(name: string): void
-    /** What the models picker lists may have changed (a local model started or stopped, grid set up):
-     *  the windows on this computer are pushed the list again (`grid_models_changed`). */
-    gridModelsChanged(): void
     /** A harness being installed or updated moved on (`dsh_install_status`): the apps show it in the
      *  create dialog. */
     dshInstallStatus(status: Record<string, unknown>): void
@@ -370,11 +367,6 @@ export interface CoreApi {
     turnCard(frame: TurnCardFrame): void
     /** A turn's recap for the apps (`turn_summary`, or `turn_summary_pending` while one is being cut). */
     turnSummary(frame: TurnSummaryFrame): void
-    /** A goal the live Hachi harness closed (`harness goal done`, services/goals.ts): one `hachi_goal_done` for every
-     *  window of the account, here and on its other computers, which shows its one notice (docs/design/2026-11-12-hachi.md,
-     *  "How it tells the person"). Sealed for the relay: the title is the person's words (lib/e2ee/manager.ts). Only the
-     *  live Hachi's, decided by the core (`createCoreApi`). Absent where the core offers a service none. */
-    hachiGoalDone?(notice: HachiGoalDone): void
   }
   /** How an agent's shell reaches this daemon: the command that runs this harness's CLI, the port the daemon
    *  serves and the machine it serves as. An experiment writes them into the prompts of the agents it runs
@@ -714,16 +706,20 @@ export const PROJECTS_REQUESTS = ['git_pull_request', 'git_pull_requests_status'
 export const WINDOW_NAMES_REQUESTS = ['window_name'] as const
 /** Which engines this machine has, asked before a create (services/engineProbe.ts). */
 export const ENGINE_PROBE_REQUESTS = ['engines_probe', 'engine_sign_in'] as const
-/** Hachi's goals (`harness goal`, services/goals.ts), in the edge host: asked by the Hachi harness alone. */
-export const GOALS_REQUESTS = ['goal_open', 'goal_add', 'goal_done', 'goal_list'] as const
 /** Change agent's handoff file, prepared in the edge host (services/handoff.ts), and the conversation itself moved
  *  between Claude Code and Codex there (services/sessionMigrate.ts). */
 export const HANDOFF_REQUESTS = ['agent_handoff_prepare', 'agent_handoff_complete', 'agent_session_migrate'] as const
+/** The person's Claude Code and Codex accounts, in the edge host (services/accounts.ts), and the lists of the folders
+ *  linked by hand, which it alone writes (accounts/profileLists.ts): the models service answered the lists until #5896. */
+export const ACCOUNTS_REQUESTS = ['accounts_list', 'accounts_update', 'accounts_add', 'accounts_remove', 'accounts_sync', 'accounts_choices', 'accounts_switch',
+  'claude_profiles_list', 'claude_profile_link', 'claude_profile_unlink', 'codex_profiles_list', 'codex_profile_link', 'codex_profile_unlink'] as const
 /** Connected services for every local agent, and their MCP bridge, in the edge host (services/connectors.ts). */
 export const CONNECTORS_REQUESTS = ['connectors'] as const
 /** Sharing this machine with other accounts, and adding machines shared with this one, in the edge host
  *  (services/sharedMachines.ts). */
 export const SHARED_MACHINES_REQUESTS = ['shared_machines', 'guest_folders'] as const
+/** Workspaces (services/workspaces.ts): a repository's clone followed and cancelled from the pane it starts in. */
+export const WORKSPACES_REQUESTS = ['project_clone_watch', 'project_clone_cancel'] as const
 
 /** What the core asks to start a guest's harness: whose (the email the gateway named the session by), which
  *  engine, and whether it works without asking for each command. */
@@ -775,14 +771,13 @@ export const MACHINE_ADDON_REQUESTS = ['machine_addon', 'machine_addons_http'] a
  * (`Asker`). Their handshake, `grid_fleet_capabilities`, is still the socket's: the Grid harness runs a
  * command only after it and reads an answer without its protocol as "update Harness", which a models
  * service that is down must not make it say.
- * The saved APIs and the Codex profiles came out of the socket's switch (launchTargetRequests).
+ * The saved APIs came out of the socket's switch (launchTargetRequests).
  */
 export const MODELS_REQUESTS = [
   'grid_models_list', 'models_list',
   'grid_fleet_models_list', 'grid_fleet_model_download', 'grid_fleet_model_start', 'grid_fleet_model_stop',
   'grid_fleet_run', 'grid_fleet_cancel',
-  'api_connections', 'codex_profiles_list', 'codex_profile_link',
-  'claude_profiles_list', 'claude_profile_link',
+  'api_connections',
 ] as const
 
 const MINUTE = 60_000
@@ -797,7 +792,7 @@ const MINUTE = 60_000
  * - Grid's set-up installs `grid` on first use (its installer is given ten minutes, `gridInstall.ts`),
  *   hands it this machine's sign-in and makes the account's grid: a Set up, a Get, a Use, `ensure` and
  *   a move onto a grid model (`moveTarget`) each wait for it.
- * - A launch target, the private grid's name and the lists each run a few `grid` calls of up to 30 s.
+ * - A launch target and the private grid's name each run a few `grid` calls of up to 30 s.
  * - The Store's install and update set up a harness's toolchain: minutes.
  *
  * A grid or saved-API launch (`gridLaunch`) is built from what models has in hand, and a saved API's target
@@ -813,7 +808,7 @@ export const LONG_ANSWERS: Readonly<Record<string, Readonly<Record<string, numbe
     grid_fleet_run: GRID_FLEET_MAX_TIMEOUT_MS + MINUTE,
     grid_fleet_models_list: 15 * MINUTE, grid_fleet_model_download: 15 * MINUTE, grid_fleet_model_start: 15 * MINUTE,
     ensure: 15 * MINUTE, moveTarget: 15 * MINUTE,
-    launchTarget: 3 * MINUTE, privateGridName: 2 * MINUTE, lists: 2 * MINUTE,
+    launchTarget: 3 * MINUTE, privateGridName: 2 * MINUTE,
   },
   store: { dsh_install: 30 * MINUTE, dsh_update: 30 * MINUTE, dshMaterialize: 6 * MINUTE },
   // A cloud agent's maker answers on its own time: Fo's reply waits 40 s, and a busy Fo is retried for half a
@@ -826,6 +821,9 @@ export const LONG_ANSWERS: Readonly<Record<string, Readonly<Record<string, numbe
   // those before it, and `harness browser` waits at most 75 s: the core waits longer, so the agent reads its own
   // `<command> timed out` rather than an unavailable service.
   agentBrowser: { agent_browser_run: 80_000 },
+  // A removal first moves the account's agents to System default: its running ones' switches, 2 minutes at most, then its
+  // stopped ones, 2 more, then its sign-out, 25 s (services/accounts.ts `leave`, #5895).
+  accounts: { accounts_remove: 5 * MINUTE },
 }
 
 /** The orchestrator (services/orchestrator.ts): its projects, for the apps and for the agents it runs. */
@@ -1122,8 +1120,8 @@ export type AgentLife =
 export interface FollowOptions {
   /** Receive an ephemeral publication lease on each followed view; no lease is written to the registry. */
   frames?: boolean
-  /** Told `running` at every look at an agent, as a harness's viewer is attached; else once each time it starts
-   *  running here. */
+  /** Told `running` at each look at an agent whose view changed since it was last told (the workspaces); with `having`,
+   *  at every look, as a harness's viewer is attached; else once each time it starts running here (core/agentLife.ts). */
   each?: boolean
   /** Only the agents whose row has each of these fields set (the viewers: `dsh`). At most `FOLLOW_HAVING_MAX`. */
   having?: readonly string[]
@@ -1237,9 +1235,6 @@ export interface ModelsPort {
   apiTarget(request: { connectionId: string; model: string }): Promise<{ target: GridLaunchOverride; apiBase: string } | { detail: string }>
   /** The account's private grid: the backend's word, else what this machine works out; null for none. */
   privateGridName(): Promise<string | null>
-  /** What `grid_models_changed` tells the windows: the list as a window that draws row state reads it,
-   *  and as one that does not. */
-  lists(): Promise<{ plain: Record<string, unknown>; rowState: Record<string, unknown> }>
   /** The machine list the core just read (null when signed out): which of the account's other computers
    *  seem offline, for the models only they serve. */
   machines(body: Record<string, unknown> | null, computerId: string): void
@@ -1250,12 +1245,12 @@ export interface ModelsPort {
 /**
  * What the core gets when models fails: grid set-up, every target and every grid or saved-API launch answered
  * with an error (a create on a grid model answers GRID_UNAVAILABLE, and so does a relaunch on one), frames with no
- * note and no prewarm, the private grid as the backend said it or none, and no push of the lists. A launch on the
- * engine's own login never asks models.
+ * note and no prewarm, and the private grid as the backend said it or none. A launch on the engine's own login
+ * never asks models.
  */
 export const MODELS_FALLBACKS: PortFallbacks<ModelsPort> = {
   ensure: later(FAIL), annotation: null, prewarm: undefined, launchTarget: later(FAIL), moveTarget: later(FAIL), moved: undefined,
-  gridAssignments: later(FAIL), gridLaunch: later(FAIL), apiTarget: later(FAIL), privateGridName: later(null), lists: later(FAIL), machines: undefined, signedOut: undefined,
+  gridAssignments: later(FAIL), gridLaunch: later(FAIL), apiTarget: later(FAIL), privateGridName: later(null), machines: undefined, signedOut: undefined,
 }
 
 /** What the core calls while `ports.models` is null (models is off): its fallbacks' answers. */
@@ -1270,7 +1265,6 @@ export const MODELS_OFF: ModelsPort = {
   gridLaunch: () => Promise.reject(new ServiceUnavailableError('models')),
   apiTarget: () => Promise.reject(new ServiceUnavailableError('models')),
   privateGridName: async () => null,
-  lists: () => Promise.reject(new ServiceUnavailableError('models')),
   machines: () => {},
   signedOut: () => {},
 }
@@ -1489,11 +1483,14 @@ export interface WindowFocus {
 }
 
 
-/** The Devices tab (services/devices.ts): the devices on this computer, and a device's settings. Only
- *  the owner, on this computer or through the owner's own app, may manage them. */
+/** The devices' requests (services/devices.ts): the Devices tab's, the devices on this computer and a device's settings,
+ *  which only the owner, on this computer or through the owner's own app, may manage; a window's frames; and the cards
+ *  between the account's computers. */
 export const DEVICES_REQUESTS = ['harness_devices_list', 'harness_device_settings', 'pet_preview', 'pet_apply', 'pet_reset', 'pet_status',
   // A window's frames they answer (`SERVICE_WS_FRAMES`): ⌘K's, and its answer to a spoken task.
-  'devices_ws'] as const
+  'devices_ws',
+  // The cards between the account's computers (services/devicesNotices.ts): from another of them alone, sealed.
+  'notice_post', 'notice_answer', 'notice_close'] as const
 
 /**
  * The core's calls into the devices: what the windows on this computer said that the dial follows, the
@@ -1714,11 +1711,10 @@ export interface UsageRequest {
   phone?: true
   /** A person opened the list (`userAction`). */
   userAction?: true
-  /** A launch's own facts: its durable id, the engine asked for, and whether an agent (Hachi) asked for it. */
+  /** A launch's own facts: its durable id, the engine asked for, and whether an agent asked for it. */
   creationId?: string
   engine?: string
   agentStarted?: true
-  hachiStarted?: true
   /** A message a person's composer sent (`usageIntent: 'interactive'`), and the agent it is for. */
   interactive?: true
   agentId?: string
@@ -1761,8 +1757,10 @@ export interface GatewayPort {
   /** Whether the backend link is up. */
   connected(): boolean
   /** A frame for the web audience: sealed under the group key when it carries content, queued while the
-   *  link is down. [guest]: the guest whose harness it is about, whose sessions get it sealed for each. */
-  broadcast(frame: Record<string, unknown>, guest?: string): void
+   *  link is down. [guest]: the guest whose harness it is about, whose sessions get it sealed for each.
+   *  [only]: the one session it is for, sealed for it alone, with no copy for the rest (the core has checked
+   *  that session may read it). */
+  broadcast(frame: Record<string, unknown>, guest?: string, only?: string): void
   /** A frame for the devices (the commander audience), sealed the same way. */
   commander(frame: Record<string, unknown>): void
   /** A notification for every browser signed in to the account (the user audience). */
@@ -1969,11 +1967,11 @@ const DEVICE_LINK_DOWN = deviceDown(503, 'UNAVAILABLE', 'The Wi-Fi device link i
  * phone offers, offer skip reasons and Add Phone pairing sources. 7: Import an agent running on this Mac
  * (`ui_desktop_agent_import_*`, task #2379). 8: How a Team account's removal from the computer ended
  * (`ui_desktop_team_account_removal_*`, 2026-11-10). 9: an agent's Browser panel opened (`agent_browser_opened`).
- * 10: Hachi's window counters (docs/design/2026-11-12-hachi.md, Measures). 11: the Layout palette's choice
+ * 10: Hachi's window counters, gone with Hachi (#5466). 11: the Layout palette's choice
  * (`ui_desktop_layout_chosen_*`, #5144). Raise it with each name the Desktop gates on it (`ProductHealthMeasure.vocabulary`,
  * `ProductFlow.vocabulary`), in the pull request that lets the gateway take it.
  */
-export const APP_USAGE_VOCABULARY = 11
+export const APP_USAGE_VOCABULARY = 12
 export const APP_USAGE_VOCABULARY_HEADER = 'x-harness-usage-vocabulary'
 
 /** What a route of the account answers while the gateway is down or does not answer in time, as it did in the core. */
@@ -2014,8 +2012,9 @@ export const SERVICE_HTTP_ROUTES: readonly ServiceHttpRoute[] = [
   // The account's, through this computer's sign-in, which the gateway holds (gateway/accountRoutes.ts,
   // e2e/accountRoutes.e2e.ts): the desk, Agent Messages' tabs, the account's name and the phone half of a sign-in.
   account(/^\/api\/desk$/, ['GET']),
-  // A seed of the fullest desk is ~1.43 MB: the backend's bound on the route (routes/desk.ts `OPS_BODY_LIMIT`), not the
-  // door's 256 KiB, past which a seed read empty and the Desktop sent it again forever, every later desk write behind it.
+  // A seed of the fullest desk (24 tabs of 128 panes, the longest ids) is ~2.02 MB, a realistic one ~0.95 MB: the
+  // backend's bound on the route (routes/desk.ts `OPS_BODY_LIMIT`), not the door's 256 KiB, past which a seed read
+  // empty and the Desktop sent it again forever, every later desk write behind it.
   { ...account(/^\/api\/desk\/ops$/, ['POST']), maxBodyBytes: 2 * 1024 * 1024 },
   account(/^\/api\/agent-messages$/, ['GET']),
   account(/^\/api\/agent-messages\/tabs\/[A-Za-z0-9_-]{1,64}$/, ['PATCH']),
@@ -2198,7 +2197,6 @@ export interface CoreApiDeps {
   browserFrame?: NonNullable<CoreApi['clients']['browserFrame']>
   browserBytes?: NonNullable<CoreApi['clients']['browserBytes']>
   gridNamed: CoreApi['clients']['gridNamed']
-  gridModelsChanged: CoreApi['clients']['gridModelsChanged']
   dshInstallStatus: CoreApi['clients']['dshInstallStatus']
   mintGridName: CoreApi['account']['mintGridName']
   accessToken: CoreApi['account']['accessToken']
@@ -2259,18 +2257,16 @@ export interface CoreApiDeps {
   turnSummary: CoreApi['clients']['turnSummary']
   /** Where a service's product counters go (`count`); absent, nowhere. */
   count?: CoreApi['count']
-  /** Every window of the account, here and away, told a goal Hachi closed (`clients.hachiGoalDone`); absent, none is. */
-  hachiGoalDone?: (notice: HachiGoalDone) => void
   log?: (line: string) => void
 }
 
 export function createCoreApi({
   dataDir, registry, stoppedAgents, databaseHistory, syncSession, runtimeModels, viewerChanged,
-  gridNamed, gridModelsChanged, dshInstallStatus, mintGridName, accessToken, lane, observerKey, tabKey, tabRelay, connectorVault, observer, privateGridName, machineName, backend, onNotice,
+  gridNamed, dshInstallStatus, mintGridName, accessToken, lane, observerKey, tabKey, tabRelay, connectorVault, observer, privateGridName, machineName, backend, onNotice,
   runtimeProfile, setRuntime, fork, create, dsh, windows, daemon, turns, questions, terminals = TERMINALS_OFF, conversations = CONVERSATIONS_OFF, viewerFrame, browserFrame, browserBytes, machine, activityText, activitySnapshot, activity, summaries,
   closeAgent, activityAt, follow, panePid,
   signedIn, environment, machines, sendLocal, sendToWindow, hasWindow, devicesChanged, dialWatching, wifi, cloud, cloudRows, lastTurn, turnCard, turnSummary,
-  count, hachiGoalDone, log = (line) => console.warn(line),
+  count, log = (line) => console.warn(line),
 }: CoreApiDeps): CoreApi {
   // The devices reach the windows through these alone, and only with their own frames: a devices process
   // speaks to the core as a service, and what it may put in front of a person is decided here, not there.
@@ -2279,15 +2275,6 @@ export function createCoreApi({
   const refused = (type: unknown): void => log(`[services] the devices sent a window ${String(type).slice(0, 40)}, which is not theirs to send`)
   // The recaps reach the devices and the apps through their own two doors, and only with their own frames.
   const refusedRecap = (type: unknown): void => log(`[services] the recaps sent ${String(type).slice(0, 40)}, which is not theirs to send`)
-  // A goals process speaks to the core as a service: a goal's notice goes to every window of the account only for the
-  // live Hachi harness here, and only with its three fields, whatever the process sends.
-  const goalText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max
-  const goalDone = hachiGoalDone && ((notice: HachiGoalDone): void => {
-    const { agentId, goalId, title } = notice ?? {}
-    if (typeof agentId === 'string' && registry.byAgent(agentId)?.dsh === HACHI_ID && goalText(goalId, 128) && goalText(title, HACHI_GOAL_TITLE_MAX)) {
-      hachiGoalDone({ agentId, goalId, title })
-    } else log('[services] the goals sent a goal done that is not the live Hachi\'s')
-  })
   return {
     dataDir,
     terminals,
@@ -2345,7 +2332,7 @@ export function createCoreApi({
     account: { mintGridName, accessToken, lane, observerKey, tabKey, tabRelay, connectorVault, privateGridName, machineName, backend,
       identity: accountIdentity(backend), onNotice, signedIn, environment, machines },
     clients: {
-      viewerChanged, gridNamed, gridModelsChanged, dshInstallStatus, windows, observer, hasWindow, devicesChanged, dialWatching,
+      viewerChanged, gridNamed, dshInstallStatus, windows, observer, hasWindow, devicesChanged, dialWatching,
       // A viewers process speaks to the core as a service: what it may send a client is a viewer stream's
       // frame, decided here, never whatever it names.
       viewerFrame: (connId, type, payload) => VIEWER_UP_TYPES.has(type) && viewerFrame(connId, type, payload),
@@ -2362,7 +2349,6 @@ export function createCoreApi({
       },
       turnCard: (frame) => { if (TURN_CARD_TYPES.has(frame?.type)) turnCard(frame); else refusedRecap(frame?.type) },
       turnSummary: (frame) => { if (TURN_SUMMARY_TYPES.has(frame?.type)) turnSummary(frame); else refusedRecap(frame?.type) },
-      ...(goalDone ? { hachiGoalDone: goalDone } : {}),
     },
     daemon,
     wifi,

@@ -51,6 +51,20 @@ function savedByReleaseWithoutFiles(path: string): void {
 }
 
 describe('Agent Messages\' saved state', () => {
+  // #6168: what was typed into an agent, by its hash, lives and goes with the message's entry.
+  it('keeps the hash of what was typed into an agent through a restart, and reads back only hashes', () => {
+    const store = new MessageStore(join(dir, 'state'))
+    store.record(message(1))
+    store.typedInto('m0000001', 'b', 'a'.repeat(64))
+    store.typedInto('m0000009', 'b', 'b'.repeat(64))
+    store.save()
+    expect(new MessageStore(join(dir, 'state')).entry('m0000001')!.typed).toEqual({ b: 'a'.repeat(64) })
+    writeFileSync(join(dir, 'state', 'state.json'), JSON.stringify({ history: [{ message: message(2), typed: { b: 'not a hash', c: 'c'.repeat(64) } }, { message: message(3), typed: 'x' }] }))
+    const read = new MessageStore(join(dir, 'state'))
+    expect(read.entry('m0000002')!.typed).toEqual({ c: 'c'.repeat(64) })
+    expect(read.entry('m0000003')!.typed).toBeUndefined()
+  })
+
   it('starts empty, saves privately, and reads back only what parses', () => {
     const store = new MessageStore(join(dir, 'state'))
     expect(store.state).toEqual({ history: [], local: [], outbox: [], fileOutbox: [], noted: {}, notes: {} })
@@ -138,6 +152,17 @@ describe('Agent Messages\' saved state', () => {
     const store = new MessageStore(join(dir, 'state'))
     expect(store.state.local.map((d) => d.pane)).toEqual([pty, '', 'tmux\u0000%4'])
     expect(store.state.notes).toEqual({ b: { pane: pty, key: '0note-s', signature: 's' }, c: null })
+  })
+
+  it('reads back a hold\'s start only as a time: anything else is no hold, never a length of NaN (#5747)', () => {
+    mkdirSync(join(dir, 'state'))
+    const held = (key: string, heldAt: unknown) => ({ key, messageId: 'm0000001', agentId: 'b', pane: '%1', state: 'queued', tries: 0, nextTryAt: 0, at: 0, heldAt })
+    writeFileSync(join(dir, 'state', 'state.json'), JSON.stringify({
+      local: [held('k1', 5_000), held('k2', '5000'), held('k3', null), held('k4', { at: 1 }), held('k5', 1e400)],
+    }))
+    const store = new MessageStore(join(dir, 'state'))
+    expect(store.state.local.map((d) => d.heldAt)).toEqual([5_000, undefined, undefined, undefined, undefined])
+    expect(store.state.local.map((d) => 'heldAt' in d)).toEqual([true, false, false, false, false])
   })
 
   it('keeps an unreadable file for a person to inspect, never reading it as empty', () => {

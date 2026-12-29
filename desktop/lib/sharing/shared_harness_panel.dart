@@ -23,6 +23,12 @@ import 'shared_harness_bar.dart';
 import 'shared_terminal_watch.dart';
 import 'shared_viewer_view.dart';
 
+/// The line a shared pane shows when its share closes. The close reason came
+/// from the owner's daemon or the backend, so it is read only as a relay code
+/// and never shown (#5366).
+String sharedHarnessEndText(String reason) =>
+    reason == 'ACCESS_REMOVED' ? 'Access removed' : 'Sharing ended';
+
 class SharedHarnessPanel extends StatefulWidget {
   const SharedHarnessPanel({
     super.key,
@@ -205,7 +211,7 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
         if (generation == _generation) _end(reason);
       },
       onLocalFailure: (code, reason) {
-        if (generation == _generation) _end(reason);
+        if (generation == _generation) _end(sharedHarnessEndText(reason));
       },
       onEvent: (frame) async {
         if (generation != _generation) return;

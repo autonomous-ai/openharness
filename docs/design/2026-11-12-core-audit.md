@@ -200,10 +200,10 @@ Left since, with the core's process as `src/architecture.coreFiles.txt` lists it
 
 **Stays, decided 13 November: the agent settings sync** (`core/experiments.ts` `createAgentSettingsSync`, 150 lines).
 It was built as a service in the edge host and measured. The core's side of it (the local door's relay of a window's
-switch, the link, and the check that the edge host changes no switch but the agents' own, since Hachi's is the person's
-yes) came to more than what left: one file and 47 lines more in the core's process, and `harness settings` would fail
+switch, the link, and the check that the edge host changes no switch but the agents' own, since the others are the
+person's yes) came to more than what left: one file and 47 lines more in the core's process, and `harness settings` would fail
 while the edge host is down. Lending the edge host every switch would make the core smaller and let a process that
-reads other accounts' messages turn Hachi on. What the sync does in the core is ask the gateway for one small read
+reads other accounts' messages turn an experiment on. What the sync does in the core is ask the gateway for one small read
 every five minutes and write one file.
 
 Not counted above, because it is not a move to a service: **the other platform's terminal code.** The Windows

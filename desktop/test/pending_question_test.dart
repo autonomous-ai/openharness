@@ -10,12 +10,15 @@ import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/notification_inbox.dart';
 import 'package:harness/ws/ws_conn.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/core/local_key_value_store.dart';
 import 'package:harness/notify/agent_alerts.dart';
 import 'package:harness/notify/alert_sounds.dart';
 import 'package:harness/state/pending_question.dart';
+
+import 'support/cli_dialog_lines.dart';
 
 /// A key/value store that lives in memory. Tests must never touch the real one.
 class _Memory implements LocalKeyValueStore {
@@ -124,6 +127,179 @@ void main() {
       // pane-derived dialog; kept so a client that answers has the key.
       expect(question.answerKey, 'Which colour theme do you want?');
     });
+
+    test('a dialog payload is a wait with no words (#5479)', () {
+      PendingQuestion? shape(Map<String, dynamic> payload) =>
+          PendingQuestion.fromPayload(
+            machineId: 'm1',
+            agentId: 'a1',
+            payload: payload,
+            now: DateTime(2026),
+          );
+      final dialog = shape({
+        'requestId': 'd_1',
+        'questions': <dynamic>[],
+        'dialog': 'account',
+      })!;
+      expect(dialog.dialog, 'account');
+      expect(dialog.prompt, '');
+      expect(dialog.answerKey, '');
+      expect(dialog.options, isEmpty);
+      expect(dialog.multi, isFalse);
+      // A reconnect's re-announce keeps the clock and the kind.
+      expect(dialog.withSince(DateTime(2027)).dialog, 'account');
+      // Codex's server screens: a line holding an apostrophe (#5623).
+      expect(
+        shape({
+          'requestId': 'd_1',
+          'questions': <dynamic>[],
+          'dialog': 'daemon',
+          'line': "Fix Codex's server?",
+        })!.line,
+        "Fix Codex's server?",
+      );
+      // A question is not a dialog.
+      expect(shape(asked()['payload'] as Map<String, dynamic>)!.dialog, isNull);
+      for (final payload in <Map<String, dynamic>>[
+        {'requestId': 'd_1', 'questions': <dynamic>[]},
+        {'requestId': 'd_1', 'questions': <dynamic>[], 'dialog': ''},
+        {'requestId': 'd_1', 'questions': <dynamic>[], 'dialog': 'Not a code'},
+        {'questions': <dynamic>[], 'dialog': 'account'},
+      ]) {
+        expect(shape(payload), isNull, reason: '$payload');
+      }
+    });
+
+    PendingQuestion dialogOf(Map<String, dynamic> payload) =>
+        PendingQuestion.fromPayload(
+          machineId: 'm1',
+          agentId: 'a1',
+          payload: payload,
+          now: DateTime(2026),
+        )!;
+
+    // The daemon sends each kind with its line from the CLI's one table
+    // (cli/src/lib/dialogLines.ts), so the window draws a kind it has never
+    // heard of without a release of its own.
+    test('each kind shows the line its daemon sent (#5694)', () {
+      final lines = cliDialogLines();
+      expect(lines, hasLength(23));
+      lines.forEach((kind, line) {
+        final dialog = dialogOf({
+          'requestId': 'd_$kind',
+          'questions': <dynamic>[],
+          'dialog': kind,
+          'line': line,
+        });
+        expect(dialog.dialog, kind);
+        expect(dialog.line, line);
+        // A reconnect's re-announce keeps the line with the clock.
+        expect(dialog.withSince(DateTime(2027)).line, line);
+      });
+    });
+
+    test('a daemon from before #5694 sends no line: Needs you', () {
+      for (final kind in cliDialogLines().keys) {
+        expect(
+          dialogOf({
+            'requestId': 'd_$kind',
+            'questions': <dynamic>[],
+            'dialog': kind,
+          }).line,
+          'Needs you',
+          reason: kind,
+        );
+      }
+    });
+
+    test('the line sent wins, for a kind this window knows or not', () {
+      expect(
+        dialogOf({
+          'requestId': 'd_1',
+          'questions': <dynamic>[],
+          'dialog': 'trust',
+          'line': 'Trust it?',
+        }).line,
+        'Trust it?',
+      );
+      expect(
+        dialogOf({
+          'requestId': 'd_1',
+          'questions': <dynamic>[],
+          'dialog': 'later',
+          'line': 'Do the new thing?',
+        }).line,
+        'Do the new thing?',
+      );
+    });
+
+    test('a line is kept only as 1 to 80 characters of a string, trimmed', () {
+      String lineOf(Object? line) => dialogOf({
+        'requestId': 'd_1',
+        'questions': <dynamic>[],
+        'dialog': 'sign_in',
+        'line': line,
+      }).line;
+      expect(lineOf('  Sign in  '), 'Sign in');
+      expect(lineOf('x' * 80), 'x' * 80);
+      // Counted by code point, as on the phone: 80 emoji are 160 UTF-16 units
+      // and still fit.
+      expect(lineOf('😀' * 80), '😀' * 80);
+      for (final line in <Object?>[
+        '',
+        '   ',
+        'x' * 81,
+        42,
+        null,
+        ['Sign in'],
+      ]) {
+        expect(lineOf(line), 'Needs you', reason: '$line');
+      }
+    });
+
+    test(
+      'a wait\'s line is its words, a dialog\'s line, or Needs you (#5479)',
+      () {
+        PendingQuestion shape(Map<String, dynamic> payload) =>
+            PendingQuestion.fromPayload(
+              machineId: 'm1',
+              agentId: 'a1',
+              payload: payload,
+              now: DateTime(2026),
+            )!;
+        expect(
+          shape(asked()['payload'] as Map<String, dynamic>).line,
+          'Which colour theme do you want?',
+        );
+        expect(
+          shape({
+            'requestId': 'd_1',
+            'questions': <dynamic>[],
+            'dialog': 'trust',
+            'line': 'Trust this folder?',
+          }).line,
+          'Trust this folder?',
+        );
+        expect(
+          shape({
+            'requestId': 'd_1',
+            'questions': <dynamic>[],
+            'dialog': 'bypass',
+            'line': 'Allow bypass mode?',
+          }).line,
+          'Allow bypass mode?',
+        );
+        // A kind a newer daemon knows and this window does not: never blank.
+        expect(
+          shape({
+            'requestId': 'd_1',
+            'questions': <dynamic>[],
+            'dialog': 'later',
+          }).line,
+          'Needs you',
+        );
+      },
+    );
 
     test('refuses a payload with nothing to draw', () {
       for (final payload in <Map<String, dynamic>>[
@@ -390,6 +566,59 @@ void main() {
         expect(app.agentAlerts.alerts.single.kind, AlertKind.needsYou);
       },
     );
+
+    // #5766: the frames as the daemon sends them for a turn that its usage limit refused. Its recap calls it finished,
+    // but where the engine's own menu is open by then.
+    for (final hasMenu in [false, true]) {
+      test(
+        'an agent at its usage limit is not heard as finished, ${hasMenu ? 'with' : 'without'} its menu',
+        () async {
+          final app = wired();
+          addTearDown(app.dispose);
+          Future<void> limit(Map<String, dynamic>? state) =>
+              app.handleMachineEventForTest('m1', {
+                'type': 'agent_synced',
+                'payload': {
+                  'agent': {
+                    'id': 'a1',
+                    'name': 'Respond to greeting',
+                    'engine': 'claude',
+                    'terminal': {'available': true},
+                    'accountState': ?state,
+                  },
+                },
+              });
+          await limit({'show': 'choice', 'stop': 'a-stop', 'from': 'default'});
+          if (hasMenu) {
+            await app.handleMachineEventForTest(
+              'm1',
+              asked(prompt: 'What do you want to do?'),
+            );
+          }
+          // Well past the rate limiter, as above.
+          clock = clock.add(const Duration(minutes: 5));
+          await app.handleMachineEventForTest('m1', {
+            'type': 'turn_summary',
+            'agentId': 'a1',
+            'payload': {
+              'summary': 'made up',
+              'notification': hasMenu ? null : {'id': 'r', 'kind': 'done'},
+            },
+          });
+          await Future<void>.delayed(Duration.zero);
+          expect(app.agentAlerts.alerts.single.sentence, 'Needs you');
+          expect(app.agentUnread.kindFor('m1', 'a1'), AlertKind.needsYou);
+          expect(played, [AlertKind.needsYou.sound]);
+
+          // Its answer leaves nothing behind: the refused turn is no good news.
+          if (hasMenu) await app.handleMachineEventForTest('m1', closed());
+          await limit(null);
+          expect(app.agentUnread.count, 0);
+          expect(notificationInbox(app), isEmpty);
+          expect(app.agentAlerts.alerts, isEmpty);
+        },
+      );
+    }
 
     test('both moments mark the harness unread, whatever the switches say', () async {
       // The mark is not an interruption — it sits still until somebody goes looking — so it is

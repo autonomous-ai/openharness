@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { AtomicWriteUnconfirmed, insideWindowsRoots, requireWindowsStateFile, syncStateDirectory, windowsStateRoots } from './secureState.js'
+import { AtomicWriteUnconfirmed, RENAME_TRIES, RENAME_WAIT_MS, insideWindowsRoots, requireWindowsStateFile, syncStateDirectory, windowsStateRoots } from './secureState.js'
 import { lockStartMarker, processExists, processStartMarker } from './processLiveness.js'
 import { psEnv } from './childLocale.js'
 import { ownProcessGroup } from './windows/noWindow.js'
@@ -22,8 +22,10 @@ const OWNERLESS_MS = 5_000
 const CAPACITY = 64
 const OWNER_BYTES = 4_096
 // A lock is there (a folder renamed over a folder; Windows refuses one over any folder), or Windows holds the
-// new folder for a moment (an antivirus or indexer): either way the turn waits like any busy one.
+// new folder for a moment (an antivirus or indexer): either way the turn waits like any busy one. A release's move of the
+// lock aside is refused while Windows holds a file in it, and is tried again.
 const PUBLISH_REFUSED = ['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES', 'EBUSY']
+const refused = (error: unknown) => PUBLISH_REFUSED.includes((error as NodeJS.ErrnoException).code ?? '')
 
 type PersistencePhase = 'queue' | 'lock' | 'prepare' | 'publish'
 const reported = new Map<PersistencePhase, number>()
@@ -307,13 +309,16 @@ function lockNow(lock: string, identity: Pick<BigIntStats, 'dev' | 'ino'>) {
   return stat.ino === identity.ino && stat.dev === identity.dev ? stat : null
 }
 
-function removeLockNow(lock: string, identity: Pick<BigIntStats, 'dev' | 'ino'>, expected?: Owner): boolean {
+/** A lock folder's owner lets it go: the one expected or, with none expected, none for OWNERLESS_MS. */
+function ownerLets(stat: BigIntStats, found: { owner: Owner | null; modified: number }, expected?: Owner): boolean {
+  return expected ? !!found.owner && sameOwner(found.owner, expected)
+    : !(Number(found.owner?.pid) > 0 && found.owner?.token) && Date.now() - Math.max(mtimeMsUp(stat), found.modified) > OWNERLESS_MS
+}
+
+/** The lock looked at is still there and may go: its owner lets it, and nothing in it but that owner's file. */
+function lockReleasable(lock: string, identity: Pick<BigIntStats, 'dev' | 'ino'>, expected?: Owner): boolean {
   const stat = lockNow(lock, identity)
-  if (!stat) return false
-  const current = readOwnerNow(join(lock, 'owner.json'))
-  if (expected ? !current.owner || !sameOwner(current.owner, expected)
-    : Number(current.owner?.pid) > 0 && !!current.owner?.token
-      || Date.now() - Math.max(mtimeMsUp(stat), current.modified) <= OWNERLESS_MS) return false
+  if (!stat || !ownerLets(stat, readOwnerNow(join(lock, 'owner.json')), expected)) return false
   // A protocol lock contains at most one file. Read at most two entries;
   // unexpected state must never turn core cleanup into a recursive walk.
   const directory = opendirSync(lock, { bufferSize: 1 })
@@ -324,11 +329,12 @@ function removeLockNow(lock: string, identity: Pick<BigIntStats, 'dev' | 'ino'>,
       return false
     }
   } finally { directory.closeSync() }
-  if (!lockNow(lock, identity)) return false
-  const final = readOwnerNow(join(lock, 'owner.json'))
-  if (expected ? !final.owner || !sameOwner(final.owner, expected)
-    : Number(final.owner?.pid) > 0 && !!final.owner?.token
-      || Date.now() - Math.max(mtimeMsUp(stat), final.modified) <= OWNERLESS_MS) return false
+  return !!lockNow(lock, identity) && ownerLets(stat, readOwnerNow(join(lock, 'owner.json')), expected)
+}
+
+/** Its owner file, then its folder: only for a lock Windows will not let be moved, as a kill between the two leaves a
+ *  folder with no owner, which the next writer waits OWNERLESS_MS for. */
+function removeLockInPlace(lock: string, identity: Pick<BigIntStats, 'dev' | 'ino'>): boolean {
   try { unlinkSync(join(lock, 'owner.json')) } catch (error) { if (!missing(error)) throw error }
   if (!lockNow(lock, identity)) return false
   try { rmdirSync(lock) }
@@ -340,10 +346,64 @@ function removeLockNow(lock: string, identity: Pick<BigIntStats, 'dev' | 'ino'>,
   return true
 }
 
-/** Best effort and never recursive, as `removeLockNow`: a folder left behind blocks nobody. */
-async function removeTemporaryLock(folder: string): Promise<void> {
-  await fs.unlink(join(folder, 'owner.json')).catch(() => {})
-  await fs.rmdir(folder).catch(() => {})
+/** Whether a try is left whose wait ends before [until]: Windows holds a file only for a moment. Asked with no await, so
+ *  a release with none left goes on in the same synchronous section as its last look. */
+const tryLeft = (tries: number, until: number) => tries < RENAME_TRIES && performance.now() + RENAME_WAIT_MS < until
+const pause = () => new Promise(resolve => setTimeout(resolve, RENAME_WAIT_MS))
+
+/**
+ * Releases the lock looked at by moving it aside whole, the one step that frees its name, then removes it there; true
+ * when this call released it. Deleted in place, owner file first, a core killed between the two left a folder with no
+ * owner, which the next core waited 5 s for, past its 2 s busy bound, and so went to safe mode (#5835).
+ */
+async function removeLock(lock: string, identity: Pick<BigIntStats, 'dev' | 'ino'>, until: number, expected?: Owner): Promise<boolean> {
+  for (let tries = 1; ; tries++) {
+    if (!lockReleasable(lock, identity, expected)) return false
+    // No yield from the look to the rename: a kill before it leaves the whole lock (a dead owner, taken at once), a kill
+    // after it leaves a folder nobody waits for.
+    const moved = `${lock}.${process.pid}.${randomUUID()}.tmp`
+    try { renameSync(lock, moved) } catch (error) {
+      // Another writer released it first.
+      if (missing(error)) return false
+      if (!refused(error)) throw error
+      if (tryLeft(tries, until)) { await pause(); continue }
+      // Released in place, the old order, rather than left held by a writer done with it.
+      console.warn(`[registry] lock move refused; released in place · ${errorKind(error)}`)
+      return removeLockInPlace(lock, identity)
+    }
+    // Another writer can free the lock and publish its own between the look and the move (two writers taking over one
+    // dead lock, or an older build's folder, made empty and filled after): the folder moved then fails the look's owner
+    // test, by another owner or by being new, and goes back, so a live writer's lock is never taken. Its owner and its
+    // time tell, which a rename keeps, not its file id: Windows on FAT can give a folder renamed to a longer name another
+    // id. The move back fails onto a lock published meanwhile; onto an empty folder, which only an older build makes, it
+    // succeeds on macOS and Linux, as the publish below can.
+    if (!ownerLets(lstatSync(moved, { bigint: true }), readOwnerNow(join(moved, 'owner.json')), expected)) {
+      try { renameSync(moved, lock) } catch (error) { console.warn(`[registry] another writer's lock left aside · ${errorKind(error)}`) }
+      return false
+    }
+    await removeLockFolder(moved, until)
+    return true
+  }
+}
+
+/** A folder of the lock's shape that no longer is one: a lock moved aside, or one never published. Never recursive, as a
+ *  lock holds at most its owner file; a folder left there blocks nobody, so one still held after every try is only
+ *  named in the log. */
+async function removeLockFolder(folder: string, until: number): Promise<void> {
+  // Gone is done: the folder had no owner file yet, or someone removed it.
+  const remove = (call: () => void) => { try { call() } catch (error) { if (!missing(error)) throw error } }
+  for (let tries = 1; ; tries++) {
+    try {
+      remove(() => unlinkSync(join(folder, 'owner.json')))
+      remove(() => rmdirSync(folder))
+      return
+    } catch (error) {
+      if (tryLeft(tries, until)) { await pause(); continue }
+      // Fixed words and the error's kind, never the folder's path.
+      console.warn(`[registry] lock folder left behind · ${errorKind(error)}`)
+      return
+    }
+  }
 }
 
 /** Kept byte/protocol compatible with the last thirty days' synchronous writers. */
@@ -388,7 +448,7 @@ export async function registryFileLock<T>(directory: string, deadline: RegistryW
       const stat = await fs.lstat(lock, { bigint: true })
       if (stat.ino !== identity.ino || stat.dev !== identity.dev) return
       const owner = await readOwner(ownerFile)
-      if (owner?.token === token && owner.pid === process.pid) removeLockNow(lock, identity, owner)
+      if (owner?.token === token && owner.pid === process.pid) await removeLock(lock, identity, deadline.expires, owner)
     } catch (error) { console.warn(`[registry] lock cleanup refused an unsafe owner · ${errorKind(error)}`) }
   }
   // Built aside with its owner in it, then renamed into place. Made with mkdir and filled after, a core killed in
@@ -418,7 +478,7 @@ export async function registryFileLock<T>(directory: string, deadline: RegistryW
       // then fails its own write, so neither writes the registry over the other.
       if (!lstatSync(lock, { throwIfNoEntry: false })) {
         try { renameSync(temporary, lock); built = false; created = true }
-        catch (error) { if (!PUBLISH_REFUSED.includes((error as NodeJS.ErrnoException).code ?? '')) throw error }
+        catch (error) { if (!refused(error)) throw error }
       }
       if (created) {
         // Known before anything can end this turn, so a lock it holds is always removed, never left to a live owner.
@@ -461,7 +521,7 @@ export async function registryFileLock<T>(directory: string, deadline: RegistryW
         if (Date.now() - since > OWNERLESS_MS && lockIdentity) {
           const current = await fs.lstat(lock, { bigint: true }).catch(() => null)
           if (current?.ino === lockIdentity.ino && current.dev === lockIdentity.dev
-            && removeLockNow(lock, lockIdentity)) continue
+            && await removeLock(lock, lockIdentity, expires)) continue
         }
       } else if (!await alive(Number(owner!.pid), lockStartMarker(owner), expires - performance.now())) {
         check()
@@ -469,7 +529,7 @@ export async function registryFileLock<T>(directory: string, deadline: RegistryW
           const current = await readOwner(ownerFile)
           if (current && sameOwner(current, owner!) && !await alive(Number(current.pid), lockStartMarker(current), expires - performance.now())) {
             check()
-            if (lockIdentity && removeLockNow(lock, lockIdentity, current)) continue
+            if (lockIdentity && await removeLock(lock, lockIdentity, expires, current)) continue
           }
         } catch (error) { if (error instanceof RegistryPersistenceUnavailable) throw error }
       }
@@ -479,5 +539,5 @@ export async function registryFileLock<T>(directory: string, deadline: RegistryW
   } catch (error) {
     if (!entered && created) await removeOwned()
     throw error
-  } finally { if (built) await removeTemporaryLock(temporary) }
+  } finally { if (built) await removeLockFolder(temporary, deadline.expires) }
 }

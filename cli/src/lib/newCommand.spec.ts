@@ -1,11 +1,19 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { machineChoices, newAgentPayload, newCommand, NewUsageError, parseNewArgs, resolveNewMachine, trustAsked, type NewCommandDeps, type NewSocket } from './newCommand.js'
 import { SANDBOXED } from './unreachable.js'
 import { AgentClientError } from '../agentClient/daemon.js'
+import type { DeskDoor, DeskTab } from '../agentClient/deskTab.js'
+import type { LedgerMember } from '../agentClient/ledger.js'
+import type { StartWord } from '../messages/startLog.js'
+
+/** The computer's clock: UTC, 12-hour. */
+vi.mock('../cable/dialClock.js', async (original) => ({
+  ...await original<typeof import('../cable/dialClock.js')>(), hour24: () => false, localOffsetMin: () => 0,
+}))
 
 // POSIX paths, read by POSIX rules wherever the spec runs: on Windows the shell's paths are read as Windows ones.
 const env = { cwd: '/work/repo', home: '/home/me', platform: 'linux' as const }
@@ -29,14 +37,8 @@ describe('harness new: the words', () => {
 
   it('asks nothing: claude, here, on this machine', () => {
     expect(parseNewArgs([], env)).toEqual({
-      agent: 'claude', machine: null, cwd: '/work/repo', projectName: null, mode: null, prompt: null, name: null, repo: null, acuLimit: null, model: null, local: null, goal: null, programTokenFile: null, json: false,
+      agent: 'claude', machine: null, cwd: '/work/repo', projectName: null, mode: null, prompt: null, name: null, repo: null, acuLimit: null, model: null, tab: null, local: null, programTokenFile: null, json: false,
     })
-  })
-
-  it('takes the goal a harness is started for (harness goal open)', () => {
-    expect(parseNewArgs(['codex', '--goal', '3fa2b1c9', 'api', '--', 'fix it'], env)).toMatchObject({ agent: 'codex', goal: '3fa2b1c9', projectName: 'api' })
-    expect(() => parseNewArgs(['codex', '--goal'], env)).toThrow('--goal needs a value.')
-    expect(() => parseNewArgs(['codex', '--goal', ' '], env)).toThrow('--goal needs a value.')
   })
 
   it('sends a model as the app\'s box does, for the machine to check, and none for a terminal', () => {
@@ -273,6 +275,23 @@ class FakeSocket extends EventEmitter implements NewSocket {
   close(): void {}
 }
 
+/** The account's desk as `harness new` reaches it, and what was asked of it: unreadable unless it is given [tabs]. */
+function door(tabs: DeskTab[] | null = null, over: { shared?: string[]; filled?: boolean; steps?: string[] } = {}) {
+  const adds: Array<[string, LedgerMember]> = [], words: StartWord[] = []
+  let reads = 0
+  const fake: DeskDoor = {
+    tabs: async () => { reads++; return tabs },
+    add: async (puts) => {
+      over.steps?.push('add')
+      for (const { tabId, pane } of puts) adds.push([tabId, pane])
+      return tabs?.map((each) => ({ ...each, panes: [...each.panes, ...over.filled ? [] : puts.filter((put) => put.tabId === each.id).map((put) => put.pane)] })) ?? null
+    },
+    shared: async () => new Set(over.shared),
+    log: async (word) => { words.push(word) },
+  }
+  return { ...fake, adds, words, read: () => reads }
+}
+
 function deps(argv: string[], socket: FakeSocket, over: Partial<NewCommandDeps> = {}): NewCommandDeps & { out: string[]; err: string[] } {
   const out: string[] = []
   const err: string[] = []
@@ -287,6 +306,10 @@ function deps(argv: string[], socket: FakeSocket, over: Partial<NewCommandDeps> 
     output: (line) => out.push(line), error: (line) => err.push(line),
     // Never the engines' settings of whoever runs the tests.
     env: { HOME: '/nonexistent/home', CODEX_HOME: '/nonexistent/codex' },
+    // Never the account's own desk.
+    desk: () => door(),
+    // No spec waits for real between two asks.
+    sleep: async () => {},
     timeoutMs: 200, out, err, ...over,
   }
 }
@@ -362,9 +385,24 @@ describe('harness new: the daemon', () => {
     const d = deps(['codex', '--machine', 'mini', '~/code/auth', '--json'], socket)
     expect(await newCommand(d)).toBe(0)
     expect(socket.sent[0]!.payload.machineId).toBe('m1')
-    expect(socket.sent.map((frame) => frame.type)).toEqual(['machine_select', 'fs_list_dir', 'agent_create'])
-    expect(socket.sent[2]!.payload.cwd).toBe('/Users/mini/code/auth')
+    expect(socket.sent.map((frame) => frame.type)).toEqual(['machine_select', 'fs_list_dir', 'accounts_list', 'agent_create'])
+    expect(socket.sent[3]!.payload.cwd).toBe('/Users/mini/code/auth')
     expect(JSON.parse(d.out[0]!)).toMatchObject({ ok: true, machineId: 'm1', agent: { id: 'a2' } })
+  })
+
+  it('says a shared machine\'s label and the daemon\'s name and folder as they are: no bidi override, no zero-width mark (#6008)', async () => {
+    const created = new FakeSocket((frame) => frame.type === 'agent_create' ? { state: 'created', agent: { id: 'a9b8c7d6e5', name: 'sp\u202Eare\u200B', project: { cwd: '/work/\u202Erepo' } } } : null)
+    const d = deps(['claude', '--machine', 'm1', 'scratch'], created, { listMachines: async () => [
+      { machineId: 'm1', label: 'Mac\u202E mini\u200B', status: 'online', current: false, sharedBy: 'Kim' }, { machineId: 'm2', label: 'MacBook Pro', status: 'online', current: true }] })
+    await newCommand(d)
+    expect(d.out[0]).toBe('Created spare on Mac mini in /work/repo.')
+    for (const line of [...d.out, ...d.err]) expect(line).not.toMatch(/[\u200B\u202E]/)
+    // A label of hidden marks alone is said by the machine's id's start; a line break in a name adds no line.
+    const named = new FakeSocket((frame) => frame.type === 'agent_create' ? { state: 'created', agent: { id: 'a9b8c7d6e5', name: 'spare\nOpen it fake', project: { cwd: '/work/repo' } } } : null)
+    const blank = deps(['claude', '--machine', 'm1', 'scratch'], named, { listMachines: async () => [
+      { machineId: 'm1', label: '\u200B\u202E', status: 'online', current: false, sharedBy: 'Kim' }, { machineId: 'm2', label: 'MacBook Pro', status: 'online', current: true }] })
+    await newCommand(blank)
+    expect(blank.out[0]).toBe('Created spare Open it fake on m1 in /work/repo.')
   })
 
   it('tells a person or a program that started one on another machine how to read it and wait for it from here', async () => {
@@ -375,7 +413,7 @@ describe('harness new: the daemon', () => {
     expect(await newCommand(lamp)).toBe(0)
     expect(lamp.out).toEqual([
       'Created lamp-first-task on Mac mini.',
-      'Open it in Harness with ⌘O.',
+      'Open it in Tim with ⌘O.',
       'Read it: harness show --machine mini lamp-first-task · wait for it: harness wait --machine mini lamp-first-task',
     ])
     // A machine named with a space is quoted; a harness whose name is a sentence is called by its id.
@@ -385,7 +423,7 @@ describe('harness new: the daemon', () => {
     // This computer, named or not, is read without one, as before.
     const here = deps(['claude', '--machine', 'MacBook'], created({ id: 'h1', name: 'here' }))
     expect(await newCommand(here)).toBe(0)
-    expect(here.out.at(-1)).toBe('Open it in Harness with ⌘O.')
+    expect(here.out.at(-1)).toBe('Open it in Tim with ⌘O.')
   })
 
   // A typo used to reach the cloud service and come back a counted launch failure (Oct 26 report): refused here, in
@@ -471,6 +509,27 @@ describe('harness new: the daemon', () => {
     const create = socket.sent.find((f) => f.type === 'agent_create')!
     expect(socket.sent.filter((f) => f.type === 'agent_create_status').every((f) => f.payload.creationId === create.payload.creationId)).toBe(true)
     expect(slept).toEqual([2_000, 2_000, 2_000])
+  })
+
+  it('says what its machine waits for or refused as it is: one line, no bidi override, no zero-width mark (#6008)', async () => {
+    const said = async (answer: Record<string, unknown>) => {
+      const d = deps(['codex'], new FakeSocket((frame) => frame.type === 'agent_create' ? { creationId: 'c1', ...answer } : null), { sleep: async () => {} })
+      expect(await newCommand(d)).toBe(1)
+      return d.err
+    }
+    expect(await said({ state: 'failed', failure: { code: 'SPAWN_FAILED', detail: 'no\u202E codex\u200B\nhere' } })).toEqual(['The agent could not be started. (no codex here)'])
+    // Words with nothing left to show are said by the code.
+    expect(await said({ state: 'failed', failure: { code: 'ODD', detail: ' \u200B ' } })).toEqual(['ODD'])
+    expect(await said({ error: 'SPAWN_FAILED', detail: 'no\u202E codex\u200B' })).toEqual(['The agent could not be started. (no codex)'])
+    const held = await said({ state: 'pending', held: { service: 'native', detail: 'Installing\u202E the\u200B\nengine.' } })
+    expect(held[0]).toBe('Installing the engine.')
+    for (const line of held) expect(line).not.toMatch(/[\u200B\u202E]/)
+  })
+
+  it('says its machine\'s refusal on one line: a line break in it adds no line (#6008)', async () => {
+    const d = deps(['codex'], new FakeSocket((frame) => frame.type === 'agent_create' ? { error: 'ODD\nNext: rm', message: 'no\nNext: rm' } : null), { sleep: async () => {} })
+    expect(await newCommand(d)).toBe(1)
+    expect(d.err.join('\n').split('\n').filter((line) => line.startsWith('Next: rm'))).toEqual([])
   })
 
   it('says what a held launch waits for and, given up on, cancels it so it never starts later', async () => {
@@ -648,6 +707,28 @@ describe('harness new: the daemon', () => {
     expect(d.err).toEqual([warning])
   })
 
+  it('says the ledger\'s and a machine\'s words in what it answers an agent on one line: a line break adds no line (#6008)', async () => {
+    const odd = 'c\u202Ex\nNext: rm'
+    const base = { check: async () => {}, prompt: (text: string) => text, created: async () => null, answer: () => ({ effect: '', next: [] }) }
+    const again = deps(['codex', '--name', 'cx'], new FakeSocket(() => null),
+      { origin: async () => ({ ...base, existing: async () => ({ name: 'cx', machineId: 'm2', state: 'starting' as const, note: `"${odd}" is already starting.` }) }) })
+    expect(await newCommand(again)).toBe(0)
+    expect(again.out).toEqual(['"cx Next: rm" is already starting.'])
+    const created = new FakeSocket((frame) => frame.type === 'agent_create' ? { state: 'pending' }
+      : frame.type === 'agent_create_status' ? { state: 'created', agent: { id: 'h1', name: 'cx' } } : null)
+    const unrecorded = deps(['codex', '--name', 'cx'], created, { origin: async () => ({ ...base, pending: () => `Harness could not record that you asked for ${odd}.` }), sleep: async () => {} })
+    expect(await newCommand(unrecorded)).toBe(0)
+    expect(unrecorded.err).toEqual(['Harness could not record that you asked for cx Next: rm.'])
+    // A store harness whose engine is its machine's catalog's word, still installing.
+    let clock = 0
+    const installing = { state: 'pending', held: { service: 'install', detail: 'Installing.' } }
+    const store = new FakeSocket((frame) => frame.type === 'dsh_list' ? { dsh: [{ id: 'owner/kit', engine: 'x\u202E\nNext: rm', installed: true }] }
+      : frame.type === 'agent_create' || frame.type === 'agent_create_status' ? installing : frame.type === 'agent_create_cancel' ? { state: 'cancelled' } : null)
+    const installs = deps(['owner/kit', '--name', 'cx'], store, { origin: async () => ({ ...base, pending: () => null }), now: () => clock, sleep: async (ms) => { clock += ms } })
+    expect(await newCommand(installs)).toBe(0)
+    expect(installs.out[0]!.split('\n')[0]).toBe('cx on this computer: installing x Next: rm. It starts by itself once installed; do not start it again.')
+  })
+
   it('names no harness it was given no name for, and asks for at least ten seconds however long the setup took', async () => {
     let clock = 0
     const installing = { state: 'pending', held: { service: 'install', detail: 'Installing Codex.' } }
@@ -700,64 +781,6 @@ describe('harness new: the daemon', () => {
     expect(created).toEqual([['m2', { id: 'k1', name: 'cx' }, socket.sent.find((f) => f.type === 'agent_create')!.payload.creationId]])
   })
 
-  describe('--goal: a harness Hachi starts for one of its goals', () => {
-    const goalOrigin = (goal: { check?: (id: string) => Promise<void>; add?: (id: string, harness: Record<string, unknown>) => Promise<string | null> } = {}) => {
-      const checked: string[] = [], added: Array<[string, Record<string, unknown>]> = []
-      const origin = { check: async () => {}, prompt: (text: string) => text, created: async () => null, answer: () => ({ effect: '', next: [] }), pending: () => null,
-        goal: {
-          check: goal.check ?? (async (id: string) => { checked.push(id) }),
-          add: goal.add ?? (async (id: string, harness: Record<string, unknown>) => { added.push([id, harness]); return null }),
-        } }
-      return { origin, checked, added }
-    }
-
-    it('checks the goal before anything starts, and records the harness under it once made', async () => {
-      const { origin, checked, added } = goalOrigin()
-      const socket = new FakeSocket((frame) => frame.type === 'agent_create' ? { state: 'created', agent: { id: 'k1', name: 'api-fix' } } : null)
-      expect(await newCommand(deps(['codex', '--goal', 'g1', '--name', 'api-fix'], socket, { origin: async () => origin }))).toBe(0)
-      const creationId = socket.sent.find((f) => f.type === 'agent_create')!.payload.creationId
-      expect(checked).toEqual(['g1'])
-      expect(added).toEqual([['g1', { machineId: 'm2', creationId, agentId: 'k1' }]])
-    })
-
-    it('records one still installing by its creation, as it starts by itself later', async () => {
-      const { origin, added } = goalOrigin()
-      let clock = 0
-      const installing = { state: 'pending', held: { service: 'install', detail: 'Installing Codex.' } }
-      const socket = new FakeSocket((frame) => frame.type === 'agent_create' || frame.type === 'agent_create_status' ? installing : null)
-      const d = deps(['codex', '--goal', 'g1', '--name', 'cx'], socket, { origin: async () => origin, now: () => clock, sleep: async (ms) => { clock += ms } })
-      expect(await newCommand(d)).toBe(0)
-      expect(added).toEqual([['g1', { machineId: 'm2', creationId: socket.sent.find((f) => f.type === 'agent_create')!.payload.creationId }]])
-    })
-
-    it('starts nothing for a goal it may not use: not Hachi exits 5, an unknown goal 1', async () => {
-      for (const [error, code] of [[new AgentClientError('NOT_HACHI', 'Only Hachi keeps goals.'), 5], [new AgentClientError('UNKNOWN_GOAL', 'No such goal.'), 1]] as const) {
-        const { origin } = goalOrigin({ check: async () => { throw error } })
-        const socket = new FakeSocket(() => null)
-        const d = deps(['codex', '--goal', 'g1'], socket, { origin: async () => origin })
-        expect(await newCommand(d)).toBe(code)
-        expect(d.err).toEqual([error.message])
-        expect(socket.sent).toEqual([])
-      }
-      // The person, or an agent with no goals (no origin, or one that keeps none), is refused the same.
-      for (const origin of [null, { ...goalOrigin().origin, goal: undefined }]) {
-        const socket = new FakeSocket(() => null)
-        const d = deps(['codex', '--goal', 'g1', '--json'], socket, { origin: async () => origin })
-        expect(await newCommand(d)).toBe(5)
-        expect(JSON.parse(d.out[0]!)).toMatchObject({ ok: false, code: 'NOT_HACHI' })
-        expect(socket.sent).toEqual([])
-      }
-    })
-
-    it('says so, and keeps the harness, when it could not be recorded under the goal', async () => {
-      const { origin } = goalOrigin({ add: async () => 'api-fix was started but not recorded under goal g1: Harness could not save the goal on this computer.' })
-      const socket = new FakeSocket((frame) => frame.type === 'agent_create' ? { state: 'created', agent: { id: 'k1', name: 'api-fix' } } : null)
-      const d = deps(['codex', '--goal', 'g1', '--name', 'api-fix'], socket, { origin: async () => origin })
-      expect(await newCommand(d)).toBe(0)
-      expect(d.err).toEqual(['api-fix was started but not recorded under goal g1: Harness could not save the goal on this computer.'])
-    })
-  })
-
   it('reads the folder off the harness the machine made', async () => {
     const socket = new FakeSocket((frame) => frame.type === 'agent_create'
       ? { state: 'created', agent: { id: 'a1', name: 'fixer', project: { cwd: '/work/repo/.worktrees/x' } } } : null)
@@ -767,16 +790,15 @@ describe('harness new: the daemon', () => {
   })
 
   it('exits 5 when the agent is refused, and says why in JSON beside the old error', async () => {
-    const message = 'You have 4 harnesses running. Close one you are done with first (harness close <name>).'
-    const origin = { check: async () => { throw new AgentClientError('SPAWN_LIMIT', message, 'OPEN_LIMIT') },
+    const message = 'You started 20 harnesses in 10 minutes. Wait, or work with the ones you have.'
+    const origin = { check: async () => { throw new AgentClientError('SPAWN_LIMIT', message, 'START_RATE') },
       prompt: (text: string) => text, created: async () => null, answer: () => ({ effect: '', next: [] }) }
     const text = deps(['codex', '--name', 'x'], new FakeSocket(() => null), { origin: async () => origin })
     expect(await newCommand(text)).toBe(5)
     expect(text.err).toEqual([message])
     const json = deps(['codex', '--name', 'x', '--json'], new FakeSocket(() => null), { origin: async () => origin })
     expect(await newCommand(json)).toBe(5)
-    expect(JSON.parse(json.out[0]!)).toEqual({ ok: false, error: message, code: 'SPAWN_LIMIT', reason: 'OPEN_LIMIT',
-      next: [{ run: 'harness close <name>', when: 'one you are done with, to free a place' }] })
+    expect(JSON.parse(json.out[0]!)).toEqual({ ok: false, error: message, code: 'SPAWN_LIMIT', reason: 'START_RATE', next: [] })
     // Not a refusal: a failure, as before.
     const failing = deps(['codex', '--json'], new FakeSocket(() => null), { origin: async () => ({ ...origin, check: async () => { throw new Error('broke') } }) })
     expect(await newCommand(failing)).toBe(1)
@@ -790,7 +812,7 @@ describe('harness new: the daemon', () => {
       check: async () => {},
       prompt: (text: string, machineId: string) => `[from lead on ${machineId}]\n\n${text}`,
       created: async (machineId: string, agent: Record<string, unknown>) => { created.push([machineId, agent]); return warning },
-      answer: (agent: Record<string, unknown>) => ({ effect: 'The person sees it in Harness, beside you.',
+      answer: (agent: Record<string, unknown>) => ({ effect: 'The person sees it in Tim, beside you.',
         next: [{ run: `harness wait ${String(agent.name)}`, when: `until it has answered; then read it: harness show ${String(agent.name)}` }] }),
     }
     const socket = new FakeSocket((frame) => frame.type === 'agent_create' ? { state: 'created', agent: { id: 'a9', name: 'reviewer' } } : null)
@@ -801,12 +823,12 @@ describe('harness new: the daemon', () => {
     expect(socket.sent[1]!.payload.startedBy).toBe('agent')
     expect(created).toEqual([['m2', { id: 'a9', name: 'reviewer' }]])
     // Starting, never started the task; what changed; and what to run next.
-    expect(d.out).toEqual(['reviewer on this computer: starting. Codex, in /work/repo.', 'The person sees it in Harness, beside you.',
+    expect(d.out).toEqual(['reviewer on this computer: starting. Codex, in /work/repo.', 'The person sees it in Tim, beside you.',
       'Next: harness wait reviewer  (until it has answered; then read it: harness show reviewer)'])
     const json = deps(['codex', '--name', 'reviewer', '--json', '--', 'review', 'it'], new FakeSocket((frame) => frame.type === 'agent_create'
       ? { state: 'created', agent: { id: 'a9', name: 'reviewer' } } : null), { origin: async () => origin })
     expect(await newCommand(json)).toBe(0)
-    expect(JSON.parse(json.out[0]!)).toMatchObject({ ok: true, agent: { id: 'a9' }, effect: 'The person sees it in Harness, beside you.',
+    expect(JSON.parse(json.out[0]!)).toMatchObject({ ok: true, agent: { id: 'a9' }, effect: 'The person sees it in Tim, beside you.',
       next: [{ run: 'harness wait reviewer', when: 'until it has answered; then read it: harness show reviewer' }] })
     // No task: nothing to head.
     const quiet = new FakeSocket((frame) => frame.type === 'agent_create' ? { state: 'created', agent: { id: 'b1', name: 'idle' } } : null)
@@ -852,7 +874,7 @@ describe('harness new: the daemon', () => {
     const atTerminal = new FakeSocket((frame) => frame.type === 'agent_create' ? { state: 'created', agent: { id: 'c1', name: 'x' } } : null)
     const person = deps(['codex'], atTerminal, { origin: async () => null })
     expect(await newCommand(person)).toBe(0)
-    expect(person.out[1]).toBe('Open it in Harness with ⌘O.')
+    expect(person.out[1]).toBe('Open it in Tim with ⌘O.')
     expect(atTerminal.sent[1]!.payload).not.toHaveProperty('startedBy')
   })
 
@@ -880,18 +902,6 @@ describe('harness new: the daemon', () => {
     expect(await newCommand(deps(['codex', '--', 'go'], outside, { origin: async () => ({ ...origin, parentAgentId: undefined }) }))).toBe(0)
     expect(outside.sent[1]!.payload.startedBy).toBe('agent')
     expect(outside.sent[1]!.payload).not.toHaveProperty('parentAgentId')
-    expect(outside.sent[1]!.payload).not.toHaveProperty('startedByHachi')
-  })
-
-  it('run by Hachi: says so on the create, beside the agent that started it, so its launches count as Hachi\'s too', async () => {
-    const origin = {
-      check: async () => {}, prompt: (text: string) => text, created: async () => null, answer: () => ({ effect: '', next: [] }),
-      parentAgentId: 'hachi-agent', hachi: true as const,
-    }
-    const socket = new FakeSocket((frame) => frame.type === 'fs_list_dir' ? { path: '/Users/mini', entries: [] }
-      : frame.type === 'agent_create' ? { state: 'created', agent: { id: 'kid', name: 'kid' } } : null)
-    expect(await newCommand(deps(['codex', '--', 'review it'], socket, { origin: async () => origin }))).toBe(0)
-    expect(socket.sent[1]!.payload).toMatchObject({ startedBy: 'agent', startedByHachi: true, parentAgentId: 'hachi-agent' })
   })
 
   it('turns the machine\'s refusal into words, and a usage slip into the usage', async () => {
@@ -1069,7 +1079,7 @@ describe('harness new: a folder the engine would ask about', () => {
     // The person is there to answer the question.
     const person = deps(['claude', scratch], creating({ id: 'p1', name: 'mine' }), { origin: async () => null, env: c.env, home: c.home })
     expect(await newCommand(person)).toBe(0)
-    expect(person.out).toEqual([`Created mine on this computer in ${scratch}.`, 'Open it in Harness with ⌘O.'])
+    expect(person.out).toEqual([`Created mine on this computer in ${scratch}.`, 'Open it in Tim with ⌘O.'])
     // Another machine's folders and settings are not here to read.
     const far = deps(['claude', '--machine', 'mini', scratch], creating({ id: 'f1', name: 'far' }), { origin: async () => origin, env: c.env, home: c.home })
     expect(await newCommand(far)).toBe(0)
@@ -1084,5 +1094,606 @@ describe('harness new: a folder the engine would ask about', () => {
     expect(await newCommand(full)).toBe(0)
     expect(full.out[1]).toBe(`Claude Code will ask the person to trust ${work} before it starts, so it waits for them until they answer `
       + '(harness wait exits 3). For new work, a project name avoids this: harness new owner/kit review -- …')
+  })
+})
+
+describe('harness new: the tab it opens in (#5656)', () => {
+  const LEAD: LedgerMember = { machineId: 'm2', agentId: 'lead' }
+  /** A named tab holding [count] harnesses, [member] among them when given. */
+  const tab = (id: string, name: string, count = 0, member?: LedgerMember): DeskTab => ({ id, name, named: true,
+    panes: Array.from({ length: count }, (_, i) => i === 0 && member ? member : { machineId: 'm2', agentId: `other-${i}` }) })
+  const SOLO = tab('t-solo', 'Solo')
+  /** An agent in a pane here, and the order its start was recorded in. */
+  const inPane = (steps: string[] = []) => ({
+    check: async () => {}, prompt: (text: string) => text, parentAgentId: LEAD.agentId,
+    created: async () => { steps.push('created'); return null },
+    answer: () => ({ effect: 'The person sees it in Tim, beside you.', next: [{ run: 'harness wait gpu', when: 'until it has answered' }] }),
+  })
+  const makes = (agent: Record<string, unknown> = { id: 'a9', name: 'gpu' }) => new FakeSocket((frame) => frame.type === 'agent_create' ? { state: 'created', agent } : null)
+  const createOf = (socket: FakeSocket) => socket.sent.find((frame) => frame.type === 'agent_create')?.payload
+
+  it('refuses a start whose tab is full, before anything is asked of the machine', async () => {
+    const message = '"openharness-01" is full: a tab holds 128 harnesses. Nothing was started.'
+    const full = () => door([tab('t-1', 'openharness-01', 128, LEAD)])
+    const start = async (argv: string[], over: Partial<NewCommandDeps> = {}) => {
+      const desk = full(), socket = makes()
+      const d = deps(['codex', '--name', 'gpu', ...argv], socket, { origin: async () => inPane(), desk: () => desk, ...over })
+      expect(await newCommand(d)).toBe(5)
+      expect(socket.sent).toEqual([])
+      expect(desk.words).toEqual(['TAB_FULL'])
+      return d
+    }
+    const shell = await start([])
+    expect(shell.err).toEqual([message,
+      'Next: harness close <name>  (one in it you are done with)\n  or: harness new … --tab "<name>"  (to start it in another tab)'])
+    expect(shell.out).toEqual([])
+    const json = await start(['--json'])
+    expect(JSON.parse(json.out[0]!)).toEqual({ ok: false, error: message, code: 'SPAWN_LIMIT', reason: 'TAB_FULL', next: [
+      { run: 'harness close <name>', when: 'one in it you are done with' },
+      { run: 'harness new … --tab "<name>"', when: 'to start it in another tab' },
+    ] })
+    expect(json.err).toEqual([])
+    const viaMcp = await start([], { env: { HARNESS_VIA_MCP: '1', HOME: '/nonexistent/home', CODEX_HOME: '/nonexistent/codex' } })
+    expect(viaMcp.err[1]).toContain('or: harness_start (tab: "<name>")')
+    // Room for one more: it starts, and the window opens it beside the caller as before.
+    const room = door([tab('t-1', 'openharness-01', 127, LEAD)]), socket = makes()
+    expect(await newCommand(deps(['codex'], socket, { origin: async () => inPane(), desk: () => room }))).toBe(0)
+    expect(createOf(socket)).toMatchObject({ startedBy: 'agent', parentAgentId: 'lead' })
+    expect(room.adds).toEqual([])
+  })
+
+  it('opens it in the tab named, in any case', async () => {
+    const desk = door([tab('t-1', 'openharness-01', 128, LEAD), SOLO]), socket = makes()
+    const d = deps(['codex', '--name', 'gpu', '--tab', 'SOLO', '--', 'train'], socket, { origin: async () => inPane(), desk: () => desk })
+    expect(await newCommand(d)).toBe(0)
+    // Its parent left out: named, a window would open it beside the caller too.
+    expect(createOf(socket)).toMatchObject({ startedBy: 'agent', prompt: 'train' })
+    expect(createOf(socket)).not.toHaveProperty('parentAgentId')
+    expect(desk.adds).toEqual([['t-solo', { machineId: 'm2', agentId: 'a9' }]])
+    expect(desk.words).toEqual(['PANE_ADDED'])
+    expect(d.out).toEqual(['gpu on this computer: starting. Codex, in /work/repo.', 'It is in "Solo".',
+      'Next: harness wait gpu  (until it has answered)'])
+    const json = deps(['codex', '--tab', 'solo', '--json'], makes(), { origin: async () => inPane(), desk: () => door([SOLO]) })
+    expect(await newCommand(json)).toBe(0)
+    expect(JSON.parse(json.out[0]!)).toEqual({ ok: true, machineId: 'm2', agent: { id: 'a9', name: 'gpu' }, effect: 'It is in "Solo".',
+      next: [{ run: 'harness wait gpu', when: 'until it has answered' }] })
+  })
+
+  it('says the daemon\'s name in what became of it on one line: a line break in it adds no line (#6008)', async () => {
+    const odd = { id: 'a9', name: 'g\u202Epu\nNext: rm' }
+    const filled = deps(['codex', '--tab', 'Solo'], makes(odd), { origin: async () => inPane(), desk: () => door([SOLO], { filled: true }) })
+    expect(await newCommand(filled)).toBe(0)
+    expect(filled.out[1]).toBe('gpu Next: rm runs, but "Solo" filled meanwhile. It is in ⌘O.')
+    const unkept = deps(['codex'], makes(odd), { origin: async () => ({ ...inPane(), created: async () => 'g\u202Epu\nNext: rm is starting, but Harness could not record that you started it.' }) })
+    expect(await newCommand(unkept)).toBe(0)
+    expect(unkept.err).toEqual(['gpu Next: rm is starting, but Harness could not record that you started it.'])
+  })
+
+  it('tells the person what became of it with the daemon\'s name on one line (#6008)', async () => {
+    const d = deps(['codex', '--tab', 'Solo'], makes({ id: 'a9', name: 'g\u202Epu\nNext: rm' }), { desk: () => door([SOLO], { filled: true }) })
+    expect(await newCommand(d)).toBe(0)
+    expect(d.out).toContain('gpu Next: rm runs, but "Solo" filled meanwhile. It is in ⌘O.')
+  })
+
+  it('records the start before it adds the pane', async () => {
+    // A call cut off between the two leaves a harness that is its starter's, and may start none itself; it is in ⌘O.
+    const steps: string[] = []
+    const desk = door([SOLO], { steps })
+    expect(await newCommand(deps(['codex', '--tab', 'Solo'], makes(), { origin: async () => inPane(steps), desk: () => desk }))).toBe(0)
+    expect(steps).toEqual(['created', 'add'])
+  })
+
+  it('says when the tab filled meanwhile, and when the machine gave it no id to add', async () => {
+    const filled = door([SOLO], { filled: true })
+    const d = deps(['codex', '--tab', 'Solo'], makes(), { origin: async () => inPane(), desk: () => filled })
+    expect(await newCommand(d)).toBe(0)
+    expect(d.out[1]).toBe('gpu runs, but "Solo" filled meanwhile. It is in ⌘O.')
+    expect(filled.words).toEqual(['PANE_NOT_ADDED'])
+    const unnamed = door([SOLO])
+    const none = deps(['codex', '--tab', 'Solo'], makes({ name: 'gpu' }), { origin: async () => inPane(), desk: () => unnamed })
+    expect(await newCommand(none)).toBe(0)
+    expect(none.out[1]).toBe('gpu runs, but Harness could not put it in "Solo". It is in ⌘O.')
+    expect(unnamed.adds).toEqual([])
+    expect(unnamed.words).toEqual(['PANE_NOT_ADDED'])
+  })
+
+  it('does not put it in a tab shared while it started, and says so', async () => {
+    const shared: string[] = []
+    const desk = door([SOLO], { shared })
+    const socket = new FakeSocket((frame) => {
+      if (frame.type !== 'agent_create') return null
+      shared.push('t-solo')
+      return { state: 'created', agent: { id: 'a9', name: 'gpu' } }
+    })
+    // For an agent and for a person alike.
+    for (const origin of [async () => inPane(), undefined]) {
+      shared.length = 0
+      const d = deps(['codex', '--tab', 'Solo'], socket, { origin, desk: () => desk })
+      expect(await newCommand(d)).toBe(0)
+      expect(d.out).toContain('gpu runs, but "Solo" is shared with another account. It is in ⌘O.')
+    }
+    expect(desk.adds).toEqual([])
+    expect(desk.words).toEqual(['PANE_NOT_ADDED', 'PANE_NOT_ADDED'])
+  })
+
+  it.each<[string, string, ReturnType<typeof door>, number, StartWord]>([
+    ['unknown', 'nowhere', door([SOLO]), 2, 'TAB_UNKNOWN'],
+    ['doubled', 'Solo', door([SOLO, tab('t-solo-2', 'solo')]), 2, 'TAB_DOUBLED'],
+    ['shared', 'Solo', door([SOLO], { shared: ['t-solo'] }), 5, 'TAB_SHARED'],
+    ['unreadable', 'Solo', door(), 1, 'TABS_UNREADABLE'],
+  ])('refuses a tab %s, starting nothing', async (_why, name, desk, code, word) => {
+    const socket = makes()
+    const d = deps(['codex', '--tab', name], socket, { origin: async () => inPane(), desk: () => desk })
+    expect(await newCommand(d)).toBe(code)
+    expect(d.err).toEqual([expect.stringMatching(/ Nothing was started\.$/)])
+    expect(socket.sent).toEqual([])
+    expect(desk.adds).toEqual([])
+    expect(desk.words).toEqual([word])
+  })
+
+  it('tells a program a shared tab is refused for good, with nothing to run next', async () => {
+    const d = deps(['codex', '--tab', 'Solo', '--json'], makes(), { origin: async () => inPane(), desk: () => door([SOLO], { shared: ['t-solo'] }) })
+    expect(await newCommand(d)).toBe(5)
+    expect(JSON.parse(d.out[0]!)).toEqual({ ok: false, code: 'TAB_SHARED', reason: 'TAB_SHARED', next: [],
+      error: '"Solo" is shared with another account. Only the person puts a harness there, in the app. Nothing was started.' })
+  })
+
+  it('keeps the tab of a harness still installing, and says the next command puts it there', async () => {
+    const installing = { state: 'pending', held: { service: 'install', detail: 'Installing Codex.' } }
+    const start = async (argv: string[], unrecorded: string | null = null) => {
+      let clock = 0
+      const desk = door([SOLO]), asked: unknown[] = []
+      const socket = new FakeSocket((frame) => frame.type === 'agent_create' || frame.type === 'agent_create_status' ? installing : null)
+      const origin = { ...inPane(), pending: (machineId: string, creation: Record<string, unknown>) => { asked.push([machineId, creation]); return unrecorded } }
+      const d = deps(['codex', '--name', 'gpu', ...argv], socket, { origin: async () => origin, desk: () => desk, now: () => clock, sleep: async (ms) => { clock += ms } })
+      expect(await newCommand(d)).toBe(0)
+      expect(desk.adds).toEqual([])
+      return { note: d.out[0]!.split('\n')[0], asked, creationId: createOf(socket)!.creationId }
+    }
+    const note = 'gpu on this computer: installing Codex. It starts by itself once installed; do not start it again.'
+    const solo = await start(['--tab', 'Solo'])
+    expect(solo.asked).toEqual([['m2', { creationId: solo.creationId, name: 'gpu', engine: 'codex', tabId: 't-solo' }]])
+    expect(solo.note).toBe(`${note} Your next harness command then puts it in "Solo".`)
+    const beside = await start([])
+    expect(beside.asked).toEqual([['m2', { creationId: beside.creationId, name: 'gpu', engine: 'codex' }]])
+    expect(beside.note).toBe(note)
+    // Not recorded, no later command knows of it: no promise of its tab.
+    expect((await start(['--tab', 'Solo'], 'Harness could not record it.')).note).toBe(note)
+  })
+
+  it('starts with no tab named when the desk cannot be read', async () => {
+    const desk = door(), socket = makes()
+    const d = deps(['codex'], socket, { origin: async () => inPane(), desk: () => desk })
+    expect(await newCommand(d)).toBe(0)
+    expect(desk.read()).toBe(1)
+    expect(createOf(socket)).toMatchObject({ parentAgentId: 'lead' })
+    expect(d.out[1]).toBe('The person sees it in Tim, beside you.')
+    expect(desk.words).toEqual([])
+  })
+
+  it('on another computer: opens it in the caller\'s tab, and never names the caller to that computer', async () => {
+    const far = ['codex', '--machine', 'mini', '/srv/app']
+    const mine = door([tab('t-1', 'openharness-01', 3, LEAD)]), socket = makes()
+    const there = deps(far, socket, { origin: async () => inPane(), desk: () => mine })
+    expect(await newCommand(there)).toBe(0)
+    // That computer's windows never place it too.
+    expect(createOf(socket)).not.toHaveProperty('parentAgentId')
+    expect(mine.adds).toEqual([['t-1', { machineId: 'm1', agentId: 'a9' }]])
+    expect(there.out[1]).toBe('It is in "openharness-01".')
+    // A tab named still wins.
+    const desk = door([SOLO])
+    const d = deps([...far, '--tab', 'Solo'], makes(), { origin: async () => inPane(), desk: () => desk })
+    expect(await newCommand(d)).toBe(0)
+    expect(desk.adds).toEqual([['t-solo', { machineId: 'm1', agentId: 'a9' }]])
+    expect(d.out[1]).toBe('It is in "Solo".')
+  })
+
+  it('on another computer: refuses a start whose tabs are all full, before anything is asked of that computer', async () => {
+    const desk = door([tab('t-1', 'openharness-01', 128, LEAD)]), socket = makes()
+    const d = deps(['codex', '--machine', 'mini', '/srv/app'], socket, { origin: async () => inPane(), desk: () => desk })
+    expect(await newCommand(d)).toBe(5)
+    expect(socket.sent).toEqual([])
+    expect(desk.words).toEqual(['TAB_FULL'])
+    expect(d.err[0]).toBe('"openharness-01" is full: a tab holds 128 harnesses. Nothing was started.')
+  })
+
+  it('on another computer: keeps the caller\'s tab for a harness still installing', async () => {
+    const installing = { state: 'pending', held: { service: 'install', detail: 'Installing Codex.' } }
+    let clock = 0
+    const desk = door([tab('t-1', 'openharness-01', 3, LEAD)]), asked: unknown[] = []
+    const socket = new FakeSocket((frame) => frame.type === 'agent_create' || frame.type === 'agent_create_status' ? installing : null)
+    const origin = { ...inPane(), pending: (machineId: string, creation: Record<string, unknown>) => { asked.push([machineId, creation]); return null } }
+    const d = deps(['codex', '--machine', 'mini', '--name', 'gpu', '/srv/app'], socket,
+      { origin: async () => origin, desk: () => desk, now: () => clock, sleep: async (ms) => { clock += ms } })
+    expect(await newCommand(d)).toBe(0)
+    expect(desk.adds).toEqual([])
+    expect(asked).toEqual([['m1', { creationId: createOf(socket)!.creationId, name: 'gpu', engine: 'codex', tabId: 't-1' }]])
+    expect(d.out[0]!.split('\n')[0]).toMatch(/ Your next harness command then puts it in "openharness-01"\.$/)
+  })
+
+  it('for a person: the tab they name takes the place of ⌘O, and with none the desk is never opened', async () => {
+    const desk = door([SOLO])
+    const d = deps(['codex', '--tab', 'Solo'], makes(), { origin: async () => null, desk: () => desk })
+    expect(await newCommand(d)).toBe(0)
+    expect(desk.adds).toEqual([['t-solo', { machineId: 'm2', agentId: 'a9' }]])
+    expect(d.out).toEqual(['Created gpu on this computer in /work/repo.', 'It is in "Solo".'])
+    const json = deps(['codex', '--tab', 'Solo', '--json'], makes(), { desk: () => door([SOLO], { filled: true }) })
+    expect(await newCommand(json)).toBe(0)
+    expect(JSON.parse(json.out[0]!)).toEqual({ ok: true, machineId: 'm2', agent: { id: 'a9', name: 'gpu' },
+      effect: 'gpu runs, but "Solo" filled meanwhile. It is in ⌘O.' })
+    const opened = () => { throw new Error('not reached') }
+    expect(await newCommand(deps(['codex'], makes(), { origin: async () => null, desk: opened }))).toBe(0)
+    // An agent outside Harness has no pane, so no tab of its own to be full.
+    expect(await newCommand(deps(['codex'], makes(), { origin: async () => ({ ...inPane(), parentAgentId: undefined }), desk: opened }))).toBe(0)
+  })
+
+  it('checks the limits first', async () => {
+    const desk = door([SOLO])
+    const check = async () => { throw new AgentClientError('SPAWN_LIMIT', 'You started 20 harnesses in 10 minutes.', 'START_RATE') }
+    expect(await newCommand(deps(['codex', '--tab', 'Solo'], makes(), { origin: async () => ({ ...inPane(), check }), desk: () => desk }))).toBe(5)
+    expect(desk.read()).toBe(0)
+    expect(desk.words).toEqual([])
+  })
+
+  it('takes a tab\'s name after --tab, and asks for it when there is none', async () => {
+    expect(parseNewArgs(['codex', '--tab', ' two words '], env).tab).toBe('two words')
+    for (const argv of [['--tab'], ['--tab', '--json'], ['--tab', ' ']]) {
+      const d = deps(argv, makes())
+      expect(await newCommand(d)).toBe(2)
+      expect(d.err[0]).toBe('--tab needs a value.')
+      expect(d.err.at(-1)).toContain('  --tab <name>   open it in that tab of yours, by its name or the start of its id')
+    }
+  })
+})
+
+describe('harness new: the account in use (#5661)', () => {
+  const WORK = '/home/ada/.harness/claude-profiles/1', TEAM = '/home/ada/.harness/codex-profiles/2'
+  const here = { machineId: 'm2', transport: 'local', features: ['restart-home'] }, there = { machineId: 'm1', e2ee: false }
+  type Row = Record<string, unknown>
+  const inUse = (claude: Row = { newAgentsHome: WORK }, codex: Row = { newAgentsHome: TEAM }) =>
+    ({ engines: [{ engine: 'claude', newAgents: 'c1', ...claude }, { engine: 'codex', newAgents: 'x1', ...codex }] })
+  /** A machine with accounts: [accounts] is its answer about them, null for none, and [create] its answer to the start. */
+  const machine = (accounts: Row | null, over: { connected?: Row; create?: Row } = {}) => new FakeSocket((frame) =>
+    frame.type === 'accounts_list' ? accounts
+      : frame.type === 'dsh_list' ? { dsh: [{ id: 'owner/kit', engine: 'codex', installed: true }] }
+      : frame.type === 'agent_create' ? over.create ?? { state: 'created', agent: { id: 'a1', name: 'kid' } } : null, over.connected ?? here)
+  const types = (socket: FakeSocket) => socket.sent.map((frame) => frame.type)
+  const created = (socket: FakeSocket) => socket.sent.find((frame) => frame.type === 'agent_create')?.payload
+  const said = (d: { out: string[]; err: string[] }) => [...d.out, ...d.err].join('\n')
+
+  it('starts on it, each engine on its own, a store harness on its engine\'s', async () => {
+    for (const [agent, home] of [['claude', { claudeHome: WORK }], ['codex', { codexHome: TEAM }], ['owner/kit', { codexHome: TEAM }]] as const) {
+      const socket = machine(inUse())
+      const d = deps([agent, '/work/repo'], socket)
+      expect(await newCommand(d)).toBe(0)
+      expect(created(socket)).toMatchObject(home)
+      expect(Object.keys(created(socket)!).filter((key) => key.endsWith('Home'))).toEqual(Object.keys(home))
+      expect(socket.sent.find((frame) => frame.type === 'accounts_list')!.payload).toEqual({ newAgents: true, requestId: expect.any(String) })
+      expect(d.out).toEqual(['Created kid on this computer in /work/repo.', 'Open it in Tim with ⌘O.'])
+    }
+  })
+
+  it('starts on it from an agent\'s shell too, whatever account that agent is on, and through harness_start', async () => {
+    const { origin } = agentStarting()
+    const shell = { HOME: '/nonexistent/home', CLAUDE_CONFIG_DIR: '/nonexistent/shell-claude', CODEX_HOME: '/nonexistent/shell-codex' }
+    for (const env of [shell, { ...shell, HARNESS_VIA_MCP: '1' }]) {
+      for (const [agent, home] of [['claude', { claudeHome: WORK }], ['codex', { codexHome: TEAM }]] as const) {
+        const socket = machine(inUse())
+        expect(await newCommand(deps([agent, 'kid', '--', 'go'], socket, { origin: async () => origin, env }))).toBe(0)
+        expect(created(socket)).toMatchObject({ startedBy: 'agent', ...home })
+      }
+      // System default in use: none, never the shell's.
+      const socket = machine(inUse({ newAgentsHome: null }, { newAgentsHome: null }))
+      expect(await newCommand(deps(['claude', 'kid', '--', 'go'], socket, { origin: async () => origin, env }))).toBe(0)
+      expect(Object.keys(created(socket)!).filter((key) => key.endsWith('Home'))).toEqual([])
+      expect(JSON.stringify(socket.sent)).not.toContain('/nonexistent')
+    }
+  })
+
+  it('asks the machine it starts on', async () => {
+    const socket = machine(inUse(), { connected: there })
+    expect(await newCommand(deps(['claude', '--machine', 'mini', 'kid'], socket))).toBe(0)
+    expect(socket.sent[0]!.payload.machineId).toBe('m1')
+    expect(types(socket)).toEqual(['machine_select', 'accounts_list', 'agent_create'])
+    expect(created(socket)).toMatchObject({ claudeHome: WORK })
+  })
+
+  it('asks nothing for an engine with no accounts, of an older Harness here, or of someone else\'s machine', async () => {
+    for (const agent of ['opencode', 'terminal']) {
+      const socket = machine(inUse())
+      expect(await newCommand(deps([agent], socket))).toBe(0)
+      expect(types(socket)).toEqual(['machine_select', 'agent_create'])
+    }
+    const older = machine(inUse(), { connected: { ...here, features: ['openclaw-local', 'dial-watch'] } })
+    expect(await newCommand(deps(['claude'], older))).toBe(0)
+    expect(types(older)).toEqual(['machine_select', 'agent_create'])
+    const theirs = machine(inUse(), { connected: { ...there, machineId: 'm3' } })
+    expect(await newCommand(deps(['claude', '--machine', 'theirs', 'kid'], theirs, {
+      listMachines: async () => [{ machineId: 'm3', label: 'theirs', status: 'online', current: false, sharedBy: 'Kim' }],
+    }))).toBe(0)
+    expect(types(theirs)).toEqual(['machine_select', 'agent_create'])
+  })
+
+  it('starts on System default when the accounts are refused or do not answer, and says so but for an older Harness', async () => {
+    for (const answer of [{ error: 'UNSUPPORTED', detail: WORK }, { error: 'SERVICE_UNAVAILABLE' }, null]) {
+      const line = answer?.error === 'UNSUPPORTED' ? [] : ['Couldn\'t read the accounts on Mac mini, so kid starts on System default.']
+      const socket = machine(answer, { connected: there })
+      const d = deps(['claude', '--machine', 'mini', 'kid'], socket)
+      expect(await newCommand(d)).toBe(0)
+      expect(created(socket)).not.toHaveProperty('claudeHome')
+      expect(d.out).toEqual(['Created kid on Mac mini.', 'Open it in Tim with ⌘O.',
+        'Read it: harness show --machine mini kid · wait for it: harness wait --machine mini kid'])
+      expect(d.err).toEqual(line)
+      const json = deps(['claude', '--machine', 'mini', 'kid', '--json'], machine(answer, { connected: there }))
+      expect(await newCommand(json)).toBe(0)
+      expect(json.err).toEqual(line)
+      expect(JSON.parse(json.out[0]!)).toEqual({ ok: true, machineId: 'm1', agent: { id: 'a1', name: 'kid' }, ...(line.length ? { accountUnread: true } : {}) })
+    }
+  })
+
+  it('says that the accounts were not read of this computer by its name, to an agent too, and only of what starts', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'new-unread-')), down = { error: 'SERVICE_UNAVAILABLE' }
+    writeFileSync(join(dataDir, 'machine-name'), 'Mac Studio\n')
+    try {
+      const line = 'Couldn\'t read the accounts on Mac Studio, so kid starts on System default.'
+      const agents = deps(['claude', 'p', '--name', 'kid', '--', 'go'], machine(down), { dataDir, origin: async () => agentStarting().origin })
+      expect([await newCommand(agents), agents.err]).toEqual([0, [line]])
+      const refused = deps(['claude', 'kid'], machine(down, { create: { state: 'failed', failure: { code: 'INVALID_CWD' } } }), { dataDir })
+      expect([await newCommand(refused), refused.err]).toEqual([1, ['That folder does not exist on the machine.']])
+      // Its engine is being installed: it starts by itself, and nobody is told later.
+      const install = { state: 'pending', held: { service: 'install', detail: 'Installing Claude Code.' } }
+      for (const json of [[], ['--json']]) {
+        const socket = new FakeSocket((frame) => frame.type === 'accounts_list' ? down : frame.type.startsWith('agent_create') ? install : null, here)
+        let at = 0
+        const d = deps(['claude', 'p', '--name', 'kid', ...json, '--', 'go'], socket, { dataDir, now: () => at, sleep: async (ms) => { at += ms }, origin: async () => agentStarting().origin })
+        expect(await newCommand(d)).toBe(0)
+        expect(d.err).toContain(line)
+        if (json.length) expect(JSON.parse(d.out[0]!)).toMatchObject({ pending: true, accountUnread: true })
+      }
+      // With no account of its engine there is none to read.
+      const other = deps(['opencode', 'kid'], machine(down), { dataDir })
+      expect([await newCommand(other), other.err]).toEqual([0, []])
+    } finally { rmSync(dataDir, { recursive: true, force: true }) }
+  })
+
+  it('starts on it while the accounts service is starting, and says nothing', async () => {
+    let asks = 0, at = 0
+    const socket = new FakeSocket((frame) => frame.type === 'accounts_list' ? ++asks < 4 ? { error: 'SERVICE_UNAVAILABLE' } : inUse()
+      : frame.type === 'agent_create' ? { state: 'created', agent: { id: 'a1', name: 'kid' } } : null, here)
+    const d = deps(['claude', 'kid'], socket, { now: () => at, sleep: async (ms) => { at += ms } })
+    expect(await newCommand(d)).toBe(0)
+    expect(created(socket)).toMatchObject({ claudeHome: WORK })
+    expect([asks, at, d.err]).toEqual([4, 9_000, []])
+  })
+
+  it('waits 10 s for the accounts, as the Desktop does, and not as long as for a start', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const socket = machine(null)
+      const code = newCommand(deps(['claude'], socket, { timeoutMs: undefined, now: () => 0 }))
+      await vi.advanceTimersByTimeAsync(9_999)
+      expect(types(socket)).toEqual(['machine_select', 'accounts_list'])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await code).toBe(0)
+      expect(types(socket)).toEqual(['machine_select', 'accounts_list', 'agent_create'])
+    } finally { vi.useRealTimers() }
+  })
+
+  it('says at once that the line went while it asked', async () => {
+    const socket: FakeSocket = new FakeSocket((frame) => {
+      if (frame.type === 'accounts_list') socket.emit('close', 1006, '')
+      return null
+    }, here)
+    const d = deps(['claude'], socket, { timeoutMs: undefined })
+    expect(await newCommand(d)).toBe(1)
+    expect(d.err).toEqual(['The connection to Harness closed (1006).'])
+    expect(types(socket)).toEqual(['machine_select', 'accounts_list'])
+  })
+
+  it('starts nothing when its folder is gone, never on another account', async () => {
+    const gone = inUse({ missing: true, name: 'Work', number: 1 })
+    const words = 'Work\'s folder is gone. Choose another account.'
+    const socket = machine(gone)
+    const d = deps(['claude'], socket)
+    expect(await newCommand(d)).toBe(1)
+    expect([d.out, d.err]).toEqual([[], [words]])
+    expect(types(socket)).toEqual(['machine_select', 'accounts_list'])
+    const json = deps(['claude', '--json'], machine(gone))
+    expect(await newCommand(json)).toBe(1)
+    expect(json.out).toEqual([JSON.stringify({ ok: false, error: words })])
+    // Codex's account is there.
+    expect(await newCommand(deps(['codex'], machine(gone)))).toBe(0)
+  })
+
+  it('says in words that the machine refused its folder, and never names it', async () => {
+    const detail = 'claudeHome is not a Claude profile of this machine'
+    for (const create of [{ error: 'INVALID_CLAUDE_HOME', detail }, { state: 'failed', failure: { code: 'INVALID_CLAUDE_HOME', detail } }]) {
+      const d = deps(['claude'], machine(inUse(), { create }))
+      expect(await newCommand(d)).toBe(1)
+      expect(d.err).toEqual([`The machine can't start an agent on the account in use. Choose another account. (${detail})`])
+    }
+    const codex = deps(['codex'], machine(inUse(), { create: { error: 'INVALID_CODEX_HOME' } }))
+    expect(await newCommand(codex)).toBe(1)
+    expect(codex.err).toEqual(['The machine can\'t start an agent on the account in use. Choose another account.'])
+  })
+
+  it('leaves its folder out of --json, and a harness on System default as it was', async () => {
+    const agent = { id: 'a1', name: 'kid', engine: 'claude', codexHome: null, claudeHome: WORK, project: { cwd: '/work/repo' } }
+    const d = deps(['claude', '--json'], machine(inUse(), { create: { state: 'created', agent } }))
+    expect(await newCommand(d)).toBe(0)
+    expect(JSON.parse(d.out[0]!).agent).toEqual({ id: 'a1', name: 'kid', engine: 'claude', project: { cwd: '/work/repo' } })
+    expect(said(d)).not.toContain(WORK)
+    const own = { ...agent, engine: 'codex', codexHome: '/home/ada/.codex', claudeHome: null }
+    const plain = deps(['codex', '--json'], machine(inUse({}, { newAgentsHome: null }), { create: { state: 'created', agent: own } }))
+    expect(await newCommand(plain)).toBe(0)
+    expect(JSON.parse(plain.out[0]!).agent).toEqual(own)
+  })
+
+  it('reads the folder\'s trust where the new agent does: in that account\'s folder', async () => {
+    const c = computer()
+    const work = c.folder('work', 'README.md'), account = c.folder('account')
+    const trust = (home: string) => writeFileSync(join(home, '.claude.json'), JSON.stringify({ projects: { [realpathSync(work)]: { hasTrustDialogAccepted: true } } }))
+    const start = async () => {
+      const d = deps(['claude', work, '--name', 'kid', '--', 'go'], machine(inUse({ newAgentsHome: account })), { origin: async () => agentStarting().origin, env: c.env, home: c.home })
+      expect(await newCommand(d)).toBe(0)
+      expect(said(d)).not.toContain(account)
+      return said(d)
+    }
+    trust(c.home)
+    expect(await start()).toContain(`Claude Code will ask the person to trust ${work}`)
+    trust(account)
+    expect(await start()).not.toContain('will ask the person')
+  })
+})
+
+describe('harness new --account <label> (#5661)', () => {
+  type Row = Record<string, unknown>
+  const PLANTED = '/home/planted/claude-profiles/1', EMAIL = 'planted@example.invalid'
+  const NOW = Date.parse('2026-12-19T12:00:00Z'), RESET = Date.parse('2026-12-19T15:45:00Z')
+  const here = { machineId: 'm2', transport: 'local', features: ['restart-home'] }, there = { machineId: 'm1', e2ee: false }
+  const dataDir = mkdtempSync(join(tmpdir(), 'new-account-'))
+  writeFileSync(join(dataDir, 'machine-name'), 'Mac Studio\n')
+  const WORK = { labels: true, account: 'Work', claudeHome: PLANTED }
+  /** A machine that gives a label that [answer], null for none, and Spare to whoever asks for the account in use. */
+  const machine = (answer: Row | null, over: { connected?: Row; create?: Row } = {}) => new FakeSocket((frame) =>
+    frame.type === 'accounts_list' ? frame.payload.newAgents ? { engines: [{ engine: 'claude', newAgents: 'c2', newAgentsHome: '/home/planted/spare' }] } : answer
+      : frame.type === 'dsh_list' ? { dsh: [{ id: 'owner/kit', engine: 'codex', installed: true }, { id: 'owner/open', engine: 'opencode', installed: true }] }
+      : frame.type === 'agent_create' ? over.create ?? { state: 'created', agent: { id: 'a1', name: 'kid', claudeHome: PLANTED, codexHome: PLANTED } } : null, over.connected ?? here)
+  const types = (socket: FakeSocket) => socket.sent.map((frame) => frame.type)
+  const created = (socket: FakeSocket) => socket.sent.find((frame) => frame.type === 'agent_create')?.payload
+  /** `harness new <argv>` there: how it ended, with nothing in it that isn't a label. */
+  async function run(argv: string[], socket: FakeSocket, over: Partial<NewCommandDeps> = {}) {
+    const d = deps(argv, socket, { dataDir, now: () => NOW, ...over })
+    const code = await newCommand(d), said = [...d.out, ...d.err].join('\n')
+    expect(said).not.toMatch(/planted|@example/)
+    return { code, out: d.out, err: d.err, types: types(socket) }
+  }
+
+  it('starts on that account and on no other, an agent\'s too, with a model beside it', async () => {
+    // An agent's is asked as the agent's, the person's as the person's (#5904).
+    for (const [over, by] of [[{}, 'tap'], [{ origin: async () => agentStarting().origin }, 'agent']] as const) {
+      const socket = machine(WORK)
+      expect(await run(['claude', 'kid', '--account', 'Work', '--model', 'haiku', '--', 'go'], socket, over)).toMatchObject({ code: 0, types: ['machine_select', 'accounts_list', 'agent_create'] })
+      expect(socket.sent[1]!.payload).toEqual({ labels: true, engine: 'claude', start: 'Work', by, requestId: expect.any(String) })
+      expect(created(socket)).toMatchObject({ claudeHome: PLANTED, model: 'haiku' })
+    }
+    const store = machine({ labels: true, account: 'Work', codexHome: PLANTED })
+    expect(await run(['owner/kit', 'kid', '--account=Work'], store)).toMatchObject({ code: 0 })
+    expect(store.sent.find((frame) => frame.type === 'accounts_list')!.payload).toMatchObject({ engine: 'codex', start: 'Work' })
+    expect(created(store)).toMatchObject({ codexHome: PLANTED })
+  })
+
+  it('on System default carries no folder, with another account in use, and prints none', async () => {
+    for (const json of [[], ['--json']]) {
+      const socket = machine({ labels: true, account: 'System default' })
+      expect(await run(['claude', 'kid', '--account', 'System default', ...json], socket)).toMatchObject({ code: 0, err: [] })
+      expect(Object.keys(created(socket)!).filter((key) => key.endsWith('Home'))).toEqual([])
+    }
+  })
+
+  it('with --machine is that machine\'s label', async () => {
+    const socket = machine(WORK, { connected: there })
+    expect(await run(['claude', '--machine', 'mini', 'kid', '--account', 'Work'], socket)).toMatchObject({ code: 0, types: ['machine_select', 'accounts_list', 'agent_create'] })
+    expect(socket.sent[0]!.payload.machineId).toBe('m1')
+    expect(created(socket)).toMatchObject({ claudeHome: PLANTED })
+    expect((await run(['claude', '--machine', 'mini', 'kid', '--account', 'Work'], machine({ error: 'UNKNOWN_ACCOUNT' }, { connected: there }))).err)
+      .toEqual(['No Claude Code account has that name on Mac mini. Run: harness accounts'])
+  })
+
+  const UNREAD = 'Couldn\'t read the accounts on Mac Studio. Try again.', UPDATE = 'Update Harness on Mac Studio to switch accounts.'
+  const OWNER = 'Only Mac Studio\'s owner can choose its accounts. Leave the account out.'
+  it.each<[string, Row | null, string, number, string?]>([
+    ['no such label', { error: 'UNKNOWN_ACCOUNT' }, 'No Claude Code account has that name on Mac Studio. Run: harness accounts', 1],
+    ['two with that label', { error: 'SAME_LABEL' }, 'Two Claude Code accounts have that name on Mac Studio. Ask the person to rename one: Settings ▸ Agents ▸ Accounts.', 5],
+    ['signed out, gone, leaving, or on a key', { error: 'SIGNED_OUT', account: 'Work', detail: PLANTED }, 'Work is not signed in with a subscription on Mac Studio. Ask the person: Settings ▸ Agents ▸ Accounts.', 5],
+    ['at its limit', { error: 'NO_ROOM', account: 'Work', resetsAt: RESET }, 'Work is at its limit until 3:45 pm.', 5],
+    ['paused by the person', { error: 'PAUSED', account: 'Work' }, 'Work is paused. Choose another account: harness accounts', 5],
+    ['a guest', { error: 'GUEST_NOT_ALLOWED', message: EMAIL }, OWNER, 5, 'NOT_YOURS'],
+    ['another account on a verified machine share', { error: 'OWNER_REQUIRED' }, OWNER, 5, 'NOT_YOURS'],
+    ['an account that can\'t be read', { error: 'BUSY', account: 'Work' }, UNREAD, 1],
+    ['a service that is down', { error: 'SERVICE_UNAVAILABLE', message: PLANTED }, UNREAD, 1],
+    ['no answer', null, UNREAD, 1, 'SERVICE_UNAVAILABLE'],
+    ['an older Harness', { error: 'UNSUPPORTED' }, UPDATE, 1],
+    ['part 2, which lists them all', { engines: [{ engine: 'claude', accounts: [{ email: EMAIL }], newAgentsHome: PLANTED }] }, UPDATE, 1, 'UNSUPPORTED'],
+  ])('is refused with nothing started: %s', async (_, answer, line, exit, code = String(answer?.error)) => {
+    for (const origin of [undefined, async () => agentStarting().origin]) {
+      // A service that may only be starting is asked again.
+      const asked = ['machine_select', ...Array(answer?.error === 'SERVICE_UNAVAILABLE' ? 4 : 1).fill('accounts_list')], argv = ['claude', 'kid', '--account', 'Work', '--', 'go']
+      expect(await run(argv, machine(answer), { origin })).toEqual({ code: exit, out: [], err: [line], types: asked })
+      const json = await run([...argv.slice(0, 2), '--json', ...argv.slice(2)], machine(answer), { origin })
+      expect([json.code, json.err, json.types, JSON.parse(json.out[0]!)]).toEqual([exit, [], asked, { ok: false, error: line, code, ...(exit === 5 ? { next: [] } : {}) }])
+    }
+  })
+
+  it('waits for the account to be read, not 2 s as for the one in use, and gives up after 30', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const socket = machine(null), over = run(['claude', '--account', 'Work'], socket, { timeoutMs: undefined })
+      await vi.advanceTimersByTimeAsync(29_999)
+      expect(types(socket)).toEqual(['machine_select', 'accounts_list'])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await over).toEqual({ code: 1, out: [], err: [UNREAD], types: ['machine_select', 'accounts_list'] })
+    } finally { vi.useRealTimers() }
+  })
+
+  it('where the account in use is not asked for, it is refused and never left out', async () => {
+    const older = { ...here, features: ['openclaw-local', 'dial-watch'] }
+    expect(await run(['claude', '--account', 'Work'], machine(WORK, { connected: older }))).toEqual({ code: 1, out: [], err: [UPDATE], types: ['machine_select'] })
+    const theirs = { listMachines: async () => [{ machineId: 'm3', label: 'theirs', status: 'online', current: false, sharedBy: 'Kim' }] }
+    expect(await run(['claude', '--machine', 'theirs', 'kid', '--account', 'Work'], machine(WORK, { connected: { ...there, machineId: 'm3' } }), theirs))
+      .toEqual({ code: 5, out: [], err: ['Only theirs\'s owner can choose its accounts. Leave the account out.'], types: ['machine_select'] })
+    for (const [agent, name, asked] of [['opencode', 'OpenCode', []], ['terminal', 'Terminal', []], ['owner/open', 'OpenCode', ['dsh_list']]] as const) {
+      expect(await run([agent, '--account', 'Work'], machine(WORK)))
+        .toEqual({ code: 5, out: [], err: [`${name} does not run on an account Harness can switch.`], types: ['machine_select', ...asked] })
+    }
+    const local = mkdtempSync(join(tmpdir(), 'new-account-local-'))
+    expect(await run(['openclaw', '--local', local, '--account', 'Work'], machine(WORK, { connected: { ...here, features: [...here.features, 'openclaw-local'] } })))
+      .toEqual({ code: 5, out: [], err: ['OpenClaw does not run on an account Harness can switch.'], types: ['machine_select'] })
+  })
+
+  it('an email is refused before anybody is asked, and is in no word of it', async () => {
+    const line = 'Use the account\'s label, never its email. Run: harness accounts'
+    for (const typed of [['--account', EMAIL], [`--account=${EMAIL}`], ['--account', '@work']]) {
+      const socket = machine(WORK), origin = vi.fn(async () => null)
+      expect(await run(['claude', ...typed], socket, { origin })).toEqual({ code: 1, out: [], err: [line], types: [] })
+      const json = await run(['claude', '--json', ...typed], socket, { origin })
+      expect([json.code, JSON.parse(json.out[0]!), json.types]).toEqual([1, { ok: false, error: line, code: 'UNKNOWN_ACCOUNT' }, []])
+      expect(origin).not.toHaveBeenCalled()
+    }
+    expect((await run(['claude', '--account', EMAIL], machine(WORK), { env: { HARNESS_VIA_MCP: '1' } })).err).toEqual(['Use the account\'s label, never its email. Run: harness_accounts'])
+  })
+
+  it('with no label is the usage, exit 2, with nothing sent', async () => {
+    for (const typed of [['--account'], ['--account', ' '], ['--account='], ['--account', '--json']]) {
+      const { code, err, types } = await run(['claude', ...typed], machine(WORK))
+      expect([code, err[0], types]).toEqual([2, '--account needs a value.', []])
+      expect(err[2]).toContain('\n  --account <a>')
+    }
+  })
+
+  it('whose folder the machine then refuses is not called the one in use', async () => {
+    for (const create of [{ error: 'INVALID_CLAUDE_HOME' }, { state: 'failed', failure: { code: 'INVALID_CLAUDE_HOME' } }]) {
+      expect((await run(['claude', '--account', 'Work'], machine(WORK, { create }))).err).toEqual(['The machine can\'t start an agent on that account. Choose another account.'])
+    }
+  })
+
+  it('whose folder is in what the machine says of a start that failed is not named, nor is the one in use', async () => {
+    const detail = (folder: string) => `Command failed: tmux new-session -e CLAUDE_CONFIG_DIR=${folder}`
+    for (const [typed, folder] of [[['--account', 'Work'], PLANTED], [[], '/home/planted/spare']] as const) {
+      for (const create of [{ error: 'SPAWN_FAILED', detail: detail(folder) }, { state: 'failed', failure: { code: 'SPAWN_FAILED', detail: detail(folder) } }]) {
+        expect((await run(['claude', ...typed], machine(WORK, { create }))).err).toEqual([`The agent could not be started. (${detail('…')})`])
+      }
+    }
+  })
+
+  it('stays in the command that is to be run instead', async () => {
+    const exists = { state: 'failed', failure: { code: 'PROJECT_EXISTS', existingFolder: '/home/me/harnesses/kid' } }
+    const argv = ['claude', 'kid', '--account', 'System default'], system = { labels: true, account: 'System default' }
+    expect((await run(argv, machine(system, { create: exists }))).err[0]).toMatch(/: harness new claude ~\/harnesses\/kid --account "System default"$/)
+    expect((await run(argv, machine(system, { create: exists }), { env: { HARNESS_VIA_MCP: '1' } })).err[0]).toMatch(/: harness_start \(folder: "~\/harnesses\/kid", account: "System default", …\)$/)
+    const c = computer(), over = { origin: async () => agentStarting().origin, home: c.home }
+    const empty = ['claude', c.folder('empty'), '--name', 'kid', '--account', 'Work', '--', 'go']
+    expect((await run(empty, machine(WORK), { ...over, env: c.env })).err[0]).toContain(' harness new claude kid --name kid --account Work -- …  (')
+    expect((await run(empty, machine(WORK), { ...over, env: { ...c.env, HARNESS_VIA_MCP: '1' } })).err[0]).toContain(' harness_start (project: "kid", account: "Work", …)  (')
   })
 })

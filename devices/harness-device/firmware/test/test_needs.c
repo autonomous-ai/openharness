@@ -5,7 +5,7 @@
 #include <string.h>
 
 _Static_assert(sizeof(ht_need_t) <= 448, "one row");   // 436 B before `once` carried its stamp (C7)
-_Static_assert(sizeof(ht_needs_t) < 4096, "every row and the screen");
+_Static_assert(sizeof(ht_needs_t) < 9216, "every row and the screen");
 _Static_assert(sizeof(ht_need_texts_t) <= 2816, "the two whole texts and their lines");
 
 static ht_needs_t n;
@@ -97,17 +97,20 @@ static void rows_as_sent(void)
 static void sizes(void)
 {
     // Past eight the dial holds eight, and says how many there are.
-    static ht_need_t rows[12];
-    for (int i = 0; i < 12; i++) {
+    // Twenty are held (Diego, 2026-12-21, #5826), and a swipe reaches each of them and no more.
+    static ht_need_t rows[24];
+    for (int i = 0; i < 24; i++) {
         char id[3] = {'r', (char)('a' + i), 0};
         rows[i] = row(id, id, false);
     }
     ht_needs_forget(&n);
-    ht_needs_replace(&n, rows, 8, 12, 10000);
-    assert(n.count == 8 && n.total == 12);
-    assert(ht_needs_open(&n, "rh", false, 10000) && !ht_needs_turn(&n, 1));   // no page past the rows it holds
-    ht_needs_replace(&n, rows, 12, 12, 10000);                                // more rows than it can hold
-    assert(n.count == 8 && n.total == 12 && !strcmp(n.row[7].id, "rh"));
+    ht_needs_replace(&n, rows, 20, 20, 10000);
+    assert(HT_NEEDS_MAX == 20 && n.count == 20 && n.total == 20);
+    assert(ht_needs_open(&n, "ra", false, 10000));
+    for (int i = 1; i < 20; i++) assert(ht_needs_turn(&n, 1) && n.index == i);
+    assert(!ht_needs_turn(&n, 1) && !strcmp(ht_needs_page(&n)->id, "rt"));
+    ht_needs_replace(&n, rows, 24, 24, 10000);                                // more rows than it can hold
+    assert(n.count == 20 && n.total == 24 && !strcmp(n.row[19].id, "rt"));
     ht_needs_replace(&n, rows, 3, 1, 10000);                                  // never "3/1"
     assert(n.count == 3 && n.total == 3);
 
@@ -621,7 +624,7 @@ static void lines(void)
     assert(ht_needs_tick(&n, 23000 + 80000) && state("a") == HT_NEED_ASIDE);
     assert(ht_needs_open(&n, "a", false, 110000) && !strcmp(n.line_id, "a"));
 }
-// The bell counts rows, as the page's k/N does: two of one agent are two (Diego, 2026-12-03).
+// The bell counts rows: two of one agent are two (Diego, 2026-12-03).
 static void bell_rows(void)
 {
     ht_needs_forget(&n);
@@ -1069,7 +1072,7 @@ static void anything(void)
         for (int i = 0; i < n.count; i++) for (int j = 0; j < i; j++) assert(strcmp(n.row[i].id, n.row[j].id));
         assert(!n.sending[0] || state(n.sending) >= 0);
         assert(!n.line_id[0] || state(n.line_id) >= 0);
-        assert(ht_needs_bell(&n) == n.total);   // no row is `once` here: each counts, as the page's k/N does
+        assert(ht_needs_bell(&n) == n.total);   // no row is `once` here: each counts
     }
 }
 int main(void)

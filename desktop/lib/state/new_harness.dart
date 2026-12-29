@@ -10,6 +10,9 @@ import 'package:collection/collection.dart' show compareNatural;
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../accounts/account_lines.dart';
+import '../accounts/accounts_controller.dart';
+import '../accounts/accounts_models.dart';
 import '../core/home_dir.dart';
 import '../core/codex_profiles.dart';
 import '../core/launch_setup.dart';
@@ -23,14 +26,16 @@ import '../core/fuzzy_match.dart';
 import '../core/git_worktree.dart';
 import '../core/permission_modes.dart';
 import '../core/project_folder.dart';
-import '../core/repository_clone.dart';
+import '../core/github_repository.dart';
 import '../core/ssh_hosts.dart';
 import '../core/test_run.dart';
 import '../finder/finder_availability.dart';
 import '../widgets/engine_identity.dart';
 import '../widgets/resting_model_words.dart';
 import 'app_state.dart';
+import 'machine_reach.dart';
 import 'attached_task_delivery.dart';
+import 'clone_pane.dart' show NewHarnessStart;
 import 'harness_placement.dart';
 import 'harness_attachments.dart';
 import 'pane_arrangement.dart';
@@ -350,6 +355,23 @@ class NewHarnessDraft {
   final bool dismissalWarningShown;
   final Map<String, NewHarnessProject> projectsByMachine;
 
+  /// The person's choices and words alone, with no receipt or error, as a
+  /// start from a repository keeps them. The full form that opens on them has
+  /// no Finder: its chat's agent is chosen there.
+  NewHarnessDraft get forAnotherStart => NewHarnessDraft(
+    machineId: machineId,
+    engine: engine,
+    harnessId: isFinderEngine(harnessId) ? null : harnessId,
+    model: model,
+    advancedOpen: advancedOpen,
+    project: project,
+    task: task,
+    permissionMode: permissionMode,
+    profile: profile,
+    profileChosen: profileChosen,
+    projectsByMachine: projectsByMachine,
+  );
+
   ProjectFolderRequest? get projectFolderRequest {
     final folder = project.folder;
     final terminal = isTerminalEngine(engine);
@@ -396,7 +418,7 @@ class NewHarnessOption {
     this.meta,
   });
 
-  /// What the row says of itself at its end — a subscription's allowance left ("79% remaining"),
+  /// What the row says of itself at its end — what is used of a subscription ("21% used"),
   /// where the Models picker shows it too, rather than run on after the account in its detail.
   final String? meta;
 
@@ -420,7 +442,7 @@ class NewHarnessOption {
   /// What choosing the row sets, on the project field.
   final NewHarnessProject? project;
 
-  /// A profile folder on [machineId], never on an implicitly different host.
+  /// An account's folder on [machineId], never on an implicitly different host.
   final LocalCodexProfile? profile;
   final GridModel? model;
   final String? group;
@@ -545,6 +567,8 @@ class NewHarnessController extends ChangeNotifier {
           '“${_short(this.task)}” will not be sent. Choose another agent to send it.';
     }
     app.addListener(_onApp);
+    app.accounts.addListener(_accountsChanged);
+    unawaited(app.accounts.refresh(_machineId));
     _refresh();
     unawaited(
       app.agentPreference.load().then((_) {
@@ -1021,7 +1045,9 @@ class NewHarnessController extends ChangeNotifier {
   };
   bool get refreshingChoices =>
       field == NewHarnessField.branch ? refreshingBranches : listing;
-  String? get choicesStatus => field == NewHarnessField.branch
+  String? get choicesStatus => field == NewHarnessField.profile
+      ? profileHelp
+      : field == NewHarnessField.branch
       ? refreshingBranches
             ? 'Checking remote branches…'
             : branchRefreshError
@@ -1239,7 +1265,8 @@ class NewHarnessController extends ChangeNotifier {
 
   List<NewHarnessOption> _modelOptions() {
     final catalog = _modelCatalog;
-    final subscription = _profile == null
+    // It reads the default account.
+    final subscription = _accountLabel == null
         ? _modelUsage?.subscriptionFor(
             _engine,
             local: _machine?.isLocalMachine == true,
@@ -1251,7 +1278,7 @@ class NewHarnessController extends ChangeNotifier {
         NewHarnessOption(
           id: defaultModelId,
           title: subscriptionLabel,
-          detail: '${_profile?.label ?? 'Default account'} on $machineLabel',
+          detail: '${_accountLabel ?? kSystemDefault} on $machineLabel',
           meta: switch (subscription?['status']) {
             final String status => status,
             _ => null,
@@ -1313,10 +1340,37 @@ class NewHarnessController extends ChangeNotifier {
 
   LocalCodexProfile? _profile;
   bool _profileChosen = false;
-  String? get profileLabel =>
-      _base == 'codex' && (_profileChosen || _profile != null)
-      ? _profile?.label ?? (_desktopChoices ? 'Default account' : 'Default')
-      : null;
+  String? get profileLabel => _base != 'codex'
+      ? null
+      : _accountLabel ?? (_profileChosen ? kSystemDefault : null);
+
+  /// The account this harness starts on when nobody picks one, or null for the default one.
+  EngineAccount? get _accountInUse {
+    final account = _profileChosen || asGuest
+        ? null
+        : app.accounts.forNewAgents(_machineId, _base);
+    return account == null || account.isDefault ? null : account;
+  }
+
+  String? get _accountLabel =>
+      _profile?.label ??
+      switch (_accountInUse) {
+        final account? => accountName(account),
+        null => null,
+      };
+
+  void _accountsChanged() {
+    if (_disposed || locked) return;
+    // An account added since the folders were read, here or from another computer, has no folder here yet: they are
+    // read again, once for each account the last read was not asked for, as Account opens or while it is.
+    if (_profilesLoaded && !_profilesFor.containsAll(_codexAccountIds)) {
+      _profilesMachine = null;
+    }
+    _refresh();
+  }
+
+  Set<String> get _codexAccountIds =>
+      codexAccountIds(app.accounts.of(_machineId));
 
   NewHarnessDraft get draft => NewHarnessDraft(
     machineId: _machineId,
@@ -1436,12 +1490,18 @@ class NewHarnessController extends ChangeNotifier {
       : engine;
   String get _base => _engine;
 
-  // Browsing previews an engine without changing the launch draft. Keep that
-  // engine while its settings are open in a child picker.
+  // Browsing previews an engine without changing the launch draft.
   String? _agentPreview;
   String get _settingsEngine => _agentPreview ?? _engine;
   LocalCodexProfile? get _settingsProfile =>
       _settingsEngine == _engine ? _profile : null;
+  LocalCodexProfile? get _profileInUse {
+    final id = _settingsEngine == _engine ? _accountInUse?.id : null;
+    return id == null
+        ? null
+        : _profiles.where((each) => each.id == id).firstOrNull;
+  }
+
   List<PermissionMode> get _settingsModes =>
       permissionModesOf(_baseOf(_settingsEngine));
   String get _settingsMode =>
@@ -1460,57 +1520,19 @@ class NewHarnessController extends ChangeNotifier {
   // A guest's Codex runs on its owner's subscription, through the relay: no CODEX_HOME of its own to pick (asGuest).
   bool get usesProfile => !asGuest && _base == 'codex' && _model == null;
   bool get hasProfile => !asGuest && _baseOf(_settingsEngine) == 'codex';
+
+  /// The computer's CLI lists its Codex accounts and starts one in an account's folder: an account can be picked there.
   bool get supportsProfiles =>
-      hasProfile && _machine?.engines['codex']?.supportsCodexHome == true;
+      hasProfile &&
+      _machine?.engines['codex']?.supportsCodexHome == true &&
+      app.accounts.statusOf(_machineId) != AccountsStatus.unsupported;
+
+  /// Why Account offers System default alone, said in its list.
   String? get profileHelp => supportsProfiles
       ? null
       : _machine?.engines.loaded == true
-      ? 'Update Harness CLI on $machineLabel to choose a Codex profile.'
-      : 'Checking Codex profile support on $machineLabel…';
-
-  /// Settings are offered separately so browsing never inserts list rows.
-  List<NewHarnessOption> agentSettingsFor(String engine) {
-    final modes = permissionModesOf(_baseOf(engine));
-    final mode =
-        modes.where((mode) => mode.id == _permissionFor(engine)).firstOrNull ??
-        modes.where((mode) => mode.id == kDefaultPermissionMode).firstOrNull;
-    return [
-      if (mode != null)
-        NewHarnessOption(
-          id: permissionsId,
-          title: 'Permissions',
-          detail: mode.label,
-          synthetic: true,
-        ),
-      if (_baseOf(engine) == 'codex')
-        NewHarnessOption(
-          id: profileId,
-          title: 'Codex Profile',
-          detail: engine == _engine ? profileLabel ?? 'Default' : 'Default',
-          synthetic: true,
-        ),
-    ];
-  }
-
-  void openAgentSetting(String engine, String setting) {
-    if (locked ||
-        field != NewHarnessField.agent ||
-        !options.any((row) => row.engine == engine) ||
-        !agentSettingsFor(engine).any((row) => row.id == setting)) {
-      return;
-    }
-    _agentPreview = engine;
-    focusField(
-      setting == profileId ? NewHarnessField.profile : NewHarnessField.mode,
-      previewAgent: true,
-    );
-  }
-
-  void openLaunchSetting(NewHarnessField setting) {
-    if (locked) return;
-    _agentPreview = null;
-    focusField(setting);
-  }
+      ? pickUpdateLine(machineLabel)
+      : 'Checking account support on $machineLabel…';
 
   /// The arguments exposed by the launch menu. Machine sets the context;
   /// permissions and profiles belong to the selected agent's picker.
@@ -1696,14 +1718,19 @@ class NewHarnessController extends ChangeNotifier {
         message: 'This project has no default branch. Choose a branch.',
       );
     }
-    if (usesProfile &&
-        _profile != null &&
-        _profilesLoaded &&
-        !_profiles.any((profile) => profile.path == _profile!.path)) {
-      return (
-        field: NewHarnessField.profile,
-        message: 'This profile is unavailable. Choose a profile.',
-      );
+    if (usesProfile) {
+      if (codexPickProblem(app.accounts, _machineId, _profile)
+          case final problem?) {
+        return (field: NewHarnessField.profile, message: problem);
+      }
+      if (_profile != null &&
+          _profilesLoaded &&
+          !_profiles.any((profile) => profile.path == _profile!.path)) {
+        return (
+          field: NewHarnessField.profile,
+          message: pickedAccountLine(null),
+        );
+      }
     }
     return null;
   }
@@ -1805,38 +1832,38 @@ class NewHarnessController extends ChangeNotifier {
     NewHarnessField.projectName => 'Project name',
     NewHarnessField.projectRepository => 'GitHub URL',
     NewHarnessField.mode => 'How much it may do without asking',
-    NewHarnessField.profile => 'Find a Codex profile',
+    NewHarnessField.profile => 'Find an account',
   };
 
   // ---- moving along the line ----------------------------------------------
 
-  ({NewHarnessField field, String query, String? agentPreview}) _machineOrigin =
-      (field: NewHarnessField.launch, query: '', agentPreview: null);
+  ({NewHarnessField field, String query}) _machineOrigin = (
+    field: NewHarnessField.launch,
+    query: '',
+  );
 
-  void focusField(NewHarnessField next, {bool previewAgent = false}) {
+  void focusField(NewHarnessField next) {
     if (locked) return;
-    // Form fields edit the saved agent. Only an explicit nested setting may
-    // use the agent currently being previewed in the choices list.
-    if (!previewAgent) _agentPreview = null;
+    // Form fields edit the saved agent, never the one previewed in the choices list.
+    _agentPreview = null;
     if (field == next || !_supportsField(next)) return;
     _visibleFolder = folderRefreshError = null;
     if (next == NewHarnessField.machine) {
-      _machineOrigin = (
-        field: field,
-        query: query,
-        agentPreview: _agentPreview,
-      );
+      _machineOrigin = (field: field, query: query);
     }
     if (next == NewHarnessField.mode || next == NewHarnessField.profile) {
-      if (field != NewHarnessField.agent) _agentPreview = null;
+      // A list that did not load is asked for again each time Account opens.
+      if (next == NewHarnessField.profile &&
+          !_profilesLoaded &&
+          !loadingProfiles) {
+        _profilesMachine = null;
+      }
       _agentSettingsOrigin = (
         field: field == NewHarnessField.agent
             ? NewHarnessField.agent
             : NewHarnessField.launch,
         query: field == NewHarnessField.agent ? query : '',
       );
-    } else {
-      _agentPreview = null;
     }
     if (field == NewHarnessField.projectMenu) _projectFilter = query;
     if (next == NewHarnessField.projectMenu &&
@@ -2000,7 +2027,7 @@ class NewHarnessController extends ChangeNotifier {
       return false;
     }
     if (field == NewHarnessField.profile && option.machineId != _machineId) {
-      warn('Choose a Codex profile on $machineLabel. The machine has changed.');
+      warn('Choose an account on $machineLabel. The machine has changed.');
       return false;
     }
     if (field == NewHarnessField.projectMenu && option.machineId != null) {
@@ -2028,7 +2055,7 @@ class NewHarnessController extends ChangeNotifier {
 
   /// The answers cannot change: a create is running, or one whose reply was
   /// lost has still to be checked on.
-  bool get locked => busy || checking || linkingProfile;
+  bool get locked => busy || checking;
 
   /// Lists always choose. The launch menu and optional task prompt start.
   bool get returnCreates =>
@@ -2056,9 +2083,10 @@ class NewHarnessController extends ChangeNotifier {
     NewHarnessField.mode => option.id == _settingsMode,
     NewHarnessField.profile =>
       option.id ==
-          (_settingsProfile == null
-              ? defaultProfileId
-              : 'profile:${_settingsProfile!.path}'),
+          switch (_settingsProfile ?? _profileInUse) {
+            final profile? => 'profile:${profile.path}',
+            null => defaultProfileId,
+          },
   };
   bool _isCurrent(NewHarnessOption option) => isCurrent(option);
 
@@ -2090,11 +2118,8 @@ class NewHarnessController extends ChangeNotifier {
   static const defaultModelId = 'model:subscription';
   static const manageModelsId = 'model:manage';
   static const refreshModelsId = 'model:refresh';
-  static const permissionsId = 'agent:permissions';
-  static const profileId = 'agent:profile';
   static const defaultProfileId = 'profile:default';
-  static const refreshProfilesId = 'profile:refresh';
-  static const linkProfileId = 'profile:link';
+  static const retryProfilesId = 'profile:retry';
   static const _store = NewHarnessOption(
     id: storeId,
     synthetic: true,
@@ -2137,14 +2162,6 @@ class NewHarnessController extends ChangeNotifier {
     if (!_modelTouched) {
       _model = saved.model;
       if (_model != null) unawaited(refreshModels());
-    }
-    if (!_profileChosen &&
-        saved.profileMachineId == _machineId &&
-        _engine == 'codex' &&
-        _model == null) {
-      _profile = saved.profile;
-      _profileChosen = true;
-      if (_profile != null) unawaited(refreshProfiles());
     }
   }
 
@@ -2197,19 +2214,6 @@ class NewHarnessController extends ChangeNotifier {
       warn('Choose an agent compatible with $harnessLabel on $machineLabel.');
       return;
     }
-    if (option?.id == permissionsId) {
-      focusField(NewHarnessField.mode, previewAgent: true);
-      return;
-    }
-    if (option?.id == profileId) {
-      focusField(NewHarnessField.profile, previewAgent: true);
-      return;
-    }
-    if (option?.id == refreshProfilesId) {
-      unawaited(refreshProfiles());
-      return;
-    }
-    if (option?.id == linkProfileId) return;
     if (option?.id == changeMachineId) {
       focusField(NewHarnessField.machine);
       return;
@@ -2292,8 +2296,6 @@ class NewHarnessController extends ChangeNotifier {
             field == NewHarnessField.machine ||
             field == NewHarnessField.mode ||
             field == NewHarnessField.profile ||
-            selected?.id == permissionsId ||
-            selected?.id == profileId ||
             selected?.id == changeMachineId ||
             selected?.id == newProjectId)) {
       accept();
@@ -2461,6 +2463,7 @@ class NewHarnessController extends ChangeNotifier {
     _profileChosen = false;
     _agentPreview = null;
     _resetProfiles();
+    unawaited(app.accounts.refresh(id));
     _machineRevision++;
     _listDebounce?.cancel();
     _hiddenFolderDebounce?.cancel();
@@ -2558,12 +2561,14 @@ class NewHarnessController extends ChangeNotifier {
   }
 
   List<LocalCodexProfile> _profiles = const [];
+
+  /// The accounts there were as [_profiles] were asked for.
+  Set<String> _profilesFor = const {};
   bool _profilesLoaded = false;
   String? _profilesMachine;
   int _profileRevision = 0;
   int _profileRequest = 0;
   bool loadingProfiles = false;
-  bool linkingProfile = false;
 
   void _resetProfiles() {
     _profiles = const [];
@@ -2571,10 +2576,11 @@ class NewHarnessController extends ChangeNotifier {
     _profilesMachine = null;
     _profileRevision++;
     _profileRequest++;
-    loadingProfiles = linkingProfile = false;
+    loadingProfiles = false;
   }
 
-  Future<void> refreshProfiles() async {
+  /// Reads the folders of the computer's accounts: as Account opens, at Start, and from Account's Try again.
+  Future<void> loadProfiles() async {
     if (_disposed || locked || loadingProfiles || !supportsProfiles) return;
     final machine = _machineId;
     final revision = _profileRevision;
@@ -2584,6 +2590,7 @@ class NewHarnessController extends ChangeNotifier {
         revision == _profileRevision &&
         request == _profileRequest;
     _profilesMachine = machine;
+    final accounts = _codexAccountIds;
     loadingProfiles = true;
     _profilesLoaded = false;
     error = null;
@@ -2603,11 +2610,11 @@ class NewHarnessController extends ChangeNotifier {
         for (final raw in result['profiles'] as List? ?? const [])
           LocalCodexProfile.fromJson(Map<String, dynamic>.from(raw as Map)),
       ];
+      _profilesFor = accounts;
       _profilesLoaded = true;
     } catch (_) {
       if (current() && field == NewHarnessField.profile) {
-        error =
-            'Could not load Codex profiles on $machineLabel. Choose Refresh profiles to retry.';
+        error = 'Could not load accounts on $machineLabel. Try again.';
       }
     } finally {
       if (current()) {
@@ -2617,88 +2624,43 @@ class NewHarnessController extends ChangeNotifier {
     }
   }
 
-  Future<void> linkProfile(String path) async {
-    if (_disposed ||
-        locked ||
-        !supportsProfiles ||
-        field != NewHarnessField.profile) {
-      return;
-    }
-    final revision = _profileRevision;
-    bool current() => !_disposed && revision == _profileRevision;
-    linkingProfile = true;
-    error = null;
-    _refresh();
-    try {
-      final result = await app.linkCodexProfile(_machineId, path);
-      if (!current()) return;
-      if (result['error'] != null || result['profile'] is! Map) {
-        throw StateError('Profile unavailable');
-      }
-      _selectEngine(_settingsEngine);
-      _profile = LocalCodexProfile.fromJson(
-        Map<String, dynamic>.from(result['profile'] as Map),
-      );
-      _profileChosen = true;
-      _profiles = [..._profiles, _profile!];
-      linkingProfile = false;
-      _returnFromAgentSettings(accepted: true);
-    } catch (_) {
-      if (current()) {
-        error =
-            'Could not link this Codex profile folder on $machineLabel. Try another folder.';
-      }
-    } finally {
-      if (current()) {
-        linkingProfile = false;
-        _refresh();
-      }
-    }
-  }
+  /// The last read of the accounts' folders failed: Account offers to try again, in place.
+  bool get _profilesFailed =>
+      supportsProfiles &&
+      _profilesMachine == _machineId &&
+      !_profilesLoaded &&
+      !loadingProfiles;
 
-  List<NewHarnessOption> _profileOptions() {
-    final choices = <String, LocalCodexProfile>{
-      if (supportsProfiles) ...{
-        for (final profile in [..._profiles, ?_settingsProfile])
-          profile.path: profile,
-      },
-    };
-    return [
-      if (supportsProfiles) ...[
-        const NewHarnessOption(
-          id: linkProfileId,
-          title: 'Link profile folder…',
-          synthetic: true,
-        ),
-        NewHarnessOption(
-          id: refreshProfilesId,
-          title: loadingProfiles ? 'Loading profiles…' : 'Refresh profiles',
-          synthetic: true,
-          enabled: !loadingProfiles,
-        ),
-      ],
-      ..._ranked([
-        NewHarnessOption(
-          id: defaultProfileId,
-          title: 'Default profile',
-          detail: 'Use Codex’s default account on $machineLabel',
-          machineId: _machineId,
-        ),
-        for (final profile in choices.values)
+  /// That computer's Codex accounts by name, System default first: never a folder (#5898).
+  List<NewHarnessOption> _profileOptions() => [
+    ..._ranked([
+      NewHarnessOption(
+        id: defaultProfileId,
+        title: kSystemDefault,
+        machineId: _machineId,
+      ),
+      if (supportsProfiles)
+        for (final account in accountFolders(
+          app.accounts.of(_machineId),
+          AccountEngine.codex,
+          _profiles,
+        ))
           NewHarnessOption(
-            id: 'profile:${profile.path}',
-            title: profile.label,
-            detail: profile.path,
-            profile: profile,
+            id: 'profile:${account.path}',
+            title: account.label,
+            profile: account,
             machineId: _machineId,
-            enabled:
-                !_profilesLoaded ||
-                _profiles.any((available) => available.path == profile.path),
-            why: 'This profile is unavailable. Choose a profile.',
+            enabled: account.why == null,
+            why: account.why,
           ),
-      ]),
-    ];
-  }
+    ]),
+    if (_profilesFailed)
+      const NewHarnessOption(
+        id: retryProfilesId,
+        title: kTryAgain,
+        synthetic: true,
+      ),
+  ];
 
   String _projectFilter = '';
   bool _editingSuggestedProject = false;
@@ -2713,7 +2675,7 @@ class NewHarnessController extends ChangeNotifier {
 
   void _returnFromMachine({bool changed = false}) {
     field = _machineOrigin.field;
-    _agentPreview = _machineOrigin.agentPreview;
+    _agentPreview = null;
     // A path filter belongs to its machine; a task, name, or URL can travel.
     query =
         changed &&
@@ -2723,7 +2685,7 @@ class NewHarnessController extends ChangeNotifier {
         : _machineOrigin.query;
     _cycle = null;
     error = null;
-    _refresh(resetCursor: true, agentSelection: _agentPreview);
+    _refresh(resetCursor: true);
   }
 
   /// Escape closes a nested machine chooser before it closes the agent draft.
@@ -3010,7 +2972,7 @@ class NewHarnessController extends ChangeNotifier {
     if (field == NewHarnessField.profile &&
         supportsProfiles &&
         _profilesMachine != _machineId) {
-      unawaited(refreshProfiles());
+      unawaited(loadProfiles());
     }
   }
 
@@ -3359,7 +3321,10 @@ class NewHarnessController extends ChangeNotifier {
           why: machine.needsLink
               ? '${machine.machine.displayName} is not linked to this '
                     'computer yet. Link it from the Machines menu.'
-              : '${machine.machine.displayName} is offline.',
+              : reachLine(
+                  machineReach(app, machine) ?? MachineReach.computerOffline,
+                  machine.machine.displayName,
+                ),
         ),
   ];
 
@@ -3802,69 +3767,6 @@ class NewHarnessController extends ChangeNotifier {
 
   static const _startingLine = 'Starting harness…';
 
-  /// A repository whose checkout is already there is used, not cloned, and the
-  /// line said Cloning for that moment anyway. Only the preparation decides,
-  /// and on another computer it says nothing until it is done, so look at the
-  /// same place first and leave the creation itself waiting on nothing.
-  Future<void> _sayWhenCloning(
-    GitHubRepository repository,
-    AgentCreationAttempt attempt,
-  ) async {
-    final free = await _cloneDestinationIsFree(repository);
-    if (!free ||
-        _disposed ||
-        !busy ||
-        !identical(attempt, _attempt) ||
-        status != _startingLine) {
-      return;
-    }
-    status = 'Cloning ${repository.slug}…';
-    notifyListeners();
-  }
-
-  /// Whether nothing is at `<projects folder>/<name>` where the harness will
-  /// run. Saying nothing about a clone is less wrong than announcing one that
-  /// is not happening, so false also covers a computer that cannot say.
-  Future<bool> _cloneDestinationIsFree(GitHubRepository repository) async {
-    final id = _machineId;
-    final home = await _ensureHome(id);
-    if (home == null) return false;
-    final root = _pathsFor(id, home).join(home, 'harnesses');
-    if (app.stateOf(id)?.isLocalMachine == true) {
-      final kind = await FileSystemEntity.type(
-        p.join(root, repository.name),
-        followLinks: false,
-      );
-      return kind == FileSystemEntityType.notFound;
-    }
-    // fs_list_dir (cli fsBrowse.ts) leaves hidden folders out: `.github` would
-    // look free whether it is there or not.
-    if (repository.name.startsWith('.')) return false;
-    // This app is not told which folder that computer's daemon uses: Harness OS
-    // keeps its projects in ~/projects (cli projectsRoot). A case-insensitive
-    // disk holds `Repo` as `repo`, so any spelling may be the same folder.
-    final name = repository.name.toLowerCase();
-    for (final folder in [root, _pathsFor(id, home).join(home, 'projects')]) {
-      final answer = await app.listRemoteFolder(id, folder);
-      // The first clone on that computer: the folder is made for it.
-      if (answer['error'] == 'NOT_FOUND') continue;
-      final entries = answer['entries'];
-      if (answer['error'] != null ||
-          entries is! List ||
-          answer['truncated'] == true) {
-        return false;
-      }
-      final listed = entries.any(
-        (entry) =>
-            entry is Map &&
-            entry['name'] is String &&
-            (entry['name'] as String).toLowerCase() == name,
-      );
-      if (listed) return false;
-    }
-    return true;
-  }
-
   /// Folders another computer has said are there though their parent's listing
   /// leaves them out: fs_list_dir (cli fsBrowse.ts) hides dot folders, so each
   /// is asked about by its own path. Not a [_listings] entry: a failed listing
@@ -4079,10 +3981,6 @@ class NewHarnessController extends ChangeNotifier {
   /// Every dismissal path observes the same in-flight receipt and completion.
   /// A second explicit dismissal acknowledges an unresolved creation.
   bool requestDismiss() {
-    if (linkingProfile) {
-      warn('Linking the profile. You can close once it is done.');
-      return false;
-    }
     if (busy) {
       warn('Still working on it. You can close once it is done.');
       return false;
@@ -4106,7 +4004,7 @@ class NewHarnessController extends ChangeNotifier {
   /// nothing on screen until it has an answer.
   Future<NewHarnessOutcome> create({bool quiet = false}) {
     // Refused while one runs: a second press must not start a second harness.
-    if (busy || linkingProfile) return Future.value(NewHarnessOutcome.failed);
+    if (busy) return Future.value(NewHarnessOutcome.failed);
     return _create(quiet: quiet);
   }
 
@@ -4114,12 +4012,16 @@ class NewHarnessController extends ChangeNotifier {
     if (!checking && usesProfile && _profile != null) {
       if (loadingProfiles) {
         return _fail(
-          'Profiles are still loading. Try again when they are ready.',
+          'Accounts are still loading. Try again when they are ready.',
         );
       }
-      final validation = refreshProfiles();
+      // Another computer may have signed the account out or removed it since it was picked.
+      final validation = Future.wait([
+        loadProfiles(),
+        app.accounts.refresh(_machineId),
+      ]);
       busy = true;
-      status = 'Checking profile…';
+      status = 'Checking account…';
       notifyListeners();
       await validation;
       if (_disposed) return NewHarnessOutcome.failed;
@@ -4127,9 +4029,7 @@ class NewHarnessController extends ChangeNotifier {
       status = null;
       if (!_profilesLoaded) {
         focusField(NewHarnessField.profile);
-        return _fail(
-          'Could not verify this profile. Choose a profile or refresh to retry.',
-        );
+        return _fail('Could not check this account. Try again.');
       }
     }
     if (requiredChoice case final choice?) {
@@ -4241,12 +4141,6 @@ class NewHarnessController extends ChangeNotifier {
       status = recheck ? 'Checking on the harness…' : _startingLine;
       notifyListeners();
     }
-    if (!recheck && !asGuest) {
-      // What is sent, not what is shown: a terminal takes no project.
-      if (projectFolderRequest?.repository case final repository?) {
-        unawaited(_sayWhenCloning(repository, attempt));
-      }
-    }
     if (model != null && !recheck) {
       await refreshModels();
       if (_disposed) return NewHarnessOutcome.failed;
@@ -4306,22 +4200,53 @@ class NewHarnessController extends ChangeNotifier {
         ? attachments?.files ?? const <HarnessAttachment>[]
         : const <HarnessAttachment>[];
     if (files.isNotEmpty && !canAttachFiles(app, _machineId)) {
-      return _fail(
-        'Update Harness CLI on $machineLabel to attach files, or remove them.',
-      );
+      return _fail(cannotAttachFiles(machineLabel));
     }
     final launchSetup = LaunchSetup(
       engine: base,
       harnessId: harness,
       permissionMode: permissionMode ?? kDefaultPermissionMode,
       model: model,
-      profile: base == 'codex' && model == null && !asGuest ? _profile : null,
-      profileMachineId: _machineId,
     );
     // Working in a picked worktree says nothing about the next harness's.
-    final launchedWorktree =
-        _recoveredWorktreePreference ??
-        (choosesBranch && !inWorktree ? worktree : null);
+    final launchedWorktree = worktreeToRemember;
+    // The choices as they are now: a clone can end long after this box.
+    final machineId = _machineId;
+    final finder = isFinder;
+    final report = attachments?.onDeliveryProblem;
+    String? started(String agentId, String? folder) {
+      handOverFiles(
+        app,
+        machineId: machineId,
+        agentId: agentId,
+        files: files,
+        task: firstMessage,
+        report: report,
+      );
+      if (finder) {
+        final problem = folder == null
+            ? 'The chat has no folder for the Finder to show.'
+            : app.openFinderBeside(machineId, agentId, folder);
+        if (problem != null) return problem;
+      }
+      // A Finder's chat is remembered as its agent; the Finder itself is not.
+      unawaited(
+        app.agentPreference.remember(
+          choice,
+          harnessId: harness,
+          setup: launchSetup,
+          worktree: launchedWorktree,
+        ),
+      );
+      return null;
+    }
+
+    attempt.accountPicked = base == 'codex' && _profileChosen;
+    final form = attempt.form = NewHarnessStart(
+      draft: draft.forAnotherStart,
+      attachments: attachments?.copy(),
+      onStarted: started,
+    );
     final failure = await app.createAgent(
       _machineId,
       engine: base,
@@ -4358,30 +4283,17 @@ class NewHarnessController extends ChangeNotifier {
       attempt: attempt,
     );
     // Before the disposed check: on an empty tab the new pane replaces this
-    // box as soon as it opens, disposing it while createAgent returns — and
-    // the files still have to follow the harness there.
-    if (failure == null && files.isNotEmpty) {
-      _deliverFiles(attempt.agentId, files, firstMessage);
-    }
-    if (failure == null && isFinder && attempt.agentId != null) {
-      final root = attempt.preparedFolder ?? folder;
-      final problem = root == null
-          ? 'The chat has no folder for the Finder to show.'
-          : app.openFinderBeside(_machineId, attempt.agentId!, root);
-      if (problem != null) return _fail('Chat started. $problem');
-    }
-    // Creation can replace an embedded form before this future returns. Save
-    // the confirmed choices even if that form has already been disposed. A
-    // Finder's chat is remembered as its agent; the Finder itself is not.
-    if (failure == null && attempt.agentId != null) {
-      unawaited(
-        app.agentPreference.remember(
-          choice,
-          harnessId: harness,
-          setup: launchSetup,
-          worktree: worktreeToRemember,
-        ),
-      );
+    // box as soon as it opens, disposing it while createAgent returns, and
+    // what follows the start still has to run.
+    if (failure == null) {
+      // Handed over: a box still open must not send them again.
+      if (files.isNotEmpty && !_disposed) attachments?.clear();
+      if (attempt.agentId case final agentId?) {
+        final problem = form.run(agentId, attempt.preparedFolder ?? folder);
+        if (problem != null) return _fail('Chat started. $problem');
+      } else if (files.isNotEmpty && attempt.form != null) {
+        report?.call(kStartedWithoutFiles);
+      }
     }
     if (_disposed) return NewHarnessOutcome.failed;
     if (failure != null) {
@@ -4445,34 +4357,6 @@ class NewHarnessController extends ChangeNotifier {
     return NewHarnessOutcome.created;
   }
 
-  /// Hands a created harness its files and then its task, detached from this
-  /// box, which may already be gone ([deliverAttachedTask]).
-  void _deliverFiles(
-    String? agentId,
-    List<HarnessAttachment> files,
-    String task,
-  ) {
-    final report = attachments?.onDeliveryProblem;
-    if (!_disposed) attachments?.clear();
-    if (agentId == null) {
-      report?.call(
-        'The harness started without its files. Attach them in its pane.',
-      );
-      return;
-    }
-    unawaited(
-      deliverAttachedTask(
-        app,
-        machineId: _machineId,
-        agentId: agentId,
-        files: files,
-        task: task,
-      ).then((problem) {
-        if (problem != null) report?.call(problem);
-      }),
-    );
-  }
-
   NewHarnessOutcome _fail(String message) {
     busy = false;
     status = null;
@@ -4491,6 +4375,7 @@ class NewHarnessController extends ChangeNotifier {
     _listDebounce?.cancel();
     _hiddenFolderDebounce?.cancel();
     app.removeListener(_onApp);
+    app.accounts.removeListener(_accountsChanged);
     _modelUsage?.removeListener(_refresh);
     if (_ownsModelUsage) _modelUsage?.dispose();
     super.dispose();

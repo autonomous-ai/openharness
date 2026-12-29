@@ -73,6 +73,10 @@ class Buffer {
   /// screen, starting from 0.
   int get cursorY => _cursorY;
 
+  /// AUTONOMOUS PATCH (#5817): the columns from the cursor to the end of its
+  /// line, 0 while a write waits to wrap: what REP may fill, as in tmux.
+  int get columnsToEnd => max(viewWidth - _cursorX, 0);
+
   /// Index of the first line in the scroll region.
   int get marginTop => _marginTop;
 
@@ -507,59 +511,96 @@ class Buffer {
     return line;
   }
 
+  /// Where a double-click's word ends (#6035): a blank cell, spaces, brackets,
+  /// quotes and box-drawing lines. Everything else joins a word, so a path, a
+  /// link or a `file:line` is one.
   static final defaultWordSeparators = <int>{
     0,
-    r' '.codeUnitAt(0),
-    r'.'.codeUnitAt(0),
-    r':'.codeUnitAt(0),
-    r'-'.codeUnitAt(0),
-    r'\'.codeUnitAt(0),
-    r'"'.codeUnitAt(0),
-    r'*'.codeUnitAt(0),
-    r'+'.codeUnitAt(0),
-    r'/'.codeUnitAt(0),
-    r'\'.codeUnitAt(0),
+    for (final char in ' \u00a0()[]{}<>\'"`‘’“”'.runes) char,
+    for (var line = 0x2500; line <= 0x257f; line++) line,
   };
 
+  /// Left off the end of a word: what ends a sentence or a list around it.
+  static const _trailingPunctuation = {0x2e, 0x2c, 0x3a}; // . , :
+
+  /// Whether the cell at [x] of [line] parts words. The second half of a wide
+  /// character stores codepoint 0 but belongs to its character.
+  static bool _partsWords(BufferLine line, int x, Set<int> separators) {
+    final codePoint = line.getCodePoint(x);
+    if (codePoint == 0 && x > 0 && line.getWidth(x - 1) == 2) return false;
+    return separators.contains(codePoint);
+  }
+
+  /// The word around [position], end exclusive, or null on a separator. A
+  /// word goes on across a row the terminal wrapped ([BufferLine.isWrapped]),
+  /// and a full stop, comma or colon at its end is left out.
   BufferRangeLine? getWordBoundary(CellOffset position) {
-    var separators = wordSeparators ?? defaultWordSeparators;
-    if (position.y >= lines.length) {
+    final separators = wordSeparators ?? defaultWordSeparators;
+    if (position.y < 0 ||
+        position.y >= lines.length ||
+        position.x < 0 ||
+        position.x >= viewWidth ||
+        _partsWords(lines[position.y], position.x, separators)) {
       return null;
     }
 
-    var line = lines[position.y];
-    var start = position.x;
-    var end = position.x;
+    var startY = position.y;
+    var startX = position.x;
+    var line = lines[startY];
+    while (true) {
+      if (startX == 0) {
+        if (startY == 0 ||
+            !line.isWrapped ||
+            _partsWords(lines[startY - 1], viewWidth - 1, separators)) {
+          break;
+        }
+        startY--;
+        startX = viewWidth - 1;
+        line = lines[startY];
+        continue;
+      }
+      if (_partsWords(line, startX - 1, separators)) break;
+      startX--;
+    }
 
-    do {
-      if (start == 0) {
-        break;
+    var endY = position.y;
+    var endX = position.x + 1;
+    line = lines[endY];
+    while (true) {
+      if (endX == viewWidth) {
+        if (endY + 1 >= lines.length ||
+            !lines[endY + 1].isWrapped ||
+            _partsWords(lines[endY + 1], 0, separators)) {
+          break;
+        }
+        endY++;
+        endX = 1;
+        line = lines[endY];
+        continue;
       }
-      final char = line.getCodePoint(start - 1);
-      if (separators.contains(char)) {
-        break;
-      }
-      start--;
-    } while (true);
+      if (_partsWords(line, endX, separators)) break;
+      endX++;
+    }
 
-    do {
-      if (end >= viewWidth) {
-        break;
+    var trimY = endY;
+    var trimX = endX;
+    while (!(trimY == startY && trimX == startX) &&
+        _trailingPunctuation.contains(lines[trimY].getCodePoint(trimX - 1))) {
+      trimX--;
+      if (trimX == 0 && trimY > startY) {
+        trimY--;
+        trimX = viewWidth;
       }
-      final char = line.getCodePoint(end);
-      if (separators.contains(char)) {
-        break;
-      }
-      end++;
-    } while (true);
-
-    if (start == end) {
-      return null;
+    }
+    // Punctuation alone (`...`) stays as found.
+    if (!(trimY == startY && trimX == startX)) {
+      endY = trimY;
+      endX = trimX;
     }
 
     return BufferRangeLine(
-      CellOffset(start, position.y),
-      CellOffset(end, position.y),
+      CellOffset(startX, startY),
+      CellOffset(endX, endY),
     );
   }
 

@@ -97,6 +97,14 @@ describe('machinesSharedWith', () => {
     expect(mocks.prisma.machineShareAdd.findMany).not.toHaveBeenCalled()
   })
 
+  it('says nothing of a dial: one belongs to its owner\'s computer, never shown to another account', async () => {
+    mocks.prisma.machineShare.findMany.mockResolvedValue([share({ emails: ['kim@acme.io'] })])
+    mocks.prisma.machine.findMany.mockResolvedValue([machine({ computerId: 'c'.repeat(32) })])
+    const rows = await machinesSharedWith(kim)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).not.toHaveProperty('dial')
+  })
+
   it('asks no domain at a public one, and drops deleted, suspended and re-owned machines', async () => {
     const gmail = { ...kim, email: 'kim@gmail.com' }
     mocks.prisma.machineShare.findMany.mockResolvedValue([share({ emails: ['kim@gmail.com'] }), share({ machineId: 'm2', emails: ['kim@gmail.com'] }),

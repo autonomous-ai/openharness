@@ -175,7 +175,7 @@ fn a_broken_install_exits_3_and_says_why_in_the_log() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(3));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("Download Harness again"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Download Tim again"));
     assert!(
         fs::read_to_string(dir.path().join("launch.log"))
             .unwrap()
@@ -289,7 +289,7 @@ fn an_invalid_wait_fails_without_starting_the_app() {
     assert_eq!(output.status.code(), Some(if cfg!(unix) { 1 } else { 2 }));
     assert!(!out.exists());
     if cfg!(unix) {
-        assert!(String::from_utf8_lossy(&output.stderr).contains("Close Harness and try again"));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Close Tim and try again"));
         assert!(
             fs::read_to_string(dir.path().join("launch.log"))
                 .unwrap()

@@ -30,13 +30,13 @@ function setup(served = true) {
   }
   const log = vi.fn()
   let current: typeof port | null = served ? port : null
-  const streams = createBrowserStreams({
+  const made = createBrowserStreams({
     port: () => current, frame: id => ({ browser: port.frame(id) }),
-    asker: (connId) => ASKERS[connId] ?? { local: false, owner: false },
     send: (connId, type, payload) => { frames.push({ connId, type, payload }); return sendOk },
     sendBinary: (connId, frame) => { binary.push({ connId, frame }); return binaryOk },
     log,
   })
+  const streams = { ...made, open: (connId: string, payload: Record<string, unknown>) => made.open(connId, payload, ASKERS[connId] ?? { local: false, owner: false }) }
   /** A stream [connId] holds: asked, and answered by the service. */
   const opened = (connId: string, streamId = STREAM, requestId = 'r-1') => {
     streams.open(connId, { requestId, agentId: 'a1' })
@@ -476,7 +476,7 @@ describe('the core\'s own bounds on a browser stream', () => {
   it('logs to the console when it is given no log', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      const streams = createBrowserStreams({ port: () => null, frame: () => ({}), asker: () => ({ local: true, owner: true }), send: () => true, sendBinary: () => true })
+      const streams = createBrowserStreams({ port: () => null, frame: () => ({}), send: () => true, sendBinary: () => true })
       streams.bytes(Uint8Array.of(1))
       expect(warn).toHaveBeenCalledOnce()
     } finally {

@@ -49,7 +49,7 @@ void main() {
     await shot('welcome');
 
     // The quiet line under the accounts: the emailed code.
-    await tester.tap(find.byKey(const ValueKey('welcome-email-way')));
+    await tester.tap(find.byKey(const ValueKey('welcome-continue-email')));
     await wait(800);
     await shot('sign-in-email');
     await tester.enterText(find.byType(TextField).last, 'ada@example.com');

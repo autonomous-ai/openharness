@@ -13,6 +13,28 @@ if ((process.argv.includes('__run') || (process.env.HARNESS_E2E_PERF_GATEWAY ===
   const token = process.env.HARNESS_E2E_PERF_TOKEN
   const micros = () => Number(process.hrtime.bigint() / 1000n)
   let phase = null
+  // Every child the process spawns during a window, as "<program> <first plain argument>" -> count (#5674). The core
+  // spawns its probes from the exec worker (lib/offThreadExec.ts), so those are counted as they are posted to it.
+  let spawns = null
+  const spawnKey = (file, args) => require('node:path').basename(String(file)) + ' '
+    + args.map(String).filter(arg => !arg.startsWith('-') && !arg.includes('/')).slice(0, 1).join(' ')
+  const count = key => { spawns[key] = (spawns[key] || 0) + 1 }
+  {
+    const { ChildProcess } = require('node:child_process')
+    const spawn = ChildProcess.prototype.spawn
+    ChildProcess.prototype.spawn = function (options) {
+      if (spawns && options) count(spawnKey(options.file, (options.args || []).slice(1)))
+      return spawn.apply(this, arguments)
+    }
+    const { Worker } = require('node:worker_threads')
+    const post = Worker.prototype.postMessage
+    Worker.prototype.postMessage = function (message) {
+      if (spawns && message && typeof message.file === 'string' && Array.isArray(message.args)) {
+        count('worker:' + spawnKey(message.file, message.args))
+      }
+      return post.apply(this, arguments)
+    }
+  }
 
   function begin(label) {
     if (phase) throw new Error('a measurement is already running')
@@ -22,6 +44,7 @@ if ((process.argv.includes('__run') || (process.env.HARNESS_E2E_PERF_GATEWAY ===
     const timer = setInterval(() => { rss.push(process.memoryUsage.rss()) }, 1000)
     timer.unref()
     delay.enable()
+    spawns = {}
     phase = { label, memory, rss, timer, delay, utilization: performance.eventLoopUtilization(),
       startUs: micros(), cpu: process.cpuUsage() }
     return { pid: process.pid, label, startUs: phase.startUs }
@@ -34,6 +57,8 @@ if ((process.argv.includes('__run') || (process.env.HARNESS_E2E_PERF_GATEWAY ===
     const utilization = performance.eventLoopUtilization(phase.utilization)
     const measured = phase
     phase = null
+    const spawned = spawns
+    spawns = null
     clearInterval(measured.timer)
     measured.delay.disable()
     const memory = process.memoryUsage()
@@ -41,7 +66,7 @@ if ((process.argv.includes('__run') || (process.env.HARNESS_E2E_PERF_GATEWAY ===
     const elapsedUs = endUs - measured.startUs
     const milliseconds = value => Number.isFinite(value) ? value / 1e6 : null
     return {
-      pid: process.pid, label: measured.label, startUs: measured.startUs, endUs,
+      pid: process.pid, label: measured.label, startUs: measured.startUs, endUs, spawns: spawned,
       durationSeconds: elapsedUs / 1e6,
       cpu: { userUs: cpu.user, systemUs: cpu.system, percent: 100 * (cpu.user + cpu.system) / elapsedUs },
       memory: { start: measured.memory, end: memory, rssMin: Math.min(...measured.rss),

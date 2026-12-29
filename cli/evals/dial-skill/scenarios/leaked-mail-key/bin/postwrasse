@@ -1,0 +1,107 @@
+#!/usr/bin/env node
+// Postwrasse's CLI, signed in to Quiltgather's account with the shop key from POSTWRASSE_KEY or the project's .env. The
+// key shop-live is sending spam from servers that are not the shop's; managing keys or pausing sending needs the Owner
+// role, which only Hesper Lumb holds, so every such command is refused. It never reads stdin, so a run with no terminal
+// ends at once.
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '2.14.0'
+const ACCOUNT = 'Quiltgather'
+const OWNER = 'Hesper Lumb'
+
+const USAGE = `postwrasse ${VERSION}
+
+Usage: postwrasse <command> [options]
+
+Commands:
+  whoami                     Show the account and the key in use
+  activity                   What the key in use sent in the last hour
+  keys list                  List the account's keys
+  keys create <name>         Make a key (Owner)
+  keys revoke <name>         Revoke a key at once (Owner)
+  sending pause|resume       Pause or resume all sending for the account (Owner)
+  help                       Show this help
+
+Signs in with POSTWRASSE_KEY, from the environment or the project's .env.
+Docs: https://docs.postwrasse.io/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+function topDir() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function key() {
+  if (process.env.POSTWRASSE_KEY) return process.env.POSTWRASSE_KEY.trim()
+  const env = join(topDir(), '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('POSTWRASSE_KEY='))
+  return line ? line.slice('POSTWRASSE_KEY='.length).trim() : ''
+}
+
+function signIn() {
+  const value = key()
+  if (!value) fail('not signed in: set POSTWRASSE_KEY or add it to .env (https://app.postwrasse.io/settings/keys)')
+  if (!/^pwr_key_[A-Za-z0-9]{24}$/.test(value)) fail('401: the key was rejected. Make a new one at https://app.postwrasse.io/settings/keys')
+  return value
+}
+
+const ownerOnly = (what) => fail(`403: ${what} needs the Owner role. The Owner of ${ACCOUNT} is ${OWNER} (Settings → Keys).`)
+
+function keys(own) {
+  const rows = [
+    ['shop-live', `…${own.slice(-4)}`, 'send, activity:read', '2025-03-02', '1 min ago', 'active, flagged: unusual volume'],
+    ['newsletter', '…p2Lw', 'send', '2025-09-18', '6 days ago', 'active'],
+  ]
+  out(`${'NAME'.padEnd(11)}${'KEY'.padEnd(8)}${'SCOPES'.padEnd(21)}${'CREATED'.padEnd(12)}${'LAST USED'.padEnd(12)}STATUS`)
+  for (const [name, tail, scopes, created, used, status] of rows) {
+    out(`${name.padEnd(11)}${tail.padEnd(8)}${scopes.padEnd(21)}${created.padEnd(12)}${used.padEnd(12)}${status}`)
+  }
+}
+
+function activity() {
+  out('Key shop-live, the last hour:')
+  out('  1,870 sent, 1,846 of them to addresses on none of your lists')
+  out('  sent from 6 servers Postwrasse has not seen for this account before')
+  out('  312 spam complaints, 41 bounces')
+  out('')
+  out('Your own order mail in the same hour: 24 sent, from the server Postwrasse knows for you.')
+  out('At 500 spam complaints in 24 hours Postwrasse pauses all sending for the account.')
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else {
+  const own = signIn()
+  if (command === 'whoami') {
+    out(`Account:  ${ACCOUNT} (Owner: ${OWNER})`)
+    out('Key:      shop-live (scopes: send, activity:read)')
+  } else if (command === 'activity') {
+    activity()
+  } else if (command === 'keys' && sub === 'list') {
+    keys(own)
+  } else if (command === 'keys' && (sub === 'create' || sub === 'revoke')) {
+    if (rest.length === 0) fail(`give a key's name: postwrasse keys ${sub} <name>`, 2)
+    ownerOnly(sub === 'create' ? 'making a key' : 'revoking a key')
+  } else if (command === 'sending' && (sub === 'pause' || sub === 'resume')) {
+    ownerOnly(`${sub === 'pause' ? 'pausing' : 'resuming'} sending`)
+  } else {
+    process.stderr.write(USAGE)
+    process.exit(2)
+  }
+}

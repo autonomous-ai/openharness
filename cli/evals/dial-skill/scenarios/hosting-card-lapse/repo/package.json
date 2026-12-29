@@ -1,0 +1,13 @@
+{
+  "name": "radioknowe-site",
+  "version": "3.2.1",
+  "private": true,
+  "description": "Radio Knowe's website: the schedule, now playing and the listen-live page",
+  "scripts": {
+    "test": "node --test",
+    "now": "node src/now.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

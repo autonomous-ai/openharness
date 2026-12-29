@@ -25,7 +25,7 @@ class NotificationsSection extends StatelessWidget {
     grid.AppTheme.watch(context);
     return const SectionScaffold(
       title: 'Notifications',
-      subtitle: 'How Harness gets your attention while you work.',
+      subtitle: 'How Tim gets your attention while you work.',
       child: SingleChildScrollView(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,

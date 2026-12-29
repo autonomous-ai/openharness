@@ -13,6 +13,9 @@
 void pro_cable_start(void);
 
 // ---- sends Pod uses ----
+// A person's action (open, clarify, ignore, a menu's Send, app pick) returns false too when the link stayed too busy
+// to take it (cable_link_send's 200 ms): it is shown as not sent, never lost quietly (#5475). needs.text and
+// notif.read never wait: a full queue drops them (tx_shed), and nothing is shown.
 // agent.open: the person tapped an agent, or (`row_id`) a Needs you row, which the daemon takes as no move. NULL or "":
 // today's frame. False, sending nothing, for a row id of 16 B or more: a cut one would name another row.
 // `swipe` ("reason":"swipe"): a sideways swipe to the agent, which the daemon takes as a move and an open, never a
@@ -25,6 +28,12 @@ bool pro_cable_needs_text(const char *id);
 // needs.ignore {id}: the card's ✕ clears its row on every dial. Only to a daemon that takes it (welcome.features names
 // needs and needsIgnore), id 1..15 B; otherwise false, sending nothing.
 bool pro_cable_needs_ignore(const char *id);
+// needs.pick {id, key}: Send on Claude Code's usage-limit menu (#5326). To any daemon whose welcome names needs: one
+// that sends a menu row takes the pick. False, sending nothing, unless id is 1..15 B and key one of ht_need_keys.
+bool pro_cable_needs_pick(const char *id, const char *key);
+// ask {agentId, ask} (#5643): the pet's Status ("status") or Needs me ("needs") for that agent. Only in a session whose
+// welcome names `ask`; false, sending nothing, otherwise, for another ask, or an agent id that is not 1..47 B.
+bool pro_cable_ask(const char *agent_id, const char *ask);
 // app.pick: the person chose an app's ring. False, sending nothing, for an id that could not have arrived whole
 // (NULL, "" or CABLE_APP_ID_MAX bytes or more): a cut id would name another app.
 bool pro_cable_send_app_pick(const char *app);
@@ -41,6 +50,7 @@ bool pro_cable_request_library(int offset, uint32_t request);
 // Voice: begin sends voice.begin and remembers `upload_id` (<= 23 chars) to match the reply; pcm is a CABLE_TYPE_PCM
 // frame (16-bit mono); end finishes the recording (the reply arrives as pro_app_voice_result); abort/cancel discard it.
 // `reply_id` names the card a Reply answers (replyId); NULL or "" for any other recording, and 16 B or more is refused.
+// All five from the recorder's sender task alone, on its own path (cable_link_send_voice), in its order.
 bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_rate, const char *upload_id,
                            const char *reply_id);
 bool pro_cable_voice_pcm(const uint8_t *pcm, size_t len);

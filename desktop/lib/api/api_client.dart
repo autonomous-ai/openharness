@@ -1,6 +1,7 @@
 import 'dart:collection';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../auth/auth_session.dart';
 import '../core/config.dart';
@@ -261,8 +262,9 @@ class ApiClient {
 
   /// Saves the signed-in person's own account name (backend `PATCH
   /// /api/auth/me`, task #2654) and answers the profile as [me] does. The
-  /// backend validates it and says why it refused in words; a daemon or backend
-  /// from before the route answers 404.
+  /// backend validates it; the daemon says a refusal in its own fixed line by
+  /// the backend's code (#5366). A daemon or backend from before the route
+  /// answers 404.
   Future<Map<String, dynamic>?> updateMe({required String name}) async {
     final res = await _dio.patch(
       '/api/auth/me',
@@ -567,7 +569,7 @@ class ApiClient {
   }
 
   /// `POST /api/devices/remove` — out of the account, signed by this computer. Null when done,
-  /// else the reason.
+  /// else the reason: `UNCONFIRMED` when it was asked for and nobody said it is done.
   Future<String?> daemonRemoveDevice(String pub) async {
     try {
       final res = await _dio.post(
@@ -577,9 +579,12 @@ class ApiClient {
       );
       if (res.statusCode == 200) return null;
       final data = res.data;
-      return data is Map && data['error'] is String
-          ? data['error'] as String
-          : 'HTTP_${res.statusCode}';
+      final error = data is Map ? data['error'] : null;
+      // The daemon's own gateway did not answer it in time.
+      if (error == 'GATEWAY_UNAVAILABLE') return 'UNCONFIRMED';
+      return error is String ? error : 'HTTP_${res.statusCode}';
+    } on DioException catch (error) {
+      return neverReachedDaemon(error) ? 'UNAVAILABLE' : 'UNCONFIRMED';
     } catch (_) {
       return 'UNAVAILABLE';
     }
@@ -710,8 +715,9 @@ class ApiClient {
   /// How long a read of `/api/harness-shares` stands for, unless a push says they changed
   /// ([sharesChanged]). Read through this computer's daemon, it took 14 to 16 s, or failed with a 504
   /// after 20 s, on Diego's app (2026-10-28), where every `machines_changed` (one every 1 to 3 minutes,
-  /// each four times) started another.
-  static const sharesReadInterval = Duration(minutes: 5);
+  /// each four times) started another. 15 minutes rides the app's 15-minute backend tick
+  /// (`AppNotifier.machineListSafetyNetInterval`); a push still reads them at once.
+  static const sharesReadInterval = Duration(minutes: 15);
 
   /// How long a failed shares read waits before the next, the last shares read standing in meanwhile:
   /// a failure that only marked the list stale was read again at once, by recovery and the next push.
@@ -761,10 +767,15 @@ class ApiClient {
     }
   }
 
+  /// The two GETs [machines] makes (`/api/machines`, `/api/harness-shares`): its own method, so a test can answer and
+  /// count them under a fake clock.
+  @visibleForTesting
+  Future<Response<dynamic>> machinesGet(String path) => _dio.get(path);
+
   Future<List<Machine>> machines() async {
     final account = _accountRevision;
     final request = ++_machineRequestRevision;
-    final res = await _dio.get('/api/machines');
+    final res = await machinesGet('/api/machines');
     _requireAccount(account);
     final data = unwrapApiResponse(res) as Map<String, dynamic>;
     var stale = data['stale'] == true;
@@ -783,7 +794,7 @@ class ApiClient {
     if (_sharesDue(now)) {
       final asked = _sharesAsked;
       try {
-        final shared = await _dio.get('/api/harness-shares');
+        final shared = await machinesGet('/api/harness-shares');
         _requireAccount(account);
         if (shared.statusCode == 404) {
           sharedMachines = [];
@@ -915,7 +926,8 @@ bool isTransientApiError(Object error) {
 /// and useless to the person reading it: what they need is which leg failed.
 /// The daemon not listening, the daemon not answering (it proxies to the
 /// backend, so that is nearly always the backend being slow), or the backend
-/// answering with a sentence of its own, which the daemon forwards verbatim.
+/// refusing, which the daemon says in a fixed line of its own, never the
+/// backend's words (#5366).
 String describeApiError(Object error) {
   if (error is ApiException) return error.message;
   if (error is DioException) {

@@ -106,6 +106,8 @@ cleanup() {
     kill -TERM -- "-$app_pid" 2>/dev/null
     WAIT=10 waits group_gone "$app_pid" || kill -KILL -- "-$app_pid" 2>/dev/null
   fi
+  # openbox may be held still (raise_after_adoption): a stopped process does not end on TERM until it runs again.
+  [[ -z "${openbox_pid:-}" ]] || kill -CONT "$openbox_pid" 2>/dev/null
   for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null; done
   # The fake CLI's runs, while they are still the fake's.
   if [[ -f "$fake/pids.log" ]]; then
@@ -174,6 +176,7 @@ export DISPLAY
 base+=(DISPLAY="$DISPLAY")
 env -i "${base[@]}" openbox --sm-disable >"$work/openbox.out" 2>&1 &
 started
+openbox_pid=$!
 # Only a window manager that follows EWMH sets the desktops' count, as it sets the active window.
 waits xdotool get_num_desktops >/dev/null 2>&1 || fail "openbox starts"
 
@@ -295,7 +298,8 @@ brought() {
   waits told_since "$since" "$name"
 }
 
-MENU="menu: Plug in your device | Sign in… | Export logs | About | Quit"
+MENU="menu: Plug in your device | Sign in… | Start at login ✓ | Export logs | About | Quit"
+MENU_OFF="${MENU/ ✓/}"
 
 # Starts the app in a session of its own, so its whole process group ends together. The arguments are the session's
 # variables.
@@ -362,8 +366,13 @@ relaunched() {
 }
 
 if [[ -n "$update" ]]; then
-  # cliSeen, askedSignIn and loginItem: nothing is installed and no window opens.
+  # cliSeen, askedSignIn and loginItem: nothing is installed and no window opens. The login item is turned off, as the
+  # menu's row leaves it.
   save_state true true
+  mkdir -p "$(dirname "$entry")"
+  printf '%s\n' '[Desktop Entry]' 'Hidden=true' 'Type=Application' 'Name=Harness Device' "$own_exec" \
+    'X-GNOME-Autostart-enabled=true' >"$entry"
+  cp "$entry" "$work/entry.before"
   "$python" -m http.server "$PORT" --bind 127.0.0.1 --directory "$update" >"$work/server.log" 2>&1 &
   started
   waits curl -fs --max-time 5 -o /dev/null "http://127.0.0.1:$PORT/0.0.1/" \
@@ -393,6 +402,9 @@ if [[ -n "$update" ]]; then
     || fail "the relaunched app checks again, a minute later"
   [[ "$(times_logged "update: found 0.0.2")" -eq 1 ]] || fail "0.0.2 finds no update: one update: found in the log"
   ok "0.0.2 checks the manifest and finds no update"
+  cmp -s "$work/entry.before" "$entry" || fail "the update leaves a login item that is off as it was"
+  run_log | grep -q '^menu: .*Start at login ✓' && fail "after the update, Start at login stays off"
+  ok "a login item turned off stays off over the update"
   echo "0 FAILED"
   exit 0
 fi
@@ -405,10 +417,10 @@ base+=(HARNESS_DEVICE_CLI="$fake_cli" FAKE_HARNESS="$fake")
 start_watcher
 save_state true false
 launch XDG_SESSION_TYPE=x11
-waits logged "$MENU" || fail "the menu reads Plug in your device | Sign in… | Export logs | About | Quit"
+waits logged "$MENU" || fail "the menu reads Plug in your device | Sign in… | Start at login ✓ | Export logs | About | Quit"
 waits tray_registered || fail "the tray registers with the tray host"
 ok "the tray registers with the tray host"
-ok "the menu reads Plug in your device | Sign in… | Export logs | About | Quit"
+ok "the menu reads Plug in your device | Sign in… | Start at login ✓ | Export logs | About | Quit"
 
 waits logged "login item: registered" || fail "the first run registers the login item"
 printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Harness Device' "$own_exec" 'X-GNOME-Autostart-enabled=true' \
@@ -416,6 +428,28 @@ printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Harness Device' "$own_e
 cmp -s "$work/entry.expected" "$entry" || fail "the first run writes harnessd.desktop with the app's Exec="
 [[ "$(ls -A "$config/autostart")" == harnessd.desktop ]] || fail "the login item is the one harnessd.desktop"
 ok "the first run writes the one harnessd.desktop, with the app's Exec="
+
+# The menu's row, clicked: off, on again, off, which the second run below finds.
+sed 's/^\[Desktop Entry\]$/&\nHidden=true/' "$work/entry.expected" >"$work/entry.off"
+login_clicked() {
+  click "Start at login"
+  waits cmp -s "$work/entry.$1" "$entry" || fail "a click on Start at login makes the entry $2"
+  waits logged_times "$3" "login item: turned $4" || fail "a click on Start at login logs login item: turned $4"
+}
+logged_times() { [[ "$(times_logged "$2")" -eq "$1" ]]; }
+login_clicked off "Hidden=true, and the rest as it was" 1 off
+waits logged "$MENU_OFF" || fail "with the entry off, the menu's Start at login has no check"
+login_clicked expected "the first run's again" 1 on
+waits logged_times 2 "$MENU" || fail "with the entry on again, the menu's Start at login has its check"
+login_clicked off "Hidden=true, and the rest as it was" 2 off
+waits logged_times 2 "$MENU_OFF" || fail "with the entry off again, the menu's Start at login has no check"
+ok "a click on Start at login turns the entry off (Hidden=true), on and off, and the row follows"
+# As a desktop's own page changes it, seen on a tick; then off again there.
+cp "$work/entry.expected" "$entry"
+waits logged_times 3 "$MENU" || fail "an entry turned on elsewhere puts the row's check back"
+cp "$work/entry.off" "$entry"
+waits logged_times 3 "$MENU_OFF" || fail "an entry turned off elsewhere takes the row's check away"
+ok "an entry changed outside the app moves the row by itself"
 
 waits logged "app list: entry written" || fail "the first run lists the app: the log has app list: entry written"
 cmp -s "$work/app-list.expected" "$app_entry" \
@@ -430,6 +464,41 @@ cmp -s "$work/extract/squashfs-root/$icon_member" "$icon" || fail "the first run
 cmp -s -n 8 <(printf '\x89PNG\r\n\x1a\n') "$icon" || fail "the first run lists the app: its icon is a PNG"
 ok "the first run lists the app: harness-device.desktop is the vectors' entry for this AppImage, its icon a PNG"
 
+# A window has its title (WM_NAME) before openbox adopts it, and xdotool's raise reads its _NET_WM_DESKTOP, which only
+# openbox sets, as it adopts it: a raise in between fails, as on arm64 in run 49422604646 (#5420). So a raise waits for
+# that property, bounded by WAIT.
+# Each X call is bounded: openbox held still while it grabs the server would block every client.
+managed() { timeout 10 xprop -id "$1" _NET_WM_DESKTOP 2>/dev/null | grep -q ' = '; }
+activate() {
+  waits managed "$1" || fail "openbox adopts window $1 (sets its _NET_WM_DESKTOP) before it is brought to the front"
+  timeout 10 xdotool windowactivate --sync "$1" || fail "xdotool brings a window to the front"
+}
+# The cause, shown in every run so the wait above stays the one it needs: with openbox held still a new window keeps
+# its title and stays unadopted, and xdotool's raise prints that very error (it sends the request anyway, which openbox
+# acts on once it goes on; so no --sync, which would wait for a front change that cannot come). Then the raise waits.
+raise_after_adoption() {
+  local window
+  kill -STOP "$openbox_pid"
+  env -i "${base[@]}" xterm -T "$1" -e sleep 600 >>"$work/xterm.out" 2>&1 &
+  started
+  if ! waits timeout 10 xdotool search --name "^$1\$" >/dev/null; then
+    kill -CONT "$openbox_pid"
+    fail "an xterm opens while openbox is held"
+  fi
+  window="$(timeout 10 xdotool search --name "^$1\$" | head -n 1)"
+  timeout 10 xdotool windowactivate "$window" 2>"$work/unadopted.err" || true
+  if managed "$window"; then
+    kill -CONT "$openbox_pid"
+    fail "a window openbox has not adopted has no _NET_WM_DESKTOP"
+  fi
+  kill -CONT "$openbox_pid"
+  grep -qF 'XGetWindowProperty[_NET_WM_DESKTOP] failed' "$work/unadopted.err" \
+    || fail "a raise before openbox adopts a window fails as in run 49422604646, not: $(cat "$work/unadopted.err")"
+  activate "$window"
+}
+raise_after_adoption e2e-unadopted
+ok "a window not yet adopted fails a raise (XGetWindowProperty[_NET_WM_DESKTOP]); the raise waits for its adoption"
+
 cp "$(command -v xterm)" "$work/procs/code"
 env -i "${base[@]}" xterm -T e2e-xterm -e sleep 600 >>"$work/xterm.out" 2>&1 &
 started
@@ -439,7 +508,6 @@ waits xdotool search --name '^e2e-xterm$' >/dev/null || fail "an xterm opens"
 waits xdotool search --name '^e2e-code$' >/dev/null || fail "an xterm copied as code opens"
 xterm_window="$(xdotool search --name '^e2e-xterm$' | head -n 1)"
 code_window="$(xdotool search --name '^e2e-code$' | head -n 1)"
-activate() { timeout 10 xdotool windowactivate --sync "$1" || fail "xdotool brings a window to the front"; }
 # openbox brings each window to the front as it maps, so the watch may know both already: the moves count from code.
 activate "$code_window"
 waits told_since 0 code || fail "X11: the watch is told code, in front"
@@ -477,7 +545,8 @@ stop_watcher
 cp "$entry" "$work/entry.before"
 stamp >"$work/app-list.before"
 launch XDG_SESSION_TYPE=wayland
-waits logged "$MENU" || fail "Wayland: the menu reads as on X11"
+waits logged "$MENU_OFF" || fail "Wayland: the menu reads as on X11, Start at login still off"
+logged "$MENU" && fail "a second run turns Start at login on again"
 waits logged "tray: no host" || fail "with no tray host, the log has tray: no host"
 [[ "$(times_logged "tray: no host")" -eq 1 ]] || fail "tray: no host is logged once"
 ok "with no tray host, the log has tray: no host, once"
@@ -489,7 +558,7 @@ run_log | grep -q '^front:' && fail "a Wayland session with neither sway nor Hyp
 ok "a Wayland session with neither sway nor Hyprland tells no app and logs no front: line"
 
 cmp -s "$work/entry.before" "$entry" || fail "a second run leaves the entry's bytes"
-ok "a second run leaves harnessd.desktop as it is"
+ok "a second run leaves harnessd.desktop as it is, off as the menu left it"
 waits logged "app list: entry kept" || fail "a second run leaves the app-list entry: the log has app list: entry kept"
 stop_app
 logged "app list: entry written" && fail "a second run leaves the app-list entry: the log has app list: entry written"
@@ -525,7 +594,7 @@ waits sway_has e2e-foot || fail "foot opens on sway"
 waits sway_has e2e-kitty || fail "foot copied as kitty opens on sway"
 
 launch XDG_SESSION_TYPE=wayland SWAYSOCK="$swaysock" WAYLAND_DISPLAY="$wayland" GDK_BACKEND=x11
-waits logged "$MENU" || fail "sway: the menu reads as on X11"
+waits logged "$MENU_OFF" || fail "sway: the menu reads as on X11, Start at login off"
 focus() { swaymsg -s "$swaysock" "[title=\"^e2e-$1\$\"] focus" >/dev/null || fail "swaymsg focuses $1"; }
 # The source first tells the window in focus, kitty, opened last: the moves count from it.
 focus kitty
@@ -585,20 +654,20 @@ ok "an entry naming a file that is gone is written again"
 stop_app
 exec {hypr_in}>&-
 
-# --- 7, and a page and Open Harness from the AppImage: the sign-in window, the desktop app installed
+# --- 7, and a page and Open Tim from the AppImage: the sign-in window, the desktop app installed
 
 rm "$entry"
 save_state false true
 mkdir -p "$data_home/applications"
-printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Harness' "Exec=\"$work/apps/Harness.AppImage\" %U" \
+printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Tim' "Exec=\"$work/apps/Harness.AppImage\" %U" \
   >"$data_home/applications/harness.desktop"
 # An app-list entry to write, in a folder the app cannot write to.
 rm "$app_entry"
 chmod 555 "$applications"
 start_watcher
 launch XDG_SESSION_TYPE=x11
-waits logged "menu: Plug in your device | Sign in… | Open Harness | Export logs | About | Quit" \
-  || fail "with the desktop app installed, the menu has Open Harness"
+waits logged "menu: Plug in your device | Sign in… | Start at login | Open Tim | Export logs | About | Quit" \
+  || fail "with the desktop app installed, the menu has Open Tim"
 [[ ! -e "$entry" ]] || fail "a deleted entry stays deleted"
 ok "a deleted harnessd.desktop stays deleted"
 
@@ -628,9 +697,9 @@ waits grep -Fxqs "https://example.invalid/e2e?state=S" "$work/xdg-open.log" \
 ok "the sign-in page opens with xdg-open"
 probe xdg-open xdg-open
 
-click "Open Harness"
-waits test -s "$work/desktop-app.log" || fail "Open Harness runs the desktop app's AppImage"
-ok "Open Harness runs the desktop app's AppImage"
+click "Open Tim"
+waits test -s "$work/desktop-app.log" || fail "Open Tim runs the desktop app's AppImage"
+ok "Open Tim runs the desktop app's AppImage"
 probe desktop-app "the desktop app"
 stop_app
 chmod 755 "$applications"
@@ -639,29 +708,19 @@ chmod 755 "$applications"
   || fail "a GTK program xdg-open or the desktop app starts runs in the environment the AppImage hands it: ${broken[*]}"
 ok "a GTK program xdg-open or the desktop app starts runs in the environment the AppImage hands it"
 
-# --- A Pro's Screen, from the tray's submenu, with the desktop app still installed
+# --- An old CLI's screen: no Screen menu, with the desktop app still installed
 
-# A Pro whose settings can be changed: attached and not updating, from the fake CLI with a status line, so a running
-# Harness. Asked and registered, so no window opens and the deleted entry stays deleted.
-script 'hardware_watch_--json' '{"attached":true,"muted":false,"notify":"full","voiceLang":"en","screen":"pets"}' \
+# An old CLI's status line still names a Pro's screen. A dial whose settings can be changed: attached and not updating,
+# from the fake CLI with a status line, so a running Harness. Asked and registered, so no window opens and the deleted
+# entry stays deleted.
+script 'hardware_watch_--json' '{"attached":true,"muted":false,"notify":"full","voiceLang":"en","screen":"inbox"}' \
   '@record'
 save_state true true
 launch XDG_SESSION_TYPE=x11
-waits logged "menu: Device ready | Sign in… | Sound ✓ | Notifications: All | Screen: Pets | Voice language: English \
-| Open Harness | Export logs | About | Quit" || fail "a Pro's menu has Screen: Pets, after Notifications"
-ok "a Pro's menu has Screen: Pets, after Notifications"
-click "Inbox"
-waits grep -Fxqs '{"screen":"inbox"}' "$fake/stdin.log" || fail 'Screen ▸ Inbox writes {"screen":"inbox"} to the watch'
-ok 'Screen ▸ Inbox writes {"screen":"inbox"} to the watch'
-stop_app
-
-# The same dial with no `screen`: a round dial, a Max, an older CLI or Pro.
-script 'hardware_watch_--json' '{"attached":true,"muted":false,"notify":"full","voiceLang":"en"}' '@record'
-launch XDG_SESSION_TYPE=x11
-waits logged "menu: Device ready | Sign in… | Sound ✓ | Notifications: All | Voice language: English | Open Harness \
-| Export logs | About | Quit" || fail "a dial that reports no screen has the rest of the menu"
-run_log | grep -q '^menu: .*| Screen' && fail "a dial that reports no screen has no Screen in the menu"
-ok "a dial that reports no screen has no Screen in the menu"
+waits logged "menu: Device ready | Sign in… | Sound ✓ | Notifications: All | Voice language: English \
+| Start at login | Open Tim | Export logs | About | Quit" || fail "a status with screen has the rest of the menu"
+run_log | grep -q '^menu: .*| Screen' && fail "a status with screen has no Screen in the menu"
+ok "a status with screen has no Screen in the menu"
 stop_app
 script 'hardware_watch_--json' '{"attached":false}' '@record'
 
@@ -723,8 +782,8 @@ if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hoste
   ok "install.sh --desktop exits 0"
   WAIT=$((START_WAIT + WAIT)) waits logged "$MENU" \
     || fail \
-      "with the CLI it installed, the menu reads Plug in your device | Sign in… | Export logs | About | Quit"
-  ok "with the CLI it installed, the menu reads Plug in your device | Sign in… | Export logs | About | Quit"
+      "with the CLI it installed, the menu reads Plug in your device | Sign in… | Start at login ✓ | Export logs | About | Quit"
+  ok "with the CLI it installed, the menu reads Plug in your device | Sign in… | Start at login ✓ | Export logs | About | Quit"
   stop_app
 else
   note "not a GitHub-hosted runner: the app's own install lines are not run here"

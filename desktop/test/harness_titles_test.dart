@@ -7,6 +7,19 @@ import 'swarm_state_test.dart' show createApp, MemoryStore;
 
 const automaticName = 'Codex harness 9-20 9:15';
 
+class _CountingAgent extends Agent {
+  _CountingAgent()
+    : super(id: 'a0', name: automaticName, title: '  Review API changes  ');
+
+  int nameReads = 0;
+
+  @override
+  String get name {
+    nameReads++;
+    return super.name;
+  }
+}
+
 Future<void> sessionTitle(
   AppNotifier app,
   String title, {
@@ -26,6 +39,14 @@ Future<void> sessionTitle(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('repeated display reads classify an automatic name once', () {
+    final agent = _CountingAgent();
+    for (var i = 0; i < 100; i++) {
+      expect(agent.displayName, 'Review API changes');
+    }
+    expect(agent.nameReads, 1);
+  });
 
   test(
     'pane placeholders are display-only and explicit names beat session titles',

@@ -232,10 +232,13 @@ describe('the harness-device plugin', () => {
 
   // Claude Code on Windows with no Git Bash runs the command in PowerShell, and there counts a hook that fails or times
   // out as a deny unless its onFailure is "continue", which is the default everywhere else.
-  it('hooks.json holds the PermissionRequest hook, one SessionStart command hook for startup, resume, clear and compact, and one Stop command hook with no matcher, 5 s, onFailure continue', () => {
+  it('hooks.json holds the PermissionRequest hook, one SessionStart command hook for startup, resume, clear and compact, and one Stop command hook with no matcher, 5 s, onFailure continue, and StopFailure the same', () => {
     const { hooks } = json(pluginRoot, 'hooks', 'hooks.json') as { hooks: Record<string, HookBlock[]> }
-    expect(Object.keys(hooks)).toEqual(['PermissionRequest', 'SessionStart', 'Stop'])
+    expect(Object.keys(hooks)).toEqual(['PermissionRequest', 'SessionStart', 'Stop', 'StopFailure'])
     expect(hooks.Stop).toEqual([{ hooks: [{ type: 'command', command: expect.any(String), onFailure: 'continue', timeout: 5 }] }])
+    // A quota stop's report (#5343): the same command, which reads hook_event_name; no matcher, as the hook reads the
+    // text, not the error type.
+    expect(hooks.StopFailure).toEqual(hooks.Stop)
     expect(hooks.Stop[0].hooks[0].command.split('\n')[0]).toBe('echo `# <#` >/dev/null; exec "${CLAUDE_PLUGIN_ROOT}/hooks/stop"')
     expect(hooks.PermissionRequest.map((block) => block.matcher)).toEqual(['*'])
     expect(hooks.PermissionRequest[0].hooks).toEqual([{ type: 'command', command: expect.any(String), onFailure: 'continue', timeout: 5 }])
@@ -534,16 +537,17 @@ describe('the harness-device plugin', () => {
     expect(manifest.description).not.toMatch(/allow|deny|approv|answers/i)
   })
 
-  it('hooks/codex.json holds the PermissionRequest and PreToolUse hooks, one SessionStart hook for startup, resume, clear and compact, and one Stop hook with no matcher, 5 s, and no mod', () => {
+  it('hooks/codex.json holds the PermissionRequest, PostToolUse and PreToolUse hooks, one SessionStart hook for startup, resume, clear and compact, and one Stop hook with no matcher, 5 s, and no mod', () => {
     expect(json(pluginRoot, 'hooks', 'codex.json')).not.toHaveProperty('modules')
     const hooks = codexHooks()
-    expect(Object.keys(hooks)).toEqual(['PermissionRequest', 'PreToolUse', 'SessionStart', 'Stop'])
+    expect(Object.keys(hooks)).toEqual(['PermissionRequest', 'PostToolUse', 'PreToolUse', 'SessionStart', 'Stop'])
     expect(hooks.Stop).toEqual([{ hooks: [{ type: 'command', command: expect.any(String), timeout: 5 }] }])
     expect(hooks.Stop[0].hooks[0].command.split('\n')[0]).toBe('echo `# <#` >/dev/null; exec "$PLUGIN_ROOT/hooks/codex-stop"')
     expect(hooks.PermissionRequest.map((block) => block.matcher)).toEqual(['*'])
     expect(hooks.PreToolUse.map((block) => block.matcher)).toEqual(['request_user_input'])
+    expect(hooks.PostToolUse.map((block) => block.matcher)).toEqual(['request_user_input_async'])
     const command = codexHook().command
-    for (const event of ['PermissionRequest', 'PreToolUse']) {
+    for (const event of ['PermissionRequest', 'PostToolUse', 'PreToolUse']) {
       expect(hooks[event][0].hooks, event).toEqual([{ type: 'command', command, timeout: 5 }])
     }
     expect(hooks.SessionStart.map((block) => block.matcher)).toEqual(['startup|resume|clear|compact'])

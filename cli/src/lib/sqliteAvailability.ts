@@ -15,7 +15,7 @@
  */
 import { binaryOnPath } from './binaryOnPath.js'
 import { builtinSqlite } from './sqliteBuiltin.js'
-import { SQLITE_BACKED_ENGINES } from './sqliteRead.js'
+import { STORE_ENGINES } from '../engines/otherEngines.js'
 
 let cached: boolean | null = null
 
@@ -36,7 +36,7 @@ export function sqlitePreflightMessage(): string | null {
   const install = process.platform === 'linux'
     ? 'sudo apt install sqlite3   (or your distro\'s equivalent)'
     : 'install the sqlite3 CLI and make sure it is on PATH'
-  return `[preflight] no SQLite reader (this Node has no node:sqlite, and no sqlite3 CLI on PATH) — ${SQLITE_BACKED_ENGINES.join(', ')}`
+  return `[preflight] no SQLite reader (this Node has no node:sqlite, and no sqlite3 CLI on PATH) — ${STORE_ENGINES.join(', ')}`
     + ` agents cannot be mirrored. Every other engine is unaffected. Fix: ${install}`
 }
 

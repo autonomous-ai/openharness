@@ -326,7 +326,7 @@ describe("the device plugin's Stop hook in Codex", () => {
     expect(await codexSetUp({ ...deps(fakeCodex(home, folder).run, home, folder, BUILT), platform: 'win32' })).toMatchObject({ ok: true, outcome: 'installed' })
     const root = installedRoot(home)
     const declared = (JSON.parse(readFileSync(join(root, 'hooks', 'codex.json'), 'utf8')) as { hooks: Declared }).hooks
-    expect(Object.keys(declared)).toEqual(['PermissionRequest', 'PreToolUse', 'SessionStart'])
+    expect(Object.keys(declared)).toEqual(['PermissionRequest', 'PostToolUse', 'PreToolUse', 'SessionStart'])
     expect(filesContentHash(filesUnder(root), 'win32')).toBe(carriedCodexHash(BUILT, 'win32'))
     // What Codex's `hooks/list` holds each record to: the hash of the hook it declares.
     const hash = (event: string): string => {
@@ -337,6 +337,7 @@ describe("the device plugin's Stop hook in Codex", () => {
       [key('session_start'), hash('SessionStart')],
       [key('permission_request'), hash('PermissionRequest')],
       [key('pre_tool_use'), hash('PreToolUse')],
+      [key('post_tool_use'), hash('PostToolUse')],
     ])
   })
 
@@ -344,7 +345,8 @@ describe("the device plugin's Stop hook in Codex", () => {
     const home = codexHome()
     const folder = marketplaceFolder()
     expect(await codexSetUp(deps(fakeCodex(home, folder).run, home, folder, BUILT))).toEqual({ ok: true, outcome: 'installed', trusted: true })
-    const labels = onWindows ? ['session_start', 'permission_request', 'pre_tool_use'] : ['session_start', 'stop', 'permission_request', 'pre_tool_use']
+    const labels = onWindows ? ['session_start', 'permission_request', 'pre_tool_use', 'post_tool_use']
+      : ['session_start', 'stop', 'permission_request', 'pre_tool_use', 'post_tool_use']
     const records = pluginTrustRecords(installedRoot(home))
     expect(records.map((record) => record.key)).toEqual(labels.map(key))
     const content = carriedCodexHash(BUILT, process.platform)
@@ -513,12 +515,16 @@ describe('codexVersionBucket', () => {
   })
 
   it('is known from MIN_CODEX through any patch of NEWEST_VERIFIED_CODEX\'s minor', () => {
-    expect(NEWEST_VERIFIED_CODEX).toBe('0.174.0')
-    for (const version of ['0.172.0', '0.173.0', '0.174.0', '0.174.3']) expect(codexVersionBucket(said(`codex-cli ${version}\n`)), version).toBe('known')
+    expect(NEWEST_VERIFIED_CODEX).toBe('0.178.0')
+    for (const version of ['0.172.0', '0.174.0', '0.175.0', '0.177.4', '0.178.0', '0.178.3']) {
+      expect(codexVersionBucket(said(`codex-cli ${version}\n`)), version).toBe('known')
+    }
   })
 
   it('is newer above that minor, a pre-release of a newer one too', () => {
-    for (const version of ['0.175.0', '0.176.0-alpha.33', '1.0.0']) expect(codexVersionBucket(said(`codex-cli ${version}\n`)), version).toBe('newer')
+    for (const version of ['0.179.0', '0.180.0-alpha.33', '1.0.0']) {
+      expect(codexVersionBucket(said(`codex-cli ${version}\n`)), version).toBe('newer')
+    }
   })
 
   it('is unknown with no version read: no codex, a --version that failed, hung or said none', () => {

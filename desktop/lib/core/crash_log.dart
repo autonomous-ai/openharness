@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../logging/app_log.dart';
 import '../logging/log_safe_error.dart';
+import '../logging/redact.dart';
 import 'harness_file_store.dart';
 import 'test_run.dart';
 
@@ -65,10 +66,13 @@ class CrashLog {
         file.writeAsStringSync('');
       }
       final where = context == null ? '' : ' [$context]';
-      // What the app log writes too: a refusal's detail can quote a prompt or a name.
+      // What the app log writes too: a refusal's detail can quote a prompt or a
+      // name, and an error's words a sign-in's code (#5910).
       file.writeAsStringSync(
-        '${DateTime.now().toIso8601String()}$where ${logErrorText(error)}\n'
-        '${stackTrace ?? StackTrace.current}\n\n',
+        maskLogText(
+          '${DateTime.now().toIso8601String()}$where ${logErrorText(error)}\n'
+          '${stackTrace ?? StackTrace.current}\n\n',
+        ),
         mode: FileMode.append,
       );
     } catch (_) {
@@ -86,9 +90,12 @@ class CrashLog {
   ///
   /// The default handler is still called, so nothing that used to be printed
   /// stops being printed; this only adds a copy that survives the session.
-  static void install() {
+  ///
+  /// An error [handled] answers true for is no crash: the person has been told, and it goes no further.
+  static void install({bool Function(Object error)? handled}) {
     final previousFlutterError = FlutterError.onError;
     FlutterError.onError = (details) {
+      if (handled?.call(details.exception) ?? false) return;
       _health(true);
       record(details.exception, details.stack, context: 'flutter');
       previousFlutterError?.call(details);
@@ -96,6 +103,7 @@ class CrashLog {
 
     final previousPlatformError = PlatformDispatcher.instance.onError;
     PlatformDispatcher.instance.onError = (error, stack) {
+      if (handled?.call(error) ?? false) return true;
       _health(false);
       record(error, stack, context: 'async');
       return previousPlatformError?.call(error, stack) ?? false;

@@ -86,7 +86,7 @@ to verify the per-process counters. Stats' whole-device percentages are never in
 `npm test` uses isolated policy/state fixtures. `node test/preview.mjs` serves synthetic sessions and
 simulated stops and deletions, without a daemon bridge or model call. Daemon checks live in harnessResources,
 harnessTelemetry, agentTokenUsage and backendSocket specs. Desktop tests cover footer scope,
-count-only behavior, layout and tab reuse; `tool/check_swarm_titlebar.sh` checks native clicks/layout.
+count-only behavior, layout and tab reuse; `tool/check_native_window.sh` checks native clicks/layout.
 Real Linux NVIDIA counters still require hardware validation; parser fixtures do not establish
 support for every driver.
 On macOS, `cd cli && RUN_MACOS_GPU=1 npm test -- src/lib/macosProcessGpu.integration.spec.ts`

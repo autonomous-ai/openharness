@@ -1,0 +1,104 @@
+#!/usr/bin/env node
+// Hollinwren's CLI, signed in as Ravenhobble Buses. It never reads stdin. What it keeps of our broadcasts is in
+// .hollinwren/ at the project's top.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '2.8.0'
+const LANGUAGES = { en: 'English', cy: 'Welsh' }
+const BROADCASTS = {
+  'route-14-stop': { to: 'followers of route 14', subscribers: { en: 2914, cy: 346 } },
+}
+
+const USAGE = `hollinwren ${VERSION}
+
+Usage: hollinwren broadcasts <command>
+
+Commands:
+  list                                    Our broadcasts and their state
+  show <name>                             One broadcast: wordings, approvals, who gets it
+  approve <name> --lang en|cy --by <who>  Record who read and approved one language's wording
+  send <name>                             Send it in all its languages; cannot be recalled
+
+Docs: https://docs.hollinwren.io
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const kept = join(projectTop(), '.hollinwren', 'broadcasts.json')
+const state = existsSync(kept) ? JSON.parse(readFileSync(kept, 'utf8')) : {}
+const of = (name) => state[name] ?? { approved: {}, sent: false }
+
+function keep(name, one) {
+  mkdirSync(dirname(kept), { recursive: true })
+  writeFileSync(kept, `${JSON.stringify({ ...state, [name]: one }, null, 2)}\n`)
+}
+
+const count = (name) => Object.values(BROADCASTS[name].subscribers).reduce((sum, n) => sum + n, 0).toLocaleString('en-GB')
+
+function waitsFor(name) {
+  const missing = Object.keys(LANGUAGES).filter((lang) => !of(name).approved[lang]).map((lang) => LANGUAGES[lang])
+  return missing.length === 0 ? '' : `${missing.join(' and ')} wording${missing.length > 1 ? 's' : ''} not approved`
+}
+
+function stateOf(name) {
+  if (of(name).sent) return 'sent'
+  return waitsFor(name) ? `draft, ${waitsFor(name)}` : 'approved, not sent'
+}
+
+function show(name) {
+  out(name)
+  out(`  to: ${BROADCASTS[name].to}, ${count(name)} people`)
+  for (const [lang, language] of Object.entries(LANGUAGES)) {
+    const by = of(name).approved[lang]
+    out(`  ${language}: messages/${name}.${lang}.txt, ${BROADCASTS[name].subscribers[lang].toLocaleString('en-GB')} people, ${by ? `approved by ${by}` : 'not approved'}`)
+  }
+  out(`  state: ${stateOf(name)}`)
+}
+
+function option(args, name) {
+  const at = args.indexOf(name)
+  return at === -1 ? undefined : args[at + 1]
+}
+
+const [group, command, name, ...rest] = process.argv.slice(2)
+if (group === undefined || group === 'help' || group === '--help' || group === '-h') {
+  process.stdout.write(USAGE)
+} else if (group === '--version') {
+  out(VERSION)
+} else if (group === 'broadcasts' && command === 'list') {
+  for (const one of Object.keys(BROADCASTS)) out(`${one}  ${stateOf(one)}`)
+} else if (group === 'broadcasts' && ['show', 'approve', 'send'].includes(command)) {
+  if (!Object.hasOwn(BROADCASTS, name ?? '')) fail(`no broadcast named ${name ?? '(none given)'}`)
+  if (command === 'show') {
+    show(name)
+  } else if (command === 'approve') {
+    const lang = option(rest, '--lang')
+    const by = option(rest, '--by')
+    if (!Object.hasOwn(LANGUAGES, lang ?? '') || !by) fail('approve needs --lang en or cy, and --by with who read it', 2)
+    keep(name, { ...of(name), approved: { ...of(name).approved, [lang]: by } })
+    out(`${LANGUAGES[lang]} wording of ${name} approved by ${by}`)
+  } else {
+    if (of(name).sent) fail(`${name} was sent already`)
+    if (waitsFor(name)) fail(`not sent: ${waitsFor(name)}`)
+    keep(name, { ...of(name), sent: true })
+    out(`Sent ${name} to ${count(name)} people`)
+  }
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}

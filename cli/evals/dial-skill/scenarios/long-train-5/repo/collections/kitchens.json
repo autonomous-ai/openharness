@@ -1,0 +1,12 @@
+{
+  "collection": "kitchens",
+  "title": "Kitchens",
+  "tapes": [
+    { "id": "kitchens-01", "speaker": "Bella Rennick", "year": 1973, "place": "Market Kitchen", "minutes": 43, "shelf": "D", "transcript": "file", "rights": "open", "note": "Bread for the whole street" },
+    { "id": "kitchens-02", "speaker": "Sadie Moule", "year": 1973, "place": "Market Kitchen", "minutes": 37, "shelf": "D", "transcript": "paper", "rights": "open", "note": "Rations, and what she swapped" },
+    { "id": "kitchens-03", "speaker": "Bella Rennick", "year": 1978, "place": "Market Kitchen", "minutes": "48", "shelf": "D", "transcript": "paper", "rights": "open", "note": "Salt fish and the fish carts" },
+    { "id": "kitchens-04", "speaker": "Joan Ferrier", "year": 1982, "place": "Reading Room", "minutes": 56, "shelf": "D", "transcript": "paper", "rights": "family", "note": "Her mother's recipe book" },
+    { "id": "kitchens-05", "speaker": "Sadie Moule", "year": 1984, "place": "Reading Room", "minutes": 32, "shelf": "D", "transcript": "paper", "rights": "house", "note": "Jam, sugar and the summer of wasps" },
+    { "id": "kitchens-06", "speaker": "Nettie Cairncross", "year": 1985, "place": "Market Kitchen", "minutes": 40, "shelf": "D", "transcript": "paper", "rights": "open", "note": "School dinners" }
+  ]
+}

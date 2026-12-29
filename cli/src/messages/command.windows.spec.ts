@@ -158,7 +158,7 @@ describe('a file sent from the temporary folder on this platform', () => {
     expect(readSendFile(path, undefined, undefined, hostOs)).toEqual({ name, bytes: Buffer.from('the build'), sha256: sha(Buffer.from('the build')) })
     expect(readMessageFile(path, undefined, undefined, hostOs)).toBe('the build')
     const missing = join(dir, 'Báo cáo & ảnh 100% (2).zip')
-    expect(messageOf(() => readSendFile(missing, undefined, undefined, hostOs))).toContain(`Harness could not read ${missing} (`)
+    expect(messageOf(() => readSendFile(missing, undefined, undefined, hostOs))).toBe(`Harness could not read ${missing}.`)
   })
 
   it('a relative path and one through .. are read', () => {
@@ -184,7 +184,7 @@ describe('a file sent from the temporary folder on this platform', () => {
     expect([sent.bytes.length, sent.sha256]).toEqual([bytes.length, sha(bytes)])
     writeFileSync(over, Buffer.concat([bytes, Buffer.from('x')]))
     expect(codeOf(() => readSendFile(over, undefined, undefined, hostOs))).toBe('FILE_TOO_LARGE')
-    expect(() => readSendFile(over, undefined, undefined, hostOs)).toThrow(`${over} is 20.0 MB; a file sent holds at most 20 MB.`)
+    expect(() => readSendFile(over, undefined, undefined, hostOs)).toThrow(`${over} is over 20 MB, the most a file sent holds.`)
   })
 
   it.runIf(process.platform === 'win32')('never runs a terminal host the command\'s environment names', (context) => {

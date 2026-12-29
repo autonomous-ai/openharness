@@ -23,6 +23,11 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
 
+# --- Reproducible build (#5524) ---
+# As the Pro's: no build date or time, IDF's paths mapped to fixed names. The Pro's sources this build compiles by
+# absolute path are mapped in CMakeLists.txt.
+CONFIG_APP_REPRODUCIBLE_BUILD=y
+
 # --- FreeRTOS ---
 CONFIG_FREERTOS_HZ=1000
 
@@ -59,10 +64,6 @@ CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 CONFIG_LCD_DSI_ISR_HANDLER_IN_IRAM=y
 CONFIG_LCD_DSI_OBJ_FORCE_INTERNAL=y
 
-# --- Touch ---
-# Observe every contact the GT9271 reports (through the GT911 driver); extra fingers must cancel, never be truncated.
-CONFIG_ESP_LCD_TOUCH_MAX_POINTS=5
-
 # The console (boot log, panic, heartbeat) is the USB-Serial-JTAG, the port the cable speaks on, as on the Pro: logs are
 # framed during a session and plain text when nobody listens (cable_link.h). Secondary is NONE because a console cannot
 # be its own mirror.
@@ -81,6 +82,9 @@ CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
 CONFIG_ESP_DEBUG_OCDAWARE=n
 CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y
 CONFIG_ESP_SYSTEM_PANIC_REBOOT_DELAY_SECONDS=0
+# As the Pro: the panic handler and its print functions run from internal RAM, not from PSRAM like the rest of the code,
+# as PSRAM may not answer during a panic (#4851). The backtrace walker stays in PSRAM.
+CONFIG_ESP_PANIC_HANDLER_IRAM=y
 # The frame-pointer unwinder: a panic prints a whole backtrace, not only the faulting frame.
 CONFIG_ESP_SYSTEM_USE_FRAME_POINTER=y
 # Both watchdogs are the IDF defaults, stated so a changed default cannot switch them off.

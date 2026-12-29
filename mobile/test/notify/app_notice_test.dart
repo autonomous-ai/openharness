@@ -121,12 +121,15 @@ void main() {
     expect(app.agentNotices.unread.count, 0);
   });
 
-  test('the daemon\'s tier on the recap after a turn decides the mark', () async {
-    await turn(app, 'b', summary: {'tier': 'silent'});
-    expect(unread(app, 'b'), isFalse);
-    await turn(app, 'b', summary: {'tier': 'list'});
-    expect(kindOf(app, 'b'), NoticeKind.done);
-  });
+  test(
+    'the daemon\'s tier on the recap after a turn decides the mark',
+    () async {
+      await turn(app, 'b', summary: {'tier': 'silent'});
+      expect(unread(app, 'b'), isFalse);
+      await turn(app, 'b', summary: {'tier': 'list'});
+      expect(kindOf(app, 'b'), NoticeKind.done);
+    },
+  );
 
   test('the agent on screen is not marked whatever the tier', () async {
     await turn(app, 'a', summary: {'tier': 'alert'});
@@ -243,8 +246,9 @@ void main() {
     test('a reconnect re-announcing it does not make it new', () async {
       await ask(app, 'b');
       app.agentNotices.unread.clearAll();
-      // The disconnect sweep empties `blockedAgents`; the daemon re-announces.
-      app.stateOf('m')!.blockedAgents.clear();
+      app
+        ..connectionStatusForTest('m', ConnectionStatus.reconnecting)
+        ..connectionStatusForTest('m', ConnectionStatus.connected);
       await ask(app, 'b');
       expect(unread(app, 'b'), isFalse);
     });

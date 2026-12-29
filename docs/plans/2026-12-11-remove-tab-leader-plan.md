@@ -493,7 +493,7 @@ key it is still given.
   2565, `("toggleLeader", "Make Leader", agent)` goes. The Make/Remove block at about lines 2587–2594 becomes one check:
   with `paneActions: ["toggleLeader": true]` and `leaderAction: "make"`, File has no item titled `Make Leader` or
   `Remove Leader`.
-- [ ] **Step 2: Run it and see it fail.** `bash desktop/tool/check_swarm_titlebar.sh` (macOS).
+- [ ] **Step 2: Run it and see it fail.** `bash desktop/tool/check_native_window.sh` (macOS).
 - [ ] **Step 3: Remove** the row and its state.
 - [ ] **Step 4: Run it and see it pass.** Same command.
 - [ ] **Step 5: Commit** the check, then the code.
@@ -698,7 +698,7 @@ goes into the PR body before that head is pushed or the PR is marked ready.
 
 1. **Local gates** (this Mac): as above.
 2. **This Mac, other checks:**
-   - Swift titlebar checks: `bash desktop/tool/check_swarm_titlebar.sh` (macOS only; no File row says Make Leader).
+   - Swift titlebar checks: `bash desktop/tool/check_native_window.sh` (macOS only; no File row says Make Leader).
    - Backend agent-messages coverage: `cd backend && npm run test:agent-messages`. It is 100% on
      `routes/agentMessages.ts`; local-checks does not know it, so it is recorded in the PR.
    - The migration on a seeded database:

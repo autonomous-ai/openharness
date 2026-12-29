@@ -17,10 +17,11 @@
 import type { Frame, LocalClientSink } from '../../backendSocket.js'
 import type { RelaySession } from '../remoteRelay.js'
 import { StateFileUnreadable } from '../secureState.js'
+import type { FormerKey, MachineKeys } from './machineKeys.js'
 import type { MachinePeerStore } from './machinePeers.js'
 import type { LinkedPeer } from './manager.js'
-import type { PairedClient } from './store.js'
-import { parseMember, parseRoster, rosterDigest, type GroupMember, type MergeResult, type Roster, type TrustGroupStore } from './trustGroup.js'
+import { linkedByPerson, type PairedClient } from './store.js'
+import { MAX_MEMBERS, parseMember, parseRoster, rosterDigest, tellersOf, wireRoster, type GroupMember, type GroupTombstone, type MergeResult, type Places, type Roster, type TrustGroupStore } from './trustGroup.js'
 import { errorKind } from '../log.js'
 
 /** The device key log's side of a `group_sync` (deviceLogSyncer.ts): its head rides every exchange, so
@@ -51,8 +52,8 @@ export interface GroupSyncerDeps {
   peers: MachinePeerStore
   /** This machine, as the group should know it (stamped SELF_STAMP). */
   self: () => GroupMember
-  /** Allow `peer` to open a session here (idempotent). */
-  trust: (peer: LinkedPeer) => void
+  /** Allow `peer` to open a session here (idempotent). `linkedAt`: the stamp of its entry in the group. */
+  trust: (peer: LinkedPeer, linkedAt: number) => void
   /** Stop allowing `pub` here; drops its live sessions. */
   untrust: (pub: string) => void
   /** paired.json, for seeding the roster from links made before the group existed. */
@@ -60,9 +61,12 @@ export interface GroupSyncerDeps {
   /** One sealed request/response with a machine over the relay; null when it could not be reached or
    *  did not answer (an older machine answers nothing for an unknown type). */
   request: (machineId: string, frame: Frame, timeoutMs: number) => Promise<Frame | null>
-  /** Close every open relay session to a machine the group removed — a lingering one would otherwise
-   *  keep working after its pin is gone, since a pooled session is reused without looking again. */
+  /** Close every open relay session with `machineId` opened with a key it no longer has here. */
   dropSessions?: (machineId: string) => void
+  /** Close every open relay session opened with `pub`, which was taken out here. */
+  dropKey?: (pub: string) => void
+  /** The keys the device key log names. */
+  named?: () => Iterable<string>
   /** Keys a fork put out of trust here until reviewed (deviceLogSyncer.ts): never pinned, trusted or dialed. */
   suspended?: () => ReadonlySet<string>
   /** Machines worth dialing now; null = unknown, try every member. */
@@ -90,13 +94,18 @@ export class GroupSyncer {
   private retryRound = 0
   /** Bumped when the account changes: an exchange started before is not merged into the new roster. */
   private generation = 0
+  /** How many of the device log's keys last found no room, so each number is said once. */
+  private noRoom = 0
+  /** `Roster.floor` as last said. */
+  private floor?: number
   /** What `cannotRead` last said could not be read; null once `keptOut` could read both again. */
   private unreadable: string | null = null
   /** Set once the device key log is wired up; the exchange works without it, as with an older peer. */
   devlog: GroupSyncLogGossip | null = null
   /** A member the GROUP removed (a tombstone that arrived by `group_sync` — from a device that
-   *  predates the device key log, say): the log must hear of it too, or it would trust the key again. */
-  onDropped: ((pub: string) => void) | null = null
+   *  predates the device key log, say): the log must hear of it too, or it would trust the key again. `teller` is the
+   *  member that told it, empty when it is not known which; none for a removal made here. */
+  onDropped: ((pub: string, teller?: string) => void) | null = null
 
   constructor(private readonly deps: GroupSyncerDeps) {
     this.now = deps.now ?? (() => Date.now())
@@ -105,6 +114,7 @@ export class GroupSyncer {
   /** Seed the roster from links that predate it, re-apply it to the trust stores, and start the
    *  periodic catch-up. Safe to call once per daemon. */
   start(): void {
+    this.settle()
     this.seedFromExistingLinks()
     this.applyAll()
     this.scheduleFanOut(30_000)
@@ -117,7 +127,10 @@ export class GroupSyncer {
     if (this.fanOutTimer) clearTimeout(this.fanOutTimer)
     this.periodic = null
     this.fanOutTimer = null
+    this.settleBlocks()
   }
+
+  settleBlocks(): void { this.deps.store.settleBlocks() }
 
   roster(): Roster { return this.deps.store.read() }
 
@@ -129,30 +142,114 @@ export class GroupSyncer {
     this.inFlight.clear()
   }
 
+  /** Into the roster; one that gives up its place there stays trusted here all the same. */
+  private merge(incoming: Roster, teller: string | null = null, linking?: string): MergeResult {
+    const linked = incoming.removed.length ? this.links() : null
+    const removed = incoming.removed.map((t) => ({ ...t, ...((linked?.get(t.pub)?.at ?? Infinity) <= t.at ? { known: true as const } : {}) }))
+    const result = this.deps.store.merge({ ...incoming, removed }, this.selfPub(), teller, () => this.places(linking))
+    const { floor } = result.roster
+    if (floor && floor !== this.floor) this.deps.log?.(`[group] more removals than are kept: a device new here linked before ${new Date(floor).toISOString()} comes in by a link alone`)
+    this.floor = floor
+    const here = new Set([...result.roster.members, ...result.dropped].map((m) => m.pub))
+    const entries = incoming.members.filter((m) => !here.has(m.pub))
+    if (entries.length) this.stamp(entries)
+    return { ...result, dropped: [...result.dropped, ...this.unlisted(incoming.removed, here)] }
+  }
+
+  /** In a full roster the person's links stay, the one `linking` now too, then the ones the device log names. */
+  private places(linking?: string): Places {
+    const byPerson = this.machineKeys()?.byPerson ?? this.deps.store.read().members.map((m) => m.pub)
+    return { byPerson: new Set([...byPerson, ...(linking ? [linking] : [])]), named: this.named() }
+  }
+
+  /** The newest link of those paired here that `entries` name, for one with no place on the roster. */
+  private stamp(entries: readonly GroupMember[]): void {
+    const paired = new Map(this.deps.paired().map((p) => [p.identityPub, p]))
+    for (const { pub, at } of entries) {
+      const p = paired.get(pub)
+      if (!p) continue
+      try {
+        this.deps.trust({ pub, kind: p.kind, machineId: p.machineId, label: p.label }, at)
+      } catch (err) {
+        this.deps.log?.(`[group] could not note the link of ${pub.slice(0, 8)}: ${errorKind(err)}`)
+      }
+    }
+  }
+
+  /** The ones `removed` names that are linked here with no place on the roster, by a link no newer than that. `listed`: the
+   *  ones that have one, or had. */
+  private unlisted(removed: readonly GroupTombstone[], listed: ReadonlySet<string>): GroupMember[] {
+    if (!removed.length) return []
+    const linked = this.links()
+    return removed.flatMap((t) => { const m = listed.has(t.pub) ? undefined : linked.get(t.pub); return m && m.at <= t.at ? [m] : [] })
+  }
+
+  /** What is linked here, on the roster or not, stamped with its last link. */
+  private links(): Map<string, GroupMember> {
+    const linked = new Map<string, GroupMember>()
+    for (const p of this.deps.paired()) {
+      if (!p.shared) linked.set(p.identityPub, { pub: p.identityPub, kind: p.kind ?? 'viewer', label: p.label, at: p.linkedAt ?? p.pairedAt })
+    }
+    for (const p of this.deps.peers.list()) {
+      if (!p.shared) linked.set(p.pub, { pub: p.pub, kind: 'machine', machineId: p.machineId, label: p.label, at: Math.max(p.linkedAt, linked.get(p.pub)?.at ?? 0) })
+    }
+    return linked
+  }
+
+  /** The person's word: `member`'s key is its machine's from here on. Any it had before is let in no more, here alone. */
+  private repin(member: GroupMember, machineId: string): void {
+    const held = this.deps.peers.get(machineId)
+    // Linked anew each time: a removal older than that is over.
+    if (held?.pub !== member.pub || !held.shared) this.deps.peers.pin(machineId, member.pub, member.label, member.at)
+    this.deps.dropSessions?.(machineId)
+    this.onlyKey(machineId, member.pub, held?.pub)
+  }
+
+  /** `pub` is the one key of `machineId` here: any other of its keys, and `was`, is neither let in nor listed. */
+  private onlyKey(machineId: string, pub: string, was?: string): void {
+    const others = new Set([
+      ...this.deps.store.read().members.filter((m) => m.machineId === machineId).map((m) => m.pub),
+      ...this.deps.paired().filter((p) => p.machineId === machineId).map((p) => p.identityPub),
+      ...(was ? [was] : []),
+    ])
+    others.delete(pub)
+    if (!others.size) return
+    for (const other of others) this.deps.untrust(other)
+    this.deps.store.leave(others)
+  }
+
   /** A device just linked to or from this machine over the remote password: it joins the group, and the
    *  rest of the group hears of it. */
   linked(peer: LinkedPeer): void {
     if (!peer.kind) return // an older joiner that did not say what it is — it stays a plain pairing
-    const member = parseMember({ ...peer, at: this.now() }, this.now())
-    if (!member) return
+    const member = parseMember({ ...peer, at: this.deps.store.linkStamp(peer.pub, this.now()) }, this.now())
+    if (!member || (member.machineId && member.machineId === this.deps.self().machineId)) return
     this.deps.store.unblock(member.pub) // linking again is the way back after an unpair
-    this.apply(this.deps.store.add(member, this.selfPub()))
+    if (member.machineId) this.repin(member, member.machineId)
+    this.apply(this.merge({ members: [member], removed: [] }, null, member.pub))
     this.scheduleFanOut(0)
   }
 
   /** Remove a member everywhere (`harness group remove`, `harness link unlink`). Forgotten here first, whether or
    *  not the roster holds it (a link that predates the group): a roster that cannot be written must not leave it
-   *  pinned or trusted, nor stop the caller before it takes the key out of the device log too. */
-  remove(pub: string): boolean {
+   *  pinned or trusted, nor stop the caller before it takes the key out of the device log too. `teller`: the member whose
+   *  word it was, on the log's way to signing it; empty when that is not known, null for the person's own word here. */
+  remove(pub: string, teller: string | null = null): boolean {
     const known = this.deps.store.read().members.some((m) => m.pub === pub)
+    const at = Math.max(this.now(), (this.links().get(pub)?.at ?? 0) + 1)
     this.forget(pub)
     let dropped = false
     try {
-      const result = this.deps.store.remove(pub, this.selfPub(), this.now())
-      this.apply(result)
+      const result = this.deps.store.remove(pub, this.selfPub(), at, teller, () => this.places())
+      this.apply(result, new Map([[pub, teller ?? undefined]]))
       dropped = result.dropped.length > 0
     } catch (err) {
       this.deps.log?.(`[group] ${pub.slice(0, 8)} is removed here, but the group is not told: ${errorKind(err)}`)
+      try {
+        this.deps.store.block(pub) // so nothing but the person's link here brings it back
+      } catch (blocked) {
+        this.deps.log?.(`[group] could not keep ${pub.slice(0, 8)} out: ${errorKind(blocked)}`)
+      }
     }
     this.scheduleFanOut(0)
     return known || dropped
@@ -161,7 +258,7 @@ export class GroupSyncer {
   /** A fork put these keys out of trust here: unpin, untrust and stop dialing them — locally only (no
    *  tombstone, so nothing is removed for anyone else) until `resume`. */
   suspend(pubs: readonly string[]): void {
-    for (const pub of pubs) this.forget(pub)
+    for (const pub of pubs) this.forget(pub, true)
   }
 
   /** The suspension was lifted (a review): pin and trust the roster again. */
@@ -184,14 +281,14 @@ export class GroupSyncer {
    *  (a crash between the two writes, a peer's roster first) kept that device out for good. */
   adoptFromLog(members: Array<{ pub: string; kind: GroupMember['kind']; machineId: string; label: string; addedAt: number }>): void {
     const now = this.now()
-    const parsed = members
+    const parsed = this.known(members
       .map((m) => parseMember({ pub: m.pub, kind: m.kind, label: m.label, at: Math.min(m.addedAt, now), ...(m.machineId ? { machineId: m.machineId } : {}) }, now))
-      .filter((m): m is GroupMember => m !== null)
+      .filter((m): m is GroupMember => m !== null), true)
     if (!parsed.length) return
     const before = rosterDigest(this.deps.store.read())
     let merged: MergeResult
     try {
-      merged = this.deps.store.merge({ members: parsed, removed: [] }, this.selfPub())
+      merged = this.merge({ members: parsed, removed: [] })
     } catch (err) {
       // A roster that cannot be read trusts nobody new; the device log asks again at its next read.
       if (!(err instanceof StateFileUnreadable)) throw err
@@ -202,14 +299,34 @@ export class GroupSyncer {
     const untrusted = merged.roster.members.filter((m) =>
       !paired.has(m.pub) && parsed.some((p) => p.pub === m.pub) && !merged.upserted.some((u) => u.pub === m.pub))
     const result = { ...merged, upserted: [...merged.upserted, ...untrusted] }
-    this.apply(result)
+    this.apply(result, undefined, true)
+    const held = new Set(result.roster.members.map((m) => m.pub))
+    const out = parsed.filter((m) => !held.has(m.pub)).length
+    if (out && out !== this.noRoom) this.deps.log?.(`[group] no room for ${out} of the device log's keys: ${MAX_MEMBERS} are kept`)
+    this.noRoom = out
     if (rosterDigest(result.roster) !== before) this.scheduleFanOut(1_000)
+  }
+
+  /** The keys these computers had here, as the device log leaves them (deviceLogSyncer.ts): each is unpinned, and its
+   *  sessions go. */
+  letGo(former: ReadonlyMap<string, FormerKey>): void {
+    for (const [machineId, was] of former) {
+      this.unpin(was.pub, () => this.deps.peers.letGo(machineId, was))
+      this.deps.dropSessions?.(machineId)
+    }
   }
 
   /** Whether the group removed `pub` and nothing has put it back. */
   tombstoned(pub: string): boolean {
     const roster = this.deps.store.read()
-    return roster.removed.some((t) => t.pub === pub) && !roster.members.some((m) => m.pub === pub)
+    const removed = roster.removed.find((t) => t.pub === pub)
+    return !!removed && !roster.members.some((m) => m.pub === pub) && (this.links().get(pub)?.at ?? 0) <= removed.at
+  }
+
+  /** The member that told this machine of the removal of `pub`: empty when it is not known which, undefined when it was
+   *  made here. */
+  teller(pub: string): string | undefined {
+    return this.deps.store.read().removed.find((t) => t.pub === pub)?.teller
   }
 
   /** Whether `pub` is a member of the group. */
@@ -246,16 +363,21 @@ export class GroupSyncer {
     const incoming = parseRoster(payload, now)
     const self = parseMember(payload.self, now)
     // A peer may describe only itself — its `self` must be the key its session proved.
-    if (self && self.pub === peerPub) incoming.members.push(self)
+    if (self && self.pub === peerPub) {
+      // Added again under another id with the key it had: its own word is the later one, whatever its stamp.
+      const held = this.deps.store.read().members.find((m) => m.pub === peerPub)
+      incoming.members.push(held && held.machineId !== self.machineId ? { ...self, at: Math.max(self.at, held.at + 1) } : self)
+    }
+    incoming.members = this.known(incoming.members, false, peerPub)
     const before = rosterDigest(this.deps.store.read())
-    const result = this.deps.store.merge(incoming, this.selfPub())
-    this.apply(result)
+    const result = this.merge(incoming, peerPub)
+    this.apply(result, tellersOf(incoming, peerPub))
     // A member that reached us is one we can reach: put back a pin the relay dropped when this machine
     // dialed it before it had heard of us (remoteRelay.ts unlinks a peer that answers e2e_denied).
     this.applyAll()
     if (rosterDigest(result.roster) !== before) this.scheduleFanOut(1_000)
     const devlog = this.devlog?.heard(peerPub, payload.devlog)
-    return { self: this.deps.self(), ...result.roster, digest: rosterDigest(result.roster), ...(devlog ? { devlog } : {}) }
+    return { self: this.deps.self(), ...wireRoster(result.roster), digest: rosterDigest(result.roster), ...(devlog ? { devlog } : {}) }
   }
 
   /** Initiator side: exchange rosters with one machine; true when it answered. Never throws. */
@@ -267,8 +389,9 @@ export class GroupSyncer {
     return task
   }
 
-  /** Every reachable machine member (and every machine pinned outside the roster), one at a time. */
-  async syncAll(): Promise<void> {
+  /** Every reachable machine member (and every machine pinned outside the roster), all at once. `everyone`: the ones last
+   *  listed offline too, for what must not be decided on an old list. */
+  async syncAll(everyone = false): Promise<void> {
     if (this.deps.ready?.() === false) { this.retryLater(); return }
     // Put back any pin the relay dropped. A member can hear of another before that one hears of it,
     // and its first dial is then refused — remoteRelay.ts unlinks a peer that answers e2e_denied. The
@@ -293,7 +416,7 @@ export class GroupSyncer {
     for (const machineId of this.deps.peers.gone()) targets.delete(machineId)
     // All at once: one machine that never answers (offline, or too old to know the frame) must not
     // hold up the rest for its whole timeout.
-    const due = [...targets].filter((machineId) => !reachable || reachable.has(machineId))
+    const due = [...targets].filter((machineId) => everyone || !reachable || reachable.has(machineId))
     const answered = await Promise.all(due.map((machineId) => this.syncWith(machineId)))
     const members = new Set(this.deps.store.read().members.map((m) => m.machineId))
     const missed = due.some((machineId, i) => !answered[i] && members.has(machineId))
@@ -317,7 +440,7 @@ export class GroupSyncer {
     const reply = await this.deps.request(machineId, {
       type: GROUP_SYNC,
       payload: {
-        requestId: `gs-${this.now()}-${Math.random().toString(36).slice(2, 8)}`, self: this.deps.self(), ...local, digest: rosterDigest(local),
+        requestId: `gs-${this.now()}-${Math.random().toString(36).slice(2, 8)}`, self: this.deps.self(), ...wireRoster(local), digest: rosterDigest(local),
         ...(devlog ? { devlog } : {}),
       },
     }, SYNC_TIMEOUT_MS).catch(() => null)
@@ -331,10 +454,11 @@ export class GroupSyncer {
     // The answering machine may describe only itself, as the key this machine dialed and verified.
     if (theirSelf && theirSelf.pub === pin.pub && theirSelf.machineId === machineId) incoming.members.push(theirSelf)
     if (payload.devlog !== undefined) this.devlog?.heard(pin.pub, payload.devlog)
+    incoming.members = this.known(incoming.members)
     // Compared with the roster as it is now, not the one sent: a link can land while this was in flight.
     const before = rosterDigest(this.deps.store.read())
-    const result = this.deps.store.merge(incoming, this.selfPub())
-    this.apply(result)
+    const result = this.merge(incoming, pin.pub)
+    this.apply(result, tellersOf(incoming, pin.pub))
     if (rosterDigest(result.roster) !== before) {
       this.deps.log?.(`[group] ${machineId.slice(0, 8)}: +${result.upserted.length} −${result.dropped.length}`)
       this.scheduleFanOut(1_000)
@@ -374,12 +498,12 @@ export class GroupSyncer {
     }
     for (const p of this.deps.paired()) {
       if (!p.kind || p.shared) continue
-      const m = parseMember({ pub: p.identityPub, machineId: p.machineId, kind: p.kind, label: p.label, at: p.pairedAt || SELF_STAMP }, this.now())
+      const m = parseMember({ pub: p.identityPub, machineId: p.machineId, kind: p.kind, label: p.label, at: p.linkedAt ?? (p.pairedAt || SELF_STAMP) }, this.now())
       if (m) seed.push(m)
     }
     if (!seed.length) return
     try {
-      this.deps.store.merge({ members: seed, removed: [] }, this.selfPub())
+      this.merge({ members: this.known(seed), removed: [] })
     } catch (err) {
       // Those links stay trusted as they are; the rest of start() must run, or the group never syncs in this process.
       if (!(err instanceof StateFileUnreadable)) throw err
@@ -387,32 +511,92 @@ export class GroupSyncer {
     }
   }
 
-  private applyAll(): void {
-    const roster = this.deps.store.read()
-    this.apply({ roster, upserted: roster.members, dropped: [] })
+  /** What changed while no daemon could follow it: a computer the person linked with another key (`harness link connect`), a
+   *  removal or a key the device log let go, cut short as this process ended. */
+  private settle(): void {
+    try {
+      const keys = this.machineKeys()
+      const roster = this.deps.store.read()
+      for (const { pub } of this.unlisted(roster.removed, new Set(roster.members.map((m) => m.pub)))) this.forget(pub)
+      if (!keys) return
+      for (const [machineId, pub] of keys.pinned) if (keys.byPerson.has(pub)) this.onlyKey(machineId, pub)
+      const members = this.deps.store.read().members
+      const known = new Set(this.known(members).map((m) => m.pub))
+      const strays = members.filter((m) => !known.has(m.pub))
+      for (const m of strays) {
+        const was = keys.former.get(m.machineId ?? '')
+        if (was?.letGo && was.pub === m.pub) this.deps.untrust(m.pub)
+      }
+      this.deps.store.leave(new Set(strays.map((m) => m.pub)))
+    } catch (err) {
+      this.deps.log?.(`[group] what changed while the daemon was off is not settled: ${errorKind(err)}`)
+    }
   }
 
-  private apply(result: MergeResult): void {
+  /** `members` without another account's, and without a computer known here under another key: neither is taken nor
+   *  handed on. Nor is one not here whose entry is no later than a removal the list has lost (`Roster.floor`), nor one that
+   *  calls a key known here something else than it is; only `teller` itself says that it is a computer by another id. Of two
+   *  keys for one new computer the first counts. `fromLog`: the device log names them. No computer while the keys here
+   *  cannot be read. */
+  private known(members: GroupMember[], fromLog = false, teller?: string): GroupMember[] {
+    const keys = this.machineKeys()
+    // Which computer each key is here, none for a phone's: as the roster has it, else as it was paired.
+    const here = new Map<string, { machineId?: string }>()
+    for (const p of this.deps.paired()) if (p.kind) here.set(p.identityPub, p)
+    const { members: listed, floor = 0 } = this.deps.store.read()
+    for (const m of listed) here.set(m.pub, m)
+    const linked = floor ? this.links() : here
+    const others = new Set(this.deps.peers.list().filter((p) => p.shared).map((p) => p.pub))
+    const first = new Map<string, string>()
+    return members.filter((m) => {
+      if (others.has(m.pub) || this.deps.shared?.(m.pub)) return false
+      if (m.at <= floor && !here.has(m.pub) && !linked.has(m.pub)) return false
+      if (!fromLog && m.pub !== teller) {
+        const is = here.get(m.pub)
+        if (is ? is.machineId !== m.machineId : keys?.isOthers(m.pub, m.machineId)) return false
+      }
+      if (!m.machineId) return true
+      if (!keys?.takes(m.machineId, m.pub, fromLog)) return false
+      if (!first.has(m.machineId)) first.set(m.machineId, m.pub)
+      return first.get(m.machineId) === m.pub
+    })
+  }
+
+  private machineKeys(): MachineKeys | null {
+    try {
+      return this.deps.peers.keys(linkedByPerson(this.deps.paired()))
+    } catch (err) {
+      if (!(err instanceof StateFileUnreadable)) throw err
+      return null
+    }
+  }
+
+  private applyAll(): void {
+    this.apply({ upserted: this.deps.store.read().members, dropped: [] })
+  }
+
+  /** `tellers`: whose word each removal was (`remove`). `fromLog`: the device log named the upserted ones. */
+  private apply(result: Pick<MergeResult, 'upserted' | 'dropped'>, tellers: ReadonlyMap<string, string | undefined> = new Map(), fromLog = false): void {
     const selfMachine = this.deps.self().machineId
     const keptOut = this.keptOut()
-    // A machine the backend said was deleted (remoteRelay.ts) stays in other members' rosters; pinning it again is what made
-    // the relay dial it for good. It is trusted as before: a deleted machine's identity is spent (gateway/start.ts).
-    const gone = this.deps.peers.gone()
+    const keys = this.machineKeys()
     for (const m of result.upserted) {
       if (!keptOut || keptOut.has(m.pub)) continue
       try {
-        if (m.kind === 'machine' && m.machineId && m.machineId !== selfMachine && !gone.has(m.machineId)) {
-          const pin = this.deps.peers.get(m.machineId)
-          if (!pin || pin.pub !== m.pub) this.deps.peers.pin(m.machineId, m.pub, m.label, m.at)
+        if (m.kind === 'machine' && m.machineId && m.machineId !== selfMachine && keys?.pinned.get(m.machineId) !== m.pub) {
+          // Another key for a computer known here: only the person's link changes that one. A machine the backend said was
+          // deleted (remoteRelay.ts) stays in other members' rosters: it is trusted, as its identity is spent, and not
+          // pinned, which made the relay dial it for good.
+          if (!this.deps.peers.adopt(m.machineId, m.pub, m.label, m.at, fromLog)) continue
         }
-        this.deps.trust({ pub: m.pub, machineId: m.machineId, kind: m.kind, label: m.label })
+        this.deps.trust({ pub: m.pub, machineId: m.machineId, kind: m.kind, label: m.label }, m.at)
       } catch (err) {
         this.deps.log?.(`[group] could not apply ${m.pub.slice(0, 8)}: ${errorKind(err)}`)
       }
     }
     for (const m of result.dropped) {
       this.forget(m.pub)
-      try { this.onDropped?.(m.pub) } catch { /* the removal here stands */ }
+      try { this.onDropped?.(m.pub, tellers.get(m.pub)) } catch { /* the removal here stands */ }
     }
   }
 
@@ -441,16 +625,37 @@ export class GroupSyncer {
     this.deps.log?.(`[group] ${reading} cannot be read: nobody new is pinned or trusted`)
   }
 
-  private forget(pub: string): void {
+  /** `back`: it is only held off for now, and is the person's still when it comes back. */
+  private forget(pub: string, back = false): void {
+    for (const p of this.deps.peers.list()) {
+      if (p.pub !== pub) continue
+      this.unpin(pub, () => (p.shared || back ? this.deps.peers.unlink(p.machineId) : this.deps.peers.letGo(p.machineId, { pub, letGo: false })))
+    }
+    if (!back) this.unpin(pub, () => this.deps.peers.takenOut(pub))
     try {
-      for (const p of this.deps.peers.list()) {
-        if (p.pub !== pub) continue
-        this.deps.peers.unlink(p.machineId)
-        this.deps.dropSessions?.(p.machineId)
-      }
       this.deps.untrust(pub)
     } catch (err) {
       this.deps.log?.(`[group] could not remove ${pub.slice(0, 8)}: ${errorKind(err)}`)
+    }
+    this.deps.dropKey?.(pub)
+  }
+
+  /** `unpin`. A key that could not be kept as its former one is said: the pin is gone all the same. */
+  private unpin(pub: string, unpin: () => void): void {
+    try {
+      unpin()
+    } catch (err) {
+      this.deps.log?.(`[group] could not keep which key ${pub.slice(0, 8)} was: ${errorKind(err)}`)
+    }
+  }
+
+  /** The keys the device log names; none while it cannot be read. */
+  private named(): ReadonlySet<string> {
+    try {
+      return new Set(this.deps.named?.() ?? [])
+    } catch (err) {
+      if (!(err instanceof StateFileUnreadable)) throw err
+      return new Set()
     }
   }
 }

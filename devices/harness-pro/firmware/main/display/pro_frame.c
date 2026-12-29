@@ -8,6 +8,7 @@
 
 #include "esp_timer.h"
 
+#include "pro_canvas.h"
 #include "pro_display.h"
 
 // A damage rectangle of at most this many pixels goes in one transfer, whatever its height, so a strip buffer must hold
@@ -61,4 +62,13 @@ uint32_t pro_frame_present(const ht_scene_t *prev, const ht_scene_t *next, uint3
     if (pending) pro_panel_wait();
     if (pushed_px) *pushed_px = damage.pixels;
     return raster_us;
+}
+
+void pro_frame_hold_line(const char *line, const ht_pro_font_t *font)
+{
+    static ht_scene_t s;   // static: a scene is large, and this boot has no render task to own one
+    ht_scene_clear(&s, ht_rgb(0x000000));
+    const int w = ht_pro_width(font, line);
+    ht_pro_text(&s, (HT_WIDTH - w) / 2, (HT_HEIGHT - font->height) / 2, w + 2, font, ht_rgb(0xFFFFFF), line);
+    (void)pro_frame_present(NULL, &s, NULL);
 }

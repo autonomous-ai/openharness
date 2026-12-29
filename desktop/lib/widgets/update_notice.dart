@@ -73,9 +73,9 @@ class UpdateNotice extends StatelessWidget {
     if (failed) {
       message = error;
     } else if (installing) {
-      message = 'Installing Harness ${update.version}…';
+      message = 'Installing Tim ${update.version}…';
     } else {
-      message = 'Harness ${update.version} is available';
+      message = 'Tim ${update.version} is available';
     }
 
     return WindowDragArea(
@@ -318,7 +318,7 @@ Future<void> showUpdateCheckDialog(
             return const _UpdateDialog(
               icon: AppIcons.refreshCw,
               title: 'Checking for updates…',
-              body: 'Looking for a newer version of Harness.',
+              body: 'Looking for a newer version of Tim.',
               busy: true,
             );
           }
@@ -328,7 +328,7 @@ Future<void> showUpdateCheckDialog(
               tone: _DialogTone.warning,
               title: 'Couldn’t check for updates',
               body:
-                  'Harness couldn’t read the latest version. '
+                  'Tim couldn’t read the latest version. '
                   'Check your connection and try again.',
               actions: [
                 _DialogAction(
@@ -367,8 +367,8 @@ Future<void> showUpdateCheckDialog(
                 tone: _DialogTone.ok,
                 title: 'You’re up to date',
                 body: snapshot.hasData
-                    ? 'Harness ${snapshot.data} is the latest version.'
-                    : 'This copy of Harness already has the latest version.',
+                    ? 'Tim ${snapshot.data} is the latest version.'
+                    : 'This copy of Tim already has the latest version.',
               ),
             );
           }
@@ -389,18 +389,18 @@ Future<void> showUpdateCheckDialog(
                 return _UpdateDialog(
                   icon: AppIcons.arrowDownToLine,
                   title: installing
-                      ? 'Installing Harness $installingVersion…'
-                      : 'Harness ${update.version} is available',
+                      ? 'Installing Tim $installingVersion…'
+                      : 'Tim ${update.version} is available',
                   body: installing
                       ? [
                           if (notifier.updateDownloadPercent
                               case final percent?)
                             'Downloading… $percent%.',
-                          'Don’t quit Harness. It will restart on its own.',
+                          'Don’t quit Tim. It will restart on its own.',
                         ].join(' ')
                       : current.isSkipped
                       ? 'You skipped this version earlier. You can still install it.'
-                      : 'Download and install it now? Harness will restart when it '
+                      : 'Download and install it now? Tim will restart when it '
                             'finishes.',
                   busy: installing,
                   update: installing ? null : update,

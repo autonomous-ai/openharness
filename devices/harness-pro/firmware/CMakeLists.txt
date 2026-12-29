@@ -37,3 +37,10 @@ file(WRITE "${_stamp}" "${_defaults_hash}")
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(harness_pro)
+
+# The crash hooks are in the image and in internal RAM, or the build fails (#6131).
+idf_build_get_property(_python PYTHON)
+add_custom_command(TARGET ${CMAKE_PROJECT_NAME}.elf POST_BUILD
+    COMMAND ${_python} -I ${CMAKE_CURRENT_LIST_DIR}/../../firmware-release/check_panic_hooks.py
+            ${CMAKE_NM} $<TARGET_FILE:${CMAKE_PROJECT_NAME}.elf>
+    VERBATIM)

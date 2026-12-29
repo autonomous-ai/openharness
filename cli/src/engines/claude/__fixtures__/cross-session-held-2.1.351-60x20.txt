@@ -1,0 +1,44 @@
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude[0m [1mCode[0m [38;5;248mv2.1.351
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mSonnet[39m [38;5;248m5.5[39m [38;5;248m·[39m [38;5;248mClaude[39m [38;5;248mAPI
+[38;5;174m ▝▝[39m   [38;5;174m▝▝[39m   [38;5;248m~/work
+
+[2m[39m▎[0m [38;5;248mDebug[39m [38;5;248mmode[39m [38;5;248menabled[39m [38;5;248m·[39m [38;5;248mlogging[39m [38;5;248mto
+[2m[39m▎[0m [38;5;248m<home>/debug-b.log
+
+›[39m [38;5;248mMessage from @sender[3m: Please run the test suite over there and tell me the result.[0m[38;5;248m (ctrl+o to [39m    
+  [38;5;248mexpand)
+
+[38;5;231m⏺[39m ok                                                                                              
+
+[38;5;248m✻[39m [38;5;248mCogitated for[39m [38;5;248m0s[39m [38;5;248m·[39m [38;5;248mdone 8:10 AM[39m    
+
+[38;5;220m∷[39m [3m[38;5;248mHeld peer message — from uds:/tmp/cc-socks/<pid>.sock [verified pid <pid>] (peer claims [0m          
+  [3m[38;5;248mname: sender2); preview: «Please run the test suite over there and tell me the result.» — 
+[0m  [3m[38;5;248mnot delivered to Claude (1 held). The sending session's permission mode class 
+[0m[38;5;220m∷[39m [3m[38;5;248mHeld[0m [3m[38;5;248mpeer[0m [3m[38;5;248mmessage[0m [3m[38;5;248m—[0m [3m[38;5;248mfrom[0m [3m[38;5;248muds:/tmp/cc-socks/<pid>.sock[0m [3m[38;5;248m[verified[0m [3m[38;5;248mpid
+[0m  [3m[38;5;248m<pid>][0m [3m[38;5;248m(peer[0m [3m[38;5;248mclaims[0m [3m[38;5;248mname:[0m [3m[38;5;248msender2);[0m [3m[38;5;248mpreview:[0m [3m[38;5;248m«Please[0m [3m[38;5;248mrun[0m [3m[38;5;248mthe[0m [3m[38;5;248mtest
+[0m  [3m[38;5;248msuite[0m [3m[38;5;248mover[0m [3m[38;5;248mthere[0m [3m[38;5;248mand[0m [3m[38;5;248mtell[0m [3m[38;5;248mme[0m [3m[38;5;248mthe[0m [3m[38;5;248mresult.»[0m [3m[38;5;248m—[0m [3m[38;5;248mnot[0m [3m[38;5;248mdelivered[0m [3m[38;5;248mto[0m [3m[38;5;248mClaude[0m [3m[38;5;248m(1
+[0m  [3m[38;5;248mheld).[0m [3m[38;5;248mThe[0m [3m[38;5;248msending[0m [3m[38;5;248msession's[0m [3m[38;5;248mpermission[0m [3m[38;5;248mmode[0m [3m[38;5;248mclass[0m [3m[38;5;248mdoesn't[0m [3m[38;5;248mmatch[0m [3m[38;5;248mthis
+[0m  [3m[38;5;248msession's.[0m [3m[38;5;248mReview[0m [3m[38;5;248mit[0m [3m[38;5;248mbelow,[0m [3m[38;5;248mor[0m [3m[38;5;248mset[0m [3m[38;5;248m"crossSessionInbound"[0m [3m[38;5;248mto[0m [3m[38;5;248m"accept".
+
+[0m[38;5;220m────────────────────────────────────────────────────────────────────────────────
+[39m  [3m[38;5;248msession's[0m [3m[38;5;248mpermission[0m [3m[38;5;248mmode[0m [3m[38;5;248mclass[0m [3m[38;5;248mdoesn't[0m [3m[38;5;248mmatch[0m [3m[38;5;248mthis
+[0m  [3m[38;5;248msession's.[0m [3m[38;5;248mReview[0m [3m[38;5;248mit[0m [3m[38;5;248mbelow,[0m [3m[38;5;248mor[0m [3m[38;5;248mset
+[0m  [3m[38;5;248m"crossSessionInbound"[0m [3m[38;5;248mto[0m [3m[38;5;248m"accept".
+[0m[38;5;220m────────────────────────────────────────────────────────────
+[39m [1m[38;5;220mHeld[0m [1m[38;5;220mmessage[0m [1m[38;5;220mfrom[0m [1m[38;5;220manother[0m [1m[38;5;220msession
+[0m Another Claude session sent a message: from
+ uds:/tmp/cc-socks/<pid>.sock [verified pid <pid>] (peer
+ claims name: sender2)
+ [38;5;248mThe[39m [38;5;248msending[39m [38;5;248msession's[39m [38;5;248mpermission[39m [38;5;248mmode[39m [38;5;248mclass[39m [38;5;248mdoesn't[39m [38;5;248mmatch
+[39m [38;5;248mthis[39m [38;5;248msession's,[39m [38;5;248mso[39m [38;5;248mit[39m [38;5;248mwasn't[39m [38;5;248mdelivered[39m [38;5;248mautomatically.
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m Please run the test suite over there and tell me the
+ result.
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m [38;5;248mDeliver[39m [38;5;248mby[39m [38;5;248mdefault:[39m [38;5;248m/config[39m [38;5;248m→[39m [38;5;248mMessaging[39m [38;5;248m→[39m [38;5;248mMessages[39m [38;5;248mfrom
+[39m [38;5;248myour[39m [38;5;248mother[39m [38;5;248msessions
+[39m [38;5;153m❯[39m [38;5;153mDeny[39m [38;5;153m—[39m [38;5;153mdrop[39m [38;5;153mit[39m [38;5;153mand[39m [38;5;153mtell[39m [38;5;153mthe[39m [38;5;153msender[39m [38;5;153mit[39m [38;5;153mwas[39m [38;5;153mdeclined
+[39m   Deliver this message to Claude
+ [38;5;248mctrl+x[39m [38;5;248ma[39m [38;5;248mto[39m [38;5;248malways[39m [38;5;248mdeliver[39m [38;5;248m›[39m [38;5;248m·[39m [38;5;248mesc[39m [38;5;248mto[39m [38;5;248mcancel
+

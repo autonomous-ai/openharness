@@ -171,9 +171,7 @@ void main() {
       expect(asleep.offerWake, isFalse);
       // A resting list of no known age has nothing to say beside it.
       expect(
-        sectionWords(
-          _only(section('team', state: 'asleep', models: served)),
-        ),
+        sectionWords(_only(section('team', state: 'asleep', models: served))),
         SectionWords.none,
       );
 
@@ -328,8 +326,8 @@ void main() {
           section('home', own: true),
           section('team', state: 'waking'),
         ]);
-        // The daemon answers at once with the section waking; the outcome comes from asking again
-        // (a window that gets no push), which a plain read does.
+        // The daemon answers at once with the section waking; the outcome comes from asking again,
+        // which a plain read does.
         daemon.reply = daemon.wakeReply!;
 
         final answer = await app.wakeGridModels('m', 'team');

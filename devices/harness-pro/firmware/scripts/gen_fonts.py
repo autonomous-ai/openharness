@@ -43,52 +43,50 @@ CONSOLE = [('ph_sb_48', 'Inter-SemiBold.ttf', 48), ('ph_sb_34', 'Inter-SemiBold.
            ('ph_sb_32', 'Inter-SemiBold.ttf', 32), ('ph_rg_36', 'Inter-Regular.ttf', 36),
            ('ph_mono_22', 'JetBrainsMono-Medium.ttf', 22),
            ('ph_rg_28', 'Inter-Regular.ttf', 28),   # the notice toast's message
-           # Home's agent count on a cover card and StandBy's time: digits and ":" only, 230 px (the cover cards' numerals); SemiBold plus a stroke stands in for the mockup's ExtraBold
+           # Home's agent count on a cover card: digits only, 230 px (the cover cards' numerals); SemiBold plus a stroke stands in for the mockup's ExtraBold
            ('ph_num_230', 'Inter-SemiBold.ttf', 230),
            # The round dial's wordmark, larger: Home with no tabs draws "Harness"; the Update ring its percent (Inter Bold 84, only those glyphs)
-           ('ph_bd_84', 'Inter-Bold.ttf', 84),
-           # The Inbox mode (D16): StandBy's date, Orbit's count of working agents, and the lists' titles (any text)
-           ('ph_sb_30', 'Inter-SemiBold.ttf', 30), ('ph_num_96', 'Inter-Regular.ttf', 96),
-           ('ph_bd_36', 'Inter-Bold.ttf', 36)]
+           ('ph_bd_84', 'Inter-Bold.ttf', 84)]
 CONSOLE_STROKE = {'ph_num_230': 3}   # at the 2x supersample
-# Faces that draw a known set of characters keep only those (the font total cap is 1,000 KB: raised 900 → 1,000 KB in #4962 for the Inbox mode's faces (ph_bd_36 for any tab or app name, ph_num_96, ph_sb_30); the image is at 53 % of the 8.26 MB app slot; later growth asks again).
+# Faces that draw a known set of characters keep only those (the font total cap is 900 KB).
 # ph_sb_48 draws "Notices", the Update ring's "%" and "Harness" title.
 CONSOLE_CUT = {'ph_sb_48': '0123456789.-+_% abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\u2026',
-               'ph_num_230': '0123456789:',   # Home's counts, and StandBy's time
-               'ph_bd_84': 'Harness0123456789',
-               'ph_sb_30': '0123456789 MonTueWedThuFriSatSunJanFebMarAprMayJunJulAugSepOctNovDec',   # "Wed 9 Dec"
-               'ph_num_96': '0123456789'}
+               'ph_num_230': '0123456789:',   # Home's counts, and the rest screen's clock (#5465)
+               'ph_bd_84': 'Harness0123456789'}
 CONSOLE_EXTRA = [0x2026, 0x2192, 0x2191, 0x2193, 0x2190, 0x21e2, 0x25b2, 0x25c6, 0x2713]
 # A card's text may hold the marks the round draws (cli/src/cable/roundGlyphs.ts): dashes, curly quotes, the bullet, the
 # angle quotes, the ballot x and the Latin ligatures. Only the faces that draw a card's text bake them (the page, the
 # asking face, Notices), to keep the flash they cost small.
 A3 = [0x2013, 0x2014, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2039, 0x203a, 0x2717,
       0x0132, 0x0133, 0x0138, 0x013f, 0x0140, 0x014a, 0x014b, 0x0152, 0x0153]
-FACE_EXTRA = {'ph_rg_36': A3, 'ph_sb_34': A3, 'ph_sb_32': A3, 'ph_bd_36': A3}
+FACE_EXTRA = {'ph_rg_36': A3, 'ph_sb_34': A3, 'ph_sb_32': A3}
 # The Harness Max's faces: (symbol, font file, size, cut, extras). A cut face draws a fixed word and keeps only its
-# letters, as CONSOLE_CUT; '' is full coverage. mx_rg_30, mx_rg_36 and mx_sb_32 draw a card's text (the detail line,
-# the activity, the daemon's hint), so they bake A3.
-MAX_FACES = [('mx_sb_52', 'Inter-SemiBold.ttf', 52, '', CONSOLE_EXTRA),       # page names (the daemon's), Not connected
+# letters, as CONSOLE_CUT; '' is full coverage. mx_rg_30, mx_rg_32, mx_rg_36, mx_rg_38 and mx_sb_32 draw a card's text
+# (the detail line, the activity, the recap, the daemon's hint), so they bake A3.
+MAX_FACES = [('mx_sb_52', 'Inter-SemiBold.ttf', 52, '', CONSOLE_EXTRA),       # Not connected, the update's headline
              ('mx_sb_48', 'Inter-SemiBold.ttf', 48, 'No agents yet', CONSOLE_EXTRA),
              ('mx_sb_46', 'Inter-SemiBold.ttf', 46, '', CONSOLE_EXTRA),       # app names
-             ('mx_sb_44', 'Inter-SemiBold.ttf', 44, '', CONSOLE_EXTRA),       # agent names
-             ('mx_sb_30', 'Inter-SemiBold.ttf', 30, '', CONSOLE_EXTRA),       # chips (the spinner word is the daemon's)
-             # counts, details, Reply's quoted line (its ↳)
+             ('mx_sb_44', 'Inter-SemiBold.ttf', 44, '', CONSOLE_EXTRA),       # agent names, the agent page's age
+             # chips, the Working page's spinner word and tool, Talk's Listening and Sending
+             ('mx_sb_30', 'Inter-SemiBold.ttf', 30, '', CONSOLE_EXTRA),
+             # counts, details, Reply's quoted line (its ↳), the Working page's step count and live step's target,
+             # Talk's Tap to send
              ('mx_rg_30', 'Inter-Regular.ttf', 30, '', CONSOLE_EXTRA + A3 + [0x21b3]),
-             ('mx_bd_50', 'Inter-Bold.ttf', 50, 'H', CONSOLE_EXTRA),          # the 120 px Harness tile
-             ('mx_bd_44', 'Inter-Bold.ttf', 44, 'H', CONSOLE_EXTRA),          # the 104 px Harness tile (app column)
-             ('mx_sb_64', 'Inter-SemiBold.ttf', 64, '', CONSOLE_EXTRA),       # spinner words (the daemon's)
-             ('mx_rg_36', 'Inter-Regular.ttf', 36, '', CONSOLE_EXTRA + A3),   # activity, recap, question
-             ('mx_sb_112', 'Inter-SemiBold.ttf', 112, '0123456789:dhm+ ', CONSOLE_EXTRA),  # the working clock
-             ('mx_sb_80', 'Inter-SemiBold.ttf', 80, '0123456789:', CONSOLE_EXTRA),        # the talk clock
-             ('mx_sb_36', 'Inter-SemiBold.ttf', 36, '', CONSOLE_EXTRA),       # Talk's state word, the Apps card's name
-             # Talk, the card's buttons, Answer in <app>, the toast's name
+             ('mx_rg_36', 'Inter-Regular.ttf', 36, '', CONSOLE_EXTRA + A3),   # the card's letter
+             # the agent page's activity, question, and the Failed and Resting recap
+             ('mx_rg_32', 'Inter-Regular.ttf', 32, '', CONSOLE_EXTRA + A3),
+             ('mx_rg_38', 'Inter-Regular.ttf', 38, '', CONSOLE_EXTRA + A3),   # the Done recap, larger to read (#5975)
+             ('mx_sb_112', 'Inter-SemiBold.ttf', 112, '0123456789', CONSOLE_EXTRA),  # the update's percent
+             # the Working page's and Talk's clock: pod_fmt_elapsed's "3:42", "1h 5m", "1d 5h", "99d+" alone (#5920)
+             ('mx_rg_150', 'Inter-Regular.ttf', 150, '0123456789:dhm+', CONSOLE_EXTRA),
+             # the agent page's state words, the spinner word (the daemon's), the Apps card's name
+             ('mx_sb_36', 'Inter-SemiBold.ttf', 36, '', CONSOLE_EXTRA),
+             # Answer in <app>, the toast's name
              ('mx_sb_34', 'Inter-SemiBold.ttf', 34, '', CONSOLE_EXTRA),
              ('mx_sb_32', 'Inter-SemiBold.ttf', 32, '', CONSOLE_EXTRA + A3),  # the hint row (the daemon's words)
-             ('mx_sb_28', 'Inter-SemiBold.ttf', 28, '', CONSOLE_EXTRA),       # the next agent's name
+             ('mx_sb_28', 'Inter-SemiBold.ttf', 28, '', CONSOLE_EXTRA),       # the card's buttons, Apps' Shown
              ('mx_sb_26', 'Inter-SemiBold.ttf', 26, 'Needs you', CONSOLE_EXTRA),          # the toast's chip
-             ('mx_bd_28', 'Inter-Bold.ttf', 28, '0123456789', CONSOLE_EXTRA),             # the bell's count
-             ('mx_bd_30', 'Inter-Bold.ttf', 30, 'H', CONSOLE_EXTRA)]          # the 72 px Harness tile (the agent page's Back)
+             ('mx_bd_28', 'Inter-Bold.ttf', 28, '0123456789', CONSOLE_EXTRA)]             # the bell's count
 # The Harness Eye's faces: the big line; "Sent to …" and "Too dark"; the second line and the Verdict; the asker line,
 # the small line and the pill. Baked from --font, so the Eye's text is the Pro's.
 EYE_FACES = [('ey_30', 30), ('ey_24', 24), ('ey_17', 17), ('ey_14', 14)]

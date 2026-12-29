@@ -164,15 +164,6 @@ uint32_t ph_home_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t no
     return ph_home_moves(nav, m) ? POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS : 1000;
 }
 
-// An engine's card colours.
-void ph_engine_tint(const char *best, unsigned *c1, unsigned *c2)
-{
-    if (best && !strcmp(best, "codex")) { *c1 = PH_TINT_CODEX1; *c2 = PH_TINT_CODEX2; }
-    else if (best && !strcmp(best, "claude")) { *c1 = PH_TINT_CLAUDE1; *c2 = PH_TINT_CLAUDE2; }
-    else if (best && !strcmp(best, "muse")) { *c1 = PH_TINT_MUSE1; *c2 = PH_TINT_MUSE2; }
-    else if (best && !strcmp(best, "kilo")) { *c1 = PH_TINT_KILO1; *c2 = PH_TINT_KILO2; }
-    else { *c1 = PH_TINT_OTHER1; *c2 = PH_TINT_OTHER2; }
-}
 
 int ph_working_list(const pod_model_t *m, const pod_agent_t **out, int cap, uint32_t now_ms)
 {
@@ -191,21 +182,6 @@ void ph_working_tint(const pod_model_t *m, unsigned *c1, unsigned *c2)
 {
     (void)m;   // the owner's pick: Codex's blue, whoever works
     ph_engine_tint("codex", c1, c2);
-}
-
-const char *ph_tab_engine(const pod_model_t *m, const pod_tab_t *tab)
-{
-    const char *best = NULL;
-    int best_n = 0;
-    for (int k = 0; k < tab->count && k < POD_PANES_MAX; k++) {
-        if (tab->agent[k] < 0 || tab->agent[k] >= m->agent_count) continue;
-        const char *e = m->agents[tab->agent[k]].engine;
-        int n = 0;
-        for (int j = 0; j < tab->count && j < POD_PANES_MAX; j++)
-            if (tab->agent[j] >= 0 && tab->agent[j] < m->agent_count && !strcmp(m->agents[tab->agent[j]].engine, e)) n++;
-        if (n > best_n) { best_n = n; best = e; }
-    }
-    return best;
 }
 
 // The characters ph_sb_48 bakes (gen_fonts.CONSOLE_CUT): a name with any other falls to the full 34 px face.
@@ -311,15 +287,6 @@ static bool slot_logo(ht_scene_t *s, int x, int y, const char *engine, unsigned 
     return pod_logo_draw_faded(s, x, y, LOGO, engine, opacity) || pod_logo_draw_faded(s, x + (LOGO - 44) / 2, y + (LOGO - 44) / 2, 44, engine, opacity);
 }
 
-// Four bars, 5 px wide with 4 px between them, 30..100 % of PH_EQ_H, anchored at the bottom.
-void ph_working_mark(ht_scene_t *s, int x, int bottom, unsigned rgb, uint32_t now_ms)
-{
-    static const int phase[4] = {0, -300, -600, -150};
-    for (int i = 0; i < 4; i++) {
-        int h = PH_EQ_H * (30 + 70 * tri((uint32_t)((int)(now_ms % 1000u) + phase[i] + 1000), 1000) / 100) / 100;
-        ht_pro_rect(s, x + i * 9, bottom - h, 5, h, 2, C(rgb));
-    }
-}
 
 // One status pill at (x, y): fill (black 28 % over the card), a mark (equaliser, dot or none), the text. Returns its width.
 static int pill(ht_scene_t *s, int x, int y, unsigned fill, int kind, unsigned ink, const char *text, uint32_t now_ms)
@@ -401,8 +368,12 @@ static void notices_card(pod_out_frame_t *f, const pod_model_t *m, int x, int y,
         if (k) ht_pro_rect(s, x + NAME_X, ry, w - 2 * NAME_X, 2, 0, C(PH_LETTER_RULE));
         ph_engine_logo(s, x + NAME_X, ry + LT_ROW / 2 - NOTE_LOGO / 2, NOTE_LOGO, line[k].engine, paper);
         const bool who = line[k].name && line[k].name[0];
-        if (who) ph_text(s, tx, ry + 38, tw, &ph_sb_22, PH_LETTER_WHO, line[k].name);
-        ph_text(s, tx, ry + (who ? 74 : LT_ROW / 2), tw, &ph_rg_24, PH_LETTER_INK, line[k].text);
+        // How long ago (#5735) at the name line's right, the name cut 16 px short of it; with an age the text keeps the
+        // line under it, a name or not, so nothing touches it.
+        const int aw = line[k].age[0] ? ht_pro_width(&ph_sb_22, line[k].age) : 0;
+        if (aw) ph_text(s, x + w - NAME_X - aw, ry + 38, aw + 2, &ph_sb_22, PH_LETTER_MORE, line[k].age);
+        if (who) ph_text(s, tx, ry + 38, aw ? tw - aw - 16 : tw, &ph_sb_22, PH_LETTER_WHO, line[k].name);
+        ph_text(s, tx, ry + (who || aw ? 74 : LT_ROW / 2), tw, &ph_rg_24, PH_LETTER_INK, line[k].text);
     }
     char foot[40];
     if (count > n) snprintf(foot, sizeof foot, "+%d more \xc2\xb7 tap to read", count - n);
@@ -447,7 +418,6 @@ static void app_card(const pod_model_t *m, int row, card_t *d)
     memset(d, 0, sizeof *d);
     const pod_app_t *a = &m->apps[row];
     const pod_app_style_t *st = pod_app_style(a->id);
-    if (st && !st->icon72) st = NULL;   // Harness: its icon is baked for the Inbox mode only, it has no card style (D25)
     d->c1 = st ? rgb_of(st->card_top) : PH_RAISED;
     d->c2 = st ? rgb_of(st->card_bottom) : PH_GROUND;
     d->name = a->name;
@@ -463,7 +433,7 @@ static void harness_card(const pod_model_t *m, card_t *d)
     memset(d, 0, sizeof *d);   // no "All done", no marks, no icon
     d->c1 = PH_RAISED;
     d->c2 = PH_GROUND;
-    d->name = "Harness";
+    d->name = "Tim";   // the Desktop app, whose agents are the tabs
     d->count = harness_agents(m, &d->working, &d->asking);
 }
 

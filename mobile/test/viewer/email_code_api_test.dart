@@ -230,6 +230,19 @@ void main() {
       );
     });
 
+    test('with no connection says nothing was reached', () async {
+      await expectLater(
+        api(FakeHttp({})).refresh('r'),
+        throwsA(
+          isA<DirectAuthException>().having(
+            (e) => e.unreachable,
+            'unreachable',
+            isTrue,
+          ),
+        ),
+      );
+    });
+
     test('an outage does not — the refresh token survives it', () async {
       for (final http in [
         FakeHttp({

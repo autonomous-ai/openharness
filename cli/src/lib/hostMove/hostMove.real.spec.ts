@@ -237,6 +237,8 @@ async function move(rig: Rollover, duringStop: () => Promise<void> = async () =>
   const lines: string[] = []
   const restore = restoreTerminals({
     backendFor: (runtime) => terminals.backendFor(runtime),
+    serverOf: async () => undefined,
+    log: () => {},
     listTmuxPanes: async () => ({ ok: false }),
     cwd: rig.home,
     label: () => 'rollover',
@@ -247,6 +249,9 @@ async function move(rig: Rollover, duringStop: () => Promise<void> = async () =>
   const moveOne = createHostMove({
     registry: {
       byAgent: (id) => rows.get(id),
+      clearProcessIdentity: (id) => { const row = rows.get(id); if (row) row.processIdentity = null; return !!row },
+      updateProcessIdentity: (id, identity) => { const row = rows.get(id); if (row) row.processIdentity = identity; return !!row },
+      putBackPaneLaunch: () => true,
       confirmLaunch: async (id, input, authority) => {
         const row = rows.get(id)
         if (!row || authority?.current?.() === false) return { state: 'not-published' }
@@ -261,10 +266,10 @@ async function move(rig: Rollover, duringStop: () => Promise<void> = async () =>
     terminals,
     createBackend: () => rig.create,
     restore: {
-      respawn: async (runtime, launch, control) => {
+      respawn: async (runtime, launch, control, agentId) => {
         const pid = await backendOf(runtime).rootProcess(runtime as PtyRuntimeRef)
         if (typeof pid === 'number') waiting.set(terminalRouteKey(runtime), pid)
-        return restore.respawn(runtime, launch, control)
+        return restore.respawn(runtime, launch, control, agentId)
       },
       probeProcess: async (runtime) => {
         const pid = await backendOf(runtime).rootProcess(runtime as PtyRuntimeRef)

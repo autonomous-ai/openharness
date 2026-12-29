@@ -6,28 +6,29 @@ They identify which apps Harness works with: nominative use, no endorsement impl
 **Do not recolor or redraw these.** If an icon is wrong or its owner wants it changed or removed, open an issue and it
 comes out.
 
-`harness.png` is the exception: Harness's own app icon, first-party, from this repository. It is baked at the Inbox
-mode's sizes only (60, 44, 26 and 24 px), never at the Pets card's 72 px nor for the Harness Max.
+`harness.png` is the exception: the Desktop app's own icon (Tim, app id `harness`), first-party, from this repository.
+Only the Harness Max bakes it, at every Max size, where its Pets draws the Desktop app; the Pro never does.
 
-`devices/harness-pro/firmware/scripts/gen_app_icons.py` bakes them into the firmware at 72, 60, 44, 26 and 24 px
-(`harness.png` at the Inbox mode's four only) and measures each card's colour from them. Each file is named by its app id in `cli/src/cable/hosts/hostDetect.ts`; `codex.png` is the
-ChatGPT app's icon. `gen_app_icons.py --max` bakes them for the Harness Max too, as its 104 px set in
+`devices/harness-pro/firmware/scripts/gen_app_icons.py` bakes them into the firmware at 72 px (all but `harness.png`)
+and measures each card's colour from them. Each file is named by its app id in `cli/src/cable/hosts/hostDetect.ts`; `codex.png` is the
+ChatGPT app's icon. `gen_app_icons.py --max` bakes them for the Harness Max too, at its 104, 44 and 72 px in
 `devices/harness-max/firmware/main/app/max_app_icons.{c,h}`.
 
 ## Sources
 
 **The SHA-256 column is the *upstream* file each was made from (the `.icns`, or the downloaded file), not the file in
-this directory.** All were read on 2026-11-20.
+this directory.** Each was read on its row's date.
 
 | File | Source | Date | Source px | Upstream SHA-256 |
 |---|---|---|---|---|
-| `harness.png` | Harness's own app icon, this repository's `desktop/assets/app_icon.png` (first-party) | 2026-12-09 | 256 | `714293a88d33e24eebac7b9e1dce5d5845f2cf1d0c88f9e705b3b27698e40338` |
+| `harness.png` | The Desktop app's icon, Tim: this repository's `docs/branding/tim/tim-framed.svg`, drawn at 256 on the macOS icon grid with no metadata by `docs/branding/tim/build_icons.py` (first-party) | 2026-12-17 | 1024 | `1857b2a157fb53ad037d9d4f74a7dad23e09c185963fbe2c58c85e65b19b10ab` |
 | `codex.png` | ChatGPT macOS app, `com.openai.codex` 26.1111.21308, `icon-chatgpt.icns` (not `app.icns`, which is Codex's icon) | 2026-11-20 | 1024 | `8ee5a24e1e32e33f976bc56943c2e8ad0a700449e6857741e543dc738648a2fb` |
 | `claude.png` | Claude macOS app, `com.anthropic.claudefordesktop` 6.6395.1, `electron.icns` | 2026-11-20 | 1024 | `7d0ffbc29b82d47ec63962f60d6dcb8c0659c62959a19d650191006e0d84cc27` |
 | `cursor.png` | Cursor macOS app, `com.todesktop.230313mzl4w4u92` 3.20.21, `Cursor.icns` | 2026-11-20 | 512 | `69257574472105aaae5f369dc141e85e54ea4a06da906133606a2080936cf83a` |
 | `herdr.png` | Herdr macOS app, `dev.herdr.app` 0.1.16, `Herdr.icns` | 2026-11-20 | 1024 | `d742b6776d86cb8673a04414929f07cdb2599d18102f4e9a2e72227656d485f5` |
 | `iterm.png` | iTerm2 macOS app, `com.googlecode.iterm2` 3.7.8, `iTerm2 App Icon for Release.icns` | 2026-11-20 | 256 | `3c2d92b2b0b5d18b25fc3c5560a9b82725d0c3ce2e0101f77e80113d80dff0c6` |
 | `orca.png` | Orca macOS app, `com.stablyai.orca` 1.4.262, `icon.icns` | 2026-11-20 | 1024 | `28539efb901bac42b497fcfe25759d4928ec836ed2c0bb56014601d27c0e3b16` |
+| `rex.png` | Rex macOS app, `com.superlogical.rex` 1.0.0 (2275), `App Icon.icns` (its `.icns` holds 256 px at most; the 1024 px in its `Assets.car` is not read) | 2026-12-14 | 256 | `a0407a1799bb96c9bb74b731f284f24215fcd4a9eb57cda872a4d064cc5cc2fe` |
 | `vscode.png` | Visual Studio Code macOS app, `com.microsoft.VSCode` 1.147.0, `Code.icns` | 2026-11-20 | 1024 | `66d4e5a4f21d0e68e530b26e992341d00ffe2764ec0cbdc668b2a604d6e604a7` |
 | `terminal-app.png` | Terminal macOS app, `com.apple.Terminal` 2.15, `Terminal.icns` | 2026-11-20 | 256 | `073acdf006a91fa7c46a3ebc7586b47ddd7c2188d6f07902c36e18a67804d811` |
 | `ghostty.png` | `ghostty-org/ghostty` @ `d69f9ed83ca7275fa5afbba0fa968d0d9ada9f5a`, `images/icons/icon_1024.png` | 2026-11-20 | 1024 | `82f2f030626375594523b0219df882f046145bf3244869c904053511ec29046c` |
@@ -41,16 +42,16 @@ this directory.** All were read on 2026-11-20.
 
 ## How the files were made
 
-- **App bundles** (ChatGPT, Claude, Cursor, Herdr, iTerm2, Orca, VS Code, Terminal): the bundle's `.icns` was read, never
-  changed, and `sips -s format png -Z 512` wrote a PNG into a scratch directory. iTerm2's and Terminal's `.icns` hold
-  256 px at most, so they were converted at 256 without `-Z`.
+- **App bundles** (ChatGPT, Claude, Cursor, Herdr, iTerm2, Orca, Rex, VS Code, Terminal): the bundle's `.icns` was read,
+  never changed, and `sips -s format png -Z 512` wrote a PNG into a scratch directory. iTerm2's, Terminal's and Rex's
+  `.icns` hold 256 px at most, so they were converted at 256 without `-Z`.
 - **Repositories and sites:** each file was downloaded from a URL pinned to the commit above into its own empty scratch
   directory and read only by Pillow. tmux publishes its mark as an SVG: resvg (`@resvg/resvg-js` 2.6.2, fit to 512 px
   wide, no background) rasterised it on transparency, unchanged; the mark is square, so it needed no padding.
 - **Every file** was then re-encoded by Pillow: converted to RGBA, reduced to 512 px with LANCZOS when larger, rebuilt
   from its raw pixels and saved with no ICC profile, text chunk or other metadata. Pixel values are otherwise as `sips`
   or the vendor wrote them.
-- **Smaller than 512:** iTerm2 and Terminal (256, their bundles' largest), kitty (256, its largest) and Warp (196, its
+- **Smaller than 512:** iTerm2, Terminal and Rex (256, their bundles' largest), kitty (256, its largest) and Warp (196, its
   site's largest) are kept at their own size, never upscaled.
 
 ## Card colours
@@ -61,4 +62,4 @@ the rule's values are the ones used (accepted by the PM, 2026-11-20).
 
 ## Left out
 
-- `rex`: no official app icon found; the Apps screen shows its name only.
+None: every app the generator names has its icon.

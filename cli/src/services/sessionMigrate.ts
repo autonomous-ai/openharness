@@ -51,10 +51,11 @@ export interface MigrateDeps {
   maxBytes?: number
 }
 
-/** The probe the New dialog asks (lib/engineProbe.ts), and the homes a launch made now would use (lib/engineHomes.ts). */
-export const productionMigrateDeps = (conversations: MigrateDeps['conversations']): MigrateDeps => ({
+/** The probe the New dialog asks (lib/engineProbe.ts), and the homes a launch made now would use (lib/engineHomes.ts).
+ *  [statusEndedByHarness]: told of the probe's status run that Harness ended, to count (lib/engineAccount.ts). */
+export const productionMigrateDeps = (conversations: MigrateDeps['conversations'], statusEndedByHarness?: () => void): MigrateDeps => ({
   conversations,
-  probe: async (engine) => (await probeEngines([engine], { accounts: true }))[0]!,
+  probe: async (engine) => (await probeEngines([engine], { accounts: true, statusEndedByHarness }))[0]!,
   home: async (engine) => {
     // The person's shell may move CLAUDE_CONFIG_DIR or CODEX_HOME, and the agent's pane runs in that shell.
     await warmLoginShellEnvironment()
@@ -133,7 +134,8 @@ async function migrate(deps: MigrateDeps, agentId: string, target: MigrateEngine
   const vouched = async (path: string | null | undefined) => !!path && !isSubagentTranscript(path) && await reads.transcriptOk(from, path, home)
   let path = await vouched(session.transcriptPath) ? session.transcriptPath : null
   if (!path) {
-    const found = await reads.findTranscript(from, session.sessionId, home ? { codexHome: home } : {})
+    const found = await reads.findTranscript(from, session.sessionId,
+      { codexHome: home ?? undefined, claudeHome: session.claudeHome, transcriptPath: session.transcriptPath })
     tick()
     if (await vouched(found)) path = found
   }

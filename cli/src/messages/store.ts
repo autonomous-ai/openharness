@@ -2,8 +2,8 @@
  * What Agent Messages keeps on disk (`<data>/agent-messages/state.json`), private and written atomically:
  * - the history this machine saw: messages its agents sent or received, each with what became of it per
  *   recipient and the tabs it is logged under (logTabs.ts; the windows' log reads it);
- * - the deliveries this machine owns, to its own agents, until each is delivered or failed: a message never
- *   expires, so a restart must not lose one;
+ * - the deliveries this machine owns, to its own agents, each waiting until it is delivered or fails, at the latest
+ *   `EXPIRED` at 7 days: a restart still must not lose one;
  * - the outbox: messages for another machine's agents not yet handed to that machine;
  * - which roster each local agent was last told (the note);
  * - the file hand-overs: the outbox of messages with a file, in a file of their own (`file-outbox.json`), each with its
@@ -43,11 +43,16 @@ export interface LocalDelivery {
   /**
    * A typed attempt the core was handed, under its own delivery id. `queuedAt`: when the core said it holds it;
    * `parked`: held behind a running turn, so given back to the hook and no longer writable.
+   * `typed`: in the agent's box with its Enter waiting, so the core's to finish and never the hook's as well.
+   * `hash`: of the text it types (`typedHash`), kept on the entry once it went in (`typedInto`).
    */
-  attempt?: { id: string; at?: number; queuedAt?: number; parked?: boolean; parkedAt?: number }
+  attempt?: { id: string; at?: number; queuedAt?: number; parked?: boolean; parkedAt?: number; typed?: boolean; hash?: string }
   tries: number
   nextTryAt: number
   at: number
+  /** When the core first refused its typed attempt with a hold (mailbox.ts `held`): its hold-over log line counts from
+   *  here, through a restart (#5747). */
+  heldAt?: number
 }
 
 /** A message this machine sent, waiting to be handed to another machine. `sharedTabId`: the shared tab it goes through,
@@ -63,8 +68,19 @@ const isOutgoing = (o: Partial<Outgoing> | null): o is Outgoing =>
   !!o && typeof o.messageId === 'string' && (o.sharedTabId === undefined || typeof o.sharedTabId === 'string')
 
 /** `tabs`: the tabs the entry is under here, each marked when the other end is not in it; none, for an entry under
- *  `message.tabId` alone, as every entry from before log tabs is. */
-export interface Entry { message: Message; statuses: DeliveryStatus[]; tabs?: LogTab[] }
+ *  `message.tabId` alone, as every entry from before log tabs is. `typed`: by agent of this computer, the hash of the text
+ *  typed into it (`typedHash`, #6168), the owner's phone's proof that a row of its chat is this message. Kept here only,
+ *  gone with the entry; never on a status, which goes back to the sender, and never logged. */
+export interface Entry { message: Message; statuses: DeliveryStatus[]; tabs?: LogTab[]; typed?: Record<string, string> }
+
+const HASH = /^[0-9a-f]{64}$/
+
+/** The hashes a file holds that are hashes, by agent; none when none are. */
+function parseTyped(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const typed = Object.fromEntries(Object.entries(raw).filter(([, hash]) => typeof hash === 'string' && HASH.test(hash)))
+  return Object.keys(typed).length ? typed : undefined
+}
 
 export interface State {
   /** Those of messages with a file, with their deliveries in `local`, are kept in `file-messages.json`, never in
@@ -93,12 +109,17 @@ function parseKept(raw: Partial<Pick<State, 'history' | 'local'>>): Pick<State, 
     const message = parseMessage(entry?.message) ?? parseKeysEntry(entry?.message)
     // Tabs that do not parse are dropped, never the entry: it is then under its message's tab, as before log tabs.
     const tabs = entry?.tabs === undefined ? null : parseLogTabs(entry.tabs)
-    return message ? [{ message, statuses: Array.isArray(entry.statuses) ? entry.statuses : [], ...(tabs?.length ? { tabs } : {}) }] : []
+    const typed = parseTyped(entry?.typed)
+    return message ? [{ message, statuses: Array.isArray(entry.statuses) ? entry.statuses : [], ...(tabs?.length ? { tabs } : {}), ...(typed ? { typed } : {}) }] : []
   })
   // Written before panes were keyed by their backend, a pane is a bare tmux `%N`: read as that tmux pane's key,
   // so a delivery made then is still the same inbox file, never one put again beside the hook's claim.
   const local = Array.isArray(raw.local) ? raw.local.filter((d) => d && typeof d.key === 'string' && typeof d.pane === 'string') : []
-  for (const delivery of local) delivery.pane = inboxPaneKey(delivery.pane)
+  for (const delivery of local) {
+    delivery.pane = inboxPaneKey(delivery.pane)
+    // A hold's start is a time or none: anything else would log its length as NaN (mailbox.ts `holdOver`).
+    if (delivery.heldAt !== undefined && !Number.isFinite(delivery.heldAt)) delete delivery.heldAt
+  }
   return { history, local }
 }
 
@@ -258,6 +279,12 @@ export class MessageStore {
     return this.index.get(messageId)
   }
 
+  /** [hash] of what was typed into [agentId] for [messageId] (#6168), on its entry. */
+  typedInto(messageId: string, agentId: string, hash: string): void {
+    const entry = this.entry(messageId)
+    if (entry) entry.typed = { ...entry.typed, [agentId]: hash }
+  }
+
   /**
    * Record a message, once, under [tabs] (logTabs.ts `logTabsFor`), or under its own tab when none: a retry is the same
    * entry, and changes nothing. Keeps each tab's newest `LIMITS.history`, an entry counted in each tab it is under, never
@@ -326,7 +353,9 @@ export class MessageStore {
     const prior = at >= 0 ? entry.statuses[at] : undefined
     // A final state is final: a late "queued" from another machine never undoes a delivery.
     if (prior && prior.state !== 'queued' && status.state === 'queued') return false
-    if (prior && prior.state === status.state && prior.via === status.via && prior.reason === status.reason) return false
+    // Its code and mark too: what the person reads of a status is its own reason, or its code's line (`shownReason`).
+    if (prior && prior.state === status.state && prior.via === status.via && prior.reason === status.reason && prior.ours === status.ours
+      && prior.code === status.code) return false
     if (at >= 0) entry.statuses[at] = status
     else entry.statuses.push(status)
     return true

@@ -53,10 +53,26 @@ function resolveTarget(root: string, target: string): { path: string; workspaceO
   return isAbsolute(path) ? { path, workspaceOnly: false } : { path: resolve(root, path), workspaceOnly: true }
 }
 
+/** Reads the start of an .svg file once, step by step: the XML line if there is one, any comments, then the `<svg` tag.
+ * After a first comment the tag may follow any later `-->`: what lies between is not checked, so a DOCTYPE between two
+ * comments passes. */
+function startsAsSvg(start: string): boolean {
+  // trimStart takes a byte order mark too.
+  const xml = start.trimStart().replace(/^<\?xml[^>]*>\s*/, '')
+  // Sticky: it looks at the one place it is given and no further.
+  const tag = /\s*<svg[\s>]/y
+  if (!xml.startsWith('<!--')) return tag.test(xml)
+  for (let end = xml.indexOf('-->', 4); end !== -1; end = xml.indexOf('-->', end + 3)) {
+    tag.lastIndex = end + 3
+    if (tag.test(xml)) return true
+  }
+  return false
+}
+
 /** Check content as well as the suffix, so a renamed text/credential file does
  * not become a media download. Container checks are deliberately lightweight;
  * decoding/playback remains the OS viewer's job. */
-function hasMediaHeader(bytes: Buffer, extension: string): boolean {
+export function hasMediaHeader(bytes: Buffer, extension: string): boolean {
   const starts = (...signature: number[]) => bytes.subarray(0, signature.length).equals(Buffer.from(signature))
   const text = (start: number, end: number) => bytes.toString('ascii', start, end)
   switch (extension) {
@@ -67,10 +83,7 @@ function hasMediaHeader(bytes: Buffer, extension: string): boolean {
     case '.bmp': return text(0, 2) === 'BM'
     case '.tif': case '.tiff': return starts(73, 73, 42, 0) || starts(77, 77, 0, 42)
     case '.ico': return starts(0, 0, 1, 0)
-    case '.svg': {
-      const xml = bytes.toString('utf8').replace(/^\uFEFF/, '').trimStart()
-      return /^(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?:\s|>)/.test(xml)
-    }
+    case '.svg': return startsAsSvg(bytes.toString('utf8'))
     case '.avi': return text(0, 4) === 'RIFF' && text(8, 12) === 'AVI '
     case '.webm': case '.mkv': return starts(26, 69, 223, 163)
     case '.ogv': return text(0, 4) === 'OggS'

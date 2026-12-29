@@ -14,21 +14,18 @@ import 'settings_row.dart';
 import 'tty.dart';
 import 'tty_controls.dart';
 
-/// The answer to a new device — on its page here and on the "New device" banner, as the desktop's
-/// own band and page say it (`desktop/lib/widgets/new_device_notice.dart`,
-/// `account_device_detail.dart`).
+/// The answer to a new device, as the desktop's own page says it
+/// (`desktop/lib/widgets/account_device_detail.dart`).
 const kItsMine = 'It’s mine';
 
 /// One device in full: its facts, its whole key code to compare on that device, and what to do about
-/// it. [isNew] offers "It’s mine"; [onMine] tells the page that opened this one it was used.
+/// it: "It’s mine" while it is new.
 class DeviceDetailPage extends StatefulWidget {
   const DeviceDetailPage({
     super.key,
     required this.notifier,
     required this.row,
     this.lastSeen,
-    this.isNew = false,
-    this.onMine,
   });
 
   final AppNotifier notifier;
@@ -36,8 +33,6 @@ class DeviceDetailPage extends StatefulWidget {
 
   /// When this key last opened a session (ms since the epoch), when the backend said.
   final int? lastSeen;
-  final bool isNew;
-  final VoidCallback? onMine;
 
   @override
   State<DeviceDetailPage> createState() => _DeviceDetailPageState();
@@ -47,12 +42,58 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
   bool _removing = false;
   String? _error;
 
+  /// Its removal was asked for and is not confirmed yet.
+  late bool _asked;
+  late int _revision;
+
+  @override
+  void initState() {
+    super.initState();
+    _asked = widget.row.unconfirmed;
+    _revision = widget.notifier.devicesRevision;
+    widget.notifier.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    widget.notifier.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    if (widget.notifier.devicesRevision == _revision) return;
+    _revision = widget.notifier.devicesRevision;
+    if (_asked && !_removing) unawaited(_settle());
+  }
+
+  /// The list was read again: off it, the device is removed; still on it and no longer waiting, it was
+  /// not.
+  Future<void> _settle() async {
+    final listing = await widget.notifier.deviceListing();
+    if (!mounted || !_asked || _removing) return;
+    final row = [
+      for (final r in listing.members)
+        if (r.member.pub == _row.member.pub) r,
+    ].firstOrNull;
+    if (row == null) {
+      if (!listing.off.contains(_row.member.pub)) return;
+      if (ModalRoute.of(context)?.isCurrent ?? false) {
+        Navigator.of(context).pop();
+      }
+    } else if (!row.unconfirmed) {
+      setState(() => _asked = false);
+    }
+  }
+
   DeviceLogRow get _row => widget.row;
   String get _name =>
       _row.member.label.trim().isEmpty ? 'Unnamed device' : _row.member.label;
 
+  String get _nameInLine =>
+      _row.member.label.isEmpty ? 'this device' : _row.member.label;
+
   Future<void> _remove() async {
-    final name = _row.member.label.isEmpty ? 'this device' : _row.member.label;
+    final name = _nameInLine;
     final confirmed = await confirmPhoneAction(
       context,
       title: 'Remove $name?',
@@ -67,7 +108,10 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
       _removing = true;
       _error = null;
     });
-    final error = await widget.notifier.removeDevice(_row.member.pub);
+    final error = await widget.notifier.removeDevice(
+      _row.member.pub,
+      machineId: _row.member.machineId,
+    );
     if (!mounted) return;
     if (error == null) {
       Navigator.of(context).pop();
@@ -75,7 +119,8 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
     }
     setState(() {
       _removing = false;
-      _error = 'Couldn’t remove $name. Try again.';
+      _asked = error == 'UNCONFIRMED';
+      _error = _asked ? null : 'Couldn’t remove $name. Try again.';
     });
   }
 
@@ -86,7 +131,6 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
       _row.member.pub,
       liftSuspension: _row.suspended,
     );
-    widget.onMine?.call();
     Navigator.of(context).pop();
   }
 
@@ -107,7 +151,7 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Always pushed — from Your devices, the new-device banner or its notification — so it
+            // Always pushed — from Your devices or its History — so it
             // carries the way back as Your devices does: above the title, outside the list.
             if (canPop)
               Align(
@@ -135,17 +179,12 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                       ),
                       SettingsRow(
                         title: 'Added',
-                        value: fullDateTime(
-                          DateTime.fromMillisecondsSinceEpoch(member.addedAt),
-                        ),
+                        value: fullDateTime(signedTime(member.addedAt)),
                       ),
                       if (lastSeen != null)
                         SettingsRow(
                           title: 'Last active',
-                          value: relativeAgo(
-                            DateTime.fromMillisecondsSinceEpoch(lastSeen),
-                            now,
-                          ),
+                          value: relativeAgo(signedTime(lastSeen), now),
                         ),
                       if (isMachine && member.machineId.isNotEmpty)
                         SettingsRow(
@@ -158,7 +197,7 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                           ),
                         ),
                       // Another of the person's devices said "It's mine" for it while it was new
-                      // here: where the banner would have been, the page says where it was settled.
+                      // here: the page says where it was settled.
                       if (_row.confirmed case final confirmed?)
                         SettingsRow(
                           key: const Key('device-detail-confirmed'),
@@ -190,15 +229,32 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                       style: tty.style(color: tty.red),
                     ),
                   ],
+                  if (_row.waits) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      _row.otherKey
+                          ? otherKeyLine(_nameInLine)
+                          : setUpAgainLine(_nameInLine),
+                      style: tty.style(color: tty.yellow),
+                    ),
+                  ],
+                  if (_asked && !_removing) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      removalAskedLine(_nameInLine),
+                      style: tty.style(color: tty.yellow),
+                    ),
+                  ],
                   if (_error case final error?) ...[
                     const SizedBox(height: 12),
                     Text(error, style: tty.style(color: tty.red)),
                   ],
-                  if (widget.isNew || !_row.self) ...[
+                  if (_row.pending || !_row.self) ...[
                     const SizedBox(height: 16),
                     SettingsGroup(
                       children: [
-                        if (widget.isNew)
+                        // It would not let one in that waits for its link.
+                        if (_row.pending && !_row.waits)
                           SettingsRow(
                             key: const Key('device-detail-mine'),
                             title: kItsMine,

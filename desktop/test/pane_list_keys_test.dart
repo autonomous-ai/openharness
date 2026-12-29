@@ -65,7 +65,7 @@ void main() {
 
   test('a step from a viewer starts at its owner\'s row', () {
     final app = _tab(4);
-    // a1's web viewer, drawn left of a1 when its row is shown.
+    // a1's web viewer, drawn right of a1 when its row is shown.
     app.panes.insert(1, _web(10, 'a1'));
     app.focusPane(10);
     app.focusPaneVertically(1);
@@ -113,19 +113,19 @@ void main() {
     final app = _tab(4);
     app.panes.insert(2, _web(10, 'a2'));
     app.focusPane(2);
-    app.focusPaneHorizontally(-1);
-    expect(app.focusedPaneId, 10, reason: 'the viewer left of its pane');
-    app.focusPaneHorizontally(-1);
-    expect(app.railFocused, isTrue);
     app.focusPaneHorizontally(1);
-    expect(app.railFocused, isFalse);
-    expect(app.focusedPaneId, 10, reason: 'the group\'s first pane');
-    app.focusPaneHorizontally(1);
-    expect(app.focusedPaneId, 2);
+    expect(app.focusedPaneId, 10, reason: 'the viewer right of its pane');
     app.focusPaneHorizontally(1);
     expect(app.railFocused, isTrue, reason: 'never the next row');
     app.focusPaneHorizontally(-1);
-    expect(app.focusedPaneId, 2, reason: 'the group\'s last pane');
+    expect(app.railFocused, isFalse);
+    expect(app.focusedPaneId, 10, reason: 'the group\'s last pane');
+    app.focusPaneHorizontally(-1);
+    expect(app.focusedPaneId, 2);
+    app.focusPaneHorizontally(-1);
+    expect(app.railFocused, isTrue);
+    app.focusPaneHorizontally(1);
+    expect(app.focusedPaneId, 2, reason: 'the group\'s first pane');
 
     // A row with no viewers: either way out is the rail, and back is the row.
     app.focusPane(3);
@@ -143,10 +143,10 @@ void main() {
     final app = _tab(3)..hasNavigationRail = false;
     app.panes.insert(1, _web(10, 'a1'));
     app.focusPane(1);
-    app.focusPaneHorizontally(1);
-    expect(app.focusedPaneId, 10);
     app.focusPaneHorizontally(-1);
-    expect(app.focusedPaneId, 1);
+    expect(app.focusedPaneId, 10, reason: 'round to the viewer on the right');
+    app.focusPaneHorizontally(1);
+    expect(app.focusedPaneId, 1, reason: 'round to the pane on the left');
   });
 
   test('split and resize are off in List', () {

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -15,7 +16,8 @@ import '../state/terminal_pane.dart';
 import '../terminal/terminal_theme.dart';
 import '../terminal/terminal_theme_store.dart';
 import 'desktop_chrome.dart';
-import 'harness_activity_mark.dart';
+import 'engine_identity.dart';
+import 'harness_activity_mark.dart' show activityColor;
 import 'pane_name.dart';
 
 // The List layout's column (#5144): one row per pane of the tab, in its one
@@ -28,7 +30,7 @@ const double kPaneListWidth = 280;
 /// One clock for the List's ages, ticking at each whole minute while
 /// something listens and the app is in front. No listeners means no timer.
 class MinuteClock extends ChangeNotifier with WidgetsBindingObserver {
-  MinuteClock({DateTime Function()? now}) : now = now ?? DateTime.now;
+  MinuteClock({DateTime Function()? now}) : now = now ?? (() => clock.now());
   final DateTime Function() now;
   Timer? _timer;
   int? _minute;
@@ -45,7 +47,9 @@ class MinuteClock extends ChangeNotifier with WidgetsBindingObserver {
       WidgetsBinding.instance.addObserver(this);
       _observing = true;
     }
-    _schedule();
+    // In a build, as often as not, where no other may be told: an age that is behind moves at the tick.
+    _minute ??= _currentMinute;
+    _arm();
   }
 
   @override
@@ -60,34 +64,41 @@ class MinuteClock extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  void _schedule() {
+  bool get _ticks {
     final lifecycle = WidgetsBinding.instance.lifecycleState;
-    if (!hasListeners ||
-        (lifecycle != null && lifecycle != AppLifecycleState.resumed)) {
+    return hasListeners &&
+        (lifecycle == null || lifecycle == AppLifecycleState.resumed);
+  }
+
+  /// At the minute, and at once when back in front after minutes away.
+  void _tick() {
+    if (!_ticks) {
       _timer?.cancel();
       _timer = null;
       return;
     }
-    // Back in front after minutes away: the ages move at once.
     final minute = _currentMinute;
-    if (_minute != null && _minute != minute) {
+    if (_minute != minute) {
       _minute = minute;
       notifyListeners();
     }
-    _minute = minute;
-    if (_timer != null) return;
+    _arm();
+  }
+
+  void _arm() {
+    if (_timer != null || !_ticks) return;
     const period = Duration.millisecondsPerMinute;
     _timer = Timer(
       Duration(milliseconds: period - now().millisecondsSinceEpoch % period),
       () {
         _timer = null;
-        _schedule();
+        _tick();
       },
     );
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) => _schedule();
+  void didChangeAppLifecycleState(AppLifecycleState state) => _tick();
 
   @override
   void dispose() {
@@ -101,21 +112,19 @@ class MinuteClock extends ChangeNotifier with WidgetsBindingObserver {
 /// The clock every List column shares.
 final paneListClock = MinuteClock();
 
-/// What [pane]'s row says at [now]: its activity mark, the line
-/// `<state> · <how long> · <computer>`, and whether it needs the person.
-/// A viewer has neither mark nor line; a pane with no agent activity (a
-/// shell) has no mark and a line without a state.
-({HarnessActivity? activity, String? line, bool needsPerson}) paneListStatus(
-  AppNotifier app,
-  TerminalPane pane,
-  DateTime now,
-) {
+/// What [pane]'s row says at [now]: its activity, the line
+/// `<state> · <how long> · <computer>` and its [state] word alone (the line's
+/// start, drawn in the activity's colour), and whether it needs the person.
+/// A viewer has no line; a pane with no agent activity (a shell) has a line
+/// without a state.
+({HarnessActivity? activity, String? state, String? line, bool needsPerson})
+paneListStatus(AppNotifier app, TerminalPane pane, DateTime now) {
   final agentId = pane.agentId;
   if (pane.isViewer || agentId == null) {
     final computer = pane.isViewer
         ? null
         : app.stateOf(pane.machineId)?.machine.displayName;
-    return (activity: null, line: computer, needsPerson: false);
+    return (activity: null, state: null, line: computer, needsPerson: false);
   }
   final machine = app.stateOf(pane.machineId);
   final activity = harnessActivity(app, pane.machineId, agentId);
@@ -126,14 +135,16 @@ final paneListClock = MinuteClock();
     _ =>
       machine?.agents.where((a) => a.id == agentId).firstOrNull?.lastActivityAt,
   };
+  // The state alone: `Done · unread` would read as two parts.
+  final state = activity?.label.split(' · ').first;
   final parts = [
-    // The state alone: `Finished · unread` would read as two parts.
-    ?activity?.label.split(' · ').first,
+    ?state,
     if (at != null) harnessActivityAge(at, now),
     ?machine?.machine.displayName,
   ];
   return (
     activity: activity,
+    state: state,
     line: parts.isEmpty ? null : parts.join(' · '),
     needsPerson: activity == HarnessActivity.needsInput,
   );
@@ -294,12 +305,35 @@ class _PaneListColumnState extends State<PaneListColumn> {
 
 typedef _RowView = ({
   String name,
-  HarnessActivity? activity,
-  Color? markColor,
+  String? engine,
+  String? engineName,
+  String? state,
+  Color? stateColor,
   String? line,
   bool needsPerson,
   bool selected,
 });
+
+/// The identity [pane]'s header draws: its agent's ([agentIdentity]) while
+/// the machine lists it, else its live session's engine. A viewer has none.
+({String? engine, String? displayName}) _paneIdentity(
+  AppNotifier app,
+  TerminalPane pane,
+) {
+  if (pane.isViewer) return (engine: null, displayName: null);
+  final agent = app
+      .stateOf(pane.machineId)
+      ?.agents
+      .where((a) => a.id == pane.agentId)
+      .firstOrNull;
+  if (agent != null) {
+    return (
+      engine: agent.identityEngine,
+      displayName: agent.identityDisplayName,
+    );
+  }
+  return (engine: pane.session?.engineId, displayName: null);
+}
 
 class _PaneListRow extends StatelessWidget {
   const _PaneListRow({
@@ -331,10 +365,13 @@ class _PaneListRow extends StatelessWidget {
       ],
       select: () {
         final status = paneListStatus(app, pane, clock.now());
+        final identity = _paneIdentity(app, pane);
         return (
           name: paneName(app, pane),
-          activity: status.activity,
-          markColor: _markColor(status.activity),
+          engine: identity.engine,
+          engineName: identity.displayName,
+          state: status.state,
+          stateColor: _stateColor(status.activity),
           line: status.line,
           needsPerson: status.needsPerson,
           selected: app.paneListSelected?.id == pane.id,
@@ -382,7 +419,7 @@ class _PaneListRow extends StatelessWidget {
                         ),
                       ),
                     ),
-                    _mark(context, row.activity, row.markColor),
+                    _mark(context, row.engine, row.engineName),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Column(
@@ -398,8 +435,21 @@ class _PaneListRow extends StatelessWidget {
                           if (row.line case final line?)
                             Padding(
                               padding: const EdgeInsets.only(top: 4),
-                              child: Text(
-                                line,
+                              child: Text.rich(
+                                TextSpan(
+                                  children: [
+                                    if (row.state case final state?)
+                                      TextSpan(
+                                        text: state,
+                                        style: TextStyle(color: row.stateColor),
+                                      ),
+                                    TextSpan(
+                                      text: line.substring(
+                                        row.state?.length ?? 0,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                                 key: ValueKey('pane-list-line:${pane.id}'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -416,7 +466,7 @@ class _PaneListRow extends StatelessWidget {
                           AppIcons.circleAlert,
                           key: ValueKey('pane-list-alert:${pane.id}'),
                           size: AppIcons.inlineSize,
-                          color: row.markColor,
+                          color: row.stateColor,
                         ),
                       ),
                   ],
@@ -429,17 +479,25 @@ class _PaneListRow extends StatelessWidget {
     );
   }
 
-  /// The activity mark, or its empty cell so names line up.
-  Widget _mark(BuildContext context, HarnessActivity? activity, Color? color) {
-    if (activity == null || color == null) {
-      return SizedBox(width: workspaceBarCellSizeOf(context).width);
-    }
-    return ActivityMark(activity: activity, color: color, showIdle: true);
-  }
+  /// The engine mark, centred in the cell the activity ring had so names keep
+  /// their place (it spills past the cell's edges into the gaps beside it), or
+  /// that cell empty.
+  Widget _mark(BuildContext context, String? engine, String? displayName) =>
+      SizedBox(
+        width: workspaceBarCellSizeOf(context).width,
+        height: 16,
+        child: engine == null || engine.isEmpty
+            ? null
+            : OverflowBox(
+                minWidth: 0,
+                maxWidth: 16,
+                child: EngineMark(engine: engine, displayName: displayName),
+              ),
+      );
 
-  /// The mark's colour, as the pane header's: the terminal theme's, or its
-  /// foreground when the colour setting is off.
-  static Color? _markColor(HarnessActivity? activity) => activity == null
+  /// The state word's colour, as the pane header's mark has it: the terminal
+  /// theme's, or its foreground when the colour setting is off.
+  static Color? _stateColor(HarnessActivity? activity) => activity == null
       ? null
       : activityColor(
           activity,

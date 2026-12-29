@@ -409,6 +409,10 @@ describe("the device plugin's Stop hook in the folder", () => {
       const { Stop, ...rest } = parsed(text).hooks
       expect(Stop, key).toBeDefined()
       expect(parsed(written), key).toEqual({ ...parsed(text), hooks: rest })
+      // A quota stop's report (#5343): StopFailure runs only on an API error, so Windows keeps it.
+      if (key !== 'plugins/harness-device/hooks/hooks.json') continue
+      expect(parsed(written).hooks.StopFailure, key).toBeDefined()
+      expect(parsed(written).hooks.StopFailure, key).toEqual(parsed(text).hooks.StopFailure)
     }
   })
 

@@ -1,0 +1,30 @@
+
+  >_ [1mOpenAI Codex[0;2m (v0.175.0)
+[0m     [2m<tmp>\work
+
+[0m  [1mTip:[0m Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra performance at a lower
+  cost.
+
+
+[1;2m› [0mstart
+
+
+? Which database should I use?
+
+  • Postgres
+  • SQLite
+  • MySQL
+
+[2m◦[0m [2mWorking[0m [2m(0s • [0;1mesc[0;2m to interrupt)
+
+• [0mQueued follow-up inputs
+
+  Which database should I use?
+
+  [1;7m› 1. Postgres                                                                                   
+[0m    2. SQLite
+    3. MySQL
+    4. Other
+
+  [1menter[0m submit   [1mctrl+][0m skip   [1mshift+→[0m main prompt
+

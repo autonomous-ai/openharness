@@ -29,3 +29,6 @@ void audio_beep_init(void);
 
 // The notification beep: three short ~2 kHz tones. Never blocks, safe from any task; silent while a recording is open.
 void audio_beep(void);
+
+// A beep is playing, from the speaker's open to its close: the Pro's supply read keeps off the I2C bus meanwhile (#5474).
+bool audio_beep_active(void);

@@ -104,7 +104,7 @@ function attachTo(db: string, row: RegisteredSession, emit: AttachDeps['emit']) 
   let ingest!: ReturnType<typeof createIngest>
   const others = inProcessOtherStreams({ bySession, frame: (session, frame) => ingest.acceptStreamFrame(session, frame) })
   stops.push(others.stop)
-  const normalizers = createSessionNormalizers(others.streams, { held: () => false, closed: () => {}, forget: () => {} })
+  const normalizers = createSessionNormalizers(others.streams, { open: () => false, closed: () => {}, forget: () => {} })
   ingest = createIngest({ liveFor, has: () => true, bySession, tokenUsage: { changed: vi.fn() }, device: () => undefined,
     runtimeProfiles: runtimeProfiles as never, normalizers, announceTurnAborted, emit: emit as never, attachSession: vi.fn(async () => true),
     setIdentityHold, announceSession })
@@ -113,7 +113,7 @@ function attachTo(db: string, row: RegisteredSession, emit: AttachDeps['emit']) 
     watcher: { addSession: vi.fn(async () => {}), removeSession: vi.fn(async () => {}), pollSession: vi.fn(async () => {}), hold: vi.fn(async () => null), tails: vi.fn(() => false) },
     setInterpretationHold: () => false, announceSession, cursorDiscovery: { add: vi.fn(async () => {}) }, device: () => undefined,
     runtimeProfiles: runtimeProfiles as unknown as AttachDeps['runtimeProfiles'], captureTerminal: vi.fn(async () => null), emit,
-    tokenUsage: { changed: () => {} }, questionWatcher: { start: vi.fn() }, terminalLabel: () => 'tmux:%1',
+    tokenUsage: { changed: () => {} }, questionWatcher: { linger: vi.fn() }, terminalLabel: () => 'tmux:%1',
     storeOf: createStoreOf({ opencode: '/db/opencode.db', kilo: '/db/kilo.db', devin: '/db/devin.db', openclaw: opened }, async () => '/db/hermes.db'),
     concurrency: 1,
   })
@@ -316,7 +316,7 @@ describe('an OpenClaw pane, through the core', () => {
     await run.attach.attachSession(row)
     db.exec("UPDATE session_nodes SET status = 'timeout' WHERE session_key = 'agent:main:tool'")
     await vi.advanceTimersByTimeAsync(1_000)
-    expect(events.at(-1)).toEqual({ type: 'turn_ended', payload: {} })
+    expect(events.at(-1)).toEqual({ type: 'turn_ended', payload: { error: true } })
     expect(run.announceTurnAborted).toHaveBeenCalledWith('agent:main:tool', 'openclaw', 'The OpenClaw run timed out.')
     run.normalizers.forget('agent:main:tool')
   })

@@ -9,7 +9,7 @@
 // to that package. This one takes the size, because the icon builder renders a
 // supersampled master and then resamples each of the 21 slots from it.
 //
-//   swift render_svg.swift app_icon.svg out.png 2048
+//   swift render_svg.swift source.svg out.png 2048
 import AppKit
 
 let args = CommandLine.arguments

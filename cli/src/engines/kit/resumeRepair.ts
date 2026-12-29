@@ -214,6 +214,13 @@ async function scanHistory(contract: ResumeRepairContract, fd: number, size: num
   return { repairedItems: repair.finish(), repairedBytes, digest: hash.digest('hex'), partialTail: repair.partialTail() }
 }
 
+/** [path] by the name its disk gives it. The JS `realpathSync` follows links alone: a home under a Windows short name, or
+ *  typed in other letters, did not hold the rollout Codex names by the home's real path. Windows cannot say the name on
+ *  a RAM disk (EISDIR): there a path is as it is typed. */
+function realPath(path: string): string {
+  try { return realpathSync.native(path) } catch { return realpathSync(path) }
+}
+
 /**
  * Repair the history of `sessionId`, at `transcriptPath` or found by its id in `sessionRoots`. Call only after
  * the session's engine has stopped, before launching its resume. A private backup precedes an atomic
@@ -243,10 +250,10 @@ export function locateRepairHistory(contract: ResumeRepairContract, sessionId: s
     if (!file) return null
     before = lstatSync(file, { bigint: true })
   }
-  const real = realpathSync(file)
+  const real = realPath(file)
   const inside = sessionRoots.some((sessions) => {
     let root: string
-    try { root = realpathSync(sessions) } catch { return false }
+    try { root = realPath(sessions) } catch { return false }
     return staysInside(relative(root, real))
   })
   if (!before.isFile() || before.isSymbolicLink() || !inside

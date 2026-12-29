@@ -5,14 +5,11 @@ import 'package:flutter/material.dart';
 
 import 'package:harness_mobile/state/app_state.dart';
 
-import '../notify/system_notices.dart';
 import '../p2p/phone_terminal_p2p.dart';
 import 'agent_home.dart';
 import 'approve_sign_in.dart';
 import 'browser_handoff.dart';
-import 'devices_page.dart';
 import 'exit_app.dart';
-import 'new_device_banner.dart';
 import 'phone_shell_scope.dart';
 import 'welcome/connect_code.dart';
 
@@ -49,30 +46,11 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     // A page a harness's program opened while this phone was typing there (Claude Code's `/login`).
-    _browser = BrowserHandoff(
-      widget.notifier,
-      say: (text) =>
-          ScaffoldMessenger.maybeOf(context)
-              ?.showSnackBar(SnackBar(content: Text(text))),
-    );
+    _browser = BrowserHandoff(widget.notifier, say: _say);
     widget.notifier.onBrowserOpen = (machineId, _, url) =>
         unawaited(_browser.open(machineId, url));
     widget.notifier.onDeskWriteRefused = _sayDeskWriteRefused;
-    final notices = widget.notifier.agentNotices.system;
-    notices.opened.addListener(_openNoticedAgent);
-    notices.openedDevice.addListener(_openNoticedDevice);
-    // Install tap callbacks and read the launch payload even when no new notice
-    // arrives. Checking permission does not ask for it.
-    unawaited(noticesEnabled(notices));
-    // A tap that launched the app is read before this shell exists, so its value is already set and
-    // no listener will ever fire for it: take it once the navigator is up.
-    if (notices.opened.value != null || notices.openedDevice.value != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        _openNoticedAgent();
-        _openNoticedDevice();
-      });
-    }
+    widget.notifier.onMachineRemoved = _say;
     // A computer's sign-in QR read before this phone was signed in: the sign-in was the way to
     // answer it, and this shell is the first thing up after it — see [_approveHeldComputerSignIn].
     if (widget.notifier.pendingComputerSignIn != null) {
@@ -80,9 +58,6 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
         (_) => _approveHeldComputerSignIn(),
       );
     }
-    // ⚠️ Not asked here any more. Signed in with nothing on screen, "Harness would like to send you
-    // notifications" is a question with no reason attached. It is asked the first time a harness
-    // is on screen — see `FocusHints.onDone` in `terminal_page.dart`.
   }
 
   @override
@@ -93,24 +68,23 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
     if (widget.notifier.onDeskWriteRefused == _sayDeskWriteRefused) {
       widget.notifier.onDeskWriteRefused = null;
     }
+    if (widget.notifier.onMachineRemoved == _say) {
+      widget.notifier.onMachineRemoved = null;
+    }
     unawaited(_browser.dispose());
-    widget.notifier.agentNotices.system.opened.removeListener(
-      _openNoticedAgent,
-    );
-    widget.notifier.agentNotices.system.openedDevice.removeListener(
-      _openNoticedDevice,
-    );
     _linkedMachineId.dispose();
     _openAgentRequest.dispose();
     _heroController.dispose();
     super.dispose();
   }
 
+  void _say(String text) =>
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text(text)));
+
   /// The desk refused a tab change for good. One line and nothing to click: the tab already shows
   /// the desk's state again. Here, not on a page, so it shows over whichever page is up.
-  void _sayDeskWriteRefused() => ScaffoldMessenger.maybeOf(
-    context,
-  )?.showSnackBar(const SnackBar(content: Text('A tab change did not sync.')));
+  void _sayDeskWriteRefused() => _say('A tab change did not sync.');
 
   // ── Where the app lands ───────────────────────────────────────────────────────────────────────
   //
@@ -188,46 +162,11 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
     );
   }
 
-  /// A tapped "agent finished" notice: that agent, as the home screen — the
-  /// dial's drawer row opening its agent.
-  void _openNoticedAgent() {
-    final opened = widget.notifier.agentNotices.system.opened;
-    final agent = opened.value;
-    if (agent == null) return;
-    opened.value = null;
-    _openAgentAtHome(agent.machineId, agent.agentId);
-  }
-
-  /// A tapped "new device" notice: that device's page. One this phone has just been told of opens as
-  /// new (so does one the log still holds as pending); one already seen but still on the account opens
-  /// plain; one that is gone opens the list, which says so by not showing it.
-  void _openNoticedDevice() {
-    final opened = widget.notifier.agentNotices.system.openedDevice;
-    final pub = opened.value;
-    if (pub == null) return;
-    opened.value = null;
-    unawaited(_showDevice(pub));
-  }
-
-  Future<void> _showDevice(String key) async {
-    final navigator = _navigator.currentState;
-    if (navigator == null) return;
-    // A removal by a new device is keyed `removedBy:<signer>:<removed pub>`: it opens the signer.
-    var pub = key;
-    if (key.startsWith('removedBy:')) {
-      final rest = key.substring('removedBy:'.length);
-      final cut = rest.indexOf(':');
-      pub = cut < 0 ? rest : rest.substring(0, cut);
-    }
-    // From the log's own listing, never a row made up from the notice: it carries the real
-    // `suspended` and `pending` flags (a tap that launched the app comes before the banner list is
-    // rebuilt from the log, and is still news while the log holds it pending).
-    await openDeviceFromLog(navigator, widget.notifier, pub);
-  }
-
   /// Back in the foreground: a p2p retry waiting out its delay fires now, and so does every machine
-  /// socket the phone lost while it was away. Going to the background needs nothing — the OS
-  /// suspends the socket, and the redial tears the old wire down and negotiates a fresh one.
+  /// socket the phone lost while it was away. Going to the background stops the p2p trials and
+  /// retries (`phoneTerminalP2p.pause`) — Android keeps the app running there — and leaves the
+  /// sockets to the OS, which suspends them; the redial tears the old wire down and negotiates a
+  /// fresh one.
   ///
   /// ⚠️ The two used to be one line, and the missing half showed. P2P was kicked here from the
   /// start; the WebSocket underneath it was not, so a phone coming back sat through a backoff that
@@ -247,6 +186,7 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
       // front of somebody stops here. The sockets are not touched — the OS
       // suspends them, and the redial on the way back is what recovers them.
       widget.notifier.handleAppPaused();
+      phoneTerminalP2p.pause();
       return;
     }
     if (state != AppLifecycleState.resumed) return;
@@ -375,11 +315,10 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
             // `MaterialApp` installs one controller for the ROOT navigator only; a nested
             // `Navigator` inherits nothing, so its routes have no observer to drive a flight.
             //
-            // ⚠️ **Only the bands and the inset under them are rebuilt by the notifier, and the
-            // page stack is not — while the home screen is all there is.** This used to wrap the
-            // whole shell, so every tick of the notifier (an agent synced on any machine, a turn
-            // starting) handed the [Navigator] a new widget, which rebuilds EVERY route on it:
-            // the home screen down to the terminal being typed into, several times a second in a
+            // ⚠️ **The page stack is not rebuilt by the notifier while the home screen is all there
+            // is.** This used to wrap the whole shell, so every tick of the notifier (an agent
+            // synced on any machine, a turn starting) handed the [Navigator] a new widget, which
+            // rebuilds EVERY route on it: the home screen down to the terminal being typed into, several times a second in a
             // burst. The home screen listens to the notifier for itself ([AgentHome]), so at the
             // root the stack is handed through untouched. A page PUSHED over it may not listen —
             // it may read the notifier in `build` and count on being rebuilt — so while one is up
@@ -387,36 +326,7 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
             body: ListenableBuilder(
               listenable: widget.notifier,
               child: _stack,
-              builder: (context, pages) => Column(
-                children: [
-                  // A device this phone had never trusted joined the account (device key log).
-                  NewDeviceBanner(
-                    notifier: widget.notifier,
-                    navigator: _navigator,
-                  ),
-                  Expanded(
-                    // While a band shows it has taken the status-bar inset, so the pages under it must
-                    // not take it again (a blank gap the height of the notch otherwise).
-                    //
-                    // ⚠️ **Read under the Scaffold, through this Builder — never through the shell's
-                    // own context.** The Scaffold has resized its body for the keyboard, and hands the
-                    // body a MediaQuery with the keyboard's inset taken out so nothing below takes it
-                    // again. The shell's context sits ABOVE the Scaffold and still holds that inset:
-                    // rebuilt from it, every page in this navigator read the keyboard afresh and its
-                    // own Scaffold shrank for it a second time. The terminal page lost twice the
-                    // keyboard's height, its key bar left floating halfway up the screen over an
-                    // empty band. See `TerminalPage.didChangeMetrics`, which relies on the inset
-                    // being gone here.
-                    child: Builder(
-                      builder: (context) => MediaQuery.removePadding(
-                        context: context,
-                        removeTop: NewDeviceBanner.showing(widget.notifier),
-                        child: _leaning.any ? _pages() : pages!,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+              builder: (_, pages) => _leaning.any ? _pages() : pages!,
             ),
           ),
         ),

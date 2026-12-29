@@ -14,6 +14,7 @@ const BUNDLES: [string, string][] = [
   ['com.apple.Terminal', 'terminal-app'],
   ['com.mitchellh.ghostty', 'ghostty'],
   ['com.cmuxterm.app', 'cmux'],
+  ['net.doubletapsoftware.cterm', 'cterm'],
   ['com.microsoft.VSCode', 'vscode'],
   ['com.todesktop.230313mzl4w4u92', 'cursor'],
   ['dev.warp.Warp-Stable', 'warp'],

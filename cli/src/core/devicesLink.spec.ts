@@ -9,7 +9,11 @@ import { createServiceLinks } from './serviceLinks.js'
 
 const STATE: DevicesState = {
   desk: ['a1'], foreground: true, swarms: null, unread: [], focus: { voice: null, form: null }, engines: ['claude'], commanders: false,
+  questions: [],
 }
+/** A question an agent asks in its pane, and a dialog its engine waits on, as the core holds them (core/questions.ts). */
+const ASKED = { type: 'commander_question', agentId: 'a1', dbSessionId: 's1', payload: { requestId: 'r1', questions: [{ key: 'go', q: 'Deploy?', options: ['Yes', 'No'] }] } }
+const DIALOG = { type: 'commander_question', agentId: 'a2', dbSessionId: 's2', payload: { requestId: 'd1', questions: [], dialog: 'trust', line: 'Trust this folder?' } }
 
 function link(answer: Record<string, unknown> = {}) {
   const core = fakeCore()
@@ -85,7 +89,7 @@ describe('what the core tells the devices', () => {
 
   it('tells devices started in the core\'s own process the same, as calls on their port', () => {
     const { devices, sent } = link()
-    const started = { desk: vi.fn(), swarms: vi.fn(), unread: vi.fn(), windowFocus: vi.fn(), engines: vi.fn(), commanders: vi.fn() }
+    const started = { card: vi.fn(), desk: vi.fn(), swarms: vi.fn(), unread: vi.fn(), windowFocus: vi.fn(), engines: vi.fn(), commanders: vi.fn() }
     devices.started(started as never)
     expect(started.desk).toHaveBeenCalledWith(['a1'], true)
     expect(started.swarms).toHaveBeenCalledWith(null)
@@ -93,6 +97,8 @@ describe('what the core tells the devices', () => {
     expect(started.windowFocus).toHaveBeenCalledWith({ voice: null, form: null })
     expect(started.engines).toHaveBeenCalledWith(['claude'])
     expect(started.commanders).toHaveBeenCalledWith(false)
+    // No agent asks anything.
+    expect(started.card).not.toHaveBeenCalled()
     expect(sent).toEqual([])
   })
 
@@ -105,8 +111,32 @@ describe('what the core tells the devices', () => {
   it('says everything again when they connect, and nothing to stop: the master stops their process', async () => {
     const { sent, devices, port } = link()
     devices.connected()
-    expect(sent).toEqual([{ type: 'service_event', payload: { ...STATE, kind: 'state' } }])
+    const { questions: _none, ...state } = STATE
+    expect(sent).toEqual([{ type: 'service_event', payload: { ...state, kind: 'state' } }])
     await expect(port.stop()).resolves.toBeUndefined()
+  })
+
+  // Devices that start while an agent asks never heard its card: they hold no question but those told here (#5683).
+  it('says what its agents still ask after that, each question as the card that asked it, each time they connect', () => {
+    let questions: DevicesState['questions'] = [ASKED, DIALOG]
+    const sent: unknown[] = []
+    const devices = createDevicesLink({ core: fakeCore(), notify: (frame) => { sent.push(frame.payload); return true }, call: vi.fn(), state: () => ({ ...STATE, questions }) })
+    const { questions: _none, ...state } = STATE
+    devices.connected()
+    expect(sent).toEqual([{ ...state, kind: 'state' }, { kind: 'card', frame: ASKED }, { kind: 'card', frame: DIALOG }])
+    // One was answered while they were away.
+    sent.length = 0
+    questions = [DIALOG]
+    devices.connected()
+    expect(sent).toEqual([{ ...state, kind: 'state' }, { kind: 'card', frame: DIALOG }])
+  })
+
+  it('says it to devices started in the core\'s own process too, after the rest', () => {
+    const calls: unknown[][] = []
+    const started = Object.fromEntries(['card', 'desk', 'swarms', 'unread', 'windowFocus', 'engines', 'commanders']
+      .map((name) => [name, (...args: unknown[]) => { calls.push([name, ...args]) }]))
+    createDevicesLink({ core: fakeCore(), notify: () => true, call: vi.fn(), state: () => ({ ...STATE, questions: [ASKED, DIALOG] }) }).started(started as never)
+    expect(calls.slice(-3)).toEqual([['commanders', false], ['card', ASKED], ['card', DIALOG]])
   })
 })
 
@@ -206,6 +236,15 @@ describe('what the devices ask of the core', () => {
     expect(core.turns.recent).toHaveBeenLastCalledWith('', 3)
     expect(await devices.answer('asks', { agentId: 'a1' })).toEqual({ asks: ['why?'] })
     expect(await devices.answer('answerReviewed', { answer: { agentId: 'a1' } })).toEqual({ ok: true })
+    expect(await devices.answer('stop', { agentId: 'a1' })).toEqual({ ok: true })
+    vi.mocked(core.turns.stop).mockResolvedValueOnce(false)
+    expect(await devices.answer('stop', { agentId: 'a1' })).toEqual({ ok: false })
+    // A dial's press, the person's own (#6252).
+    expect(vi.mocked(core.turns.stop).mock.calls).toEqual([['a1', 'device'], ['a1', 'device']])
+    expect(await devices.answer('openQuestion', { agentId: 'a1' })).toEqual({ open: null })
+    vi.mocked(core.questions.open).mockResolvedValue('r1')
+    expect(await devices.answer('openQuestion', { agentId: 'a1' })).toEqual({ open: 'r1' })
+    expect(core.questions.open).toHaveBeenLastCalledWith('a1')
     expect(await devices.answer('models', { agentId: 'a1' })).toEqual({ models: [{ id: 'opus' }] })
     expect(await devices.answer('fork', { agentId: 'a1' })).toEqual({ ok: true, agentId: 'a2' })
     // The account, as every service in its own process asks it (core/accountQueries.ts).
@@ -241,10 +280,9 @@ describe('what the devices ask of the core', () => {
 })
 
 describe('what the devices tell the core', () => {
-  it('is a turn, a stop, an answer, a model, the windows\' frames and the device status', () => {
+  it('is a turn, an answer, a model, the windows\' frames and the device status', () => {
     const { core, devices } = link()
     devices.notice({ kind: 'turn', agentId: 'a1', text: 'hello' })
-    devices.notice({ kind: 'stop', agentId: 'a1' })
     devices.notice({ kind: 'answer', agentId: 'a1', requestId: 'r1', answers: { q: 'Coffee' } })
     devices.notice({ kind: 'answer', agentId: 'a1', requestId: 'r1', answers: 'nonsense' })
     devices.notice({ kind: 'setRuntime', agentId: 'a1', model: 'opus', effort: 'high' })
@@ -256,7 +294,6 @@ describe('what the devices tell the core', () => {
     devices.notice({ kind: 'sendToWindow', connId: 'w1', frame: null })
     devices.notice({ kind: 'devicesChanged', status: { attached: true }, revision: 2 })
     expect(core.turns.send).toHaveBeenCalledWith('a1', 'hello')
-    expect(core.turns.stop).toHaveBeenCalledWith('a1')
     expect(vi.mocked(core.questions.answer).mock.calls).toEqual([['a1', 'r1', { q: 'Coffee' }], ['a1', 'r1', {}]])
     expect(vi.mocked(core.agents.setRuntime).mock.calls).toEqual([['a1', 'opus', 'high'], ['a1', undefined, undefined]])
     expect(vi.mocked(core.clients.sendLocal).mock.calls).toEqual([[{ type: 'dial_focus', payload: { agentId: 'a1' } }]])

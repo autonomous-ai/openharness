@@ -192,7 +192,7 @@ describe('the account in the directory', () => {
     let down = false
     const desk = [{ id: 'app', name: 'app', panes: [LEAD, API] }, { id: 'ops', name: 'ops', panes: [OPS] }, { id: 'web', name: 'web', panes: [WEB] }]
     const directory = directoryOver([], { read: async () => { if (down) throw new Error('down'); return answer(desk) } })
-    // The size the backend answered, which the desk's caps bound (24 tabs of 64 panes): not Bob's, merged in after.
+    // The size the backend answered, which the desk's caps bound (24 tabs of 128 panes): not Bob's, merged in after.
     await directory.refresh()
     expect(logged).toEqual(['[agent-messages] directory · 4 panes · 3 tabs'])
     // Not a cached answer, a merge or a failed read.

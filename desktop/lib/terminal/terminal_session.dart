@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:archive/archive.dart' show ZLibDecoder;
 import 'package:path/path.dart' as p;
 import 'package:xterm/xterm.dart';
@@ -12,6 +13,7 @@ import '../core/sleep_aware.dart';
 import '../logging/app_log.dart';
 import '../logging/redact.dart';
 import '../measurement/terminal_measure.dart';
+import '../state/sent_messages.dart' show SentMessages;
 import 'terminal_binary.dart';
 import 'terminal_input.dart';
 import 'terminal_viewport.dart';
@@ -89,6 +91,43 @@ class TerminalClientDescriptor {
     final id = machineId;
     final fleet = id == null ? null : resolveMachine(id)?.trim();
     return fleet == null || fleet.isEmpty ? name : fleet;
+  }
+}
+
+/// A paste whose clipboard is still being read, or whose picture is on its way to the agent, and what came after it, in
+/// its order ([TerminalSession.readPaste]).
+class _ReadingPaste {
+  /// [ends]: it sends or ends a line. [again]: it is one more paste. [go] is told whether it goes or is dropped.
+  final waiting = <({bool ends, bool again, void Function(bool goes) go})>[];
+
+  /// What waited, to be told once.
+  List<({bool ends, bool again, void Function(bool goes) go})> takeWaiting() {
+    final taken = [...waiting];
+    waiting.clear();
+    return taken;
+  }
+
+  /// Its answer comes too late: a key dropped it, or the stream it was for ended.
+  bool dropped = false;
+
+  /// Done once the clipboard was read, for the paste behind it to be read at once.
+  final read = Completer<void>();
+
+  /// What was read, while it uploads.
+  Object? picture;
+
+  /// Says that a line did not go, as this picture is still on its way.
+  void Function()? kept;
+
+  /// Says that a key dropped it: as a picture once it is read, for then nothing else waits on its read.
+  void Function(bool picture)? told;
+
+  /// Whether a message sent now takes a paste with it: no line ended since the last one.
+  bool get attached {
+    for (final one in waiting.reversed) {
+      if (one.ends || one.again) return one.again;
+    }
+    return true;
   }
 }
 
@@ -177,6 +216,21 @@ class TerminalSession extends ChangeNotifier {
   final TerminalFrameSender send;
   final TerminalBinarySender sendBinary;
 
+  /// What became of the messages sent from here; null for a harness somebody shared, whose agent isn't this app's.
+  SentMessages? sent;
+
+  /// Whether this session's computer reads the app's marks on what it puts in the agent's box (`marksPuts` in its
+  /// `terminal_capabilities_result`, #6217): then the app's own puts go marked ([appPaste], [appInput], an upload with
+  /// `app`) and each message says `marksPuts`, so it goes in with them and waits for anyone else's. Read at each put, as
+  /// the computer's answer can come or change after the session is made. Elsewhere nothing is marked: an older computer
+  /// would drop the new kinds, and gets exactly what it got before.
+  bool Function() marksPutsAvailable = _readsNoMarks;
+
+  static bool _readsNoMarks() => false;
+
+  /// A picture, a file or a paste is in the agent's own prompt since the last line went: the next message goes with it.
+  bool _attached = false;
+
   final Duration resyncTimeout;
 
   /// How long an upload may wait for the daemon to confirm another chunk before it is taken as
@@ -186,9 +240,7 @@ class TerminalSession extends ChangeNotifier {
   /// The progress of the last upload given up because it stalled; null once another starts.
   UploadProgress? lastStalledUpload;
   final bool _readOnly;
-  bool get readOnly => _readOnly || _watchOnly;
-  bool _watchOnly;
-  bool _openedWatchOnly = false;
+  bool get readOnly => _readOnly;
 
   // A controllable clock keeps coalescing tests independent of host scheduling.
   final DateTime Function() _now;
@@ -210,14 +262,18 @@ class TerminalSession extends ChangeNotifier {
 
   /// Whether the next `terminal_open` may TAKE the terminal from whoever holds
   /// it. A terminal has one controller, and an ordinary open wins it — which is
-  /// right when a person on THIS window asked for the pane, and wrong for every
-  /// other reason a pane attaches: a tab another Mac opened arriving over the
-  /// desk, a reconnect, a machine answering its agent list, the dial turning.
-  /// Those open with `takeover: false` and are answered as a WATCHER (the
-  /// daemon attaches tmux read-only and the person typing keeps the terminal),
-  /// or `CONTROL_LEASE_HELD` if the race is lost.
+  /// right when a person on THIS window asks for a pane whose holder the band
+  /// shows them (Take control, a click in a live watched pane), and wrong for
+  /// every other reason a pane attaches: a tab another Mac opened arriving over
+  /// the desk, a reconnect, a machine answering its agent list, the dial
+  /// turning. Those open with `takeover: false` and are answered as a WATCHER
+  /// (the daemon attaches tmux read-only and the person typing keeps the
+  /// terminal), or `CONTROL_LEASE_HELD` if the race is lost. A person's open of
+  /// a pane whose holder nobody can see is an arrival ([armArrival]): polite
+  /// first, and the session raises the claim itself once the answer names a
+  /// holder who is not a guest.
   ///
-  /// ⚠️ **An arrival arms ONE open.** Lowered again the moment an open it armed
+  /// ⚠️ **A claim arms ONE open.** Lowered again the moment an open it armed
   /// is answered, because from then on this session HOLDS the lease and its
   /// later opens rest on holding it. Left standing, it would outlive the
   /// gesture: a window reconnecting hours later would take the terminal off
@@ -226,28 +282,68 @@ class TerminalSession extends ChangeNotifier {
   /// ⚠️ Only meaningful against a daemon that advertises `noTakeover`; an older
   /// one ignores the key and takes over regardless, so the caller checks first
   /// — `MachineState.terminalNoTakeoverAvailable`.
-  bool takeover;
+  bool get takeover => _takeover;
+
+  /// ⚠️ **Setting the claim drops a pending arrival ([armArrival]).** The
+  /// latest write decides what the next open claims: an automatic open lowers
+  /// it (the pane-retry sweep, a machine's reattach, the rewatch after a
+  /// takeover) and a Take control raises it, and an arrival kept under either
+  /// would decide the answer to an open no person arrived for.
+  set takeover(bool value) {
+    _takeover = value;
+    _arrival = false;
+  }
+
+  bool _takeover;
+
+  /// A person arrived ([armArrival]) and the open that answers it has not been
+  /// answered yet.
+  bool _arrival = false;
+
+  /// A person opens a pane whose holder is unknown (its stream ended, it has
+  /// none yet, or another client took it without saying who): the next open is
+  /// polite, and once it is answered as a watcher of a holder who is not a
+  /// guest, the session takes the terminal with one forced open. A guest of a
+  /// shared harness keeps it: only the owner's own Take control, on a band
+  /// that names her, takes from her (#5035, #5348, #5358; the phone's #5329).
+  ///
+  /// ⚠️ **It rides only the open a person's gesture sent.** Lowered when that
+  /// open is answered (`terminal_ready`, or a polite `CONTROL_LEASE_HELD`), by
+  /// every write of [takeover], and by the session's own recovery
+  /// ([_recoverByReopen]), so an arrival whose open never answered cannot wait
+  /// for the next open nobody asked for and take the terminal then.
+  ///
+  /// ⚠️ **Polite first, then a takeover: one more round trip, only when another
+  /// app holds it.** A free terminal is controlled by the polite open itself.
+  void armArrival() {
+    _takeover = false;
+    _arrival = true;
+  }
 
   /// What the open now in flight asked for — [takeover] as it was when that
-  /// frame was built. The two differ when a person lands on the pane while a
-  /// polite open is still out.
+  /// frame was built. The two differ when the claim is written while that open
+  /// is out: only the open's own claim tells a polite refusal from a lost race.
   bool _openAskedTakeover = true;
 
   /// Whether the stream this session holds is a WATCHER: real output, live, but
   /// another client drives it and the daemon refuses anything typed here. Told
   /// by `readOnly` on `terminal_ready`. A normal state, not a failure — the
-  /// pane shows the band and its "Take control" button. Reset by every open.
+  /// pane shows the band and its "Take control" button. Reset by every open
+  /// and every end of a stream ([_endStream]), so it never outlives the stream
+  /// it describes.
   bool watching = false;
 
   /// Who drives the terminal this session watches, as `terminal_ready.heldBy`
   /// names them, or while reopening to watch after a takeover ([rewatching])
   /// the taker `terminal_closed.takenBy` named; null while controlling, from
-  /// an older daemon, or once the holder left. Cleared by every open and close.
+  /// an older daemon, or once the holder left. Cleared by every open and every
+  /// end of a stream ([_endStream]).
   TerminalClientDescriptor? heldBy;
 
   /// The holder of a watched terminal let it go (`terminal_free`), so nobody
-  /// controls it until someone takes it. Reset by every open, and when the
-  /// daemon closes the stream (`terminal_closed`): a taker is somebody.
+  /// controls it until someone takes it. Reset by every open and every end of
+  /// a stream ([_endStream]): a taker is somebody, and only the next open says
+  /// who holds it now.
   bool holderLeft = false;
 
   /// Asked when another client takes this terminal (`TERMINAL_TAKEN_OVER`):
@@ -274,6 +370,13 @@ class TerminalSession extends ChangeNotifier {
           takenOverBy?.kind == 'guest') ||
       (watching && heldBy?.kind == 'guest');
 
+  /// Taken, with no taker named: a polite open refused (`CONTROL_LEASE_HELD`
+  /// names no holder), an older daemon's takeover, or a taker that did not
+  /// introduce itself. Whoever holds the terminal is unknown here, possibly a
+  /// guest, so only a gesture aimed at this pane forces it (#5358).
+  bool get takenByUnknown =>
+      status == TerminalSessionStatus.takenOver && takenOverBy == null;
+
   TerminalSession({
     required this.machineId,
     required this.agentId,
@@ -283,9 +386,8 @@ class TerminalSession extends ChangeNotifier {
     required this.sendBinary,
     this.client,
     this.onOpenStalled,
-    this.takeover = true,
+    this._takeover = true,
     bool readOnly = false,
-    bool watchOnly = false,
     this.resyncTimeout = const Duration(seconds: 4),
     this.uploadStallTimeout = const Duration(seconds: 30),
     DateTime Function()? now,
@@ -294,10 +396,7 @@ class TerminalSession extends ChangeNotifier {
        measure = measure ?? terminalMeasure,
        _typing = (measure ?? terminalMeasure).typing(),
        // ignore: prefer_initializing_formals
-       _readOnly = readOnly,
-       // The public parameter deliberately omits the private field's underscore.
-       // ignore: prefer_initializing_formals
-       _watchOnly = watchOnly {
+       _readOnly = readOnly {
     terminal = _newTerminal();
   }
 
@@ -406,12 +505,14 @@ class TerminalSession extends ChangeNotifier {
   final Completer<({int cols, int rows})> _viewportSize = Completer();
   Future<void> _renderTail = Future<void>.value();
   Future<void> _inputSendTail = Future<void>.value();
+  _ReadingPaste? _readingPaste;
+
+  /// A picture that uploads for longer than [_pictureWait]: keys go meanwhile, but no line does until it is through.
+  _ReadingPaste? _slowPicture;
 
   bool get acceptsInput =>
       !readOnly &&
-      !_watchOnly &&
       !watching &&
-      _watchOnly == _openedWatchOnly &&
       status == TerminalSessionStatus.controlling &&
       streamId != null;
 
@@ -439,28 +540,6 @@ class TerminalSession extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Whether this view only watches. Staging a change immediately withholds
-  /// input until its replacement stream is ready.
-  void stageWatchOnly(bool watchOnly) {
-    if (_watchOnly == watchOnly) return;
-    _watchOnly = watchOnly;
-    _inputBytes.clear();
-  }
-
-  /// [stageWatchOnly], then a stream opened as that, unless one already is.
-  Future<void> setWatchOnly(bool watchOnly) async {
-    stageWatchOnly(watchOnly);
-    if (_disposed || _openedWatchOnly == watchOnly) return;
-    await _open(
-      initialCols: _measuredViewport?.cols ?? cols,
-      initialRows: _measuredViewport?.rows ?? rows,
-      waitForViewportSize: false,
-      resetRecovery: true,
-      preserveTerminal: true,
-      allowRedial: false,
-    );
-  }
-
   Future<void> open({
     int initialCols = 80,
     int initialRows = 24,
@@ -477,16 +556,25 @@ class TerminalSession extends ChangeNotifier {
   /// Input resumes only after the replacement stream's first keyframe.
   /// [force] is a person asking: it arms one takeover and reopens a stream this
   /// session is merely watching, which is what the band's "Take control" does.
+  /// A watcher is taken whatever it is doing: `opening` from its
+  /// `terminal_ready` until its first screen, or resyncing, as on the phone.
   /// [redial] false keeps an unanswered open from forcing a fresh dial of the machine's link
   /// ([onOpenStalled]): an automatic retry must not knock the machine's other panes over.
+  ///
+  /// ⚠️ **The claim rides only the open sent here.** A reopen that sends
+  /// nothing (an open already out, a live stream) leaves [takeover] and a
+  /// pending arrival ([armArrival]) as they were: the open out is decided by
+  /// its own answer, and a claim raised with no open would ride the next one,
+  /// which nobody asked for (#5358).
   Future<void> reopen({bool force = false, bool redial = true}) async {
-    if (force) takeover = true;
-    if (_disposed ||
-        status == TerminalSessionStatus.opening ||
-        (status == TerminalSessionStatus.controlling && !(force && watching)) ||
-        status == TerminalSessionStatus.resyncing) {
+    if (_disposed) return;
+    if (!(force && watching) &&
+        (status == TerminalSessionStatus.opening ||
+            status == TerminalSessionStatus.controlling ||
+            status == TerminalSessionStatus.resyncing)) {
       return;
     }
+    if (force) takeover = true;
     await _open(
       initialCols: _measuredViewport?.cols ?? cols,
       initialRows: _measuredViewport?.rows ?? rows,
@@ -521,11 +609,7 @@ class TerminalSession extends ChangeNotifier {
     _inputUnanswered('reopen');
     _renderTail = Future<void>.value();
     _inputSendTail = Future<void>.value();
-    streamId = null;
-    linkMode = null;
-    watching = false;
-    heldBy = null;
-    holderLeft = false;
+    _endStream();
     errorCode = null;
     errorMessage = null;
     takenOverBy = null;
@@ -584,7 +668,6 @@ class TerminalSession extends ChangeNotifier {
       'rows': rows,
       'compression': const ['zlib', 'none'],
       if (client != null) 'client': client!.toJson(),
-      if (_watchOnly) 'watchOnly': true,
       // `false` asks the daemon to leave whoever holds the terminal alone and
       // hand this one a watcher; `true` takes it. Said on every writable open,
       // because a guest's relay sends only an explicit key to the write path
@@ -592,7 +675,6 @@ class TerminalSession extends ChangeNotifier {
       if (!_readOnly) 'takeover': takeover,
     };
     _openAskedTakeover = takeover;
-    _openedWatchOnly = _watchOnly;
     var sent = await send('terminal_open', openPayload);
     if (!_isCurrent(generation) ||
         status != TerminalSessionStatus.opening ||
@@ -717,10 +799,16 @@ class TerminalSession extends ChangeNotifier {
         // lease, and every later open of its own rests on holding it rather
         // than on a gesture nobody has made since; a watcher took nothing, and
         // a Take control pressed while this open was out is not carried into
-        // the next one. See [takeover].
+        // the next one. See [takeover]. An arrival is spent with it, and is
+        // decided below on the flag as it came in.
+        final arrival = _arrival;
         takeover = false;
         _resyncTimer?.cancel();
         _resyncTimer = null;
+        // The open-timeout path resends the same requestId, so two answers
+        // can match before the first screen: the second replaces the first
+        // beat, which would otherwise run on unreferenced, past dispose.
+        _heartbeat?.cancel();
         _heartbeatTick = 0;
         _heartbeat = Timer.periodic(const Duration(seconds: 5), (timer) {
           final slept = sleptSinceTick(timer, _heartbeatTick);
@@ -728,6 +816,17 @@ class TerminalSession extends ChangeNotifier {
           unawaited(_sendHeartbeat(afterSleep: slept));
         });
         _armInitialKeyframeWatchdog();
+        // A person arrived and another app holds the terminal: take it with
+        // one forced open, unless a guest holds it (see [armArrival]). A
+        // read-only answer that names nobody takes too, as on the phone.
+        if (arrival && watching && heldBy?.kind != 'guest') {
+          appLog.info(
+            'terminal',
+            'arrival takes machine=$machineId agent=$agentId '
+                'holder=${heldBy?.kind ?? 'unknown'}',
+          );
+          unawaited(reopen(force: true));
+        }
         return true;
       case 'terminal_keyframe':
       case 'terminal_output':
@@ -758,6 +857,8 @@ class TerminalSession extends ChangeNotifier {
         if (!_matchesStream(payload)) return true;
         final bytesWritten = (payload['bytesWritten'] as num?)?.toInt();
         final totalBytes = (payload['totalBytes'] as num?)?.toInt();
+        // Until its begin is answered, what comes is about an upload cancelled before it.
+        if (_activeUpload?.beginAccepted.isCompleted == false) return true;
         if (bytesWritten != null) _activeUpload?.ack(bytesWritten);
         if (bytesWritten != null &&
             totalBytes != null &&
@@ -772,8 +873,11 @@ class TerminalSession extends ChangeNotifier {
       case 'terminal_paste_image_result':
       case 'terminal_paste_file_result':
         if (!_matchesStream(payload)) return true;
-        if (_activeUpload?.finished.isCompleted == false) {
-          _activeUpload!.finished.complete(true);
+        final upload = _activeUpload;
+        if (upload != null &&
+            upload.beginAccepted.isCompleted &&
+            !upload.finished.isCompleted) {
+          upload.finished.complete(true);
         }
         return true;
       case 'terminal_link_mode':
@@ -797,16 +901,13 @@ class TerminalSession extends ChangeNotifier {
         if (!_matchesStream(payload)) return true;
         _generation++;
         _cancelTimers();
-        heldBy = null;
-        holderLeft = false;
+        _endStream();
         final code = payload['code']?.toString();
         final takenOver = code == 'TERMINAL_TAKEN_OVER';
         final takenBy = takenOver
             ? TerminalClientDescriptor.fromJson(payload['takenBy'])
             : null;
         if (takenOver && keepWatchingAfterTakeover?.call(takenBy) == true) {
-          streamId = null;
-          linkMode = null;
           _abortActiveUpload();
           // A watcher's open: the taker keeps the terminal, this pane shows it.
           takeover = false;
@@ -838,8 +939,6 @@ class TerminalSession extends ChangeNotifier {
                   ? 'Another client connected to this terminal.'
                   : '${takenOverBy!.name} connected to this terminal.')
             : payload['reason']?.toString();
-        streamId = null;
-        linkMode = null;
         _abortActiveUpload();
         notifyListeners();
         return true;
@@ -913,16 +1012,15 @@ class TerminalSession extends ChangeNotifier {
         // code to an ordinary open that lost a race, and that one keeps the
         // retry it has always had, below.
         if (errorCode == 'CONTROL_LEASE_HELD' && !_openAskedTakeover) {
+          // The open an arrival rode is answered: a later open is nobody's
+          // arrival. See [armArrival].
+          _arrival = false;
           _cancelTimers();
-          streamId = null;
-          watching = false;
+          _endStream();
           status = TerminalSessionStatus.takenOver;
           this.errorCode = 'TERMINAL_TAKEN_OVER';
           errorMessage = 'Another client is using this terminal.';
           notifyListeners();
-          // Somebody landed on this pane while the polite open was still out:
-          // ask again, the way a pane a person is looking at always has.
-          if (takeover) unawaited(reopen(force: true));
           return true;
         }
         // A genuine mid-transfer failure (the daemon couldn't write the clipboard/disk, or the
@@ -987,6 +1085,7 @@ class TerminalSession extends ChangeNotifier {
             _resyncTimer?.cancel();
             _resyncTimer = null;
             status = TerminalSessionStatus.controlling;
+            _noteGapEnded();
             _lastStreamActivityAt = _now();
             _inputAnswered('keyframe');
             // A fresh screen is no key's echo: the keys in flight are lost.
@@ -1223,6 +1322,30 @@ class TerminalSession extends ChangeNotifier {
     // duplicate cursor reply to ConPTY makes PSReadLine eat the first key.
     result.onCursorPositionReport = (_) {};
     result.onResize = (width, height, _, _) => resize(width, height);
+    // A keyframe is written before this, so what it holds copies nothing.
+    result.onPrivateOSC = _onPrivateOsc;
+  }
+
+  /// The length and hash of the last plain copy request, until another comes:
+  /// Claude Code sends each copy plain and then wrapped, which is one copy.
+  (int, int)? _plainCopy;
+
+  /// A program asks to copy text (OSC 52), as Claude Code's and Codex's
+  /// `/copy`, tmux and an editor set up for it do. A request to read the
+  /// clipboard (`?`) is never answered, nor one to clear it (empty).
+  void _onPrivateOsc(String code, List<String> args, {bool wrapped = false}) {
+    if (code != '52' || args.length != 2) return;
+    final [target, payload] = args;
+    // No target is the clipboard too: tmux's own copy names none.
+    if (target.isNotEmpty && !target.contains('c')) return;
+    if (payload.isEmpty || payload == '?') return;
+    final copy = (payload.length, payload.hashCode);
+    final paired = wrapped && copy == _plainCopy;
+    _plainCopy = wrapped ? null : copy;
+    if (paired) return;
+    if (_viewport case final TerminalCopyViewport viewport) {
+      viewport.copyForProgram(payload, wrapped: wrapped);
+    }
   }
 
   /// Sends a composed message as one turn.
@@ -1232,17 +1355,240 @@ class TerminalSession extends ChangeNotifier {
   /// the injection from there: it adapts slash commands to the pane's engine and retries the
   /// submit Enter. A client typing bytes can do neither — which is exactly how Codex ended up
   /// holding a composed line unsent, its Enter arriving in the same read as the text.
-  Future<bool> sendComposerText(String text) async {
+  ///
+  /// [engine]: what [text] was meant for, from a caller that waited before this: the pane's may have ended meanwhile, and
+  /// a terminal runs what it is sent. Empty where that isn't known; a terminal refuses a message that names none.
+  Future<bool> sendComposerText(String text, {String? engine}) async {
     if (!acceptsInput) return false;
+    final named = engine ?? engineId;
     final content = text.trimRight();
     if (content.trim().isEmpty) return false;
-    return send('message', {
-      'content': content,
-      'agentId': agentId,
-      'mode': 'auto',
-      if (!kIsWeb && client?.kind == 'desktop') 'usageIntent': 'interactive',
-    });
+    if (_keptBack()) return false;
+    // Taken now: what lands while this is on its way out goes with the next one. The box gives the text up now too.
+    final reading = _readingPaste;
+    final attached = reading == null ? _attached : reading.attached;
+    var took = reading == null;
+    if (took) _attached = false;
+    final messageId = sent?.begin(
+      machineId,
+      agentId,
+      content,
+      attached: attached,
+    );
+    var left = false;
+    try {
+      if (reading != null) {
+        if (!await behindPaste(ends: true)) return false;
+        took = true;
+        _attached = false;
+      }
+      left = await _inOrder(
+        () => send('message', {
+          'content': content,
+          'agentId': agentId,
+          if (named != null && named.isNotEmpty) 'engine': named,
+          'mode': 'auto',
+          if (sent?.answers(machineId) ?? false) 'messageId': messageId,
+          if (!kIsWeb && client?.kind == 'desktop')
+            'usageIntent': 'interactive',
+          // This app's own puts are marked: the message may go in with them, and waits for anyone else's.
+          if (marksPutsAvailable()) 'marksPuts': true,
+        }),
+      );
+    } finally {
+      if (!left) {
+        if (took) _attached |= attached;
+        if (messageId != null) sent?.notSent(messageId);
+      }
+    }
+    if (left) _endNotSent();
+    return left;
   }
+
+  /// Waits its turn behind a paste that is being read. False when it is dropped with it, as what [ends] a line is when
+  /// no paste comes.
+  Future<bool> behindPaste({bool ends = false}) async {
+    for (var reading = _readingPaste; reading != null;) {
+      // Sync: what waited behind it goes behind it.
+      final turn = Completer<bool>.sync();
+      reading.waiting.add((ends: ends, again: false, go: turn.complete));
+      if (!await turn.future) return false;
+      reading = _readingPaste;
+    }
+    return true;
+  }
+
+  /// Keys, pastes and messages leave one after another, in the order they were made: runs [leave] behind all that came
+  /// before it, and holds what comes after until it has left. False when the stream ended first.
+  Future<bool> _inOrder(Future<bool> Function() leave) {
+    unawaited(_flushInput());
+    final generation = _generation;
+    final left = _inputSendTail.then(
+      (_) async => _isCurrent(generation) && acceptsInput && await leave(),
+    );
+    _inputSendTail = left.then((_) {}, onError: (_) {});
+    return left;
+  }
+
+  /// How long what comes after a picture waits for its upload: a slow link is not to look like a dead keyboard.
+  static const _pictureWait = Duration(seconds: 5);
+
+  /// Reads a paste, its text or its picture, and hands it to [deliver], which answers whether its pane still takes it,
+  /// for a picture once the agent has it. If not, [refused] is told. [kept] is told of each line that did not go, as the
+  /// picture is slower than [_pictureWait].
+  ///
+  /// A Mac reads it off the main thread, for up to 2 s when the app that owns the clipboard is late (#6256), and takes
+  /// keys meanwhile. They wait and go after the paste. When none comes ([unread] says why, and whether anything that
+  /// waited was lost), or its picture does not
+  /// reach the agent, what was typed goes up to the first key that ends a line: an agent would get half a prompt, a
+  /// shell would run half a command. Other systems have no such limit on the read, so nothing waits for it there.
+  ///
+  /// [uploading]: the picture on its way when this was asked for. The same one again is a held ⌘V, and goes once.
+  /// [dropped] is told once when Esc or Ctrl-C drops it, whether it was known to be a picture by then; not for a held ⌘V
+  /// of [uploading].
+  Future<void> readPaste({
+    required Future<Object?> Function() read,
+    required FutureOr<bool> Function(Object? value) deliver,
+    required void Function() refused,
+    required void Function() kept,
+    required void Function(PlatformException error, bool lost) unread,
+    void Function(bool picture)? dropped,
+    Object? uploading,
+  }) async {
+    if (!acceptsInput) return;
+    if (_readingPaste case final before?) {
+      // A held ⌘V is one paste; one after something else is its own, and so is what was copied during an upload.
+      final waiting = before.waiting;
+      if (waiting.isEmpty ? before.picture != null : !waiting.last.again) {
+        final same = waiting.isEmpty ? before.picture : null;
+        // The clipboard as it is now, not as it is once an upload is through. While its owner is late it is asked once.
+        final copied = before.read.future.then((_) => read())..ignore();
+        waiting.add((
+          ends: false,
+          again: true,
+          go: (goes) {
+            if (!goes) return;
+            unawaited(
+              readPaste(
+                read: () => copied,
+                deliver: deliver,
+                refused: refused,
+                kept: kept,
+                unread: unread,
+                dropped: dropped,
+                uploading: same,
+              ),
+            );
+          },
+        ));
+      }
+      return;
+    }
+    // A held ⌘V of a picture that went is not told: its picture is through, and the same one again would not go.
+    final reading = _ReadingPaste()..told = uploading == null ? dropped : null;
+    final holds = !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
+    if (holds) _readingPaste = reading;
+    try {
+      final value = await read();
+      reading.read.complete();
+      // An upload takes no place among the keys: those before it are to have left.
+      if (holds && value is Uint8List) await _inOrder(() async => true);
+      if (reading.dropped) return;
+      // A paste typed as keys does not wait for itself.
+      _readingPaste = null;
+      final again =
+          uploading is Uint8List &&
+          value is Uint8List &&
+          listEquals(uploading, value);
+      final FutureOr<bool> delivered = again ? true : deliver(value);
+      final bool pasted;
+      if (delivered is Future<bool>) {
+        if (holds) {
+          reading.picture = value;
+          _readingPaste = reading;
+        }
+        // An upload that breaks is one that failed.
+        final upload = delivered.onError((error, _) {
+          appLog.warn('terminal', 'a paste broke: ${error.runtimeType}');
+          return false;
+        });
+        final through = await upload
+            .then<bool?>((through) => through)
+            .timeout(_pictureWait, onTimeout: () => null);
+        if (reading.dropped || !holds) return;
+        if (through == null) {
+          _slowPicture = reading..kept = kept;
+          if (_letGo(reading, pasted: false, again: true)) kept();
+          pasted = await upload;
+          if (!identical(_slowPicture, reading)) return;
+          _slowPicture = null;
+        } else {
+          pasted = through;
+          _letGo(reading, pasted: pasted, again: true);
+        }
+      } else {
+        pasted = delivered;
+        pasted ? _letGo(reading, pasted: true) : _drop(reading);
+      }
+      if (!pasted) refused();
+    } on PlatformException catch (error) {
+      if (reading.dropped) return;
+      unread(error, _letGo(reading, pasted: false));
+    } finally {
+      // Whatever broke: nothing may wait, or be kept back, for ever.
+      _drop(reading);
+      if (identical(_slowPicture, reading)) _slowPicture = null;
+    }
+  }
+
+  /// Whether a line is kept back for a picture still on its way, which is said.
+  bool _keptBack() {
+    _slowPicture?.kept?.call();
+    return _slowPicture != null;
+  }
+
+  /// Lets go what waited for [reading], in its order; one more paste goes when [again], which it does when [pasted].
+  /// Answers whether something did not go.
+  bool _letGo(_ReadingPaste reading, {required bool pasted, bool? again}) {
+    _readingPaste = null;
+    var goes = true, lost = false;
+    for (final waited in reading.takeWaiting()) {
+      goes = goes && (pasted || !waited.ends);
+      final went = goes && ((again ?? pasted) || !waited.again);
+      lost |= !went;
+      waited.go(went);
+    }
+    return lost;
+  }
+
+  /// What waited for [reading] goes nowhere, nor does its paste.
+  void _drop(_ReadingPaste? reading) {
+    if (reading == null) return;
+    if (identical(_readingPaste, reading)) _readingPaste = null;
+    reading.dropped = true;
+    for (final waited in reading.takeWaiting()) {
+      waited.go(false);
+    }
+  }
+
+  /// Enter, and the control keys that send or end a line as it does: Ctrl-J, Ctrl-D, readline's Ctrl-O, and Tab, which
+  /// sends a message in Codex.
+  static final _endsLine = RegExp('[\r\n\t\x04\x0f]');
+
+  /// Esc or Ctrl-C dropped [pastes]: said once, as a picture when one of them was known to be one.
+  static void _tellDropped(List<_ReadingPaste> pastes) {
+    void Function(bool picture)? tell;
+    var picture = false;
+    for (final paste in pastes) {
+      tell ??= paste.told;
+      paste.told = null;
+      picture |= paste.read.isCompleted;
+    }
+    tell?.call(picture);
+  }
+
+  /// Ctrl-C and Esc, which never wait.
+  static const _interrupts = {'\x03', '\x1b'};
 
   /// A clipboard paste made directly into this pane, delivered as one atomic unit instead of going
   /// through the same chunked pipeline as ordinary typing ([_onTerminalOutput]/[_flushInput]).
@@ -1261,8 +1607,21 @@ class TerminalSession extends ChangeNotifier {
   ///
   /// The caller must check [MachineState.terminalPasteRawAvailable] first: an older CLI does not know
   /// this binary kind at all, so sending it there would silently go nowhere.
-  Future<bool> pasteText(String text) async {
-    if (!acceptsInput) return false;
+  Future<bool> pasteText(String text) =>
+      _pasteAs(text, TerminalBinaryKind.paste);
+
+  /// What the app pastes into the prompt itself (a dropped file's path, the space after a file it attached), not a
+  /// person. On a computer that reads marks ([marksPutsAvailable]) it is one [TerminalBinaryKind.appPaste] frame, so the
+  /// computer records it as this app's put (#6217). Elsewhere it is [pasteText], as before.
+  Future<bool> appPaste(String text) => marksPutsAvailable()
+      ? _pasteAs(text, TerminalBinaryKind.appPaste)
+      : pasteText(text);
+
+  Future<bool> _pasteAs(String text, TerminalBinaryKind kind) async {
+    if (!acceptsInput) {
+      _noteNotSent(text);
+      return false;
+    }
     // Forwarded verbatim, including a stray 0x03 — same as _onTerminalOutput/sendComposerText.
     if (text.isEmpty) return false;
     final currentStreamId = streamId;
@@ -1275,7 +1634,7 @@ class TerminalSession extends ChangeNotifier {
     }
     final generation = _generation;
     final frame = TerminalBinaryFrame(
-      kind: TerminalBinaryKind.paste,
+      kind: kind,
       streamId: currentStreamId,
       // Unused server-side (a paste is one self-contained unit, not part of the ordered keystroke
       // stream `input`'s seq guards) — kept at 0 rather than threading a second counter for a field
@@ -1284,12 +1643,19 @@ class TerminalSession extends ChangeNotifier {
       bytes: bytes,
       compressed: false,
     );
-    _pasteSentLast = true;
-    final sent = await sendBinary(frame);
-    if (!sent && _isCurrent(generation)) {
-      transportLost('Terminal paste was not sent');
-    }
-    return sent;
+    // Now, as Enter clears it now: the paste itself may leave later.
+    _attached = true;
+    return _inOrder(() async {
+      _pasteSentLast = true;
+      final sent = await sendBinary(frame);
+      if (sent) {
+        _noteSent(text);
+      } else if (_isCurrent(generation)) {
+        transportLost('Terminal paste was not sent');
+        _noteNotSent(text);
+      }
+      return sent;
+    });
   }
 
   /// A clipboard IMAGE paste (raw PNG bytes) made directly into this pane, sent as a chunked
@@ -1300,14 +1666,21 @@ class TerminalSession extends ChangeNotifier {
   /// The caller must check [MachineState.terminalImagePasteAvailable] first, same reason
   /// [pasteText] checks `terminalPasteRawAvailable`: an older CLI does not know this binary kind
   /// at all, so sending it there would silently go nowhere.
-  Future<bool> pasteImage(Uint8List pngBytes) async {
+  ///
+  /// [app]: the app puts it itself (a picture dropped on the pane, or pasted in the message line), not a person's paste
+  /// in the terminal: marked where the computer reads marks ([marksPutsAvailable]).
+  Future<bool> pasteImage(Uint8List pngBytes, {bool app = false}) async {
     if (pngBytes.isEmpty) return false;
-    return _uploadBytes(
+    final pasted = await _uploadBytes(
       uploadKind: 'image',
       filename: null,
       bytes: pngBytes,
       binaryKind: TerminalBinaryKind.imagePaste,
+      app: app,
     );
+    if (pasted) _attached = true;
+    if (pasted) _endNotSent();
+    return pasted;
   }
 
   /// A dropped (non-image) FILE — sent as a chunked upload (see [_uploadBytes]) so the daemon can
@@ -1324,20 +1697,35 @@ class TerminalSession extends ChangeNotifier {
   /// computer is the person's own, and a dropped file's name (`XFile.name`)
   /// is split on this host's separator alone, so a path written the other
   /// way would arrive whole.
-  Future<bool> pasteFile(String filename, Uint8List content) async {
+  ///
+  /// [app]: as for [pasteImage], a file the app puts itself (one dropped, or attached to a new agent).
+  Future<bool> pasteFile(
+    String filename,
+    Uint8List content, {
+    bool app = false,
+  }) async {
     final name = p.windows.basename(filename);
     if (name.isEmpty || content.isEmpty) return false;
-    return _uploadBytes(
+    final pasted = await _uploadBytes(
       uploadKind: 'file',
       filename: name,
       bytes: content,
       binaryKind: TerminalBinaryKind.pasteFile,
+      app: app,
     );
+    if (pasted) _attached = true;
+    if (pasted) _endNotSent();
+    return pasted;
   }
 
   /// Cancels whatever image/file upload is currently in flight on this pane, if any — the user's
   /// own Cancel affordance on the upload-progress overlay. A no-op if nothing is uploading.
   Future<void> cancelUpload() async {
+    _slowPicture = null;
+    if (_readingPaste case final paste? when paste.picture != null) {
+      paste.dropped = true;
+      _letGo(paste, pasted: false, again: true);
+    }
     final upload = _activeUpload;
     final currentStreamId = streamId;
     if (upload == null) return;
@@ -1376,6 +1764,7 @@ class TerminalSession extends ChangeNotifier {
     required String? filename,
     required Uint8List bytes,
     required TerminalBinaryKind binaryKind,
+    required bool app,
   }) async {
     if (!acceptsInput) return false;
     if (_activeUpload != null) return false;
@@ -1411,6 +1800,8 @@ class TerminalSession extends ChangeNotifier {
         'uploadKind': uploadKind,
         'totalBytes': bytes.length,
         'filename': ?filename,
+        // The app's own put, once pasted (#6217).
+        if (app && marksPutsAvailable()) 'put': 'app',
       });
       if (!current()) return false;
       if (!sentBegin) {
@@ -1533,8 +1924,148 @@ class TerminalSession extends ChangeNotifier {
           data.startsWith('\x1b[') &&
           data.endsWith('M'));
 
+  /// How many input frames are on their way to the daemon, on the connection
+  /// [_inputSendsOf]: one that was made again starts from none.
+  int _inputSendsUnderWay = 0;
+  int _inputSendsOf = -1;
+
+  /// The motion report of a drag that waits for them (#6037): the newest
+  /// only, so a slow connection holds one at most between any two other
+  /// inputs.
+  String? _waitingMotion;
+
+  /// A key or a paste the person made while this terminal could not send it: its link was down, or it was reopening.
+  /// Nothing typed then is kept or sent later, since a question may have opened meanwhile and a held Enter would answer
+  /// it (#6196); the pane says Not sent, once, until the next key that is sent.
+  bool get inputNotSent => _inputNotSent;
+  bool _inputNotSent = false;
+
+  /// When the first key of this gap was not sent; the gap's measure line is written when the terminal is back.
+  DateTime? _notSentSince;
+
+  /// A click or a focus change is the terminal's own report, not something the person typed.
+  bool _isKey(String data) =>
+      data.isNotEmpty &&
+      !_isMouseReport(data) &&
+      data != '\x1b[I' &&
+      data != '\x1b[O';
+
+  void _noteNotSent(String data) {
+    if (_inputNotSent || readOnly || watching || _drawing || !_isKey(data)) {
+      return;
+    }
+    final gap = switch (status) {
+      TerminalSessionStatus.opening ||
+      TerminalSessionStatus.resyncing ||
+      TerminalSessionStatus.error => true,
+      _ => false,
+    };
+    if (!gap) return;
+    _inputNotSent = true;
+    _notSentSince ??= _now();
+    notifyListeners();
+  }
+
+  static String _typed(List<int> bytes) =>
+      utf8.decode(bytes, allowMalformed: true);
+
+  void _noteSent(String data) {
+    if (_isKey(data)) _endNotSent();
+  }
+
+  /// Something of the person's went: a key, a paste, a message, a file. Not sent is over.
+  void _endNotSent() {
+    if (!_inputNotSent) return;
+    _inputNotSent = false;
+    notifyListeners();
+  }
+
+  /// One line per gap in which something typed was not sent: how long until the terminal was back. No content, no id.
+  void _noteGapEnded() {
+    final since = _notSentSince;
+    if (since == null) return;
+    _notSentSince = null;
+    appLog.info(
+      'terminal',
+      'keys not sent in a gap: back ${_now().difference(since).inMilliseconds} ms after the first',
+    );
+  }
+
   void _onTerminalOutput(String data) {
-    if (!acceptsInput || data.isEmpty) return;
+    if (!acceptsInput || data.isEmpty) {
+      _noteNotSent(data);
+      return;
+    }
+    final reading = _readingPaste;
+    // Esc and Ctrl-C drop whatever waits, a slow picture and a paste behind it alike, and that is said once.
+    final dropping = !_drawing && _interrupts.contains(data)
+        ? [?reading, ?_slowPicture]
+        : const <_ReadingPaste>[];
+    // What the terminal itself answers a program while it draws is no key.
+    if (reading != null && !_drawing) {
+      if (!_interrupts.contains(data)) {
+        reading.waiting.add((
+          ends: _endsLine.hasMatch(data),
+          again: false,
+          go: (goes) {
+            if (goes) {
+              _onTerminalOutput(data);
+            } else {
+              // After the stream's end is known, if that is why.
+              scheduleMicrotask(() {
+                if (!_disposed) _noteNotSent(data);
+              });
+            }
+          },
+        ));
+        return;
+      }
+      // The person drops the paste they made: what came before the first Enter goes without it.
+      reading.dropped = true;
+      _letGo(reading, pasted: false);
+      if (reading.picture != null) unawaited(cancelUpload());
+    }
+    if (_slowPicture != null && !_drawing) {
+      if (_interrupts.contains(data)) {
+        unawaited(cancelUpload());
+      } else if (_endsLine.hasMatch(data) && _keptBack()) {
+        return;
+      }
+    }
+    _tellDropped(dropping);
+    _noteSent(data);
+    _onThisConnection();
+    // A press, a release and a key are never dropped and never overtaken: the
+    // motion that waited goes first.
+    if (MouseReporter.isMotion(data) && _inputSendsUnderWay > 0) {
+      _waitingMotion = data;
+      return;
+    }
+    _sendWaitingMotion();
+    _takeInput(data);
+  }
+
+  /// What waited for another connection's sends waits no more: its frames
+  /// never say that they arrived.
+  void _onThisConnection() {
+    if (_inputSendsOf == _generation) return;
+    _inputSendsOf = _generation;
+    _inputSendsUnderWay = 0;
+    _waitingMotion = null;
+  }
+
+  void _sendWaitingMotion() {
+    final waited = _waitingMotion;
+    if (waited == null) return;
+    _waitingMotion = null;
+    _takeInput(waited);
+  }
+
+  void _takeInput(String data) {
+    if (data == '\r') {
+      _attached = false;
+      sent?.entered(machineId, agentId);
+    }
     final bytes = utf8.encode(data);
     final pasted = data.contains('\x1b[200~');
     final isBoundary =
@@ -1590,12 +2121,61 @@ class TerminalSession extends ChangeNotifier {
     _inputTimer?.cancel();
     _inputTimer = null;
     if (!acceptsInput || _inputBytes.isEmpty) {
+      // Typed while it could, framed once it couldn't: not sent either.
+      if (_inputBytes.isNotEmpty) _noteNotSent(_typed(_inputBytes));
       _inputBytes.clear();
       return;
     }
     final bytes = List<int>.from(_inputBytes);
     _inputBytes.clear();
-    final batch = _typing.framed();
+    await _sendKeys(bytes, TerminalBinaryKind.input, _typing.framed());
+  }
+
+  /// What the app types into the prompt itself (a dropped picture's Ctrl+V), not a person. On a computer that reads
+  /// marks ([marksPutsAvailable]) these are [TerminalBinaryKind.appInput] frames, so the computer records them as this
+  /// app's put (#6217); elsewhere typing's own. Either way in the same line of seqs as typing, behind whatever was typed
+  /// before them.
+  void appInput(List<int> bytes) {
+    if (!acceptsInput || bytes.isEmpty) return;
+    // Behind a paste that is being read, as a key typed waits ([_onTerminalOutput], #6256).
+    if (_readingPaste case final reading?) {
+      final typed = _typed(bytes);
+      reading.waiting.add((
+        ends: _endsLine.hasMatch(typed),
+        again: false,
+        go: (goes) {
+          if (goes) {
+            appInput(bytes);
+          } else {
+            scheduleMicrotask(() {
+              if (!_disposed) _noteNotSent(typed);
+            });
+          }
+        },
+      ));
+      return;
+    }
+    // As for a key typed ([_onTerminalOutput]): what was not sent is over, and a motion that waited goes first.
+    _noteSent(_typed(bytes));
+    _onThisConnection();
+    _sendWaitingMotion();
+    unawaited(_flushInput());
+    final kind = marksPutsAvailable()
+        ? TerminalBinaryKind.appInput
+        : TerminalBinaryKind.input;
+    for (var at = 0; at < bytes.length; at += kInputFrameMaxBytes) {
+      final end = min(at + kInputFrameMaxBytes, bytes.length);
+      unawaited(_sendKeys(bytes.sublist(at, end), kind, null));
+    }
+  }
+
+  /// [bytes], at most one frame's, sent as [kind] on the tail every key goes out on, numbered there. [batch]: the typed
+  /// keys they carry, timed as they go.
+  Future<void> _sendKeys(
+    List<int> bytes,
+    TerminalBinaryKind kind,
+    TypingBatch? batch,
+  ) async {
     _lastInputFlushAt = inputClockForTest();
     final currentStreamId = streamId;
     if (currentStreamId == null) return;
@@ -1604,6 +2184,7 @@ class TerminalSession extends ChangeNotifier {
       if (!_isCurrent(generation) ||
           !acceptsInput ||
           streamId != currentStreamId) {
+        if (_isCurrent(generation)) _noteNotSent(_typed(bytes));
         return;
       }
       // Numbered HERE, on the tail, not when the flush was asked for. A frame
@@ -1614,7 +2195,7 @@ class TerminalSession extends ChangeNotifier {
       // tail runs one closure at a time, which is what keeps the numbers in
       // order.
       final frame = TerminalBinaryFrame(
-        kind: TerminalBinaryKind.input,
+        kind: kind,
         streamId: currentStreamId,
         seq: _inputSeq++,
         bytes: Uint8List.fromList(bytes),
@@ -1635,13 +2216,24 @@ class TerminalSession extends ChangeNotifier {
       if (!_isCurrent(generation)) return;
       if (!sent) {
         transportLost('Terminal input was not sent');
+        _noteNotSent(_typed(bytes));
         return;
       }
       _inputUnansweredSince ??= sendStartedAt;
     });
-    _inputSendTail = queued.catchError((_) {
-      if (_isCurrent(generation)) transportLost('Terminal input was not sent');
-    });
+    _onThisConnection();
+    _inputSendsUnderWay++;
+    _inputSendTail = queued
+        .catchError((_) {
+          if (_isCurrent(generation)) {
+            transportLost('Terminal input was not sent');
+          }
+        })
+        .whenComplete(() {
+          if (!_isCurrent(generation) || _inputSendsOf != generation) return;
+          // The connection has caught up: the motion that waited goes now.
+          if (--_inputSendsUnderWay == 0 && acceptsInput) _sendWaitingMotion();
+        });
     await _inputSendTail;
   }
 
@@ -1973,6 +2565,9 @@ class TerminalSession extends ChangeNotifier {
     if (previousStream != null) {
       unawaited(send('terminal_close', {'streamId': previousStream}));
     }
+    // No person asked for this open, so it is nobody's arrival. See
+    // [armArrival].
+    _arrival = false;
     await _open(
       initialCols: cols,
       initialRows: rows,
@@ -1990,10 +2585,11 @@ class TerminalSession extends ChangeNotifier {
     _inputBytes.clear();
     _inputUnansweredSince = null;
     _typing.reset();
-    streamId = null;
-    heldBy = null;
-    linkMode = null;
+    _endStream();
     status = TerminalSessionStatus.closed;
+    // Closed by the person: its gap is over with nothing to say, and is no part of a later one.
+    _inputNotSent = false;
+    _notSentSince = null;
     _abortActiveUpload();
     notifyListeners();
     if (closingStream != null) {
@@ -2022,8 +2618,7 @@ class TerminalSession extends ChangeNotifier {
     _generation++;
     _cancelTimers();
     _inputBytes.clear();
-    streamId = null;
-    linkMode = null;
+    _endStream();
     status = TerminalSessionStatus.error;
     errorCode = disconnectedCode;
     errorMessage = message;
@@ -2045,13 +2640,27 @@ class TerminalSession extends ChangeNotifier {
     _generation++;
     _cancelTimers();
     _inputBytes.clear();
-    streamId = null;
-    linkMode = null;
+    _endStream();
     status = TerminalSessionStatus.error;
     errorCode = code;
     errorMessage = message;
     _abortActiveUpload();
     notifyListeners();
+  }
+
+  /// Forgets what described the stream that just ended, on every way one ends:
+  /// nobody watches a stream that is gone. Left standing, [watching] outlived
+  /// it, and a closed pane a guest held read as a watcher held by nobody's
+  /// guest: a pick, a click in another pane or a tab switched to took the
+  /// terminal from her (#5348). Only the next open can say who holds it now.
+  void _endStream() {
+    _drop(_readingPaste);
+    _slowPicture = null;
+    streamId = null;
+    linkMode = null;
+    watching = false;
+    heldBy = null;
+    holderLeft = false;
   }
 
   /// A safety net for any path that resets the stream (transport loss, a real failure) while an
@@ -2095,6 +2704,8 @@ class TerminalSession extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _generation++;
+    _drop(_readingPaste);
+    _slowPicture = null;
     _cancelTimers();
     _typing.reset();
     _remoteCursorVisible.dispose();

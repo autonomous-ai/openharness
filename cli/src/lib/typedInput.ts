@@ -35,9 +35,9 @@ function sequenceEnd(bytes: Uint8Array, i: number): number {
   }
   // SS3 (`ESC O A`, an arrow key in application mode): one byte after it.
   if (kind === 0x4f) return i + 3
-  // Alt with a letter or a digit is typing: the letter is read next, as is a second ESC (Alt with an arrow key). Any
-  // other pair is the terminal's.
-  return isAlnum(kind) || kind === ESC ? i + 1 : i + 2
+  // Alt with a letter, a digit or Backspace is typing: that key is read next, as is a second ESC (Alt with an arrow key).
+  // Any other pair is the terminal's.
+  return isAlnum(kind) || kind === 0x7f || kind === ESC ? i + 1 : i + 2
 }
 
 /**
@@ -49,6 +49,18 @@ export function typedByPerson(bytes: Uint8Array): boolean {
   for (let i = 0; i < bytes.length;) {
     if (bytes[i] !== ESC) return true
     i = sequenceEnd(bytes, i)
+  }
+  return false
+}
+
+/** Whether [bytes], nothing the person typed ([typedByPerson]), hold an arrow up, down or right: it may bring an earlier prompt or
+ *  a suggestion into an engine's box, or only move or scroll. */
+export function holdsArrow(bytes: Uint8Array): boolean {
+  for (let i = 0; i < bytes.length;) {
+    if (bytes[i] !== ESC) { i++; continue }
+    const end = sequenceEnd(bytes, i), last = bytes[end - 1]
+    if ((bytes[i + 1] === 0x5b || bytes[i + 1] === 0x4f) && end <= bytes.length && last >= 0x41 && last <= 0x43 && bytes[i + 2] !== 0x4d) return true
+    i = end
   }
   return false
 }

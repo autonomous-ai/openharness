@@ -61,6 +61,27 @@ void main() {
     }
   });
 
+  test('what it asks of a computer\'s accounts is always sealed', () async {
+    final session = await _session({});
+    for (final type in [
+      'accounts_list',
+      'accounts_update',
+      'accounts_add',
+      'accounts_remove',
+      'accounts_choices',
+      'accounts_switch',
+      'claude_profiles_list',
+      'claude_profile_link',
+      'engine_sign_in',
+    ]) {
+      final out = session.wrapOutgoing({
+        'type': type,
+        'payload': {'requestId': 'r'},
+      });
+      expect(isWrapped(out['payload']), isTrue, reason: type);
+    }
+  });
+
   final install = {
     'type': 'dsh_install',
     'payload': {'requestId': 'r', 'url': 'https://example.invalid/h.git'},

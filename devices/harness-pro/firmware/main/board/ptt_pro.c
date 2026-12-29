@@ -6,6 +6,7 @@
 #include "ptt_pro.h"
 
 #include "board_pins.h"
+#include "cable/cable_link.h"
 #include "pro_button_filter.h"
 #include "task_stacks.h"
 
@@ -40,6 +41,7 @@ static void ptt_task(void *arg)
         .intr_type = GPIO_INTR_DISABLE,
     };
     ESP_ERROR_CHECK(gpio_config(&cfg));
+    cable_link_sender(CABLE_SENDER_BUTTON);   /* a press's sends are timed on the alive line (#5475) */
 
     bool was_down = false;
     int64_t pressed_at = 0;

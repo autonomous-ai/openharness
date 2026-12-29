@@ -12,6 +12,7 @@ import { SessionCheckpointStore } from './sessionCheckpoint.js'
 import { PurgeAgentService, inspectNativeHistory, eraseNativeHistory, sessionDataBytes, type PurgeDeps, type PurgeRequest } from './purgeAgentService.js'
 import { builtinSqlite, closeSqliteHandles, type DatabaseLike } from './sqliteBuiltin.js'
 import type { StopAgentOptions } from './stopAgentService.js'
+import * as secureState from './secureState.js'
 import * as worktrees from './worktreeDeletion.js'
 import { WORKSPACES_OFF } from '../core/api.js'
 import { env } from '../config/env.js'
@@ -162,6 +163,17 @@ describe('selected session and worktree cleanup', () => {
     expect(await service.request({ ...target, mode: 'delete', reviewId: String(plan.reviewId), choices: choices(false, true), path: tree.path })).toMatchObject({ deleted: true, historyKept: true })
     expect(existsSync(originalPath)).toBe(true)
   })
+  // A Delete that keeps the conversation leaves its record, home and conversation as they were: an account removed takes it
+  // to System default like any other stopped one (#5895; lifecycle.spec.ts `agent_saved_home`, kept out of this spec, which
+  // windows.yml runs).
+  it('keeps the record of one whose conversation is kept, with its home and conversation', async () => {
+    const tree = treeReview()
+    vi.spyOn(worktrees, 'inspectWorktree').mockResolvedValue(tree)
+    vi.spyOn(worktrees, 'removeReviewedWorktree').mockResolvedValue()
+    const plan = await service.request({ ...target, mode: 'inspect', includeWorktree: true })
+    expect(await service.request({ ...target, mode: 'delete', reviewId: String(plan.reviewId), choices: choices(false, true), path: tree.path })).toMatchObject({ deleted: true, historyKept: true })
+    expect(stopped.get(session.agentId)).toMatchObject({ codexHome: session.codexHome, transcriptPath: session.transcriptPath })
+  })
   // A worktree's removal is git's, in the workspaces service: asked again before the stop, the harness's first step that
   // cannot be undone, so a delete it cannot finish leaves the harness running and every file where it was.
   it.each(['workspaces down', 'the worktree changed'])('refuses a delete before the stop when %s since the review', async (since) => {
@@ -219,6 +231,19 @@ it('previews without stopping, then deletes only reviewed history and checkpoint
   expect(await remove(plan.reviewId)).toHaveProperty('error')
   expect(stop).toHaveBeenCalledOnce()
 })
+// The size is asked for every harness each minute, and the folder keeps a checkpoint of each one ever closed.
+it('sizes a harness by its own checkpoint alone, and reads no other', async () => {
+  const another = { ...session, agentId: 'another-agent' }
+  await checkpoints.save(another)
+  await checkpoints.save(session)
+  const { sessionBytes } = await review(), manifest = (s: RegisteredSession) => checkpoints.deletionFiles(s).at(-1)
+  const own = manifest(session), others = manifest(another), read = vi.spyOn(secureState, 'readPrivateStateFile')
+  expect(await sessionDataBytes(session, new SessionCheckpointStore(join(root, 'checkpoints')))).toBe(sessionBytes)
+  const paths = read.mock.calls.map(([path]) => path)
+  expect(paths).toContain(own)
+  expect(paths).not.toContain(others)
+})
+
 describe('every record of a harness', () => {
   const KEPT = { what: 'engine-store', reason: "OpenClaw's store is kept: delete its session with OpenClaw." }
 

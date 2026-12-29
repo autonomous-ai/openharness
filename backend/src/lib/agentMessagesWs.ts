@@ -19,6 +19,7 @@ import { trackSocketLiveness } from './hub.js'
 import { createOrderedInbox } from './orderedInbox.js'
 import { declaredKind, trackSocket } from './wsAttribution.js'
 import { markCpuKind } from './selfProfile.js'
+import { parseFrame } from './wsFrame.js'
 
 const wss = createWss(WS_LIMITS.agentMessages, { echoFirstProtocol: true })
 /** The daemons' one ceiling for a shared tab's frame (cli lib/e2ee/tabSession.ts `SHARED_TAB_FRAME_MAX`). */
@@ -90,9 +91,8 @@ async function attach(ws: WebSocket, userId: string, share: string, machine: str
   let windowStart = Date.now(), count = 0
   const inbox = createOrderedInbox<RawData>(async (raw) => {
     if (closed) return
-    let frame: { type?: string; to?: unknown; payload?: unknown }
-    try { frame = JSON.parse(raw.toString()) } catch { ws.close(1008, 'Invalid shared tab message'); return }
-    if (frame.type !== 'amsg_frame' || typeof frame.to !== 'string' || !frame.to || frame.to.length > 128
+    const frame = parseFrame<{ type?: string; to?: unknown; payload?: unknown }>(raw, 'agent-messages')
+    if (!frame || frame.type !== 'amsg_frame' || typeof frame.to !== 'string' || !frame.to || frame.to.length > 128
       || !frame.payload || typeof frame.payload !== 'object') { ws.close(1008, 'Invalid shared tab message'); return }
     const delivered = await publishTabRelay(share, frame.to, { from: { machineId: machine, userId }, payload: frame.payload })
     if (!delivered) send({ type: 'amsg_undeliverable', to: frame.to })

@@ -70,6 +70,7 @@ const code = {
   KiloReader: class extends FakeReader { constructor(opts: never) { super(opts); readers.push(this) } },
   HermesReader: class extends FakeReader { constructor(opts: never) { super(opts); readers.push(this) } },
   DevinReader: class extends FakeReader { constructor(opts: never) { super(opts); readers.push(this) } },
+  waitingCommands: async (path: string, id: string, rows: number | null) => [`${path} ${id} ${rows}`],
   loadCursorPendingTasks: async () => [], removeCursorPendingTasks: async () => {},
 }
 
@@ -101,6 +102,19 @@ function setup(over: { waitMs?: number; answerBytes?: number; dataDir?: string; 
 }
 
 describe('the other engines\' live streams, in their worker', () => {
+  it('says which commands wait in the session a stream follows', async () => {
+    const run = setup()
+    const path = join(mkdtempSync(join(tmpdir(), 'agy-waits-')), 'x.jsonl')
+    writeFileSync(path, '')
+    await run.open('t', 'agy', path)
+    expect((await run.ask(STREAM_OP, { op: 'waiting', token: 't', rows: 24 })).answer).toMatchObject({ waiting: [`${path} s-t 24`], frames: [] })
+    // A core of an older build says no height, and nothing else is one.
+    for (const rows of [undefined, null, '24']) {
+      expect((await run.ask(STREAM_OP, { op: 'waiting', token: 't', rows })).answer).toMatchObject({ waiting: [`${path} s-t null`] })
+    }
+    expect(await run.ask(STREAM_OP, { op: 'waiting', token: 'nobody' })).toMatchObject({ error: 'ENGINE_STREAM_GONE' })
+  })
+
   it('answers only the core\'s own call, and checks what it is sent', async () => {
     const run = setup()
     for (const type of [STREAM_OPEN, STREAM_OP, STREAMS_WAIT]) {
@@ -145,6 +159,19 @@ describe('the other engines\' live streams, in their worker', () => {
       events: [{ type: 'text_delta', payload: { content: 'hi' } }] })] }])
     // Acknowledged, it is not sent again; the wait then holds until its own end.
     expect((await run.ask(STREAMS_WAIT, { acks: { t1: 1 } })).answer).toEqual({ pages: [], lost: [] })
+  })
+
+  // By each engine's own code: a Stop presses its one Ctrl-C by this (#6216).
+  it.each([
+    ['cursor', [{ role: 'user', message: { content: [{ type: 'text', text: 'go' }] } }, { role: 'assistant', message: { content: [{ type: 'text', text: 'on it' }] } }]],
+    ['copilot', [{ type: 'user.message', data: { content: 'go' } }, { type: 'assistant.turn_start', data: {} }, { type: 'tool.execution_start', data: { toolCallId: 'c1', toolName: 'bash' } }]],
+    ['muse', [{ record_type: 'event', payload: { kind: 'run', event: { kind: 'started', prompt: 'go' } } }]],
+  ])('%s: a turn running when its transcript is first read is open, and its start is told', async (engine, records) => {
+    const streams = createOtherStreams({ watcher: setup().watcher as never, warn: vi.fn(), log: vi.fn(), dataDir: '/no/such/data' })
+    const answer = await streams.open({ token: 't', live: false, held: false,
+      session: { agentId: 'a', sessionId: 's', engine, transcriptPath: file(records), store: null } } as never)
+    expect(answer).toMatchObject({ historyTurnOpen: true, turn: { turnOpen: true }, lastStarted: { type: 'turn_started', payload: { userMessage: 'go' } } })
+    streams.clear()
   })
 
   it.each(['forget', 'clear', 'request'])('does not finish a worker open after %s while its engine loads', async (change) => {
@@ -894,6 +921,18 @@ describe('the other engines\' live streams, in their worker', () => {
     expect(run.watcher.removeSession).toHaveBeenCalledWith('s-t1')
   })
 
+  // #6170: Command Code's failed turn ends in the same read as its error row: that end says it failed.
+  it('ends a Command Code turn its run error closed as failed, and a plain one as before', async () => {
+    const run = setup()
+    await run.open('t1', 'commandcode', file([]))
+    const ended = { type: 'turn_ended', payload: {} }
+    run.listeners.get('line')!({ sessionId: 's-t1', engine: 'commandcode', text: JSON.stringify({ events: [ended] }) })
+    run.listeners.get('line')!({ sessionId: 's-t1', engine: 'commandcode', text: JSON.stringify({ events: [ended], failed: true }) })
+    const frames = (await run.ask(STREAMS_WAIT, { acks: {} })).answer.pages[0].frames
+    expect(frames.map((f: { events: LiveEvent[]; failure?: string }) => [f.events, f.failure]))
+      .toEqual([[[ended], undefined], [[{ type: 'turn_ended', payload: { error: true } }], 'Error: 500']])
+  })
+
   it('reads a store through its reader, polls it on a drain, and says a Devin turn its provider ended', async () => {
     const run = setup()
     hydrate.open = true
@@ -904,7 +943,7 @@ describe('the other engines\' live streams, in their worker', () => {
     await run.open('t2', 'devin', null)
     readers[1].opts.onTurnAborted!('provider error')
     const frames = (await run.ask(STREAMS_WAIT, { acks: { t1: 1 } })).answer.pages[0].frames
-    expect(frames.at(-1)).toMatchObject({ failure: 'provider error', events: [{ type: 'turn_ended', payload: {} }] })
+    expect(frames.at(-1)).toMatchObject({ failure: 'provider error', events: [{ type: 'turn_ended', payload: { error: true } }] })
     expect((await run.ask(STREAM_OP, { op: 'close', token: 't1' })).answer).toMatchObject({ closed: true, events: [], turn: { turnOpen: false } })
   })
 

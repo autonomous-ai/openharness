@@ -11,7 +11,6 @@ import 'package:harness/core/models.dart';
 import 'package:harness/core/dsh_catalog.dart';
 import 'package:harness/core/local_key_value_store.dart';
 import 'package:harness/core/project_folder.dart';
-import 'package:harness/core/repository_clone.dart';
 import 'package:harness/state/new_harness.dart';
 import 'package:harness/state/swarm_navigation.dart';
 import 'package:harness/state/swarm_search.dart';
@@ -20,6 +19,7 @@ import 'package:harness/ws/ws_conn.dart';
 import 'package:path/path.dart' as p;
 
 import 'support/mixed_agents.dart';
+import 'support/no_accounts.dart';
 import 'swarm_interactions_test.dart' show chord;
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show createApp;
@@ -62,6 +62,7 @@ class _Connection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     if (type == 'engines_probe') return {'engines': []};
     if (type == 'dsh_list') return {'dsh': []};
     if (type == 'fs_list_dir') return {};
@@ -179,7 +180,7 @@ void main() {
     await expectLater(
       request.prepareLocal(projectHome: root.path),
       throwsA(
-        isA<RepositoryCloneException>().having(
+        isA<ProjectFolderException>().having(
           (error) => error.message,
           'message',
           contains('already exists'),
@@ -382,6 +383,7 @@ void main() {
     void onListing() {
       if (!box.listing && !listed.isCompleted) listed.complete();
     }
+
     box.addListener(onListing);
     box.setQuery('~/au');
     // Wait for the disk listing, rather than a host-dependent isolate delay.
@@ -756,6 +758,7 @@ void main() {
     void onListing() {
       if (!box.listing && !listed.isCompleted) listed.complete();
     }
+
     box.addListener(onListing);
     box.setQuery('~/auth');
     await listed.future.timeout(const Duration(seconds: 3));

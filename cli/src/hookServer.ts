@@ -10,6 +10,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { admitHook, hooksFor, startsNewConversation } from './engines/hooks.js'
 import { HERMES_HOMES, HERMES_SESSION_PANE, HERMES_SOURCE } from './engines/hermes/contract.js'
+import { isSubagentId, runningList, type RunningList } from './engines/kit/runningSubagents.js'
 import { readStorePool } from './engines/kit/storePool.js'
 import { homeIsAbsolute } from './engines/kit/homeAdoption.js'
 import { isInteractiveSource, rowSessionSource, storeSourceQuery } from './engines/kit/storeSource.js'
@@ -20,11 +21,14 @@ import { paneReadIdentity } from './core/transcripts/readIdentity.js'
 import { processIdentityKey } from './lib/terminalRuntime.js'
 import { isRecentlyDeleted } from './lib/deletedSessions.js'
 import { startMarkerMs } from './lib/processProof.js'
-import { registry, type RegisterInput, type RegisteredSession } from './lib/registry.js'
+import { registry, rowInHomeOf, type RegisterInput, type RegisteredSession } from './lib/registry.js'
 import { codeOrLength, errorKind, hashOf, sid } from './lib/log.js'
+import { utf8Bytes } from './lib/sqlitePage.js'
 import type { HookQuestion } from './lib/questionController.js'
 import { VERSION } from './version.js'
 import { env } from './config/env.js'
+import { plainPath } from './config/localPath.js'
+import { hostPlatform } from './engines/kit/windowsFiles.js'
 import { hookCredentialMatches, loadOrCreateHookCredential, loadOrCreateHookToken } from './lib/hookAuth.js'
 import { peerIsThisAccount, type PeerAccount } from './lib/peerAccount.js'
 import { LOCAL_CREDENTIAL_REQUIRED, localCredentialMatches, PEER_LOOKUP_UNANSWERED, PEER_LOOKUP_UNANSWERED_MESSAGE } from './lib/localCredential.js'
@@ -134,9 +138,13 @@ export interface HookServerHandlers {
   onTurnStop?: (body: {
     sessionId: string
     status?: string
+    /** A Claude Code StopFailure's kind: one of CLAUDE_STOP_FAILURE_KINDS. */
+    reason?: string
     transcriptPath?: string
     /** When the engine ran the hook; absent from a hook client too old to say. */
     firedAt?: number
+    /** What runs as a Claude Code session stops. */
+    running?: RunningList
   }) => void
   /** The engine waits on the person: a permission, a question. */
   onPersonWait?: (body: { sessionId: string; firedAt?: number }) => void
@@ -144,8 +152,11 @@ export interface HookServerHandlers {
    *  dialog cut off on screen (lib/questionController.ts `joinHookQuestion`). None at the wait of a newer call, before
    *  its own come. */
   onHookQuestion?: (body: { sessionId: string; questions: HookQuestion[] }) => void
-  /** A subagent of the session started, or stopped, and when its engine ran the hook. */
-  onSubagent?: (body: { sessionId: string; started: boolean; firedAt?: number }) => void
+  /** The questions of a Codex session's call that asks without stopping its turn, as its PostToolUse hook masked and
+   *  bounded them, with the call's id (#5520). */
+  onQueuedQuestion?: (body: { sessionId: string; callId: string; questions: HookQuestion[] }) => void
+  /** A subagent of the session started, or stopped, which one, and when its engine ran the hook. */
+  onSubagent?: (body: { sessionId: string; started: boolean; subagentId?: string; firedAt?: number }) => void
   /** For the end-to-end suite only: how long a Stop hook is held before it is acted on, as the hook's own
    *  verification can take under load (`HARNESSD_TEST_STOP_HOOK_DELAY_MS`). */
   stopHookDelayMs?: number
@@ -224,6 +235,28 @@ export function hookFacts(req: Pick<http.IncomingMessage, 'headers'>, platform?:
   return facts
 }
 
+/**
+ * What a hook says of its session's subagents: a subagent hook which one, a Stop which run. In headers, as `hookFacts`,
+ * and checked here; one that is not what it should be is as if absent.
+ */
+function hookSubagents(req: Pick<http.IncomingMessage, 'headers'>): { subagentId?: string; running?: RunningList } {
+  const subagentId = req.headers['x-harness-hook-subagent']
+  let running: RunningList | undefined
+  try { running = runningList(JSON.parse(String(req.headers['x-harness-hook-running']))) } catch { /* None, or no JSON. */ }
+  return { ...(isSubagentId(subagentId) ? { subagentId } : {}), ...(running ? { running } : {}) }
+}
+
+/** A hook's body, as JSON.parse gives it (and throws), with a `\\?\X:\…` transcriptPath in its plain form. Real Codex
+ *  0.177.4 names a resumed rollout `\\?\C:\…`, and the admission refused it (#6111). Before every check, so each one,
+ *  the length limit too, runs on the one spelling that is stored. */
+function hookJson(text: string): unknown {
+  const body = JSON.parse(text) as unknown
+  if (body && typeof body === 'object' && 'transcriptPath' in body && typeof body.transcriptPath === 'string') {
+    body.transcriptPath = plainPath(body.transcriptPath, hostPlatform())
+  }
+  return body
+}
+
 function validHookBody(value: unknown): value is BoundHookBody {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const body = value as Record<string, unknown>
@@ -278,16 +311,18 @@ function validHookBody(value: unknown): value is BoundHookBody {
 }
 
 /**
- * How much of a Claude Code AskUserQuestion call `/api/hook/question` takes: at most 4 questions of at most 8 options,
- * a question of at most 2,000 UTF-16 units and a label of at most 200, as a JavaScript string counts them. Its body's
- * limit is what those can take (4 x (2,000 + 8 x 200) units at 3 bytes each is 43,200) and the fields that say who sent
- * it, far under a hook body's 256 KiB. hook/notify.mjs keeps a copy, which its spec holds equal: past a bound it sends
- * nothing, never a cut text that could pass for a whole one.
+ * How much of a Claude Code AskUserQuestion call, or a Codex call queued while it works, `/api/hook/question` takes: at
+ * most 4 questions of at most 8 options, a question of at most 2,000 UTF-16 units and a label of at most 200, as a
+ * JavaScript string counts them, and a Codex call's id of at most 128. Its body's limit is what those can take
+ * (4 x (2,000 + 8 x 200) units at 3 bytes each is 43,200) and the fields that say who sent it, far under a hook body's
+ * 256 KiB. hook/notify.mjs keeps a copy, which its spec holds equal: past a bound it sends nothing, never a cut text that
+ * could pass for a whole one.
  */
-export const HOOK_QUESTION_BOUNDS = { questions: 4, options: 8, question: 2000, label: 200, bodyBytes: 49152 } as const
+export const HOOK_QUESTION_BOUNDS = { questions: 4, options: 8, question: 2000, label: 200, callId: 128, bodyBytes: 49152 } as const
 
-/** A question post's fields: the wait's own that say who sent it, and the questions. No tool input, no prompt. */
-const HOOK_QUESTION_FIELDS = new Set(['engine', 'sessionId', 'tmuxPane', 'runtimeHints', 'callerPid', 'questions'])
+/** A question post's fields: the wait's own that say who sent it, a Codex call's id, and the questions. No tool input,
+ *  no prompt. */
+const HOOK_QUESTION_FIELDS = new Set(['engine', 'sessionId', 'tmuxPane', 'runtimeHints', 'callerPid', 'callId', 'questions'])
 
 /** A control character, C1 too, or half of a surrogate pair: no screen shows one, a terminal acts on U+009B as CSI, and
  *  the dial's JSON parser refuses a whole frame for a lone surrogate. */
@@ -301,15 +336,20 @@ function lineOfText(value: unknown, max: number): value is string {
 }
 
 /**
- * The one shape `/api/hook/question` takes, or null: a Claude Code session, the fields that prove who sent it, held to
- * a wait's rules, and its questions, each exactly `{ question, options }`. It is the core's one opening for what a
- * person is asked, so every field is typed and bounded and anything else is refused.
+ * The one shape `/api/hook/question` takes, or null: a Claude Code session, or a Codex session with the id of the call
+ * that asked (#5520), the fields that prove who sent it, held to a wait's rules, and its questions, each exactly
+ * `{ question, options }`. It is the core's one opening for what a person is asked, so every field is typed and bounded
+ * and anything else is refused.
  */
-function hookQuestionBody(value: unknown): { body: BoundHookBody; questions: HookQuestion[] } | null {
+function hookQuestionBody(value: unknown): { body: BoundHookBody; questions: HookQuestion[]; callId?: string } | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   if (Object.keys(value).some((field) => !HOOK_QUESTION_FIELDS.has(field))) return null
-  const { questions, ...body } = value as Record<string, unknown>
-  if (body.engine !== 'claude' || typeof body.sessionId !== 'string' || !body.sessionId || !validHookBody(body)) return null
+  const { questions, callId, ...body } = value as Record<string, unknown>
+  // Claude Code's call has no id here: its words follow its own wait. Codex's queued call has no wait, so its id is
+  // what keeps its questions apart.
+  const caller = body.engine === 'claude' ? callId === undefined
+    : body.engine === 'codex' && lineOfText(callId, HOOK_QUESTION_BOUNDS.callId)
+  if (!caller || typeof body.sessionId !== 'string' || !body.sessionId || !validHookBody(body)) return null
   if (!Array.isArray(questions) || questions.length < 1 || questions.length > HOOK_QUESTION_BOUNDS.questions) return null
   const taken: HookQuestion[] = []
   for (const entry of questions as unknown[]) {
@@ -321,7 +361,7 @@ function hookQuestionBody(value: unknown): { body: BoundHookBody; questions: Hoo
       || !options.every((label) => lineOfText(label, HOOK_QUESTION_BOUNDS.label))) return null
     taken.push({ question, options: options as string[] })
   }
-  return { body, questions: taken }
+  return typeof callId === 'string' ? { body, questions: taken, callId } : { body, questions: taken }
 }
 
 function readBody(req: http.IncomingMessage, maximum = MAX_HOOK_BODY_BYTES): Promise<string> {
@@ -402,9 +442,10 @@ function admissionProcessScope(session: RegisteredSession | undefined): string |
   return session.processIdentity ? processIdentityKey(session.engine, session.processIdentity) : session.agentId
 }
 
-/** A failed native correction is incomplete evidence, never the original announcement. */
+/** A failed native correction is incomplete evidence, never the original announcement. With a home pending the row knows a
+ *  file in each of its two homes: the announced path, written or not, says which of them the engine is in. */
 export function knownTranscriptFor(body: RegisterInput, agent: RegisteredSession | undefined): string | undefined {
-  return hooksFor(body.engine ?? 'claude')?.transcriptFor?.(body, agent) ?? body.transcriptPath
+  return hooksFor(body.engine ?? 'claude')?.transcriptFor?.(body, rowInHomeOf(agent, body.transcriptPath)) ?? body.transcriptPath
 }
 
 /** Read source evidence without binding. Unreadable stores never authorize a conversation. */
@@ -450,7 +491,7 @@ export function clientEnvPane(clientEnv: unknown): HookTerminalHint | null {
 async function hermesCreationPane(sessionId: string, capture?: (verify: () => void) => void): Promise<HookTerminalHint | null> {
   try {
     const found = await readStorePool(HERMES_HOMES, env.HERMES_HOME, {
-      sql: HERMES_SESSION_PANE.query, params: [HERMES_SESSION_PANE.key(sessionId), sessionId], maxRows: 1,
+      sql: () => HERMES_SESSION_PANE.query(utf8Bytes), params: [HERMES_SESSION_PANE.key(sessionId), sessionId], maxRows: 1,
       maxBuffer: HERMES_SESSION_PANE.maxBuffer, columns: ['id'], pointKey: 'id', capture,
     })
     return found.length === 1 ? clientEnvPane(found[0].row.client_env) : null
@@ -497,6 +538,11 @@ export interface HookServerOptions {
 /** Claude Code's own SessionEnd reasons, its hook input's `reason` (read from Claude Code 2.1.330): fixed words, logged as
  *  they are. Any other engine's reason is logged as a code or a length. */
 const SESSION_END_REASONS: readonly string[] = ['clear', 'resume', 'logout', 'prompt_input_exit', 'other']
+/** Claude Code's StopFailure kinds, its hook input's `error`, a closed set: fixed words, logged as they are.
+ *  hook/notify.mjs keeps a copy, which its spec holds equal, and sends any other as `unknown`. */
+export const CLAUDE_STOP_FAILURE_KINDS: readonly string[] = ['rate_limit', 'authentication_failed', 'oauth_org_not_allowed',
+  'account_on_hold', 'billing_error', 'invalid_request', 'model_not_found', 'server_error', 'max_output_tokens',
+  'cloud_credential_error', 'unknown']
 
 /** A session's follow-up hooks: each needs its session bound, and waits behind its session's admission until it is. */
 const FOLLOW_UP_ROUTES = new Map<string, WaitingRoute>([
@@ -587,7 +633,8 @@ export function startHookServer(
   }
   /** A follow-up hook bound to its session's process, and its effect: one code for a hook as it arrives and as it runs
    *  once its session's admission settled, with the time its engine ran it. */
-  const followUp = async (route: WaitingRoute, body: BoundHookBody, firedAt: number | undefined): Promise<{ status: number; body: unknown }> => {
+  const followUp = async (route: WaitingRoute, body: BoundHookBody, firedAt: number | undefined,
+    { subagentId, running }: ReturnType<typeof hookSubagents>): Promise<{ status: number; body: unknown }> => {
     const owner = await verifiedBoundMutation(body, handlers)
     if (!owner) return unbound(body.sessionId, route)
     const { sessionId } = owner
@@ -610,8 +657,10 @@ export function startHookServer(
         break
       case 'turn-stop': {
         const identity = paneReadIdentity(owner)
-        console.log(`[hooks] ${sid(sessionId)} turn-stop${body.status ? ` · status=${body.status}` : ''}`)
-        const stop = { sessionId, status: body.status, transcriptPath: body.transcriptPath, ...at }
+        // Claude Code's own kinds alone reach the core; any other text a hook sends, as `unknown`.
+        const reason = body.reason === undefined ? undefined : CLAUDE_STOP_FAILURE_KINDS.includes(body.reason) ? body.reason : 'unknown'
+        console.log(`[hooks] ${sid(sessionId)} turn-stop${body.status ? ` · status=${body.status}` : ''}${reason ? ` · reason=${reason}` : ''}`)
+        const stop = { sessionId, status: body.status, reason, transcriptPath: body.transcriptPath, ...at, ...(running ? { running } : {}) }
         if (handlers.stopHookDelayMs) setTimeout(() => {
           if (paneReadIdentity(registry.byAgent(owner.agentId)) === identity) handlers.onTurnStop?.(stop)
         }, handlers.stopHookDelayMs)
@@ -628,7 +677,8 @@ export function startHookServer(
         handlers.onPersonWait?.({ sessionId, ...at })
         break
       case 'subagent':
-        handlers.onSubagent?.({ sessionId, started: body.hookEvent === 'SubagentStart', ...at })
+        handlers.onSubagent?.({ sessionId, started: body.hookEvent === 'SubagentStart', ...at,
+          ...(subagentId ? { subagentId } : {}) })
         break
     }
     return { status: 200, body: { ok: true } }
@@ -746,7 +796,7 @@ export function startHookServer(
         if (!hookOk) { json(401, { error: 'UNAUTHORIZED' }); return }
         let body: BoundHookBody
         try {
-          const parsed = JSON.parse(await readBody(req)) as unknown
+          const parsed = hookJson(await readBody(req))
           if (!validHookBody(parsed)) { json(400, { error: 'invalid hook body' }); return }
           body = parsed
         } catch { json(400, { error: 'bad json' }); return }
@@ -1140,12 +1190,12 @@ export function startHookServer(
         let body: BoundHookBody, bytes: number
         try {
           const text = await readBody(req)
-          const parsed = JSON.parse(text) as unknown
+          const parsed = hookJson(text)
           if (!validHookBody(parsed) || FOLLOW_UP_TAKES[route]?.(parsed) === false) { json(400, { error: 'invalid hook body' }); return }
           body = parsed
           bytes = Buffer.byteLength(text)
         } catch { json(400, { error: 'bad json' }); return }
-        const firedAt = hookFiredAt(req)
+        const firedAt = hookFiredAt(req), subagents = hookSubagents(req)
         // The Stop a Cursor or Command Code registration carries keeps its registration's path, ahead of any wait.
         const delivery = route === 'turn-stop' ? req.headers['x-harness-hook-delivery-id'] : undefined
         if (typeof delivery === 'string') {
@@ -1164,17 +1214,18 @@ export function startHookServer(
         // a hook once. Bound or not, behind its session's hooks still waiting or running, which it would overtake.
         const { engine, sessionId } = body
         if (engine && sessionId && waits.hold(sessionKey(engine, sessionId), { route, sessionId, bytes,
-          bound: registry.bySession(sessionId)?.engine === engine, run: async () => { await followUp(route, body, firedAt) } })) {
+          bound: registry.bySession(sessionId)?.engine === engine, run: async () => { await followUp(route, body, firedAt, subagents) } })) {
           json(200, { pending: true }); return
         }
-        const reply = await followUp(route, body, firedAt)
+        const reply = await followUp(route, body, firedAt, subagents)
         json(reply.status, reply.body)
         return
       }
 
-      // The words of a Claude Code question cut off on screen (#4874). Not on the wait, which a daemon of an older build
-      // refuses with any input: the hook would lose the wait during an update, where this route's 404 costs it nothing.
-      // Not held behind its session's admission: unbound, it is refused and the dialog stays unannounced, as before.
+      // The words of a Claude Code question cut off on screen (#4874), and of a Codex call queued while it works (#5520).
+      // Not on the wait, which a daemon of an older build refuses with any input: the hook would lose the wait during an
+      // update, where this route's 404 costs it nothing. Not held behind its session's admission: unbound, it is refused
+      // and the question stays unannounced, as before.
       if (req.method === 'POST' && url === '/api/hook/question') {
         if (!hookOk) { json(401, { error: 'UNAUTHORIZED' }); return }
         // Each refusal named, never with the words, which are what the person is asked; a line each, as only a caller
@@ -1191,18 +1242,20 @@ export function startHookServer(
         const take = async (): Promise<{ status: number; body: unknown }> => {
           const owner = await verifiedBoundMutation(asked.body, handlers)
           if (!owner) return unbound(asked.body.sessionId, 'question')
-          handlers.onHookQuestion?.({ sessionId: owner.sessionId, questions: asked.questions })
+          if (asked.callId) handlers.onQueuedQuestion?.({ sessionId: owner.sessionId, callId: asked.callId, questions: asked.questions })
+          else handlers.onHookQuestion?.({ sessionId: owner.sessionId, questions: asked.questions })
           return { status: 200, body: { ok: true } }
         }
-        // The hook posts this once the daemon has the call's wait, which drops the last call's words when it runs: taken
-        // first, these went with them. That wait may still be in its handler (answered after the hook's 500 ms, a busy
-        // daemon still asking who sent it, hook/notify.mjs), found by the hook's delivery id, which both posts carry.
+        // A Claude Code post comes once the daemon has the call's wait, which drops the last call's words when it runs:
+        // taken first, these went with them. That wait may still be in its handler (answered after the hook's 500 ms, a
+        // busy daemon still asking who sent it, hook/notify.mjs), found by the hook's delivery id, which both posts
+        // carry. A Codex call queued while it works has no wait before it.
         const call = req.headers['x-harness-hook-delivery-id']
-        if (typeof call === 'string') await waitsRunning.get(call)
+        if (!asked.callId && typeof call === 'string') await waitsRunning.get(call)
         // Then behind its session's hooks still waiting or running, as a follow-up is: a held wait is answered before it
         // runs. Held as bound, so it never waits for an admission on its own.
         const sessionId = asked.body.sessionId!
-        if (waits.hold(sessionKey('claude', sessionId), { route: 'question', sessionId, bytes, bound: true,
+        if (waits.hold(sessionKey(asked.body.engine!, sessionId), { route: 'question', sessionId, bytes, bound: true,
           run: async () => { await take() } })) { json(200, { pending: true }); return }
         const reply = await take()
         json(reply.status, reply.body)
@@ -1213,7 +1266,7 @@ export function startHookServer(
         if (!hookOk) { json(401, { error: 'UNAUTHORIZED' }); return }
         let body: unknown
         // 4 KB: an event is a few ids and paths. Over the limit readBody gives '', which is not JSON.
-        try { body = JSON.parse(await readBody(req, 4096)) as unknown } catch { json(400, { error: 'bad json' }); return }
+        try { body = hookJson(await readBody(req, 4096)) } catch { json(400, { error: 'bad json' }); return }
         // A dropped event (rate limited, or the devices not there) is not the hook's error: it never retries.
         if (handlers.onObserved?.(body) === 'invalid') { json(400, { error: 'invalid observed body' }); return }
         json(200, { ok: true })

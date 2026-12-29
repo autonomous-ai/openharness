@@ -1,0 +1,30 @@
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:Read {"file_path":"/work/nb.ipynb"}[39m                                                            
+
+[49m  [38;5;248mRead [1m1[0m[38;5;248m[49m file[39m   
+
+[38;5;231m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mWorked for 0s · done 9:21 PM
+[39m                  
+[38;5;248m[48;5;236m❯ [38;5;231mDO:NotebookEdit {"notebook_path":"/work/nb.ipynb","cell_id":"c1","new_source":"print(2)"}[39m         
+
+[38;5;248m[49m●[39m [1mEdit Notebook[0m[39m[49m(nb.ipynb@c1)
+
+[38;5;153m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m [1m[38;5;153mEdit notebook[0m[39m[49m                                                                                      
+ [1m/work/nb.ipynb
+[0m[39m[49m [38;5;248mReplace cell contents for cell c1
+
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m [38;5;174m[48;5;52m 1 -[38;5;231mprint(1)                                                                                      
+[39m[49m [38;5;114m[48;5;22m 1 +[38;5;231mprint([48;5;28m2[48;5;22m)                                                                                      [39m[49m 
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m                                                                                                 
+ Do you want to make this edit to [1mnb.ipynb[0m[39m[49m?                                                       
+ [38;5;153m❯[39m [38;5;248m1. [38;5;153mYes
+[39m   [38;5;248m2. [39mYes, and switch to [1maccept edits (auto-approve file edits and common file commands)[0m[39m[49m for this 
+      session [1m(shift+tab)[0m[39m[49m                                                                           
+   [38;5;248m3. [39mNo                                                                                    
+
+ [38;5;248mtab to amend · esc to cancel[39m                       

@@ -163,7 +163,7 @@ class ListLayoutBench {
   /// Draws the tab for the first time, timed.
   Future<void> mount(WidgetTester tester) async {
     final watch = Stopwatch()..start();
-    final frame = _drawn(tester, fresh: true);
+    final frame = _drawn(fresh: true);
     await tester.pumpWidget(
       MaterialApp(
         debugShowCheckedModeBanner: false,
@@ -195,7 +195,7 @@ class ListLayoutBench {
       // The interval passes untimed: on the real display a pump given a
       // duration waits it out in real time before its frame.
       await tester.binding.delayed(listBenchBurstInterval);
-      final frame = _drawn(tester);
+      final frame = _drawn();
       final watch = Stopwatch()..start();
       await tester.pump();
       watch.stop();
@@ -215,9 +215,7 @@ class ListLayoutBench {
     if (!kDebugMode) return;
     for (var i = 0; i < frames; i++) {
       await burst();
-      outputWork.add(
-        await _counted(tester, () => tester.pump(listBenchBurstInterval)),
-      );
+      outputWork.add(await _counted(() => tester.pump(listBenchBurstInterval)));
     }
   }
 
@@ -240,7 +238,7 @@ class ListLayoutBench {
       }
       final resizes = resizesSent;
       final watch = Stopwatch()..start();
-      var frame = _drawn(tester);
+      var frame = _drawn();
       if (byKey) {
         // key() pumps the frame after the key.
         await key(tester, LogicalKeyboardKey.arrowDown, cmd: true);
@@ -256,7 +254,7 @@ class ListLayoutBench {
         if (frames == 5) {
           throw StateError('${target.agentId} was not painted after 5 frames');
         }
-        frame = _drawn(tester);
+        frame = _drawn();
         watch.start();
         await tester.pump();
         watch.stop();
@@ -381,34 +379,40 @@ class ListLayoutBench {
   /// its raster timing, and with [fresh] the work of a frame whose terminals
   /// are all new. Read in a post-frame callback added before the frame's own,
   /// so a terminal the panel resizes after the frame still counts as painted.
-  Future<({int number, TerminalWork? work})> _drawn(
-    WidgetTester tester, {
-    bool fresh = false,
-  }) {
+  /// A read that throws fails the frame's future, so the bench stops on the
+  /// error rather than waiting for a frame that never answers.
+  Future<({int number, TerminalWork? work})> _drawn({bool fresh = false}) {
     final drawn = Completer<({int number, TerminalWork? work})>();
-    SchedulerBinding.instance.addPostFrameCallback(
-      (_) => drawn.complete((
-        number: PlatformDispatcher.instance.frameData.frameNumber,
-        work: fresh ? _fresh(tester) : null,
-      )),
-    );
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      try {
+        drawn.complete((
+          number: PlatformDispatcher.instance.frameData.frameNumber,
+          work: fresh ? _fresh() : null,
+        ));
+      } catch (error, stack) {
+        drawn.completeError(error, stack);
+      }
+    });
     return drawn.future;
   }
 
-  List<TerminalViewState> _views(WidgetTester tester) => tester
-      .stateList<TerminalViewState>(
-        find.byType(TerminalView, skipOffstage: false),
-      )
-      .toList();
+  /// The mounted terminals, read from the element tree rather than through
+  /// the tester: on a live binding the frame, and so [_drawn]'s callback, runs
+  /// while the tester's pump is still open, and its guarded reads throw then.
+  List<TerminalViewState> _views() => [
+    for (final element
+        in find.byType(TerminalView, skipOffstage: false).evaluate())
+      (element as StatefulElement).state as TerminalViewState,
+  ];
 
   /// A new terminal starts dirty, so after its first frame it was laid out if
   /// it is clean, and painted if it needs no paint: a terminal is a repaint
   /// boundary, which is never painted offstage. A hidden terminal's layout
   /// only takes its size, so only terminals that draw count as laid out.
   /// Debug only: the flags are assertions.
-  TerminalWork? _fresh(WidgetTester tester) {
+  TerminalWork? _fresh() {
     if (!kDebugMode) return null;
-    final views = _views(tester);
+    final views = _views();
     return (
       mounted: views.length,
       laidOut: views
@@ -427,10 +431,7 @@ class ListLayoutBench {
   /// The terminal layouts and paints of the frames [frame] draws, counted by
   /// the framework's own debug hooks: a layout line for every layout,
   /// relayout boundaries included, and a timeline block for every paint.
-  Future<TerminalWork> _counted(
-    WidgetTester tester,
-    Future<void> Function() frame,
-  ) async {
+  Future<TerminalWork> _counted(Future<void> Function() frame) async {
     final print = debugPrint;
     var laidOut = 0;
     debugPrint = (message, {wrapWidth}) {
@@ -446,7 +447,7 @@ class ListLayoutBench {
     try {
       await frame();
       return (
-        mounted: _views(tester).length,
+        mounted: _views().length,
         laidOut: laidOut,
         painted: FlutterTimeline.debugCollect()
             .getAggregated('RenderTerminal')

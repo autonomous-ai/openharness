@@ -28,38 +28,43 @@ idf_component_register(
         "cable/cable_scroll.c"
         "cable/hello_pace.c"
         "cable/pro_cable.c"
+        "display/gt911.c"
         "display/pro_display.c"
         "display/pro_panel_bus.c"
         "display/touch_gt911.c"
+        "display/touch_health.c"
+        "display/touch_edge.c"
+        "display/gt911_config.c"
         "display/pro_frame.c"
         "display/pro_canvas.c"
         "display/terminal.c"
         "display/scroll.c"
         "pod/home/ph_agent.c"
+        "pod/home/ph_asks.c"
         "pod/home/ph_bubble.c"
         "pod/home/ph_chrome.c"
+        "pod/home/ph_ink.c"
         "pod/home/ph_inbox.c"
         "pod/home/ph_need.c"
         "pod/home/ph_need_text.c"
-        "pod/home/ph_needs_calm.c"
-        "pod/home/ph_needs_page.c"
-        "pod/home/ph_needs_talk.c"
         "pod/home/ph_ota.c"
         "pod/home/ph_overview.c"
         "pod/home/ph_recap.c"
+        "pod/home/ph_rest.c"
         "pod/home/ph_talk.c"
         "pod/home/ph_toast.c"
         "pod/home/ph_view.c"
         "pod/engine_logos.c"
         "pod/app_icons.c"
+        "pod/ask_glyphs.c"
         "pod/needs.c"
         "pod/pets.c"
         "pod/pets_ask.c"
         "pod/pets_codex.c"
-        "pod/pets_xmas.c"
         "pod/pod_apps.c"
         "pod/pod_card.c"
         "pod/pod_clock.c"
+        "pod/pod_wake.c"
         "pod/pod_draw.c"
         "pod/pod_model.c"
         "pod/pod_time.c"
@@ -68,6 +73,7 @@ idf_component_register(
         "pod/pod_shared.c"
         "pod/pod_view.c"
         "sys/config_store.c"
+        "sys/cpu_load.c"
         "sys/crash_record.c"
         "sys/device_mac.c"
         "sys/fw_update.c"
@@ -90,9 +96,9 @@ idf_component_register(
         esp_driver_gpio
         esp_driver_i2s
         esp_driver_ledc
+        esp_driver_tsens
         esp_driver_usb_serial_jtag
         esp_lcd
-        esp_lcd_touch
         esp_hw_support
         esp_timer
         esp_psram

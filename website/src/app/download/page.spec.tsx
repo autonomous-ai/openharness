@@ -24,18 +24,20 @@ describe("/download", () => {
   it("is a public landing page with no login gate", () => {
     render(<Page />);
 
-    expect(screen.getByRole("heading", { name: "Download Harness" })).toBeInTheDocument();
-    // Downloads stay public; entering the separate Flutter workspace, the site's front door, is an
-    // ordinary link.
-    expect(screen.getByRole("link", { name: "[ Open web app ]" })).toHaveAttribute("href", "/");
-    expect(screen.getByRole("link", { name: "Harness" })).toHaveAttribute("href", "/");
+    // The app that arrives is Tim; the brand in the bar stays Harness.
+    expect(screen.getByRole("heading", { name: "Download Tim" })).toBeInTheDocument();
+    expect(screen.getByText("Tim is Harness's desktop app.")).toBeInTheDocument();
+    // There is no web app to open: the brand is plain text.
+    expect(screen.queryByRole("link", { name: /web app/i })).not.toBeInTheDocument();
+    expect(screen.getByText("Harness")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Harness" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /sign in/i })).not.toBeInTheDocument();
   });
 
   it("links each platform's desktop download straight at the manifest-backed route", () => {
     render(<Page />);
 
-    expect(screen.getByRole("heading", { name: "Download the desktop app" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Desktop app" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /macOS/ })).toHaveAttribute("href", "/desktop/download-macos");
     expect(screen.getByRole("link", { name: /Linux \(x64\)/ })).toHaveAttribute(
       "href",
@@ -59,10 +61,26 @@ describe("/download", () => {
     expect(screen.getAllByText(/this computer/)).toHaveLength(1);
   });
 
+  it("offers the app and the CLI as two choices, not as steps", () => {
+    render(<Page />);
+
+    expect(screen.getByText("One workspace for all your agents and machines. Installs the CLI for you.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Or the CLI alone" })).toBeInTheDocument();
+    expect(screen.queryByText("01")).not.toBeInTheDocument();
+    expect(screen.queryByText("02")).not.toBeInTheDocument();
+  });
+
+  it("says how to open the Linux file, and offers no web app", () => {
+    render(<Page />);
+
+    expect(document.body).toHaveTextContent("On Linux, make the file executable, then open it.");
+    expect(screen.getByText("Same agents. Same workspace. Desktop, phone, or terminal.")).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/\bweb\b/i);
+  });
+
   it("guides users through the CLI install, from the shared constants", () => {
     render(<Page />);
 
-    expect(screen.getByRole("heading", { name: "Install the CLI" })).toBeInTheDocument();
     expect(screen.getByText(INSTALL_COMMAND)).toBeInTheDocument();
     expect(INSTALL_COMMAND).toContain("https://harness.autonomous.ai/install.sh");
     expect(screen.getByText("harness login")).toBeInTheDocument();

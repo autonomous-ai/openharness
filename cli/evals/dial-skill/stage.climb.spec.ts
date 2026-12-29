@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import { HOOK_FILES, readState, stageBest, stopAnswers } from './lib/climbFlows.js'
 import { loadScenarios, type Scenario } from './lib/scenarios.js'
@@ -35,6 +35,20 @@ function staging(text?: string): Staged {
 const skillFile = (st: Staged): string => readFileSync(join(st.repo, '.claude', 'skills', 'dial', 'SKILL.md'), 'utf8')
 
 describe('a given skill text', () => {
+  // The kit's setup clears the engine variables, so a Claude stage gets a throwaway session profile of its own.
+  let profile: string
+
+  beforeEach(() => {
+    profile = realpathSync(mkdtempSync(join(tmpdir(), 'stage-climb-profile-')))
+    vi.stubEnv('CLAUDE_CONFIG_DIR', profile)
+  })
+
+  afterEach(() => {
+    for (const st of staged.splice(0)) unstage(st)
+    vi.unstubAllEnvs()
+    rmSync(profile, { recursive: true, force: true })
+  })
+
   it('stages a given text as written, for claude', () => {
     const st = staging(TEXT)
     expect(skillFile(st)).toBe(TEXT)
@@ -59,6 +73,15 @@ describe('a given skill text', () => {
       `---\nname: dial\n---\n\ndescription: ${JSON.stringify(DESCRIPTION)}\n`,
     ]) {
       expect(() => skillDescriptionOf(text), text).toThrow('the skill has no description line')
+    }
+  })
+
+  // Claude Code takes hooks and allowed tools from a skill's front matter, and a candidate's text reaches its runs unapproved.
+  it('refuses a front matter that holds more than a name, a description and comments', () => {
+    const front = (more: string) => `---\nname: dial\ndescription: ${JSON.stringify(DESCRIPTION)}\n${more}---\n\nhooks: words of the text.\n`
+    expect(skillDescriptionOf(front('# Written by Harness.\n'))).toBe(DESCRIPTION)
+    for (const more of ['allowed-tools: Bash\n', 'hooks:\n  Stop: []\n', '"hooks": {}\n', '? hooks\n', 'model: opus\n', '\tname: x\n']) {
+      expect(() => skillDescriptionOf(front(more)), more).toThrow("the skill's front matter holds more than a name and a description")
     }
   })
 })

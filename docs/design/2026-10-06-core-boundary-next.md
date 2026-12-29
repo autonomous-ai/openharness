@@ -116,7 +116,7 @@ The four inventories behind this plan read every call site; their evidence is ci
 | Sessions: agents, terminals, transcripts, turns, input, questions, and their plumbing | 66,700 | 262 | stays (less about 6,000 lines inside mixed files) |
 | Relay and E2EE (backend link, pairing, trust group, device log, P2P terminals, remote relay pool) | 7,350 | 21 | relay process |
 | Devices (USB dial, Wi-Fi device, firmware push, voice router) | 9,800 | 40 | devices process |
-| Models (Grid, local models, API connections, Codex profiles, the managed Grid pin) | 6,400 | 26 | models process |
+| Models (Grid, local models, API connections, Codex profiles, the managed Grid pin) | 6,400 | 26 | models process (the Codex profiles: the edge host's accounts service since #5896) |
 | The CLI's own commands, and the master's and services' entries | 6,200 | 37 | leaves the core's entry |
 | Session search, the index half | 2,200 | 7 | search process (done) |
 | Light features (account usage, machine monitor, command bar, "Change agent" handoff) | 3,000 | 15 | edge host |
@@ -439,10 +439,10 @@ website or backend reads it. Confirm, then delete.
 | **core** | Sessions, as above | Must never go down | always |
 | **relay** (the gateway) | Backend link, E2EE, pairing, trust group, device log, P2P, remote relay pool, viewer proxy; account proxies | Network, crypto and WebRTC in pure JS; the attack surface | always (signed in) |
 | **devices** | USB dial, Wi-Fi device, firmware push, voice router, the fleet's router and lane, Devices tab requests | Native serial code; one owner per port; spawns engine workers | on demand (below) |
-| **models** | Grid, local models, API connections, Codex profiles, the Grid pin | Downloads, model servers, long installs | always |
+| **models** | Grid, local models, API connections, the Grid pin | Downloads, model servers, long installs | always |
 | **search** | Session index | `node:sqlite`, memory | always (done) |
 | **viewers** | Viewer servers, verdicts, Store installs; later headless Chrome | Spawns servers and Chrome; minutes-long installs | always (done) |
-| **edge host** | Workspaces, account usage, machine monitor, command bar, handoff | Light, pure JS, request-only: isolated from the core, not from each other | always |
+| **edge host** | Workspaces, account usage, machine monitor, command bar, handoff, the accounts and the lists of the Claude and Codex folders linked by hand (#5896) | Light, pure JS, request-only: isolated from the core, not from each other | always |
 | **experimental host** | Teams and Tab collaboration, the orchestrator, Share, and Companions and Coding memory when they return | Experimental code never shares a process with stable code | on demand (below) |
 
 **Grouping, and what isolation it keeps.** A process per risk, not per feature. Native crashes

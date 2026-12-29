@@ -14,6 +14,20 @@ export const TERMINATE_CHECK_MS = 0
 export const FALLBACK_KILL_GRACE_MS = 3_000
 const POLL_MS = 250
 
+/** The stop's checks when one cannot tell (a `ps` past its 3 s timeout under load, #5972), all within [STOP_CHECK_DEADLINE_MS]. */
+const STOP_CHECKS = 3
+/** From the first check: a restart's stop step (HOME_RESTART_MS.stop, 10 s) still has the 3 s grace after SIGTERM. */
+const STOP_CHECK_DEADLINE_MS = 7_000
+
+export interface PidRuntimeDeps {
+  /** `process.kill`, sent signal 0 only: it tests that the pid exists. */
+  kill: (pid: number, signal: 0) => void
+}
+
+const PID_RUNTIME: PidRuntimeDeps = {
+  kill: (pid, signal) => { process.kill(pid, signal) },
+}
+
 /**
  * Exact PID + start-marker + executable validation — the PID-reuse guard shared by delete and restart.
  * Deliberately PID-only, not pane-based (unlike paneEngineProcess.ts's `checkSessionRuntime`): by the time either
@@ -23,9 +37,18 @@ const POLL_MS = 250
  */
 export async function checkPidRuntime(
   session: Pick<RegisteredSession, 'engine' | 'processIdentity'>,
+  deps: PidRuntimeDeps = PID_RUNTIME,
 ): Promise<RuntimeCheck> {
   const expected = session.processIdentity
   if (!expected) return { state: 'gone', reason: 'agent has no saved process identity' }
+  // No process holds the saved pid: gone, with no table to read. A pid that exists may be another process's now, so only
+  // the table says alive. Windows too: Node's kill(pid, 0) there (libuv uv_kill) answers ESRCH when OpenProcess finds no
+  // such pid, or the process it opens has exited, and EPERM (to the table) for one it may not open.
+  try { deps.kill(expected.pid, 0) } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ESRCH') return { state: 'gone', reason: 'saved process identity is no longer running' }
+  }
+  // One read: the registry's one-at-a-time writer (5 s a write) and discovery's reconcile pass call this too, so a failed
+  // read is read again only by the stop that needs the answer (terminateDeletedAgent).
   const rows = await processRows()
   if (!rows) return { state: 'unknown', reason: 'process table is unavailable' }
   const live = rows.find((row) => row.pid === expected.pid)
@@ -76,9 +99,24 @@ export async function terminateDeletedAgent(
   await deps.sleep(checkAfterMs)
   if (deps.current?.() === false) return 'not-ours'
 
-  const check = async (): Promise<RuntimeCheck> => {
+  const checkOnce = async (): Promise<RuntimeCheck> => {
     try { return await deps.checkRuntime(session) }
     catch (err) { return { state: 'unknown', reason: errorKind(err) } }
+  }
+  // An unknown is checked again at once (#5972: a slow `ps` once failed an account switch with no signal sent): the
+  // process table shares its read in flight, so the next check reads after it ends. A revoked stop checks no more: it
+  // waits only for the check in flight, as before #5972.
+  const check = async (): Promise<RuntimeCheck> => {
+    const started = performance.now()
+    let result = await checkOnce()
+    for (let checks = 1; result.state === 'unknown' && checks < STOP_CHECKS && deps.current?.() !== false; checks++) {
+      const left = STOP_CHECK_DEADLINE_MS - (performance.now() - started)
+      if (left <= 0) break
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const deadline = new Promise<RuntimeCheck>((resolve) => { timer = setTimeout(resolve, left, result); timer.unref?.() })
+      try { result = await Promise.race([checkOnce(), deadline]) } finally { clearTimeout(timer) }
+    }
+    return result
   }
   // PID + start marker validation is what prevents a recycled PID from receiving our signal. Unknown
   // means we cannot prove the target and must leave the runtime suppressed rather than call it gone.
@@ -154,7 +192,8 @@ export async function terminateDeletedAgent(
   while (!engineGone && waited < killGraceMs) {
     await deps.sleep(POLL_MS)
     waited += POLL_MS
-    const current = await check()
+    // Once: an unknown is not gone, and the next poll asks again. Checked again, it would hold the grace up to 7 s a poll.
+    const current = await checkOnce()
     if (deps.current?.() === false) return 'not-ours'
     engineGone = current.state === 'gone'
   }

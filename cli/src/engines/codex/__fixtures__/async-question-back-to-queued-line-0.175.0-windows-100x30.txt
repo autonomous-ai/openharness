@@ -1,0 +1,30 @@
+
+
+? Which database should I use?
+
+  • Postgres
+  • SQLite
+  • MySQL
+
+? Ship it today?
+
+  • Yes
+  • No
+
+[2m◦[0m [2mWorking[0m [2m(1s • [0;1mesc[0;2m to interrupt)
+
+• [0mMessages to be submitted after next tool call[2m (press [0;1mesc[0;2m to interrupt and send immediately)
+  ↳ > Which database should I use?
+
+[0m    [2mSQLite
+
+• [0mQueued follow-up inputs
+[2m  ? [0;1m1 question
+[0m    [1mshift+←[0;2m to answer
+
+[0;1m›[0m [2mAsk Codex to do anything
+
+[0m  [38;5;6mGPT-6.2-Sol default[39m · [38;5;2m<tmp>\work[39m · [38;5;5mstart
+[39m  [1m←[0m for agents · [1m?[0m for shortcuts                                           ⚠ 1 warning · [1mf2[0m to view
+
+

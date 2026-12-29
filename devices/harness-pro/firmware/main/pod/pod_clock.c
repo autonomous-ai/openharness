@@ -23,18 +23,13 @@ bool pod_clock_local(const pod_wall_t *w, uint32_t now_ms, pod_local_t *out) {
     return true;
 }
 
-bool pod_xmas_on(const pod_wall_t *w, uint32_t now_ms) {
-    pod_local_t l;
-    return pod_clock_local(w, now_ms, &l) && l.mon == 11 && l.mday <= 25;
+void pod_clock_time_text(const pod_local_t *l, char out[6])
+{
+    snprintf(out, 6, "%02u:%02u", l->hour % 24u, l->minute % 60u);
 }
 
-void pod_clock_hhmm(const pod_local_t *l, bool h24, char out[6]) {
-    unsigned h = l->hour % 24u, m = l->minute % 60u;
-    if (h24) snprintf(out, 6, "%02u:%02u", h, m);
-    else snprintf(out, 6, "%u:%02u", h % 12u ? h % 12u : 12u, m);
-}
-
-void pod_clock_date(const pod_local_t *l, char *out, size_t n) {
+void pod_clock_date_text(const pod_local_t *l, char *out, size_t n)
+{
     static const char wd[7][4] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
     static const char mo[12][4] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
     snprintf(out, n, "%s %u %s", wd[l->wday % 7u], (unsigned)l->mday, mo[l->mon % 12u]);

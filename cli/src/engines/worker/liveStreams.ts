@@ -27,6 +27,8 @@ interface Stream {
 /** Where a read found its file rewritten: the length then, and the bytes and file identity there. */
 interface Rewrite { offset: number; device: bigint; inode: bigint; stamp: LiveStamp | null }
 
+/** A frame's turn: the open commands are said once a page, on its cursor. */
+const ofFrame = ({ commands: _, ...turn }: LiveTurn): LiveTurn => turn
 const emptySpan = (): AttachSpan => ({ end: 0, turnFrom: 0, profileFrom: 0, head: null, seeds: [] })
 const sameCursor = (a: LiveCursor | null, b: LiveCursor | null): boolean => JSON.stringify(a) === JSON.stringify(b)
 const binding = (s: LiveSession): string => JSON.stringify([s.agentId, s.sessionId, s.engine, s.transcriptPath, s.codexHome])
@@ -249,7 +251,7 @@ export class LiveStreams {
     let records = 0
     if (preparing && stream.head && stream.span.head !== null) {
       const raw = stream.span.head
-      frames.push(this.frame({ raw, profile: true, observe: false, events: [], replay: false, turn: { ...stream.turn } }))
+      frames.push(this.frame({ raw, profile: true, observe: false, events: [], replay: false, turn: ofFrame(stream.turn) }))
       bytes += Buffer.byteLength(raw)
     }
     stream.head = false
@@ -260,7 +262,7 @@ export class LiveStreams {
       const result = fold ? this.ingest(stream, ask.token, raw, offset) : { events: [] }
       if (fold) records++
       const events = preparing && !ask.replay ? [] : result.events
-      const frame = this.frame({ raw, profile: true, observe: fold, events, replay: offset < (ask.cursor?.historyUntil ?? 0), turn: { ...stream.turn },
+      const frame = this.frame({ raw, profile: true, observe: fold, events, replay: offset < (ask.cursor?.historyUntil ?? 0), turn: ofFrame(stream.turn),
         ...(!preparing && result.failure !== undefined ? { failure: result.failure } : {}),
         ...(result.at === undefined ? {} : { at: result.at }), ...(!preparing && result.over ? { over: true as const } : {}) })
       frames.push(frame)

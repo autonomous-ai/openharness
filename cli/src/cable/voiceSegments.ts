@@ -1,11 +1,21 @@
+import { DeviceLine } from './deviceLine.js'
 import { decibels, FrameLevels, gainFor, raised, voiceOf } from './voiceGain.js'
 import { VoiceLevel } from './voiceLevel.js'
 
 /** A 60 s segment (1.92 MB at 16 kHz) uploads in about 31 s at 0.5 Mbps: an attempt at four times that is stuck. */
 export const ATTEMPT_TIMEOUT_MS = 120_000
 
+/** A segment's words, and whether the backend has a fallback transcriber to ask when they are none (#5574). */
+export interface Transcription { transcript: string; fallback: boolean }
+/** `fallback` asks the backend's fallback transcriber instead of its first one. */
+export interface TranscribeOptions { fallback?: boolean }
+
+/** A quiet rest after words shorter than this holds no word: it would spend an upload, and a refusal of it after Done
+ *  would fail the turn and its words with it. */
+export const AFTER_WORDS_MIN_MS = 250
+
 /** Transcribes one segment; `signal` aborts its upload. */
-export type SegmentTranscriber = (pcm: Buffer, signal: AbortSignal) => Promise<string>
+export type SegmentTranscriber = (pcm: Buffer, signal: AbortSignal, options?: TranscribeOptions) => Promise<Transcription>
 
 /** Injected, so tests reach the timeout with a fake; `AbortSignal.timeout` is not reached by fake timers. */
 export interface SegmentTimer { set(fire: () => void, ms: number): unknown; clear(handle: unknown): void }
@@ -22,6 +32,66 @@ export interface SegmentCounts { segments: number; early: number; retries: numbe
 /** How again() ended: the transcriber answered (words or none), failed, ran out of time or was aborted. */
 export type AgainEnd = 'answered' | 'failed' | 'timed out' | 'aborted'
 
+/** A recording's peak, RMS, clip share, whether the dial's gate heard it, whether it held speech (voiceLevel.ts), its voice
+ *  and floor, and its gain in dB. */
+export interface RecordingLevel { peak: number; rms: number; clip: number; heard: boolean; speech: boolean; voice: number; floor: number; gain: number }
+
+/** One recording on its way to text, as the cable session drives it: in segments (VoiceSegments) or streamed as it is
+ *  spoken (VoiceStream, #5666). */
+export interface VoiceRecording {
+  push(chunk: Buffer): void
+  finish(): Promise<string>
+  abort(): void
+  level(): RecordingLevel
+  again(ms: number): Promise<{ text: string; end: AgainEnd }> | undefined
+  counts(): SegmentCounts
+}
+
+/** The rate a recording is read at: the backend's WAV range, which also bounds the segment count whatever rate the dial
+ *  states. */
+export const recordingRate = (rate: number): number => Math.floor(Math.min(48_000, Math.max(8_000, rate)))
+
+/** A segment's seconds, and where in it the cut window starts. */
+const SEGMENT_SECONDS = 60
+const WINDOW_START_SECONDS = 55
+
+/**
+ * The byte offset of the next cut of a segment's audio or more: the start of the quietest 20 ms frame in [55 s, 60 s),
+ * the latest on a tie, so a segment ends in a pause rather than inside a word. A whole number of samples, so no sample
+ * is split.
+ */
+function cutAt(pcm: Buffer, rate: number): number {
+  const frame = Math.floor(rate / 50)
+  let cut = 0
+  let quietest = Infinity
+  for (let start = Math.ceil(WINDOW_START_SECONDS * rate / frame) * frame; start + frame <= SEGMENT_SECONDS * rate; start += frame) {
+    let squares = 0
+    for (let i = start; i < start + frame; i++) {
+      const s = pcm.readInt16LE(i * 2)
+      squares += s * s
+    }
+    if (squares <= quietest) {
+      quietest = squares
+      cut = start
+    }
+  }
+  return cut * 2
+}
+
+/** Whether a VoiceSegments given this whole recording, at a rate recordingRate gives, would raise any segment of it: each
+ *  is judged by its own voice, so words after a long quiet are not outweighed by it. */
+export function raisesAny(pcm: Buffer, rate: number): boolean {
+  let rest = pcm
+  for (;;) {
+    const cut = rest.length >= SEGMENT_SECONDS * rate * 2 ? cutAt(rest, rate) : rest.length
+    const levels = new FrameLevels(Math.floor(rate / 50))
+    levels.add(rest.subarray(0, cut))
+    if (gainFor(levels) > 1) return true
+    if (cut === rest.length) return false
+    rest = rest.subarray(cut)
+  }
+}
+
 interface Segment { pcm: Buffer; retry: boolean }
 interface Attempt { controller: AbortController; timeout: unknown }
 
@@ -32,13 +102,19 @@ interface Attempt { controller: AbortController; timeout: unknown }
  * misses that wait below about 3 Mbps uplink. Uploaded a segment at a time as it arrives, at most one segment in
  * flight and the tail are left at Done.
  */
-export class VoiceSegments {
-  /** Samples in a segment, where the cut window starts, and in a 20 ms frame; bytes in a second. */
+export class VoiceSegments implements VoiceRecording {
+  private readonly rate: number
+  /** Samples in a segment and in a 20 ms frame; bytes in a second. */
   private readonly segmentSamples: number
-  private readonly windowStart: number
   private readonly frameSamples: number
   private readonly secondBytes: number
   private readonly lang: string
+  /** The rest of a recording whose words were heard (a stream's takeover, voiceStream.ts): a short quiet one is sent too,
+   *  from AFTER_WORDS_MIN_MS. */
+  private readonly afterWords: boolean
+  private readonly afterWordsBytes: number
+  /** A stream has had this recording as it came, with no words for it: again() sends it so only to the fallback (#5340). */
+  private readonly triedAsCame: boolean
   private readonly transcribe: SegmentTranscriber
   private readonly timer: SegmentTimer
   private readonly runningLevel: VoiceLevel
@@ -58,17 +134,23 @@ export class VoiceSegments {
   private stopped?: { error: unknown }
   /** A recording sent as one segment, as the dial sent it: what again() sends. */
   private asSent?: Buffer
+  /** That recording went up raised. */
+  private sentRaised = false
+  /** Its answer offered the backend's fallback transcriber. */
+  private offered = false
 
-  constructor(options: { rate: number; lang: string; transcribe: SegmentTranscriber; timer: SegmentTimer }) {
-    // The backend's WAV range; it also bounds the segment count whatever rate the dial states.
-    const rate = Math.floor(Math.min(48_000, Math.max(8_000, options.rate)))
-    this.segmentSamples = 60 * rate
-    this.windowStart = 55 * rate
+  constructor(options: { rate: number; lang: string; transcribe: SegmentTranscriber; timer: SegmentTimer; afterWords?: boolean; triedAsCame?: boolean }) {
+    const rate = recordingRate(options.rate)
+    this.rate = rate
+    this.segmentSamples = SEGMENT_SECONDS * rate
     this.frameSamples = Math.floor(rate / 50)
     this.secondBytes = rate * 2
     this.runningLevel = new VoiceLevel(rate)
     this.frameLevels = new FrameLevels(this.frameSamples)
     this.lang = options.lang
+    this.afterWords = options.afterWords === true
+    this.triedAsCame = options.triedAsCame === true
+    this.afterWordsBytes = Math.floor(rate * AFTER_WORDS_MIN_MS / 1000) * 2
     this.transcribe = options.transcribe
     this.timer = options.timer
   }
@@ -79,7 +161,7 @@ export class VoiceSegments {
     this.pendingBytes += chunk.length
     while (this.pendingBytes >= this.segmentSamples * 2) {
       const pending = Buffer.concat(this.pending, this.pendingBytes)
-      const cut = this.cutAt(pending)
+      const cut = cutAt(pending, this.rate)
       // A copy, so the segment's memory is freed once its upload settles instead of being held by the rest.
       const rest = Buffer.from(pending.subarray(cut))
       this.pending = [rest]
@@ -106,22 +188,23 @@ export class VoiceSegments {
   }
 
   /** Complete once finish() has been called: the whole recording's peak, RMS and share of samples at full scale and
-   *  whether the dial's gate heard speech in it, as the dial sent it; its voice and floor over 20 ms frames
-   *  (voiceGain.ts); and the largest gain a segment went up with, in dB. */
-  level(): { peak: number; rms: number; clip: number; heard: boolean; voice: number; floor: number; gain: number } {
+   *  whether the dial's gate heard it and whether it held speech, as the dial sent it; its voice and floor over 20 ms
+   *  frames (voiceGain.ts); and the largest gain a segment went up with, in dB. */
+  level(): RecordingLevel {
     return { ...this.runningLevel.read(), ...voiceOf(this.frameLevels), gain: decibels(this.gain) }
   }
 
   /**
-   * Once, after finish() gave no words: the recording sent again as the dial sent it, with no gain, so a raise that hurt
-   * cannot miss twice (#5173). Its words, '' when it has none, fails, is aborted or takes over `ms`, and how it ended, so
-   * the log tells a cut from a miss. Undefined, and nothing sent, for a recording of several segments, a second call, or
-   * no time left.
+   * Once, after finish() gave no words, when the recording went up raised (#5173) or its answer offered the backend's
+   * fallback (#5574): the recording sent again, always as the dial sent it, with no gain, so a raise that hurt cannot
+   * miss twice; with a fallback offered, it asks for it. Its words, '' when it has none, fails, is aborted or takes over
+   * `ms`, and how it ended, so the log tells a cut from a miss. Undefined, and nothing sent, for a recording of several
+   * segments, one that went up as it came, here or in a stream, with no fallback offered, a second call, or no time left.
    */
   again(ms: number): Promise<{ text: string; end: AgainEnd }> | undefined {
     const pcm = this.asSent
     this.asSent = undefined
-    if (!pcm || this.stopped || ms <= 0) return undefined
+    if (!pcm || this.stopped || ms <= 0 || !((this.sentRaised && !this.triedAsCame) || this.offered)) return undefined
     const controller = new AbortController()
     const attempt: Attempt = { controller, timeout: undefined }
     this.attempt = attempt
@@ -130,8 +213,8 @@ export class VoiceSegments {
       let timedOut = false
       controller.signal.addEventListener('abort', () => resolve({ text: '', end: timedOut ? 'timed out' : 'aborted' }), { once: true })
       attempt.timeout = this.timer.set(() => { timedOut = true; this.end(attempt); controller.abort() }, ms)
-      this.transcribe(pcm, controller.signal)
-        .then(text => resolve({ text: typeof text === 'string' ? text.trim() : '', end: 'answered' }),
+      this.transcribe(pcm, controller.signal, this.offered ? { fallback: true } : undefined)
+        .then(answer => resolve({ text: typeof answer?.transcript === 'string' ? answer.transcript.trim() : '', end: 'answered' }),
           () => resolve({ text: '', end: 'failed' }))
         .finally(() => { if (this.attempt === attempt) this.end(attempt) })
     })
@@ -141,45 +224,28 @@ export class VoiceSegments {
     return { ...this.count }
   }
 
-  /**
-   * The byte offset of the next cut: the start of the quietest 20 ms frame in [55 s, 60 s), the latest on a tie, so
-   * a segment ends in a pause rather than inside a word. A whole number of samples, so no sample is split.
-   */
-  private cutAt(pcm: Buffer): number {
-    const frame = this.frameSamples
-    const segmentEnd = this.segmentSamples
-    let cut = 0
-    let quietest = Infinity
-    for (let start = Math.ceil(this.windowStart / frame) * frame; start + frame <= segmentEnd; start += frame) {
-      let squares = 0
-      for (let i = start; i < start + frame; i++) {
-        const s = pcm.readInt16LE(i * 2)
-        squares += s * s
-      }
-      if (squares <= quietest) {
-        quietest = squares
-        cut = start
-      }
-    }
-    return cut * 2
-  }
-
   private add(pcm: Buffer): void {
     this.runningLevel.add(pcm)
     // Each segment by its own voice: it goes up while the person still talks, before the rest is heard.
     const levels = new FrameLevels(this.frameSamples)
     levels.add(pcm)
     this.frameLevels.merge(levels)
-    // The tail of a recording no segment was cut from is all of it: under a second with no speech by the dial's gate, it
-    // is a press with nothing said. It has no words, as an empty transcript has, and spends no upload or voice time.
-    if (this.finishing && this.count.segments === 0 && pcm.length < this.secondBytes && !this.runningLevel.read().heard) {
+    // The tail of a recording no segment was cut from is all of it: under a second with no speech in it, it is a press
+    // with nothing said. It has no words, as an empty transcript has, and spends no upload or voice time.
+    if (this.finishing && this.count.segments === 0 && pcm.length < this.secondBytes && !this.runningLevel.read().speech &&
+      !(this.afterWords && pcm.length >= this.afterWordsBytes)) {
       return this.next()
     }
-    // The whole recording, no segment cut before it: at most 60 s, which pending held already. A longer one is not kept,
-    // as sending it all again would not fit in the dial's wait.
-    if (this.finishing && this.count.segments === 0 && this.queue.length === 0) this.asSent = pcm
     const gain = gainFor(levels)
     this.gain = Math.max(this.gain, gain)
+    // The whole recording, no segment cut before it: at most 60 s, which pending held already. A longer one is not kept,
+    // as sending it all again would not fit in the dial's wait. One that goes up as it came is kept too, but again()
+    // sends it only to the backend's fallback: to the same transcriber it is the same request, with the same answer
+    // (#5340). raised() returns it unchanged at a gain of 1, so keeping it costs no copy.
+    if (this.finishing && this.count.segments === 0 && this.queue.length === 0) {
+      this.asSent = pcm
+      this.sentRaised = gain !== 1
+    }
     // Raised once, so a retry sends the same bytes.
     this.queue.push({ pcm: raised(pcm, gain), retry: false })
     this.next()
@@ -203,21 +269,24 @@ export class VoiceSegments {
     this.attempt = attempt
     attempt.timeout = this.timer.set(() => {
       controller.abort()
-      this.failed(attempt, segment, new Error('Voice upload timed out. Try again'))
+      // The daemon's own line, so the voice catch-all shows it rather than its generic one (#5352).
+      this.failed(attempt, segment, new DeviceLine('upload_timed_out'))
     }, ATTEMPT_TIMEOUT_MS)
     // The transcriber may ignore the signal (it awaits the access token before fetch): answered() and failed() drop
     // an answer to an attempt that timed out or was aborted, so it is never used. A throw in either (a transcript that
     // is not text: it is the backend's JSON) fails the recording, as it failed the turn when Done posted it whole; left
     // on this promise it would end the devices process, and finish() would never settle.
     this.transcribe(segment.pcm, controller.signal)
-      .then(text => this.answered(attempt, text), error => this.failed(attempt, segment, error))
+      .then(answer => this.answered(attempt, answer), error => this.failed(attempt, segment, error))
       .catch((error: unknown) => { if (!this.stopped) this.stop(error) })
   }
 
-  private answered(attempt: Attempt, text: string): void {
+  private answered(attempt: Attempt, answer: Transcription): void {
     if (attempt !== this.attempt) return
     this.end(attempt)
-    this.texts.push(text)
+    // Not checked to be text here: settle() fails the recording on one that is not.
+    this.texts.push(answer.transcript)
+    this.offered = answer.fallback === true
     this.next()
   }
 

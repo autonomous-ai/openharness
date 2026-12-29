@@ -159,6 +159,17 @@ const FORMS: [string, string, string][] = [
   ['the environment where agents are run', 'lib/agents.ts', 'const e = { ...process.env }'],
   ['the product\'s environment', 'lib/x.ts', "import { env } from '../../../src/config/env.js'"],
   ["the product's plugin", 'lib/x.ts', "import { x } from '../../../src/devices/claudePlugin.js'"],
+  // The message words alone are let in (testing/relayed.ts); the service that sends them is the product's to run.
+  ["the product's message service", 'testing/relayed.ts', "import { x } from '../../../src/messages/service.js'"],
+  // The message words load config/env.ts, which moves files under the person's real home outside vitest's guard: only a
+  // spec, or testing/relayed.ts, which a spec alone loads, may import them. A runner loads some files of testing/
+  // (codex-check.ts, checks/), so no other of them may load either.
+  ["the product's message words in a runner", 'lib/x.ts', "import { note } from '../../../src/messages/model.js'"],
+  ["the product's message words in the runner", 'run-eval.mjs', "const { note } = await import('../../src/messages/model.js')"],
+  ["the product's message words in another file of testing/", 'testing/x.ts', "import { note } from '../../../src/messages/model.js'"],
+  ["the relayed frame in another file of testing/", 'testing/x.ts', "import { deliveryText } from './relayed.js'"],
+  ["the relayed frame, loaded later, in another file of testing/", 'testing/x.mjs', "const { deliveryText } = await import('./relayed.js')"],
+  ["the relayed frame passed on by another file of testing/", 'testing/x.ts', "export { deliveryText } from './relayed.js'"],
   ["the product's environment, by a path that begins here", 'lib/x.ts', "import { env } from './../../../src/config/env.js'"],
   ['a package by its path', 'lib/x.ts', "import { execa } from '../../../node_modules/execa/index.js'"],
   ['what lies beside this folder', 'x.ts', "const { x } = await import('../other/x.js')"],
@@ -190,6 +201,10 @@ const FINE: [string, string, string, string[]?][] = [
   ['a shell line that is not about it', 'stage.spec.ts', "spawnSync('sh', ['-c', 'git status'], { env })", MAY],
   ['a fixed word', 'lib/agents.ts', "export type AgentKind = 'claude' | 'codex'\nconst kinds = ['claude', 'codex']"],
   ['a link made by the door', 'x.real.spec.ts', "linkPinned(bin)\nconst link = join(bin, 'codex')", ['linkPinned']],
+  ["the product's message words", 'testing/relayed.ts', "import { note, rendered } from '../../../src/messages/model.js'"],
+  ["the product's message words in a spec", 'stage.spec.ts', "import { isMessageId } from '../../src/messages/model.js'"],
+  ["the relayed frame in a spec", 'relayed.spec.ts', "import { deliveryText } from './testing/relayed.js'"],
+  ["the relayed frame's types in another file of testing/", 'testing/x.ts', "import type { Delivery } from './relayed.js'"],
   ['the line read as text', 'codexConfig.spec.ts', "readFileSync(join(CLI, 'src', 'deviceClaude', 'start.ts'), 'utf8')"],
   ['the path of the line', 'codexConfig.spec.ts', "readFileSync('../../src/deviceClaude/start.ts', 'utf8')"],
   ['the seam read', 'lib/codexExec.ts', "import { seam } from './codexSeam.js'\nif (seam.stub === null) go(seam.waitMs ?? 1)", ['seam.stub', 'seam.waitMs']],
@@ -257,10 +272,12 @@ describe('scanFaults', () => {
       'flow-holdout3/v1/x.html', 'flow-codex-holdout3/x.html', 'flow-holdout4/v1/x.html', 'flow-codex-holdout4/x.html',
       'flow-holdout5/v1/x.html', 'flow-codex-holdout5/x.html', 'flow-lead/v1/x.html', 'flow-codex-lead/x.html',
       // What a climb round writes beside its rows.
-      'flow-climb/baseline/progress.txt', 'flow-codex-climb/baseline/report.html', 'flow-climb-test/v1/progress.txt', 'flow-codex-climb-test/v1/report.html']) {
+      'flow-climb/baseline/progress.txt', 'flow-codex-climb/baseline/report.html', 'flow-climb-test/v1/progress.txt', 'flow-codex-climb-test/v1/report.html',
+      'flow-close/baseline/progress.txt', 'flow-close-holdout/baseline/progress.txt', 'flow-close-ring/v1/report.html',
+      'flow-long/baseline/.kept/long-train-1.claude.crowd/10/root/bin/gh', 'flow-long/baseline/.kept/long-train-1.claude.crowd/10/root/repo/x.js']) {
       expect(scanFaults([{ path, text: "spawn('codex')" }]), path).toEqual([])
     }
-    for (const from of ['./scenarios/a/repo/x.js', '../test-data/x.js', './flow/v1/x.mjs', './flow-holdout/v1/x.mjs', './flow-holdout2/v1/x.mjs', './flow-holdout3/v1/x.mjs', './flow-holdout4/v1/x.mjs', './flow-holdout5/v1/x.mjs', './flow-lead/v1/x.mjs', './flow-climb/v1/x.mjs', './flow-codex-climb-test/v1/x.mjs']) {
+    for (const from of ['./scenarios/a/repo/x.js', '../test-data/x.js', './flow/v1/x.mjs', './flow-holdout/v1/x.mjs', './flow-long/v1/x.mjs', './flow-holdout2/v1/x.mjs', './flow-holdout3/v1/x.mjs', './flow-holdout4/v1/x.mjs', './flow-holdout5/v1/x.mjs', './flow-lead/v1/x.mjs', './flow-climb/v1/x.mjs', './flow-codex-climb-test/v1/x.mjs', './flow-close/v1/x.mjs', './flow-close-holdout/v1/x.mjs', './flow-close-ring/v1/x.mjs']) {
       expect(scanFaults([{ path: 'x.ts', text: `import { x } from '${from}'` }]), from).not.toEqual([])
     }
     expect(scanFaults([{ path: 'x.ts', text: "import { x } from './lib/scenarios.js'" }])).toEqual([])

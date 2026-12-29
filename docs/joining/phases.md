@@ -11,9 +11,10 @@ A **small** item runs the phases with these changes:
 - Phases 1 and 2 become one short design: no brainstorming skill, spec file, builder check or planner. The builder reads
   the code it touches and posts 3 to 5 lines for the leader: what, why, where, the test that must fail first (or "no
   behavior change"), and the effort (`medium` or `high`). The leader approves it or sends it back; its approval is the
-  go. The design goes in the PR body.
-- Phase 3: one implementer (`P3 T1 <few words>`, the design's effort) whose brief carries the design instead of a
-  plan; test-first as always; no behavior change is one commit.
+  go. The design goes in the PR body (an item in a batch: on its issue).
+- Phase 3: the builder writes it itself when it is a small change by [builder.md](builder.md#models-and-effort); else
+  one implementer (`P3 T1 <few words>`, the design's effort) whose brief carries the design instead of a plan.
+  Test-first either way; no behavior change is one commit.
 - Phase 4: one reviewer (small diff) with the design in its brief, when the change touches logic; docs, copy or config
   get no review. Testers only for the local gates of its area.
 
@@ -34,18 +35,17 @@ Then write the state file (builder.md).
 
 **1. Brainstorm.** **REQUIRED SUB-SKILL:** superpowers:brainstorming in the main session, the leader answering its
 questions. It writes the spec at the docs path without committing it; a change that stores, syncs or exposes data
-gets its Design section. Whatever size that skill picks, a full item gets a spec and a plan. Where it says to invoke
-superpowers:writing-plans, go to phase 2. End with the leader's approval of the spec, posted whole in a comment (the
-leader may be on another machine, and nothing is pushed yet).
+gets its Design section. The spec (a small item's design too) says how the feature works on and for the person's
+other computers, and what cannot, with why (AGENTS.md 14). Whatever size that skill picks, a full item gets a spec and
+a plan. Where it says to invoke superpowers:writing-plans, go to phase 2. End with the leader's approval of the
+spec, posted whole in a comment (the leader may be on another machine, and nothing is pushed yet).
 
-**2. Plan.** A plan is **hard** when the spec touches two or more components; stores, syncs or exposes data; touches
-security, migration or concurrency; or needs six tasks or more by the spec's estimate. A hard plan's dispatch passes
-`xhigh`, any other plan and every update `high`; the phase line says which and why. The planner's brief carries the
-spec's path, every decision the user, the PM and the leader made, and the main checkout's path. The planner never
-guesses what the spec leaves open: it returns those questions with the draft. The main session asks the leader in one
-comment, updates the spec, and dispatches a fresh planner with the draft's path and the answers. Stop for the leader's
-go on the plan, sent as the spec was: no code before it. On the go, commit the spec and the plan together as the
-branch's first commit (after a step-up, on top of what landed).
+**2. Plan.** The planner's dispatch passes `high`, for the plan and every update. Its brief carries the spec's path,
+every decision the user, the PM and the leader made, and the main checkout's path. The planner never guesses what the
+spec leaves open: it returns those questions with the draft. The main session asks the leader in one comment, updates
+the spec, and dispatches a fresh planner with the draft's path and the answers. Stop for the leader's go on the plan,
+sent as the spec was: no code before it. On the go, commit the spec and the plan together as the branch's first commit
+(after a step-up, on top of what landed).
 
 **3. Implement from a queue.** No waves: a long task never holds back the tasks that do not need it.
 - Every task follows **REQUIRED SUB-SKILL:** superpowers:test-driven-development: the failing test is committed, then
@@ -76,14 +76,24 @@ just fixed. Size the diff with `git diff --stat <base>...HEAD -- . ':!docs/plans
 - **Small** (under about 1,500 changed lines): one reviewer reviews the whole branch against the base and the spec and
   fixes every finding on the feature branch.
 - **Large**: split it into areas that share no file (a component each, or folders of one), each a few hundred to about
-  1,500 lines; one find-only reviewer per area, all at once. Merge their findings and drop duplicates; two that
-  contradict are settled by the spec, else by the leader. Each area's findings go to one implementer, all at once in
-  their own worktrees, at the effort of the riskiest finding; a fix that needs two areas' files goes to one more once
-  those land. Each lands as in phase 3.
+  1,500 lines; one reviewer per area, all at once, each in its own worktree at the feature branch's head, reviews its
+  area and fixes what it finds there, so no second agent reads the findings again. Each lands as in phase 3. A finding
+  that needs two areas' files goes to one implementer once those land (`P4 review-fix seams`); two that contradict are
+  settled by the spec, else by the leader.
 
-When a fix touches logic, security or data, a fresh fix-reviewer reviews **the fix diff only** (its brief carries those
-commits' SHAs) and fixes what it finds. That is the last review round; anything open goes in the report. Then
-**REQUIRED SUB-SKILL:** superpowers:verification-before-completion: the build and the tests of what changed pass.
+When a fix touches the daemon core, security, data, migration or concurrency, a fresh fix-reviewer reviews **the fix
+diff only** (its brief carries those commits' SHAs) and fixes what it finds; any other fix's red-then-green test is
+its check. That is the last review round; anything open goes in the report. Then **REQUIRED SUB-SKILL:**
+superpowers:verification-before-completion: the build and the tests of what changed pass.
+
+**Security and core reviews.** A change that asks two security reviews (a file `make merge-pr` runs, or anything under
+`.github/workflows/` or `.github/actions/`: the [validation
+doc](../validation-and-release.md#reuse-after-update-branch)) gets them from two fresh reviewers of its own builder
+(`P4 security#1`, `P4 security#2`), find-only, each apart from the other and from the final review; a batch's core
+review (Batch pull requests) is one more (`P4 core`), dispatched by the batch's keeper. Never another builder: a fresh
+subagent reads the change from a small context, where a builder woken for it reads its whole conversation again. Each
+reports pass at the head or its findings; findings go to an implementer, and each such review runs again on the new
+head. The builder posts each result on the issue, signed, with its label.
 
 **Testers**, once, on the final head: the plan's Verification checks and the local gates (Local gates) of the areas the
 branch touches. None when Verification says "none" and no local gate applies. A check only the user can do goes to the
@@ -95,15 +105,25 @@ tester each, all at once:
 - checks that share a build in one group; the local gates in a group of their own, since the PR waits on them.
 
 One or two checks, or all on one machine: one tester. Local groups start under the machine gate; a shared machine or
-device holds one tester at a time. Each brief names its group, its checks, the group's name as its isolation slot, the
-head SHA and the main checkout's path. Each tester runs in its own worktree at that head, so landing fixes and a rebase
-never change code under a running check; remove it when the tester reports.
+device holds one tester at a time. A group the leader gives a tester of the tab (Shared turns in builder.md) runs there,
+and its report on the issue stands for that group's. Each brief names its group, its checks, the group's name as its
+isolation slot, the head SHA and the main checkout's path. Each tester runs in its own worktree at that head, so landing
+fixes and a rebase never change code under a running check; remove it once its group's report is in.
 
-**The pull request beside the testers.** Before they start: fetch the base; if the branch conflicts, rebase first
-(below). Push (`git push -u origin <branch>`) and open the PR as a draft, its body after the template, with the tab's
-and the builder's labels the item comment names (`gh pr create --draft --label <tab label> --label <builder label>`), so
-a workflow can run on the branch. When the local gates group passes (at once when none applies), put its receipts in the
-PR body (`gh pr edit`), then mark it ready (`gh pr ready`): CI's component checks then run beside the remaining testers.
+**A long wait is the builder's, never a tester's.** A subagent's cache lives 5 minutes, so one that waits on a run reads
+its whole conversation again at each look, while the main session waits in a background command for nothing. A check
+that runs longer than about 4 minutes (the local gates, a long end-to-end suite, a workflow run) the tester prepares but
+does not wait on: it reports it ready to run (the command, its folder, its environment and a log file in its worktree)
+or the workflow run it started. The builder runs that command as a background command writing to that log (a workflow
+run: `gh run watch <id> --exit-status` as a background command); on its end, a fresh tester of the group
+(`P4 e2e-read <group>`) reads the log or the run and reports as a tester does.
+
+**The pull request beside the testers** (an item in a batch has none: Batch pull requests). Before they start: fetch the
+base; if the branch conflicts, rebase first (below). Push (`git push -u origin <branch>`) and open the PR as a draft,
+its body after the template, with the tab's and the builder's labels the item comment names
+(`gh pr create --draft --label <tab label> --label <builder label>`), so a workflow can run on the branch. When the
+local gates group passes (at once when none applies), put its receipts in the PR body (`gh pr edit`), then mark it ready
+(`gh pr ready`): CI's component checks then run beside the remaining testers.
 
 From here on, every fix (a tester or CI failure) goes to an implementer in its own worktree and lands as in phase 3;
 two fixes that touch one file run one after the other. A rebase is the exception: it runs in the main checkout with no
@@ -167,17 +187,17 @@ instead of stopping:
 3. Green and mergeable: phase 6 with the new head.
 
 **Issues.** Every item has its GitHub issue (leader.md). The leader posts its milestones there (enough for a reporter):
-the builder that took it, the PR link and the merge; the PM adds the version once a release carries it. The PR body
-carries `Closes #<issue>` and the issue's tab marker, so Harness's Tasks view links them, and the PR the tab's and the
-builder's labels.
+the builder that took it, the PR link (an item in a batch: its pass, then the batch's) and the merge; the PM adds the
+version once a release carries it. The PR body carries `Closes #<issue>` and the issue's tab marker, so Harness's Tasks
+view links them, and the PR the tab's and the builder's labels.
 
-**Done.** Once the PR is labelled `ready-to-merge` (or a stop drops the item): remove every worktree made for the item
-but the item worktree, and their branches, then post the final report; the builder is free. When the leader says the PR
-merged (or, that word missed, when the builder starts its next item and `gh pr view <PR> --json state,headRefName` says
-`MERGED` with it as head): remove the item worktree (`git -C <clone> worktree remove <path>`; `git worktree list` finds
-those a crash left), delete the feature branch and the remote branch unless GitHub already deleted it
-(`git push origin --delete <branch>`, once its head matches the merged PR's), naming any it could not. A stop that
-drops the item removes the item worktree at once.
+**Done.** Once the PR is labelled `ready-to-merge` (an item in a batch: once the leader's pass is on its issue; or a
+stop drops the item): remove every worktree made for the item but the item worktree, and their branches, then post the
+final report; the builder is free. When the leader says the PR (or the batch) merged (or, that word missed, when the
+builder starts its next item and `gh pr view <PR> --json state,headRefName` says `MERGED` with it as head): remove the
+item worktree (`git -C <clone> worktree remove <path>`; `git worktree list` finds those a crash left), delete the
+feature branch and the remote branch unless GitHub already deleted it (`git push origin --delete <branch>`, once its
+head matches the merged PR's), naming any it could not. A stop that drops the item removes the item worktree at once.
 
 **Parked.** An item whose code waits for another item's merge never holds its builder: once its plan has the go, commit
 the spec and plan on the feature branch, push it (no PR), post one signed comment with the branch, its head, and the
@@ -190,6 +210,69 @@ never opened as an issue or proposal and never built: note where it is, what is 
 report. One that blocks the item is handled as a CI failure that is not the branch's (phase 5).
 
 **Final report:** what changed, the tests and the testers' evidence, the review findings and their fixes, the CI result,
-the PR link, Found, not done (with the workflows checks lack), every decision the PM and the leader gave (so the user
-can reverse any), and the time each part took: brainstorm and spec, plan (small: the design), implementation, review,
-testers, CI, and apart from them the time waiting for answers. On the PR, it is also the PM's summary of the evidence.
+the PR link (an item in a batch: the leader's pass instead), Found, not done (with the workflows checks lack), every
+decision the PM and the leader gave (so the user can reverse any), and the time each part took: brainstorm and spec,
+plan (small: the design), implementation, review, testers, CI, and apart from them the time waiting for answers. On the
+PR, it is also the PM's summary of the evidence.
+
+## Batch pull requests
+
+The leader decides which items go in a batch and which alone (Batch pull requests in joining.md); the item comment says
+"in the batch" or "alone". An item alone runs phases 4 to 6 as above.
+
+- **An item in the batch** runs phase 4 with no pull request and no local gates group. It pushes its branch to
+  `review/<issue number>` (`git push origin HEAD:review/<issue number>`), where no CI runs but a tester's workflow can,
+  and every later fix the same way. It has no phase 5 or 6 of its own. Once its tests, testers and reviews pass, it
+  posts its evidence on the issue in one signed comment (the red-then-green tests, numbers, platforms, tester groups,
+  review findings and fixes, known limits, and one line for the release) and pings the leader.
+- **Ready** is all of these, at the item's last commit:
+  1. Its tests and tester groups pass.
+  2. Each review it needs (the final review, core, security) has nothing left to fix.
+  3. The leader has read the change and said on the issue: `pass at <SHA>`.
+  4. It merges into the batch branch with no conflict, or its join was reviewed the same way.
+
+  Then Done (above), but the item worktree and `review/<issue number>` stay until the batch merges. A commit after the
+  pass needs a new pass.
+- **The batch branch.** The builder the leader names keeps it: `review/<batch name>` (the tab's label first, so no other
+  tab's batch has the name), made from `main`. Each ready item comes in by a merge commit of its own
+  (`git merge --no-ff origin/review/<issue number>`), and nothing is committed there by hand: that is what lets CI reuse
+  each item's results ([Reuse in a batch PR](../validation-and-release.md#reuse-in-a-batch-pr)). On a conflict the
+  item's builder joins the two in `review/<issue number>-joined`, what was resolved by hand is reviewed there as the
+  item was, and that branch comes in instead.
+  **After a batch that `main` took as one squashed commit**, items made on that batch's own commits conflict with
+  `main` though nothing differs. The keeper records the old batch first: on the new branch, before any item,
+  `git merge -s ours <the old batch's last SHA>`, only after `git diff <that SHA> <its squashed commit on main>` shows
+  nothing in a folder the old batch changed (what `main` took beside it may differ), and the merge message says so.
+  `ours` keeps `main`'s tree, so what `main` took since is safe. The items then come in clean.
+- **Closing time.** The leader sets it once most items are ready, usually 1 to 2 hours ahead, and tells every builder.
+  An item not ready by then goes to the next batch, however little it lacks. The leader may extend it once, by 30
+  minutes at most, and closes earlier once it is clear that the last item will not make it. One exception: when the
+  release is for one item (something broken for people now), the batch waits for it.
+- **Closed.** The keeper merges `main` in last, and the leader names one SHA in a signed comment on each item's issue,
+  `Batch <name> closed at <SHA>`, with the items and the batch branch, and rings `pm` with one of their links. Nothing
+  goes in after it. Until the batch merges or its leader calls it off, the PM merges no other pull request into `main`
+  that changes a file the batch changes (pm.md); the rest go on, as `make merge-pr` asks a branch to take `main` again
+  only for files both changed.
+- **Checked once, at that SHA,** all at the same time, by the keeper's testers: the local gates
+  (`scripts/local-checks.py --run`), one core review of the whole batch when a core file changed, and the checks PR CI
+  does not run that its items name. Nothing heavy runs beside the local gates on that machine.
+  - **Form B** is the line hash a core review names its change by: the first 16 characters of the SHA-256 of every added
+    and removed line in the files `cli/src/architecture.coreFiles.txt` lists. A commit that leaves those lines as they
+    are keeps it. `<main>` is the `main` commit joined last:
+    `git diff <main> <head> -- $(git show <head>:cli/src/architecture.coreFiles.txt | grep -vE '^(#|$)' | sed 's#^#cli/src/#') | grep -E '^[+-]' | grep -vE '^(\+\+\+|---) ' | shasum -a 256 | cut -c1-16`
+  - A batch that adds or changes a saved CLI screen (under a `__fixtures__` folder in `cli/src/`) also runs the whole
+    phone suite, `flutter test` in `mobile/`: its tests read those screens.
+- **A red check.** Find the cause first. An item's fault: the batch is made again without that item, which waits for the
+  next. The batch's own fault (a join): fix it in that item's `-joined` branch. Either way there is a new SHA, and the
+  checks run again on it.
+- **One push, one pull request,** opened ready once the checks pass, with everything in its body: a table of the items
+  (what a person had, what they have now, the tested SHA, the reviews and the pass), what was joined by hand, the
+  receipts, the release lines, the known limits, and `Closes #<n>` for each item it finishes. No push after that but to
+  fix a red CI job: the fix lands on the item's `review/<issue number>` and comes in by a merge commit, its receipts in
+  the body before that push.
+- **CI is the keeper's,** as phase 5 says: it waits for each run of the batch's head with `gh run watch` as a background
+  command and acts on its end at once, never leaving a red run for the PM's merge batch to find. Red: read the log
+  before anything runs again; only a recorded flaky test is rerun, and the fix goes as above. Green, with phase 6
+  holding for the batch pull request: tell the leader, which labels it `ready-to-merge`; the PM merges it in its batch.
+- **After the merge** the leader closes what GitHub did not close, each builder removes its item's worktrees, its branch
+  and `review/<issue number>`, and the keeper the batch branch.

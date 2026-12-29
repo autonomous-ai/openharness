@@ -19,7 +19,7 @@
  * what it answered (core/engines/backgroundJobs.ts, #4146).
  */
 import { execFile } from 'node:child_process'
-import { patientExec } from '../../lib/patientExec.js'
+import { exitZeroOutput, patientExec } from '../../lib/patientExec.js'
 import type { BackgroundJobStopped } from '../facets/backgroundJob.js'
 
 export interface ClaudeAgentListEntry {
@@ -32,11 +32,13 @@ export interface ClaudeAgentListEntry {
 /** `null` means the call did not answer (missing subcommand, non-zero exit, timeout) — never thrown. */
 export type ClaudeAgentsExec = (bin: string, args: readonly string[], timeoutMs: number, env?: NodeJS.ProcessEnv) => Promise<string | null>
 
-// A spawn that throws synchronously (EMFILE, a bad binary path) is a failed call too, not a rejected resume.
+// A spawn that throws synchronously (EMFILE, a bad binary path) is a failed call too, not a rejected resume. A claude
+// that exited 0 while another process holds its output (#5749) answered: `stop` is an act, whose exit 0 is a stopped
+// job, and `agents --json` one JSON array, which one cut short never parses (`liveBackgroundJobs`).
 const defaultExec: ClaudeAgentsExec = (bin, args, timeoutMs, env) => new Promise(resolve => {
   try {
     patientExec(execFile)(bin, args, { timeout: timeoutMs, ...(env ? { env } : {}) },
-      (error, stdout) => resolve(error ? null : stdout))
+      (error, stdout) => resolve(exitZeroOutput(error, stdout)))
   } catch {
     resolve(null)
   }

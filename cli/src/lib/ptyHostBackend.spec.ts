@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PtyEvent, PtyOp } from './ptyHost/protocol.js'
 import type { PtyHostClient } from './ptyHost/client.js'
 import type { EnsurePtyHostResult, PtyHostTarget } from './ptyHost/launch.js'
-import type { PtyRuntimeRef } from './terminalTypes.js'
+import { PANE_CHANGED, type PtyRuntimeRef } from './terminalTypes.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 
 // validate's branches, not the process table: the same narrow mock tmuxBackendValidate.spec.ts uses.
@@ -295,6 +295,18 @@ describe('PtyHostBackend pane records', () => {
     expect(backend.known({ ...PANE, paneId: '%7' })).toBeUndefined()
   })
 
+  // The host sends these for every pane, viewed or not: what stands in for output a client would have seen (#5674).
+  it('tells onPaneEvent for an exit and a title notice of any pane', async () => {
+    const { backend, emit } = await ready({ create: { state: 'ok', value: { pane: '%1' } } })
+    const told = vi.fn()
+    backend.onPaneEvent = told
+    await backend.create({ command: ['sh'] })
+    emit({ event: 'exit', pane: '%1', status: 0 })
+    emit({ event: 'exit', pane: '%7', status: 0 })
+    emit({ event: 'title', pane: '%7', title: 't' })
+    expect(told).toHaveBeenCalledTimes(3)
+  })
+
   it('a release the harness changed before sends nothing', async () => {
     const { backend, calls } = await ready()
     await backend.releaseHold(PANE, () => false)
@@ -328,7 +340,7 @@ describe('PtyHostBackend kill', () => {
   })
 })
 
-describe('PtyHostBackend inventory and titles', () => {
+describe('PtyHostBackend inventory', () => {
   it('inventory unavailable when the host call fails', async () => {
     const { backend } = backendWith({ inventory: { state: 'unknown', dispatch: 'possibly_executed', reason: 'timeout' } })
     await backend.prepare({ ownedPanes: new Map() })
@@ -363,15 +375,23 @@ describe('PtyHostBackend inventory and titles', () => {
     })
   })
 
-  it('keys titles by route', async () => {
-    const { backend } = await ready({ titles: { state: 'ok', value: { titles: { '%1': 'one' } } } })
-    const titles = await backend.titles()
-    expect(titles).toEqual({ state: 'succeeded', value: new Map([['ptyhost\u0000p1\u0000%1', 'one']]) })
-  })
-
-  it('titles fail when the host does not answer', async () => {
-    const { backend } = await ready({ titles: { state: 'failed', dispatch: 'not_started', code: 'not_connected', reason: 'closed' } })
-    expect(await backend.titles()).toEqual({ state: 'failed', reason: 'closed' })
+  // The host lists each pane's title in its inventory: discovery's one call reads them, with no `titles` call beside it
+  // (#5674). Cleaned as tmux's are, so a name reads the same on Windows as on a Mac.
+  it('inventory carries each root\'s title', async () => {
+    const row = (pane: string, title: string) => ({ pane, rootPid: 11, cwd: '/w', title, dead: false, owner: 'me', label: null })
+    const { backend, calls } = await ready({
+      inventory: { state: 'ok', value: { panes: [row('%1', '✳ Fix the login test'), row('%2', ''), row('%3', 'Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA')] } },
+    })
+    calls.length = 0
+    expect(await backend.inventory()).toEqual({
+      state: 'available',
+      roots: [
+        { runtime: { backend: 'ptyhost', instance: 'p1', paneId: '%1' }, rootPid: 11, cwd: '/w', title: 'Fix the login test' },
+        { runtime: { backend: 'ptyhost', instance: 'p1', paneId: '%2' }, rootPid: 11, cwd: '/w' },
+        { runtime: { backend: 'ptyhost', instance: 'p1', paneId: '%3' }, rootPid: 11, cwd: '/w' },
+      ],
+    })
+    expect(calls).toEqual([{ op: 'inventory' }])
   })
 })
 
@@ -395,7 +415,9 @@ describe('PtyHostBackend reads', () => {
 
   it('paneInfo passes the host\'s answer on, null otherwise', async () => {
     const info = { command: 'sh', path: '/w', pid: 42, tty: '/dev/ttys001' }
-    expect(await (await ready({ paneInfo: { state: 'ok', value: { info } } })).backend.paneInfo(PANE)).toEqual(info)
+    expect(await (await ready({ paneInfo: { state: 'ok', value: { info: { ...info, rows: 24 } } } })).backend.paneInfo(PANE)).toEqual({ ...info, rows: 24 })
+    // A host of an older build doesn't say the pane's height.
+    expect(await (await ready({ paneInfo: { state: 'ok', value: { info } } })).backend.paneInfo(PANE)).toEqual({ ...info, rows: null })
     expect(await (await ready({ paneInfo: { state: 'failed', dispatch: 'not_started', code: 'no_pane', reason: 'x' } })).backend.paneInfo(PANE)).toBeNull()
   })
 
@@ -444,6 +466,16 @@ describe('PtyHostBackend capture', () => {
     expect(await captured({ mode: 'detection', historyLines: 40, ansi: false })).toEqual({ op: 'capture', pane: '%1', visible: false, historyLines: 40, ansi: false })
   })
 
+  it('says how its pane is drawn where the host does: one of an older build doesn\'t', async () => {
+    const pane = { cols: 43, rows: 40, alternate: true }
+    const { backend } = await ready({ capture: { state: 'ok', value: { text: 'screen', ...pane } } })
+    expect(await backend.capture(PANE)).toEqual({ state: 'succeeded', value: 'screen', pane })
+    const older = await ready({ capture: { state: 'ok', value: { text: 'screen' } } })
+    expect(await older.backend.capture(PANE)).toEqual({ state: 'succeeded', value: 'screen' })
+    const some = await ready({ capture: { state: 'ok', value: { text: 'screen', cols: 43, rows: 40 } } })
+    expect(await some.backend.capture(PANE)).toEqual({ state: 'succeeded', value: 'screen' })
+  })
+
   it('a failed capture says why', async () => {
     const { backend } = await ready({ capture: { state: 'failed', dispatch: 'not_started', code: 'no_pane', reason: 'no pane %1' } })
     expect(await backend.capture(PANE)).toEqual({ state: 'failed', reason: 'no pane %1' })
@@ -482,6 +514,12 @@ describe('PtyHostBackend input', () => {
     expect(calls).toEqual([{ op: 'key', pane: '%1', key: 'BTab' }, { op: 'key', pane: '%1', key: 'C-c' }])
   })
 
+  it('sendKey sends Alt+M as one key in one request (#6050)', async () => {
+    const { backend, calls } = await ready()
+    await backend.sendKey(PANE, 'alt-m')
+    expect(calls).toEqual([{ op: 'key', pane: '%1', key: 'M-m' }])
+  })
+
   it('submitText withholds Enter when beforeEnter objects', async () => {
     const { backend, calls } = backendWith({})
     await backend.prepare({ ownedPanes: new Map() })
@@ -496,6 +534,12 @@ describe('PtyHostBackend input', () => {
     expect(await backend.submitText(PANE, 'hi\n\n', { beforeEnter })).toEqual({ state: 'succeeded', dispatch: 'executed' })
     expect(calls).toEqual([{ op: 'paste', pane: '%1', text: 'hi', bracketed: true }, { op: 'key', pane: '%1', key: 'Enter' }])
     expect(beforeEnter).toHaveBeenCalledOnce()
+  })
+
+  it('submitText tells each step as it is taken, none before its paste goes in', async () => {
+    const { backend, calls } = await ready(), steps: unknown[] = []
+    await backend.submitText(PANE, 'hi', { allowed: () => { steps.push('asked'); return true }, at: (step) => { steps.push([step, calls.length]) } })
+    expect(steps).toEqual(['asked', ['pasting', 0], ['pasted', 1], 'asked', ['entering', 1]])
   })
 
   it('submitText gives a multi-line paste time to settle before Enter', async () => {
@@ -540,10 +584,9 @@ describe('PtyHostBackend input', () => {
     }
   })
 
-  it('setTitle sets it on the host; notify needs nothing', async () => {
+  it('setTitle sets it on the host', async () => {
     const { backend, calls } = await ready()
     expect(await backend.setTitle(PANE, 'x'.repeat(300))).toEqual({ state: 'succeeded', dispatch: 'executed' })
-    expect(await backend.notify(PANE, 'done', 'body')).toEqual({ state: 'succeeded', dispatch: 'executed' })
     expect(calls).toEqual([{ op: 'setTitle', pane: '%1', title: 'x'.repeat(200) }])
   })
 })
@@ -561,7 +604,7 @@ describe('PtyHostBackend hold and respawn', () => {
   it('respawn passes the request on, and the caller\'s held token', async () => {
     const { backend, calls } = await ready()
     expect(await backend.respawn(PANE, { command: ['claude'], cwd: '/w', env: { K: 'v' } })).toEqual({ state: 'succeeded', dispatch: 'executed' })
-    expect(await backend.respawn(PANE, { command: ['sh'], expectedHeldToken: TOKEN })).toEqual({ state: 'succeeded', dispatch: 'executed' })
+    expect(await backend.respawn(PANE, { command: ['sh'], expects: { is: 'waiting', token: TOKEN } })).toEqual({ state: 'succeeded', dispatch: 'executed' })
     expect(calls).toEqual([
       { op: 'respawn', pane: '%1', command: ['claude'], cwd: '/w', env: { K: 'v' } },
       { op: 'respawn', pane: '%1', command: ['sh'], expectedHeldToken: TOKEN },
@@ -589,13 +632,13 @@ describe('PtyHostBackend hold and respawn', () => {
 
   it('a pane that is not the held shell is not replaced', async () => {
     const { backend } = await ready({ respawn: { state: 'failed', dispatch: 'rejected', code: 'held_mismatch', reason: 'pane %1 is not held under that token' } })
-    expect(await backend.respawn(PANE, { command: ['sh'], expectedHeldToken: TOKEN }))
-      .toEqual({ state: 'failed', dispatch: 'not_started', reason: 'The waiting pane changed' })
+    expect(await backend.respawn(PANE, { command: ['sh'], expects: { is: 'waiting', token: TOKEN } }))
+      .toEqual({ state: 'failed', dispatch: 'not_started', reason: PANE_CHANGED })
   })
 
   it('a token that is not one is refused before anything is sent', async () => {
     const { backend, calls } = await ready()
-    expect(await backend.respawn(PANE, { command: ['sh'], expectedHeldToken: 'tok' }))
+    expect(await backend.respawn(PANE, { command: ['sh'], expects: { is: 'waiting', token: 'tok' } }))
       .toEqual({ state: 'failed', dispatch: 'not_started', reason: 'invalid waiting pane identity' })
     expect(calls).toEqual([])
   })

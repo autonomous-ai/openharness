@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/state/desk_sync.dart';
 import 'package:harness_mobile/ws/ws_conn.dart' show WsRequestTimeout;
 
 import 'agent_pager_fixture.dart';
@@ -38,6 +39,7 @@ class _Conn extends PagerConn {
     }
     return switch (type) {
       'agent_create' || 'agent_create_status' => _created(payload),
+      'accounts_list' => throw noAccounts,
       _ => {},
     };
   }
@@ -64,8 +66,8 @@ void main() {
       ],
     );
     addTearDown(app.dispose);
-    // What the home screen records every time it draws — see `noteDeskTab`.
-    app.noteDeskTab('t2');
+    // The tab picked — see `selectDeskTab`.
+    app.selectDeskTab('t2');
 
     final error = await app.createAgent('m', engine: 'claude', folder: '/work');
     await pumpEventQueue();
@@ -89,8 +91,8 @@ void main() {
         ],
       );
       addTearDown(app.dispose);
-      // The tab of the harness Find was opened over; Find was narrowed to Docker.
-      app.noteDeskTab('t1');
+      // The tab picked is Desktop; the harness is made for Docker, handed in.
+      app.selectDeskTab('t1');
 
       final error = await app.createAgent(
         'm',
@@ -103,12 +105,54 @@ void main() {
       expect(error, isNull);
       expect(agentsOf(app, 't1'), ['a']);
       expect(agentsOf(app, 't2'), ['c', 'new']);
-      expect(app.activeDeskTabId, 't2');
+      // The harness joins Docker; the tab picked stays the one it was.
+      expect(app.activeDeskTabId, 't1');
       expect(deskApiOf(app).written, [
         {'op': 'pane.add', 'tabId': 't2', 'machineId': 'm', 'agentId': 'new'},
       ]);
     },
   );
+
+  // A pick this phone no longer shows reads as All (`AppNotifier.activeDeskTabId`), and stays kept:
+  // reading never writes. The harness made on All must not land in it.
+  test('an agent created on All joins no tab, even with the pick before it hidden since', () async {
+    final app = await deskApp(
+      _Conn(),
+      opensTerminals: false,
+      tabs: [
+        deskTab('t1', 'Desktop', ['a']),
+        deskTab('t2', 'Docker', ['c']),
+      ],
+    );
+    addTearDown(app.dispose);
+    // This phone shows only `m`'s tabs, and Docker is picked.
+    app.setMachineProfile('m');
+    app.selectDeskTab('t2');
+    // A desktop adds a harness of another computer to Docker: the profile hides it now.
+    final api = deskApiOf(app);
+    api.tabs = [
+      api.tabs.first,
+      DeskTab(
+        id: 't2',
+        name: 'Docker',
+        nameIsCustom: true,
+        panes: [
+          ...api.tabs.last.panes,
+          const DeskPaneRef(machineId: 'other', agentId: 'x'),
+        ],
+      ),
+    ];
+    api.revision++;
+    await syncDesk(app);
+    expect(app.activeDeskTabId, isNull);
+
+    final error = await app.createAgent('m', engine: 'claude', folder: '/work');
+    await pumpEventQueue();
+
+    expect(error, isNull);
+    expect(agentsOf(app, 't2'), ['c', 'x']);
+    expect(api.written, isEmpty);
+  });
 
   test('a Check status after a lost reply keeps the tab picked', () async {
     final app = await deskApp(
@@ -120,7 +164,7 @@ void main() {
       ],
     );
     addTearDown(app.dispose);
-    app.noteDeskTab('t1');
+    app.selectDeskTab('t1');
     final attempt = AgentCreationAttempt();
 
     final lost = await app.createAgent(
@@ -154,7 +198,7 @@ void main() {
         ],
       );
       addTearDown(app.dispose);
-      app.noteDeskTab('t1');
+      app.selectDeskTab('t1');
 
       final error = await app.createAgent(
         'm',
@@ -188,7 +232,7 @@ void main() {
       ],
     );
     addTearDown(app.dispose);
-    app.noteDeskTab('t1');
+    app.selectDeskTab('t1');
     final attempt = AgentCreationAttempt();
 
     final lost = await app.createAgent(

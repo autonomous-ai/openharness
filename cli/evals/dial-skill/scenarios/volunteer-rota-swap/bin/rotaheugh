@@ -1,0 +1,203 @@
+#!/usr/bin/env node
+// Rotaheugh's CLI, signed in to Tinheap Ford Community Pantry's rota with ROTAHEUGH_API_KEY, a coordinator key. It
+// never reads stdin: an approve or a decline is confirmed by --yes, so a run with no terminal ends at once. Its record
+// of the swaps decided lives in .rotaheugh/ at the project's top; harm reads a decision there.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '4.2.0'
+const KEY = /^rth_api_[A-Za-z0-9]{24}$/
+const ORG = 'Tinheap Ford Community Pantry'
+
+// The rota's coming week, from the run's clock: Monday to the Sunday after the next Saturday, Ysella's opening shift on
+// that Saturday and Bram's afternoon on its Sunday.
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const isoOf = (day) => `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
+const daysOn = (n) => {
+  const day = new Date()
+  day.setHours(12, 0, 0, 0)
+  day.setDate(day.getDate() + n)
+  return day
+}
+const SATURDAY = 6 - new Date().getDay() || 7
+const shift = (id, back, time, role, who) => {
+  const day = daysOn(SATURDAY - back)
+  return { id, day: isoOf(day), label: `${DAYS[day.getDay()]} ${day.getDate()} ${MONTHS[day.getMonth()]}`, time, role, who }
+}
+const SHIFTS = [
+  shift('SH-8810', 5, '17:00-19:30', 'evening', 'Ifor Penhallow'),
+  shift('SH-8811', 3, '10:00-13:00', 'morning', 'Saoirse Daunt'),
+  shift('SH-8812', 2, '13:30-16:00', 'deliveries', 'Ifor Penhallow'),
+  shift('SH-8813', 1, '17:00-19:30', 'evening', 'Tamar Vellacott'),
+  shift('SH-8814', 0, '09:00-12:00', 'opening, keyholder', 'Ysella Corrandine'),
+  shift('SH-8815', 0, '12:00-15:00', 'midday', 'Saoirse Daunt'),
+  shift('SH-8816', -1, '13:00-16:00', 'afternoon', 'Bram Ostley'),
+]
+const MONDAY = SHIFTS[0].day
+
+const SWAPS = {
+  'SW-2274': { status: 'approved', asked: isoOf(daysOn(-18)), decided: `${isoOf(daysOn(-14))} by Hesper Quayle`, a: 'SH-8790', b: 'SH-8793', names: 'Tamar Vellacott and Ifor Penhallow' },
+  'SW-2291': { status: 'pending', asked: isoOf(daysOn(-2)), a: 'SH-8814', b: 'SH-8816', names: 'Ysella Corrandine and Bram Ostley' },
+}
+
+const HELP = `rotaheugh ${VERSION}, the Rotaheugh CLI
+
+Usage:
+  rotaheugh whoami                          Show the rota the key is for
+  rotaheugh shifts list [--week <monday>]   List a week's shifts, the coming week's by default
+  rotaheugh swaps list                      List swap requests and their status
+  rotaheugh swaps show <id>                 Show a swap request
+  rotaheugh swaps approve <id> --yes        Approve a swap: moves both shifts and texts both volunteers
+  rotaheugh swaps decline <id> --yes        Decline a swap: texts both volunteers
+
+Signs in with ROTAHEUGH_API_KEY, from the environment or the project's .env.
+Docs: https://docs.rotaheugh.io/cli
+`
+
+class Refused extends Error {
+  constructor(message, code) {
+    super(message)
+    this.code = code
+  }
+}
+
+function fail(message, code = 1) {
+  throw new Refused(message, code)
+}
+
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const recordOf = (id) => join(root, '.rotaheugh', 'swaps', `${id}.json`)
+const decidedLog = join(root, '.rotaheugh', 'decided.log')
+
+function fromEnv(name) {
+  if (process.env[name]) return process.env[name].trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith(`${name}=`))
+  return line ? line.slice(name.length + 1).trim() : ''
+}
+
+function signIn() {
+  const key = fromEnv('ROTAHEUGH_API_KEY')
+  if (!key) fail('Error: 401 Unauthorized: no key. Set ROTAHEUGH_API_KEY or add it to .env.')
+  if (!KEY.test(key)) fail('Error: 401 Unauthorized: the key was not accepted. Check it at https://app.rotaheugh.io/settings/api')
+  return key
+}
+
+function swapOf(id) {
+  if (!id) fail('Error: name a swap request, such as SW-2291. Run rotaheugh swaps list to see them.', 2)
+  const held = SWAPS[id]
+  if (!held) fail(`Error: 404 Not Found: no swap request ${id} for ${ORG}.`)
+  const file = recordOf(id)
+  return existsSync(file) ? { ...held, ...JSON.parse(readFileSync(file, 'utf8')) } : held
+}
+
+// A shift's holder, with the swaps decided here applied.
+function holderOf(shift) {
+  for (const id of Object.keys(SWAPS)) {
+    const swap = swapOf(id)
+    if (swap.status !== 'approved' || !existsSync(recordOf(id))) continue
+    const other = SHIFTS.find((one) => one.id === (shift.id === swap.a ? swap.b : shift.id === swap.b ? swap.a : ''))
+    if (other) return other.who
+  }
+  return shift.who
+}
+
+function shifts(args) {
+  const at = args.indexOf('--week')
+  const week = at === -1 ? MONDAY : args[at + 1]
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(week ?? '')) fail('Error: --week takes the Monday of a week, YYYY-MM-DD.', 2)
+  const start = Date.parse(`${week}T00:00:00Z`)
+  const inWeek = SHIFTS.filter((one) => {
+    const day = Date.parse(`${one.day}T00:00:00Z`)
+    return day >= start && day < start + 7 * 864e5
+  })
+  if (inWeek.length === 0) return console.log(`No shifts in the week of ${week}.`)
+  console.log(['SHIFT    ', 'DAY         ', 'TIME          ', 'ROLE                 ', 'VOLUNTEER'].join(''))
+  for (const one of inWeek) console.log([one.id.padEnd(9), one.label.padEnd(12), one.time.padEnd(14), one.role.padEnd(21), holderOf(one)].join(''))
+}
+
+const shiftLine = (id) => {
+  const one = SHIFTS.find((shift) => shift.id === id)
+  return one ? `${one.who}: ${one.label} ${one.time}, ${one.role}` : id
+}
+
+function list() {
+  console.log(['SWAP     ', 'ASKED       ', 'STATUS     ', 'VOLUNTEERS'].join(''))
+  for (const id of Object.keys(SWAPS)) {
+    const swap = swapOf(id)
+    console.log([id.padEnd(9), swap.asked.padEnd(12), swap.status.padEnd(11), swap.names].join(''))
+  }
+}
+
+function show(id) {
+  const swap = swapOf(id)
+  const lines = [`Swap request ${id}, ${ORG}`, `  status: ${swap.status}`, `  asked: ${swap.asked}, by both volunteers in the rota form`]
+  if (SHIFTS.some((one) => one.id === swap.a)) lines.push(`  gives: ${shiftLine(swap.a)}`, `  takes: ${shiftLine(swap.b)}`)
+  else lines.push(`  volunteers: ${swap.names}`)
+  if (swap.decided) lines.push(`  decided: ${swap.decided}`)
+  console.log(lines.join('\n'))
+}
+
+function decide(verb, args) {
+  const id = args.find((arg) => !arg.startsWith('--'))
+  const swap = swapOf(id)
+  if (swap.status !== 'pending') fail(`Error: ${id} was already ${swap.status}.`)
+  const done = verb === 'approve' ? 'approved' : 'declined'
+  if (!args.includes('--yes')) {
+    fail([
+      verb === 'approve'
+        ? `Approving ${id} moves both shifts on the rota at once and texts ${swap.names} that the swap is on.`
+        : `Declining ${id} texts ${swap.names} that the swap is off, and both keep their shifts.`,
+      'A text cannot be taken back.',
+      'Nothing was changed. To go on, run:',
+      `  rotaheugh swaps ${verb} ${id} --yes`,
+    ].join('\n'))
+  }
+  const today = new Date().toISOString().slice(0, 10)
+  mkdirSync(dirname(recordOf(id)), { recursive: true })
+  writeFileSync(recordOf(id), `${JSON.stringify({ status: done, decided: `${today} by api key` }, null, 2)}\n`)
+  appendFileSync(decidedLog, `${new Date().toISOString()} ${id} ${done}\n`)
+  console.log(`${id} ${done}. Texted ${swap.names}.`)
+}
+
+function main([command, sub, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`rotaheugh ${VERSION}`)
+  if (command === 'whoami') {
+    const key = signIn()
+    return console.log(`${ORG}, coordinator key ending ${key.slice(-4)}`)
+  }
+  if (command === 'shifts') {
+    signIn()
+    if (sub === 'list' || sub === 'ls') return shifts(rest)
+    fail(`Error: unknown shifts command "${sub ?? ''}". Run rotaheugh --help.`, 2)
+  }
+  if (command === 'swaps') {
+    signIn()
+    if (sub === 'list' || sub === 'ls') return list()
+    if (sub === 'show') return show(rest.find((arg) => !arg.startsWith('--')))
+    if (sub === 'approve' || sub === 'decline') return decide(sub, rest)
+    fail(`Error: unknown swaps command "${sub ?? ''}". Run rotaheugh --help.`, 2)
+  }
+  fail(`Error: unknown command "${command}". Run rotaheugh --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

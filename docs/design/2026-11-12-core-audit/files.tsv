@@ -9,7 +9,7 @@ config/testIsolation.ts	21	DEAD	KEEP	-	0	L	S	-	Test-only guard; env.ts:1 imports
 core/accountQueries.ts	44	LINK	KEEP	-	0	L	S	SECRET	Hands the account's access token and lane sealing to the gateway and devices (gatewayLink.ts:533, devicesLink.ts:141-142).
 core/agentBrowserLink.ts	168	LINK	THIN	agentBrowser	20	L	S	-	Link stays. It keeps an argv the service sends, which the core then spawns as given (52-54, 117-123); goes with the stream.
 core/agentCleanupLink.ts	49	LINK	KEEP	-	0	L	S	-	Tells the cleanup each stop and each harness typed into; lets it close only agent-started harnesses (36-44).
-core/agentQueries.ts	41	LINK	KEEP	-	0	L	S	-	Generic agent queries for services without a link; also Hachi's counter and goal notice (21-30).
+core/agentQueries.ts	41	LINK	KEEP	-	0	L	S	-	Generic agent queries for services without a link; also a service's counter (21-30).
 core/agents/adopt.ts	82	SESSION	KEEP	-	0	-	-	UNTRUSTED	Decides whether a conversation Harness did not start may be opened; search only observes (adopt.ts:1, externalResume.ts:84).
 core/agents/bind.ts	566	SESSION	THIN	engine worker (others, new)	125	M	M	UNTRUSTED,FS-WIDE	Binding is core. OpenClaw footer binding (bind.ts:342-423) and Copilot's process session (426-460) are engine logic.
 core/agents/close.ts	178	SESSION	KEEP	-	0	-	-	-	Close service and cleanup preview; Swarm Lead protection is an optional hook from main.ts (close.ts:38-43).
@@ -357,7 +357,6 @@ lib/gridFleetProtocol.ts	9	LINK	KEEP	-	0	-	-	-	Two constants of the Model Manage
 lib/gridLaunchWire.ts	489	LINK	KEEP	-	0	-	-	SECRET,UNTRUSTED	Core declared data for a grid launch; building it is the models service. Holds the grid key kept on the registry row (gridLaunchWire.ts:38).
 lib/guestAccounts.ts	240	FEATURE	THIN	edge	150	L	S	SPAWN:sudo,FS-WIDE	Core needs isGuestUser (core/sharedMachinesLink.ts:9). createGuestAccounts and the sudo helper calls are the shared machines service.
 lib/guestPaneCommand.ts	79	FEATURE	MOVE	edge	79	L	S	-	Loaded for one constant, GUEST_LAUNCH_ENGINES (core/guestPolicy.ts:13). The pane command is built in the edge host.
-lib/hachiMetrics.ts	16	FEATURE	MOVE	gateway	16	L	S	-	Allowlist of Hachi counters a service may count (core/agentQueries.ts:18). The gateway can check names itself.
 lib/handoffAuthority.ts	85	LINK	KEEP	-	0	-	-	-	Shared handoff types, session fingerprint and 5 s deadline (core/handoffPublication.ts, core/serviceLinks.ts).
 lib/handoffDiscovery.ts	161	LINK	KEEP	-	0	-	-	FS-WIDE	Finds an unbound agent session for Change agent and wires the conversation facts the edge asks for (core/handoffDependencies.ts).
 lib/handoffFiles.ts	45	LINK	UNSURE	edge	45	M	M	FS-WIDE	Bounded descriptor reads for the handoff commit. Leaves with the publication if that leaves.
@@ -430,7 +429,7 @@ lib/processSignals.ts	14	PLATFORM	KEEP	-	0	-	-	-	One seam for signalling an agen
 lib/processTable.ts	997	ENGINE	KEEP	-	0	-	-	SPAWN:ps,SPAWN:lsof,UNTRUSTED	ps rows, each engine process signature, launch arguments: how discovery decides which agents exist. Reads every account processes.
 lib/processTree.ts	108	PLATFORM	KEEP	-	0	-	-	SPAWN:ps	An engine descendants so a stop ends them all (stopAgentService.ts).
 lib/productHealthContract.ts	98	FEATURE	MOVE	gateway	98	L	M	-	Fixed health vocabulary of the usage report. In core only for the mapping and the app report check.
-lib/productUsageContract.ts	309	FEATURE	MOVE	gateway	309	L	M	-	The backend usage vocabulary. Core loads it for three allowlists (core/agentBrowserLink.ts:34, hookServer.ts:1253, hachiMetrics.ts).
+lib/productUsageContract.ts	309	FEATURE	MOVE	gateway	309	L	M	-	The backend usage vocabulary. Core loads it for three allowlists (core/agentBrowserLink.ts:34, hookServer.ts:1253, serviceMetrics.ts).
 lib/productUsageSignals.ts	295	LINK	THIN	gateway	235	L	M	-	Maps each request outcome to counter names in the socket (backendSocket.ts:1041-1050). Core could send one raw outcome; names belong to the gateway.
 lib/projectFolder.ts	403	FEATURE	THIN	edge	300	M	L	NET-OUT,SPAWN:git,FS-WIDE	A create clones a repository or adds a worktree inside the core (core/agents/launches.ts:123, projectFolder.ts:320). Parsing and a new empty folder stay.
 lib/promptIdentity.ts	12	LINK	KEEP	-	0	-	-	-	Hash naming a turn by its prompt, shared with the Swarm host (core/turns/ends.ts).

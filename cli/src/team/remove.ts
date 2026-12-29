@@ -126,6 +126,14 @@ async function runOnWindows(deps: TeamRemovalDeps, target: TeamRemovalTarget): P
   const result = await (await deps.windowsAdmin())(buildWindowsRemoveScript(target), ownerSid)
   if (result.ok) return { ok: true, stdout: result.stdout }
   if (result.code === 'CANCELLED') return { ok: false, cancelled: true }
+  if (result.code === 'UNCONFIRMED') {
+    // Windows kept no exit status of the removal (#5754). The script removes the config near its end, so an account
+    // still named here was not removed, or not all of it: removing again finishes it.
+    if (deps.target() === null) return { ok: true, stdout: '' }
+    // The person is told what is so; that Windows gave no answer is for the log alone. On stderr: stdout is the answer.
+    console.error('[team] the administrator step ended with no answer from Windows, and the Team account is still here')
+    return { ok: false, cancelled: false, message: 'The Team account was not removed. Try again.', status: null }
+  }
   return { ok: false, cancelled: false, message: result.message, status: result.status ?? null }
 }
 
@@ -141,7 +149,7 @@ export async function removeTeamAccount(deps: TeamRemovalDeps): Promise<TeamRemo
     if (platform === 'win32') run = await runOnWindows(deps, target)
     else if (platform === 'darwin') run = await runAsRoot(deps, buildRemoveScript(target))
     else if (platform === 'linux') {
-      if (!deps.graphical()) return { ok: false, code: 'NO_PROMPT', message: 'No administrator prompt can be shown here: open Harness on this computer\'s desktop.' }
+      if (!deps.graphical()) return { ok: false, code: 'NO_PROMPT', message: 'No administrator prompt can be shown here: open Tim on this computer.' }
       run = await runAsRoot(deps, buildLinuxRemoveScript(target))
     } else return { ok: true, removed: false }
   } catch (error) {

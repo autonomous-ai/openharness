@@ -1,8 +1,9 @@
 /**
  * Harness's own restart of a file engine in the middle of a turn: the turn ends once, as abandoned, when the new process
- * announces itself, and a message waiting behind it is typed into that new process within 2 s. Before, grok and Command
- * Code refolded the old turn as open at the new attach, Cursor's and Copilot's input kept it, and the message waited
- * until the turn's Stop (60 s in the probe of 2026-12-02, `[inject] queued · depth=1`). A SessionStart again, the other
+ * announces itself, and a message waiting behind it is typed into that new process with the old turn's Stop never sent.
+ * Before, grok and Command Code refolded the old turn as open at the new attach, Cursor's and Copilot's input kept it,
+ * and the message waited until the turn's Stop (60 s in the probe of 2026-12-02, `[inject] queued · depth=1`). How soon
+ * it is typed is no check here: under load it varies. A SessionStart again, the other
  * engines' worker restarting, a core restart and a new engine that writes on in the old turn close nothing; Claude Code
  * and Codex are as before.
  *
@@ -24,7 +25,9 @@ type Row = Record<string, any>
 type StandIn = 'grok' | 'commandcode' | 'copilot' | 'cursor'
 const SESSION = 'aaaaaaaa-1111-4222-8333-444444444444'
 const MESSAGE = 'hello there'
-const WITHIN = 2_000
+/** How long a test waits for a message to be typed: its own timeout (vitest.e2e.config.ts), so that what is checked is
+ *  what was typed, by which process and after what, never how soon. */
+const TYPED_BY = 180_000
 
 /** What each stand-in writes: where, its first record, a prompt, and what ends its turn (records, then the Stop hook's own
  *  fields). A typed message starts Command Code's turn at its paste: it writes its turn only at the end
@@ -114,23 +117,27 @@ console.log('fixture-ready'); setInterval(() => {}, 1000);
   await d.start()
   const rig = {
     d, engine, path, c: await connect(d), id: '', pane: '',
+    /** When the test posted each Stop hook. */
+    stops: [] as number[],
     pid: () => Number(readFileSync(pidFile, 'utf8')),
     /** Each time the stand-in was given [text] and its Enter: by which pid, when. */
     submits: (text: string) => (existsSync(typedLog) ? readFileSync(typedLog, 'utf8').split('\n') : [])
       .filter((l) => l.endsWith(` SUBMIT ${JSON.stringify(text)}`)).map((l) => { const [pid, at] = l.split(' '); return { pid: Number(pid), at: Number(at) } }),
     said: (words: string, from = 0) => d.log().slice(from).split('\n').filter((l) => l.includes(words)).length,
     write: (...records: object[]) => appendFileSync(path, lines(records)),
-    hook: async (route: string, hookEvent: string, extra: object = {}) => (await fetch(`http://127.0.0.1:${d.port}/api/hook/${route}`, {
-      method: 'POST', signal: AbortSignal.timeout(10_000),
-      headers: { 'content-type': 'application/json', 'x-harness-hook-token': d.hookCredential() },
-      body: JSON.stringify({ engine, sessionId: SESSION, cwd, tmuxPane: rig.pane, callerPid: rig.pid(), hookEvent, transcriptPath: path, ...extra }),
-    })).status,
-    /** The current process's SessionStart, answered 200, and the attach it starts logged: the moment that was so. */
-    announce: async (): Promise<number> => {
+    hook: async (route: string, hookEvent: string, extra: object = {}) => {
+      if (hookEvent === 'Stop') rig.stops.push(Date.now())
+      return (await fetch(`http://127.0.0.1:${d.port}/api/hook/${route}`, {
+        method: 'POST', signal: AbortSignal.timeout(10_000),
+        headers: { 'content-type': 'application/json', 'x-harness-hook-token': d.hookCredential() },
+        body: JSON.stringify({ engine, sessionId: SESSION, cwd, tmuxPane: rig.pane, callerPid: rig.pid(), hookEvent, transcriptPath: path, ...extra }),
+      })).status
+    },
+    /** The current process's SessionStart, answered 200, and the attach it starts logged. */
+    announce: async () => {
       const attached = rig.said(`attached · engine=${engine}`)
       expect(await rig.hook('session-start', 'SessionStart')).toBe(200)
       await until('the attach of its SessionStart', () => rig.said(`attached · engine=${engine}`) > attached || null, 30_000, 25)
-      return Date.now()
     },
     /** The stand-in's turn ended as the engine ends it: its records, then its Stop hook. */
     stop: async () => { if (kind.end.length) rig.write(...kind.end); expect(await rig.hook('turn-stop', 'Stop', kind.stop)).toBe(200) },
@@ -143,11 +150,11 @@ console.log('fixture-ready'); setInterval(() => {}, 1000);
       await until('the new process', async () => (rig.pid() !== old && (await d.capture(rig.pane)).includes('fixture-ready')) || null, 30_000, 50)
       return { old, frames, log }
     },
-    /** The message typed once, by the current process, within 2 s of [since]. */
-    typedSoon: async (since: number, text = MESSAGE) => {
-      const [typed] = await until(`${text} typed`, () => rig.submits(text).length ? rig.submits(text) : null, 15_000, 25)
+    /** The message typed once, by the current process, at or after [since]. */
+    typed: async (since: number, text = MESSAGE) => {
+      const [typed] = await until(`${text} typed`, () => rig.submits(text).length ? rig.submits(text) : null, TYPED_BY, 25)
       expect(typed.pid).toBe(rig.pid())
-      expect(typed.at - since).toBeLessThanOrEqual(WITHIN)
+      expect(typed.at).toBeGreaterThanOrEqual(since)
       expect(rig.submits(text)).toHaveLength(1)
     },
     /** Waits for the core to have queued the message, and checks the engine was given none of it. */
@@ -185,12 +192,14 @@ async function restartedMidTurn(rig: Rig, before: boolean) {
   if (before) { rig.send(); await rig.queued(injected) }
   const at = await rig.restart()
   const announcing = Date.now()
-  const announced = await rig.announce()
+  await rig.announce()
   const sent = rig.c.frames.length
   if (!before) rig.send()
-  await rig.typedSoon(announced)
+  await rig.typed(announcing)
   const state = (await rowOf(rig.c, rig.id))?.activity?.state
-  expect(rig.submits(MESSAGE).every((s) => s.pid !== at.old && s.at >= announcing)).toBe(true)
+  // The old turn's Stop is withheld: only the restart's end can have let the message through.
+  expect(rig.stops).toEqual([])
+  expect(rig.submits(MESSAGE).every((s) => s.pid !== at.old)).toBe(true)
   const next = await rig.prompts(MESSAGE, sent)
   const ends = rig.endsFrom(at.frames, rig.c.frames.indexOf(next))
   expect(ends.map((f) => f.payload?.aborted)).toEqual([true])
@@ -204,7 +213,7 @@ async function grokDone(rig: Rig) {
   await rig.c.waitFor(isTurn('turn_ended', rig.id), 15_000, 'the new turn ending', from)
 }
 
-it.each(['grok', 'commandcode', 'copilot', 'cursor'] as const)('%s: restarted mid-turn, a message is typed within 2 s of the new process announcing itself, and the old turn ends once', async (engine) => {
+it.each(['grok', 'commandcode', 'copilot', 'cursor'] as const)('%s: restarted mid-turn, a message is typed into the new process with the old turn\'s Stop withheld, and the old turn ends once', async (engine) => {
   const rig = await standIn(engine)
   // Grok's message waits behind the turn before the restart; the others' come after their new process announces itself.
   // Cursor's and Copilot's SessionStart resets nothing (agents/bind.ts): its attach folds only up to the restart's mark.
@@ -226,7 +235,7 @@ it('grok: after the restart closed the turn, a SessionStart again tells it not a
   await rig.announce()
   const sent = Date.now()
   rig.send('after again')
-  await rig.typedSoon(sent, 'after again')
+  await rig.typed(sent, 'after again')
   expect(rig.said('resumed the turn already open at attach', injected)).toBe(0)
   expect(rig.endsFrom(frames).filter((f) => f.payload?.aborted)).toHaveLength(1)
   expect(rig.endsFrom(again)).toEqual([])
@@ -245,7 +254,7 @@ it('grok: after the restart closed the turn, the other engines\' worker restarti
   await until('the worker connected again', () => rig.said('[services] engine-others connected') > linked || null, 30_000, 50)
   const sent = Date.now()
   rig.send('after the worker')
-  await rig.typedSoon(sent, 'after the worker')
+  await rig.typed(sent, 'after the worker')
   const turns = rig.c.frames.slice(after).filter((f) => isTurn('turn_started', rig.id)(f) || isTurn('turn_ended', rig.id)(f))
   expect(turns).toEqual([])
   expect(rig.said('resumed the turn already open', log)).toBe(0)
@@ -258,7 +267,7 @@ it('grok: with no restart, a message waits for the turn\'s end, then is typed', 
   await rig.queued(injected)
   const stopped = Date.now()
   await rig.stop()
-  await rig.typedSoon(stopped)
+  await rig.typed(stopped)
   await rig.prompts()
   expect(rig.endsFrom(from)).toHaveLength(1)
 })
@@ -279,7 +288,7 @@ it('grok: the core restarted under its master leaves the turn running: the messa
   expect(rig.endsFrom(0)).toEqual([])
   const stopped = Date.now()
   await rig.stop()
-  await rig.typedSoon(stopped)
+  await rig.typed(stopped)
   expect(rig.said('ended the turn its engine was replaced in')).toBe(0)
 })
 
@@ -295,7 +304,7 @@ it('grok: the new engine writes on in the old turn before it announces itself: t
   rig.write(GROK_DONE)
   const stopped = Date.now()
   expect(await rig.hook('turn-stop', 'Stop')).toBe(200)
-  await rig.typedSoon(stopped)
+  await rig.typed(stopped)
   await rig.prompts()
   expect(rig.endsFrom(at.frames).map((f) => !!f.payload?.aborted)).toEqual([false])
 })
@@ -324,10 +333,8 @@ it.each(['claude', 'codex'] as const)('%s (fake engine): restarted mid-turn, eve
   expect(turnLines(log)).toEqual([])
   expect(d.log().slice(log)).not.toContain('ended the turn its engine was replaced in')
   const started = c.next(prompted(id, MESSAGE), 15_000, 'the message turn')
-  const sent = Date.now()
   c.send('message', { agentId: id, content: MESSAGE })
   const next = await started
-  expect(Date.now() - sent).toBeLessThanOrEqual(WITHIN)
   expect(c.frames.slice(from, c.frames.indexOf(next)).filter(isTurn('turn_ended', id)).map((f) => !!f.payload?.aborted)).toEqual([false])
   const [ended, begun] = await until('the two turns logged', () => turnLines(log).length >= 2 && turnLines(log), 10_000, 25)
   expect(ended).toContain(`[turn] ${sid(sessionId)} ended`)

@@ -37,8 +37,8 @@ export interface HostAgent {
    *  voice. The registry gives its row to another source's live copy (`registry.ts`). */
   ended?: true
   /**
-   * No process runs it: a row of the Claude app's store (`claudeAppSource.ts`) or of the ChatGPT app's threads
-   * (`codexAppSource.ts`). It is on its app's page and counts for nothing in the dial's default app (`select.ts`'s
+   * No process runs it: a row of the Claude app's store (`claudeAppSource.ts`), of the ChatGPT app's threads
+   * (`codexAppSource.ts`), of Orca's chats (`orcaChatSource.ts`) or of CTerm's sleeping agents (`ctermSleeping.ts`). It is on its app's page and counts for nothing in the dial's default app (`select.ts`'s
    * `known`), as `appPending`; it still counts for the app in front (`AppCounts.inFront`). It is left out of the single
    * machine ring of a dial that does not say `appFilter` (`cableHost.ts` `machineSnapshot`), where it would push live
    * agents out.
@@ -107,20 +107,39 @@ export function isTabsReason(word: unknown): word is TabsReason {
   return (TABS_REASONS as readonly unknown[]).includes(word)
 }
 
+/** The fixed sentences an adapter may refuse with (TypeResult's `refused`): the device shows them as they are, so the list
+ *  is the only way an adapter's words reach it, and an app's or a hook's never do (#5352's typed lines, #5364). */
+export const ADAPTER_REFUSALS = ['Turn on Automation mode in cmux.', 'Bring it to the front of its terminal.'] as const
+export type AdapterRefusal = typeof ADAPTER_REFUSALS[number]
+
+export function isAdapterRefusal(words: unknown): words is AdapterRefusal {
+  return (ADAPTER_REFUSALS as readonly unknown[]).includes(words)
+}
+
 /** What an adapter's `type` answers: sent (`true`), not sent (`false`), the agent is in a turn (`'busy'`) or waits on
  *  the person (`'waiting'`) as its app says now, a fixed sentence of the adapter's own for the dial (`refused`), or
  *  not sent for a reason of the list (`notSent`): never a value from a hook or an app. */
-export type TypeResult = boolean | 'busy' | 'waiting' | { refused: string } | { notSent: TabsReason }
+export type TypeResult = boolean | 'busy' | 'waiting' | { refused: AdapterRefusal } | { notSent: TabsReason }
 
 /** What showing an agent's pane did: `busy` when words are still being typed into its terminal, or a Claude app link is
  *  still running for that agent, and then nothing ran. */
 export type PaneSwitch = 'ok' | 'failed' | 'busy'
 
+/** The lines a pane's app may have the device show, by kind: a setting only the person can change (#5345). The words are
+ *  a toast's of cable/toastLine.ts's TOAST_LINES, never a host's (#5352, #5364). */
+export type PaneLineKind = 'rex_remote_control'
+/** The device a rest came from (cableHost.swipeEnded makes one of the session's DeviceTell): a host names a kind, and the
+ *  device shows that kind's fixed line. The hosts import nothing from cable/. */
+export interface PaneTell { line(kind: PaneLineKind): void }
+
 export interface HostSource {
   /** 'harness' | 'observed' | a listing source's name (`herdr`, `herdr-app`, `opencode`, `cmux`,
-   *  `claude-app`, `codex-app`). */
+   *  `claude-app`, `codex-app`, `cterm-sleeping`). */
   readonly id: string
   list(): HostAgent[]
+  /** An agent it no longer lists, kept so a tap on its Needs you row still reaches its place (#5545). A source without
+   *  it keeps none. */
+  kept?(agentId: string): HostAgent | undefined
   /** Told whenever its list may have changed; returns the unsubscribe. A source without it tells nothing. */
   onChange?(listener: () => void): () => void
   capabilities(agent: HostAgent): Caps
@@ -153,7 +172,8 @@ export interface HostSource {
   hasPane?(agent: HostAgent): boolean
   /** Shows the agent's pane inside its app, which stays where it is; `superseded` when a later tap or rest replaced it
    *  before it acted. */
-  showPane?(agent: HostAgent): Promise<PaneSwitch | 'superseded'>
+  /** [tell] is the device that rested: the pane's app may have a word for the person (Rex's Remote Control, #5345). */
+  showPane?(agent: HostAgent, tell?: PaneTell): Promise<PaneSwitch | 'superseded'>
 }
 
 /** The capabilities as letters, always in the order s v f a. */

@@ -38,7 +38,10 @@ static char running_project[32] = "harness_pro";
 
 static int c_rollback;
 void fw_confirm_test_reset(void);   // fw_update.c, under FW_UPDATE_HOST_TEST
-esp_err_t esp_ota_mark_app_invalid_rollback_and_reboot(void) { c_rollback++; return ESP_FAIL; }
+// The settings' flush, and where it fell: before the rollback or the restart it comes ahead of (#5477).
+static int c_flush, c_flushed_before_rollback, h_flushed_before_restart;
+void config_store_flush(void) { c_flush++; }
+esp_err_t esp_ota_mark_app_invalid_rollback_and_reboot(void) { c_flushed_before_rollback = c_flush; c_rollback++; return ESP_FAIL; }
 int64_t esp_timer_get_time(void) { return now_us; }
 const esp_app_desc_t *esp_app_get_description(void)
 {
@@ -75,7 +78,7 @@ void fw_update_ui_begin(const char *f, const char *t) { h_begin++; snprintf(begi
 void fw_update_ui_pct(int p) { if (h_pcts < 64) pcts[h_pcts++] = p; }
 void fw_update_ui_restarting(const char *t) { h_restarting++; snprintf(restarting_to, 32, "%s", t); }
 void fw_update_ui_failed(void) { h_failed++; }
-void fw_update_restart(void) { h_restart++; }
+void fw_update_restart(void) { h_flushed_before_restart = c_flush; h_restart++; }
 void last_words_phase(lw_task_t t, const char *p) { (void)t; (void)p; }
 
 // ---- fixtures --------------------------------------------------------------------------------------------
@@ -86,6 +89,7 @@ static void reset(void)
 {
     if (fw_update_active()) fw_update_abort("test reset");
     c_begin = c_write = c_end = c_abort = c_set_boot = c_cancel = c_rollback = 0;
+    c_flush = c_flushed_before_rollback = h_flushed_before_restart = 0;
     h_accept = h_progress = h_done = h_error = h_begin = h_failed = h_restarting = h_restart = h_pcts = h_resend = 0;
     end_fails = begin_fails = 0; chip_rev = 300; now_us = 5000000; img_state = ESP_OTA_IMG_VALID;
     memset(flash, 0, sizeof flash); last_err[0] = 0;
@@ -308,6 +312,7 @@ static void happy_path(void)
     }
     assert(c_end == 1 && c_set_boot == 1 && c_abort == 0 && h_error == 0 && h_failed == 0);
     assert(h_done == 1 && h_restarting == 1 && !strcmp(restarting_to, "0.1.0") && h_restart == 1);
+    assert(h_flushed_before_restart == 1);   // the settings' pending commit, before the update's restart (#5477)
     assert(!fw_update_active());
     assert(h_pcts > 0 && pcts[h_pcts - 1] == 100);
     for (int i = 0; i < h_pcts; i++) { assert(pcts[i] >= 0 && pcts[i] <= 100); if (i) assert(pcts[i] >= pcts[i - 1]); }
@@ -362,10 +367,35 @@ static void confirm_timing(void)
     assert(fw_confirm_tick(180000) && c_cancel == 1 && !fw_confirm_tick(181000));
 }
 
+// #5470: boot.fallback. last_words counts the abnormal boots in a row; the guard acts on the count first thing.
+static uint32_t lw_boots;
+static int lw_good, c_restart;
+uint32_t last_words_boots_in_a_row(void) { return lw_boots; }
+void last_words_good(void) { lw_good++; }
+void esp_restart(void) { c_restart++; }
+
+static void boot_guard(void)
+{
+    reset(); c_restart = 0; lw_boots = 2;
+    assert(fw_boot_guard() == BG_STAY && c_set_boot == 0 && c_restart == 0);
+    reset(); c_restart = 0; lw_boots = 3; img_state = ESP_OTA_IMG_VALID;   // the other slot holds a valid image
+    assert(fw_boot_guard() == BG_FALLBACK && c_set_boot == 1 && c_restart == 1);
+    reset(); c_restart = 0; lw_boots = 3; img_state = ESP_OTA_IMG_UNDEFINED;   // an esptool flash: no other image
+    assert(fw_boot_guard() == BG_HOLD && c_set_boot == 0 && c_restart == 0);
+    reset(); c_restart = 0; lw_boots = 4; img_state = ESP_OTA_IMG_ABORTED;     // one the bootloader gave up on
+    assert(fw_boot_guard() == BG_HOLD && c_set_boot == 0);
+    // The boot becomes good when the confirm rule first holds, once per boot, on an image confirmed long ago too.
+    reset(); fw_confirm_test_reset(); lw_good = 0; img_state = ESP_OTA_IMG_VALID;
+    fw_confirm_frame_painted(); fw_confirm_session_up(2000);
+    assert(!fw_confirm_tick(59999) && lw_good == 0);
+    assert(fw_confirm_tick(60000) && lw_good == 1);
+    assert(!fw_confirm_tick(61000) && lw_good == 1);
+}
+
 // M6: no first frame on a trial image reverts it; on a confirmed image nothing happens.
 static void no_frame_rolls_back(void)
 {
-    reset(); img_state = ESP_OTA_IMG_PENDING_VERIFY; fw_no_frame(); assert(c_rollback == 1);
+    reset(); img_state = ESP_OTA_IMG_PENDING_VERIFY; fw_no_frame(); assert(c_rollback == 1 && c_flushed_before_rollback == 1);
     reset(); img_state = ESP_OTA_IMG_VALID; fw_no_frame(); assert(c_rollback == 0);
 }
 
@@ -391,7 +421,7 @@ int main(void)
     make_image();
     offer_validation(); busy_declined(); second_offer_declined(); slice_without_offer_is_ignored();
     slice_past_size_aborts(); stall_aborts_after_10s(); offsets_and_resend(); silence_asks_for_resend(); short_payload_ignored(); end_checks(); products_apart(); happy_path(); mark_valid_only_when_pending();
-    confirm_policy(); confirm_timing(); no_frame_rolls_back(); unconfirmed_until_confirmed();
+    confirm_policy(); confirm_timing(); no_frame_rolls_back(); unconfirmed_until_confirmed(); boot_guard();
     puts("test_fw_update: ok");
     return 0;
 }

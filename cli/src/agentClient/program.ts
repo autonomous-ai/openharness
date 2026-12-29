@@ -88,7 +88,7 @@ export interface ProgramInput { id: string; takenAt: number; unconfirmed?: true 
 export interface ProgramHarness {
   agentId: string
   tokenHash: string
-  /** The name the program gave it: the harness's own name changes once its agent titles the session. */
+  /** The name the program gave it: the harness's own name changes once a person renames it. */
   name: string
   engine: string
   createdAt: number

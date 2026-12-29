@@ -45,4 +45,19 @@ get_filename_component(_pro_usj
 set(EXTRA_COMPONENT_DIRS "${_pro_usj}")
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+
+# A reproducible build (#5524): IDF maps its own, this project's and the build's paths, but the Pro's sources
+# main/CMakeLists.txt compiles and the Pro's driver above are outside them. Mapped to one fixed name, the image's
+# __FILE__ strings and debug paths (and so its app ELF sha256) are the same from any checkout.
+get_filename_component(_pro_fw "${CMAKE_CURRENT_LIST_DIR}/../../harness-pro/firmware" ABSOLUTE)
+idf_build_set_property(COMPILE_OPTIONS "-fdebug-prefix-map=${_pro_fw}=/PRO_FW" APPEND)
+idf_build_set_property(COMPILE_OPTIONS "-fmacro-prefix-map=${_pro_fw}=/PRO_FW" APPEND)
+
 project(harness_max)
+
+# The crash hooks are in the image and in internal RAM, or the build fails (#6131).
+idf_build_get_property(_python PYTHON)
+add_custom_command(TARGET ${CMAKE_PROJECT_NAME}.elf POST_BUILD
+    COMMAND ${_python} -I ${CMAKE_CURRENT_LIST_DIR}/../../firmware-release/check_panic_hooks.py
+            ${CMAKE_NM} $<TARGET_FILE:${CMAKE_PROJECT_NAME}.elf>
+    VERBATIM)

@@ -18,6 +18,7 @@ import {
   type TerminalBinaryClear,
 } from './lib/terminalBinary.js'
 import { RelayConnectError } from './lib/relayFrames.js'
+import { codeOrLength } from './lib/log.js'
 import type { WindowRelay, WindowRelaySession } from './core/api.js'
 // Reserved retired feature frames: transport refusals only, no optional implementation.
 const DAEMON_IN_TYPES = new Set(['daemon_act', 'daemon_presence', 'daemon_talk', 'daemon_open', 'daemon_shown', 'daemon_confirm'])
@@ -26,8 +27,9 @@ const DAEMON_PLATE = 'daemon_plate'
 
 export const LOCAL_WS_PATH = '/api/local-ws'
 export const LOCAL_WS_PROTOCOL_VERSION = 1
-/** What a tool (`harness new`, `harness hardware watch`) may ask of this daemon that an older one would silently ignore. */
-const LOCAL_TOOL_FEATURES = ['openclaw-local', 'dial-watch'] as const
+/** What a tool (`harness new`, `harness hardware watch`) may ask of this daemon that an older one would silently ignore.
+ *  `restart-home`: `agent_restart`'s `home`, which an older one would answer with a restart in the same home. */
+const LOCAL_TOOL_FEATURES = ['openclaw-local', 'dial-watch', 'restart-home'] as const
 
 const LOCAL_IDLE_DEADLINE_MS = 40_000
 // The `ws` library enforces this on EVERY message on this socket, JSON or binary — so it has to
@@ -400,8 +402,9 @@ export function attachLocalWsServer(server: http.Server, options: LocalWsServerO
           if (ws.readyState !== WebSocket.OPEN) { relay.detach(); return }
           selected = true
         } catch (error) {
+          // A code (SHARING_ENDED) reaches the window; anyone's words never do.
           close(error instanceof RelayConnectError && error.closeCode ? error.closeCode : 1013,
-            error instanceof Error ? error.message.slice(0, 120) : 'Sharing unavailable')
+            error instanceof Error && codeOrLength(error.message) === error.message ? error.message : 'Sharing unavailable')
         }
         return
       }
@@ -486,7 +489,8 @@ export function attachLocalWsServer(server: http.Server, options: LocalWsServerO
       } catch (err) {
         const noPeerLink = err instanceof RelayConnectError && err.message === 'NO_PEER_LINK'
         const code = noPeerLink ? 4404 : err instanceof RelayConnectError && err.closeCode ? err.closeCode : 1011
-        close(code, err instanceof Error ? err.message.slice(0, 120) : 'relay failed')
+        // The app reads the code (MACHINE_OFFLINE, NO_PEER_LINK); anyone's words never reach it.
+        close(code, err instanceof Error && codeOrLength(err.message) === err.message ? err.message : 'relay failed')
       }
       return
     }

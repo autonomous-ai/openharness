@@ -105,6 +105,17 @@ describe('the conversation reads the handoff asks of the core', () => {
       expect(await ask('findTranscript', payload)).toEqual({ error: 'BAD_QUERY' })
     }
     expect(await ask('transcriptOk', { engine: 'claude', path: '' })).toEqual({ error: 'BAD_QUERY' })
+    for (const named of [{ claudeHome: 5 }, { claudeHome: '' }, { transcriptPath: 5 }, { transcriptPath: '' }]) {
+      expect(await ask('findTranscript', { engine: 'claude', id: 's', ...named })).toEqual({ error: 'BAD_QUERY' })
+    }
+  })
+
+  it('looks a transcript up in the home the row names, or by the file a row that names none knew', async () => {
+    const d = deps(), core = fakeCore({ conversations: conversationReads(d) })
+    for (const named of [{ claudeHome: '/b' }, { claudeHome: null, transcriptPath: '/a/projects/-w/s.jsonl' }]) {
+      await answerConversationQuery(core, 'findTranscript', { engine: 'claude', id: 's', ...named })
+      expect(d.findTranscript).toHaveBeenLastCalledWith('claude', 's', named)
+    }
   })
 })
 

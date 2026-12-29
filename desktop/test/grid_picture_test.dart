@@ -31,8 +31,8 @@ class _Daemon extends WsConn {
   Map<String, dynamic> reply;
   int asked = 0;
 
-  /// When set, the next `grid_models_list` waits on it — so a test can land a push while a read is
-  /// still out.
+  /// When set, the next `grid_models_list` waits on it — so a test can land a wake's answer while a
+  /// read is still out.
   Completer<void>? hold;
 
   @override
@@ -133,16 +133,20 @@ void main() {
     });
     tearDown(() => app.dispose());
 
-    test('a grid_models_changed push replaces it with no request', () async {
-      expect(app.gridPictures['m'], isNull);
+    test('a grid_models_changed frame from an older daemon changes nothing and asks nothing', () async {
+      await app.refreshGridModels('m');
+      final before = app.gridPictures['m'];
+      final epoch = app.gridPictures.epochOf('m');
+      var notified = 0;
+      app.gridPictures.addListener(() => notified++);
       await app.handleEventForTest('m', {
         'type': 'grid_models_changed',
         'payload': _reply(state: 'asleep', node: 'studio'),
       });
-      final picture = app.gridPictures['m']!;
-      expect(picture.sections.single.state, GridSectionState.asleep);
-      expect(picture.sections.single.models.single.node, 'studio');
-      expect(daemon.asked, 0);
+      expect(identical(app.gridPictures['m'], before), isTrue);
+      expect(app.gridPictures.epochOf('m'), epoch);
+      expect(notified, 0);
+      expect(daemon.asked, 1);
     });
 
     test(
@@ -160,38 +164,33 @@ void main() {
     );
 
     test(
-      'a read that was out when a push landed does not overwrite the push',
+      "a read that was out when a wake's answer landed does not overwrite it",
       () async {
         final hold = daemon.hold = Completer<void>();
         final read = app.refreshGridModels('m');
-        await app.handleEventForTest('m', {
-          'type': 'grid_models_changed',
-          'payload': _reply(state: 'asleep'),
-        });
+        daemon.reply = _reply(state: 'waking');
+        await app.wakeGridModels('m', 'home');
         hold.complete();
         await read;
         expect(
           app.gridPictures['m']!.sections.single.state,
-          GridSectionState.asleep,
+          GridSectionState.waking,
         );
       },
     );
 
-    test(
-      'a read that could not reach the machine keeps the last good picture for every surface',
-      () async {
-        await app.refreshGridModels('m');
-        daemon.reply = {'error': 'GRID_MODELS_FAILED'};
+    test('a read that could not reach the machine keeps the last good picture for every surface', () async {
+      await app.refreshGridModels('m');
+      daemon.reply = {'error': 'GRID_MODELS_FAILED'};
 
-        // The caller that must know (the creation check) still hears that the machine did not answer…
-        expect((await app.refreshGridModels('m')).reachable, isFalse);
-        // …while the picture every other surface shows stays the last list it had.
-        final picture = await app.readGridPicture('m');
-        expect(picture.reachable, isTrue);
-        expect(picture.sections.single.models.single.id, 'Qwen3.5-4B');
-        expect(app.gridPictures['m']!.reachable, isTrue);
-      },
-    );
+      // The caller that must know (the creation check) still hears that the machine did not answer…
+      expect((await app.refreshGridModels('m')).reachable, isFalse);
+      // …while the picture every other surface shows stays the last list it had.
+      final picture = await app.readGridPicture('m');
+      expect(picture.reachable, isTrue);
+      expect(picture.sections.single.models.single.id, 'Qwen3.5-4B');
+      expect(app.gridPictures['m']!.reachable, isTrue);
+    });
 
     test('the foreground flag follows the lifecycle, unknown counting as foreground', () {
       expect(app.inForeground, isTrue);
@@ -253,22 +252,22 @@ void main() {
       await tester.pump(const Duration(seconds: 10));
     });
 
-    testWidgets('a push reaches the manager with no read of its own', (
-      tester,
-    ) async {
-      final controller = manager();
-      controller.start();
-      await tester.pump();
-      final reads = app.gridReads;
-      await app.handleEventForTest('m', {
-        'type': 'grid_models_changed',
-        'payload': _reply(ids: ['Pushed-Model']),
-      });
-      expect(controller.sections.single.models.single.id, 'Pushed-Model');
-      expect(app.gridReads, reads);
-      controller.dispose();
-      await tester.pump(const Duration(seconds: 10));
-    });
+    testWidgets(
+      "another surface's read reaches the manager with no read of its own",
+      (tester) async {
+        final controller = manager();
+        controller.start();
+        await tester.pump();
+        final reads = app.gridReads;
+        app.inventory = GridModels.fromReply(_reply(ids: ['Read-Model']));
+        await app.refreshGridModels('m');
+        expect(controller.sections.single.models.single.id, 'Read-Model');
+        // Only the other surface's read: the manager took the picture without one of its own.
+        expect(app.gridReads, reads + 1);
+        controller.dispose();
+        await tester.pump(const Duration(seconds: 10));
+      },
+    );
   });
 
   group('the pane picker prefetch', () {
@@ -317,24 +316,24 @@ void main() {
       expect(daemon.asked, 1);
     });
 
-    testWidgets('a push lands in the open menu with no request', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(1200, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      await mount(tester);
-      await tester.tap(find.byType(GridModelPicker));
-      await tester.pumpAndSettle();
-      expect(find.text('Qwen3.5-4B'), findsOneWidget);
-      final asked = daemon.asked;
-      await app.handleEventForTest('m', {
-        'type': 'grid_models_changed',
-        'payload': _reply(ids: ['Pushed-Model']),
-      });
-      await tester.pumpAndSettle();
-      expect(find.text('Pushed-Model'), findsOneWidget);
-      expect(daemon.asked, asked);
-    });
+    testWidgets(
+      "another surface's read lands in the open menu with no request of its own",
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await mount(tester);
+        await tester.tap(find.byType(GridModelPicker));
+        await tester.pumpAndSettle();
+        expect(find.text('Qwen3.5-4B'), findsOneWidget);
+        final asked = daemon.asked;
+        daemon.reply = _reply(ids: ['Read-Model']);
+        await app.refreshGridModels('m');
+        await tester.pumpAndSettle();
+        expect(find.text('Read-Model'), findsOneWidget);
+        // Only the other surface's read: the open menu asked nothing of its own.
+        expect(daemon.asked, asked + 1);
+      },
+    );
   });
 }

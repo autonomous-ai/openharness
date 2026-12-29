@@ -378,3 +378,31 @@ describe('Harness Team accounts are gone (anh Dee, 2026-11-10)', () => {
     expect(fakes.sessions).toEqual([])
   })
 })
+
+// What cuts a computer off for good (#5597, security recheck). A device revoke only forgets its device row, which its
+// daemon makes again on its next connect (routes/devices.ts). Its device socket, send-only lane included, signs in with
+// the computer's own session (deviceWs.ts, allowHarnessSession 'computer'): signed out, or removed from the account's
+// device keys (deviceKeyLog.ts signOut), that session is refused at once.
+describe('a computer signed out', () => {
+  async function computerSession(): Promise<{ token: string; refreshToken: string; sessionId: string }> {
+    const token = newHarnessToken('hna_')
+    const refreshToken = newHarnessToken('hnr_')
+    const row = await fakes.harnessSession.create({ data: { userId: USER.id, refreshHash: harnessTokenHash(refreshToken), label: 'Mac',
+      kind: 'computer', expiresAt: new Date(Date.now() + 86_400_000) } })
+    fakes.redis.set(`hnauth:access:${harnessTokenHash(token)}`, JSON.stringify({ sessionId: row.id, userId: USER.id }))
+    return { token, refreshToken, sessionId: row.id }
+  }
+  const asDevice = (token: string) => authenticateAccessToken(token, 'prod', { allowHarnessSession: 'computer' })
+
+  it('is refused where its device socket signs in, signed out by itself or removed from the device keys', async () => {
+    const signedOut = await computerSession()
+    await expect(asDevice(signedOut.token)).resolves.toMatchObject({ sub: USER.id, harnessSessionKind: 'computer' })
+    await revokeHarnessSession(signedOut.refreshToken)
+    await expect(asDevice(signedOut.token)).rejects.toMatchObject({ code: 'INVALID_TOKEN' })
+
+    const removed = await computerSession()
+    await asDevice(removed.token)
+    await revokeHarnessSessionById(removed.sessionId, USER.id)
+    await expect(asDevice(removed.token)).rejects.toMatchObject({ code: 'INVALID_TOKEN' })
+  })
+})

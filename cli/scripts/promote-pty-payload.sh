@@ -11,9 +11,10 @@
 # holds is refused unless --allow-downgrade is given.
 #
 # Only a zip whose every file Windows found signed is promoted: PTY_SIGNED_ZIPS names them, `<key>=<sha256>` each,
-# space-separated, as cli/scripts/windows-ci/check-pty-signatures.ps1 prints them (release.yml's pty-signatures job runs
-# it on a Windows runner). From 2026-11-04 to 11-09 production named an unsigned host, and Smart App Control then blocked
-# harness-launch.exe, so Harness could neither start nor update itself on those computers.
+# space-separated, a dot after each character of a sum, as cli/scripts/windows-ci/check-pty-signatures.ps1 prints them
+# (release.yml's pty-signatures job runs it on a Windows runner). From 2026-11-04 to 11-09 production named an unsigned
+# host, and Smart App Control then blocked harness-launch.exe, so Harness could neither start nor update itself on those
+# computers.
 #
 # The owner's production order for Windows, once the staging E2E (docs/testing/windows-cli-e2e.md) has passed, and
 # after the merge to main. Each step reads what the one before it published:
@@ -53,7 +54,7 @@ PTY_MANIFEST='^harness/(staging[a-z0-9-]*/)?pty/metadata\.json$'
 [[ "$METADATA_PATH" =~ $PTY_MANIFEST ]] || { echo "error: METADATA_PATH '$METADATA_PATH' is not a pty manifest" >&2; exit 2; }
 [ "$STAGING_METADATA_PATH" != "$METADATA_PATH" ] || { echo "error: the staging and the target manifest are the same ($METADATA_PATH)" >&2; exit 2; }
 
-for command in node curl gcloud; do
+for command in node curl gcloud python3; do
   command -v "$command" >/dev/null 2>&1 || { echo "error: $command is required" >&2; exit 1; }
 done
 source "$(dirname "${BASH_SOURCE[0]}")/lib/gcs.sh"
@@ -67,24 +68,21 @@ if ! exists "gs://${GCS_BUCKET}/${STAGING_METADATA_PATH}"; then
   exit 1
 fi
 gcloud storage cp "gs://${GCS_BUCKET}/${STAGING_METADATA_PATH}" "$WORK/staging.json" >/dev/null
-# The existing target manifest: {} only when it is confirmed absent; any other failure aborts.
-fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$WORK/metadata.json" "$METADATA_PATH"
+MANIFEST="$ROOT/../scripts/gcs_manifest.py"
 # Never back to an older payload by mistake: a production entry newer than <version> needs --allow-downgrade.
-if [ "$ALLOW_DOWNGRADE" != 1 ]; then
-  if ! node - "$WORK/metadata.json" "$VERSION" <<'JS'
-const [file, version] = process.argv.slice(2)
-const parts = (v) => String(v).split('-')[0].split('.').map(Number)
-const newer = (a, b) => { const x = parts(a), y = parts(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return (x[i] || 0) > (y[i] || 0); return false }
-const pty = JSON.parse(require('node:fs').readFileSync(file, 'utf8')).pty || {}
-for (const key of ['win32-x64', 'win32-arm64']) {
-  const held = pty[key] && pty[key].version
-  if (held && newer(held, version)) {
-    console.error(`error: production has the ${key} pty payload ${held}, newer than ${version}; to go back to ${version}, run again with --allow-downgrade. Nothing was promoted.`)
-    process.exit(1)
-  }
-}
-JS
-  then exit 1; fi
+NOT_OLDER=(--not-older "$VERSION" pty.win32-x64 pty.win32-arm64)
+[ "$ALLOW_DOWNGRADE" != 1 ] || NOT_OLDER=()
+# The one read of the target manifest before the zips are checked (gcs_manifest.py --check, #5434): one that cannot be
+# read stops here ({} only when it is confirmed absent), and so does an older payload without --allow-downgrade.
+printf '{}' > "$WORK/none.json"
+if ! checked="$(python3 -I "$MANIFEST" --check "gs://${GCS_BUCKET}/${METADATA_PATH}" fields pty "$WORK/none.json" \
+                  ${NOT_OLDER[@]+"${NOT_OLDER[@]}"} 2>&1)"; then
+  printf '%s\n' "$checked" >&2
+  case "$checked" in
+    *"is older than the published"*) echo "error: to go back to $VERSION, run again with --allow-downgrade. Nothing was promoted." >&2 ;;
+    *) echo "error: nothing was promoted (the reason is above)." >&2 ;;
+  esac
+  exit 1
 fi
 
 printf '{}' > "$WORK/entries.json"
@@ -108,8 +106,8 @@ JS
   fi
   { read -r version; read -r url; read -r sha; read -r size; } <<< "$fields"
   case " ${PTY_SIGNED_ZIPS:-} " in
-    *" $key=$sha "*) ;;
-    *) echo "error: the $key zip of $VERSION (sha256 $sha) is not one Windows found signed (PTY_SIGNED_ZIPS): run cli/scripts/windows-ci/check-pty-signatures.ps1 -Version $VERSION on Windows first; nothing was promoted." >&2
+    *" $key=$(printf %s "$sha" | sed 's/./&./g') "*) ;;
+    *) echo "error: the $key zip of $VERSION (sha256 $sha) is not one Windows found signed (PTY_SIGNED_ZIPS): rerun the job pty-signatures, or run cli/scripts/windows-ci/check-pty-signatures.ps1 -Version $VERSION on Windows; nothing was promoted." >&2
        exit 1 ;;
   esac
   echo ">> checking $key: $url"
@@ -124,16 +122,17 @@ JS
   # The same checks every publish makes on an entry (https, a hex sha256, a real size).
   node "$ROOT/scripts/lib/runtimeManifest.mjs" entry "$WORK/entries.json" "$key" "$version" "$url" "$sha" "$size"
 done
-node "$ROOT/scripts/lib/runtimeManifest.mjs" platforms "$WORK/metadata.json" "$WORK/metadata.next.json" pty "$WORK/entries.json"
-[ -s "$WORK/metadata.next.json" ] || { echo "error: the merged manifest was not written; nothing was promoted." >&2; exit 1; }
 
 if [ "$DRY_RUN" = 1 ]; then
   out="${DRY_RUN_OUT:?DRY_RUN=1 needs DRY_RUN_OUT, a folder for the manifest}"
   mkdir -p "$out"
-  cp "$WORK/metadata.next.json" "$out/metadata.json"
+  # The manifest the write would make, from the bucket's own (gcs_manifest.py --check --preview).
+  python3 -I "$MANIFEST" --check "gs://${GCS_BUCKET}/${METADATA_PATH}" fields pty "$WORK/entries.json" \
+    --preview "$out/metadata.json" ${NOT_OLDER[@]+"${NOT_OLDER[@]}"}
   echo ">> dry run: the manifest for gs://${GCS_BUCKET}/${METADATA_PATH} is in $out/metadata.json; nothing was promoted"
   exit 0
 fi
-gcloud storage cp --content-type=application/json --cache-control='no-cache, no-store, must-revalidate' \
-  "$WORK/metadata.next.json" "gs://${GCS_BUCKET}/${METADATA_PATH}"
+# Written over the generation it was read at, read and merged again when another publish got there first, and never
+# over a newer payload published meanwhile unless --allow-downgrade (#5421).
+python3 -I "$MANIFEST" "gs://${GCS_BUCKET}/${METADATA_PATH}" fields pty "$WORK/entries.json" ${NOT_OLDER[@]+"${NOT_OLDER[@]}"}
 echo ">> promoted the pty payload $VERSION to https://storage.googleapis.com/${GCS_BUCKET}/${METADATA_PATH}"

@@ -103,6 +103,8 @@ export function startPtyUpdater(opts: {
   /** The daemon spawn lock, around the install and `onStaged`. */
   withLock: <T>(fn: () => Promise<T>) => Promise<T>
   onStaged: (ptyVersion: string) => void | Promise<void>
+  /** As the CLI's (lib/selfUpdate.ts `holdStage`): whether [host] waits, asked under the lock just before it goes in. */
+  holdStage?: (host: string) => boolean
   deps?: Partial<PtyUpdaterDeps>
 }): PtyPoller {
   const d: PtyUpdaterDeps = { ...DEFAULT_DEPS, ...opts.deps }
@@ -240,6 +242,7 @@ export function startPtyUpdater(opts: {
       if (ready.fresh) { ready.fresh = false; return }
       const version = ready.entry.version
       await opts.withLock(async () => {
+        if (opts.holdStage?.(`terminal host ${version}`)) return
         const staged = installReady()
         // From the marker's write to the master hearing `harnessd:staged` is one IPC send: an updater killed in that
         // window leaves a host on probation this master never judges, until a master's start does (`unjudgedUpdate`).

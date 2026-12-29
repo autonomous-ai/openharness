@@ -46,6 +46,14 @@ describe('saved catalog reads', () => {
     expect(store.get(saved.agentId)).not.toHaveProperty('identityHold')
   })
 
+  // #6146: stopped while a restart's engine had not come up. Nothing is on its way to a stopped one.
+  it('saves no wait for an engine', async () => {
+    const { saved, store } = await fixture()
+    store.save({ ...saved, processIdentity: null, awaitsEngine: true })
+    expect(JSON.parse(readFileSync(join(directory, 'stopped-agents', `${saved.agentId}.json`), 'utf8')).session).not.toHaveProperty('awaitsEngine')
+    expect(store.get(saved.agentId)).not.toHaveProperty('awaitsEngine')
+  })
+
   it('does not reread unchanged records for status snapshots, but resume still reads the file', async () => {
     const { saved, store } = await fixture()
     store.save(saved)
@@ -248,6 +256,17 @@ describe('stopped harness persistence', () => {
     expect(after.touchedAt).toBe(before.touchedAt)
     expect(after.defaultName).toBe('harness Desktop')
     expect(store.patch('never-saved', { cwd: '/tmp' })).toBe(false)
+  })
+
+  // Its account taken off, it comes back on System default in the same conversation (core/agents/lifecycle.ts, #5895).
+  it('patches its home and conversation in place, and a fresh read has them', async () => {
+    const { StoppedAgentStore, saved, store } = await fixture()
+    store.save({ ...saved, transcriptPath: '/tmp/profile/sessions/r.jsonl' })
+    const before = store.get(saved.agentId)!
+    expect(store.patch(saved.agentId, { codexHome: null, transcriptPath: '/tmp/.codex/sessions/r.jsonl' })).toBe(true)
+    const after = new StoppedAgentStore(join(directory, 'stopped-agents')).get(saved.agentId)!
+    expect(after).toEqual({ ...before, codexHome: null, transcriptPath: '/tmp/.codex/sessions/r.jsonl' })
+    expect(store.list().map(({ codexHome }) => codexHome)).toEqual([null])
   })
 
   // A stopped shell that is opened again is a new pane: the agent that ended in its old one is nobody's to take.

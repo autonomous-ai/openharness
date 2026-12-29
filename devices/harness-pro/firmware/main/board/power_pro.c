@@ -1,20 +1,30 @@
 /* Pro supply, board V3 (PCB_LCD_ESP32P4_V3). The AXP2101 PMIC keeps the supply up by itself from VBUS, so there is no
  * latch to hold. The product runs from USB with no cell fitted: each boot parks the pins V3 gave to other chips and
- * switches the PMIC's chargers off (axp2101.c says what else is left at its OTP value, and why). */
+ * switches the PMIC's chargers off and writes its input limits (axp2101.c says why), and reads its supply once a
+ * minute. */
 #include "power.h"
 #include "axp2101.h"
 #include "board_i2c.h"
 #include "board_pins.h"
+#include "audio/audio_capture.h"
+#include "audio/pro_recorder.h"
 #include "driver/gpio.h"
 #include "esp_check.h"
 #include "esp_log.h"
 
 static const char *TAG = "power";
 
-#define AXP_TIMEOUT_MS 50   // per transfer: the bus is shared with touch and the codecs, and a stuck PMIC must not hold boot
+// Per transfer: the bus is shared with touch and the codecs, and a stuck PMIC must not hold boot, nor the render task
+// the minute's read runs on (ESP-IDF's synchronous transfer bounds its wait for the bus by the same timeout).
+#define AXP_TIMEOUT_MS 50
 
 static bool s_done, s_chg_off, s_reported;
 static char s_power[128];   // the AXP2101 power line, kept for power_report()
+// The PMIC, kept for the minute's read once power_init() found it; set before the render task starts.
+static i2c_master_dev_handle_t s_axp;
+// The minute line's values: whether the limits and the ADC enable held, set by power_init() before the render task
+// starts; the rest written and read on the render task only.
+static axp_supply_log_t s_supply;
 
 void power_hold_init(void)
 {
@@ -76,8 +86,16 @@ bool power_init(void)
         ESP_LOGW(TAG, "%s", line);
     }
     s_chg_off = r == AXP_CHG_OFF;
-    axp2101_power_status(&axp, s_power, sizeof(s_power));
+    axp2101_power_status(&axp, s_power, sizeof(s_power));   // before the limits: the line shows what the OTP gave
     ESP_LOGI(TAG, "%s", s_power);
+    if (r == AXP_NO_PMIC) return s_chg_off;
+    s_supply.limits_set = axp2101_limits_set(&axp, line, sizeof(line));
+    if (s_supply.limits_set) {
+        ESP_LOGI(TAG, "%s", line);
+    } else {
+        ESP_LOGW(TAG, "%s", line);
+    }
+    s_axp = dev;
     return s_chg_off;
 }
 
@@ -86,4 +104,26 @@ void power_report(void)
     if (s_reported || !s_power[0]) return;
     s_reported = true;
     ESP_LOGI(TAG, "%s", s_power);
+}
+
+void power_read_supply(void)
+{
+    // A recording opens and closes the ES7210, a beep the ES8311, over this bus; and a beep is the board's peak draw,
+    // when a read would least be wanted. A best-effort check at this point, not an exclusion: either may start just
+    // after it, and the bus lock still serialises the transfers. The minute is skipped rather than waited for.
+    if (pro_rec_active() || audio_beep_active()) {
+        s_supply.skips++;
+    } else {
+        const axp_bus_t axp = {.read = axp_read, .write = axp_write, .ctx = s_axp};
+        axp_supply_t s;
+        if (s_axp && axp2101_supply_read(&axp, &s)) {
+            s_supply.last = s;
+            s_supply.reads++;
+        } else {
+            s_supply.read_fails++;
+        }
+    }
+    char line[AXP_SUPPLY_LINE_MAX];
+    axp2101_supply_line(line, sizeof line, &s_supply);
+    ESP_LOGI(TAG, "%s", line);
 }

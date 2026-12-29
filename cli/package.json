@@ -10,6 +10,7 @@
     "dev": "tsx src/cli.ts",
     "build": "node build.mjs",
     "bundle": "node build-bundle.mjs",
+    "plugin-versions": "node scripts/plugin-versions.mjs",
     "typecheck": "node --max-old-space-size=8192 node_modules/typescript/bin/tsc -p tsconfig.check.json && tsc -p tsconfig.viewer-tests.json --noEmit",
     "start": "node dist/cli.js",
     "test": "vitest run",

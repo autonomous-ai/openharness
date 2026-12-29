@@ -93,7 +93,7 @@ Rule 7 bars a core mechanism only one component uses. A generic shape is fine on
 ### Generic queries / counters (PR 1)
 
 - `core/agentQueries.ts` now answers `agent_of_pane` (moved from the link) and a generic `count` checked against
-  `SERVICE_METRICS` in `lib/serviceMetrics.ts` (git mv of `lib/hachiMetrics.ts`: Hachi's daemon metrics + the browser's).
+  `SERVICE_METRICS` in `lib/serviceMetrics.ts` (the daemon's service metrics + the browser's).
   Say in the PR: the browser's counter names stay in the product-usage vocabulary, which the audit's vocabulary row
   moves to the gateway.
 

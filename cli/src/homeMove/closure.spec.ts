@@ -24,10 +24,12 @@ const DOORS = ['config/harnessHome.ts', 'lib/harnessSessionLabel.ts', 'engines/k
 /** What envFields.ts reaches: the rule a Harness path setting is held to on Windows (#5070), which imports only node:path
  *  and resolves nothing as it loads. */
 const BEHIND_FIELDS = ['config/localPath.ts']
-/** What homeAdoption.ts reaches: Node, and modules that import Node or each other and resolve no path as they load. */
+/** What homeAdoption.ts reaches: Node, and modules that import Node or each other and resolve no path as they load.
+ *  claudeHistoryLink.ts, which nativePaths.ts asks which link it may follow, asks the two homes only on a call. */
 const BEHIND_ADOPTION = [
   'engines/kit/homeCatalog.ts', 'engines/kit/identityScan.ts', 'engines/kit/nativeEvidence.ts', 'engines/kit/windowsFiles.ts',
   'engines/kit/hookHeld.ts', 'lib/childLocale.ts', 'lib/secureState.ts', 'engines/kit/nativePaths.ts',
+  'engines/kit/claudeHistoryLink.ts',
 ]
 
 const sources = (folder: string): string[] => readdirSync(join(SRC, folder), { recursive: true, encoding: 'utf8' })
@@ -66,7 +68,7 @@ describe('what the move loads', () => {
     }
   })
 
-  it('every file it reaches is its own, those seven, or the eight behind homeAdoption.ts, and they import only Node', () => {
+  it('every file it reaches is its own, those seven, or the nine behind homeAdoption.ts, and they import only Node', () => {
     const reached = new Set<string>(), packages = new Set<string>()
     const pending = [...OWN]
     while (pending.length > 0) {

@@ -1,0 +1,30 @@
+[38;5;255m[48;5;238m                                                                                                    
+[1;2m› [0m[38;5;255m[48;5;238mstart                                                                                             
+                                                                                                    
+[39m[49m 
+[38;5;75m? Which database should I use?[39m                                                                      
+                                                                                                    
+  [38;5;116m• [39mPostgres                                                                                        
+  [38;5;116m• [39mSQLite                                                 
+  [38;5;116m• [39mMySQL                                                     
+                                                               
+[38;5;75m? Ship it today?[39m                                                
+                                                                
+  [38;5;116m• [39mYes                                                          
+  [38;5;116m• [39mNo                                                            
+                                                                  
+[2m◦[0m [2mWorking[0m [2m(1s • [0;1mesc[0;2m to interrupt)[0m                                  
+                                                                  
+[2m• [0mQueued follow-up inputs                                         
+                                                                 
+                                                              
+  [2m1 of 2[0m                                                    
+  [38;5;75mWhich database should I use?[39m                             
+                                                         
+  [1;7m› 1. Postgres                                                                                   
+[0m    2. SQLite
+    3. MySQL                                                                                        
+    4. Other                                                                                        
+                                                                                                    
+  [1menter[0m submit   [1m⌃][0m skip   [1m⇧→[0m main prompt   [1m⇧←[0m next question                                        
+                                                                                                   

@@ -17,6 +17,8 @@ import 'package:harness/state/app_state.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'experimental_features_test.dart' show AccountSettings;
+
 const _computerId = 'aabbccddeeff0011';
 
 /// Counts every read of the list, and lets a test hold one open.
@@ -106,7 +108,7 @@ class _Connection extends WsConn {
 }
 
 class _App extends AppNotifier {
-  _App(_Api api)
+  _App(_Api api, {super.experimentalSettingsTransport})
     : super(
         config: AppConfig.dev,
         authSession: AuthSession(),
@@ -135,8 +137,8 @@ const _push = {
 
 /// A successful read arms the safety-net timer, and `testWidgets` checks for
 /// pending timers before tear-downs run — so every test disposes its own app.
-_App _signedIn(_Api api) {
-  final app = _App(api);
+_App _signedIn(_Api api, {AccountSettings? experimentalSettings}) {
+  final app = _App(api, experimentalSettingsTransport: experimentalSettings);
   app.status = AppStatus.authenticated;
   app.machines = [_localMachine];
   app.machineStates['local-machine'] = MachineState(_localMachine)
@@ -329,32 +331,75 @@ void main() {
     },
   );
 
+  testWidgets('the safety net is 15 minutes: no read at 5, one at 15', (
+    tester,
+  ) async {
+    final api = _Api();
+    final app = _signedIn(api);
+
+    // A successful read arms the background timer.
+    await app.refreshMachines();
+    await tester.pump();
+    final afterLoad = api.reads;
+
+    await tester.pump(const Duration(minutes: 5));
+    await tester.pump();
+    expect(api.reads, afterLoad, reason: 'the old 5-minute tick');
+
+    await tester.pump(const Duration(minutes: 10));
+    await tester.pump();
+    expect(api.reads, afterLoad + 1);
+    app.dispose();
+  });
+
+  test('the safety net is 15 minutes', () {
+    expect(
+      AppNotifier.machineListSafetyNetInterval,
+      equals(const Duration(minutes: 15)),
+    );
+  });
+
+  testWidgets('the tick reads the experimental settings', (tester) async {
+    // The store has no clock of its own: a missed `desk_changed` is caught here.
+    final settings = AccountSettings('u1');
+    final app = _signedIn(_Api(), experimentalSettings: settings);
+    app.currentUser = const CurrentUserProfile(
+      id: 'u1',
+      email: 'u1@example.test',
+    );
+    await tester.pump();
+    expect(settings.reads, 1, reason: 'the read on bind');
+
+    await app.refreshMachines();
+    await tester.pump();
+    await tester.pump(const Duration(minutes: 5));
+    await tester.pump();
+    expect(settings.reads, 1);
+    await tester.pump(const Duration(minutes: 10));
+    await tester.pump();
+    expect(settings.reads, 2);
+    app.dispose();
+  });
+
   testWidgets(
-    'what is left on a timer is a safety net, minutes apart — not a poll',
+    'desk_changed reads the experimental settings at once, with no tick',
     (tester) async {
-      final api = _Api();
-      final app = _signedIn(api);
-
-      // A successful read arms the background timer.
-      await app.refreshMachines();
+      final settings = AccountSettings('u1');
+      final app = _signedIn(_Api(), experimentalSettings: settings);
+      app.currentUser = const CurrentUserProfile(
+        id: 'u1',
+        email: 'u1@example.test',
+      );
       await tester.pump();
-      final afterLoad = api.reads;
+      final before = settings.reads;
 
-      // The old 15s discovery poll would have read four more times by now.
-      await tester.pump(const Duration(seconds: 60));
-      expect(api.reads, afterLoad);
-
-      await tester.pump(AppNotifier.machineListSafetyNetInterval);
+      await app.handleEventForTest('local-machine', {
+        'type': 'desk_changed',
+        'payload': {'revision': 99},
+      });
       await tester.pump();
-      expect(api.reads, afterLoad + 1);
+      expect(settings.reads, before + 1);
       app.dispose();
     },
   );
-
-  test('the safety net is minutes, never seconds', () {
-    expect(
-      AppNotifier.machineListSafetyNetInterval,
-      greaterThanOrEqualTo(const Duration(minutes: 5)),
-    );
-  });
 }

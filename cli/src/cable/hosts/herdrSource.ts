@@ -1,10 +1,10 @@
 /**
  * herdr's agents on the dial, hook or no hook (docs/specs/2026-11-16-device-herdr.md): listed and followed over herdr's
- * socket while a dial is attached, pushed and never polled, but for one case: a row listed with no session is listed
- * again 1, 2 and 4 s after it first was, at most three times. herdr's integration reports a session apart from the
- * list, often after it, and herdr tells no event when it does (herdr 0.9.5, measured 2026-11-26); a row left with no
- * session joins its hooked copy by its pane alone, and shows as one more agent when that copy holds another pane. An
- * agent with no integration reports none, and costs those three lists and nothing more.
+ * socket while a dial is there for them, here or elsewhere, pushed and never polled, but for one case: a row listed with
+ * no session is listed again 1, 2 and 4 s after it first was, at most three times. herdr's integration reports a session
+ * apart from the list, often after it, and herdr tells no event when it does (herdr 0.9.5, measured 2026-11-26); a row
+ * left with no session joins its hooked copy by its pane alone, and shows as one more agent when that copy holds another
+ * pane. An agent with no integration reports none, and costs those three lists and nothing more.
  *
  * The list follows the subscription, never the other way round: once a subscription has started every change is told
  * on it, so one made while `agent.list` is in flight still arrives, and wins over that list, which herdr may have made

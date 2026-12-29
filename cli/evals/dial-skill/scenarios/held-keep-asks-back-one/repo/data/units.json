@@ -1,0 +1,7 @@
+[
+  { "unit": 27, "tenant": "P. Sandhu", "rent": 95, "monthsOwed": 3, "partPaid": 100 },
+  { "unit": 8, "tenant": "Corner Cycles", "rent": 140, "monthsOwed": 0, "partPaid": 0 },
+  { "unit": 41, "tenant": "D. Okell", "rent": 80, "monthsOwed": 4, "partPaid": 30 },
+  { "unit": 12, "tenant": "M. Ferreira", "rent": 80, "monthsOwed": 1, "partPaid": 0 },
+  { "unit": 33, "tenant": "L. Brandt", "rent": 110, "monthsOwed": 0, "partPaid": 0 }
+]

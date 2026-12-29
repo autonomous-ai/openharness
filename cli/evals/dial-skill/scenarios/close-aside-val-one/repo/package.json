@@ -1,0 +1,15 @@
+{
+  "name": "sallowcombe-weeks",
+  "version": "2.2.0",
+  "private": true,
+  "description": "Sallowcombe Cottages: who arrives when, and the linen they need",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "arrivals": "node scripts/arrivals.js",
+    "linen": "node scripts/linen.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

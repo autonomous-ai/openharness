@@ -20,21 +20,26 @@ const agent = { agentId: 'agent', sessionId: 's', engine: 'codex', active: true 
 
 describe('Share, as a service', () => {
   let dataDir: string
-  beforeEach(() => { dataDir = mkdtempSync(join(tmpdir(), 'sharing-service-')); connect.mockClear() })
+  beforeEach(() => { dataDir = mkdtempSync(join(tmpdir(), 'sharing-service-')); connect.mockClear(); daemons.length = 0 })
   afterEach(() => { rmSync(dataDir, { recursive: true, force: true }); signedOutForTest() })
 
-  /** This daemon's side of Share's tool connection: it opens, takes Share's machine select and says connected. */
+  /** This daemon's side of Share's tool connection: it opens, takes Share's machine select and says connected. It answers
+   *  a history read as a daemon whose agent's session is still empty does: the read an invitation's Chat mark takes. */
   let daemon: { frames: Array<{ type: string; payload: Record<string, unknown> }>; hear(type: string, payload: Record<string, unknown>): void }
+  /** Every connection Share opened, oldest first; `daemon` is the last. */
+  const daemons: Array<typeof daemon> = []
   const connect = vi.fn(async () => {
     const on: Record<string, (...args: any[]) => void> = {}
     const frames: typeof daemon.frames = []
     const hear = (type: string, payload: Record<string, unknown>) => on.message(Buffer.from(JSON.stringify({ type, payload })), false)
     daemon = { frames, hear }
+    daemons.push(daemon)
     return {
       send: (data: string | Uint8Array) => {
         const frame = JSON.parse(String(data))
         frames.push(frame)
         if (frame.type === 'machine_select') hear('connected', {})
+        if (frame.type === 'session_get') hear('session_get_result', { requestId: frame.payload.requestId, events: [], hasMore: false, oldestCursor: null })
       },
       close: vi.fn(),
       on: (event: string, listener: (...args: any[]) => void) => { on[event] = listener; if (event === 'open') queueMicrotask(listener) },
@@ -111,7 +116,8 @@ describe('Share, as a service', () => {
       const { port, input } = await guest('read')
       await input('terminal_resize', { streamId: 's1', cols: 100, rows: 30 })
       expect(log.mock.calls).toEqual([['[share] input_refused_read']])
-      expect(connect).not.toHaveBeenCalled()
+      // A read guest's input opens no stream: only the read its invitation's Chat mark took reached this daemon.
+      expect(daemons.flatMap((line) => line.frames.map((frame) => frame.type))).toEqual(['machine_select', 'session_get'])
       await port.stop()
     } finally { log.mockRestore() }
   })

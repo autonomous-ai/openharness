@@ -17,6 +17,8 @@ import unittest
 from unittest import mock
 import zipfile
 
+import git_fixture
+
 spec = importlib.util.spec_from_file_location("merge_pr", Path(__file__).resolve().parents[1] / "merge-validated-pr.py")
 merger = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(merger)
@@ -40,9 +42,7 @@ class MergeTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name) / "source"
         self.root.mkdir()
-        self.git("init", "-q")
-        self.git("config", "user.name", "Fixture")
-        self.git("config", "user.email", "fixture@example.test")
+        git_fixture.init(self.root)
         (self.root / "source.txt").write_text("base\n")
         (self.root / "cli/src/cable").mkdir(parents=True)
         (self.root / "cli/src/cable/cableSession.ts").write_text("".join(f"line {n}\n" for n in range(1, 6)))
@@ -71,7 +71,7 @@ class MergeTests(unittest.TestCase):
                 self.addCleanup(signal.signal, number, signal.getsignal(number))
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.root, stderr=subprocess.PIPE, text=True).strip()
+        return git_fixture.git(self.root, *args)
 
     def at_main(self):
         """Checks out main's live commit, clean, as the PM does before each PR; a main this clone lacks stays out."""
@@ -95,14 +95,9 @@ class MergeTests(unittest.TestCase):
         """A commit on main beside the PR, made without touching the checkout, which stays clean."""
         repo = repo or self.root
         index = Path(self.tmp.name) / "main-index"
-        # The identity rides in the env: a repo it commits into, such as a bare origin, has no user config, and CI's
-        # runner has no global identity for git to fall back on.
-        env = dict(os.environ, GIT_INDEX_FILE=str(index), GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
-                   GIT_AUTHOR_EMAIL="fixture@example.test", GIT_COMMITTER_EMAIL="fixture@example.test")
 
         def git(*args, stdin=None):
-            return subprocess.run(["git", *args], cwd=repo, env=env, input=stdin, check=True, capture_output=True,
-                                  text=True).stdout.strip()
+            return git_fixture.git(repo, *args, stdin=stdin, env={"GIT_INDEX_FILE": str(index)})
         parent = parent or self.base
         git("read-tree", parent)
         for path, text in files.items():
@@ -818,7 +813,7 @@ class MergeTests(unittest.TestCase):
         self.pr_commit({"cli/src/cable/cableSession.ts": "line 1\nline 2\nline 3\nline 4\nline 5 (PR)\n"})
         main = self.client.actual_base = self.main_commit(
             {"cli/src/cable/cableSession.ts": "line 1 (main)\nline 2\nline 3\nline 4\nline 5\n"})
-        subprocess.run(["git", "merge-tree", "--write-tree", self.head, main], cwd=self.root, check=True, capture_output=True)
+        self.git("merge-tree", "--write-tree", self.head, main)
         result = self.finish(automatic=True)
         self.assertEqual(result["status"], "not_merged")
         self.assertIn("cli/src/cable/cableSession.ts", result["error"])
@@ -973,24 +968,31 @@ class MergeTests(unittest.TestCase):
                                                     overlapping_components=0, clear=True))
         self.assertIn("**clear**", (self.output / "merge.md").read_text())
 
-    def test_the_clear_command_checks_main_just_before_it_merges_and_says_why_it_stops(self):
-        main = "d" * 40
+    def run_clear_command(self, shell, main, live, merged):
+        """Runs the clear command for main in the shell, with a fake gh that finds main at live."""
         command = merger.clear_answer("owner/repo", 5, self.head, main).partition("else run the helper again: ")[2]
         fake = Path(self.tmp.name) / "bin"
-        fake.mkdir()
+        fake.mkdir(exist_ok=True)
         # gh api prints main's sha, or fails when FAKE_MAIN is empty; gh pr merge records its arguments.
         (fake / "gh").write_text('#!/bin/sh\nif [ "$1" = api ]; then [ -n "$FAKE_MAIN" ] || exit 1; echo "$FAKE_MAIN"; '
                                  'else echo "$@" >"$MERGED"; fi\n')
         (fake / "gh").chmod(0o755)
+        # No start-up file of the person's: one that changes PATH would run the real gh, a real merge.
+        startup = Path(self.tmp.name) / "empty-zdotdir"
+        startup.mkdir(exist_ok=True)
+        return subprocess.run([shell, "-c", command], capture_output=True, text=True, timeout=30,
+                              env=dict(os.environ, PATH=f"{fake}{os.pathsep}{os.environ['PATH']}",
+                                       ZDOTDIR=str(startup), BASH_ENV="", FAKE_MAIN=live, MERGED=str(merged)))
+
+    def test_the_clear_command_checks_main_just_before_it_merges_and_says_why_it_stops(self):
+        main = "d" * 40
         shells = [shell for shell in ["bash", "zsh"] if shutil.which(shell)]
         self.assertIn("bash", shells)
         for shell in shells:
             for name, live in [("at the sha", main), ("moved", "e" * 40), ("unreadable", "")]:
                 with self.subTest(shell=shell, main=name):
                     merged = Path(self.tmp.name) / f"merged-{shell}-{name}"
-                    done = subprocess.run([shell, "-c", command], capture_output=True, text=True, timeout=30,
-                                          env=dict(os.environ, PATH=f"{fake}{os.pathsep}{os.environ['PATH']}",
-                                                   FAKE_MAIN=live, MERGED=str(merged)))
+                    done = self.run_clear_command(shell, main, live, merged)
                     if live == main:
                         self.assertEqual((done.returncode, done.stderr), (0, ""))
                         # No --admin: GitHub enforces main's rules, review threads resolved among them, at the merge.
@@ -1000,6 +1002,32 @@ class MergeTests(unittest.TestCase):
                         self.assertNotEqual(done.returncode, 0)
                         self.assertEqual(done.stderr, f"main is no longer at {main}: run the helper again\n")
                         self.assertFalse(merged.exists())
+
+    def test_the_clear_command_meets_the_fake_gh_whatever_the_persons_start_up_files_put_first_on_path(self):
+        # zsh -c reads .zshenv in ZDOTDIR, or in HOME without one; bash -c reads the file BASH_ENV names.
+        main = "d" * 40
+        home, startup, other = (Path(self.tmp.name) / name for name in ["home", "startup", "other-bin"])
+        for folder in [home, startup, other]:
+            folder.mkdir()
+        ran = other / "ran"
+        (other / "gh").write_text(f'#!/bin/sh\necho "$@" >>"{ran}"\nexit 1\n')
+        (other / "gh").chmod(0o755)
+        (startup / ".zshenv").write_text(f'export PATH="{other}:$PATH"\n')
+        for shell, name, value in [("zsh", "HOME", startup), ("zsh", "ZDOTDIR", startup),
+                                   ("bash", "BASH_ENV", startup / ".zshenv")]:
+            if not shutil.which(shell):
+                continue
+            # HOME is never the person's own here: a case that fails must not reach the real gh.
+            with self.subTest(shell=shell, found_by=name), mock.patch.dict(os.environ, HOME=str(home)):
+                for other_name in ["ZDOTDIR", "BASH_ENV"]:
+                    os.environ.pop(other_name, None)
+                os.environ[name] = str(value)
+                ran.unlink(missing_ok=True)
+                merged = Path(self.tmp.name) / f"merged-{name}"
+                done = self.run_clear_command(shell, main, main, merged)
+                self.assertFalse(ran.exists(), "the gh of the person's start-up file ran")
+                self.assertEqual((done.returncode, done.stderr), (0, ""))
+                self.assertTrue(merged.exists())
 
     def test_a_moved_main_gets_no_clear_unless_github_reports_the_pr_mergeable(self):
         # Only clean clears: gh refuses to merge a PR behind main without --admin, which the clear command never adds.
@@ -1163,7 +1191,7 @@ class MergeTests(unittest.TestCase):
     def test_main_moved_and_the_final_mains_local_checks_need_a_receipt_the_pr_page_lacks_gets_no_clear(self):
         # The run's receipt holds one: the PR's code's word, never read (#5281).
         self.assert_the_final_mains_planner_needs_more(
-            self.needs_cli_core, "Missing or invalid local check receipts: cli-core. Run python3 scripts/local-checks.py "
+            self.needs_cli_core, "Missing or invalid local check receipts: cli-core (missing). Run python3 scripts/local-checks.py "
                                  "--run on the tested commit and paste its output into the PR body. Main's local checks "
                                  "need them for this PR's diff", local=self.core_receipts)
 
@@ -1276,9 +1304,9 @@ class MergeTests(unittest.TestCase):
     def test_main_missing_locally_is_fetched_from_origin_by_sha(self):
         # The PM fetched origin/main, then main moved again during the CI wait: its commit is not in this clone yet.
         origin = Path(self.tmp.name) / "origin.git"
-        subprocess.run(["git", "clone", "--bare", "-q", str(self.root), str(origin)], check=True, capture_output=True)
+        git_fixture.clone(self.root, origin, "--bare")
         main = self.main_commit({"source.txt": "main\n"}, repo=origin)
-        subprocess.run(["git", "update-ref", "refs/heads/main", main], cwd=origin, check=True, capture_output=True)
+        git_fixture.git(origin, "update-ref", "refs/heads/main", main)
         self.git("remote", "add", "origin", str(origin))
         original = merger.preflight
 

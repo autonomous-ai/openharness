@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import { request, type IncomingMessage, type Server } from 'node:http'
 import type { Socket } from 'node:net'
-import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, onTestFinished, vi, type MockInstance } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { startHookServer, type HookServerHandlers, chooseHookAgent, clientEnvPane, HOOK_QUESTION_BOUNDS, hookFacts, hookFiredAt, knownTranscriptFor } from './hookServer.js'
+import { dirname, join } from 'node:path'
+import { startHookServer, type HookServerHandlers, type HookServerOptions, chooseHookAgent, clientEnvPane, HOOK_QUESTION_BOUNDS, hookFacts, hookFiredAt, knownTranscriptFor } from './hookServer.js'
 import { registry, type RegisteredSession } from './lib/registry.js'
 import { env } from './config/env.js'
 import { readHookCredential } from './lib/hookAuth.js'
@@ -14,6 +14,14 @@ import { engineHooks } from './engines/hooks.js'
 import { pipeRequest } from './lib/windows/pipeClient.js'
 import type { DoorRequest } from './core/serviceRoutes.js'
 import { createDeviceHookCalls } from './core/deviceHookCalls.js'
+import { parseObservedHook } from './core/observedHook.js'
+
+/** This host as Windows, when a test says so: a hook's `\\?\` path is made plain on Windows only (#6111). */
+const host = vi.hoisted(() => ({ win32: false }))
+vi.mock('./engines/kit/windowsFiles.js', async (real) => {
+  const actual = await real<typeof import('./engines/kit/windowsFiles.js')>()
+  return { ...actual, hostPlatform: () => host.win32 ? 'win32' : actual.hostPlatform() }
+})
 
 // The e2e harness's own reader, so this spec sees the daemon's output as the harness does (testing/daemonListeningPort.spec.ts).
 const { listeningPort } = await import('../e2e/harness/daemon.js' as string) as { listeningPort: (output: string) => number | null }
@@ -40,13 +48,15 @@ afterEach(async () => {
   server = null
 })
 
-async function start(overrides: Partial<HookServerHandlers> = {}) {
+async function start(overrides: Partial<HookServerHandlers> = {}, options: HookServerOptions = {}) {
   const handlers: HookServerHandlers = {
     onRegistered: vi.fn(),
     onSessionEnd: vi.fn(),
     ...overrides,
   }
-  const started = await startHookServer(0, handlers)
+  // Who is calling answered at once: the real lookup (lsof, lib/peerAccount.ts) takes a second or more on a busy Mac and
+  // answers 503 past LSOF_MS, and a test of many requests waited it out each time (#6071). A test of the lookup passes its own.
+  const started = await startHookServer(0, handlers, { peerAccount: async () => true, ...options })
   server = started.server
   const credential = readHookCredential(env.ADAPTER_DATA_DIR)
   if (!credential) throw new Error('hook credential was not created')
@@ -56,6 +66,29 @@ async function start(overrides: Partial<HookServerHandlers> = {}) {
     base: `http://127.0.0.1:${started.port}`,
     headers: { 'content-type': 'application/json', 'x-harness-hook-token': credential },
   }
+}
+
+/** Resolves at the first call of `spy` that `match` takes, counting the calls before: what a route does after its answer is
+ *  waited for as it happens, not for vi.waitFor's second, which a busy Mac can pass (#6071). Set before the request; the
+ *  spy goes on doing what it did. */
+function called<A extends any[], R>(spy: MockInstance<(...args: A) => R>, match: (...args: A) => boolean = () => true, times = 1): Promise<void> {
+  const before = spy.getMockImplementation()
+  let seen = spy.mock.calls.filter((args) => match(...args)).length
+  return new Promise((resolve) => {
+    if (seen >= times) { resolve(); return }
+    spy.mockImplementation((...args: A) => {
+      if (match(...args) && ++seen >= times) resolve()
+      return before?.(...args) as R
+    })
+  })
+}
+
+/** Who is calling, answered only once the test lets it go: on a busy Mac the real lookup (lsof, lib/peerAccount.ts)
+ *  takes a second or more, longer than any fixed budget a test could wait for its handler (#5971). */
+function slowPeer() {
+  let release!: () => void
+  const answered = new Promise<boolean>((resolve) => { release = () => resolve(true) })
+  return { peerAccount: () => answered, release }
 }
 
 /** The session bound to the pane its hook ran in: the process the hook resolves to is its agent's. */
@@ -201,21 +234,21 @@ describe('process-owned hook server', () => {
     })
     const { handlers, base, headers } = await start({ resolveHookAgent: resolveHookAgent as HookServerHandlers['resolveHookAgent'] })
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const ignored = '[hooks] session- session-start ignored · no_matching_engine_process'
+    const logged = called(log, (line) => line === ignored)
     try {
-      const reply = await Promise.race([
-        fetch(`${base}/api/hook/session-start`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ engine: 'claude', tmuxPane: '%7', sessionId: 'session-7', callerPid: 4242 }),
-        }),
-        new Promise<'held'>((resolve) => setTimeout(() => resolve('held'), 2_000)),
-      ])
-      expect(reply).not.toBe('held')
-      expect((reply as Response).status).toBe(202)
-      expect(await (reply as Response).json()).toMatchObject({ pending: false, retry: true })
+      // Answered while its agent is still being found: held for it, the reply would never come.
+      const reply = await fetch(`${base}/api/hook/session-start`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ engine: 'claude', tmuxPane: '%7', sessionId: 'session-7', callerPid: 4242 }),
+      })
+      expect(reply.status).toBe(202)
+      expect(await reply.json()).toMatchObject({ pending: false, retry: true })
       // The wait ends with no agent for it: said in the log, and nothing is answered twice.
       found(null)
-      await vi.waitFor(() => expect(log).toHaveBeenCalledWith('[hooks] session- session-start ignored · no_matching_engine_process'))
+      await logged
+      expect(log).toHaveBeenCalledWith(ignored)
       expect(handlers.onRegistered).not.toHaveBeenCalled()
     } finally { log.mockRestore() }
   })
@@ -302,9 +335,12 @@ describe('process-owned hook server', () => {
     const onAdmissionHeld = vi.fn()
     const { base, headers } = await start({ resolveHookAgent: async () => agent, onAdmissionHeld })
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const reason = 'Waiting for durable hook admission: the store at /Users/sentinel/x is gone'
+    const held = called(onAdmissionHeld, (_agent, line) => line === reason)
     await fetch(`${base}/api/hook/session-start`, { method: 'POST', headers,
       body: JSON.stringify({ engine: 'codex', tmuxPane: '%41', sessionId: 'session-held', hookEvent: 'SessionStart' }) })
-    await vi.waitFor(() => expect(onAdmissionHeld).toHaveBeenCalledWith('parent', 'Waiting for durable hook admission: the store at /Users/sentinel/x is gone'))
+    await held
+    expect(onAdmissionHeld).toHaveBeenCalledWith('parent', reason)
     const lines = log.mock.calls.map((call) => call.map(String).join(' ')).join('\n')
     expect(lines).not.toContain('sentinel')
     expect(lines).toContain('[hooks] session- SessionStart held · DURABLE_ADMISSION_WAIT · Error')
@@ -317,9 +353,12 @@ describe('process-owned hook server', () => {
     const onAdmissionHeld = vi.fn()
     const { base, headers } = await start({ resolveHookAgent: async () => agent, onAdmissionHeld, hookAdmissionBlocked: () => true })
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const reason = 'Waiting for Stop to settle before admitting the hook.'
+    const held = called(onAdmissionHeld, (_agent, line) => line === reason)
     await fetch(`${base}/api/hook/session-start`, { method: 'POST', headers,
       body: JSON.stringify({ engine: 'codex', tmuxPane: '%41', sessionId: 'session-held', hookEvent: 'SessionStart' }) })
-    await vi.waitFor(() => expect(onAdmissionHeld).toHaveBeenCalledWith('parent', 'Waiting for Stop to settle before admitting the hook.'))
+    await held
+    expect(onAdmissionHeld).toHaveBeenCalledWith('parent', reason)
     expect(log.mock.calls.map((call) => call.map(String).join(' '))).toContain('[hooks] session- SessionStart held · STOP_SETTLING')
   })
 
@@ -473,10 +512,21 @@ describe('process-owned hook server', () => {
       onTestFinished(() => { vi.useRealTimers() })
       let watching = false
       const calls = createDeviceHookCalls({ ready: () => watching, devices: () => undefined, newId: () => 'p1' })
-      const { base, headers } = await start({ onInbox: calls.onInbox })
+      // The poll is waited for where the calls take it, not for a second: a busy Mac's peer lookup takes longer (#6071).
+      let take!: () => void
+      const taken = new Promise<void>((resolve) => { take = resolve })
+      const onInbox: typeof calls.onInbox = (body, gone) => {
+        const answer = calls.onInbox(body, gone)
+        take()
+        return answer
+      }
+      const peer = slowPeer()
+      const { base, headers } = await start({ onInbox }, { peerAccount: peer.peerAccount })
       let answered = false
       const response = post(base, INBOX, headers, JSON.stringify(POLL)).finally(() => { answered = true })
-      await vi.waitFor(() => expect(calls.open().polls).toBe(1))
+      peer.release()
+      await taken
+      expect(calls.open().polls).toBe(1)
       await vi.advanceTimersByTimeAsync(2_000)
       expect(answered).toBe(false)
       watching = true
@@ -518,13 +568,16 @@ describe('process-owned hook server', () => {
       const started = await startHookServer(0, { onRegistered: vi.fn(), onSessionEnd: vi.fn(), onInbox: handler }, { peerAccount })
       server = started.server
       const arrived: IncomingMessage[] = []
-      server.prependListener('request', (req: IncomingMessage) => { arrived.push(req) })
+      let arrive!: () => void
+      const reached = new Promise<void>((resolve) => { arrive = resolve })
+      server.prependListener('request', (req: IncomingMessage) => { arrived.push(req); arrive() })
       const client = new AbortController()
       const request = fetch(`http://127.0.0.1:${started.port}${INBOX}`, {
         method: 'POST', body: JSON.stringify(POLL), signal: client.signal,
         headers: { 'content-type': 'application/json', 'x-harness-hook-token': readHookCredential(env.ADAPTER_DATA_DIR)! },
       }).catch(() => 'gone')
-      await vi.waitFor(() => expect(arrived).toHaveLength(1))
+      await reached
+      expect(arrived).toHaveLength(1)
       client.abort()
       expect(await request).toBe('gone')
       await lookedUp
@@ -595,9 +648,34 @@ describe('process-owned hook server', () => {
     server?.close()
     const held = await start({ onTurnStop, resolveHookAgent, stopHookDelayMs: 50 })
     onTurnStop.mockClear()
+    const handedOn = called(onTurnStop)
     expect((await stop(held.base, held.headers)).status).toBe(200)
     expect(onTurnStop).not.toHaveBeenCalled()
-    await vi.waitFor(() => expect(onTurnStop).toHaveBeenCalledOnce())
+    await handedOn
+    expect(onTurnStop).toHaveBeenCalledOnce()
+  })
+
+  // #5620: the kind of a Claude Code StopFailure decides its card's words (engines/kit/stopHook.ts).
+  // The core reads Claude Code's own kinds alone: any other text a hook sends reaches it as `unknown`, and a hook too old
+  // to send one sends none.
+  it('hands a StopFailure\'s kind on and logs it, one that is not Claude Code\'s own as unknown', async () => {
+    const onTurnStop = vi.fn()
+    const agent = { engine: 'claude', sessionId: 'real-session', agentId: 'agent-1', runtimes: [], processIdentity: null } as unknown as RegisteredSession
+    vi.spyOn(registry, 'bySession').mockReturnValue(agent)
+    vi.spyOn(registry, 'byAgent').mockReturnValue(agent)
+    const { base, headers } = await start({ onTurnStop, resolveHookAgent: async () => agent })
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    for (const reason of ['server_error', 'rate_limit', '/Users/sentinel/x', undefined]) {
+      await fetch(`${base}/api/hook/turn-stop`, { method: 'POST', headers, body: JSON.stringify({
+        engine: 'claude', sessionId: 'real-session', status: 'error', reason, tmuxPane: '%1', callerPid: 123 }) })
+    }
+    expect(onTurnStop.mock.calls.map(([stop]) => stop.reason)).toEqual(['server_error', 'rate_limit', 'unknown', undefined])
+    expect(log.mock.calls.map((call) => call.map(String).join(' ')).filter((line) => line.includes('turn-stop'))).toEqual([
+      '[hooks] real-ses turn-stop · status=error · reason=server_error',
+      '[hooks] real-ses turn-stop · status=error · reason=rate_limit',
+      '[hooks] real-ses turn-stop · status=error · reason=unknown',
+      '[hooks] real-ses turn-stop · status=error',
+    ])
   })
 
   it('reads when a hook was run from its header, and nothing else as that', () => {
@@ -644,6 +722,30 @@ describe('process-owned hook server', () => {
       }
       expect(onSubagent).not.toHaveBeenCalled()
       expect(resolveHookAgent).not.toHaveBeenCalled()
+    })
+
+    // In headers, as every fact a daemon of an older build does not know: it refuses a body with a field it does not list,
+    // and would lose the hook during an update.
+    it('a subagent hook names its subagent, and a Stop what runs; what is not one is as if absent', async () => {
+      const onSubagent = vi.fn(), onTurnStop = vi.fn()
+      const { base, headers } = await start({ onSubagent, onTurnStop, resolveHookAgent: bound() })
+      const started = async (id: string) => {
+        expect((await hook(base, { ...headers, 'x-harness-hook-subagent': id }, '/api/hook/subagent', { hookEvent: 'SubagentStart' })).status).toBe(200)
+        return onSubagent.mock.lastCall![0]
+      }
+      expect(await started('a0f1')).toStrictEqual({ sessionId: 'real-session', started: true, subagentId: 'a0f1' })
+      for (const bad of ['', '../x', 'x'.repeat(65)]) expect(await started(bad), bad).toStrictEqual({ sessionId: 'real-session', started: true })
+      const stopped = async (list: string) => {
+        expect((await hook(base, { ...headers, 'x-harness-hook-running': list }, '/api/hook/turn-stop')).status).toBe(200)
+        return onTurnStop.mock.lastCall![0].running
+      }
+      expect(await stopped('{"ids":["a0f1","wf"],"unnamed":true,"command":"x"}')).toStrictEqual({ ids: ['a0f1', 'wf'], unnamed: true })
+      expect(await stopped('{"ids":[]}')).toStrictEqual({ ids: [] })
+      const many = JSON.stringify({ ids: Array.from({ length: 65 }, (_, i) => `a${i}`) })
+      for (const bad of ['', 'a0f1', '[]', '{"ids":["../x"]}', '{"ids":[],"unnamed":1}', many]) expect(await stopped(bad), bad).toBeUndefined()
+      // The longest list there is fits Node's limit for a request's headers.
+      const most = { ids: Array.from({ length: 64 }, (_, i) => `${i}`.padStart(64, 'x')), unnamed: true }
+      expect(await stopped(JSON.stringify(most))).toEqual(most)
     })
 
     // What the person is asked is theirs: a wait says only that the engine waits, and when.
@@ -797,7 +899,7 @@ describe('process-owned hook server', () => {
     })
 
     it('takes each bound exactly, and refuses one unit more', async () => {
-      expect(HOOK_QUESTION_BOUNDS).toEqual({ questions: 4, options: 8, question: 2000, label: 200, bodyBytes: 49152 })
+      expect(HOOK_QUESTION_BOUNDS).toEqual({ questions: 4, options: 8, question: 2000, label: 200, callId: 128, bodyBytes: 49152 })
       const onHookQuestion = vi.fn()
       const { base, headers } = await start({ onHookQuestion, resolveHookAgent: bound() })
       // In UTF-16 units, as a JavaScript string counts them: an emoji is two.
@@ -896,16 +998,20 @@ describe('process-owned hook server', () => {
       const agent = bound()
       let release!: () => void
       const slow = new Promise<void>((resolve) => { release = resolve })
-      const asking = vi.fn()
+      let startAsking!: () => void
+      const asking = new Promise<void>((resolve) => { startAsking = resolve })
       const resolveHookAgent = vi.fn(async () => {
-        if (!asking.mock.calls.length) { asking(); await slow }
+        if (resolveHookAgent.mock.calls.length === 1) { startAsking(); await slow }
         return agent()
       })
-      const { base, headers } = await start({ onHookQuestion, resolveHookAgent })
+      const peer = slowPeer()
+      const { base, headers } = await start({ onHookQuestion, resolveHookAgent }, { peerAccount: peer.peerAccount })
       const call = { ...headers, 'x-harness-hook-delivery-id': '1a8d4f62-7c3e-4b9a-9d21-5e6f7a8b9c0d' }
       const wait = fetch(`${base}/api/hook/wait`, { method: 'POST', headers: call,
         body: JSON.stringify({ engine: 'claude', sessionId: 'real-session', tmuxPane: '%1', callerPid: 123, hookEvent: 'PreToolUse', toolName: 'AskUserQuestion' }) })
-      await vi.waitFor(() => expect(asking).toHaveBeenCalled())
+      // Who sent it is answered only once the test waits on the handler itself, so no clock bounds that wait.
+      peer.release()
+      await asking
       // The question's body read whole by the route, and a turn of the loop for all it does next, before the wait goes on.
       const read = new Promise<void>((resolve) => server!.once('request', (req: import('http').IncomingMessage) => req.once('end', resolve)))
       const question = ask(base, call, asked)
@@ -915,6 +1021,133 @@ describe('process-owned hook server', () => {
       expect((await wait).status).toBe(200)
       expect((await question).status).toBe(200)
       expect(onHookQuestion.mock.calls).toEqual([[{ sessionId: 'real-session', questions: [] }], [{ sessionId: 'real-session', questions: asked.questions }]])
+    })
+  })
+
+  // Codex asks without stopping its turn (request_user_input_async), and its PostToolUse posts the call's questions here
+  // with the call's id (#5520): the same opening as Claude Code's, to the same bounds, and refused without the words.
+  describe('a Codex question queued while it works (#5520)', () => {
+    const codex = { engine: 'codex', sessionId: 'codex-session', agentId: 'agent-1', runtimes: [], processIdentity: null } as unknown as RegisteredSession
+    const questions = [{ question: 'Which database should I use?', options: ['Postgres', 'SQLite', 'MySQL'] },
+      { question: 'Ship it today?', options: ['Yes', 'No'] }]
+    const queued = { engine: 'codex', sessionId: 'codex-session', tmuxPane: '%1', callerPid: 123, callId: 'c1', questions }
+    const ask = (base: string, headers: Record<string, string>, body: unknown) =>
+      fetch(`${base}/api/hook/question`, { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body) })
+    const boundCodex = () => {
+      vi.spyOn(registry, 'bySession').mockReturnValue(codex)
+      vi.spyOn(registry, 'byAgent').mockReturnValue(codex)
+      return vi.fn(async () => codex)
+    }
+
+    it('takes a call\'s questions with its call id, in order, after its session\'s admission, and hands them on', async () => {
+      const onQueuedQuestion = vi.fn(), onHookQuestion = vi.fn()
+      const resolveHookAgent = boundCodex()
+      const { base, headers } = await start({ onQueuedQuestion, onHookQuestion, resolveHookAgent })
+      const taken = await ask(base, headers, queued)
+      expect(taken.status).toBe(200)
+      expect(await taken.json()).toEqual({ ok: true })
+      expect(resolveHookAgent).toHaveBeenCalledOnce()
+      expect(onQueuedQuestion).toHaveBeenCalledExactlyOnceWith({ sessionId: 'codex-session', callId: 'c1', questions })
+      // From a Harness pty host pane, named by its hint alone; a call id of the most units it takes.
+      const { tmuxPane: _pane, ...paneless } = queued
+      const callId = 'c'.repeat(128)
+      expect((await ask(base, headers, { ...paneless, callId, runtimeHints: [{ backend: 'ptyhost', instance: 'p1', paneId: '%3' }] })).status).toBe(200)
+      expect(onQueuedQuestion).toHaveBeenLastCalledWith({ sessionId: 'codex-session', callId, questions })
+      expect(onHookQuestion).not.toHaveBeenCalled()
+    })
+
+    it('refuses every other shape, naming the refusal without the words', async () => {
+      const onQueuedQuestion = vi.fn(), onHookQuestion = vi.fn()
+      const resolveHookAgent = boundCodex()
+      const { base, headers } = await start({ onQueuedQuestion, onHookQuestion, resolveHookAgent })
+      const said = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const { callId: _callId, ...callless } = queued
+      const [first] = questions
+      const invalid = [
+        // Codex only with its call's id, a line of 1 to 128 units; Claude Code never with one.
+        callless, { ...queued, callId: undefined }, { ...queued, callId: '' }, { ...queued, callId: 7 }, { ...queued, callId: ['c1'] },
+        { ...queued, callId: 'c1\nc2' }, { ...queued, callId: ' c1' }, { ...queued, callId: 'c1\u001b' }, { ...queued, callId: 'c'.repeat(129) },
+        { ...queued, engine: 'claude' }, { ...queued, engine: 'cursor' },
+        // The questions held to Claude Code's bounds and shape.
+        { ...queued, questions: [...questions, ...questions, first] }, { ...queued, questions: [{ question: 'Q', options: ['a'.repeat(201)] }] },
+        { ...queued, questions: [] }, { ...queued, questions: [{ title: first.question, options: first.options }] },
+        { ...queued, questions: [{ ...first, options: first.options.map((label) => ({ label })) }] },
+        // A wait's other fields, and the hook's own.
+        { ...queued, toolName: 'request_user_input_async' }, { ...queued, hookEvent: 'PostToolUse' }, { ...queued, input: {} },
+      ].map((shape) => JSON.stringify(shape))
+      for (const body of invalid) {
+        const refused = await ask(base, headers, body)
+        expect(refused.status).toBe(400)
+        expect(await refused.json()).toEqual({ error: 'invalid hook question' })
+      }
+      // Past the body's limit, as Claude Code's is: a good post padded with JSON's own white space.
+      const text = JSON.stringify(queued)
+      const past = await ask(base, headers, `${text.slice(0, -1)}${' '.repeat(49_153 - Buffer.byteLength(text))}}`)
+      expect(past.status).toBe(400)
+      expect(await past.json()).toEqual({ error: 'bad json' })
+      expect(onQueuedQuestion).not.toHaveBeenCalled()
+      expect(onHookQuestion).not.toHaveBeenCalled()
+      expect(resolveHookAgent).not.toHaveBeenCalled()
+      expect(said.mock.calls).toEqual([...invalid.map(() => ['[hooks] question refused · invalid']), ['[hooks] question refused · bad json']])
+    })
+
+    it('a Codex post for a session bound to another engine is unbound', async () => {
+      const onQueuedQuestion = vi.fn(), onHookQuestion = vi.fn()
+      // real-session is a Claude Code session's.
+      const { base, headers } = await start({ onQueuedQuestion, onHookQuestion, resolveHookAgent: bound() })
+      const said = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const refused = await ask(base, headers, { ...queued, sessionId: 'real-session' })
+      expect(refused.status).toBe(403)
+      expect(await refused.json()).toEqual({ error: 'UNBOUND_HOOK' })
+      expect(onQueuedQuestion).not.toHaveBeenCalled()
+      expect(onHookQuestion).not.toHaveBeenCalled()
+      expect(said.mock.calls).toEqual([['[hooks] real-ses question refused · unbound']])
+    })
+
+    it('waits behind the session\'s hooks still running, as Claude\'s question post does', async () => {
+      let handOn!: () => void
+      const handedOn = new Promise<void>((resolve) => { handOn = resolve })
+      const onQueuedQuestion = vi.fn(() => handOn()), onTurnStop = vi.fn()
+      // Unbound while its prompt is admitted, which waits on its process until the test lets it go.
+      let boundNow: RegisteredSession | undefined
+      vi.spyOn(registry, 'bySession').mockImplementation(() => boundNow)
+      vi.spyOn(registry, 'byAgent').mockReturnValue(codex)
+      let admit!: () => void
+      const admitting = new Promise<void>((resolve) => { admit = resolve })
+      let startAdmitting!: () => void
+      const admissionAsked = new Promise<void>((resolve) => { startAdmitting = resolve })
+      const resolveHookAgent = vi.fn(async ({ onWait }: { onWait?: () => void }) => {
+        if (!onWait) return codex
+        startAdmitting()
+        await admitting
+        return null
+      })
+      const peer = slowPeer()
+      const { base, headers } = await start({ onQueuedQuestion, onTurnStop, resolveHookAgent }, { peerAccount: peer.peerAccount })
+      const hook = { engine: 'codex', sessionId: 'codex-session', tmuxPane: '%1', callerPid: 123 }
+      const prompt = fetch(`${base}/api/hook/session-start`, { method: 'POST', headers, body: JSON.stringify({ ...hook, hookEvent: 'UserPromptSubmit' }) })
+      // Who sent it is answered only once the test waits on the admission itself, so no clock bounds that wait.
+      peer.release()
+      try {
+        await admissionAsked
+        expect(resolveHookAgent).toHaveBeenCalledOnce()
+        // A Stop of the session waits behind that admission, and the question behind the Stop.
+        const stop = await fetch(`${base}/api/hook/turn-stop`, { method: 'POST', headers, body: JSON.stringify(hook) })
+        expect(await stop.json()).toEqual({ pending: true })
+        const held = await ask(base, headers, queued)
+        expect(held.status).toBe(200)
+        expect(await held.json()).toEqual({ pending: true })
+        expect(onQueuedQuestion).not.toHaveBeenCalled()
+        boundNow = codex
+      } finally {
+        // Let go on a failed step too: the server closes only once the prompt is answered.
+        admit()
+        await prompt
+      }
+      await handedOn
+      expect(onQueuedQuestion).toHaveBeenCalledExactlyOnceWith({ sessionId: 'codex-session', callId: 'c1', questions })
+      expect(onTurnStop).toHaveBeenCalledOnce()
+      expect(onTurnStop.mock.invocationCallOrder[0]).toBeLessThan(onQueuedQuestion.mock.invocationCallOrder[0]!)
     })
   })
 
@@ -1017,8 +1250,10 @@ describe('what a hook says of its own environment', () => {
     const { register, post } = await registering('claude')
     // What the start said (the dial's prompts are off with no Unix socket, as here) is not this request's.
     vi.mocked(console.warn).mockClear()
+    const registered = called(register)
     expect((await post({ [GATEWAY]: 'vendor', [HOME]: 'secret/place' })).status).toBe(200)
-    await vi.waitFor(() => expect(register).toHaveBeenCalledOnce())
+    await registered
+    expect(register).toHaveBeenCalledOnce()
     expect(register.mock.calls[0][0]).not.toHaveProperty('gateway')
     expect(register.mock.calls[0][0]).not.toHaveProperty('codexHome')
     expect(vi.mocked(console.warn).mock.calls).toEqual([
@@ -1031,8 +1266,10 @@ describe('what a hook says of its own environment', () => {
   it('registers with the gateway it took', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const { register, post } = await registering('claude')
+    const registered = called(register)
     await post({ [GATEWAY]: 'ori' })
-    await vi.waitFor(() => expect(register).toHaveBeenCalledOnce())
+    await registered
+    expect(register).toHaveBeenCalledOnce()
     expect(register.mock.calls[0][0]).toMatchObject({ gateway: 'ori' })
   })
 
@@ -1041,8 +1278,10 @@ describe('what a hook says of its own environment', () => {
     const home = `/${'あ'.repeat(1023)}`
     expect(Buffer.byteLength(encodeURIComponent(home))).toBe(9_210)
     const { register, post } = await registering('codex')
+    const registered = called(register)
     expect((await post({ [HOME]: encodeURIComponent(home) })).status).toBe(200)
-    await vi.waitFor(() => expect(register).toHaveBeenCalledOnce())
+    await registered
+    expect(register).toHaveBeenCalledOnce()
     expect(register.mock.calls[0][0]).toMatchObject({ codexHome: home })
   })
 
@@ -1050,9 +1289,13 @@ describe('what a hook says of its own environment', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { register, post } = await registering('codex', { refusedHome: true })
+    const refusal = '[hooks] session- SessionStart header refused · x-harness-hook-codex-home'
+    const registered = called(register), refused = called(warn, (line) => line === refusal)
     await post({ [HOME]: '/home/u/.codex-work' })
-    await vi.waitFor(() => expect(register).toHaveBeenCalledOnce())
-    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('[hooks] session- SessionStart header refused · x-harness-hook-codex-home'))
+    await registered
+    expect(register).toHaveBeenCalledOnce()
+    await refused
+    expect(warn).toHaveBeenCalledWith(refusal)
     expect(JSON.stringify(warn.mock.calls)).not.toContain('codex-work')
   })
 
@@ -1096,13 +1339,127 @@ describe('what a hook says of its own environment', () => {
   it('ignores a header it does not read', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const { register, post } = await registering('claude')
+    const first = called(register)
     await post({})
-    await vi.waitFor(() => expect(register).toHaveBeenCalledOnce())
+    await first
+    expect(register).toHaveBeenCalledOnce()
+    const second = called(register, () => true, 2)
     await post({ 'X-Harness-Hook-Next': '1' })
-    await vi.waitFor(() => expect(register).toHaveBeenCalledTimes(2))
+    await second
+    expect(register).toHaveBeenCalledTimes(2)
     expect(register.mock.calls[1][0]).toEqual(register.mock.calls[0][0])
     expect(register.mock.calls[0][1]?.current).toBeTypeOf('function')
     expect(register.mock.calls[1][1]).toEqual({ ...register.mock.calls[0][1], current: expect.any(Function) })
+  })
+})
+
+// Real Codex 0.177.4 names a resumed rollout \\?\C:\…, and the admission refused it (#6111): the daemon takes a hook's
+// path in its plain form before every check, so each check, the length limit too, runs on the spelling that is stored.
+describe("a hook's long Windows path (#6111)", () => {
+  afterEach(() => { host.win32 = false })
+
+  /** A plain drive path of exactly [length] characters. */
+  const plainOf = (length: number) => {
+    const head = `C:\\${`${'x'.repeat(99)}\\`.repeat(Math.floor((length - 20) / 100))}`
+    return `${head}${'y'.repeat(length - head.length - 6)}.jsonl`
+  }
+
+  /** A Codex session-start naming [transcriptPath], from the pane of a live agent, as "a held hook is logged by its
+   *  hold's code" sets it up: `registry.register` is spied and resolves. */
+  async function sessionStart(transcriptPath: unknown) {
+    vi.spyOn(engineHooks.codex, 'admit').mockReturnValue({ accepted: true })
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const agent = { engine: 'codex', sessionId: '', agentId: 'codex-agent', active: true,
+      runtimes: [{ backend: 'tmux', paneId: '%41' }], primaryRuntimeKey: 'tmux\u0000%41',
+      processIdentity: { pid: 4242, startMarker: 'fixture', executable: '<codex>' } } as RegisteredSession
+    vi.spyOn(registry, 'byAgent').mockReturnValue(agent)
+    const register = vi.spyOn(registry, 'register')
+      .mockResolvedValue({ entry: agent, isNew: true, evicted: null, rebound: null, orphaned: null })
+    const { base, headers } = await start({ resolveHookAgent: async () => agent })
+    const registered = called(register)
+    const response = await fetch(`${base}/api/hook/session-start`, { method: 'POST', headers,
+      body: JSON.stringify({ engine: 'codex', sessionId: 'session-1', tmuxPane: '%41', hookEvent: 'SessionStart', transcriptPath }) })
+    return { register, registered, response }
+  }
+
+  /** The path [register] was given. */
+  const registeredPath = (register: MockInstance<typeof registry.register>) => register.mock.calls[0]?.[0].transcriptPath
+
+  it('takes a Codex rollout named \\\\?\\C:\\ in its plain form', async () => {
+    host.win32 = true
+    const { register, registered, response } = await sessionStart('\\\\?\\C:\\Users\\a\\.codex\\sessions\\t.jsonl')
+    expect(response.status).toBe(200)
+    await registered
+    expect(registeredPath(register)).toBe('C:\\Users\\a\\.codex\\sessions\\t.jsonl')
+  })
+
+  it.each([
+    '\\\\?\\UNC\\server\\share\\x',
+    '\\\\?\\C:\\a\\..\\t.jsonl',
+    '\\\\?\\GLOBALROOT\\Device\\x\\t.jsonl',
+  ])('passes %j on as written, for the checks after it to refuse as today', async (path) => {
+    host.win32 = true
+    const { register, registered } = await sessionStart(path)
+    await registered
+    expect(registeredPath(register)).toBe(path)
+  })
+
+  it('runs the length limit on the plain form', async () => {
+    host.win32 = true
+    const longest = plainOf(4_096)
+    expect(longest).toHaveLength(4_096)
+    const { register, registered, response } = await sessionStart(`\\\\?\\${longest}`)
+    expect(response.status).toBe(200)
+    await registered
+    expect(registeredPath(register)).toBe(longest)
+    server?.close()
+
+    const observedPath = plainOf(1_024)
+    expect(observedPath).toHaveLength(1_024)
+    const onObserved = vi.fn((body: unknown) => parseObservedHook(body) ? 'ok' as const : 'invalid' as const)
+    const { base, headers } = await start({ onObserved })
+    const observed = await fetch(`${base}/api/hook/observed`, { method: 'POST', headers, body: JSON.stringify({
+      engine: 'codex', sessionId: 'session-1', event: 'turn-stop', callerPid: 123, hostHints: {}, transcriptPath: `\\\\?\\${observedPath}` }) })
+    expect(observed.status).toBe(200)
+    expect(onObserved).toHaveBeenCalledWith(expect.objectContaining({ transcriptPath: observedPath }))
+  })
+
+  it('gives a turn-stop and an observed event the plain path', async () => {
+    host.win32 = true
+    const onTurnStop = vi.fn(), onObserved = vi.fn(() => 'ok' as const)
+    const agent = { engine: 'claude', sessionId: 'real-session', agentId: 'agent-1', runtimes: [], processIdentity: null } as unknown as RegisteredSession
+    vi.spyOn(registry, 'bySession').mockReturnValue(agent)
+    vi.spyOn(registry, 'byAgent').mockReturnValue(agent)
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { base, headers } = await start({ onTurnStop, onObserved, resolveHookAgent: async () => agent })
+    const written = '\\\\?\\C:\\Users\\a\\.claude\\projects\\p\\real-session.jsonl'
+    const plain = 'C:\\Users\\a\\.claude\\projects\\p\\real-session.jsonl'
+    expect((await fetch(`${base}/api/hook/turn-stop`, { method: 'POST', headers,
+      body: JSON.stringify({ engine: 'claude', sessionId: 'real-session', tmuxPane: '%1', callerPid: 123, transcriptPath: written }) })).status).toBe(200)
+    expect(onTurnStop).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'real-session', transcriptPath: plain }))
+    expect((await fetch(`${base}/api/hook/observed`, { method: 'POST', headers,
+      body: JSON.stringify({ engine: 'claude', sessionId: 'real-session', transcriptPath: written }) })).status).toBe(200)
+    expect(onObserved).toHaveBeenCalledWith({ engine: 'claude', sessionId: 'real-session', transcriptPath: plain })
+  })
+
+  it('leaves a transcriptPath that is no string as it came', async () => {
+    host.win32 = true
+    const taken = await sessionStart(null)
+    expect(taken.response.status).toBe(200)
+    await taken.registered
+    server?.close()
+    vi.restoreAllMocks()
+    const refused = await sessionStart(7)
+    expect(refused.response.status).toBe(400)
+    expect(await refused.response.json()).toEqual({ error: 'invalid hook body' })
+    expect(refused.register).not.toHaveBeenCalled()
+  })
+
+  it('keeps every path as written off Windows', async () => {
+    const written = '\\\\?\\C:\\Users\\a\\.codex\\sessions\\t.jsonl'
+    const { register, registered } = await sessionStart(written)
+    await registered
+    expect(registeredPath(register)).toBe(written)
   })
 })
 
@@ -1113,8 +1470,8 @@ describe('a Hermes hook from its shared gateway', () => {
   const FC = 'local-fc37402fa0f9bc03c97ab45ce86220a06510ce9e8fced80fb9ed2a39324ce67a'
   const DESKTOP = 'local-d199d58e8da30774bce4db24f350f2c05b7142a62dc92ed6df8f4d68a85eb6fd'
   const GATEWAY_PANE = { backend: 'ptyhost', instance: 'p2-0.5.80', paneId: '%2002' }
-  /** Hermes 0.22.7's two tables, as much of them as is read: the session's row and its frozen policy. */
-  const store = (rows: Array<[string, Record<string, string> | null]>) => {
+  /** Hermes 0.22.7's two tables, as much of them as is read: the session's row and its frozen policy, [pad] beside it. */
+  const store = (rows: Array<[string, Record<string, string> | null, string?]>) => {
     const { DatabaseSync } = (process as unknown as { getBuiltinModule(name: string): unknown }).getBuiltinModule('node:sqlite') as {
       DatabaseSync: new (path: string) => { exec(sql: string): void; close(): void }
     }
@@ -1123,9 +1480,9 @@ describe('a Hermes hook from its shared gateway', () => {
     const db = new DatabaseSync(join(env.HERMES_HOME, 'state.db'))
     const quote = (text: string) => `'${text.replaceAll('\'', '\'\'')}'`
     db.exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT); CREATE TABLE state_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      ${rows.map(([id, clientEnv]) => `INSERT INTO sessions VALUES (${quote(id)}, 'local');
+      ${rows.map(([id, clientEnv, pad]) => `INSERT INTO sessions VALUES (${quote(id)}, 'local');
         INSERT INTO state_meta VALUES (${quote(`gateway.local_policy.v1:${id}`)},
-          ${quote(JSON.stringify({ session_id: id, policy: { client_env_json: clientEnv && JSON.stringify(clientEnv), source: 'cli' } }))});`).join('\n')}`)
+          ${quote(JSON.stringify({ session_id: id, policy: { client_env_json: clientEnv && JSON.stringify(clientEnv), source: 'cli' }, pad }))});`).join('\n')}`)
     db.close()
   }
   const hook = (base: string, headers: Record<string, string>, sessionId: string) => fetch(`${base}/api/hook/session-start`, {
@@ -1152,6 +1509,19 @@ describe('a Hermes hook from its shared gateway', () => {
     const response = await hook(base, headers, DESKTOP)
     expect(await response.json()).toEqual({ ignored: true, reason: 'hermes_gateway_session_has_no_pane' })
     expect(resolveHookAgent).not.toHaveBeenCalled()
+  })
+
+  // The read's value limit is its 1 MiB reply cap (#5291): the guard skips a larger policy instead of loading it,
+  // so the session has no pane, as one whose policy names none, and the read never fails.
+  it('is ignored, and says why, when its session\'s frozen policy is past 1 MiB, never reading it', async () => {
+    store([[FC, { HARNESS_PANE: 'p2-0.5.80:%2005' }, 'p'.repeat(1 << 20)]])
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const resolveHookAgent = vi.fn(async () => null)
+    const { base, headers } = await start({ resolveHookAgent, hookViaSharedProcess: async () => true })
+    const response = await hook(base, headers, FC)
+    expect(await response.json()).toEqual({ ignored: true, reason: 'hermes_gateway_session_has_no_pane' })
+    expect(resolveHookAgent).not.toHaveBeenCalled()
+    expect(log.mock.calls.map(args => args.join(' ')).filter(line => line.includes('session pane unreadable'))).toEqual([])
   })
 
   it('leaves a hook its pane\'s own Hermes ran as it came (Hermes 0.21 and older)', async () => {
@@ -1261,11 +1631,33 @@ describe('knownTranscriptFor', () => {
     } finally { lookup.mockRestore() }
   })
 
+  describe('with a home pending', () => {
+    const homeA = join(root, 'home-a'), homeB = join(root, 'home-b')
+    const fileIn = (home: string, project = 'openharness') => join(home, 'projects', project, `${sessionId}.jsonl`)
+    const moving = (transcriptPath: string, pending: string): RegisteredSession => ({ engine: 'claude', sessionId, claudeHome: homeA, transcriptPath,
+      launch: { state: 'ready', home: { home: homeB, transcriptPath: pending } } }) as RegisteredSession
+    const said = (home: string, of = sessionId) => ({ engine: 'claude' as const, sessionId: of, transcriptPath: fileIn(home, 'openharness-cli') })
+    for (const home of [homeA, homeB]) { mkdirSync(dirname(fileIn(home)), { recursive: true }); writeFileSync(fileIn(home), '{}\n') }
+
+    it.each([['the new home', homeB], ['the home it had', homeA]])('takes the file the row knows in the home the announced one is in: %s', (_what, home) => {
+      expect(knownTranscriptFor(said(home), moving(fileIn(homeA), fileIn(homeB)))).toBe(fileIn(home))
+    })
+
+    it.each<[string, ReturnType<typeof said>, RegisteredSession]>([
+      ['neither home', said(join(root, 'home-c')), moving(fileIn(homeA), fileIn(homeB))],
+      ['another conversation', said(homeB, 'other-conversation'), moving(fileIn(homeA), fileIn(homeB))],
+      ['a known file that is gone, never the other home\'s', said(homeB), moving(fileIn(homeA), fileIn(homeB, 'gone'))],
+    ])('leaves the announcement alone for %s', (_case, body, row) => {
+      expect(knownTranscriptFor(body, row)).toBe(body.transcriptPath)
+    })
+  })
+
   it.each<[string, Parameters<typeof knownTranscriptFor>[0], RegisteredSession | undefined]>([
     ['another conversation', { engine: 'claude', sessionId: 'other-conversation', transcriptPath: announced }, row],
     ['another engine', { engine: 'codex', sessionId, transcriptPath: announced }, row],
     ['a row whose file is not named by the conversation', { engine: 'claude', sessionId, transcriptPath: announced }, { ...row, transcriptPath: join(root, 'openharness', 'renamed.jsonl') }],
     ['a row whose file is gone', { engine: 'claude', sessionId, transcriptPath: announced }, { ...row, transcriptPath: join(root, 'gone', `${sessionId}.jsonl`) }],
+    ['a row on its way to another home', { engine: 'claude', sessionId, transcriptPath: announced }, { ...row, launch: { state: 'ready', home: { home: root, transcriptPath: announced } } }],
     ['no row', { engine: 'claude', sessionId, transcriptPath: announced }, undefined],
     ['no announcement', { engine: 'claude', sessionId }, row],
     ['no conversation id', { engine: 'claude', transcriptPath: announced }, row],
@@ -1398,6 +1790,7 @@ describe('requests must name this server', () => {
     expect(unwritable.status).toBe(200)
     expect(await unwritable.text()).toBe('')
     // After the response ended: nothing more to send, and nothing breaks.
+    const failed = called(error, (line, kind) => line === '[hooks] POST failed:' && kind === 'string')
     const hook = await fetch(`${base}/api/hook/session-start`, {
       method: 'POST', headers, body: JSON.stringify({ engine: 'codex', tmuxPane: '%41', sessionId: '019fea92-e31a-7692-9c35-f616e9d458b7' }),
     })
@@ -1405,7 +1798,8 @@ describe('requests must name this server', () => {
     expect(await hook.json()).toMatchObject({ pending: false, retry: true })
     expect(error).toHaveBeenCalledWith('[hooks] GET failed:', 'Error')
     expect(error).toHaveBeenCalledWith('[hooks] GET failed:', 'TypeError')
-    await vi.waitFor(() => expect(error).toHaveBeenCalledWith('[hooks] POST failed:', 'string'))
+    await failed
+    expect(error).toHaveBeenCalledWith('[hooks] POST failed:', 'string')
     error.mockRestore()
   })
 
@@ -1507,7 +1901,7 @@ describe('the daemon socket', () => {
     const dir = mkdtempSync('/tmp/hsock-')
     const socketPath = join(dir, 'daemon.sock')
     const onServiceRoute = vi.fn((_path: string, _request: DoorRequest, _localOk: boolean, socket: boolean) => Promise.resolve({ status: socket ? 200 : 403, body: {} }))
-    const started = await startHookServer(0, { onRegistered: vi.fn(), onSessionEnd: vi.fn(), onServiceRoute }, { socketPath })
+    const started = await startHookServer(0, { onRegistered: vi.fn(), onSessionEnd: vi.fn(), onServiceRoute }, { socketPath, peerAccount: async () => true })
     server = started.server
     try {
       const local = { 'x-adapter-local': '1' }
@@ -1530,7 +1924,7 @@ describe('the daemon socket', () => {
     const dir = mkdtempSync('/tmp/hsock-')
     const socketPath = join(dir, 'daemon.sock')
     const onDaemonStop = vi.fn(async () => ({ status: 202, body: { ok: true } }))
-    const started = await startHookServer(0, { onRegistered: vi.fn(), onSessionEnd: vi.fn(), onDaemonStop }, { socketPath })
+    const started = await startHookServer(0, { onRegistered: vi.fn(), onSessionEnd: vi.fn(), onDaemonStop }, { socketPath, peerAccount: async () => true })
     server = started.server
     try {
       const local = { 'x-adapter-local': '1' }
@@ -1782,7 +2176,7 @@ describe('the loopback port wants this OS user\'s local credential', () => {
     const started = await startHookServer(0, {
       onRegistered: vi.fn(), onSessionEnd: vi.fn(), onMachinesList,
       onStatus: () => ({ version: '9.9.9', pid: 42, corePid: 43, computerId: 'c1', machineId: 'm1', dataDir: '/secret/data', signedIn: true, localWs: { path: '/api/local-ws' }, localSocket: null }),
-    } as Partial<HookServerHandlers> as HookServerHandlers)
+    } as Partial<HookServerHandlers> as HookServerHandlers, { peerAccount: async () => true })
     server = started.server
     const port = started.port
     const credential = readHookCredential(env.ADAPTER_DATA_DIR)!

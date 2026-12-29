@@ -31,7 +31,7 @@ uint8_t ht_needs_pulse_frame(ht_needs_pulse_t *, uint32_t clock_ms);
 uint32_t ht_needs_pulse_next_ms(const ht_needs_pulse_t *, uint32_t clock_ms);
 
 // The ids the dial has seen, to tell a new row from a known one. Bounded: no growth.
-enum { HT_NEEDS_KNOWN = 16 };
+enum { HT_NEEDS_KNOWN = 2 * HT_NEEDS_MAX };
 typedef struct { char id[HT_NEEDS_KNOWN][sizeof ((ht_need_t *)0)->id]; uint8_t count; int unseen; } ht_needs_known_t;
 // After ht_needs_replace: true when the list holds a new row. unknown = its row ids not in k; was = k->unseen,
 // now = n->total - n->count. New when now > was, or unknown > max(was - now, 0). Then k holds n's ids first, in

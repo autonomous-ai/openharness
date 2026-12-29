@@ -45,7 +45,8 @@ describe.each([
   ['claude', 'question-single', CLAUDE_PROMPT],
   ['codex', 'question-codex', CODEX_PROMPT],
 ] as const)('%s with an answered dialog in scrollback', (engine, name, composer) => {
-  const dialog = fixture(name)
+  // Codex's draws two of its four answers (#6258): here those two are all.
+  const dialog = fixture(name).replace('option 1/4', 'option 1/2')
   const answered = `${dialog}\n\n${composer}`
 
   it('does not treat the old question or permission as open below a live composer', () => {
@@ -65,9 +66,9 @@ describe.each([
     const capture = vi.fn().mockResolvedValueOnce(dialog).mockResolvedValue(answered)
     const sendKey = vi.fn().mockResolvedValue(true)
     const sendText = vi.fn().mockResolvedValue(true)
-    const controller = new AskQuestionController({ getSession: () => session, capture, sendKey, sendText, wait: async () => {} })
+    const controller = new AskQuestionController({ getSession: () => session, capture, sendKey, sendText, wait: async () => {}, asking: () => '1|a' })
     const view = parseEngineQuestionPane(engine, dialog) as QuestionView
-    const payload = { agentId: 'a1', requestId: questionRequestId('s1', view), answers: { [view.question]: view.rows[0].label } }
+    const payload = { agentId: 'a1', requestId: questionRequestId('s1', view, '1|a'), answers: { [view.question]: view.rows[0].label } }
     expect(await controller.answer(payload)).toEqual({ ok: true })
     const count = sendKey.mock.calls.length
     expect(count).toBeGreaterThan(0)

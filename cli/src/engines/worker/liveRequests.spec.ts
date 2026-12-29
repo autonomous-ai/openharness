@@ -81,6 +81,32 @@ describe('engine live checkpoints', () => {
     expect(recovered.cursor.turn).toEqual(expected.answer.cursor.turn)
   })
 
+  // A daemon started again has no cursor: it reads the open turn from its start (#6147).
+  it.each(['claude', 'codex'] as const)('%s: the asking of the turn open now reads the same in a reader started again, and moves with a result', async engine => {
+    const at = (row: object) => JSON.stringify({ ...row, timestamp: '2026-12-24T01:00:00.000Z' }) + '\n'
+    const asked = at(JSON.parse(prompt(engine, 'go')))
+    const call = (id: string) => at(engine === 'claude'
+      ? { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'npm test' } }], stop_reason: 'tool_use' } }
+      : { type: 'response_item', payload: { type: 'function_call', call_id: id, name: 'exec_command', arguments: '{"cmd":"npm test"}' } })
+    const result = (id: string) => at(engine === 'claude'
+      ? { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } }
+      : { type: 'response_item', payload: { type: 'function_call_output', call_id: id, output: 'ok' } })
+    const t = await setup(engine, prompt(engine, 'old') + done(engine))
+    await t.page()
+    await appendFile(t.file, asked + call('a') + result('a') + call('b'))
+    const before = (await t.page()).cursor.turn
+    expect(before.asking).toEqual(expect.any(String))
+    t.restart()
+    t.payload.cursor = null
+    const after = (await t.page()).cursor.turn
+    expect(after.turnOpen).toBe(true)
+    expect(after.asking).toBe(before.asking)
+    await appendFile(t.file, result('b'))
+    const next = (await t.page()).cursor.turn.asking
+    expect(next).toEqual(expect.any(String))
+    expect(next).not.toBe(before.asking)
+  })
+
   it('remembers a Codex goal across an ordinary turn and worker restart', async () => {
     const goal = JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text',
       text: '<codex_internal_context source="goal"><objective>Finish the task</objective></codex_internal_context>' }] } }) + '\n'
@@ -128,6 +154,9 @@ describe('engine live checkpoints', () => {
     expect(frames.map(frame => [frame.at, frame.over])).toEqual([[Date.parse('2026-11-17T01:00:00.000Z'), undefined], [undefined, undefined],
       [Date.parse('2026-11-17T01:00:01.000Z'), undefined], [Date.parse('2026-11-17T01:00:02.000Z'), true]])
     expect(frames.map(frame => 'at' in frame || 'over' in frame)).toEqual([true, false, true, true])
+    // An Esc with no turn open has no event: the frame says it all the same.
+    await appendFile(t.file, prompt('claude', '[Request interrupted by user]'))
+    expect((await t.page()).frames.map(frame => [frame.events, frame.over])).toEqual([[[], true]])
   })
 
   it('returns the exact unacknowledged page on a retry, even after new file content arrives', async () => {
@@ -550,7 +579,8 @@ describe('a record over a page goes to core slim', () => {
     for (const [i, row] of turns[engine].entries()) {
       const whole = JSON.stringify(row)
       const { events } = parser.ingest(whole)
-      const { identity: _identity, ...turn } = parser.snapshot()
+      // The open commands are said on the page's cursor alone.
+      const { identity: _identity, commands: _commands, ...turn } = parser.snapshot()
       const { identity: _frameIdentity, ...frameTurn } = read[i].turn
       expect(read[i].events).toEqual(events)
       expect(frameTurn).toEqual(turn)
@@ -560,6 +590,26 @@ describe('a record over a page goes to core slim', () => {
       if (slim[engine].has(row)) expect(JSON.parse(read[i].raw)).toEqual(slim[engine].get(row))
       else expect(read[i].raw).toBe(whole)
     }
+  })
+
+  it('says the open commands once a page, on its cursor (#6258)', async () => {
+    const t = await setup('codex', '')
+    await t.page()
+    const begun = line({ type: 'event_msg', payload: { type: 'task_started' } })
+    const turn = prompt('codex', 'go') + line({ type: 'response_item', payload: { type: 'function_call', call_id: 'a', name: 'exec_command', arguments: '{"cmd":"npm test"}' } })
+    await appendFile(t.file, begun + turn)
+    const { frames, cursor } = await t.page()
+    expect(cursor.turn.commands).toEqual(['npm test'])
+    expect(frames).toHaveLength(3)
+    // One attached to in its middle, as after a restart, is read from its start, over words sent since.
+    const over = line({ type: 'event_msg', payload: { type: 'task_complete' } })
+    const attached = async (content: string) => (await (await setup('codex', content)).page()).cursor.turn.commands
+    expect(await attached(begun + prompt('codex', 'before') + over + begun + turn + prompt('codex', 'and this'))).toEqual(['npm test'])
+    expect(await attached(begun + prompt('codex', 'before') + over + turn + prompt('codex', 'and this'))).toBeNull()
+    // A goal's next turn, whose name is read from the one before.
+    const goal = line({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<codex_internal_context source="goal">\n<objective>\nship it\n</objective>\n</codex_internal_context>' }] } })
+    expect(await attached(begun + goal + over + begun + goal + turn.slice(prompt('codex', 'go').length))).toEqual(['npm test'])
+    for (const frame of frames) expect(frame.turn).not.toHaveProperty('commands')
   })
 
   it('a record still over a page once slim goes whole', async () => {

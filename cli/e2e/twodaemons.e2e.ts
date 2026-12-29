@@ -20,6 +20,7 @@
  *   user's daemon does, and the release daemon keeps its port, its socket and its agents.
  */
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -38,11 +39,18 @@ const row = async (client: LocalClient, agentId: string) => (await rows(client))
 const running = async (client: LocalClient) =>
   (await rows(client)).filter((agent) => agent.status !== 'stopped').map((agent) => [agent.id, agent.tmuxPane, agent.sessionId])
 
-async function create(daemon: IsolatedDaemon, client: LocalClient, engine: Engine, folder: string): Promise<Row> {
+async function create(daemon: IsolatedDaemon, client: LocalClient, engine: Engine, folder: string, creationId?: string): Promise<Row> {
   const cwd = join(daemon.projectsDir, folder)
   mkdirSync(cwd, { recursive: true })
-  const created = await client.request('agent_create', { engine, cwd, bypassPermission: true }, 90_000)
+  let created = await client.request('agent_create', { engine, cwd, bypassPermission: true, ...(creationId ? { creationId } : {}) }, 90_000)
+  if (creationId && created.state === 'pending') {
+    created = await until(`${folder} to finish creating`, async () => {
+      const status = await client.request('agent_create_status', { creationId }, 30_000)
+      return status.state === 'pending' ? null : status
+    }, 60_000, 250)
+  }
   expect(created.error, `${folder}: ${JSON.stringify(created)}`).toBeUndefined()
+  if (creationId) expect(created).toMatchObject({ creationId, state: 'created' })
   return until(`${folder} to bind its conversation`, async () => {
     const agent = await row(client, created.agent.id)
     return agent?.sessionId && agent.status === 'active' ? agent : null
@@ -138,7 +146,7 @@ describe('two daemons on one computer', () => {
     atDev.close()
   })
 
-  it('a dev daemon beside the release one: each daemon\'s agents\' hooks reach that daemon, whichever installed the hooks last', async () => {
+  it.each(['bare', 'app ID'] as const)('a dev daemon beside the release one: each daemon\'s agents\' hooks reach that daemon, whichever installed the hooks last (%s)', async (variant) => {
     // A computer has one Claude Code hook entry and one Codex hook entry, and each daemon writes its own
     // port into them as it starts. The dev daemon, started second, took every hook: the release daemon's
     // agents' hooks went to it, it turned them away (not its panes), and the release daemon never heard
@@ -159,9 +167,10 @@ describe('two daemons on one computer', () => {
 
     const atRelease = await LocalClient.connect(release)
     const atDev = await LocalClient.connect(dev)
+    const nextId = () => variant === 'app ID' ? randomUUID() : undefined
     const agents = {
-      release: [await create(release, atRelease, 'claude', 'release-claude'), await create(release, atRelease, 'codex', 'release-codex')],
-      dev: [await create(dev, atDev, 'claude', 'dev-claude'), await create(dev, atDev, 'codex', 'dev-codex')],
+      release: [await create(release, atRelease, 'claude', 'release-claude', nextId()), await create(release, atRelease, 'codex', 'release-codex', nextId())],
+      dev: [await create(dev, atDev, 'claude', 'dev-claude', nextId()), await create(dev, atDev, 'codex', 'dev-codex', nextId())],
     }
     await Promise.all([
       ...agents.release.map((agent) => turn(atRelease, agent.id, 'a release turn')),
@@ -173,7 +182,14 @@ describe('two daemons on one computer', () => {
       for (const event of engine === 'claude' ? ['UserPromptSubmit', 'turn-stop'] : ['SessionStart', 'UserPromptSubmit']) {
         await until(`${engine} ${agent.id}'s ${event} hook at its own daemon`, () => heard(mine, agent, event), 20_000, 250)
       }
-      expect(other.log(), 'the other daemon heard none of its hooks').not.toContain(`[hooks] ${String(agent.sessionId).slice(0, 8)}`)
+      // Discovery can bind the conversation before the first hook reports it.
+      const sid = String(agent.sessionId).slice(0, 8)
+      const bindings = (daemon: IsolatedDaemon) => daemon.log().split('\n').filter(line =>
+        line.includes(`[discovery] bound ${engine} session ${sid} `) ||
+        (line.includes(`[hooks] ${sid} `) && line.includes('isNew=true')))
+      expect(bindings(mine), `${engine} ${agent.id} bound once here`).toHaveLength(1)
+      expect(bindings(other), `${engine} ${agent.id} never bound there`).toHaveLength(0)
+      expect(other.log(), 'the other daemon heard none of its hooks').not.toContain(`[hooks] ${sid}`)
       expect(other.log(), 'the other daemon turned none of its hooks away').not.toContain(`hints=tmux:${agent.tmuxPane} `)
     }
     for (const [mine, other, [claude, codex]] of [[release, dev, agents.release], [dev, release, agents.dev]] as const) {
@@ -185,7 +201,7 @@ describe('two daemons on one computer', () => {
     atRelease.close()
     await release.restart()
     await owns(release)
-    const later = await create(dev, atDev, 'claude', 'dev-later')
+    const later = await create(dev, atDev, 'claude', 'dev-later', nextId())
     await turn(atDev, later.id, 'a dev turn after the release daemon restarted')
     await reachedOnlyItsOwn(dev, release, later, 'claude')
     atDev.close()
