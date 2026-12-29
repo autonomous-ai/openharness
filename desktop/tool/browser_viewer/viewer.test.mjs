@@ -1035,6 +1035,48 @@ test('with text off, a committed word goes as keysyms', () => {
   assert.deepEqual(p.rfb.log, typed(0x76, 0x69, 0x1001ec7, 0x74));
 });
 
+// What reaches the remote, in order: each text message as ['text', its text],
+// each key as noVNC's log has it.
+function sentInOrder(p) {
+  const sent = [];
+  let read = p.posted.length;
+  const texts = () => {
+    for (const message of p.posted.slice(read)) {
+      if (message.t !== 'data') continue;
+      const bytes = Buffer.from(message.b64, 'base64');
+      for (let at = 0; at < bytes.length; at += 4 + bytes.readUInt16BE(at + 2)) {
+        sent.push(['text', bytes.subarray(at + 4, at + 4 + bytes.readUInt16BE(at + 2)).toString('utf8')]);
+      }
+    }
+    read = p.posted.length;
+  };
+  p.rfb.sendKey = (...key) => {
+    texts();
+    sent.push(['key', ...key]);
+  };
+  return () => {
+    texts();
+    return sent;
+  };
+}
+
+// The CLI refuses a text message that holds a control character.
+test("with text on, a committed 'việt\\nnam' goes as text, Return, then keys, in order", () => {
+  const p = page({ mac: false, text: true });
+  const sent = sentInOrder(p);
+  commitText(p, 'việt\nnam');
+  assert.deepEqual(sent(), [['text', 'việt'], ...typed(0xff0d, 0x6e, 0x61, 0x6d)]);
+});
+
+test('with text on, a tab in a committed text goes as Tab between its text messages', () => {
+  const p = page({ mac: false, text: true });
+  const sent = sentInOrder(p);
+  commitText(p, '日本\t語');
+  assert.deepEqual(sent(), [['text', '日本'], ...typed(0xff09), ['text', '語']]);
+  // \r is Return, \b BackSpace; any other control character goes nowhere.
+  commitText(p, 'é\r\b\x01ü');
+  assert.deepEqual(sent().slice(4), [['text', 'é'], ...typed(0xff0d, 0xff08), ['text', 'ü']]);
+});
 test('the committed html equals a fresh build', async () => {
   const committed = readFileSync(new URL('../../assets/browser/browser_viewer.html', import.meta.url), 'utf8');
   assert.equal(committed, await buildViewerHtml());
