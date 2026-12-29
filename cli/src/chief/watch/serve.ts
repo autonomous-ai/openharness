@@ -62,9 +62,8 @@ export function doorOf({ port, secret }: Address): string {
 }
 
 /** [at]: where it was served before. Rejects when that port is another's. */
-export async function serve(watched: Watched, at?: Address): Promise<Served> {
+export async function serve(watched: Watched, at?: Address, build = pageBuild()): Promise<Served> {
   const secret = at?.secret ?? randomBytes(24).toString('base64url')
-  const build = pageBuild()
   /** The doors gone through, with when. */
   const used = new Map<string, number>()
   const isDoor = (query: string): boolean => {

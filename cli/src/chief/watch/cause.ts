@@ -4,6 +4,7 @@
  * seconds. What leaves none is the model's own thinking. The person's note weighs most: it says what they missed.
  */
 import type { Step } from '../types.js'
+import { has, telling } from './plain.js'
 import type { Cause, CauseKind, Took } from './protocol.js'
 
 /** An answer is late past this: the person has looked away. */
@@ -19,13 +20,6 @@ const HINTS: Record<Exclude<CauseKind, 'not-told'>, RegExp> = {
 const HELD = /^took out|asked (?:for )?(?:it )?(?:once more|again)|nothing was (?:done|sent)|not sent|not said|held back|refused|did not take|is not read|cut to the|came to an end|only its plain sentences/iu
 const UNCLEAR = /nobody can follow|a sound and no word|most likely said|may have been "/iu
 const CUT = /cut it off|voice failed|did not come to its end/iu
-
-const COMMON = new Set(('the and that this was were with from have has had not but for you your are what when which who why how did does done should would could about there their they them then than been being just only also into over more most some any all its it is said says say saw told tell chief wrong right agent agents know known because after before already still never ever really '
-  + 'không của cho với này rồi đang được một những các như thì khi nào sao vậy phải chưa còn anh em tôi mình nói biết').split(' '))
-/** The words that carry a note's meaning, and numbers. */
-export const telling = (text: string): string[] => [...new Set((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => (word.length > 3 || /\d/.test(word)) && !COMMON.has(word)))]
-/** "releases" is in what says "release": the start of a word is enough. */
-const has = (text: string, word: string): boolean => text.includes(word.length > 6 ? word.slice(0, -2) : word)
 
 export interface Complaint {
   note: string

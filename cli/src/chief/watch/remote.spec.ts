@@ -22,8 +22,8 @@ const append = (step: object) => appendFileSync(join(made.folder, 'steps', `${ne
 
 it('shows Chief on another computer as here: what is asked, what comes, and a mark that is kept there', async () => {
   there = watchElsewhere(line())
-  const { steps } = await there.ask({ get: 'steps' }) as Answers['steps']
-  expect(steps).toHaveLength(made.steps.length)
+  const { events } = await there.ask({ get: 'events' }) as Answers['events']
+  expect(events.map((event) => event.id)).toContain(made.steps.findLast((step) => step.kind === 'message')!.id)
   const told: News[] = []
   there.follow((news) => told.push(news))
   await vi.waitFor(() => expect(told.at(-1)?.now).toMatchObject({ chief: 'ready', on: 'Studio' }))
@@ -46,7 +46,7 @@ it('says that the computer does not answer, and asks for all of it again once it
   isOn = false
   there.follow((news) => told.push(news))
   await vi.waitFor(() => expect(told.at(-1)?.now).toMatchObject({ chief: 'away', on: 'Studio' }))
-  expect(await there.ask({ get: 'now' })).toEqual({ error: 'Studio does not answer.' })
+  expect(await there.ask({ get: 'marks' })).toEqual({ error: 'Studio does not answer.' })
   isOn = true
   await vi.waitFor(() => expect(told.at(-1)).toMatchObject({ again: true, now: { chief: 'ready' } }), { timeout: 5_000 })
   expect(said).toHaveLength(1)
@@ -55,7 +55,7 @@ it('says that the computer does not answer, and asks for all of it again once it
 it('answers nothing it does not know', async () => {
   for (const wrong of [null, 'now', {}, { ask: { get: 'file' } }, { since: 'x' }]) expect(await desk.heard(wrong)).toEqual({ ok: false, error: 'BAD_REQUEST' })
   const none = createWatchDesk(() => null, () => {})
-  expect(await none.heard({ ask: { get: 'now' } })).toEqual({ ok: false, error: 'NO_CHIEF' })
+  expect(await none.heard({ ask: { get: 'marks' } })).toEqual({ ok: false, error: 'NO_CHIEF' })
   expect(await none.heard({ find: true })).toEqual({ ok: true, runs: false, wrote: 0 })
 })
 

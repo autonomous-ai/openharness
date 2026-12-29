@@ -295,6 +295,8 @@ The person marks a step right or wrong; Chief is tested and trained on the marks
 - **A thought is seen as it is written** (`live.ts`): the page's side opens a door on 127.0.0.1 and leaves its port and key in
   `watching/` while a page is open; Chief looks there as it asks the model, and tells the last 600 letters four times a second
   at most, in memory alone, once each has shown that it has the key. With nobody watching it asks the model as ever.
+- **The page is one stream** in three columns: what came in, what it thought, what it did. An event with nothing for the person
+  is one quiet line; one that reached them has all three. A click opens it in place, with all that was given, thought and written.
 - **A talk is one block.** A `conversation` step is there from its start (`began`, and why in `code`) and is added to at its
   end (`ended`, `ms`); every step in it names it as `talk`. For a decision that came while the person was there and began no
   talk, a `held` step says why in one line.
@@ -305,7 +307,7 @@ The person marks a step right or wrong; Chief is tested and trained on the marks
   each time (`watch.json`), so a tab left open goes on by itself, and a second command opens the page of the first. It refuses every
   other host and site, and loads nothing from outside. Chief's process has no port for it and does not know whether anyone
   watches: it writes `running.json`, and the command looks at the files' sizes four times a second while the page is open.
-- **Why not.** For each decision that waits, why Chief began no talk about it. For each agent, code says from the last look at it why it was not brought, in one line.
+- **Why not.** For each agent, code says from the last look at it why it was not brought, in one line.
 - **From another computer** of the person's the same command finds the one whose Chief thinks and asks it, in the request
   their notices take (`notice_post` with `{"chief":{"watch":…}}`) over the paired relay of the `harness` verbs, sealed. Its
   devices process answers, reads the files while it is asked, and lets them go a minute after. What agents wrote is on no

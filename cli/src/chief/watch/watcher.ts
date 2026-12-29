@@ -12,11 +12,11 @@ import { readAnswer } from '../brain/look.js'
 import { isFileName } from '../listen/kept.js'
 import { redact } from '../listen/redact.js'
 import { aloud } from '../brain/speech.js'
-import type { Answer, Answers, Ask, Brief, Cause, CauseKind, ChiefEvent, Exchange, Filter, LiveWords, MarkedCase, MarkedStep, News, Now, Took, Watched, WatchedAgent, Why } from './protocol.js'
-import { Events, gistOf } from './events.js'
+import type { Answer, Answers, Ask, Brief, Cause, CauseKind, ChiefEvent, LiveWords, MarkedCase, MarkedStep, News, Now, Took, Watched, WatchedAgent, Why } from './protocol.js'
+import { Events, gistOf, ownWords } from './events.js'
 import { causesOf } from './cause.js'
 import { tookOf } from './time.js'
-import { madeOf, noteLines } from './plain.js'
+import { madeOf, noteLines, saidIn } from './plain.js'
 import { EVERY_MS, openListener, type Words } from './live.js'
 import { readRunning, stepsFiles, stepsFolder } from './store.js'
 
@@ -35,12 +35,9 @@ const ASKS = new Set<string>(['look', 'check', 'think', 'talk'])
 /** Steps read side by side while words are looked for. */
 const SEARCH_AT_ONCE = 64
 const WHY_CHARS = 200
+/** Sentences kept of a message: the one that made Chief act is chosen among them. */
+const SAID_MOST = 16
 const WORDS_CHARS = 1_000
-/** How far back the last exchange is looked for. */
-const EXCHANGE_STEPS = 3_000
-const THOUGHTS = 3
-/** A talk ends 20 s after its last turn: one whose last step is older was cut by a Chief that ended. */
-const TALK_OVER_MS = 3 * 60_000
 /** What is read to find where something went wrong. */
 const CAUSE_STEPS = 24
 const CAUSE_MESSAGES = 600
@@ -60,6 +57,16 @@ interface Entry { brief: Brief; where: Array<{ file: string; from: number; lengt
 
 const markOf = ({ right, note, cause }: Mark): NonNullable<Brief['mark']> => ({ right, ...(note ? { note } : {}), ...(cause ? { cause } : {}) })
 const parse = <T>(line: string): T | null => { try { return JSON.parse(line) as T } catch { return null } }
+/** Whether the last line of a file has no end. */
+async function isCut(path: string): Promise<boolean> {
+  const handle = await open(path, 'r').catch(goneIsNone)
+  if (!handle) return false
+  try {
+    const { size } = await handle.stat(), last = Buffer.alloc(1)
+    if (size) await handle.read(last, 0, 1, size - 1)
+    return size > 0 && last[0] !== 10
+  } finally { await handle.close() }
+}
 const goneIsNone = (error: NodeJS.ErrnoException): null => { if (error.code === 'ENOENT') return null; throw error }
 const jsonl = async <T>(path: string): Promise<T[]> =>
   (await readFile(path, 'utf8').catch(() => '')).split('\n').flatMap((line) => { const value = line && parse<T>(line); return value ? [value] : [] })
@@ -69,9 +76,9 @@ export function briefOf(step: Partial<Step> & { id: string }): Partial<Brief> & 
   const { id, at, ms, kind, title, from, agent, decision, runs, code, spent, early, talk, began, ended } = step
   const brief: Partial<Brief> & { id: string } = { id, at, ms, kind, title, from, agent, decision, spent, early, talk, began, ended }
   if (kind === 'heard' || kind === 'said' || kind === 'sent' || kind === 'page' || step.in !== undefined && kind === undefined) brief.words = step.in?.slice(0, WORDS_CHARS)
-  // The tone it is said in is for the voice, and is shown as that.
+  // The tone it is said in is for the voice alone.
   const tone = TONE.exec(brief.words ?? '')
-  if (tone) { brief.words = brief.words!.slice(tone[0].length); brief.tone = tone[1]!.toLowerCase() }
+  if (tone) brief.words = brief.words!.slice(tone[0].length)
   if (title?.startsWith('Answered: ') && runs?.length) brief.title = `Answered: ${untoned(aloud(runs.at(-1)!.out ?? '').said ?? title.slice('Answered: '.length)) || 'nothing'}`
   else if (title && /^(?:Said|Not said): /.test(title)) brief.title = title.replace(/: .*/su, (said) => `: ${untoned(said.slice(2))}`)
   if (runs) {
@@ -83,7 +90,8 @@ export function briefOf(step: Partial<Step> & { id: string }): Partial<Brief> & 
   }
   if (code?.length) { brief.code = code.at(-1)!.slice(0, 300); brief.first = code[0]!.slice(0, 300) }
   brief.gist = gistOf(step)
-  if (kind === 'page' && step.in !== undefined) brief.lines = noteLines(step.in)
+  if (kind === 'message' && step.in !== undefined) brief.lines = saidIn(ownWords(step.in) ?? '', SAID_MOST)
+  else if (kind === 'page' && step.in !== undefined) brief.lines = noteLines(step.in)
   else if (runs?.length && title?.startsWith('Thought about')) brief.lines = madeOf(runs.at(-1)!.out ?? '')
   for (const key of Object.keys(brief) as Array<keyof Brief>) if (brief[key] === undefined) delete brief[key]
   return brief
@@ -97,7 +105,6 @@ const untoned = (text: string): string => text.trim().replace(TONE, '')
 
 export const bringing = (brief: Brief): number => brief.runs?.filter((run) => run.bring).length ?? 0
 const heardBack = (brief: Brief): boolean => brief.runs?.some((run) => run.bring !== undefined) ?? false
-const middle = (sorted: number[]): number => sorted[Math.floor(sorted.length / 2)]!
 
 /** Why an agent's last message is where it is. [look]: the last look at it. [became]: the last decision step about it. */
 export function whyOf(agent: ChiefAgent, look: Brief | undefined, waits: Decision | undefined, running: boolean, became?: Brief): Why {
@@ -141,7 +148,6 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
   const lastLook = new Map<string, Brief>()
   const lastDecision = new Map<string, Brief>()
   /** By decision, why Chief began no talk about it, as last said. */
-  const lastHeld = new Map<string, Brief>()
   let list: ChiefList | null = null
   /** The last look at what each step told of. */
   const lookFrom = new Map<string, string>()
@@ -193,7 +199,6 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     }
     if (now.kind === 'look' && now.agent && !(lastLook.get(now.agent)?.at! > now.at)) lastLook.set(now.agent, now)
     if (now.kind === 'decision' && now.agent && !(lastDecision.get(now.agent)?.at! > now.at)) lastDecision.set(now.agent, now)
-    if (now.kind === 'held' && now.decision && !(lastHeld.get(now.decision)?.at! > now.at)) lastHeld.set(now.decision, now)
     fresh.add(step.id)
     if (!loading) events.add(now)
   }
@@ -255,8 +260,12 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     },
     'decisions.jsonl': async () => {
       // The person's word to Chief stands over any line after it (chief.md, "What is copied, and who wins").
-      const next = new Map<string, Decision>()
-      for (const line of await jsonl<Decision>(join(folder, 'decisions.jsonl'))) if (next.get(line.id)?.how !== 'said' || line.how === 'said') next.set(line.id, line)
+      const next = new Map<string, Decision & { w?: string }>()
+      for (const line of await jsonl<Decision & { w?: string }>(join(folder, 'decisions.jsonl'))) {
+        const had = next.get(line.id), isSaid = line.how === 'said', wasSaid = had?.how === 'said'
+        // Of two alike the one written last, in whatever order the lines of two computers came.
+        if (!had || (isSaid === wasSaid ? (line.w ?? '') >= (had.w ?? '') : isSaid)) next.set(line.id, line)
+      }
       decisions = next
     },
     'list.json': async () => {
@@ -328,6 +337,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
 
   /** A look under way or a Chief that was killed changes no file: how all stands is told again when it reads differently. */
   let told = ''
+  const reading = new Set<string>()
   const tell = (): void => {
     if (loading) { for (const one of followers) one({ now: now() }); return }
     // Of what is new, and of what was under way and is no more.
@@ -340,6 +350,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     const stands = now()
     const news: News = { now: stands, ...(steps.length ? { steps } : {}), ...(shown.length ? { events: shown.sort((a, b) => a.at.localeCompare(b.at)).slice(-PAGE_EVENTS) } : {}) }
     told = JSON.stringify(stands)
+    for (const event of shown) if (event.now === 'reading') reading.add(event.id); else reading.delete(event.id)
     for (const one of followers) one(news)
   }
   let slow: NodeJS.Timeout | undefined
@@ -373,7 +384,12 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     const mine = ear = openListener(folder, hear)
     void mine.then((one) => { if (ear !== mine) one?.close(); else if (!one) ear = undefined })
   }
-  const tellIfOther = (): void => { if (JSON.stringify(now()) !== told) tell() }
+  const tellIfOther = (): void => {
+    // One that was being read and never looked at changes no file either.
+    const over = [...reading].filter((id) => events.get(id)?.now !== 'reading')
+    for (const id of over) { reading.delete(id); fresh.add(id) }
+    if (over.length || JSON.stringify(now()) !== told) tell()
+  }
 
   /** Files past their seven days were taken out: what they held is let go. */
   const expire = (files: ReadonlySet<string>): boolean => {
@@ -389,7 +405,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
 
   /** `harness chief forget`: all this holds goes too. */
   const forgotten = (): void => {
-    for (const map of [entries, read, marks, lastLook, lastDecision, lastHeld, lookFrom, decisions, seen]) map.clear()
+    for (const map of [entries, read, marks, lastLook, lastDecision, lookFrom, decisions, seen]) map.clear()
     fresh.clear()
     events.clear()
     order = []; agents = []; computers = []; page = ''; list = null; stepFiles = []
@@ -442,15 +458,6 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     }
     return found
   }
-  function thoughts(): Brief[] {
-    const found: Brief[] = []
-    for (let i = order.length - 1; i >= Math.max(0, order.length - PAGE_STEPS) && found.length < THOUGHTS; i -= 1) {
-      const { brief } = order[i]!
-      if (brief.kind === 'look' && brief.runs?.some((run) => run.bring !== undefined)) found.push(brief)
-    }
-    return found
-  }
-
   /** What the person said that [step] answers, and each time the model was asked on the way. */
   function answerOf(step: Brief): { heard?: Brief; talks: Brief[] } {
     const talks: Brief[] = []
@@ -479,74 +486,19 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     }
     return {}
   }
-  function exchangeOf(): { exchange?: Exchange } {
-    let talk: Brief | undefined
-    for (let i = order.length - 1; i >= Math.max(0, order.length - EXCHANGE_STEPS); i -= 1) {
-      const { brief } = order[i]!
-      if (brief.kind === 'talk') talk ??= brief
-      if (brief.kind === 'said' && !brief.title.startsWith('Not said')) {
-        const { heard } = answerOf(brief)
-        return { exchange: { ...(heard ? { heard } : {}), said: brief, ...tookFor(brief) } }
-      }
-      // With a line of code's and nothing asked, it gets no answer: a noise, or words that were not meant for Chief.
-      if (brief.kind === 'heard' && brief.words !== undefined && (talk || !brief.code)) return { exchange: { heard: brief, ...(talk ? { talk } : {}) } }
-    }
-    return {}
-  }
-
   /** As the Pro has them, then those it was not sent. */
   function waiting(): Now['waiting'] {
-    const rows = new Map(list?.rows.map((row, i) => [row.id, { ...row, i }] as const))
-    const place = (id: string): number => rows.get(id)?.i ?? Infinity
-    return [...decisions.values()].filter(isOpen).sort((a, b) => (place(a.id) === place(b.id) ? a.t.localeCompare(b.t) : place(a.id) - place(b.id))).map(({ id, question, agent, t, until }) => {
-      const row = rows.get(id), held = lastHeld.get(id)
-      return { id, question, agent: nameOf(agent), t, ...(until ? { until } : {}), ...(row ? { topic: row.topic, why: row.why } : {}), ...(held?.code ? { held: { step: held.id, why: held.code } } : {}) }
-    })
-  }
-  /** One that has not ended, of the Chief that runs: every turn renews it, so one long silent is over. */
-  function talkNow(since: string | undefined, at: number): { talk?: Brief } {
-    if (!since) return {}
-    for (let i = order.length - 1; i >= 0 && order[i]!.brief.at >= since && at - Date.parse(order[i]!.brief.at) < TALK_OVER_MS; i -= 1) {
-      const { brief } = order[i]!, id = brief.kind === 'conversation' ? brief.id : brief.talk
-      const talk = id === undefined ? undefined : entries.get(id)?.brief
-      if (talk) return talk.ended ? {} : { talk }
-    }
-    return {}
-  }
-
-  async function talkOf(id: string): Promise<Answer> {
-    const entry = entries.get(id), talk = entry?.brief.kind === 'conversation' ? entry.brief : undefined
-    if (!entry || !talk) return { error: 'That talk is no longer kept.' }
-    const steps = order.slice(Math.max(0, place(order, talk.at) - 1)).filter(({ brief }) => brief.talk === id).map(({ brief }) => ({ ...brief, ...(brief.kind === 'said' ? tookFor(brief) : {}) }))
-    return { talk, why: (await whole(entry)).code ?? [], steps }
+    const rows = new Map(list?.rows.map((row, i) => [row.id, { topic: row.topic, i }] as const))
+    const at = (id: string): number => rows.get(id)?.i ?? Infinity
+    return [...decisions.values()].filter(isOpen).sort((a, b) => (at(a.id) === at(b.id) ? a.t.localeCompare(b.t) : at(a.id) - at(b.id)))
+      .map(({ id, question, t, until }) => ({ id, question, t, ...(until ? { until } : {}), ...(rows.has(id) ? { topic: rows.get(id)!.topic } : {}) }))
   }
 
   function now(): Now {
     const running = readRunning(folder)
-    const at = Date.now()
-    const midnight = new Date(new Date(at).setHours(0, 0, 0, 0)).toISOString()
-    const hourAgo = new Date(at - HOUR).toISOString()
-    const calls: number[] = []
-    let failed = 0
-    const doing = running ? underWay(running.since, at) : []
-    const today = { looks: 0, opened: 0, faults: 0 }
-    for (let i = order.length - 1; i >= 0; i -= 1) {
-      const { brief } = order[i]!
-      if (brief.at < midnight && brief.at < hourAgo) break
-      if (brief.at >= midnight) {
-        if (brief.kind === 'look') today.looks += 1
-        if (brief.kind === 'fault') today.faults += 1
-      }
-      if (brief.at >= hourAgo) for (const run of brief.runs ?? []) if (run.failed === undefined) calls.push(run.ms); else failed += 1
-    }
-    for (const d of decisions.values()) if (d.t >= midnight && !d.imported) today.opened += 1
-    calls.sort((a, b) => a - b)
     return {
-      chief: running?.doing ?? 'off', ...(running ? { since: running.since } : {}), computers,
-      agents: agents.filter((agent) => agent.state !== 'gone').map((agent) => watchedAgent(agent, !!running)),
-      looking: doing.filter((brief) => brief.kind === 'look').length, doing, thoughts: thoughts(), ...exchangeOf(), ...(calls.length || failed ? { model: { middle: calls.length ? middle(calls) : 0, slowest: calls.at(-1) ?? 0, calls: calls.length, failed } } : {}),
-      waiting: waiting(), ...(list ? { listed: list.at } : {}), ...talkNow(running?.since, at),
-      today, page, steps: order.length, ...(loading ? { loading } : {}),
+      chief: running?.doing ?? 'off', computers, agents: agents.filter((agent) => agent.state !== 'gone').map((agent) => watchedAgent(agent, !!running)),
+      doing: running ? underWay(running.since, Date.now()) : [], waiting: waiting(), ...(loading ? { loading } : {}),
     }
   }
 
@@ -562,32 +514,6 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     }
     text = text.toLowerCase()
     return words.every((word) => text.includes(word))
-  }
-
-  async function steps({ filter = {}, before, limit = PAGE_STEPS }: Extract<Ask, { get: 'steps' }>): Promise<Answers['steps']> {
-    const { agent, kinds, decision } = filter
-    // As they stand in the file: a quote or a new line is written there in two letters.
-    const words = (filter.words ?? '').toLowerCase().split(/\s+/).filter(Boolean).slice(0, 10).map((word) => JSON.stringify(word).slice(1, -1))
-    const most = Math.min(Math.max(1, limit), PAGE_STEPS)
-    const found: Brief[] = []
-    const handles = new Map<string, Promise<FileHandle | null>>()
-    try {
-      let i = before ? order.findLastIndex((entry) => entry.brief.id === before) - 1 : order.length - 1
-      while (i >= 0) {
-        const some: Entry[] = []
-        for (; i >= 0 && some.length < SEARCH_AT_ONCE; i -= 1) {
-          const { brief } = order[i]!
-          if ((!agent || brief.agent === agent) && (!kinds?.length || kinds.includes(brief.kind)) && (!decision || brief.decision === decision)) some.push(order[i]!)
-        }
-        const has = words.length ? await Promise.all(some.map((entry) => hasWords(entry, words, handles))) : null
-        for (const [at, { brief }] of some.entries()) {
-          if (has && !has[at]) continue
-          if (found.length === most) return { steps: found, more: true }
-          found.push(brief)
-        }
-      }
-      return { steps: found, more: loading }
-    } finally { for (const handle of handles.values()) void handle.then((one) => one?.close(), () => {}) }
   }
 
   async function eventsOf({ before, limit = PAGE_EVENTS, only, agent, words: said }: Extract<Ask, { get: 'events' }>): Promise<Answers['events']> {
@@ -616,69 +542,8 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     const event = events.get(events.of(id) ?? id)
     if (!event) return { error: 'That is no longer kept.' }
     const steps = await Promise.all(events.steps(event.id).slice(0, STORY_STEPS).map(stepAnswer))
-    return { event, steps: steps.filter((step) => step !== undefined) }
-  }
-
-  /** A decision's steps from the agent's message to what the agent did with the answer; for another step, what it came
-   *  from and what came of it. */
-  function story(of: string): Answers['story'] {
-    const start = entries.get(of)?.brief
-    /** The decision it is part of: named in it, or in what came of it. */
-    let named = start?.decision
-    if (start && !named) {
-      const came = new Set([of])
-      for (const { brief } of order.slice(Math.max(0, place(order, start.at) - 1))) {
-        if (came.has(brief.id) || !brief.from?.some((from) => came.has(from)) || (start.agent && brief.agent && brief.agent !== start.agent)) continue
-        // A turn of Think is told of many agents: what came of it may be another's.
-        if (brief.kind !== 'think') came.add(brief.id)
-        if (brief.decision) { named = brief.decision; break }
-      }
-    }
-    const id = named ?? (start ? undefined : of)
-    const decision = decisions.get(id ?? '')
-    const its = new Set<string>()
-    const about = new Set<string>(decision ? [decision.agent, ...(decision.also ?? []).map((one) => one.agent)] : [])
-    const up = (step: string): void => {
-      for (const from of entries.get(step)?.brief.from ?? []) {
-        const brief = entries.get(from)?.brief
-        // A turn of Think is told of many agents: only what is about this one's.
-        if (!brief || its.has(from) || its.size >= STORY_STEPS || (about.size && brief.agent && !about.has(brief.agent))) continue
-        its.add(from)
-        up(from)
-      }
-    }
-    if (id) for (const { brief } of order) if (brief.decision === id && its.size < STORY_STEPS) its.add(brief.id)
-    if (entries.has(of)) its.add(of)
-    if (!about.size && entries.get(of)?.brief.agent) about.add(entries.get(of)!.brief.agent!)
-    for (const one of [...its]) up(one)
-    // What came of them: a said of a talk, a talk of a heard.
-    for (const { brief } of order) {
-      if (its.size >= STORY_STEPS) break
-      if (brief.from?.some((from) => its.has(from)) && (!brief.decision || !id || brief.decision === id) && (!brief.agent || !about.size || about.has(brief.agent))) its.add(brief.id)
-    }
-    // And what each agent wrote next once it had the words.
-    for (const one of [...its]) {
-      const sent = entries.get(one)!.brief
-      if (sent.kind !== 'sent' || !sent.agent) continue
-      const next = order.slice(place(order, sent.at)).find(({ brief }) => brief.kind === 'message' && brief.agent === sent.agent)
-      if (next) its.add(next.brief.id)
-    }
-    return { ...(decision ? { decision } : {}), steps: order.filter((entry) => its.has(entry.brief.id)).map((entry) => entry.brief) }
-  }
-
-  /** The last thing the agent itself wrote, from what Listen keeps. */
-  async function lastMessage(agent: ChiefAgent): Promise<{ at: string; text: string } | undefined> {
-    if (![agent.machine, agent.id].every(isFileName)) return undefined
-    const path = join(folder, 'events', agent.machine, `${agent.id}.jsonl`)
-    const { size } = await stat(path).catch(() => ({ size: 0 }))
-    if (!size) return undefined
-    const handle = await open(path, 'r')
-    try {
-      const bytes = Buffer.alloc(Math.min(size, 512 * 1024))
-      await handle.read(bytes, 0, bytes.length, size - bytes.length)
-      const last = bytes.toString('utf8').split('\n').reverse().map((line) => parse<ChiefMessage>(line)).find((message) => message?.from === 'agent')
-      return last ? { at: last.at, text: last.text } : undefined
-    } finally { await handle.close() }
+    const about = steps.find((step) => step?.decision)?.decision, decision = about ? decisions.get(about) : undefined
+    return { event, steps: steps.filter((step) => step !== undefined), ...(decision ? { decision } : {}) }
   }
 
   const stepAnswer = async (id: string): Promise<Answers['step'] | undefined> => {
@@ -699,12 +564,14 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
 
   /** Where it went wrong, from the steps on the way to it. */
   async function causes(brief: Brief, note: string): Promise<Cause[]> {
-    const its = story(brief.id).steps.filter((one) => one.at <= brief.at || one.id === brief.id)
     const { heard, talks } = answerOf(brief)
-    // Of an answer what led to it, no other turn of the same decision. Of what Chief brought by itself, its looks.
+    // What is in its event, and for what Chief brought by itself the event it came from, with its looks.
+    const own = [brief.id, ...(heard ? [] : brief.from ?? [])].flatMap((id) => events.of(id) ?? []).flatMap((id) => events.steps(id))
     const chain = new Set<string>([brief.id, ...(heard ? [heard.id] : []), ...talks.map((one) => one.id)])
-    for (const one of its) if ((one.kind === 'fault' || one.kind === 'sent') && one.from?.some((id) => chain.has(id))) chain.add(one.id)
-    if (!heard) for (const one of its) if (one.kind === 'look' || one.kind === 'check') chain.add(one.id)
+    for (const id of own) {
+      const one = entries.get(id)?.brief
+      if (one && (one.at <= brief.at) && (['fault', 'sent'].includes(one.kind) || (!heard && ['look', 'check'].includes(one.kind)))) chain.add(id)
+    }
     const steps = await Promise.all([...chain].flatMap((id) => entries.get(id) ?? []).slice(0, CAUSE_STEPS).map(whole))
     const asks = steps.filter((one) => ASKS.has(one.kind)).sort((a, b) => a.at.localeCompare(b.at))
     const day = new Date(Date.parse(brief.at) - 24 * HOUR).toISOString()
@@ -732,8 +599,9 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
       t: new Date().toISOString(), step, right, ...(note?.trim() ? { note: redact(note.trim().slice(0, NOTE_CHARS)) } : {}),
       ...(cause ? { cause } : {}), of, ...(came?.length ? { came } : {}), ...(decision ? { decision } : {}),
     }
-    // not a state file: a line is added, and one a crash cut is passed over
-    await appendFile(join(folder, 'marks.jsonl'), `${JSON.stringify(line)}\n`, { mode: 0o600 })
+    // not a state file: a line is added, after one a crash cut on a line of its own
+    const path = join(folder, 'marks.jsonl')
+    await appendFile(path, `${await isCut(path) ? '\n' : ''}${JSON.stringify(line)}\n`, { mode: 0o600 })
     await readers['marks.jsonl']!()
     tell()
     return { ok: true }
@@ -759,20 +627,13 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     if (!loading && !followers.size) await refresh()
     if ('mark' in it) return putMark(it.mark)
     switch (it.get) {
-      case 'now': return now()
-      case 'steps': return steps(it)
       case 'events': return eventsOf(it)
       case 'event': return wholeEvent(it.id)
       case 'step': return await stepAnswer(it.id) ?? { error: 'That step is no longer kept.' }
-      case 'story': return story(it.of)
-      case 'talk': return talkOf(it.id)
       case 'why': {
         const agent = agents.find((one) => one.id === it.agent)
         if (!agent) return { error: 'That agent is gone.' }
-        const look = lastLook.get(agent.id)
-        const message = await lastMessage(agent)
-        const step = look && await stepAnswer(look.id)
-        return { agent: watchedAgent(agent, !!readRunning(folder)), ...(message ? { message } : {}), ...(step ? { look: step } : {}) }
+        return { agent: watchedAgent(agent, !!readRunning(folder)) }
       }
       case 'marks': return [...marks.values()].sort((a, b) => b.t.localeCompare(a.t)).map(({ t, step, right, note, cause, of }): MarkedStep => {
         const brief = entries.get(step)?.brief ?? (of && briefOf(of) as Brief)

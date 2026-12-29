@@ -3,7 +3,7 @@ import { decisionStep } from '../brain/steps.js'
 import { wrote } from '../brain/watched.js'
 import type { ChiefMessage, Decision, Step } from '../types.js'
 import { actOf, Events, gistOf } from './events.js'
-import { lastOf, plain, pointOf, unnumbered } from './plain.js'
+import { lastOf, madeOf, nearest, noteLines, plain, pointOf, saidIn, unnumbered } from './plain.js'
 import type { Brief, ChiefEvent } from './protocol.js'
 import { briefOf } from './watcher.js'
 
@@ -122,6 +122,16 @@ describe('Chief', () => {
   })
 })
 
+it('shows of one that was brought the sentence nearest to its question, and of an answer what it thought beside it', () => {
+  const said = 'Jessica it is, with emotions on each reply. The Decisions screen shows eight rows. It could open on the light instead of the list. Shall I go on?'
+  const steps = [message('m', 'a1', said), { id: 'd', kind: 'decision' as const, title: 'Opened d2: x', agent: 'a1', decision: 'd2', from: ['m'] }]
+  expect(joined(steps, { decisions: [decision({ id: 'd2', question: 'Open the Decisions screen on the light or on the list?', spoken: 'x' })] })[0]!.in.text).toBe('It could open on the light instead of the list.')
+  expect(joined(steps, { decisions: [decision({ id: 'd2', question: 'Zebra?', spoken: 'x' })] })[0]!.in.text).toBe('Shall I go on?')
+  const answer = (out: string) => joined([{ id: 'h', kind: 'heard', title: '', in: 'hi', ms: 1 }, { id: 't', kind: 'talk', title: '', from: ['h'], ms: 1, runs: [{ out, ms: 1 }] }])[0]!.thoughts[0]!.text
+  expect(answer('They greet me. So I greet them back. <say>Hello.</say>')).toBe('So I greet them back.')
+  expect(answer('<say>[warm] Hello.</say>')).toBe('It answered at once.')
+})
+
 describe('plain words', () => {
   it('has the point of what an agent wrote: its question, else the first sentence that says something', () => {
     const news = [{ n: 3, at: '', from: 'person', text: 'why?' }, { n: 4, at: '', from: 'agent', text: 'Done.\n\n## All three jobs are **pushed**\n\n| a | b |\n|---|---|\n\n```\ncode?\n```\nMy watch on #13122 is running.' }] as ChiefMessage[]
@@ -131,6 +141,10 @@ describe('plain words', () => {
     expect(pointOf('Xong rồi. Đã đẩy lên nhánh chính.')).toBe('Đã đẩy lên nhánh chính.')
     expect(pointOf('Done.')).toBe('Done.')
     expect(pointOf('')).toBe('')
+    expect(pointOf('Reviewer 4, 29 Dec, 11:41.\n\nThe second lamp is back.')).toBe('The second lamp is back.')
+    expect(pointOf('It may be 11:41 now.')).toBe('It may be 11:41 now.')
+    expect(gistOf({ kind: 'message', in: '#548 person: go on\n\n#549 tool: Bash: cd x' })).toBe('It used tools and wrote nothing.')
+    expect(gistOf({ kind: 'message', in: '#548 other: [m5c7 from docs] hello' })).toBe('It wrote nothing.')
     expect(lastOf('First.\n\nSo I would leave it.')).toBe('So I would leave it.')
   })
   it.each([
@@ -138,11 +152,22 @@ describe('plain words', () => {
     ['Posted as message 8175171878 and pushed.', 'Posted and pushed.'], ['All three jobs (#1, #2) are pushed.', 'All three jobs are pushed.'], ['[The plan](docs/x.md) is ready.', 'The plan is ready.'], ['The note is in docs/launch.md.', 'The note is in launch.md.'],
     ['Fixed it in src/a/b.ts and src/c.ts (commit abc1234).', 'Fixed it.'], ['Version 3.2 of 12,000 photos in 2026 is out, for 3 lamps.', 'Version 3.2 of 12,000 photos in 2026 is out, for 3 lamps.'], ['It affects facade and decade, 50/50 and/or more.', 'It affects facade and decade, 50/50 and/or more.'],
   ])('leaves numbers of things out: %s', (text, bare) => { expect(unnumbered(text)).toBe(bare) })
+  it.each(Object.entries({
+    addresses: 'https://a.co/b,'.repeat(2_500), numbers: '#1 '.repeat(5_000), 'numbers and commas': '#1,'.repeat(5_000), slashes: 'a/'.repeat(5_000), dots: 'a.'.repeat(10_000), hyphens: 'a-'.repeat(9_000), blanks: `x${' '.repeat(30_000)}y z.`, stars: '*'.repeat(30_000), brackets: '['.repeat(30_000), rounds: '( '.repeat(10_000), words: 'in the '.repeat(4_000), lines: `a${'\n'.repeat(50_000)}b c d`, letters: 'a1'.repeat(20_000),
+  }))('takes no longer than a moment for a text of %s', (_, text) => {
+    const began = performance.now()
+    pointOf(text); plain(text, { they: true }); noteLines(text); madeOf(text); lastOf(text); nearest(saidIn(text), text.slice(0, 500))
+    expect(performance.now() - began).toBeLessThan(1_000)
+  })
   it('names no id and no part, and speaks to the person', () => {
     const question = (id: string) => (id === 'd1-k3f' ? 'Open it?' : undefined)
     expect(plain('It is the same as d1-k3f, see #548.', { question })).toBe('It is the same as “Open it?”.')
     expect(plain("It is the person's to settle: only the person's own word counts, and the person has not said.")).toBe('It is yours to settle: only your own word counts, and you have not said.')
     expect(plain('they said later, so nothing for an hour', { they: true })).toBe('You said later, so nothing for an hour.')
     expect(plain('They all pass')).toBe('They all pass.')
+    // All of a sentence or none of it.
+    expect(plain('The person is at the desk and only their hands can do either step. They all pass.')).toBe('You are at the desk and only your hands can do either step. They all pass.')
+    expect(plain('The person told both agents that their work can wait.')).toBe('The person told both agents that their work can wait.')
+    expect(plain('You are at the desk and only you can do it.')).toBe('You are at the desk and only you can do it.')
   })
 })

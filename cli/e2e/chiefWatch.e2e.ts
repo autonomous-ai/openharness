@@ -43,8 +43,8 @@ describe('harness chief watch, on another computer', () => {
 
   it('finds the computer Chief runs on, and shows its steps whole', async () => {
     expect(said).toMatch(/^Chief runs on \S/)
-    const { steps } = await ask<'steps'>({ get: 'steps' })
-    expect(steps).toHaveLength(made.steps.length)
+    const { events } = await ask<'events'>({ get: 'events' })
+    expect(events.map((event) => event.id)).toContain(made.steps.findLast((step) => step.kind === 'message')!.id)
     const look = made.steps.find((step) => step.kind === 'look')!
     expect(await ask({ get: 'step', id: look.id })).toEqual(look)
   })
@@ -87,7 +87,7 @@ describe('harness chief watch, on another computer', () => {
     await until('all of it again', () => news.slice(before).some((one) => one.again && one.now?.chief === 'ready'), 60_000)
     writes(`after ${which}`)
     await until('what comes then', () => news.some((one) => one.steps?.some((step) => step.id === `after ${which}`)), 20_000)
-    expect((await ask<'steps'>({ get: 'steps' })).steps[0]?.id).toBe(`after ${which}`)
+    expect((await ask<'events'>({ get: 'events' })).events[0]?.id).toBe(`after ${which}`)
     expect(command.exitCode).toBeNull()
     stop()
   }, 150_000)

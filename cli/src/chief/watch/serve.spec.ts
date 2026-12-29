@@ -34,20 +34,20 @@ describe('what it refuses', () => {
     const { port } = new URL(server.url)
     for (const headers of [{ host: `evil.example:${port}` }, { host: `localhost:${port}` }, { origin: 'https://evil.example' }, { origin: 'null' }, { 'sec-fetch-site': 'cross-site' }, { 'sec-fetch-site': 'same-site' }] as Array<Record<string, string>>) {
       expect((await send(path(), { headers })).status).toBe(403)
-      expect((await send(path('ask'), { method: 'POST', headers: { ...json(), ...headers }, body: '{"get":"now"}' })).status).toBe(403)
+      expect((await send(path('ask'), { method: 'POST', headers: { ...json(), ...headers }, body: '{"get":"marks"}' })).status).toBe(403)
     }
     expect(asked).toEqual([])
   })
   it('takes a question only from its page, in JSON, short, and of those it knows', async () => {
     const post = async (headers: Record<string, string>, body: string) => (await send(path('ask'), { method: 'POST', headers, body })).status
-    expect(await post({ 'content-type': 'application/json' }, '{"get":"now"}')).toBe(403)
-    expect(await post({ origin: origin(), 'content-type': 'text/plain' }, '{"get":"now"}')).toBe(403)
-    for (const body of ['', '[]', 'null', '{"get":"file"}', '{"get":"step"}', '{"get":"step","id":7}', '{"mark":{"step":"a"}}', '{"get":"steps","filter":{"kinds":"look"}}']) expect(await post(json(), body)).toBe(400)
-    expect(await post(json(), `{"get":"now","x":"${'x'.repeat(70_000)}"}`)).toBe(413)
+    expect(await post({ 'content-type': 'application/json' }, '{"get":"marks"}')).toBe(403)
+    expect(await post({ origin: origin(), 'content-type': 'text/plain' }, '{"get":"marks"}')).toBe(403)
+    for (const body of ['', '[]', 'null', '{"get":"file"}', '{"get":"step"}', '{"get":"step","id":7}', '{"mark":{"step":"a"}}', '{"get":"steps"}', '{"get":"events","only":"me"}', '{"get":"events","words":7}']) expect(await post(json(), body)).toBe(400)
+    expect(await post(json(), `{"get":"marks","x":"${'x'.repeat(70_000)}"}`)).toBe(413)
     expect((await send(path('ask'))).status).toBe(404)
     expect(asked).toEqual([])
-    expect(await post(json(), '{"get":"steps","filter":{"kinds":["look","none"]}}')).toBe(200)
-    expect(asked).toEqual([{ get: 'steps', filter: { kinds: ['look'] } }])
+    expect(await post(json(), '{"get":"events","only":"you","other":1}')).toBe(200)
+    expect(asked).toEqual([{ get: 'events', only: 'you' }])
   })
   it('lets the page load and reach nothing else', async () => {
     const { headers, text } = await send(path())

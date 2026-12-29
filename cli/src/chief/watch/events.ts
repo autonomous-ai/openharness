@@ -3,8 +3,9 @@
  * chief.md, "Watching it"). An event begins with what came in: an agent stopped or asked, the person spoke, touched the Pro
  * or typed to an agent, Chief began a talk, news of several agents. What names a step of it in `from` is in it too.
  */
+import { aloud } from '../brain/speech.js'
 import type { Decision } from '../types.js'
-import { lastOf, plain, pointOf, short } from './plain.js'
+import { lastOf, nearest, plain, pointOf, short } from './plain.js'
 import type { Brief, ChiefEvent } from './protocol.js'
 
 /** What is said of an agent within this of its own words came of them, where it names nothing. */
@@ -163,6 +164,13 @@ export class Events {
     else if (root.agent) event.in = { who: 'agent', ...about, text: root.decision && question(root.decision) ? `More was said since it asked: ${question(root.decision)}` : 'It wrote on.' }
     else event.in = { who: 'chief', text: root.kind === 'fault' ? 'Something went wrong.' : say(root.title) }
 
+    // Of one that was brought, what made Chief bring it.
+    const brought = root.kind === 'message' ? steps.find((step) => step.kind === 'decision' && actOf(step.title) === 'opened') : undefined
+    if (brought && root.lines) {
+      const decision = brought.decision ? this.known.decision(brought.decision) : undefined
+      event.in.text = nearest(root.lines, `${decision?.question ?? after(brought.title)} ${decision?.spoken ?? ''}`) ?? event.in.text
+    }
+
     const did = (what: ChiefEvent['did'][number]['what'], step: Brief, text: string, more: Partial<ChiefEvent['did'][number]> = {}): void => {
       if (text) event.did.push({ what, text, step: step.id, at: step.at, ...(step.agent ? { agent: this.known.name(step.agent) } : {}), ...more })
     }
@@ -179,7 +187,7 @@ export class Events {
           }
           const said = step.runs?.filter((run) => run.bring !== undefined) ?? [], yes = said.filter((run) => run.bring).length
           const carried = said.find((run) => run.bring === yes >= AGREE && run.why) ?? said.find((run) => run.why)
-          const text = say(carried?.why ?? step.gist ?? '', false)
+          const text = say(carried?.why ?? step.gist ?? '', false) || (step.kind === 'talk' && step.runs?.some((run) => run.failed === undefined) ? 'It answered at once.' : '')
           const failed = !isLive && !!step.runs?.length && step.runs.every((run) => run.failed !== undefined)
           if (text || isLive || failed) event.thoughts.push({ step: step.id, text: text || (failed ? 'No answer came.' : ''), ...(step.ms !== undefined ? { ms: step.ms } : {}), ...(said.length ? { bring: [yes, said.length] as [number, number] } : {}), ...(failed ? { failed } : {}) })
           break
@@ -200,7 +208,7 @@ export class Events {
         case 'decision': {
           const decision = step.decision ? this.known.decision(step.decision) : undefined
           switch (actOf(step.title)) {
-            case 'opened': case 'back': did('brought', step, decision?.spoken.replace(/^\s*\[[a-z -]+\]\s*/i, '') || asks(step)); break
+            case 'opened': case 'back': did('brought', step, decision?.spoken?.replace(/^\s*\[[a-z -]+\]\s*/i, '') || asks(step)); break
             case 'typed': did('closed', step, `It no longer waits for you: ${asks(step)}`); break
             case 'decided': if (!isSent) did('closed', step, `You decided: ${unquoted(after(step.title))}`); break
             case 'later': did('waits', step, `Put off: ${asks(step)}`); break
@@ -219,7 +227,7 @@ export class Events {
     if (!event.now) delete event.now
     if (!event.did.length && !event.now && !/^(?:A|No) Pro is there$/.test(root.title)) {
       const looked = steps.findLast((step) => step.kind === 'look' || step.kind === 'think') ?? root
-      const why = /wrote to it last/.test(root.code ?? '') ? 'Nothing: someone had answered it already.' : /is closed/.test(root.code ?? '') ? 'Nothing: it is closed.' : /reads its answer/.test(root.code ?? '') ? 'Nothing: the agent that started it reads this.' : root.kind === 'heard' ? 'Nothing: it was not for Chief.' : 'Nothing you need to decide.'
+      const why = /wrote to it last/.test(root.code ?? '') ? 'Nothing: someone had answered it already.' : /is closed/.test(root.code ?? '') ? 'Nothing: it is closed.' : /reads its answer/.test(root.code ?? '') ? 'Nothing: another agent gave it this work and reads the answer.' : root.kind === 'heard' ? 'Nothing: it was not for Chief.' : 'Nothing you need to decide.'
       event.did.push({ what: 'nothing', text: why, step: looked.id, at: looked.at })
     }
     const talk = root.kind === 'conversation' ? root.id : steps.find((step) => step.talk)?.talk
@@ -247,16 +255,23 @@ export class Events {
   }
 }
 
+/** The last words of its own in what an agent's step holds, `#4 agent: …` one after the other (brain/watched.ts `wrote`). */
+export function ownWords(told: string): string | undefined {
+  const parts = told.split(/^#\d+ (?=(?:person|agent|other|tool|harness): )/m)
+  return parts.length < 2 ? told : parts.findLast((one) => /^(?:agent|harness): /.test(one))?.replace(/^\w+: /, '')
+}
+
 /** What a step says in one sentence: of a message what the agent came to say, of the model's work what it came to. */
 export function gistOf({ kind, in: told, runs }: { kind?: string; in?: string; runs?: Array<{ thought?: string; out?: string }> }): string | undefined {
   if (kind === 'message' && told) {
-    // `#4 agent: …`, one after the other (brain/watched.ts `wrote`): its own last words.
-    const own = told.split(/^#\d+ (?=(?:person|agent|other|tool|harness): )/m).findLast((one) => /^(?:agent|harness): /.test(one))
-    return pointOf(own?.replace(/^\w+: /, '') ?? told)
+    const own = ownWords(told)
+    return own === undefined ? /^#\d+ tool: /m.test(told) ? 'It used tools and wrote nothing.' : 'It wrote nothing.' : pointOf(own)
   }
   const run = runs?.at(-1)
   if (!run) return undefined
   const from = (run.out ?? '').indexOf('{')
   if (from >= 0) try { const { why } = JSON.parse(run.out!.slice(from, run.out!.lastIndexOf('}') + 1)) as { why?: unknown }; if (typeof why === 'string') return short(why) } catch { /* no JSON: its thought says it */ }
-  return run.thought ? lastOf(run.thought) || undefined : undefined
+  // Of an answer what it wrote outside <say> is its thought too.
+  const thought = [run.thought, /<\s*say\s*>/i.test(run.out ?? '') ? aloud(run.out!).aside : ''].filter(Boolean).join('\n')
+  return thought ? lastOf(thought) || undefined : undefined
 }

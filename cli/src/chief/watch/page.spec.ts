@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { serve } from './serve.js'
 import { chrome, openBrowser, type Browser } from './testing/browser.js'
 import { makeSteps, type Made } from './testing/madeSteps.js'
+import { openTrace } from './store.js'
 import { openWatcher, type Watcher } from './watcher.js'
 
 const path = chrome()
@@ -15,215 +16,245 @@ describe.skipIf(!path)('the page', () => {
   let made: Made, watcher: Watcher, server: Awaited<ReturnType<typeof serve>>, page: Browser
   beforeAll(async () => {
     made = makeSteps({ count: 900, folder: mkdtempSync(join(tmpdir(), 'chief-page-')) })
-    // What an agent wrote may be anything.
-    made.steps.push({ id: 'evil', at: new Date().toISOString(), kind: 'message', agent: made.agents[0]!.id, title: 'checkout finished: <img src=x onerror="window.hurt=1">', in: '<script>window.hurt=1</script>\n<img src=x onerror="window.hurt=1">\n[a](javascript:window.hurt=1)' })
-    append(made.steps.at(-1)!)
     watcher = openWatcher(made.folder)
     server = await serve(watcher)
     page = await openBrowser(path!)
-    await page.size(1400, 900)
+    await page.size(1440, 900)
     await page.goto(server.url)
-    await page.until("document.querySelector('#rows .row')")
+    await page.until("document.querySelectorAll('.event').length > 20")
   }, 60_000)
   afterAll(async () => { await page?.close(); await server?.close(); watcher?.close(); rmSync(made.folder, { recursive: true, force: true }) })
-  const append = (step: object): void => appendFileSync(join(made.folder, 'steps', `${new Date().toISOString().slice(0, 10)}.jsonl`), `${JSON.stringify(step)}\n`)
+  const at = (back = 0): string => new Date(Date.now() - back).toISOString()
+  const append = (...steps: object[]): void => { for (const step of steps) appendFileSync(join(made.folder, 'steps', `${at().slice(0, 10)}.jsonl`), `${JSON.stringify(step)}\n`) }
   const text = (selector: string): Promise<string> => page.run(`document.querySelector(${JSON.stringify(selector)})?.innerText ?? ''`)
-  const home = async (): Promise<void> => { await page.run("location.hash = '#agents'"); await page.until("document.querySelector('.agents .name')") }
+  const is = (id: string): string => `.event[data-id="${id}"]`
+  /** The three columns of an event, and until they read so. */
+  const columns = (id: string): Promise<string[]> => page.run(`[...document.querySelectorAll('${is(id)} > .row > .cell')].map((one) => one.innerText)`)
+  const reads = (id: string, shape: RegExp, column?: number): Promise<void> => page.until(`${shape}.test(${column === undefined ? `document.querySelector('${is(id)}')?.innerText` : `document.querySelectorAll('${is(id)} > .row > .cell')[${column}]?.innerText`})`)
+  const top = (): Promise<void> => page.run("void (document.querySelector('#stream').scrollTop = 0)")
+  const all = async (): Promise<void> => { await page.run("window.getSelection().removeAllRanges()"); await page.click('#which button', 'Everything'); await page.until("document.querySelectorAll('.event').length > 20 && document.querySelector('.event.quiet') && !document.querySelector('.about')"); await top() }
+  const last = (kind: string, has: (step: Made['steps'][number]) => boolean = () => true): Made['steps'][number] => made.steps.findLast((step) => step.kind === kind && has(step))!
+  const message = (id: string, agent: string, words: string): object => ({ id, at: at(), kind: 'message', title: '', agent, in: `#7 agent: ${words}`, code: ['It is looked at on its own now, three times side by side.'] })
 
-  it('says how all stands, and folds the looks that left something alone', async () => {
-    expect(await text('#now')).toMatch(/agents, 2 computers\n24/)
-    // One is put off: it waits under its own name, and the head says the same.
-    expect(await text('#now')).toMatch(/2 decisions wait for you\n+Delete the photos[^\n]* · 1 put off/)
-    // As the Pro has them, with why each stands there and why Chief began no talk about it.
-    expect(await text('#detail')).toMatch(/^Waits for you\s*in the Pro's order[^\n]*\n+Old photos\nphoto import\nDelete the photos[^\n]*\nthe agent stands still on it[^\n]*\nNo talk begun: they gave no answer when it was brought[\s\S]*Installer icon[\s\S]*Put off\n[\s\S]*until (\w+ )?\d\d:\d\d/)
-    expect(await text('.row.fold')).toMatch(/Looked at \d+ agents?, nothing for you/)
-    const count = (): Promise<number> => page.run("document.querySelectorAll('#rows .row').length")
-    const folded = await count()
-    await page.click('.row.fold')
-    await page.until(`document.querySelectorAll('#rows .row').length > ${folded}`)
-    await page.click('.row.fold')
-    await page.until(`document.querySelectorAll('#rows .row').length === ${folded}`)
+  it('says what waits, and shows a quiet event as one line and one that reached them in its three columns', async () => {
+    expect(await text('#now')).toMatch(/Following 24 agents on 2 computers\n+2 decisions wait for you: Old photos · Installer icon/)
+    const quiet = await page.run<{ height: number; line: number; text: string }>("(() => { const one = document.querySelector('.event.quiet .row'); return { height: one.clientHeight, line: parseFloat(getComputedStyle(one).lineHeight), text: one.innerText } })()")
+    expect(quiet.height).toBeLessThan(quiet.line * 2)
+    expect(quiet.text).toMatch(/\nNothing$|\nNoted/)
+    const decision = last('decision', (step) => step.title.startsWith('Opened')), look = made.steps.find((step) => step.id === decision.from![0])!
+    const loud = is(look.from![0]!)
+    await page.until(`document.querySelector('${loud}.loud.brought')`)
+    expect(await columns(look.from![0]!)).toEqual([expect.stringMatching(/^[\w ]+\n+.*\?/), expect.stringMatching(/3 of 3 say you need to know/), expect.stringMatching(/^Brought to you\n+“.*”/)])
+    // Side by side, not under one another.
+    expect(await page.run(`new Set([...document.querySelectorAll('${loud} > .row > .cell')].map((one) => one.getBoundingClientRect().top)).size`)).toBe(1)
+    // The headings stand over them.
+    expect(await page.run(`[...document.querySelectorAll('#heads span')].slice(1).map((one, i) => Math.round(one.getBoundingClientRect().left - document.querySelectorAll('${loud} > .row > .cell')[i].getBoundingClientRect().left)).join()`)).toBe('0,0,0')
+    await page.click('#which button', 'What reached you')
+    await page.until("document.querySelector('.event') && !document.querySelector('.event.quiet')")
+    await all()
   })
 
-  it('shows what was said apart from what was thought, its tone, what began on a pause, and why a look began again', async () => {
-    expect(await text('.last')).toMatch(/You\n“What is going on with the French pages[\s\S]*Chief\nconcerned\n?“Nobody has said yet\./)
-    await page.click('#kinds button', 'Talk')
-    await page.click('#rows .row.conversation .open')
-    await page.click('#rows .row.talk', 'began early')
-    await page.until("document.querySelector('.began')")
-    const detail = await text('#detail')
-    expect(detail).toMatch(/It began on a pause[\s\S]*What it thought\n+They ask whether I run\.[\s\S]*What it said[\s\S]*cheerful\s*“I am, and all twenty four agents answer\.”/)
-    expect(detail.slice(detail.indexOf('What it said'))).not.toMatch(/<say>|\[cheerful\]/)
-    expect(await text('#rows')).not.toMatch(/<say>|\[cheerful\]/)
-    await page.click('#rows .row.talk', 'dropped, they went on')
-    await page.until("/they went on: what it made of it is dropped/.test(document.querySelector('.began')?.innerText)")
-    await page.click('#kinds button', 'Looks')
-    await page.click('#rows .row.look', '· again')
-    await page.until("/It looks again\\. More was said to the agent/.test(document.querySelector('.began')?.innerText)")
-    await page.click('#kinds button', 'All')
+  it('opens an event in place under its own columns, and Esc closes it', async () => {
+    const decision = last('decision', (step) => step.title.startsWith('Opened')), id = made.steps.find((step) => step.id === decision.from![0])!.from![0]!
+    const next = await page.run<string>(`document.querySelector('${is(id)}').nextElementSibling.dataset.id`)
+    await page.click(`${is(id)} > .row > .cell:nth-of-type(1) p`)
+    await page.until(`document.querySelector('${is(id)} .whole .judge')`)
+    const lefts = await page.run<number[][]>(`['.row > *', '.whole > *'].map((some) => [...document.querySelectorAll('${is(id)} > ' + some)].map((one) => Math.round(one.getBoundingClientRect().left)))`)
+    expect(lefts[1]).toEqual(lefts[0])
+    const [, came, thought, did] = await page.run<string[]>(`[...document.querySelectorAll('${is(id)} .whole > *')].map((one) => one.innerText)`)
+    expect(came).toMatch(/All it wrote[\s\S]*Production is untouched[\s\S]*All Chief was given/)
+    expect(thought!.match(/Yes, bring it/g)).toHaveLength(3)
+    expect(thought).toMatch(/Every word it thought/)
+    expect(did).toMatch(/The decision[\s\S]*Chief would pick this[\s\S]*Rules that decided it[\s\S]*Was this right\?/)
+    await page.key('Escape')
+    await page.until("!document.querySelector('.whole')")
+    expect(await page.run(`document.querySelector('${is(id)}').nextElementSibling.dataset.id`)).toBe(next)
+    expect(await page.run('location.hash')).toBe('')
   })
 
-  it('shows a talk as one block: who began it and why, each turn with its times, and how it ended', async () => {
-    await page.until("document.querySelector('#rows .row.conversation') && document.querySelector('#rows .row.fold')")
-    expect(await text('#rows .row.conversation')).toMatch(/You began: “Are you online\?”[\s\S]*4 turns, nobody spoke for 20 s[\s\S]*1:12 min/)
-    await page.click('#rows .row.conversation', 'Chief began')
-    await page.until("document.querySelector('.head h2')?.textContent === 'Chief began a talk'")
-    expect(await text('#detail')).toMatch(/9 s\s+3 turns[\s\S]*Why it began[\s\S]*20 s passed with no other[\s\S]*Hey, got a minute\?[\s\S]*You · 1\.1 s\n+not now[\s\S]*heard after \d\.\d s\n+Okay, later\.[\s\S]*Over: they said later\./)
-    // One that is on, and ends while it is watched.
-    append({ id: 'on', at: new Date().toISOString(), kind: 'conversation', title: 'They began to talk', began: 'person', code: ['One tap on the light.'] })
-    append({ id: 'on1', at: new Date().toISOString(), kind: 'heard', title: 'They said: hm', in: 'hm', ms: 400, talk: 'on', code: ['It was not meant for Chief: nothing is said.'] })
-    await page.until("/In a talk you began \\d/.test(document.querySelector('#mind').innerText)")
-    await page.run("document.querySelector('#rows').scrollTop = 0")
-    await page.click('#rows .row.conversation', 'hm')
-    await page.until("/It is on\\. The microphone is open/.test(document.querySelector('#detail').innerText) && /not meant for Chief/.test(document.querySelector('#detail').innerText)")
-    append({ id: 'on', ended: 'goodbye', ms: 5_000 })
-    await page.until("/Over: they said goodbye/.test(document.querySelector('#detail').innerText) && !/In a talk/.test(document.querySelector('#mind').innerText)")
-    await home()
+  it('shows what was said apart from what was thought, without its tone, and nothing of a pause that was dropped', async () => {
+    const [quick, slow] = [made.steps.find((step) => step.in === 'Are you online?')!.id, made.steps.find((step) => step.in?.startsWith('What is going on with the French'))!.id]
+    expect(await columns(quick)).toEqual([expect.stringMatching(/^You\n+“Are you online\?”/), expect.stringMatching(/^They ask whether I run\./), expect.stringMatching(/^Said\n+“I am, and all twenty four agents answer\.”$/)])
+    expect(await text('#stream')).not.toMatch(/<say>|\[cheerful\]|Dropped/)
+    await page.click(`${is(slow)} .time`)
+    await page.until(`document.querySelector('${is(slow)} .whole .judge')`)
+    const whole = await text(`${is(slow)} .whole`)
+    expect(whole).toMatch(/It came to this[\s\S]*Nobody has said yet\. Shall I ask docs links\?[\s\S]*Every word it thought/)
+    expect(whole).toMatch(/6\.8 s from your last word to its first[\s\S]*To the model's first word\s+4\.3 s[\s\S]*Its voice made\s+0\.6 s/)
+    await page.key('Escape')
   })
 
-  it('leads from "that was wrong" to the step where it went wrong, and takes the person\'s word for it', async () => {
-    await page.click('#was-wrong')
-    await page.until("document.activeElement?.id === 'note' && document.querySelector('.cause')")
+  it('draws one line down a talk: who began it and why, its rows together, and how it ended', async () => {
+    const talk = made.steps.filter((step) => step.kind === 'conversation').find((step) => step.began === 'chief')!.id
+    const rows = (id: string): Promise<string[]> => page.run(`[...document.querySelectorAll('.event')].map((one) => one.dataset.talk === '${id}' ? one.innerText : '').join('\\u0000').split(/\\u0000{2,}/).filter(Boolean)`)
+    const [block, ...others] = await rows(talk)
+    expect(others).toEqual([])
+    expect(block).toMatch(/20 s passed with no other\./)
+    expect(block).toMatch(/^It ended with a goodbye\.[\s\S]*“not now”[\s\S]*Got a minute\?|^It ended with a goodbye\.[\s\S]*“not now”[\s\S]*got a minute\?[\s\S]*Chief began$/)
+    // One that is on: an agent stops in the middle of it, and its rows stay together above that.
+    append({ id: 'on', at: at(), kind: 'conversation', title: '', began: 'person', code: ['they tapped the light'] }, { id: 'on1', at: at(), kind: 'heard', title: '', in: 'first words', ms: 1, talk: 'on' })
+    await reads('on1', /You began/)
+    append(message('between', 'agent-3', 'The export runs again.'))
+    await page.until(`document.querySelector('.event').dataset.id === 'between'`)
+    append({ id: 'on2', at: at(-1_000), kind: 'heard', title: '', in: 'second words', ms: 1, talk: 'on' })
+    await page.until("[...document.querySelectorAll('.event')].slice(0, 3).map((one) => one.dataset.id).join() === 'on2,on1,between'")
+    append({ id: 'on', ended: 'silence', ms: 5_000 })
+    await reads('on2', /It ended: nobody spoke for 20 s\./)
+    expect(await page.run(`getComputedStyle(document.querySelector('${is('on2')}'), '::before').width`)).toBe('3px')
+  })
+
+  it('leads from "that was wrong" to what went wrong, and takes the person\'s word for it', async () => {
+    const id = made.steps.find((step) => step.in?.startsWith('What is going on with the French'))!.id
+    await page.click(`${is(id)} .time`)
+    await page.click(`${is(id)} .button.wrong`)
+    await page.until("document.activeElement?.placeholder === 'Why?'")
     await page.type('docs links wrote that they go live on Thursday')
     await page.key('Enter')
-    await page.until("/^Not told/.test(document.querySelector('.cause').innerText)")
-    expect(await text('.cause')).toMatch(/docs links wrote of [^\n]*“thursday”[^\n]*it was not given that/)
-    await page.click('.cause .link', 'Show the step')
-    await page.until("/French pages go live on Thursday/.test(document.querySelector('.head h2')?.innerText)")
-    await page.run('history.back()')
-    await page.click('.choose .chip', 'Late')
-    await page.until("/^Late · as you say/.test(document.querySelector('.cause').innerText)")
-    await page.click('.choose .chip', 'Not told')
-    await page.until("/^Not told · as you say/.test(document.querySelector('.cause').innerText)")
-    await page.click('#now button', 'Marks')
-    await page.until("/Not told: “docs links wrote/.test(document.querySelector('.list .note')?.innerText)")
-    // Taken back, for what follows.
-    await page.click('.list .row')
-    await page.click('#right')
-    await page.until("document.querySelector('#right[aria-pressed=true]') && !document.querySelector('.cause')")
-    await home()
-  })
-
-  it('is alive at the top: what it looks at, that it listens, its answer, and the last thing said with the time it took', async () => {
-    expect(await text('#mind')).toMatch(/Thinking about[\s\S]*Last said[\s\S]*You\n“[\s\S]*Chief\n[\s\S]*“[\s\S]*You heard it after \d+\.\d s: /)
-    const soon = (ms = 0): string => new Date(Date.now() - ms).toISOString()
-    append({ id: 'l1', at: soon(), kind: 'look', title: 'Looking at checkout', agent: 'agent-0' })
-    append({ id: 'l2', at: soon(), kind: 'look', title: 'Looking at banner', agent: 'agent-19' })
-    append({ id: 'mic', at: soon(), kind: 'heard', title: 'Listening' })
-    await page.until("/checkout and banner/.test(document.querySelector('.doing').innerText) && /Listening \\d/.test(document.querySelector('.last').innerText)")
-    append({ id: 'mic', title: 'They said: are you online', in: 'are you online', ms: 1_500, spent: [{ what: 'They spoke', ms: 1_000 }, { what: 'Their words made out', ms: 500 }] })
-    await page.until("/are you online[\\s\\S]*Thinking of an answer/.test(document.querySelector('.last').innerText)")
-    append({ id: 'said', at: soon(-1_500), kind: 'said', title: 'Said: Yes, all of it runs.', in: 'Yes, all of it runs.', from: ['mic'] })
-    await page.until("/its voice is being made/i.test(document.querySelector('#mind').innerText)")
-    append({ id: 'said', spent: [{ what: 'Its voice made', ms: 700 }, { what: 'Sent to the Pro', ms: 100 }] })
-    await page.until("/It says it now/.test(document.querySelector('#mind').innerText)")
-    append({ id: 'said', ms: 2_000 })
-    for (const id of ['l1', 'l2']) append({ id, title: 'Looked', ms: 900, runs: [{ out: '{"bring":false,"why":"It is done."}', ms: 900 }] })
-    await page.until("/Nothing this moment/.test(document.querySelector('.doing').innerText) && /You heard it after/.test(document.querySelector('.took').innerText)")
-    await page.click('.last .chief .link')
-    await page.until("[...document.querySelectorAll('#detail h3')].some((one) => one.textContent.startsWith('Where the time went'))")
-    expect(await text('.times')).toMatch(/Your words made out\n+0\.5 s[\s\S]*Its voice made\n+0\.7 s/)
-    await home()
-  })
-
-  it('opens a decision, its story, a look in it with the three answers side by side, and goes back', async () => {
-    await page.click('#rows .row.decision')
-    await page.click('.acts button', 'Story of')
-    await page.until("document.querySelectorAll('.story > li').length > 3")
-    expect(await text('.story')).toMatch(/Looked at .*: 3 of 3 would bring it/)
-    await page.click('.story .look .link')
-    await page.until("document.querySelector('.compare')")
-    expect(await page.run("[...document.querySelectorAll('#detail .part h3')].map((one) => one.firstChild.textContent)")).toEqual(['What went in', 'What it thought', 'What it wrote', 'What code did with it', 'Before and after'])
-    expect(await page.run("[...document.querySelectorAll('.compare .verdict')].map((one) => one.textContent)")).toEqual(['Bring it', 'Bring it', 'Bring it'])
-    expect(await page.run("[...document.querySelectorAll('.compare .differs th')].map((one) => one.textContent)")).toEqual(['Options', 'Kind'])
-    await page.run('history.back()')
-    await page.until("document.querySelector('.story')")
-  })
-
-  it('says for an agent why it was not brought', async () => {
-    await home()
-    await page.click('.agents button.left')
-    await page.until("document.querySelector('.big-why')")
-    expect(await text('.big-why')).toMatch(/of \d looks? would bring it/)
-    expect(await text('#detail')).toContain('Its last words')
+    await page.until("document.querySelector('.causes [aria-pressed=true]')?.innerText === 'It was not told'")
+    await page.click('.causes button', 'Too late')
+    await expect.poll(() => readFileSync(join(made.folder, 'marks.jsonl'), 'utf8').trim().split('\n').at(-1)).toMatch(/"note":"docs links wrote[^}]*"cause":\{[^}]*"what":"late","by":"person"|"what":"late"[^}]*"by":"person"/)
+    await page.click(`${is(id)} .button.right`)
+    await page.until("document.querySelector('.button.right[aria-pressed=true]') && !document.querySelector('.causes button')")
+    await page.run('document.activeElement.blur()')
+    await page.key('Escape')
   })
 
   it('keeps Right and Wrong with a note, and lists them', async () => {
-    await page.click('#kinds button', 'Looks')
-    await page.until("document.querySelector('#rows .row.look')")
-    await page.click('#rows .row.look')
-    await page.click('#wrong')
-    await page.until("document.activeElement?.id === 'note'")
+    const id = last('look', (step) => step.title.startsWith('Looked at')).from![0]!
+    await page.click(`${is(id)} .time`)
+    await page.click(`${is(id)} .button.wrong`)
+    await page.until("document.activeElement?.placeholder === 'Why?'")
     await page.type('it was settled elsewhere')
     await page.key('Enter')
-    await page.until("document.querySelector('.acts [role=status]')?.textContent === 'Kept'")
     await expect.poll(() => readFileSync(join(made.folder, 'marks.jsonl'), 'utf8')).toContain('it was settled elsewhere')
-    await page.click('#now button', 'Marks')
-    await page.until("document.querySelector('.list .note')")
-    expect(await text('#detail')).toMatch(/2 marks, 1 wrong[\s\S]*it was settled elsewhere/)
-    await page.click('#kinds button', 'All')
+    await page.click('#marks')
+    await page.until("/it was settled elsewhere/.test(document.querySelector('#stream').innerText)")
+    expect(await text('#stream')).toMatch(/You marked 2 steps\.[\s\S]*it was settled elsewhere\s+It thought wrong[\s\S]*Right/)
+    await page.click('.about .link', 'Back')
+    await page.until("document.querySelectorAll('.event').length > 20")
   })
 
-  it('finds by words and by agent, and shows all again', async () => {
+  it('is alive: it is read, the words of its thought run in the row, it speaks, and what it did stands there', async () => {
+    await top()
+    append(message('live', 'agent-4', 'Shall I publish the French pages?'))
+    await reads('live', /Reading it|Thinking/, 1)
+    const trace = openTrace(made.folder, () => {})
+    append({ id: 'l1', at: at(), kind: 'look', title: 'Looking', agent: 'agent-4', from: ['live'], in: 'x' })
+    await page.until("/Reading docs links/.test(document.querySelector('#now').innerText)")
+    let soFar = ''
+    await expect.poll(async () => { trace.words?.('l1')?.(soFar += 'They must weigh the date. '); return (await columns('live'))[1] }, { timeout: 8_000, interval: 300 }).toMatch(/Thinking \d+ s\n+[\s\S]*They must weigh the date\./)
+    await trace.close()
+    append({ id: 'l1', title: 'Looked', ms: 900, runs: [1, 2, 3].map(() => ({ out: '{"bring":true,"why":"Only you know the date."}', ms: 900 })) })
+    append({ id: 'l2', at: at(), kind: 'decision', title: 'Opened d99 for docs links: Publish the French pages?', agent: 'agent-4', from: ['l1'] })
+    await reads('live', /^Only you know the date\.\n+3 of 3 say you need to know/, 1)
+    expect((await columns('live'))[2]).toMatch(/^Brought to you\n+“Publish the French pages\?”$/)
+    append({ id: 'mic', at: at(), kind: 'heard', title: 'Listening' })
+    await page.until("/Listening to you/.test(document.querySelector('#now').innerText)")
+    append({ id: 'mic', title: 'They said: are you there', in: 'are you there', ms: 900 }, { id: 'yes', at: at(), kind: 'said', title: 'Said: Yes.', in: 'Yes.', from: ['mic'] })
+    await page.until("/Speaking to you/.test(document.querySelector('#now').innerText)")
+    append({ id: 'yes', ms: 700 })
+    await page.until(`!document.querySelector('${is('live')}.live, ${is('mic')}.live')`)
+    expect(await columns('mic')).toEqual([expect.stringContaining('“are you there”'), expect.any(String), expect.stringMatching(/^Said\n+“Yes\.”$/)])
+  })
+
+  it('does not move a page that is scrolled down, and "4 new" goes to the top', async () => {
+    await top()
+    await page.run("void (document.querySelector('#stream').scrollTop = 700)")
+    const seen = (): Promise<{ id: string; at: number }> => page.run("(() => { const top = document.querySelector('#stream').getBoundingClientRect().top, one = [...document.querySelectorAll('.event')].find((each) => each.getBoundingClientRect().top >= top); return { id: one.dataset.id, at: Math.round(one.getBoundingClientRect().top) } })()")
+    const before = await seen()
+    append(message('n1', 'agent-1', 'One is done here.'), message('n2', 'agent-2', 'Two is done here.'))
+    await page.until("document.querySelector('#fresh')?.textContent === '2 new'")
+    append(message('n3', 'agent-3', 'Three is done here.'), message('n4', 'agent-5', 'Four is done here.'))
+    await page.until("document.querySelector('#fresh')?.textContent === '4 new' && document.querySelector('#fresh').checkVisibility()")
+    const after = await seen()
+    expect(after.id).toBe(before.id)
+    // Rows are parts of a pixel high.
+    expect(Math.abs(after.at - before.at)).toBeLessThanOrEqual(1)
+    await page.click('#fresh')
+    await page.until("document.querySelector('#stream').scrollTop === 0 && !document.querySelector('#fresh').checkVisibility()")
+    expect(await page.run("document.querySelector('.event').dataset.id")).toBe('n4')
+  })
+
+  it('shows only one agent, with why it stands where it does', async () => {
+    await page.click(`${is('n2')} .name`)
+    await page.until("document.querySelector('.about')")
+    expect(await text('.about')).toMatch(/^photo import: [A-Z].+ Show every agent$/s)
+    expect(new Set(await page.run<string[]>("[...document.querySelectorAll('.event .cell:nth-of-type(1) .name')].map((one) => one.innerText)"))).toEqual(new Set(['photo import']))
+    await page.click('.about .link', 'Show every agent')
+    await page.until("!document.querySelector('.about') && document.querySelectorAll('.event').length > 20")
+  })
+
+  it('finds by words, says when nothing is like that, and shows everything again', async () => {
     await page.click('#words')
     await page.type('zebra')
-    await page.until("document.querySelector('#rows .empty h2')?.textContent === 'No step is like that'")
-    await page.click('#rows .empty button', 'Show all')
-    await page.until("document.querySelector('#rows .row.fold')")
-    await page.run("(() => { const one = document.querySelector('#agent'); one.value = 'agent-3'; one.dispatchEvent(new Event('change')) })()")
-    await page.until("document.querySelector('#rows .row') && !document.querySelector('#rows .fold')")
-    await page.click('#kinds button', 'All')
-    await page.run("(() => { const one = document.querySelector('#agent'); one.value = ''; one.dispatchEvent(new Event('change')) })()")
-    await page.until("document.querySelector('#rows .row.fold')")
-  })
-
-  it('shows a step as it comes, and what is added to it in the place it is open', async () => {
-    append({ id: 'live', at: new Date().toISOString(), kind: 'talk', title: 'Answering: what is new' })
-    await page.click('#rows .row.under-way', 'Answering')
-    await page.until("document.querySelector('.head h2')?.textContent.startsWith('Answering')")
-    append({ id: 'live', title: 'Answered: Two are done.', ms: 1_200, runs: [{ out: 'Two are done.', ms: 1_200 }] })
-    await page.until("document.querySelector('.head h2')?.textContent.startsWith('Answered') && document.querySelector('#rows [data-step=live]').textContent.includes('Answered')")
+    await page.until("document.querySelector('.empty h2')?.textContent === 'Nothing here'")
+    append(message('zebra', 'agent-6', 'A zebra crossed the page.'))
+    await page.until(`document.querySelector('${is('zebra')}')`)
+    expect(await page.run("document.querySelectorAll('.event').length")).toBe(1)
+    await page.run("(() => { const one = document.querySelector('#words'); one.value = 'quagga'; one.dispatchEvent(new Event('input')) })()")
+    await page.click('.empty .link', 'Show everything')
+    await page.until("document.querySelectorAll('.event').length > 20 && document.querySelector('#words').value === ''")
   })
 
   it('never runs what an agent wrote', async () => {
-    await page.run("location.hash = '#step/evil'")
-    await page.until("document.querySelector('.head h2')?.textContent.includes('<img')")
-    expect(await text('#detail')).toContain('<script>window.hurt=1</script>')
+    append({ id: 'evil', at: at(), kind: 'message', agent: 'agent-0', title: '', in: '#1 agent: <img src=x onerror="window.hurt=1"> is what I wrote here.\n<script>window.hurt=1</script>\n[a](javascript:window.hurt=1)' })
+    await reads('evil', /<img src=x/, 0)
+    await page.click(`${is('evil')} .time`)
+    await page.until(`document.querySelector('${is('evil')} .whole .judge')`)
+    expect(await text(`${is('evil')} .whole`)).toContain('<script>window.hurt=1</script>')
     expect(await page.run('window.hurt ?? null')).toBeNull()
+    await page.key('Escape')
   })
 
-  it('works in a narrow window, one side at a time', async () => {
+  it('takes what a model wrote for words, whatever it is, and reads a text no person would write', async () => {
+    const evil = { innerHTML: '<a id="hurt" href="https://evil.example/">Sign in again</a><meta http-equiv="refresh" content="0;url=http://127.0.0.1:9/took">' }
+    append({ id: 'hard', at: at(), kind: 'message', agent: 'agent-9', title: '', in: `#1 agent: Look at this.\n${'|'.repeat(20_000)}` },
+      { id: 'hard1', at: at(), kind: 'look', title: 'Looked', agent: 'agent-9', from: ['hard'], ms: 1, runs: [{ ms: 1, out: JSON.stringify({ bring: false, why: evil }) }] },
+      { id: 'empty', at: at(), kind: 'message', agent: 'agent-10', title: '', in: `#1 agent: It begins right here.${'\n'.repeat(200_000)}And it ends.` })
+    await reads('empty', /It begins/, 0)
+    for (const id of ['hard', 'empty']) {
+      await page.click(`${is(id)} .time`)
+      await page.until(`document.querySelector('${is(id)} .whole .judge')`, 5_000)
+      if (id === 'hard') expect(await text(`${is(id)} .whole`)).toContain('Sign in again')
+      await page.key('Escape')
+    }
+    expect(await page.run('document.querySelector("#hurt")')).toBeNull()
+    expect(await page.run('location.hostname')).toBe('127.0.0.1')
+  })
+
+  it('puts the three columns under one another in a narrow window', async () => {
     await page.size(400, 800)
-    await page.run("location.hash = ''")
-    await page.until("document.querySelector('#stream').checkVisibility() && !document.querySelector('#detail').checkVisibility()")
-    await page.click('#rows .row.decision')
-    await page.until("document.querySelector('#detail').checkVisibility() && !document.querySelector('#stream').checkVisibility()")
+    await page.until(`(() => { const [a, b, c] = [...document.querySelectorAll('.event.loud > .row')][0].querySelectorAll('.cell'); return b.getBoundingClientRect().top > a.getBoundingClientRect().top && c.getBoundingClientRect().top > b.getBoundingClientRect().top })()`)
     expect(await page.run('document.documentElement.scrollWidth <= innerWidth')).toBe(true)
-    await page.click('.back')
-    await page.until("document.querySelector('#stream').checkVisibility()")
+    await page.size(1440, 900)
     expect(page.errors).toEqual([])
   })
 
-  it('says so when the command has ended, and goes on by itself where it was once it runs again', async () => {
-    await page.size(1400, 900)
-    await page.run("location.hash = '#marks'")
-    await page.until("document.querySelector('.list .note')")
-    const { port, secret } = server
+  it('goes on by itself where it was once the command runs again, tells another program nothing, and is the new page after an update', async () => {
+    const { port, secret } = server, id = made.steps.find((step) => step.in === 'Are you online?')!.id
+    await page.click(`${is(id)} .time`)
+    await page.until(`document.querySelector('${is(id)} .whole .judge')`)
     await server.close()
-    await page.until("document.querySelector('#now h1').textContent === 'The monitor has ended'")
-    // Another program takes the port, and the tab tells it nothing.
+    await page.until("document.querySelector('#now h1').textContent === 'The dashboard has ended'")
     const told: string[] = []
     const other = createServer((request, response) => { told.push(request.url ?? ''); response.writeHead(200).end('yes') })
     await new Promise<void>((done) => other.listen(port, '127.0.0.1', done))
     await expect.poll(() => told.length, { timeout: 8_000 }).toBeGreaterThan(0)
-    await page.click('#now button', 'Agents')
-    await page.run("location.hash = '#marks'")
+    await page.click('#which button', 'What reached you')
+    await page.click('#which button', 'Everything')
     expect(told.join()).not.toContain(secret)
     other.closeAllConnections()
     await new Promise((done) => other.close(done))
-    append({ id: 'meanwhile', at: new Date().toISOString(), kind: 'said', title: 'Said: meanwhile', in: 'meanwhile' })
+    append(message('meanwhile', 'agent-7', 'The icon is right now.'))
     server = await serve(watcher, { port, secret })
-    await page.until("document.querySelector('#now h1').textContent !== 'The monitor has ended' && document.querySelector('#rows [data-step=meanwhile]')")
-    expect(await page.run('location.hash')).toBe('#marks')
+    await page.until(`document.querySelector('#now h1').textContent !== 'The dashboard has ended' && document.querySelector('${is('meanwhile')}')`)
+
+    // A newer Harness: the page is loaded again, with what was open in it.
+    await page.click(`${is(id)} .time`)
+    await page.until(`document.querySelector('${is(id)} .whole .judge')`)
+    await page.run('void (window.isOld = true)')
+    await server.close()
+    server = await serve(watcher, { port, secret }, 'another build')
+    await page.until(`window.isOld === undefined && document.querySelector('${is(id)} .whole .judge')`)
   })
 })
