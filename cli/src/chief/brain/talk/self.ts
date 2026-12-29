@@ -36,7 +36,7 @@ export interface Self {
   /** All is there again, the voice too: out since [since]. */
   cameBack(since: string): void
   /** A version of its own runs for the first time, and can think. */
-  isNew(done: () => void): void
+  isNew(version: string, done: () => void): void
   own(): Own | undefined
   /** It was said. */
   ownTold(id: string): void
@@ -99,7 +99,7 @@ export function openSelf(talk: Talking): Self {
       if (!isSeen) return
       void (answering ?? Promise.resolve()).then(() => { back = `back:${since}`; talk.opening.changed() })
     },
-    isNew(done) { version = { id: 'version', done }; talk.opening.changed() },
+    isNew(name, done) { version = { id: `version:${name}`, done }; talk.opening.changed() },
     own() {
       if (back) {
         const rows = talk.waits(), ids = rows.map(({ id }) => id), agent = late && namedIn(talk.reader.agents(), late.heard)[0], tongue = late?.tongue ?? talk.tongue

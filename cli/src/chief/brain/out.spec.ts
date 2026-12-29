@@ -137,12 +137,16 @@ it('found by a look, in the middle of a talk between two turns, the Pro is told 
   expect(devices.outs).toEqual([true])
 })
 
-it('a new version says so once it can think, by itself and once', async () => {
-  let kept = 0
+it('a new version says so once it can think, by itself and once, and the one after it as well', async () => {
+  const kept: string[] = []
   waits('van colour')
-  talk.isNew(() => { kept++ })
-  await pass(30_000)
-  expect(devices.clips.map((clip) => clip.text)).toEqual(['The new version is on. Ready when you are.'])
-  expect(kept).toBe(1)
+  for (const version of ['0.1.6-dev.aaa', '0.1.6-dev.bbb']) {
+    talk.isNew(version, () => { kept.push(version) })
+    await pass(30_000)
+    talk.line({ over: 'silence' })
+    await pass(2 * 60_000)
+  }
+  expect(devices.clips.map((clip) => clip.text).filter((text) => /new version/.test(text))).toEqual(Array(2).fill('The new version is on. Ready when you are.'))
+  expect(kept).toEqual(['0.1.6-dev.aaa', '0.1.6-dev.bbb'])
   void site
 })

@@ -161,3 +161,47 @@ describe('what this one writes', () => {
     expect(wrote).toEqual([first])
   })
 })
+
+describe('whether the model answers us', () => {
+  /** What the model server says to each call, and how many there were. */
+  let status: number, calls: number
+  beforeEach(() => {
+    status = 200
+    calls = 0
+    vi.stubGlobal('fetch', async () => { calls++; return new Response(status === 200 ? JSON.stringify({ content: [{ type: 'text', text: 'Yes' }] }) : '{}', { status, headers: { 'content-type': 'application/json' } }) })
+  })
+  afterEach(() => { vi.unstubAllGlobals() })
+  const again = async (version: string): Promise<void> => {
+    await brain.close()
+    devices = new FakeDevices()
+    brain = await openBrain({ book: new Book(at), reader, devices, model, log: (line) => logged.push(line), version })
+    brain.line({ pro: true, quiet: false }); brain.line({ locked: false })
+    // The answer comes over real ticks, and the talk begins by the clock.
+    for (let i = 0; i < 40 && !devices.clips.length; i++) { await new Promise((done) => setImmediate(done)); await pass(1_000) }
+  }
+  const says = (): string[] => devices.clips.map(({ text }) => text)
+
+  it('is asked by a test build as it starts, which says once that it runs: not a release, and not the same one again', async () => {
+    await again('0.1.6')
+    expect([says(), calls]).toEqual([[], 0])
+    await again('0.1.6-dev.aaa')
+    expect(says()).toEqual(['The new version is on. Ready when you are.'])
+    await again('0.1.6-dev.aaa')
+    expect(says()).toEqual([])
+    await again('0.1.6-dev.bbb')
+    expect(says()).toEqual(['The new version is on. Ready when you are.'])
+  })
+
+  it('and where it refuses, the devices are told, no look begins, and the word comes once it answers', async () => {
+    status = 401
+    await again('0.1.6-dev.aaa')
+    expect([devices.outs, says()]).toEqual([[true], []])
+    expect(untilFree()).toBeInstanceOf(Promise)
+    status = 200
+    for (let i = 0; i < 60 && !devices.clips.length; i++) { await new Promise((done) => setImmediate(done)); await pass(1_000) }
+    expect([devices.outs, says()]).toEqual([[true, false], ['The new version is on. Ready when you are.']])
+    // The talk that it began holds the looks until it is over.
+    brain.line({ over: 'silence' })
+    expect(untilFree()).toBeUndefined()
+  })
+})

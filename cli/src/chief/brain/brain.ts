@@ -70,7 +70,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     reach.took(is)
     if (!is || !isUnsaid || !talk) return
     isUnsaid = false
-    talk.isNew(() => { try { atomicWriteFile(saidIn, version, 'cache') } catch (error) { log(`the version was not kept (${errorKind(error)})`) } })
+    talk.isNew(version, () => { try { atomicWriteFile(saidIn, version, 'cache') } catch (error) { log(`the version was not kept (${errorKind(error)})`) } })
   }
   const untold = whenAsked(took)
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })

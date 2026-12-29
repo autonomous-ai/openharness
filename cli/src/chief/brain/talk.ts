@@ -61,7 +61,7 @@ export interface Talk {
   /** The model refuses us from now on, or answers again (reach.ts). */
   model(isOut: boolean): void
   /** This version runs for the first time, and can think: Chief says so by itself. [done]: it was said. */
-  isNew(done: () => void): void
+  isNew(version: string, done: () => void): void
   close(): Promise<void>
 }
 /** Our server reads a conversation again whole at each turn, and the person waits for that: 1.0 to 1.4 s to the first word at
