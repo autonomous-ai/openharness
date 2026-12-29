@@ -606,6 +606,9 @@ describe('RfbShaper', () => {
         for (const sym of [0xff08, 0xff51, 0xff53, 0xff0d, 0x2d, 0x3d, 0x2f]) r.push(keyEvent(1, ctrl), ...keysOf([sym]), keyEvent(0, ctrl))
         // Another script typed plainly, or with Shift.
         r.push(...keysOf([0x6c4]), keyEvent(1, 0xffe1), ...keysOf([0x6e4]), keyEvent(0, 0xffe1))
+        // XF86Close and XF86New: Chrome on X11 maps them to no key (keyboard_code_conversion_x.cc), so its own Close and
+        // New keys (VKEY_CLOSE, VKEY_NEW) never come from them.
+        r.push(...keysOf([0x1008ff56, 0x1008ff68]))
         r.push(textMessage('你'))
         expect(r.texts.map(({ at }) => at)).toEqual([{ x: 500, y: 400, tabbed: false }])
       })
