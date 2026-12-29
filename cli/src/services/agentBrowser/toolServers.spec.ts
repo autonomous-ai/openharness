@@ -682,7 +682,8 @@ describe('ToolServers', () => {
       expect(child.kill).toHaveBeenCalled()
       expect(child.stdin.writableEnded).toBe(true)
       expect(silent.value).toBe('unknown')
-      expect(running.value).toEqual({ error: 'ENDED' })
+      // A failed call, not an end the agent reads as a Browser still starting, after which it might click again.
+      expect(running.value).toEqual({ error: 'TOOL_FAILED' })
       expect(h.log).toHaveBeenCalledWith('agent browser a1: its tool server did not answer a cancel in time; it is started again')
       // Its late answers are nobody's; the next text starts another tool server, refused until it answers.
       await reply(child, child.lines[1]!.id, { result: 'typed' })
