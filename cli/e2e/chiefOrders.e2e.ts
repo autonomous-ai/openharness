@@ -122,6 +122,24 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     await pro.light(0)
   })
 
+  // "Ask Mia" and "I'll leave it to Mia" answer a question. In an office much is said that begins like them and is about something else.
+  it.each([
+    ['Ask Tom if he wants a coffee.', false], ['Talk to Sam about lunch.', false], ['Let Tom take the car.', false], ['Leave it to cool.', false], ["I'll leave it to Mia.", true], ['Ask Mia about it.', true],
+  ] as const)('goes to who asks when they hand it to somebody, and not when they only speak of somebody: %s', async (words, isHanded) => {
+    failure()
+    const { pro } = world, price = ids.get('price page')!, menu = `card ${++banners}`
+    story.brings.push({ when: `The new ${menu}`, open: { kind: 'ship', question: `Print the new ${menu} for the guests tonight?`, options: ['Yes, print it', 'No, wait with it'], spoken: `The new ${menu} has four small fixes. Print it for the guests tonight?` } })
+    await world.says(price, `The new ${menu} has four small fixes. Should I print it for the guests tonight?`)
+    await pro.light(1)
+    const before = given(), since = pro.heard.length
+    pro.tap()
+    expect((await pro.says(since)).text).toContain(menu)
+    const told = await say(words), gets = await got(before)
+    expect(gets.map((line) => line.split('\n')[0]), `heard “${told}”`).toEqual(isHanded ? [`price page: ${words}`] : [])
+    if (!isHanded) world.desk.window.send('message', { agentId: price, content: 'No, wait with it' })
+    await pro.light(0)
+  })
+
   it('goes once they said yes to who was meant', async () => {
     failure()
     const before = given(), asked = await say('Tell the kitchen to use the short title.')
