@@ -631,7 +631,7 @@ export function stopsShort(words: string, names: string[] = []): boolean {
   if (/[.?!…]\s*$/.test(words) || all.length < 2 || WHOLE.test(said)) return false
   if (/ to$/u.test(said)) return !/(?:^| )(?:up|used|listen|listening|talk|talking|go|going|come|have|got) to$/u.test(said) && !/^(?:who|what|where) .*(?:it|that|this|you|they) /u.test(said)
   if (STOPS.test(said)) return !/(?:^| )(?:so|think|hope|guess) i$/u.test(said) && !/^(?:yes|no|ok|okay) (?:it is|they are|i was|it was)$/u.test(said)
-  return HANGS.test(said) && !all.slice(-3, -1).some((word) => GOES_TOGETHER.test(word))
+  return HANGS.test(said) && !all.slice(0, -1).some((word) => GOES_TOGETHER.test(word))
 }
 const LET_BE = /(?:^| )(?:(?:let s |let us |can we |we can |could we |just |i d |i would |please )*(?:skip|leave|park) (?:this|that|it|this one|that one)(?: (?:one|for now|for later|here|for today|then|be|there|open))*|not (?:this|that)(?: one)? (?:now|today|yet)|bỏ qua(?: (?:cái này|cái đó|đi|đã))*|để (?:đó|cái này lại)(?: (?:đã|đi))*)$/u
 /** They want what is before them left as it is, whatever they say before that: "Hm, hard to say. Skip that one for now." */

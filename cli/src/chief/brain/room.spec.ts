@@ -37,6 +37,11 @@ describe('words in the room', () => {
     for (const heard of ['at lunch', 'on the weekend', 'Sunday after breakfast', 'when the kids are asleep', 'my wife says no', 'ask my boss first', 'when traffic is low', 'when I am back from lunch', 'cuối tuần này', 'ăn trưa xong đã', 'hỏi vợ anh đã']) for (const stood of [up, ASKED]) expect(to(heard, stood), heard).not.toBe('room')
     for (const heard of ['at 5', "at five o'clock", 'around ten']) for (const stood of [up, ASKED]) expect(to(heard, stood), heard).not.toBe('room')
   })
+  it('how a sentence begins is nobody\'s name: "Hmm, I have to think" was taken for words to somebody called Hmm, and met with silence', () => {
+    for (const first of ['Hmm', 'Um', 'Uh', 'Er', 'Ah', 'Ugh', 'Honestly', 'Personally', 'Both', 'Whatever', 'Ừm', 'Ờ']) for (const rest of ["I don't know.", 'I have to think about it.', 'my wife would know.']) expect(to(`${first}, ${rest}`, ASKED), first).not.toBe('room')
+    for (const heard of ['Hmm, I have to think about it.', 'Um, let me see.']) expect(to(heard), heard).not.toBe('room')
+    for (const heard of ['Peter, did you lock the door', 'Anna, are you coming to lunch']) for (const stood of [QUIET, ASKED]) expect(to(heard, stood), heard).toBe('room')
+  })
   it('what they ask beside it is asked of Chief', () => {
     for (const heard of ['I was at lunch, what is new', 'the traffic was bad, what did I miss', 'I had lunch, go on']) expect(to(heard), heard).not.toBe('room')
   })

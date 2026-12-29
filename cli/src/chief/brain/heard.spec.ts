@@ -285,6 +285,6 @@ it('whether their word arrived is one question, however they ask it', () => {
 })
 
 it('a whole sentence that ends in a small word is no half of one, as the recognizer often writes no full stop', () => {
-  for (const words of ['ask Docs how far it is', 'could you ask Docs how far it is', 'leave it as it is', 'keep the old ones as they are', 'that is how it is', 'I think it is', 'I guess they are', 'tell me where they were', 'let them do what they want to', 'only if you want to', "I don't want to", 'thôi đừng hỏi', 'để anh hỏi', 'đi với', 'thôi về', 'ừ cho', 'cái đó là của con']) expect(stopsShort(words), words).toBe(false)
+  for (const words of ['keep the label in', 'leave the red label on', 'turn the light on', 'let us keep the light on', 'ask Docs how far it is', 'could you ask Docs how far it is', 'leave it as it is', 'keep the old ones as they are', 'that is how it is', 'I think it is', 'I guess they are', 'tell me where they were', 'let them do what they want to', 'only if you want to', "I don't want to", 'thôi đừng hỏi', 'để anh hỏi', 'đi với', 'thôi về', 'ừ cho', 'cái đó là của con']) expect(stopsShort(words), words).toBe(false)
   for (const words of ['tell Docs to', 'I want to', 'what is the state of', 'the question is', 'it is', 'open it but', 'can you ask', 'how about the', 'hỏi thằng', 'cái vụ', 'nói với', 'anh muốn hỏi về', 'cho con']) expect(stopsShort(words), words).toBe(true)
 })
