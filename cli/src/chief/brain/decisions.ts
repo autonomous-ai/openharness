@@ -55,10 +55,11 @@ export interface Decisions {
   /** It is said better, or picked better, a few seconds after it opened: never once it has an answer, and the words never while
    *  they have them in their ears. */
   better(id: string, more: Partial<Pick<Decision, 'spoken' | 'yes' | 'no' | 'proposed' | 'pick' | 'why' | 'by' | 'sure' | 'recalled' | 'beside' | 'topic' | 'about' | 'brought'>>): Decision | undefined
-  /** It was just put to the person: until they had time to answer, its words and its agents stay as they heard them. */
-  put(id: string): void
-  /** They hear it or answer it now: it is not to be changed or taken back under them. */
-  busy(id: string): boolean
+  /** It was just put to the person: until they had time to answer, its words and its agents stay as they heard them. With none: that talk is over. */
+  put(id?: string): void
+  /** They hear it or answer it now: it is not to be changed or taken back under them. [isSaid]: it is about to be said to them once more, so that
+   *  only their answer that is on its way counts: what they typed since they heard it was asked again. */
+  busy(id: string, isSaid?: boolean): boolean
   /** What came of it. */
   setOutcome(id: string, outcome: string): Decision | undefined
   /** Told each time what waits has changed. */
@@ -425,7 +426,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
   await work
   bringBack()
 
-  const busy = (id: string): boolean => answering.has(id) || (put?.id === id && now() - put.at < ANSWERING_MS)
+  const busy = (id: string, isSaid = false): boolean => answering.has(id) || (!isSaid && put?.id === id && now() - put.at < ANSWERING_MS)
 
   return {
     open,
@@ -506,7 +507,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       tell()
       return joined
     },
-    put(id) { put = { id, at: now() } },
+    put(id) { put = id === undefined ? undefined : { id, at: now() } },
     setOutcome(id, outcome) {
       const d = decisions.get(id)
       return d && save({ ...d, outcome })

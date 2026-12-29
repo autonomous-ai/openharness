@@ -107,7 +107,7 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
     add: (d: NewDecision) => { made.push({ ...d, id: `d${made.length + 1}`, t: new Date(at.now()).toISOString(), machine: 'm', by: 'model' }); return made.at(-1)! },
     close: (id: string, how: Decision['how'], more: Partial<Decision> = {}) => { Object.assign(made.find((d) => d.id === id)!, { how, ...more }) },
     join: (id: string, side: { agent: string; message: number }, spoken: string) => { const d = made.find((one) => one.id === id)!; return d.how || busy.has(id) ? undefined : Object.assign(d, { also: [...(d.also ?? []), side], spoken }) },
-    busy: (id: string) => busy.has(id),
+    busy: (id: string, isSaid = false) => busy.has(id) && !isSaid,
     follow: () => () => {},
     better: (id: string, more: Partial<Decision>) => { const d = made.find((one) => one.id === id)!; return d.how ? undefined : Object.assign(d, more) },
     stands: (id: string, until: string) => Object.assign(made.find((d) => d.id === id)!, { still: until }),
@@ -943,6 +943,31 @@ describe('a question that nobody answered', () => {
     const asked = it_.weighed.length
     expect(await think!.stillWaits('d1', 1000)).toBe(false)
     expect(it_.weighed).toHaveLength(asked)
+  })
+
+  // They heard it, went to the agent and answered there: for two minutes nobody looked, and a tap asked them once more (chiefTalk.e2e.ts, 2026-12-30).
+  it('is asked about right before it is said also where they have just heard it, and by itself as soon as that talk is over', async () => {
+    const typed = kept({ lead: [[-9, 'person', 'Go'], [0, 'agent', ask], [3, 'person', 'fine by me'], [4, 'tool', 'Bash: ls']] }), still = () => '{"is": "answered", "message": 3, "option": 0}'
+    const it_ = open(typed, { looks, still })
+    await it_.turn(1)
+    it_.busy.add('d1')
+    it_.go(4)
+    expect(await think!.stillWaits('d1', 1000)).toBe(false)
+    expect(it_.made[0]).toMatchObject({ how: 'typed', call: 0 })
+    await think!.close()
+
+    vi.useFakeTimers({ now: START + MINUTE })
+    const at = clock(typed, START), live_ = open(typed, { ...live, reader: at.reader, looks, still })
+    at.go(START + MINUTE)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(live_.made).toHaveLength(1)
+    live_.busy.add('d1')
+    at.go(START + 4 * MINUTE)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(live_.made[0]!.how).toBeUndefined()
+    live_.busy.clear()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(live_.made[0]).toMatchObject({ how: 'typed', call: 0 })
   })
 
   it('counts what is known already when the check is late', async () => {

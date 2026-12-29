@@ -1882,3 +1882,14 @@ describe('an answer that comes while Chief still says the one before it', () => 
     expect([tried, devices.pieces.length]).toEqual([1, from])
   })
 })
+
+it('what they were asked is theirs to hear and answer for as long as the talk is on, and at another Pro, and no longer', async () => {
+  const [d] = await there('Beta')
+  talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+  expect(decisions.busy(d!.id)).toBe(true)
+  talk.line({ over: 'lost' })
+  expect(decisions.busy(d!.id)).toBe(true)
+  talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+  talk.line({ over: 'silence' })
+  expect(decisions.busy(d!.id)).toBe(false)
+})

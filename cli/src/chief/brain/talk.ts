@@ -189,7 +189,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     letGo()
     talk.endedAt = talk.now()
     talk.isFaded = how === 'silence'
-    if (!goesOn) talk.queue = []
+    if (!goesOn) {
+      talk.queue = []
+      talk.decisions.put()
+    }
     talk.opening.poke()
   }
 

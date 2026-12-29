@@ -162,6 +162,11 @@ describe('what no longer waits, with no model', () => {
     expect(decisions.better(beta.id, { spoken: 'Open it?' })).toMatchObject({ spoken: 'Open it?', pick: beta.pick })
     expect(decisions.get(beta.id)).not.toHaveProperty('yes')
     decisions.put(beta.id)
+    // Nobody changes it under them; but whether it still waits is known before it is said once more, and once the talk is over it is as before.
+    expect([decisions.busy(beta.id), decisions.busy(beta.id, true)]).toEqual([true, false])
+    decisions.put()
+    expect(decisions.busy(beta.id)).toBe(false)
+    decisions.put(beta.id)
     expect(decisions.better(beta.id, { spoken: 'Shall we?', pick: 0, why: 'They always do.', beside: 16 })).toMatchObject({ spoken: 'Open it?', pick: 0, why: 'They always do.', beside: 16 })
     // Another computer, and a start, have it so.
     decisions.stop()

@@ -74,7 +74,8 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
     const d = decisions.get(id)
     if (!d || !isOpen(d)) weighed.delete(key)
     // Without an answer it stays open, and is asked again: never closed for want of one.
-    else if (timed && (w.again || !isAsked)) weigh(id, agent, false)
+    // Once they are done with it, at once: they may have answered it at the keyboard right after they heard it.
+    else if (timed && (w.again || !isAsked)) weigh(id, agent, !isAsked && decisions.busy(id) && !decisions.busy(id, true))
   }
 
   /** Asks whether [id] still waits, with all that was said in the conversation of [agent] since, part by part. False: ask
@@ -85,7 +86,7 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
     for (;;) {
       const d = decisions.get(id)
       if (!d || !isOpen(d)) return true
-      if (decisions.busy(id)) return false
+      if (decisions.busy(id, isFresh)) return false
       const message = d.agent === agent ? d.message : d.also?.find((a) => a.agent === agent)?.message
       if (!message) return true
       const said = (await writtenSince(reader, agent, message, isFresh)).filter((m) => m.from !== 'tool' && m.from !== 'harness')
@@ -141,7 +142,7 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
       if (!read) return 'unknown'
       if (!isOpen(decisions.get(id) ?? d)) return 'over'
       // They hear it or answer it at this moment: asked again once they are done.
-      if (decisions.busy(id)) return 'unknown'
+      if (decisions.busy(id, isTheirs)) return 'unknown'
       if (still.is === 'open') {
         decisions.stands(id, newest.at)
         return 'open'
