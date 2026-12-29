@@ -83,7 +83,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
             book.wrote?.()
           },
         }),
-        past: openPast({ book, reader, decisions, access: model, log, trace }),
+        past: openPast({ book, reader, decisions, access: model, log, trace, pace: write.pace }),
       }
     }).catch((error: unknown) => log(`think: it could not be ${on ? 'opened' : 'closed'} (${errorKind(error)})`))
   }

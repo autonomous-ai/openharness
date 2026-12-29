@@ -120,7 +120,7 @@ export function openTrace(folder: string, log: Log, limits: Partial<StoreLimits>
   }
   const teller = openTeller(folder), pace = openPace(folder, log, now)
   return Object.assign(trace as Trace, {
-    words: teller.words,
+    words: teller.words, pace: pace.is,
     async close() { closed = true; teller.close(); pace.close(); while (writing) await writing },
   })
 }

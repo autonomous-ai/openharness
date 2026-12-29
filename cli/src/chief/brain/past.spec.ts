@@ -10,9 +10,9 @@ import { createReader } from '../listen/reader.js'
 import { Book } from '../shared/book.js'
 import type { Decision, Reader, Step, Trace } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
-import { AT_ONCE, leaves, openPast, PASS, pastId, type Past } from './past.js'
+import { AT_ONCE, ENOUGH, leaves, LOOKED_MOST, openPast, PASS, pastId, type Past } from './past.js'
 import { prompt } from './prompts.js'
-import { holdLooks, type LookAccess } from './reason.js'
+import { holdLooks, reason, underWay, type LookAccess } from './reason.js'
 import { known, nearest } from './recall.js'
 
 /**
@@ -38,6 +38,8 @@ let most: number
 let isHeld: boolean
 let says: (system: string, text: string) => string | number
 let steps: Array<Partial<Step>>
+/** How fast the model is, by the one measure there is of it (watch/pace.ts). */
+let pace: ReturnType<NonNullable<Trace['pace']>>
 let logs: string[]
 let changed: Decision[]
 
@@ -68,6 +70,7 @@ beforeEach(async () => {
   logs = []
   changed = []
   most = 0
+  pace = 'usual'
   isHeld = false
   says = reads
   server = createServer((request, response) => {
@@ -133,7 +136,7 @@ function month(answer = (part: number) => `way ${part % 2 ? 'one' : 'two'}, beca
 }
 
 const trace: Trace = Object.assign((step: Partial<Step>) => { steps.push(step); return 's' }, {}) as Trace
-async function start({ againMs }: { againMs?: number } = {}): Promise<void> {
+async function start({ againMs, quietMs = 1 }: { againMs?: number; quietMs?: number } = {}): Promise<void> {
   const book = new Book(folder)
   reader = await createReader({ folder, log: (line) => logs.push(line) }, {
     where: { port: 1, dataDir: folder, machineId: 'here' },
@@ -144,7 +147,7 @@ async function start({ againMs }: { againMs?: number } = {}): Promise<void> {
   })
   decisions = await openDecisions({ book, reader, model: 'm', log: (line) => logs.push(line), now: () => NOW, changed: (now) => changed.push(now) })
   await until(() => { expect(reader!.machines().filter(({ reachable }) => reachable)).toHaveLength([here, other].filter(({ isOn }) => isOn).length) })
-  past = openPast({ book, reader, decisions, access, log: (line) => logs.push(line), trace, now: () => NOW, ...(againMs !== undefined && { againMs }) })
+  past = openPast({ book, reader, decisions, access, log: (line) => logs.push(line), trace, pace: () => pace, now: () => NOW, quietMs, ...(againMs !== undefined && { againMs }) })
 }
 async function stop(): Promise<void> {
   await past?.close()
@@ -153,6 +156,7 @@ async function stop(): Promise<void> {
   past = decisions = reader = undefined
 }
 const partOf = (d: Decision): number => Number(/part (\d+)/.exec(d.question)![1])
+const kept = (): { looked: number; of: number; isOver?: true } => JSON.parse(readFileSync(join(folder, 'past.json'), 'utf8')) as { looked: number; of: number }
 const parts = (): number[] => decisions!.past().sort((a, b) => b.t.localeCompare(a.t)).map(partOf)
 
 describe('Chief\'s first day', () => {
@@ -253,7 +257,7 @@ describe('Chief\'s first day', () => {
     expect(decisions!.all()).toHaveLength(1)
   })
 
-  it('has two asked at once at most, and none while the person talks', async () => {
+  it('has two asked at once at most while the model is as fast as ever, and none while the person speaks', async () => {
     month()
     isHeld = true
     const free = holdLooks()
@@ -272,6 +276,97 @@ describe('Chief\'s first day', () => {
     expect([most, AT_ONCE]).toEqual([2, 2])
   })
 
+  it('has one at a time while nobody can tell how fast the model is, and none while it is slow or does not answer', async () => {
+    const theirs = month()
+    isHeld = true
+    pace = undefined
+    await start({ againMs: 20 })
+    // Every one of these is a while in which a second could have begun.
+    for (let i = 0; i < 6; i++) { await until(() => { expect(waiting).toHaveLength(1) }); await new Promise((done) => setTimeout(done, 10)); waiting[0]!.answer() }
+    expect(most).toBe(1)
+    pace = 'slow'
+    isHeld = false
+    await until(() => { for (const one of waiting) one.answer(); expect(logs.join('\n')).toContain('goes on later, as the model is slow') })
+    const before = asked.length, read = here.asked('session_tail').length
+    await new Promise((done) => setTimeout(done, 80))
+    pace = 'silent'
+    await new Promise((done) => setTimeout(done, 80))
+    // Nor is anything read for it meanwhile, however often it looks whether it may go on.
+    expect([asked.length, here.asked('session_tail').length]).toEqual([before, read])
+    expect(kept()).toMatchObject({ of: 13 })
+    expect(kept().looked).toBeLessThan(13)
+    pace = 'usual'
+    await isOver()
+    expect(parts()).toEqual(theirs)
+    expect(new Set(firsts()).size).toBe(firsts().length)
+  })
+
+  it('begins none while a look, a talk or Think is under way, and goes on after it', async () => {
+    const theirs = month(), over = underWay()
+    await start({ quietMs: 20 })
+    await new Promise((done) => setTimeout(done, 120))
+    expect(asked).toEqual([])
+    // Think is over, and a look at an agent begins.
+    isHeld = true
+    const look = reason({ system: 'look', text: 'an agent stopped', access, thinking: 1_024, maxTokens: 1_500, timeoutMs: 5_000 })
+    over()
+    await new Promise((done) => setTimeout(done, 120))
+    expect(asked.map(({ system }) => system)).toEqual(['look'])
+    isHeld = false
+    waiting[0]!.answer()
+    await look
+    await isOver()
+    expect(parts()).toEqual(theirs)
+  })
+
+  it('stops once the pick has enough to go by, with the newest, and counts what Chief has seen them decide since', async () => {
+    month()
+    // All but five of what is enough was decided while Chief was there. One waits, and one was answered in a way nobody knows.
+    const book = new Book(folder)
+    const own = { kind: 'ship', agent: 'x', machine: 'here', message: 1, question: 'Now?', options: ['Yes', 'No'], facts: [], spoken: 'Now?', pick: 0, why: 'w', by: 'm', t: new Date(NOW - DAY).toISOString() }
+    for (let n = 1; n <= ENOUGH - 5; n++) book.write('decisions', { ...own, id: `d${n}-aaa`, call: 1, words: 'no', how: 'said', called: new Date(NOW - DAY + 1).toISOString() })
+    book.write('decisions', { ...own, id: 'd98-aaa' })
+    book.write('decisions', { ...own, id: 'd99-aaa', how: 'typed', words: 'hm', called: new Date(NOW - DAY + 1).toISOString() })
+    await start()
+    await isOver()
+    expect(parts()).toEqual([12, 11, 10, 9, 8])
+    // And the one between them that chose neither. Nothing was asked that could not have been wanted.
+    expect(firsts()).toHaveLength(6)
+    expect(steps.map(({ title }) => title)).toEqual(['Looked back: 5 calls you made before'])
+  })
+
+  it('looks at so many answers at most, whatever it found in them', async () => {
+    month()
+    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: PASS, since: new Date(NOW - 30 * DAY).toISOString(), until: new Date(NOW).toISOString(), looked: LOOKED_MOST - 3, machines: {} }))
+    await start()
+    await isOver()
+    expect(parts()).toEqual([12, 11, 10])
+    expect(kept()).toMatchObject({ looked: LOOKED_MOST, of: LOOKED_MOST })
+  })
+
+  it('says how far it is, and that it is done, in numbers alone', async () => {
+    month()
+    isHeld = true
+    pace = undefined
+    await start()
+    await until(() => { expect(waiting).toHaveLength(1) })
+    expect(kept()).toMatchObject({ looked: 0, of: 13 })
+    isHeld = false
+    waiting[0]!.answer()
+    await isOver()
+    expect(kept()).toMatchObject({ looked: 13, of: 13, isOver: true })
+    expect(readFileSync(join(folder, 'past.json'), 'utf8')).not.toMatch(/canary|part|way/i)
+  })
+
+  it('goes on later when the model fails, and leaves out only the answer that it fails at each time', async () => {
+    const theirs = month()
+    says = (system, text) => (/Part 7 is/.test(text) ? 500 : reads(system, text))
+    await start({ againMs: 5 })
+    await isOver()
+    expect(parts()).toEqual(theirs.filter((part) => part !== 7))
+    expect(firsts().filter((text) => text.includes('Part 7 is'))).toHaveLength(3)
+  })
+
   it('waits for a model that is out of reach, and for a computer that is off, and loses nothing by either', async () => {
     const theirs = month()
     other.isOn = false
@@ -280,7 +375,7 @@ describe('Chief\'s first day', () => {
     says = (system, text) => (down-- > 0 ? 401 : reads(system, text))
     await start({ againMs: 20 })
     await until(() => { expect(parts()).toEqual(theirs.filter((part) => ![4, 6, 9, 11].includes(part))) })
-    expect(logs.filter((line) => line.includes('goes on later'))).toEqual(['[chief] past: it goes on later, as the model or a computer is out of reach'])
+    expect(logs.filter((line) => line.includes('goes on later'))).toEqual(['[chief] past: it goes on later, as the model is slow or out of reach, or a computer is'])
     other.isOn = true
     await isOver()
     expect(parts()).toEqual(theirs)

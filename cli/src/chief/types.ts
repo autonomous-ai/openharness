@@ -386,6 +386,8 @@ export type Trace = ((step: (Omit<Step, 'id' | 'at'> & { at?: string; id?: undef
   /** As a call to the model begins for [step] ([run]: which of a look's three, from 0): takes all it has thought and written so
    *  far, each time there is more, for whoever watches this moment. Undefined when nobody does. */
   words?: (step: string, run?: number) => ((soFar: string) => void) | undefined
+  /** How fast the model is now, by all that was asked of it (watch/pace.ts). Undefined while there is too little to tell by. */
+  pace?: () => 'usual' | 'slow' | 'silent' | undefined
 }
 
 /**

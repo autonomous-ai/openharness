@@ -25,7 +25,7 @@ import { openLookBook, type KeptLook } from './lookBook.js'
 import { handles } from './names.js'
 import type { Notes } from './notes.js'
 import { freshPage, projects, sectionsOn, stamp } from './page.js'
-import { untilFree, whenHeld } from './reason.js'
+import { underWay, untilFree, whenHeld } from './reason.js'
 import { SessionFailed, type Session } from './session.js'
 import { checkText, hadToCheck, openMemory, readCover, type Cover } from './unseen.js'
 import type { Tongue } from './heard.js'
@@ -945,14 +945,18 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     try { return await mine } finally { running = undefined }
   }
 
+  /** What is behind it waits from when it is due until it has thought (reason.ts). */
+  let due: (() => void) | undefined
+  const letGo = (): void => { due?.(); due = undefined }
   const schedule = () => {
     if (!timed || stop.signal.aborted || timer || running || !ready(reader.agents()).length) return
+    due ??= underWay()
     const wait = failures ? Math.min(NEWS_MS * 2 ** failures, LONGEST_WAIT_MS) : NEWS_MS
     timer = setTimeout(() => {
       timer = undefined
       alone(once).catch((error: unknown) => {
         if (!stop.signal.aborted) log(`[chief] think: no answer (${error instanceof SessionFailed ? error.kind : errorKind(error)}), told again later`)
-      }).finally(schedule)
+      }).finally(() => { letGo(); schedule() })
     }, Math.max(0, lastNews + wait - now()))
   }
 
@@ -997,6 +1001,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       unfollow()
       clearInterval(again)
       clearTimeout(timer)
+      letGo()
       await Promise.all([running?.catch(() => {}), better.done(), waits.close(), ...[...looks.values()].map((l) => l.done)])
       book?.close()
     },

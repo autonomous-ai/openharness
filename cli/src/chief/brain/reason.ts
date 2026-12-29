@@ -37,6 +37,8 @@ export interface Reasoned {
   first?: boolean
   /** The person waits for it: it begins at once, whoever is in the line. */
   theirs?: boolean
+  /** Behind all else that Chief asks of the model: it begins once nothing of that was under way, or waited, for so many ms. */
+  behind?: number
   /** Told all it has thought and written so far, for someone who watches: the answer is asked for in pieces then. */
   onWords?: (soFar: string) => void
 }
@@ -56,6 +58,11 @@ const waiting: Call[] = []
 const running = new Set<Call>()
 let holds = 0
 let whenFree: Array<() => void> = []
+/** Turns of Think's session that are due or under way ([underWay]). */
+let others = 0
+/** Nothing but what is behind was under way, or waited, for as long as that asks for. */
+let isQuiet = false
+let quieting: NodeJS.Timeout | undefined
 
 /** One call. Rejects with LookFailed. */
 export function reason(asked: Reasoned): Promise<Reasoning> {
@@ -66,6 +73,7 @@ export function reason(asked: Reasoned): Promise<Reasoning> {
       if (at < 0) return
       waiting.splice(at, 1)
       reject(new LookFailed('cancelled'))
+      begin()
     }
     // Some signals live as long as Chief: what is left on one keeps all that the call was told.
     const over = (): void => asked.signal?.removeEventListener('abort', cancel)
@@ -83,6 +91,7 @@ export function reason(asked: Reasoned): Promise<Reasoning> {
 export function holdLooks(): () => void {
   if (++holds === 1) for (const stop of [...heldUp]) stop()
   for (const call of running) if (!call.theirs) { call.isBack = true; call.stop!.abort() }
+  begin()
   let held = true
   return () => {
     if (!held) return
@@ -102,6 +111,20 @@ export function whenHeld(stop: () => void): () => void {
 /** Resolves once nobody holds the looks; undefined when nobody does. For Think's session, which is not in the line. */
 export const untilFree = (): Promise<void> | undefined => (holds === 0 ? undefined : new Promise((go) => { whenFree.push(go) }))
 
+/** Think's session, which is not in the line, is due or asks the model: what is behind does not begin until what this returns is
+ *  called. A talk holds the looks from its first word to its last, and what is behind them with them. */
+export function underWay(): () => void {
+  others++
+  begin()
+  let is = true
+  return () => {
+    if (!is) return
+    is = false
+    others--
+    begin()
+  }
+}
+
 function line(call: Call, first: boolean): void {
   const at = first ? waiting.findIndex((one) => !one.first) : -1
   waiting.splice(at < 0 ? waiting.length : at, 0, call)
@@ -109,12 +132,18 @@ function line(call: Call, first: boolean): void {
 
 function begin(): void {
   for (;;) {
-    // Theirs runs beside the looks, and takes no place of one.
-    const looks = [...running].filter((call) => !call.theirs).length
-    const at = waiting.findIndex((call) => call.theirs || (holds === 0 && looks < AT_ONCE))
-    if (at < 0) return
+    // Theirs runs beside the looks, and takes no place of one. Nor does what is behind them.
+    const looks = [...running].filter((call) => !call.theirs && call.behind === undefined).length
+    const at = waiting.findIndex((call) => call.theirs || (holds === 0 && looks < AT_ONCE && call.behind === undefined))
+    if (at < 0) break
     void run(waiting.splice(at, 1)[0])
   }
+  if (holds || others || [...waiting, ...running].some((call) => call.behind === undefined)) {
+    clearTimeout(quieting)
+    quieting = undefined
+    isQuiet = false
+  } else if (isQuiet) for (const call of waiting.splice(0)) void run(call)
+  else if (waiting.length) quieting ??= setTimeout(() => { quieting = undefined; isQuiet = true; begin() }, waiting[0]!.behind).unref()
 }
 
 async function run(call: Call): Promise<void> {

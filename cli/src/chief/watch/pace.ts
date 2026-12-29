@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { atomicWriteJson } from '../../lib/secureState.js'
-import type { Log, Step } from '../types.js'
+import type { Log, Step, Trace } from '../types.js'
 
 /** `slow`: [now] and [usual] are ms, to the first word of an answer to the person, or of a whole call. `silent`: none of the last calls was answered. */
 export type Pace = { is: 'slow'; since: string; what: 'first' | 'whole'; now: number; usual: number } | { is: 'silent'; since: string }
@@ -37,7 +37,7 @@ export const paceFile = (folder: string): string => join(folder, 'pace.json')
 /** 0.5, 4, 12. */
 export const secondsOf = (ms: number): string => String(ms < 9_950 ? Math.round(ms / 100) / 10 : Math.round(ms / 1_000))
 
-export function openPace(folder: string, log: Log, now: () => number = Date.now): { step(id: string, step: Partial<Step>): void; close(): void } {
+export function openPace(folder: string, log: Log, now: () => number = Date.now): { step(id: string, step: Partial<Step>): void; is: NonNullable<Trace['pace']>; close(): void } {
   let calls: Call[] = []
   let pace: Pace | null = null
   /** Those without an answer since the last that had one: when each began, and its step. */
@@ -55,14 +55,20 @@ export function openPace(folder: string, log: Log, now: () => number = Date.now)
     try { atomicWriteJson(paceFile(folder), { pace, calls }, 'cache', { mode: 0o600 }) } catch { /* the page then does not say it, and the log does */ }
   }
 
-  /** How it is from the last ten, or null for as ever. */
-  const slow = (): Pace | null => {
+  const of = (kind: string, value: (call: Call) => number | undefined, from: Call[]): number[] => from.filter((call) => call.kind === kind).flatMap((call) => value(call) ?? [])
+  /** The last ten, what is usual, and how many times that the ten took. Null while there is too little to tell by. */
+  const against = (): { last: Call[]; usual: Call[]; times: number } | null => {
     const last = calls.filter((call) => call.at > now() - NOW_MS).slice(-LAST)
     if (last.length < LAST) return null
     const usual = calls.filter((call) => !call.slow && !last.includes(call))
-    const of = (kind: string, value: (call: Call) => number | undefined, from: Call[]): number[] => from.filter((call) => call.kind === kind).flatMap((call) => value(call) ?? [])
     const times = last.flatMap((call) => { const before = of(call.kind, (one) => one.per, usual); return before.length < ENOUGH ? [] : [call.per / middle(before)] })
-    if (times.length <= LAST / 2 || middle(times) < (pace?.is === 'slow' ? WELL : SLOW)) return null
+    return times.length <= LAST / 2 ? null : { last, usual, times: middle(times) }
+  }
+  /** How it is from the last ten, or null for as ever. */
+  const slow = (): Pace | null => {
+    const found = against()
+    if (!found || found.times < (pace?.is === 'slow' ? WELL : SLOW)) return null
+    const { last, usual } = found
     const since = pace?.is === 'slow' ? pace.since : new Date(last[0]!.at).toISOString()
     // The person's own wait is what they know. Without one, the kind of call there were most of.
     // The newest few, not all ten: as it begins half of those are from before.
@@ -118,6 +124,7 @@ export function openPace(folder: string, log: Log, now: () => number = Date.now)
       calls = calls.filter((call) => call.at > now() - DAY_MS).reverse().filter((call) => { const n = (count.get(call.kind) ?? 0) + 1; count.set(call.kind, n); return n <= KEPT }).reverse()
       judge()
     },
+    is: () => pace?.is ?? (against() ? 'usual' : undefined),
     close() { clearInterval(timer); write() },
   }
 }

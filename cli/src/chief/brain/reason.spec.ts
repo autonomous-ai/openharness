@@ -2,7 +2,7 @@ import { getEventListeners } from 'node:events'
 import { createServer, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AT_ONCE, holdLooks, LookFailed, reason, untilFree, type Reasoned } from './reason.js'
+import { AT_ONCE, holdLooks, LookFailed, reason, underWay, untilFree, type Reasoned } from './reason.js'
 
 /** A model that answers when it is told to. What was stopped is closed on its side too. */
 let server: Server
@@ -173,6 +173,86 @@ it('runs so many at once, those first that are, and theirs beside them all', asy
   answer('theirs')
   expect(await theirs).toBe('about theirs')
   expect(await many[0]).toBe('about agent 0')
+})
+
+describe('what is behind all the others', () => {
+  const QUIET = 40
+  const behind = (text: string, more: Partial<Reasoned> = {}): Promise<string> => look(text, { behind: QUIET, ...more })
+  const quiet = (ms = QUIET * 3): Promise<void> => new Promise((done) => setTimeout(done, ms))
+
+  it('begins once nothing else was under way for a while, and then goes on without a wait', async () => {
+    const site = look('site')
+    await until(() => open.length === 1)
+    const past = behind('past')
+    await quiet()
+    expect(asked).toEqual(['site'])
+    answer('site')
+    await site
+    // Another look comes a moment after: that moment was no quiet.
+    await settle()
+    const docs = look('docs')
+    await quiet()
+    expect(asked).toEqual(['site', 'docs'])
+    answer('docs')
+    await docs
+    await settle()
+    expect(asked).toHaveLength(2)
+    await until(() => open.length === 1)
+    answer('past')
+    await past
+    void behind('and the next')
+    await settle()
+    expect(asked.slice(2)).toEqual(['past', 'and the next'])
+  })
+
+  it('waits for what waits, and takes no place of a look', async () => {
+    void behind('past'); void behind('past too')
+    await until(() => open.length === 2)
+    const many = Array.from({ length: AT_ONCE + 1 }, (_, i) => look(`agent ${i}`))
+    for (const one of many) one.catch(() => {})
+    // All the places there are, beside those two.
+    await until(() => open.length === AT_ONCE + 2)
+    void behind('one more')
+    for (let i = 0; i < AT_ONCE; i++) answer(`agent ${i}`)
+    await until(() => asked.includes(`agent ${AT_ONCE}`))
+    await quiet()
+    expect(asked).not.toContain('one more')
+    answer(`agent ${AT_ONCE}`)
+    await until(() => asked.includes('one more'))
+  })
+
+  it('does not begin while they talk or Think is due, and is stopped when they speak', async () => {
+    const [talk, think] = [underWay(), underWay()]
+    void behind('past')
+    await quiet()
+    talk(); talk()
+    await quiet()
+    // One of the two is still there, and what is over is over once.
+    expect(asked).toEqual([])
+    think()
+    await until(() => open.length === 1)
+    const free = hold()
+    await until(() => open.length === 0)
+    free()
+    await settle()
+    expect(asked).toEqual(['past'])
+    await until(() => open.length === 1)
+    expect(asked).toEqual(['past', 'past'])
+  })
+
+  it('begins also when what was before it is given up', async () => {
+    const free = hold(), stop = new AbortController()
+    void look('site', { signal: stop.signal })
+    void behind('past')
+    free()
+    await until(() => open.length === 1)
+    const again = hold()
+    await until(() => open.length === 0)
+    stop.abort()
+    again()
+    await until(() => asked.at(-1) === 'past')
+    expect(asked).toEqual(['site', 'past'])
+  })
 })
 
 it('leaves nothing on a signal that lives as long as Chief', async () => {
