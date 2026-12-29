@@ -175,6 +175,30 @@ describe('what waits', () => {
     expect(asked).toEqual([])
   })
 
+  it('and what else waits is told by topic, or brought when it is one', async () => {
+    const all = await there('Welcome script', 'Guide structure', 'Cadence image', 'Lamp arm')
+    talk.line({ touch: 'next', decision: all[3].id })
+    await pass(50)
+    expect(await say('what else is waiting')).toBe('Three more: the welcome script, the guide structure and the cadence image.')
+    expect(await say('the cadence image')).toBe(all[2].spoken)
+    await say('yes')
+    decisions.close(all[0].id, 'moved_on')
+    talk.line({ touch: 'next', decision: all[3].id })
+    await pass(50)
+    expect(await say('and the other one?')).toBe(all[1].spoken)
+    expect(asked).toEqual([])
+  })
+
+  it('and what Chief would do is its pick and why, as they were written, and "do that" sends it', async () => {
+    const password = waits('Lamp password', { options: ['Add it tonight', 'Wait for them'], pick: 0, why: 'Only you have the password', yes: undefined, no: undefined })
+    talk.line({ touch: 'next', decision: password.id })
+    await pass(50)
+    expect(await say('what do you think?')).toBe("I'd add it tonight. Only you have the password.")
+    expect(await say('okay do that')).toMatch(WENT)
+    expect(devices.sends[0].text).toMatch(/^Add it tonight\n/)
+    expect(asked).toEqual([])
+  })
+
   it('and the rest is put off until tomorrow, once they said yes to how many', async () => {
     const all = await there('Camera prices', 'Lamp arms', 'Shop colours', 'Launch mails')
     talk.line({ touch: 'talk' })
@@ -233,5 +257,31 @@ describe('the talk', () => {
     expect(devices.sends).toMatchObject([{ agentId: camera.agent, text: expect.stringMatching(/^Yes, do it\n/) }])
     // What they had picked comes there too.
     expect(said).toContain(lamp.spoken)
+  })
+
+  it('is what was said last, at whichever computer, however far apart their clocks are: a yes is never to the question before it', async () => {
+    const [camera, lamp] = await there('Camera prices', 'Lamp arms')
+    const late = () => Date.now() - 5 * 60_000, here = new Book(dir), other = new Book(folder('bbbbbbbb'), late)
+    const give = (from: Book, to: Book): void => { from.readOn(); to.readOn(); const had = to.have(); to.take(from.after(had, 1e6).lines, had) }
+    const session: Session = { ask: async () => ({ text: '', tokens: 1, run: { out: '', ms: 1 } }), close: async () => {} }
+    // Here they are asked of the lamp.
+    talk.line({ touch: 'next', decision: lamp.id })
+    await pass(50)
+    talk.line({ over: 'silence' })
+    // Then, at a computer whose clock is five minutes behind, of the camera.
+    give(here, other)
+    const laptop = new FakeDevices()
+    const second = openTalk({ book: other, now: late, reader, decisions, notes: await openNotes({ book: other, log: () => {} }), delivery: openDelivery({ reader, decisions, devices: laptop }), devices: laptop, session, log: () => {} })
+    await pass(60_000)
+    second.line({ touch: 'next', decision: camera.id })
+    await pass(50)
+    expect(laptop.clips.at(-1)?.text).toBe(camera.spoken)
+    second.line({ over: 'elsewhere' })
+    give(other, here)
+    talk.shared()
+    talk.line({ touch: 'talk' })
+    await say('yes')
+    expect(devices.sends.map(({ agentId }) => agentId)).toEqual([camera.agent])
+    await second.close()
   })
 })

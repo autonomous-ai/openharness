@@ -81,6 +81,68 @@ describe('Deepgram live', () => {
     live.close()
   })
 
+  describe('the words it is told to expect', () => {
+    const configured = () => fake.texts().filter((frame) => (frame as { type: string }).type === 'Configure').map((frame) => (frame as { keyterms: string[] }).keyterms)
+    const says = (frame: object) => fake.peer!.send(JSON.stringify(frame))
+
+    it('reach it once it is open, and are counted once it holds them', async () => {
+      const { rec, live } = await opened()
+      live.expect(['Camera prices', 'lamp arm'])
+      await fake.until(() => configured().length === 1)
+      expect(fake.texts()).toEqual([{ type: 'Configure', keyterms: ['Camera prices', 'lamp arm'] }])
+      expect(live.expected).toBe(0)
+      says({ type: 'ConfigureSuccess', request_id: 'r', keyterms: ['Camera prices', 'lamp arm'] })
+      fake.results({ text: 'now' })
+      await rec.until('result')
+      expect(live.expected).toBe(2)
+      live.close()
+      live.expect(['late'])
+      expect(configured()).toHaveLength(1)
+    })
+
+    it('are half as many where they were more than it takes, until it takes them', async () => {
+      const { rec, live } = await opened()
+      live.expect(['a1', 'b2', 'c3', 'd4', 'e5'])
+      for (const n of [2, 3]) {
+        await fake.until(() => configured().length === n - 1)
+        says({ type: 'ConfigureFailure', request_id: 'r', code: 'CONFIGURE_KEYTERM_LIMIT_EXCEEDED', description: 'x' })
+        await fake.until(() => configured().length === n)
+      }
+      expect(configured().slice(1)).toEqual([['a1', 'b2'], ['a1']])
+      // One alone is too much for it, or it takes none at all: the words are heard as they always were.
+      says({ type: 'ConfigureFailure', request_id: 'r', code: 'CONFIGURE_KEYTERM_LIMIT_EXCEEDED', description: 'x' })
+      fake.results({ text: 'now' })
+      await rec.until('result')
+      expect([configured().length, live.expected]).toEqual([3, 0])
+      expect(rec.of('failed')).toEqual([])
+      live.close()
+    })
+
+    it('refused for any other reason are asked for no more', async () => {
+      const { rec, live } = await opened()
+      live.expect(['a1', 'b2'])
+      await fake.until(() => configured().length === 1)
+      says({ type: 'ConfigureFailure', request_id: 'r', code: 'CONFIGURE_INTERNAL_ERROR', description: 'x' })
+      fake.results({ text: 'now' })
+      await rec.until('result')
+      expect([configured().length, live.expected, rec.of('failed')]).toEqual([1, 0, []])
+      live.close()
+    })
+  })
+
+  it('says which words Deepgram doubts, as they stand in the text, with each answer and at the end', async () => {
+    const { rec, live } = await opened()
+    live.send(Buffer.alloc(64_000))
+    const word = (punctuated: string, confidence: unknown) => ({ word: punctuated.toLowerCase(), punctuated_word: punctuated, confidence, start: 0, end: 0.5 })
+    fake.results({ text: 'Trouble music on block.', isFinal: true, duration: 1, words: [word('Trouble', 0.41), word('music', 0.98), word('on', 0.65), word('block.', 0.3)] })
+    fake.results({ text: 'Yes, keep it.', isFinal: true, start: 1, duration: 0.5, words: [word('Yes,', 0.99), word('keep', 0.97), word('it.', undefined)] })
+    await rec.until('result', 2)
+    expect(rec.of('result').map(({ result }) => result.unsure)).toEqual([['Trouble', 'block'], undefined])
+    live.finalize()
+    fake.results({ text: 'Lamp', isFinal: true, fromFinalize: true, start: 1.5, duration: 0.5, words: [{ word: 'lamp', confidence: 0.2 }] })
+    expect((await rec.until('done')).done).toMatchObject({ text: 'Trouble music on block. Yes, keep it. Lamp', unsure: ['Trouble', 'block', 'lamp'] })
+  })
+
   it('sends KeepAlive every 5 s until the first audio, and none after', async () => {
     const { live } = await opened()
     vi.advanceTimersByTime(KEEPALIVE_MS)

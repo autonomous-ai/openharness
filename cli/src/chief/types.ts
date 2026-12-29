@@ -277,6 +277,8 @@ export interface Decision {
   /** What a person would call it, in two to four words: its own among those that wait, and the same for as long as it does.
    *  Older ones have none: brain/list.ts names them. */
   topic?: string
+  /** Why it is theirs to decide, said when they ask why they are asked: one short sentence to them, as [why] is. */
+  because?: string
   /** The time today by which it has to be settled, ISO, where a message says one. Urgent only while its agent stands still. */
   due?: string
   /** Chief's own choice, written before the person answers: an index of [options]. */
@@ -284,6 +286,7 @@ export interface Decision {
   /** Which of [options] a bare yes, or a bare no, to the question in [spoken] takes. Left out when that names two ways. */
   yes?: number
   no?: number
+  /** Why it would pick that, said when they ask what it would do: one sentence to them ("you"), 90 letters at most (brain/sound.ts). */
   why: string
   /** Which model picked. */
   by: string

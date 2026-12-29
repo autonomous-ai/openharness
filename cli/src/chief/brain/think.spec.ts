@@ -300,7 +300,7 @@ describe('what two of three looks would bring', () => {
       await turn(0).catch(() => {})
       expect(made).toHaveLength(1)
       expect(made[0]).toMatchObject({
-        agent: 'shop', message: 2, kind: 'ship', question: yes.question, options: yes.options, spoken: yes.spoken, pick: 1, why: 'the sale matters more', facts: ['Is it tested? Yes, every test passes.'],
+        agent: 'shop', message: 2, kind: 'ship', question: yes.question, options: yes.options, spoken: yes.spoken, pick: 1, why: 'The sale matters more.', facts: ['Is it tested? Yes, every test passes.'],
       })
       await think!.close()
     }
@@ -331,6 +331,18 @@ describe('what two of three looks would bring', () => {
     // Two that say no need no third.
     const none = await rounds(late([no, no]))
     expect([none.asks.length, none.made.length]).toEqual([1, 0])
+  })
+
+  it('leaves one that writes no answer each time alone for longer and longer: an agent\'s words had it asked without end or pause', async () => {
+    vi.useFakeTimers({ now: START })
+    const asks: number[] = []
+    const { go } = open(kept({ shop }), { ...live, looks: () => { asks.push((Date.now() - START) / 1_000); return { answers: [], failed: ['unreadable', 'unreadable', 'unreadable'] } } })
+    await go(0)
+    await vi.advanceTimersByTimeAsync(10 * MINUTE)
+    // At once twice, then after 20 s, 40 s, 80 s and so on.
+    expect(asks.slice(0, 3)).toEqual([asks[0], asks[0], asks[0]])
+    expect(asks.slice(3, 6).map((at, i) => at - asks[i + 2]!)).toEqual([20, 40, 80])
+    expect(asks.length).toBeLessThan(10)
   })
 
   it('stops the look that can change nothing any more: the third once two agree, and of a second look the rest once one says no', async () => {
@@ -437,6 +449,80 @@ describe('what two of three looks would bring', () => {
   })
 
   // One price, asked for by two agents, stood there twice: each check between the two was cut off at 10 s (2026-12-29).
+  // They heard the same question again right after they had answered it (the lead, 2026-12-29).
+  describe('that another agent asks just as they answer it, or right after', () => {
+    const price = { ...yes, kind: 'design' as const, question: 'Which monthly price, 9 or 12?', options: ['9 dollars, as the plan says', '12 dollars, as the old site says'], spoken: 'The plan says nine dollars a month. The old site says twelve. Go with nine?', yes: 0, no: 1, facts: [] }
+    const theirs = { ...price, question: 'Is the monthly price nine or twelve dollars?', options: ['Twelve dollars a month', 'Nine dollars a month'], pick: 1 }
+    const wipe = { ...price, kind: 'delete' as const, question: 'Delete the old recordings?', options: ['Yes, delete them', 'No, keep them'], spoken: 'The disk is full. Delete the old recordings?' }
+    const two = (a: Answer, b: Answer) => (text: string) => (text.includes('=== pay') ? [b, b] : [a, a])
+    const asked = (first: Answer, second: Answer, more: Partial<ThinkOptions> = {}) => {
+      const given: Array<{ d: string; agent: string; option: string }> = []
+      const words = 'The plan says 9 dollars a month, the old site says 12, and the old recordings fill the disk. Which is it?'
+      const it = open(kept({ shop: [[-9, 'person', 'Build it'], [0, 'agent', words]], pay: [[-9, 'person', 'Go'], [5, 'agent', words]] }), { looks: two(first, second), check: () => same('d1'), give: async (d, side, option) => { given.push({ d: d.id, agent: side.agent, option }); return true }, ...more })
+      return { ...it, given, answer: (minute: number, words: string, call: number | null) => Object.assign(it.made[0]!, { how: 'said', words, call, called: new Date(START + minute * MINUTE).toISOString() }) }
+    }
+
+    it('gives it the answer they gave, and asks nothing', async () => {
+      const it = asked(price, theirs)
+      await it.turn(0)
+      it.answer(1, 'nine', 0)
+      await it.turn(5)
+      expect(it.checked[0]).toMatch(/Open already:\nnothing[^]*Answered by them in the last minutes:\nd1, of shop:\n\| Which monthly price, 9 or 12\?[^]*\| They said: nine/)
+      expect(it.given).toEqual([{ d: 'd1', agent: 'pay', option: 'Nine dollars a month' }])
+      expect(it.made).toHaveLength(1)
+      expect(it.steps.findLast((one) => one.kind === 'decision')).toMatchObject({ kind: 'decision', title: 'pay has the answer to d1 too: Which monthly price, 9 or 12?', decision: 'd1' })
+      expect(it.asked.at(-1)).toContain('which was not opened. pay has the answer to d1 too')
+    })
+
+    it('waits while they answer it, then gives it, or puts it with one that stays open', async () => {
+      for (const isAnswered of [true, false]) {
+        vi.useFakeTimers({ now: START })
+        const it = asked(price, theirs, live)
+        it.go(0)
+        await vi.advanceTimersByTimeAsync(10)
+        it.busy.add('d1')
+        vi.setSystemTime(START + 5 * MINUTE)
+        it.go(5)
+        await vi.advanceTimersByTimeAsync(20_000)
+        expect([it.made.length, it.given.length]).toEqual([1, 0])
+        if (isAnswered) it.answer(5, 'nine', 0)
+        it.busy.delete('d1')
+        await vi.advanceTimersByTimeAsync(2_000)
+        expect([it.made.length, it.given.length, it.made[0]!.also?.length ?? 0]).toEqual(isAnswered ? [1, 1, 0] : [1, 0, 1])
+        await think!.close()
+        vi.useRealTimers()
+      }
+    })
+
+    it('asks once more in a few words where it cannot be taken back, and in its own where code does not find the two alike', async () => {
+      const it = asked(wipe, { ...wipe, options: ['No, leave them', 'Yes, delete the recordings'], pick: 1 })
+      await it.turn(0)
+      it.answer(1, 'yes delete them', 0)
+      await it.turn(5)
+      expect(it.given).toEqual([])
+      expect(it.made[1]).toMatchObject({ agent: 'pay', spoken: 'pay asks the same as shop just did. The same answer there?', yes: 1 })
+      expect(it.made[1]!.facts[0]).toBe('What did they say to shop? "yes delete them"')
+      expect(it.made[1]!.no).toBeUndefined()
+      await think!.close()
+
+      for (const [second, minute, call] of [[wipe, 5, 0], [theirs, 12, 0], [theirs, 5, null]] as Array<[Answer, number, number | null]>) {
+        const other = asked(price, second)
+        await other.turn(0)
+        other.answer(1, 'nine', call)
+        await other.turn(minute)
+        expect(other.given).toEqual([])
+        expect(other.made[1]).toMatchObject({ agent: 'pay', spoken: second.spoken })
+        await think!.close()
+      }
+      // It did not take it: then it is asked for like any other.
+      const away = asked(price, theirs, { give: async () => false })
+      await away.turn(0)
+      away.answer(1, 'nine', 0)
+      await away.turn(5)
+      expect(away.made[1]).toMatchObject({ agent: 'pay', spoken: theirs.spoken })
+    })
+  })
+
   it('is one decision for two agents also when their checks give no answer at first, or a late one', async () => {
     const stands = (made: Decision[]) => made.filter((d) => d.how === undefined)
     const as = (text: string) => same(/Open already:\n(d\d)/.exec(text)?.[1] ?? '')
@@ -505,7 +591,7 @@ describe('what two of three looks would bring', () => {
     // No look is ever shown a past call.
     expect(other.looked.join('\n')).not.toMatch(/They chose|past call/)
     // None comes, or they answered first: the look's pick is the one on record.
-    expect((await picks(async () => undefined)).d).toMatchObject({ pick: 1, why: 'the sale matters more' })
+    expect((await picks(async () => undefined)).d).toMatchObject({ pick: 1, why: 'The sale matters more.' })
     const late = await picks(async () => ({ pick: 0, why: 'x', beside: 1 }), true)
     expect(late.d).toMatchObject({ pick: 1, how: 'typed' })
     expect(late.step!.code).toContain('They had answered it by then, so the look\'s pick stays on record.')
@@ -875,7 +961,7 @@ describe('for whoever watches', () => {
     expect(decision).toMatchObject({ title: 'Opened d1 for shop: Put it live tonight?', decision: 'd1', from: [look.id, check.id] })
     expect(decision.code).toEqual([
       '2 of 3 looks would bring it, so it is theirs to decide.', 'The check found nothing that covers it.', expect.stringMatching(/^It is said in the words of look [13]/),
-      'They hear, cheerful: "The checkout is ready. Put it live tonight?"', 'It is called "Checkout" in the list.', 'They can answer: Yes, tonight / No, after the sale', 'Chief would choose "No, after the sale": the sale matters more',
+      'They hear, cheerful: "The checkout is ready. Put it live tonight?"', 'It is called "Checkout" in the list.', 'They can answer: Yes, tonight / No, after the sale', 'If they ask why it is theirs: "It\'s your call, and the work depends on it."', 'Chief would choose "No, after the sale": "The sale matters more."',
     ])
     expect(story(steps, decision.id)).toEqual(expect.arrayContaining([message.title, look.title, check.title]))
     expect(thinks).toMatchObject({ title: 'Thought about shop and lead', from: [look.id, of('look', 'lead').id], in: asked[0], prompt: 'think', runs: [{ out: 'ok' }], code: ['Its session is new, so it was told the page and the rules again.'] })

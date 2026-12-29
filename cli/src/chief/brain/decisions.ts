@@ -48,6 +48,8 @@ export interface Decisions {
   /** One more agent waits on the same answer: the same decision, with new words that say so, and nothing is announced again.
    *  Undefined when it is not open, they are answering it now, or it has that agent already. */
   join(id: string, side: Side, spoken: string): Decision | undefined
+  /** One more agent asked the same a moment after they had answered it, and was given that answer (deliver.ts `too`). */
+  gaveToo(id: string, side: Side, sent: NonNullable<Decision['sent']>[number]): Decision | undefined
   /** It is said better, or picked better, a few seconds after it opened: never once it has an answer, and the words never while
    *  they have them in their ears. */
   better(id: string, more: Partial<Pick<Decision, 'spoken' | 'yes' | 'no' | 'pick' | 'why' | 'beside'>>): Decision | undefined
@@ -102,7 +104,7 @@ export function outweighs(b: Decision, a: Decision): boolean {
 /** No key or token is stored, whoever wrote the words it is in. */
 const clean = (d: Decision): Decision => ({
   ...d,
-  question: redact(d.question), ...(d.topic !== undefined && { topic: redact(d.topic) }), options: d.options.map(redact), facts: d.facts.map(redact), spoken: redact(d.spoken), why: redact(d.why),
+  question: redact(d.question), ...(d.topic !== undefined && { topic: redact(d.topic) }), options: d.options.map(redact), facts: d.facts.map(redact), spoken: redact(d.spoken), why: redact(d.why), ...(d.because !== undefined && { because: redact(d.because) }),
   ...(d.words !== undefined && { words: redact(d.words).slice(0, WORDS_CHARS) }),
   ...(d.reason !== undefined && { reason: redact(d.reason).slice(0, WORDS_CHARS) }),
   ...(d.outcome !== undefined && { outcome: redact(d.outcome).slice(0, WORDS_CHARS) }),
@@ -265,7 +267,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       message: decision.message, ...(decision.saw && { saw: decision.saw }), ...(decision.also?.length && { also: decision.also }),
       ...(agent?.state === 'asking' && agent.question && { screen: agent.question.id }),
       question: decision.question, options: decision.options, facts: decision.facts, spoken: decision.spoken,
-      ...(decision.tone && { tone: decision.tone }), ...(decision.topic && { topic: decision.topic }), ...(decision.due && { due: decision.due }),
+      ...(decision.tone && { tone: decision.tone }), ...(decision.topic && { topic: decision.topic }), ...(decision.due && { due: decision.due }), ...(decision.because && { because: decision.because }),
       pick: decision.pick, ...(decision.yes !== undefined && { yes: decision.yes }), ...(decision.no !== undefined && { no: decision.no }), why: decision.why, by: model,
     }, why)
     tell()
@@ -301,7 +303,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     const [next, ...also] = others
     return next && add({
       kind: d.kind, agent: next.agent, message: next.message, ...(next.saw && { saw: next.saw }), also, question: d.question, options: d.options, facts: d.facts, spoken: d.spoken,
-      tone: d.tone, topic: d.topic, due: d.due, pick: d.pick, yes: d.yes, no: d.no, why: d.why,
+      tone: d.tone, topic: d.topic, due: d.due, because: d.because, pick: d.pick, yes: d.yes, no: d.no, why: d.why,
     }, why)
   }
 
@@ -482,6 +484,10 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       const joined = save({ ...d, also: [...d.also ?? [], { agent: side.agent, message: side.message, ...(side.saw && { saw: side.saw }), since: new Date(now()).toISOString() }], spoken })
       tell()
       return joined
+    },
+    gaveToo(id, side, sent) {
+      const d = decisions.get(id)
+      return d && !isOpen(d) ? save({ ...d, also: [...d.also ?? [], { ...side, since: new Date(now()).toISOString() }], sent: [...d.sent ?? [], sent] }) : undefined
     },
     put(id) { put = { id, at: now() } },
     setOutcome(id, outcome) {

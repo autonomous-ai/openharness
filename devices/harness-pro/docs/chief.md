@@ -29,7 +29,11 @@ one Chief to the person ([One Chief, every computer](#one-chief-every-computer))
 ## What code decides, never the model
 
 1. "Sent" is said, and the light turns green, only when the delivery answered that the agent took the words.
-2. Chief sends nothing the person did not decide in that same turn of talk.
+2. Chief sends nothing the person did not decide in that same turn of talk. One exception (`brain/too.ts`): an agent that asks
+   the very thing they answered in the last ten minutes gets that answer, as one of its own options, and is told whose
+   question it was. The check says that it is the same, code finds the two alike, and it names a way or a value ("nine
+   dollars"). A permission is for the one agent they gave it to, and so is what deletes, pays for or lets out anything: then
+   they are asked in a few words: "Docs asks the same as Site just did. The same answer there?"
 3. A decision is opened only on a message that is there, from an agent that has had no answer since. It is closed when the
    person answers the agent themselves or the agent moves on.
 4. Chief reads the person's own agents only: never another account's in a shared tab, and never its own two sessions.
@@ -124,7 +128,7 @@ Devices to Chief, as lines of the stream `{"type":"chief"}`, one open at a time:
 |---|---|
 | `{"pro":true,"quiet":false}` | A Pro with Chief is there and awake, or not. Sent as the stream opens and on each change. |
 | `{"seen":true}` | They touched a Pro, in any way, or were at another of their computers: once in 30 s at most. |
-| `{"locked":false}` | Whether this computer's screen is locked. Sent as the stream opens and on each change, also where that locks no Pro (a development build). |
+| `{"locked":false}` | Whether this computer's screen is locked. Sent as the stream opens and on each change. A development build, whose Pro stays on, says of no lock. |
 | `{"speaking":true}` | They began to say something to Chief, at `voice.begin`: looks give way. `false` when it ends with nothing to hear; a `heard` with words ends it too. |
 | `{"perhaps":{"id":"<voice>","text":"…"}}` | They paused for half a second, and this may be all they say. Chief thinks about it, and may answer it: a `chiefSay` with that `id` in `answers` is made ready, and said once they are done. Nothing is sent, decided or kept on it ("yes" may go on "but not Europe"). A `heard` under the same `id`: it was all, and what was begun stands. `speaking` again, or a `heard` under another `id`: it was not, what was begun is dropped, and its clip is `said` with `ok` false. |
 | `{"heard":{"id":"<voice>","text":"…","ms":640}}` | What the person said, and how long after its end the words were there. Empty text: nothing was made out, and the devices have ended it on the Pro (`chief.end`): a `chiefSay` for it is 409. |
@@ -198,15 +202,16 @@ Chief to devices:
   sentence, none of builders' words but those the person used, and in the language they write to that agent in. The rest is
   in its facts, for when they ask. Code holds the
   looks' words to that; with none that fit it opens in the shortest of the three, and one more call says it better within
-  seconds, unless the person has heard it by then. `tone` (`curious`, `concerned`, `cheerful`) is given to the voice alone.
+  seconds, unless the person has heard it by then. The reasons, `because` for why it is theirs and `why` for Chief's own pick,
+  are said by code when they ask: one sentence of 90 letters to "you", in their language. `tone` (`curious`, `concerned`, `cheerful`) is given to the voice alone.
 - **What it is called, and its place in the list** (`brain/list.ts`). `topic`: two to four words, its own among those that
   wait, the same for as long as it waits. `due`: a time today that a message names. `decisions.open()` is in the order of the
   list: urgent (an agent stands still on it, and it has a time today), then what an agent stands still on, then what its
   agent works on beside; of each the older first.
 - **Chief's own pick** is made once more when a decision is open, with the person's past calls beside the question
   ([Learning](#learning)), and written down before they answer. No look ever sees a past call.
-- **The check** (`brain/unseen.ts`). What no look at one agent can see: the same choice is open for another, or a message
-  elsewhere settles it. Code finds what could, in the last day's words, which it holds in memory; only then is the model
+- **The check** (`brain/unseen.ts`). What no look at one agent can see: the same choice is open for another, or was answered
+  in the last ten minutes, or a message elsewhere settles it. One that they are being asked, or answer now, is waited for. Code finds what could, in the last day's words, which it holds in memory; only then is the model
   asked, in one reasoned call, and once more when that gives no answer. What it says is held to the messages, and no answer
   counts as nothing found. What is found after a decision opened takes it back, joined or settled, unless the person is
   hearing it. Of two that open in the same seconds the later one is checked against the earlier.
@@ -560,7 +565,7 @@ The types the parts share are `cli/src/chief/types.ts`: `Reader` (Listen), `Brai
   "saw": { "at": "…", "text": "<digest>" },
   "question": "Open the beta to everyone tonight?", "options": ["Yes", "Keep it closed"],
   "facts": ["31 of 31 checks pass"], "spoken": "The beta is ready. Open it to everyone tonight?", "tone": "cheerful",
-  "topic": "Beta launch", "due": "…",
+  "topic": "Beta launch", "due": "…", "because": "Only you can say who sees it first.",
   "pick": 0, "yes": 0, "no": 1, "why": "…", "by": "<model>", "beside": 16, "still": "…",
   "call": 1, "words": "not europe yet", "reason": "euros untested", "how": "said",
   "sent": [{ "agent": "<id>", "ok": true }], "outcome": "done" }

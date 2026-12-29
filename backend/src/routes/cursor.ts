@@ -231,7 +231,7 @@ export async function cursorRoutes(app: FastifyInstance): Promise<void> {
     const lang = pickLang((req.query as { lang?: unknown } | undefined)?.lang ?? formLangValue)
 
     try {
-      const transcript = await transcribeWavWithDeepgram(audio, file.mimetype || 'audio/wav', lang)
+      const { transcript } = await transcribeWavWithDeepgram(audio, file.mimetype || 'audio/wav', lang)
       logger.info('cursor-stt transcribe', { bytes: audio.length, mimetype: file.mimetype, lang, chars: transcript.length })
       sendSuccess(reply, { transcript, lang })
     } catch (err) {

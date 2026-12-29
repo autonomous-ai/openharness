@@ -3,56 +3,25 @@
 Harness Pro runs on the ESP32-P4 V3 board (PCB_LCD_ESP32P4_V3). Its 720 × 720 touchscreen connects to the
 Harness daemon over USB.
 
-## Chief of staff
+## Chief
 
-Chief lives on the light. Blue is ready, amber means something needs you, and silver means Chief's voice is muted. Amber sparks on silver mean a message is waiting.
+The Pro is where a person talks with Chief, their chief of staff ([how it works](docs/chief.md)). It has three screens, one
+swipe apart, and starts on the one in the middle.
 
-- **Tap** the light and talk. A ripple moves inward as Chief listens, circles the rim while thinking and rolls outward with the answer. Spoken answers leave the center clear. Muted answers and drafts stay readable.
-- **Speak back** after a spoken alert or an answer. Chief listens for 20 seconds after playback. Silence closes the mic. Say “That’s all” to finish early. Swipe sideways to leave and discard the open recording.
-- **Double-tap** amber to hear the current question or update. Speak after Chief finishes. When muted, double-tap to read and swipe vertically through the questions.
-- **Hold** the light for just over half a second to mute or restore Chief's voice. Muted alerts stay silent and leave the microphone off. Tap to ask one question and read the reply.
-- Swipe left for **Live** or right for **Decisions**. If the paired Mac display is asleep, the first touch requests a wake.
+- **The light** is Chief. Blue: nothing waits for you. Amber: something does. Green: an agent took your words. Silver: quiet.
+  Dim: this computer has no Chief.
+- **Decisions**, a swipe right, is what waits for you, the most pressing first. Tap one to talk about it.
+- **Live**, a swipe left, is your agents.
 
-### Clear a round of questions
+Tap the light and speak, about anything. When something needs you, Chief begins by itself. After each answer the microphone is
+open for 20 seconds, so neither of you starts over. Say bye, or nothing, and the talk is over.
 
-1. Tap the light and ask “Who needs me?” Chief reads one question and listens for your answer.
-2. Say “Yes, run them now,” “Reply, keep checkout behind the flag,” or “What would you do?” to get a draft. “Next” skips a question. “Say that again” repeats it.
-3. Read the preview and tap **Send**. Chief brings up the next question and waits for your answer. One tap sends one reply. After the last reply, Chief counts replies, follows the work and listens for your next question.
+- Tap while Chief speaks and it stops to listen. Tap while it listens or thinks and the talk is over.
+- Hold the light for quiet, and again to end it. Chief begins nothing while it is quiet.
+- Try "What's waiting?", "Why?", "Tell Docs to wait until Monday", "Just the camera and the lamp", "The rest tomorrow" and
+  "Louder".
 
-### Ask about the team
-
-Try “What's holding up the release?” and “Tell Delta to find the first failing test.” Review the name and message, then tap **Send**. Chief follows the result. Say “Let me know when Atlas finishes” to follow a turn without sending anything.
-
-Ask “What’s happening across my projects?” for an overview. For one project, say its tab or agent name. “How’s Desk OS going?” can be followed by “What’s holding it up?” Ask “What are we working on here?” for the selected Harness tab. Chief uses existing updates and checks for missing reports on demand. A report alone cannot verify a release.
-
-Double-tap amber or tap a question in Decisions. Chief speaks the question and listens for your reply. While muted, double-tap to read.
-
-### In the morning
-
-Say “Good night” to pause speech until you start a conversation. A reconnect stays silent. Tap the light and ask “What changed overnight?” Chief looks for decisions, blockers and results heard in the past 12 hours. Ask “And Desk OS?” to narrow it down, then “Did it ship?” Chief can tell you when the reports are insufficient.
-
-### After a meeting
-
-Ask “What did I miss?” when you get back. Chief can give the count of finished turns and the first question together. Answer in the same conversation. Your reply goes to that person only after you tap **Send**.
-
-For a failed run, ask “What failed?” If Chief offers a fix, say “Do it.” Check the name and request, then tap **Send**. Ask “Where did we land?” to hear the latest report. When a watched run reports passing tests and another question is waiting, Chief can mention both in one update.
-
-### One decision for several agents
-
-When several agents report the same failing check, Chief can offer a fix and a review in one alert. Say “Do it” or “Show me the plan.” You can also ask “What would you do?” Read both steps and tap **Send plan**. Or name both agents yourself. “Tell Atlas to fix the Linux build. After tests pass, have Delta review.”
-
-Chief watches the next turn and asks for review only if the worker reports at least one passing test and zero failures. Ask “Where did we land?” or “Did the review start?” to hear the last reported step. A queued review is still waiting to start. Say “Cancel my review” to stop a pending review. A lock, disconnect or one hour without a result ends the plan.
-
-### Decisions
-
-- Tap a question to return to Chief and discuss it. Swipe up for more. When the last one is resolved, Chief comes back.
-- “My priority is checkout.” “Remember I prefer short updates.” “Forget my preferences.”
-- “Warn me at 100,000 tokens a day.” A warning appears at 80% of the target. Reported commits and tests describe local work.
-- Ask “How much Codex do I have left?” for usage or “What merged today?” for linked checks.
-- Say “Watch CI” to hear when pending or failing checks change. It stops after 30 minutes, on lock or disconnect, or when you say “Stop watching CI.”
-- Say “Let me focus for 25 minutes” for quiet and a catch-up when you return. Putting two requests aside within two minutes quiets speech for 15 minutes.
-
-[Chief setup and limits](docs/chief.md) covers pairing, notices, audio and what leaves the computer.
+Chief says "Sent" once the agent has your words, and not before.
 
 ## Live
 

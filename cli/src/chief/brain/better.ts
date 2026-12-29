@@ -10,7 +10,8 @@ import { shown } from './describe.js'
 import { SAY_PROMPT, type Asking } from './look.js'
 import { stamp } from './page.js'
 import type { Better } from './recall.js'
-import { readSaid, sayText, stiff, type Heard } from './sound.js'
+import { tongueOf } from './heard.js'
+import { readSaid, reasonOf, sayText, stiff, type Heard } from './sound.js'
 
 /** What its numbers are held to: so many messages of its agent's, up to the one it came from. */
 const NEAR = 80
@@ -71,13 +72,14 @@ export function openBetter({ reader, decisions, ask, recall, trace, log, signal 
     if (!found || signal.aborted) return
     const before = d.pick
     const calls = found.beside === 1 ? 'one of their own past calls' : `${found.beside} of their own past calls`
-    const kept = decisions.better(d.id, { pick: found.pick, why: found.why, beside: found.beside })
+    const why = reasonOf([found.why, ...(found.pick === before ? [d.why] : [])], 'pick', tongueOf(d.spoken))
+    const kept = decisions.better(d.id, { pick: found.pick, why, beside: found.beside })
     trace({
       kind: 'decision', title: `Chief would choose "${d.options[found.pick]}" for ${d.id}`, agent: d.agent, decision: d.id, ...(cause && { from: [cause] }),
       code: [
         `It thought about it with ${calls} beside the question. They hear it only when they ask.`,
         found.pick === before ? 'The look would have picked the same.' : `The look would have picked "${d.options[before]}".`,
-        kept ? `Why: ${found.why}` : 'They had answered it by then, so the look\'s pick stays on record.',
+        kept ? `Why: ${why}` : 'They had answered it by then, so the look\'s pick stays on record.',
       ],
     })
   }

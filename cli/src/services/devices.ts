@@ -5441,10 +5441,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       part.call('chief', () => chiefSharing.acted())
       part.call('dial', () => cable.wake())
     }),
-    // A development build is installed and tried on a Pro all day, also with nobody at the computer: its lock leaves it lit.
+    // A development build is installed and tried on a Pro all day, also with nobody at the computer: its lock leaves it lit,
+    // and is none to Chief, which would begin no talk on it until the computer is unlocked.
     lock: lockHandler(() => {
+      if (isLocalDevBuild(VERSION)) return
       chiefLines.locked(true)
-      if (!isLocalDevBuild(VERSION)) part.call('dial', () => cable.sleep())
+      part.call('dial', () => cable.sleep())
     }),
     chief: chiefLines.handler,
     ...chiefHandlers({

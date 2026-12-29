@@ -215,7 +215,7 @@ beforeEach(async () => {
   authenticateAccessToken.mockImplementation(async (token: string) => ({
     sub: token.replace('token-of-', ''), email: 'someone@example.com', role: 'user', autonomousEnv: 'prod',
   }))
-  transcribeWavWithDeepgram.mockResolvedValue('hello there')
+  transcribeWavWithDeepgram.mockResolvedValue({ transcript: 'hello there', unsure: [] })
   app = await build()
 })
 
@@ -226,6 +226,19 @@ afterEach(async () => {
 })
 
 describe('POST /api/voice/stt', () => {
+  it('has Deepgram expect the words its header names, checked, and says which words it doubts; neither is in a log', async () => {
+    const logged = (['debug', 'info', 'warn', 'error'] as const).map((level) => vi.spyOn(logger, level).mockImplementation(() => {}))
+    onTestFinished(() => { for (const spy of logged) spy.mockRestore() })
+    transcribeWavWithDeepgram.mockResolvedValueOnce({ transcript: 'the lamb arm', unsure: ['lamb'] })
+    const res = await send(app, wav(3), 'user-1', 'audio/wav', { 'x-harness-voice-terms': Buffer.from(JSON.stringify(['lamp arm', 'a/b'])).toString('base64url') })
+    expect(res.json()).toEqual({ success: true, data: { transcript: 'the lamb arm', lang: 'en', fallback: false, unsure: ['lamb'] } })
+    expect(transcribeWavWithDeepgram).toHaveBeenLastCalledWith(expect.any(Buffer), 'audio/wav', 'en', 60_000, ['lamp arm'])
+    expect(JSON.stringify(logged.flatMap((spy) => spy.mock.calls))).not.toMatch(/lam[bp]/)
+    // One that is no list of words asks as before.
+    await send(app, wav(3), 'user-1', 'audio/wav', { 'x-harness-voice-terms': '%%%' })
+    expect(transcribeWavWithDeepgram).toHaveBeenLastCalledWith(expect.any(Buffer), 'audio/wav', 'en', 60_000)
+  })
+
   it('transcribes a clip and charges its seconds to the account', async () => {
     const res = await send(app, wav(3))
     expect(res.statusCode).toBe(200)
@@ -242,7 +255,7 @@ describe('POST /api/voice/stt', () => {
       vi.useFakeTimers({ toFake: ['performance'] })
       const info = vi.spyOn(logger, 'info').mockImplementation(() => {})
       const error = vi.spyOn(logger, 'error').mockImplementation(() => {})
-      transcribeWavWithDeepgram.mockImplementationOnce(async () => { vi.advanceTimersByTime(1_200); return 'hello there' })
+      transcribeWavWithDeepgram.mockImplementationOnce(async () => { vi.advanceTimersByTime(1_200); return { transcript: 'hello there', unsure: [] } })
       const res = await send(app, wav(3))
       expect(res.statusCode).toBe(200)
       expect(res.headers['server-timing']).toMatch(/^read;dur=\d+, quota;dur=\d+, stt;dur=1200, total;dur=\d+$/)
@@ -397,7 +410,7 @@ describe('POST /api/voice/stt', () => {
       vi.spyOn(performance, 'now').mockImplementation(() => clock)
       transcribeWavWithDeepgram.mockImplementation(async () => {
         clock += 1_500
-        return 'hello there'
+        return { transcript: 'hello there', unsure: [] }
       })
     })
     afterEach(() => { vi.restoreAllMocks() })
@@ -427,7 +440,7 @@ describe('POST /api/voice/stt', () => {
         vi.setSystemTime(new Date('2026-11-23T23:59:59.000Z'))
         transcribeWavWithDeepgram.mockImplementationOnce(async () => {
           vi.setSystemTime(new Date('2026-11-24T00:00:02.000Z'))
-          return 'hello there'
+          return { transcript: 'hello there', unsure: [] }
         })
         expect((await send(app, wav(3), 'user-1', 'audio/wav', DIAL)).statusCode).toBe(200)
         expect(recordVoiceUsage.mock.calls[0][1].toISOString().slice(0, 10)).toBe('2026-11-23')
@@ -880,7 +893,7 @@ describe('POST /api/voice/stt', () => {
     })
 
     it('an error after Deepgram\'s words never asks the fallback', async () => {
-      transcribeWavWithDeepgram.mockResolvedValue('hello there')
+      transcribeWavWithDeepgram.mockResolvedValue({ transcript: 'hello there', unsure: [] })
       recordVoiceUsage.mockImplementationOnce(() => { throw new Error('counting broke') })
       expect((await ask(app, 'lang=vi')).statusCode).toBe(502)
       expect(transcribeFallback).not.toHaveBeenCalled()
@@ -1047,7 +1060,7 @@ describe('POST /api/voice/stt', () => {
       let heldDuring = 0
       transcribeWavWithDeepgram.mockImplementation(async () => {
         heldDuring = voiceInflightBytes()
-        return 'ok'
+        return { transcript: 'ok', unsure: [] }
       })
       expect((await send(app, wav(2))).statusCode).toBe(200)
       expect(heldDuring).toBeGreaterThanOrEqual(2 * BYTES_PER_SECOND)

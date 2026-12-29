@@ -51,7 +51,7 @@ describe('transcribeWavWithDeepgram on an empty transcript', () => {
       metadata: { request_id: 'a1b2c3d4-0000-4e5f-9abc-1234567890ab', duration: 10.65, channels: 1 },
       results: { channels: [{ alternatives: [{ transcript: '  ', confidence: 0 }] }] },
     })
-    await expect(transcribeWavWithDeepgram(pcmWav(10_650), 'audio/wav', 'vi')).resolves.toBe('')
+    await expect(transcribeWavWithDeepgram(pcmWav(10_650), 'audio/wav', 'vi')).resolves.toEqual({ transcript: '', unsure: [] })
     expect(warn).toHaveBeenCalledTimes(1)
     expect(warn).toHaveBeenCalledWith('deepgram empty transcript', {
       requestId: 'a1b2c3d4-0000-4e5f-9abc-1234567890ab',
@@ -65,7 +65,7 @@ describe('transcribeWavWithDeepgram on an empty transcript', () => {
 
   it('logs nothing when Deepgram heard words', async () => {
     answer({ metadata: { request_id: 'abc', duration: 1 }, results: { channels: [{ alternatives: [{ transcript: 'xin chào', confidence: 0.9 }] }] } })
-    await expect(transcribeWavWithDeepgram(pcmWav(1000), 'audio/wav', 'vi')).resolves.toBe('xin chào')
+    await expect(transcribeWavWithDeepgram(pcmWav(1000), 'audio/wav', 'vi')).resolves.toEqual({ transcript: 'xin chào', unsure: [] })
     expect(warn).not.toHaveBeenCalled()
   })
 
@@ -84,7 +84,7 @@ describe('transcribeWavWithDeepgram on an empty transcript', () => {
 
   it('logs undefined fields, once, when the answer has no metadata and the audio is no PCM WAV', async () => {
     answer({ results: { channels: [{ alternatives: [{ transcript: '' }] }] } })
-    await expect(transcribeWavWithDeepgram(Buffer.from('not a wav'), 'audio/wav', 'fr')).resolves.toBe('')
+    await expect(transcribeWavWithDeepgram(Buffer.from('not a wav'), 'audio/wav', 'fr')).resolves.toEqual({ transcript: '', unsure: [] })
     expect(warn).toHaveBeenCalledTimes(1)
     expect(warn.mock.calls[0][1]).toEqual({
       requestId: undefined, deepgramMs: undefined, audioMs: null, model: 'nova-3', lang: 'fr', confidence: undefined,
@@ -204,5 +204,47 @@ describe('transcribeWavWithDeepgram on a fault', () => {
       await expect(ask()).rejects.toMatchObject({ code: '503' })
       await closed
     })
+  })
+})
+
+describe('transcribeWavWithDeepgram with the words to expect', () => {
+  const urls: URL[] = []
+  const answers = (...statuses: number[]) => {
+    urls.length = 0
+    vi.stubGlobal('fetch', vi.fn(async (url: unknown) => {
+      urls.push(new URL(String(url)))
+      const status = statuses.shift() ?? 200
+      return new Response(status === 200 ? JSON.stringify({ results: { channels: [{ alternatives: [{ transcript: 'the lamb arm', words: [{ word: 'lamb', punctuated_word: 'lamb', confidence: 0.4 }, { word: 'arm', confidence: 0.99 }] }] }] } })
+        : JSON.stringify({ err_msg: 'Keyterm limit exceeded.' }), { status })
+    }))
+  }
+  const ask = (lang: string, terms: string[]) => transcribeWavWithDeepgram(pcmWav(1000), 'audio/wav', lang, 60_000, terms)
+
+  it('asks for each of them, kept out of Deepgram\'s usage records, and says which words it doubts', async () => {
+    answers()
+    expect(await ask('en', ['Camera prices', 'C++'])).toEqual({ transcript: 'the lamb arm', unsure: ['lamb'] })
+    expect(urls[0].searchParams.getAll('keyterm')).toEqual(['Camera prices', 'C++'])
+    expect(urls[0].searchParams.get('redact_usage')).toBe('true')
+  })
+
+  it('refused with them asks once more without: they cost no words', async () => {
+    answers(400)
+    expect((await ask('en', ['Camera prices'])).transcript).toBe('the lamb arm')
+    expect(urls.map((url) => url.searchParams.getAll('keyterm'))).toEqual([['Camera prices'], []])
+    answers(400, 400)
+    await expect(ask('en', ['Camera prices'])).rejects.toMatchObject({ code: '400' })
+    expect(urls).toHaveLength(2)
+    // Nothing else is asked twice, nor a refusal that had none.
+    for (const [status, terms] of [[500, ['Camera prices']], [400, []]] as const) {
+      answers(status)
+      await expect(ask('en', [...terms])).rejects.toMatchObject({ code: String(status) })
+      expect(urls).toHaveLength(1)
+    }
+  })
+
+  it('has none for Vietnamese, whose model takes none', async () => {
+    answers()
+    await ask('vi', ['Giá máy ảnh'])
+    expect([urls[0].searchParams.get('model'), urls[0].searchParams.getAll('keyterm')]).toEqual(['nova-2', []])
   })
 })

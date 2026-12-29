@@ -28,6 +28,7 @@ vi.mock('../utils/logger.js', () => ({ logger: { info: m.info, warn: m.warn, err
 
 import { createVoiceStreamUpgrade, STREAM_IDLE_MS, STREAM_MAX_AUDIO_MS, STREAM_MAX_OPEN_MS, type VoiceStreamOptions } from './voiceStreamWs.js'
 import { FINALIZE_TIMEOUT_MS } from './deepgramLive.js'
+import type { WavHeard } from './deepgramWav.js'
 import { SsoAuthError } from './ssoAuth.js'
 import { PENDING_RESERVATION_MS, VoiceQuotaExceededError, type VoiceQuotaSnapshot } from './voiceQuota.js'
 import { useSharedVoiceSlots } from './voiceSlots.js'
@@ -193,7 +194,7 @@ describe('refusals before the upgrade', () => {
       counts.set(key, (counts.get(key) ?? 0) + 1)
       return counts.get(key)!
     }))
-    m.transcribe.mockResolvedValue('hello')
+    m.transcribe.mockResolvedValue({ transcript: 'hello', unsure: [] })
     const app = Fastify()
     app.addHook('onRequest', async (req) => { req.user = USER })
     await app.register(voiceRoutes)
@@ -270,7 +271,8 @@ describe('refusals before the upgrade', () => {
 describe('the relay', () => {
   it('ready, partials, then on finalize done with the joined final text, and Deepgram finalized and closed', async () => {
     const daemon = await ready('lang=vi&sr=16000')
-    expect(daemon.frames[0]).toEqual({ type: 'ready', model: 'nova-3' })
+    // A daemon sends terms only to a backend that says it takes them: one from before ends the stream on such a frame.
+    expect(daemon.frames[0]).toEqual({ type: 'ready', model: 'nova-3', terms: true })
     expect(deepgramUrl).toHaveBeenCalledWith({ lang: 'vi', sr: 16000 })
     const chunk = pcm(32)
     await speak(daemon, chunk)
@@ -291,6 +293,34 @@ describe('the relay', () => {
     expect(await daemon.ended()).toBe(1000)
     await fake.until(() => fake.closed)
     expect(fake.texts()).toEqual([{ type: 'Finalize' }, { type: 'CloseStream' }])
+  })
+
+  it('gives Deepgram the words to expect before any audio, checked, and says how many in its line, never which', async () => {
+    const daemon = await ready()
+    daemon.text({ type: 'terms', terms: ['Camera prices', 'src/secret.ts', 7, 'lamp arm'] })
+    await fake.until(() => fake.texts().length === 1)
+    expect(fake.texts()).toEqual([{ type: 'Configure', keyterms: ['Camera prices', 'lamp arm'] }])
+    fake.peer!.send(JSON.stringify({ type: 'ConfigureSuccess', request_id: 'r', keyterms: ['Camera prices', 'lamp arm'] }))
+    await speakMs(daemon, 1_000)
+    // Too late, or none that is one: the stream goes on as it is.
+    daemon.text({ type: 'terms', terms: ['late'] })
+    daemon.text({ type: 'terms' })
+    fake.results({ text: 'the lamb arm', isFinal: true, words: [{ word: 'lamb', confidence: 0.4, start: 0.2, end: 0.5 }] })
+    expect(await daemon.frame('partial')).toMatchObject({ text: 'the lamb arm', unsure: ['lamb'] })
+    daemon.text({ type: 'finalize' })
+    await fake.until(() => fake.texts().length === 2)
+    fake.results({ text: '', isFinal: true, fromFinalize: true })
+    expect(await daemon.frame('done')).toMatchObject({ text: 'the lamb arm', unsure: ['lamb'] })
+    await vi.waitFor(() => expect(streamLines()).toHaveLength(1))
+    expect(streamLines()[0]).toMatchObject({ terms: 2, unsure: 1, outcome: 'done' })
+    for (const word of ['Camera', 'lamp', 'lamb', 'secret', 'late']) expect(JSON.stringify(allLogged())).not.toContain(word)
+  })
+
+  it('asks Deepgram nothing for a list with no word in it', async () => {
+    const daemon = await ready()
+    daemon.text({ type: 'terms', terms: ['7', 'a/b'] })
+    await speak(daemon, pcm(64))
+    expect(fake.texts()).toEqual([])
   })
 
   it('clamps the sample rate as the device socket does, and takes an unknown language as en', async () => {
@@ -790,8 +820,8 @@ describe('running at once', () => {
 
   it('serves an account 10 streams and uploads together over two pods, and one more once one ends', async () => {
     // Each upload stays at the transcriber until it is answered.
-    const answers: Array<(text: string) => void> = []
-    m.transcribe.mockImplementation(() => new Promise<string>((resolve) => { answers.push(resolve) }))
+    const answers: Array<(heard: WavHeard) => void> = []
+    m.transcribe.mockImplementation(() => new Promise<WavHeard>((resolve) => { answers.push(resolve) }))
     m.auth.mockImplementation(async (token: string) => ({ ...USER, sub: token === 'tok' ? 'ken' : token }))
     const app = Fastify()
     app.addHook('onRequest', async (req) => { req.user = { ...USER, sub: String(req.headers['x-user'] ?? 'ken') } })
@@ -837,11 +867,11 @@ describe('running at once', () => {
     await streams[0].ended()
     await vi.waitFor(() => expect(slots.held('ken')).toBe(9))
     expect(await first(new Daemon(url))).toBe('ready')
-    answers[0]('hello')
+    answers[0]({ transcript: 'hello', unsure: [] })
     expect((await uploads[0]).statusCode).toBe(200)
     const next = upload()
     await vi.waitFor(() => expect(answers).toHaveLength(5))
-    for (const answer of answers) answer('hello')
+    for (const answer of answers) answer({ transcript: 'hello', unsure: [] })
     for (const res of await Promise.all([next, dees, ...uploads])) expect(res.statusCode).toBe(200)
     await app.close()
   })

@@ -4,7 +4,7 @@
 // copy of a decision that was MEASURED rather than chosen. The model-per-language map below cost a real
 // afternoon to establish; two copies of it is how one of them silently stops matching.
 import { env } from '../config/env.js'
-import { deepgramListenUrl } from './deepgramListen.js'
+import { deepgramListenUrl, unsureIn } from './deepgramListen.js'
 import { STT_TIMEOUT_MS } from './sttTimeout.js'
 import { wavDurationMs } from './wav.js'
 import { logger } from '../utils/logger.js'
@@ -79,9 +79,27 @@ async function refusalWords(res: Response): Promise<string> {
  *
  * `timeoutMs` is what the caller has for this call: the voice route gives less when its fallback can still take the
  * clip (#6077). A call with no answer throws a DeepgramError.
+ *
+ * `terms` are the words the clip is likely to hold (voiceTerms.ts). Refused with them, it is asked for once more as if there
+ * were none.
  */
 export async function transcribeWavWithDeepgram(audio: Buffer, contentType: string, lang: string,
-  timeoutMs = STT_TIMEOUT_MS): Promise<string> {
+  timeoutMs = STT_TIMEOUT_MS, terms: readonly string[] = []): Promise<WavHeard> {
+  // nova-2, which Vietnamese has here (below), takes none.
+  if (!terms.length || lang === 'vi') return askDeepgram(audio, contentType, lang, timeoutMs, [])
+  const by = performance.now() + timeoutMs
+  try {
+    return await askDeepgram(audio, contentType, lang, timeoutMs, terms)
+  } catch (err) {
+    if (!(err instanceof DeepgramError) || err.code !== '400') throw err
+    return askDeepgram(audio, contentType, lang, Math.max(1, Math.round(by - performance.now())), [])
+  }
+}
+
+/** `unsure`: the words of the transcript that Deepgram itself doubts. */
+export interface WavHeard { transcript: string; unsure: string[] }
+
+async function askDeepgram(audio: Buffer, contentType: string, lang: string, timeoutMs: number, terms: readonly string[]): Promise<WavHeard> {
   if (!env.DEEPGRAM_API_KEY) throw new DeepgramError('key', 'DEEPGRAM_API_KEY not set')
   // Model per language, and this is measured, not assumed. On a real 5s Vietnamese WAV, nova-3 with
   // `language=vi` returns an EMPTY transcript — no error, confidence 0.0, correct duration in the
@@ -89,7 +107,7 @@ export async function transcribeWavWithDeepgram(audio: Buffer, contentType: stri
   // (verified on an English WAV), so it stays for English, where it is the better model.
   // `language=multi` on nova-3 was also tried and came back as garbled cross-script noise.
   const model = lang === 'vi' ? 'nova-2' : 'nova-3'
-  const url = deepgramListenUrl({ model, language: lang, punctuate: true, smart_format: false })
+  const url = deepgramListenUrl({ model, language: lang, punctuate: true, smart_format: false }, terms)
   let res: Response
   let body: string
   try {
@@ -106,9 +124,9 @@ export async function transcribeWavWithDeepgram(audio: Buffer, contentType: stri
   if (!res.ok) throw new DeepgramError(String(res.status), `Deepgram HTTP ${res.status}: ${body.slice(0, 200)}`)
   let data: {
     metadata?: { request_id?: unknown; duration?: unknown }
-    results?: { channels?: Array<{ alternatives?: Array<{ transcript?: unknown; confidence?: unknown }> }> }
+    results?: { channels?: Array<{ alternatives?: Array<{ transcript?: unknown; confidence?: unknown; words?: unknown }> }> }
   }
-  let alt: { transcript?: unknown; confidence?: unknown } | undefined
+  let alt: { transcript?: unknown; confidence?: unknown; words?: unknown } | undefined
   let transcript: string
   try {
     data = JSON.parse(body)
@@ -135,7 +153,7 @@ export async function transcribeWavWithDeepgram(audio: Buffer, contentType: stri
       confidence: finite(alt?.confidence) ? alt.confidence : undefined,
     })
   }
-  return transcript
+  return { transcript, unsure: unsureIn(alt?.words) }
 }
 
 function finite(n: unknown): n is number {

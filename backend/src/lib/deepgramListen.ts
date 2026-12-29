@@ -1,19 +1,40 @@
-// The one place a Deepgram listen URL is built, so no request can leave without the opt-out.
+// The one place a Deepgram listen URL is built, so no request can leave without the opt-out and the redaction.
 // A leaf module: it opens no connection, so deepgramWav.ts can import it and stay clear of deepgram.ts.
 
 /**
  * `mip_opt_out=true` keeps customer audio out of Deepgram's Model Improvement Program: it never trains
- * their models, and Deepgram keeps it only as long as it needs to process the request.
+ * their models, and Deepgram keeps it only as long as it needs to process the request. `redact_usage=true` keeps the
+ * words a request says to expect, a person's own, out of its usage records, also those a live stream is told later.
  */
 function listenQuery(params: Record<string, string | number | boolean>): URLSearchParams {
   const query = new URLSearchParams()
   for (const [key, value] of Object.entries(params)) query.set(key, String(value))
   query.set('mip_opt_out', 'true')
+  query.set('redact_usage', 'true')
   return query
 }
 
-export function deepgramListenUrl(params: Record<string, string | number | boolean>): string {
-  return `https://api.deepgram.com/v1/listen?${listenQuery(params)}`
+/** [terms]: the words to expect (voiceTerms.ts), which nova-3 takes and no older model does. */
+export function deepgramListenUrl(params: Record<string, string | number | boolean>, terms: readonly string[] = []): string {
+  const query = listenQuery(params)
+  for (const term of terms) query.append('keyterm', term)
+  return `https://api.deepgram.com/v1/listen?${query}`
+}
+
+/** A word's confidence is the chance that it is right, and under this it is very likely wrong, as Deepgram says of its own
+ *  (developers.deepgram.com/docs/confidence, read 2026-12-29). */
+const UNSURE_BELOW = 0.65
+const UNSURE_MAX = 20
+
+/** The words of an answer that Deepgram itself doubts, each as it stands in the text, without the marks around it. */
+export function unsureIn(words: unknown): string[] {
+  if (!Array.isArray(words)) return []
+  return (words as Array<{ word?: unknown; punctuated_word?: unknown; confidence?: unknown } | null>).flatMap((one) => {
+    if (typeof one?.confidence !== 'number' || one.confidence >= UNSURE_BELOW) return []
+    const word = [one.punctuated_word, one.word].find((said) => typeof said === 'string') as string | undefined
+    const bare = word?.replace(/^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, '')
+    return bare ? [bare] : []
+  }).slice(0, UNSURE_MAX)
 }
 
 /** The model of every live stream (#5666): nova-3 in every language, vi included, because speed is the point. The

@@ -117,8 +117,9 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     expect(rows(other)).toEqual(rows(pro))
     expect(rows(pro)).toHaveLength(2)
 
-    // It is asked at the first. They walk over to the other, and say yes there.
-    expect(await tapped(pro)).toBe('The beta is ready. Open it to everyone tonight?')
+    // At the first they pick both, and are asked the one. They walk over to the other, and say yes there.
+    expect(await heard(world, 'What\'s waiting?')).toMatch(/^Two: .*\?$/)
+    expect(await heard(world, 'All of them.')).toBe('The beta is ready. Open it to everyone tonight?')
     const walked = Date.now()
     other.touch()
     await until('the first to let the talk go', () => pro.talk ? null : pro.talks.at(-1)!.over, 5_000, 5)
@@ -127,12 +128,15 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     await until('what the talk stood on to be there', () => world.files(second).some(({ path, text }) => path.endsWith('/talk.jsonl') && text.includes('Open it to everyone tonight?')) || null, 5_000, 5)
     console.log(`the first Pro let the talk go ${freed} ms after a tap on the other, and what it stood on was there after ${Date.now() - walked} ms`)
     expect([pro.talks.at(-1)!.over, pro.isListening, other.isListening]).toEqual(['elsewhere', false, true])
-    expect(await heard(world, 'Yes', other)).not.toMatch(/\?$/)
+    const before = other.heard.length
+    world.tell('Yes', other)
+    // It is the same talk: that is sent, and it goes on with the one they had picked at the first, by itself.
+    await until('the second they picked to come at the other', () => other.heard.slice(before).some(({ text }) => text.includes('The guide is written. Publish it now?')) || null, 45_000, 50)
     await world.given(site, 'Yes', desk)
     await Promise.all([pro.light(1, 2_000), other.light(1, 2_000)])
     expect([pro.greens, other.greens]).toEqual([0, 1])
 
-    // The one that is left is picked at the first, and put off.
+    // Back at the first they tap that one, and put it off.
     const since = pro.heard.length
     pro.pick(pro.rows[0]!.id)
     expect((await pro.says(since)).text).toBe('The guide is written. Publish it now?')

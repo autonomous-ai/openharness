@@ -63,8 +63,11 @@ describe('who thinks', () => {
     brain.line({ thinks: true }); brain.line({ thinks: false }); brain.line({ thinks: true })
     await pass(0)
     expect(sessions).toEqual(['talk', 'think'])
+    // Closing is no other computer's turn: it read as if one had taken over.
+    logged.length = 0
     await brain.close()
     expect(sessions).toEqual([])
+    expect(logged.filter((line) => line.startsWith('think:'))).toEqual([])
   })
 
   it('is this one, when the devices say nothing', async () => {

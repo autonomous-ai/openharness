@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { prompt } from './prompts.js'
-import { amounts, asSaid, dueToday, ownTopic, readSaid, sayText, stiff, theirTongue, toneOf, topicFor, topicFrom, topicOf } from './sound.js'
+import { amounts, asSaid, dueToday, ownTopic, readSaid, reasonOf, sayText, stiff, theirTongue, toneOf, topicFor, topicFrom, topicOf, toYou } from './sound.js'
 
 const NOW = new Date(2026, 11, 29, 14, 0).getTime()
 const at = (hours: number, minutes = 0) => new Date(2026, 11, 29, hours, minutes).toISOString()
@@ -82,6 +82,49 @@ describe('how a decision sounds', () => {
     expect(readSaid('```json\n{"spoken": "[concerned] It is nearly full. Clear it?", "yes": 0, "no": 1}\n```')).toEqual({ spoken: 'It\'s nearly full. Clear it?', yes: 0, no: 1 })
     expect(readSaid('{"spoken": "Blue, or white?", "yes": null, "no": null}')).toEqual({ spoken: 'Blue, or white?' })
     for (const none of ['', 'Clear it?', '{"spoken": ""}', '{"yes": 1}']) expect(readSaid(none)).toBeUndefined()
+  })
+})
+
+describe('why it is theirs, and why Chief would choose as it does', () => {
+  it.each([
+    // What the page showed once: "You are at the desk and only their hands can do either step".
+    ['The person is at the desk and only their hands can do either step', 'You\'re at the desk and only your hands can do either step'],
+    ['the person\'s own promise was Friday', 'Your own promise was Friday'],
+    ['The user has the code on their phone, and nobody else can give it.', 'You have the code on your phone, and nobody else can give it.'],
+    ['Only the person decides what people read in the shop.', 'Only you decide what people read in the shop.'],
+    ['The person doesn\'t want releases on a Friday, they said so.', 'You don\'t want releases on a Friday, you said so.'],
+    // Those who are not the person stay as they are.
+    ['312 customers paid twice, and they wait for their money.', '312 customers paid twice, and they wait for their money.'],
+    ['Friday was your own promise.', 'Friday was your own promise.'],
+  ])('is said to them: %s', (said, is) => expect(toYou(said)).toBe(is))
+
+  it('is one short sentence with nothing that only a computer calls so, from the first look that has one', () => {
+    expect(reasonOf(['The person holds the only code', 'x'], 'hands')).toBe('You hold the only code.')
+    expect(reasonOf([undefined, 'a release', 'PR 412 waits for the person', 'See src/shop/cart.ts for it.', 'Only you can pay in that shop.'], 'choice')).toBe('Only you can pay in that shop.')
+    // A long one loses its last thought, but not what comes after a "but".
+    expect(reasonOf(['Only you can decide if those recordings matter; deleting them is permanent, and moving them takes three hours.'], 'choice')).toBe('Only you can decide if those recordings matter; deleting them is permanent.')
+    expect(reasonOf(['You said everything must keep working, but refunds after 90 days now break—this is yours to fix or accept.'], 'loss')).toBe('You said everything must keep working, but refunds after 90 days now break.')
+    expect(reasonOf(['The new provider is cheaper and everything works well with it, but customers who paid long ago get no money back.'], 'loss')).toBe('Something is being lost, and only you can settle that.')
+    // Of several its first sentence, when that is short.
+    expect(reasonOf([`Friday was your own promise. ${'And it goes on for quite a while after that. '.repeat(4)}`], 'pick')).toBe('Friday was your own promise.')
+    expect(reasonOf(['x'.repeat(120), 'Do you want it?'], 'loss')).toBe('Something is being lost, and only you can settle that.')
+    expect(reasonOf(['Only you can pay in that shop.', 'Cửa hàng đó chỉ nhận thẻ của mình.'], 'hands', 'vi')).toBe('Cửa hàng đó chỉ nhận thẻ của mình.')
+  })
+
+  it('names whom it means: "they" alone may be the person or their customers', () => {
+    for (const said of ['They must decide between cost and speed.', 'They were overcharged through no fault of their own.', 'The build waits until they tap Trust on the watch.']) {
+      expect([said, reasonOf([said], 'choice')]).toEqual([said, 'It\'s your call, and the work depends on it.'])
+    }
+    for (const said of ['Customers paid twice, and they wait for their money.', 'People stop at that step because their card is asked for.', 'Two agents undo what they each did.']) expect(reasonOf([said], 'choice')).toBe(said)
+  })
+
+  it('has a reason of code for each need in both languages, that holds to the same', () => {
+    for (const tongue of ['en', 'vi'] as const) {
+      for (const need of ['choice', 'hands', 'forbidden', 'circles', 'loss', 'stands', 'none', 'pick', 'between'] as const) {
+        const own = reasonOf([], need, tongue)
+        expect([need, own.length <= 90, reasonOf([own], 'none', tongue)]).toEqual([need, true, own])
+      }
+    }
   })
 })
 
