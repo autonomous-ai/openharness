@@ -14,6 +14,7 @@ export interface ModelRequest {
   model: string
   system?: unknown
   tools?: ModelTool[]
+  stream?: boolean
   messages: Array<{ role: string; content: string | Array<Record<string, any>> }>
 }
 /** `use` names a tool as chief.md does; Claude Code's own name for it is found among those it offered. */
@@ -21,14 +22,15 @@ export type Block = string | { use: string; input: Record<string, unknown> }
 export type Answer = Block[] | { status: number } | { hang: true } | { raw: string }
 export type Mind = (request: Look) => Answer | undefined | Promise<Answer | undefined>
 
-export type Session = 'think' | 'talk' | 'none'
+/** `look`: a call of its own about one agent, with no tools (brain/look.ts). */
+export type Session = 'think' | 'talk' | 'look' | 'none'
 
 /** One request to the model, read as a test asks about it. */
 export class Look {
   readonly session: Session
   constructor(readonly request: ModelRequest) {
     const has = (tool: string) => this.tool(tool) !== undefined
-    this.session = has('open_decision') ? 'think' : has('decide') ? 'talk' : 'none'
+    this.session = has('open_decision') ? 'think' : has('decide') ? 'talk' : request.tools?.length ? 'none' : 'look'
   }
   /** Claude Code's name for one of Chief's tools, when it is offered. */
   tool(name: string): string | undefined { return this.request.tools?.map((tool) => tool.name).find((offered) => offered === name || offered.endsWith(`__${name}`)) }
@@ -101,9 +103,13 @@ export class ChiefRelay {
     if (res.destroyed) return
     if ('hang' in answer) return
     if ('status' in answer) { res.writeHead(answer.status, { 'content-type': 'application/json', 'retry-after': '1' }).end(JSON.stringify({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } })); return }
-    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.writeHead(200, { 'content-type': look.request.stream ? 'text/event-stream' : 'application/json' })
     if ('raw' in answer) { res.end(answer.raw); return }
-    this.stream(look, answer, res)
+    if (look.request.stream) return this.stream(look, answer, res)
+    res.end(JSON.stringify({
+      id: `msg_${++this.ids}`, type: 'message', role: 'assistant', model: look.request.model, stop_reason: 'end_turn', usage: { input_tokens: 100, output_tokens: 20 },
+      content: answer.map((block) => ({ type: 'text', text: typeof block === 'string' ? block : '' })),
+    }))
   }
 
   private stream(look: Look, blocks: Block[], res: ServerResponse): void {

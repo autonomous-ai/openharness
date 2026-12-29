@@ -29,7 +29,16 @@ export class StoryMind {
   private readonly brought = new Set<string>()
   constructor(readonly brings: Brings[] = [], readonly hears: Hears[] = []) {}
 
-  readonly mind: Mind = (look) => look.session === 'think' ? this.think(look) : look.session === 'talk' ? this.talk(look) : undefined
+  readonly mind: Mind = (look) => look.session === 'think' ? this.think(look) : look.session === 'talk' ? this.talk(look) : look.session === 'look' ? this.look(look) : undefined
+
+  /** One agent on its own: whether what it said last is the person's. */
+  private look(look: Look): Answer {
+    const last = [...look.asked.matchAll(/^\|.*$/gm)].map(([line]) => line).join('\n')
+    const it = this.brings.find(({ when }) => last.includes(when))
+    if (!it) return [JSON.stringify({ asks: '', if_silent: 'Nothing.', bring: false, why: 'A report.' })]
+    const { question, options, spoken, facts = [], pick = 0, why = 'It is ready.' } = it.open
+    return [JSON.stringify({ asks: question, if_silent: 'It waits.', bring: true, why, question, options, pick, spoken, facts })]
+  }
 
   private think(look: Look): Answer {
     // What its tools answered is the end of this look: nothing is tried again.
