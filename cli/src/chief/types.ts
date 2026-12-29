@@ -147,6 +147,8 @@ export interface Decision {
   called?: string
   sent?: Array<{ agent: string; ok: boolean; held?: boolean; reason?: string }>
   outcome?: string
+  /** From before Chief, brought in: it trains the person's model, and is never what that is scored on. */
+  imported?: true
 }
 
 /** Chief's model, for a Claude Code session and for Chief's own process (chief/model.ts `modelAccess`). */
