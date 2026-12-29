@@ -59,7 +59,8 @@ it('a voice counts against how loud theirs mostly is, once that is known, and ne
 it('a voice known by one sentence says something, and less than one known by five, which may have begun with a loud "Hello?"', () => {
   expect([[-20], [-20, -20], [-20, -20, -20], [-20, -20, -20, -20], [-20, -20, -20, -20, -20]].map((theirs) => Math.round(nearer(-28, theirs) * 100) / 100)).toEqual([-0.72, -0.96, -1.08, -1.15, -1.2])
   expect(nearer(-42, [-22])).toBeCloseTo(-2.88)
-  expect(nearer(-24, [-10, -24])).toBeGreaterThan(0)
+  // Of two the louder is theirs: the other may be a colleague's who asked something from further off.
+  expect([nearer(-24, [-42, -22]) > 0, nearer(-42, [-42, -22])]).toEqual([true, -3])
 })
 
 it('what else was heard lately says where they are: at home all may be for Chief, in a full office little is', () => {
