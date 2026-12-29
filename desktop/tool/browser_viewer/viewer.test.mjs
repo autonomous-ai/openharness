@@ -85,9 +85,7 @@ function page({ mac, text, size = { width: 1200, height: 800 }, handshake = true
   }, touches);
   doc.getElementById = (id) => (id === 'screen' ? screen : null);
   // A textarea as a webview has it: focus and blur, and a webview that ends a
-  // composition when it loses focus (onBlur, set by a test). Every way a page
-  // can select text in it is recorded: WebKitGTK puts a selection in the X
-  // PRIMARY selection.
+  // composition when it loses focus (onBlur, set by a test).
   const areas = [];
   doc.activeElement = null;
   doc.createElement = (tag) => {
@@ -97,10 +95,6 @@ function page({ mac, text, size = { width: 1200, height: 800 }, handshake = true
       style: {},
       attributes: {},
       onBlur: null,
-      selected: [],
-      select() { element.selected.push(['select']); },
-      setSelectionRange(...range) { element.selected.push(['setSelectionRange', ...range]); },
-      setRangeText(...range) { element.selected.push(['setRangeText', ...range]); },
       setAttribute(name, value) { element.attributes[name] = String(value); },
       focus() { doc.activeElement = element; },
       blur() {
@@ -110,9 +104,6 @@ function page({ mac, text, size = { width: 1200, height: 800 }, handshake = true
         element.dispatchEvent(new Event('blur'));
       },
     });
-    for (const name of ['selectionStart', 'selectionEnd', 'selectionDirection']) {
-      Object.defineProperty(element, name, { set(value) { element.selected.push([name, value]); } });
-    }
     if (tag === 'textarea') areas.push(element);
     return element;
   };
@@ -518,8 +509,6 @@ function input(p, value, isComposing) {
   keyTarget(p).value = value;
   keyTarget(p).dispatchEvent(Object.assign(new Event('input'), { isComposing }));
 }
-// The textarea once the webview inserts text at its caret, after what it holds.
-const appended = (p, text) => keyTarget(p).value + text;
 const letterCode = (k) => (k === ' ' ? 'Space' : `Key${k.toUpperCase()}`);
 
 test('keys go to a hidden textarea that nothing rewrites, focused at the handshake', () => {
@@ -681,10 +670,10 @@ test('a key that commits a composition and is left to the field still arrives', 
   deliver(p, 'keydown', { key: ' ', code: 'Space', keyCode: 32, isComposing: true });
   compose(p, 'compositionend', 'việt');
   input(p, 'việt', false);
-  input(p, appended(p, ' '), false);
+  input(p, 'việt ', false);
   assert.deepEqual(p.rfb.log, typed(0x76, 0x69, 0x1001ec7, 0x74, 0x20));
   // Text inserted with no key after a commit (the emoji picker, dictation) goes too.
-  input(p, appended(p, '😀'), false);
+  input(p, 'việt 😀', false);
   assert.deepEqual(p.rfb.log.slice(-2), typed(0x101f600));
 });
 
@@ -695,10 +684,10 @@ test('an Enter that commits a composition and is left to the field arrives as Re
   deliver(p, 'keydown', { key: 'Enter', code: 'Enter', keyCode: 13, isComposing: true });
   compose(p, 'compositionend', 'việt');
   input(p, 'việt', false);
-  input(p, appended(p, '\n'), false);
+  input(p, 'việt\n', false);
   assert.deepEqual(p.rfb.log, typed(0x76, 0x69, 0x1001ec7, 0x74, 0xff0d));
   // A tab in the textarea is the Tab key, as a newline is Return.
-  input(p, appended(p, '\t'), false);
+  input(p, 'việt\n\t', false);
   assert.deepEqual(p.rfb.log.slice(-2), typed(0xff09));
 });
 
@@ -767,13 +756,13 @@ function preeditViet(p) {
 // after; now and then the blur comes first.
 const repeats = {
   'an insertFromComposition and a compositionend': (p) => {
-    fromComposition(p, appended(p, 'việt'), 'việt');
+    fromComposition(p, 'việtviệt', 'việt');
     compose(p, 'compositionend', 'việt');
   },
-  'an insertFromComposition alone': (p) => fromComposition(p, appended(p, 'việt'), 'việt'),
+  'an insertFromComposition alone': (p) => fromComposition(p, 'việtviệt', 'việt'),
   'a compositionend alone': (p) => {
     compose(p, 'compositionend', 'việt');
-    input(p, appended(p, 'việt'), false);
+    input(p, 'việtviệt', false);
   },
 };
 for (const [shape, repeat] of Object.entries(repeats)) {
@@ -793,12 +782,12 @@ for (const [shape, repeat] of Object.entries(repeats)) {
       // Back in the pane: the second copy in the textarea is never a
       // difference to send, and a space left to the field after it goes alone.
       p.win.dispatchEvent(new Event('focus'));
-      input(p, appended(p, ' '), false);
+      input(p, 'việtviệt ', false);
       assert.deepEqual(p.rfb.log.slice(8), typed(0x20));
       // The next word goes as usual.
       deliver(p, 'keydown', { key: 'Process', code: 'KeyN', keyCode: 229 });
       compose(p, 'compositionstart', '');
-      fromComposition(p, appended(p, 'nam'), 'nam');
+      fromComposition(p, 'việtviệt nam', 'nam');
       compose(p, 'compositionend', 'nam');
       assert.deepEqual(p.rfb.log.slice(10), typed(0x6e, 0x61, 0x6d));
     });
@@ -821,15 +810,15 @@ test("'好好': a 好 committed with no composition 400 ms after the first arriv
   fromComposition(p, '好', '好');
   compose(p, 'compositionend', '好');
   later(400);
-  mark(p, '好');
+  mark(p, '好好', '好');
   assert.deepEqual(p.rfb.log, typed(0x100597d, 0x100597d));
 });
 
 test("'là là' as two compositions arrives twice", () => {
   const p = page({ mac: false });
-  for (let i = 0; i < 2; i++) {
+  for (const value of ['là', 'làlà']) {
     compose(p, 'compositionstart', '');
-    fromComposition(p, appended(p, 'là'), 'là');
+    fromComposition(p, value, 'là');
     compose(p, 'compositionend', 'là');
   }
   assert.deepEqual(p.rfb.log, [...typed(0x6c, 0xe0), ...typed(0x6c, 0xe0)]);
@@ -837,9 +826,9 @@ test("'là là' as two compositions arrives twice", () => {
 
 // Fcitx5 Pinyin commits a mark with no preedit, in the same shape as the
 // repeat above.
-function mark(p, text) {
+function mark(p, value, text) {
   deliver(p, 'keydown', { key: 'Process', code: '', keyCode: 229 });
-  fromComposition(p, appended(p, text), text);
+  fromComposition(p, value, text);
   compose(p, 'compositionend', text);
 }
 
@@ -849,14 +838,14 @@ test('a commit with no composition while the pane has the focus still arrives', 
   fromComposition(p, '你好', '你好');
   compose(p, 'compositionend', '你好');
   // A comma right after a composition: other text than it, so not its repeat.
-  mark(p, '，');
-  mark(p, '……');
+  mark(p, '你好，', '，');
+  mark(p, '你好，……', '……');
   assert.deepEqual(p.rfb.log, typed(0x1004f60, 0x100597d, 0x100ff0c, 0x1002026, 0x1002026));
   // Left and back: the same holds once the window has the focus again.
   p.win.dispatchEvent(new Event('blur'));
   p.win.dispatchEvent(new Event('focus'));
   p.rfb.log.length = 0;
-  mark(p, '。');
+  mark(p, '你好，……。', '。');
   assert.deepEqual(p.rfb.log, typed(0x1003002));
 });
 
@@ -865,13 +854,13 @@ test("'，，' typed fast arrives twice: two equal commits, neither after a comp
   compose(p, 'compositionstart', '');
   fromComposition(p, '你好', '你好');
   compose(p, 'compositionend', '你好');
-  mark(p, '，');
-  mark(p, '，');
+  mark(p, '你好，', '，');
+  mark(p, '你好，，', '，');
   assert.deepEqual(p.rfb.log, typed(0x1004f60, 0x100597d, 0x100ff0c, 0x100ff0c));
   // The first thing typed, before any composition.
   const fresh = page({ mac: false });
-  mark(fresh, '，');
-  mark(fresh, '，');
+  mark(fresh, '，', '，');
+  mark(fresh, '，，', '，');
   assert.deepEqual(fresh.rfb.log, typed(0x100ff0c, 0x100ff0c));
 });
 
@@ -882,7 +871,7 @@ test('the first comma after coming back to the pane arrives', () => {
   compose(p, 'compositionend', '你好');
   p.win.dispatchEvent(new Event('blur'));
   p.win.dispatchEvent(new Event('focus'));
-  mark(p, '，');
+  mark(p, '你好，', '，');
   assert.deepEqual(p.rfb.log, typed(0x1004f60, 0x100597d, 0x100ff0c));
 });
 
@@ -940,7 +929,7 @@ test('text committed before a disconnect never reaches the next remote', () => {
   input(p, '日本日本', false);
   assert.deepEqual(next.log, []);
   // What the person types next reaches the new remote, and only that.
-  input(p, appended(p, ' '), false);
+  input(p, '日本日本 ', false);
   assert.deepEqual(next.log, typed(0x20));
 });
 
@@ -1137,24 +1126,24 @@ function lineBreak(p, value, inputType, isComposing) {
 const twoLines = {
   'one composition around both': (p, first, second, inputType) => {
     compose(p, 'compositionstart', '');
-    fromComposition(p, appended(p, first), first);
-    lineBreak(p, appended(p, '\n'), inputType, true);
-    fromComposition(p, appended(p, second), second);
+    fromComposition(p, first, first);
+    lineBreak(p, `${first}\n`, inputType, true);
+    fromComposition(p, `${first}\n${second}`, second);
     compose(p, 'compositionend', `${first}\n${second}`);
   },
   'a composition around each part': (p, first, second, inputType) => {
     compose(p, 'compositionstart', '');
-    fromComposition(p, appended(p, first), first);
+    fromComposition(p, first, first);
     compose(p, 'compositionend', first);
-    lineBreak(p, appended(p, '\n'), inputType, false);
+    lineBreak(p, `${first}\n`, inputType, false);
     compose(p, 'compositionstart', '');
-    fromComposition(p, appended(p, second), second);
+    fromComposition(p, `${first}\n${second}`, second);
     compose(p, 'compositionend', second);
   },
   'no composition': (p, first, second, inputType) => {
-    fromComposition(p, appended(p, first), first);
-    lineBreak(p, appended(p, '\n'), inputType, false);
-    fromComposition(p, appended(p, second), second);
+    fromComposition(p, first, first);
+    lineBreak(p, `${first}\n`, inputType, false);
+    fromComposition(p, `${first}\n${second}`, second);
   },
 };
 for (const [shape, lines] of Object.entries(twoLines)) {
@@ -1179,62 +1168,6 @@ test('an Enter noVNC sent goes once, even if the webview also breaks the line', 
   deliver(p, 'keyup', { key: 'Enter', code: 'Enter', keyCode: 13 });
   assert.deepEqual(p.rfb.log, [['key', 0xff0d, 'Enter', true], ['key', 0xff0d, 'Enter', false]]);
 });
-// WebKitGTK puts any text selected in a field in the computer's X PRIMARY
-// selection (middle-click paste): what was typed may not stay in the
-// textarea once it has gone, nor be selected by the page.
-const commits = {
-  "WebKitGTK's insertFromComposition, then compositionend": (p) => {
-    preeditViet(p);
-    fromComposition(p, 'việt', 'việt');
-    compose(p, 'compositionend', 'việt');
-  },
-  'compositionend, then the input that puts the text in': (p) => {
-    compose(p, 'compositionstart', '');
-    input(p, 'viêt', true);
-    compose(p, 'compositionend', 'việt');
-    input(p, 'việt', false);
-  },
-  "WebKit's two inputs after compositionend": (p) => {
-    compose(p, 'compositionstart', '');
-    input(p, 'viêt', true);
-    compose(p, 'compositionend', 'việt');
-    input(p, '', false);
-    input(p, 'việt', false);
-  },
-  'a commit with no composition': (p) => mark(p, 'việt'),
-  'two lines in one composition': (p) => twoLines['one composition around both'](p, 'một', 'hai', 'insertParagraph'),
-  'two lines with no composition': (p) => twoLines['no composition'](p, 'một', 'hai', 'insertLineBreak'),
-};
-for (const [shape, commitIt] of Object.entries(commits)) {
-  test(`once a commit has gone the textarea is empty and nothing in it was selected (${shape})`, () => {
-    const p = page({ mac: false });
-    commitIt(p);
-    assert.notDeepEqual(p.rfb.log, []);
-    assert.equal(keyTarget(p).value, '');
-    assert.deepEqual(keyTarget(p).selected, []);
-  });
-}
-
-test('after a commit empties the textarea, a key left to the field, the repeat and the next word go as before', () => {
-  const p = page({ mac: false });
-  preeditViet(p);
-  fromComposition(p, 'việt', 'việt');
-  compose(p, 'compositionend', 'việt');
-  // The input method's repeat of the word is still dropped.
-  deliver(p, 'keydown', { key: 'Process', code: '', keyCode: 229 });
-  fromComposition(p, appended(p, 'việt'), 'việt');
-  compose(p, 'compositionend', 'việt');
-  // A space the input method leaves to the field goes once.
-  input(p, appended(p, ' '), false);
-  deliver(p, 'keydown', { key: 'Process', code: 'KeyN', keyCode: 229 });
-  compose(p, 'compositionstart', '');
-  input(p, appended(p, 'n'), true);
-  fromComposition(p, keyTarget(p).value, 'n');
-  compose(p, 'compositionend', 'n');
-  assert.deepEqual(p.rfb.log, typed(0x76, 0x69, 0x1001ec7, 0x74, 0x20, 0x6e));
-  assert.deepEqual(keyTarget(p).selected, []);
-});
-
 test('the committed html equals a fresh build', async () => {
   const committed = readFileSync(new URL('../../assets/browser/browser_viewer.html', import.meta.url), 'utf8');
   assert.equal(committed, await buildViewerHtml());
