@@ -48,6 +48,8 @@ describe('what an agent took is said by code alone', () => {
     expect(outcomeSaid([{ who: 'Site', ok: false, reason: 'It has stopped' }], 'en')).toBe('[sorry] That did not reach Site. It has stopped.')
     expect(outcomeSaid([site, { who: 'Docs', ok: false }], 'en')).toBe('Sent to Site! [sorry] That did not reach Docs.')
     expect(outcomeSaid([site, { who: 'Docs', ok: false }], 'vi')).toBe('Gửi cho Site rồi nhé! [sorry] Chưa gửi được cho Docs.')
+    expect(outcomeSaid([{ who: 'Site', ok: false, resting: true }], 'en')).toBe('[sorry] Site is not running, so nothing reached it.')
+    expect(outcomeSaid([docs, { who: 'Site', ok: false, resting: true }], 'vi')).toBe('Gửi cho Docs rồi nhé! [sorry] Site đang tắt, nên chưa nhận được.')
   })
 
   it('names who got an order, which may have gone to the wrong one', () => {

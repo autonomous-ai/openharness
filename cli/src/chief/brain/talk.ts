@@ -19,13 +19,13 @@ import type { ChiefLine, Decision, Devices, Log, NewSince, Reader, Trace } from 
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, openBrief, took, type Exchange, type Stands, type Talked } from './brief.js'
 import { alike, isOpen } from './check.js'
 import { LATER_MS, type Decisions } from './decisions.js'
-import type { Delivery, Turn } from './deliver.js'
+import type { Again, Delivery, Sent, Turn } from './deliver.js'
 import {
-  asksBackground, asksOptions, asksPicture, asksSent, asksStatus, asksView, content, doubts, isAnswer, isFinal, isHum, isNo, isNoise, isOrder, isOwnAnswer, isQuestion, isRetry, isYes, isYesOrNo, meant, misheard, needsThought, plain, readsAsAnswer, saysBye, saysThanks, shortOf, tongueOf, understood, viewOf, wantsAsked, wantsMore, within, wrongTongue,
+  asksBackground, asksOptions, asksPicture, asksSent, asksStatus, asksView, content, doubts, chosenOf, forbidden, isAnswer, isForChief, isHum, isNo, isNoise, isOrder, isOwnAnswer, isQuestion, isRetry, isTold, isYes, isYesOrNo, meant, misheard, needsThought, optionOf, ordersIt, plain, readsAsAnswer, saysBye, saysThanks, shortOf, tongueOf, understood, viewOf, wantsAsked, wantsMore, within, wrongTongue,
   type Choice, type Put, type Tongue,
 } from './heard.js'
 import { openFeelings } from './feeling.js'
-import { handles, mentioned, named, namedIn } from './names.js'
+import { handles, mentioned, named, namedIn, type Mention } from './names.js'
 import type { Notes } from './notes.js'
 import { BUSY_MS, isBusy, openingSaid, openOpening, wantsIt, type Begun } from './opening.js'
 import { holdLooks } from './reason.js'
@@ -56,21 +56,27 @@ export interface Talk {
 /** Our server reads a conversation again whole at each turn, and the person waits for that: 1.0 to 1.4 s to the first word at
  *  6,000 tokens, 1.7 s at 20,000, 3.7 s at 60,000 (measured 2026-12-29). So its session is a new one past this many. */
 export const TALK_HOLDS = 10_000
-/** From the end of the note to the end of the answer. With the pause before it and the voice after it that is twelve seconds from
- *  their last word (measured by chiefTimes.e2e.ts). */
-const ANSWER_MS = 10_000
+/** How long a turn waits for the model, in ms. What measures whether an answer is right gives it more (talkScore.ts). */
+export interface Limits {
+  /** From the end of the note to the end of the answer. With the pause before it and the voice after it that is twelve seconds
+   *  from their last word (measured by chiefTimes.e2e.ts). */
+  answer: number
+  /** With no word of it by then, the model is told to answer with what it has. */
+  wordless: number
+  /** And so much longer once they were told that it takes a moment. */
+  moment: number
+  /** A few words of the model's that code has its own for, when they do not come at once. */
+  quick: number
+}
+export const LIMITS: Limits = { answer: 10_000, wordless: 5_000, moment: 15_000, quick: 2_500 }
 /** Past the devices' own bound on a delivery: an agent that is slow to take it is waited for. */
 const DELIVERY_MS = 130_000
-/** With no word of it by then, the model is told to answer with what it has. */
-const WORDLESS_MS = 5_000
 const HURRY = 'Answer now, in one short sentence, with what you have seen. Call no tool. If you have seen nothing about it, say only that.'
 const HURRY_FOUND = 'Answer now, in one short sentence, from what you have just read. Call no tool.'
-/** And so much longer once they were told that it takes a moment. */
-const MOMENT_MS = 15_000
+/** To an answer or an order of theirs: an order was once lost to the clock, as it was told to call no tool. */
+const HURRY_ACT = 'They wait. Do it now: call the tool for what they decided or ordered, and look up nothing more.'
 /** What every ask of the model ends in: nothing else of what it writes is spoken. */
 const inSay = (tongue: Tongue): string => `in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, as <say>[feeling] …</say>.`
-/** A few words of the model's that code has its own for, when they do not come at once. */
-const QUICK_MS = 2_500
 /** Longer than it takes to say that something is on its way. */
 const SAYING_MS = 4_000
 /** Someone who began to speak has said something by then, or never will. */
@@ -114,6 +120,9 @@ interface Answering extends Turn {
   isMoment?: boolean
   /** A question that came with an order, and stands to be answered. */
   left?: string
+  /** They answered what they were asked, or gave an order; or it looks as if they gave one. */
+  acting: boolean
+  maybe: boolean
   /** The option that words nobody could follow may have been. */
   unclear?: number
   /** The model is theirs until they are answered: called at the end. */
@@ -124,9 +133,9 @@ interface Before extends Stands { text: string; at: number; step: string }
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
 interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; keeps?: Before }
 /** What of a line stands for their next words. */
-const standsOf = ({ put, asks, offer, isBack, later, crowd, opens, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, offer, isBack, later, crowd, opens, picks, rest, queue }).filter(([, one]) => one !== undefined))
+const standsOf = ({ put, asks, offer, isBack, later, crowd, again, opens, picks, rest, queue }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, offer, isBack, later, crowd, again, opens, picks, rest, queue }).filter(([, one]) => one !== undefined))
 
-export function openTalk({ book, reader, decisions, notes, delivery, devices, session, reason, log, now = Date.now, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false }: {
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, reason, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false }: {
   book: Book
   reader: Reader
   decisions: Decisions
@@ -138,6 +147,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   reason?: Reason
   log: Log
   now?: () => number
+  limits?: Limits
   trace?: Trace
   /** The last step about a decision (steps.ts). */
   about?: (decision: string) => string | undefined
@@ -331,6 +341,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return who ? { text: `${words} ${askSaid(nameOf(who.id), tongue)}`, offer: { agent: who.id, words: heard } } : { text: words }
   }
 
+  /** The decision that still waits for what [one] did not take: with others that did, it is one of its own now. */
+  const waitingOf = (one: Sent): string => decisions.open().find((d) => d.id !== one.decision && d.agent === one.agent && d.sent?.some((sent) => sent.agent === one.agent && !sent.ok))?.id ?? one.decision!
+  /** What of [turn] did not reach its agent, to be sent again as it is. */
+  const missed = (turn: Answering): Again[] => turn.sent.flatMap((one) => (one.ok || one.unknown || one.resting || !one.text ? [] : [{ agent: one.agent, text: one.text, ...(one.decision && { decision: waitingOf(one) }) }]))
+
   /** The next of what they picked, while it still waits. */
   const nextUp = async (): Promise<Decision | undefined> => {
     while (queue.length) {
@@ -356,7 +371,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isDecided = said_ === '' && turn.asked !== undefined && turn.sent.some((one) => one.ok) && !isOpen(decisions.get(turn.asked.id) ?? turn.asked)
     const up = goesOn || isDecided ? await nextUp() : undefined
     if (turn.signal.aborted) return
-    const all = feelings.words([became, said_, up && words(up)].filter(Boolean).join(' '))
+    // Asked whether to send it again, their yes is to that: a yes to the question itself could be the other answer.
+    const again = up || said_.includes('?') ? [] : missed(turn)
+    const all = feelings.words([became, said_, up && words(up), again.length ? SAID.again[tongue] : ''].filter(Boolean).join(' '))
     const rest = sayable(all, Math.max(60, MOST_LETTERS - (on?.text.length ?? 0)))
     if (rest.length < all.length - 40) turn.code.push('cut to the sentences that fit in one clip')
     const text = [on?.text, rest].filter(Boolean).join(' ')
@@ -366,7 +383,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (brought) lay(brought)
     const put = stands.put ?? (turn.asked && !stands.isBack && !brought && text.endsWith('?') ? putIn(turn.asked, text) : undefined)
     const asks = stands.asks ?? brought?.id ?? (turn.asked && (!text.endsWith('?') || put || stands.isBack || isItsQuestion(turn.asked, questionsIn(text))) ? turn.asked.id : undefined)
-    const its: Stands = standsOf({ ...stands, put, asks, ...(turn.asked && !brought && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: stands.offer ?? offerIn(text, turn.heard), ...(queue.length && { queue }) })
+    const its: Stands = standsOf({ ...stands, put, asks, ...(again.length && { again }), ...(turn.asked && !brought && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: stands.offer ?? offerIn(text, turn.heard), ...(queue.length && { queue }) })
     keep({ ...exchange(turn, text), ms: now() - turn.since, ...(view && { view: true }), ...(busy && { busy }), stands: its }, heardBySession)
     // It was for Chief, and there is nothing to say to it: they are listened to anew.
     if (!text) return await devices.end(true)
@@ -395,9 +412,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     await Promise.allSettled(turn.done.values())
     // Not into its own words before that.
     if (said && !said.isOver) await Promise.race([said.ended, new Promise((done) => setTimeout(done, SAYING_MS))])
-    const became = outcome(turn)
-    keep(exchange(turn, feelings.words([SAID.underway[tongue], became].filter(Boolean).join(' '))), !turn.signal.aborted)
-    if (became && !turn.signal.aborted && !closed) await speak({ text: became, from: [turn.step] })
+    const again = missed(turn), became = [outcome(turn), again.length ? SAID.again[tongue] : ''].filter(Boolean).join(' '), its = standsOf({ again: again.length ? again : undefined })
+    keep({ ...exchange(turn, feelings.words([SAID.underway[tongue], became].filter(Boolean).join(' '))), stands: its }, !turn.signal.aborted)
+    if (became && !turn.signal.aborted && !closed) await speak({ text: became, ...its, from: [turn.step] })
   }
 
   /** Puts the first of [all] to them that still waits, in its own words; [none] when none does. */
@@ -452,7 +469,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     turn.release.push(holdLooks())
     const step = trace({ kind: 'talk', title, from: [turn.step], prompt: 'talk', in: asking, decision: d.id })
     try {
-      const { said = '', run } = hearRun(undefined, (await session.ask(asking, { timeoutMs: QUICK_MS, signal: turn.signal })).run)
+      const { said = '', run } = hearRun(undefined, (await session.ask(asking, { timeoutMs: limits.quick, signal: turn.signal })).run)
       const question = questionsIn(sayable(feelings.words(said)))
       const fits = question !== '' && question.length <= 2 * BACK_LETTERS && !wrongTongue(question, tongue)
       trace({ id: step, ...(run && { runs: [run], ms: run.ms }), code: [fits ? 'one short question: it is said' : 'no short question in their language: code says it'] })
@@ -500,8 +517,19 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   }
 
   /** Their words say by themselves what they want of [asked], and speak of no other agent. */
-  const isTheirAnswer = (turn: Answering, asked: Decision): boolean => !turn.question && isOwnAnswer(turn.heard) && !isOrder(turn.heard) && misheard(asked.options, turn.heard) === undefined
+  const isTheirAnswer = (turn: Answering, asked: Decision): boolean => !turn.question && isOwnAnswer(turn.heard, `${asked.question} ${asked.options.join(' ')} ${asked.spoken}`) && !isOrder(turn.heard) && misheard(asked.options, turn.heard) === undefined
     && !loudness(turn.heard, asked) && mentioned(reader.agents(), turn.heard).every((one) => one.agent.id === asked.agent)
+
+  /** The decision they name, though another or none was put to them, and what they choose of it: "for the docs page, use the
+   *  pictures" sent nothing, and they were told that Docs would. */
+  const chosenElsewhere = (turn: Answering, named: Mention[]): { d: Decision; option: number } | undefined => {
+    const { heard, asked } = turn, topic = wantsTopic(waits(), heard)
+    const found = decisions.open().filter((d) => d.id !== asked?.id && (d.id === topic || named.some((one) => one.agent.id === d.agent))).flatMap((d) => {
+      const option = chosenOf(d, heard, `${d.topic ?? ''} ${nameOf(d.agent)} ${named.map((one) => one.heard).join(' ')}`)
+      return option === undefined ? [] : [{ d, option }]
+    })
+    return found.length === 1 ? found[0] : undefined
+  }
 
   /** What code can say of what they asked, when the model is late, fails, or wrote nothing to be heard: what the agent they ask
    *  about does, or did last. */
@@ -576,9 +604,19 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       await doing()
       return true
     }
+    const { again } = turn.stands
+    if (again && (isYes(heard) || isRetry(heard))) {
+      const sent = await delivery.again(turn, again)
+      return did('they want it sent again: the very same words go', () => finish(turn, sent.ok ? '' : SAID.settled[tongue]))
+    }
+    if (again && isNo(heard)) return did('they do not want it sent again', () => finish(turn, SAID.okay[tongue], { asks: asked?.id }))
+    const bar = forbidden(heard)
+    if (bar && !ordersIt(bar.rest, mentioned(reader.agents(), bar.rest).map((one) => one.heard))) return did('they want it told to nobody: nothing is sent', () => finish(turn, SAID.okay[tongue], { asks: asked?.id }))
     if (saysBye(heard)) return did('they end the talk', () => finish(turn, BYES[tongue][byes++ % BYES[tongue].length], { ends: true }))
     if (saysThanks(heard)) return did('they thank', () => finish(turn, SAID.welcome[tongue], { asks: asked?.id }))
-    if (await byList(turn, did)) return true
+    // "Not now", where that is one of the options, is the answer: it was taken for later, and the agent heard nothing.
+    const isOption = asked !== undefined && optionOf(asked.options, heard) !== undefined
+    if (!isOption && await byList(turn, did)) return true
     const { later, crowd, offer } = turn.stands
     if (later && isYes(heard)) {
       decisions.close(later, 'later', {}, 'they said yes to that')
@@ -604,7 +642,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (asked && decisions.isAnswering(asked.id) && (isYesOrNo(heard) || isAnswer(asked, heard))) return did('their answer to that is on its way: it is not sent twice', () => finish(turn, SAID.underway[tongue]))
     if (asked) {
       const at = laterAt(heard, now(), LATER_MS, turn.stands.later !== undefined)
-      if (at !== undefined) {
+      if (at !== undefined && !isOption) {
         decisions.close(asked.id, 'later', { until: iso(at) }, 'they said when')
         const isTheirs = timeIn(heard, now()) !== undefined, when = whenSaid(at, now(), tongue)
         return did('they want it brought again then', () => finish(turn, isTheirs ? tongue === 'vi' ? `[cheerful] Ừ, ${when} nhé.` : `[cheerful] Okay, ${when}.` : SAID.later[tongue]))
@@ -619,9 +657,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       if (choice) {
         const option = asked.options[choice.option]
         const wasBack = turn.put !== undefined && turn.put.how !== 'view' && turn.put.option === choice.option
-        const isTold = wasBack || (choice.told && !['delete', 'spend', 'ship', 'access'].includes(asked.kind)) || within(option, `${asked.spoken} ${turn.before} ${heard}`)
+        const knows = wasBack || isTold(asked, choice, `${asked.spoken} ${turn.before} ${heard}`)
         turn.code.push(`that is the option "${option}" of what they were just asked${turn.put?.option === choice.option ? turn.put.how === 'view' ? ': it was Chief\'s own view' : ': it was just said back to them' : ''}`)
-        if (!choice.sure || (!isTold && isFinal(asked, choice))) {
+        if (!choice.sure || !knows) {
           turn.code.push(choice.sure ? 'it says more than they were told, and cannot be taken back: it is said back first' : 'it could be another: it is said back first')
           await sayBack(turn, asked, choice)
           return true
@@ -648,6 +686,12 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       if (asksOptions(heard) && short.length <= 2 * BACK_LETTERS && tongueOf(short) === tongue) return did('they ask what they can choose from', () => finish(turn, optionsSaid(asked.options, tongue)))
     }
     const named = mentioned(reader.agents(), heard)
+    const theirs = chosenElsewhere(turn, named)
+    if (theirs) {
+      const own = await delivery.decide(turn, { decision: theirs.d.id, option: theirs.d.options[theirs.option], words: heard })
+      if (own.ok) return did(`they named that one, and chose "${theirs.d.options[theirs.option]}"`, () => finish(turn, ''))
+      if (own.elsewhere) return elsewhere()
+    }
     const loud = loudness(heard, asked, named.length > 0 || isOrder(heard))
     if (loud) return did('they speak of how loud Chief is: it is set, then said', () => turnUp(turn, loud))
     const sent = asksSent(heard, named.map((one) => one.heard))
@@ -697,15 +741,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     turn.release.push(holdLooks())
     // Said as soon as it is known, when that was all they said: what the model would add is only that it was sent.
     turn.onSent = (words) => {
-      const left = new Set(meant(words))
-      const more = meant(heard).filter((word) => !left.has(word))
+      // "…, and is the price page live": what they said beside it, when that is a question, or an order for another.
+      const at = heard.indexOf(words), after = heard.slice(at + words.length), other = (after.length >= at ? after : heard.slice(0, at)).replace(/^[\s,.;–-]*(?:and|then|also|và|rồi|còn)?\s+/iu, '').replace(/[\s,.;–-]+(?:and|then|và|rồi)?$/iu, '')
       code.push('what became of it is said at once')
-      if (!isQuestion(heard) && (more.length <= 1 || more.length <= meant(heard).length / 5)) return void finish(turn, '', { heardBySession: true })
+      if (isQuestion(other) || isForChief(other)) turn.left = other
+      // What the model would add is only that it was sent.
+      else if (!turn.left && !ordersIt(other, mentioned(reader.agents(), other).map((one) => one.heard))) return void finish(turn, '', { heardBySession: true })
       const became = outcome(turn)
       turn.told = turn.sent.length
-      // "…, and is the price page live": what they said beside it, when that is a question.
-      const at = heard.indexOf(words), after = heard.slice(at + words.length), other = (after.length >= at ? after : heard.slice(0, at)).replace(/^[\s,.;–-]*(?:and|then|also|và|rồi|còn)?\s+/iu, '').replace(/[\s,.;–-]+(?:and|then|và|rồi)?$/iu, '')
-      if (isQuestion(other)) turn.left = other
       begin(turn, became)
     }
     // Words nobody can follow are not sent, and what they may have been is asked at once: the model is not waited for.
@@ -729,9 +772,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       void finish(turn, crowdSaid(order.agents.length, order.message, tongue), { crowd: order, heardBySession: true })
     }
     // They answered what they were asked, or gave an order. With no tool called for it, nothing was done.
-    const acting = (asked !== undefined && isAnswer(asked, heard) && !doubts(heard)) || isOrder(heard) || turn.earlier !== undefined
+    const { acting, maybe } = turn
     // With a decision before them, whatever is no question may be taken for an answer: "Okay, opening it now" is a claim then.
-    const strict = acting || (asked !== undefined && !isQuestion(heard))
+    const strict = acting || maybe || (asked !== undefined && !isQuestion(heard))
     const sentBefore = isQuestion(heard) && past.some((one) => took(one).length && turn.since - Date.parse(one.t) < LATELY_MS)
     const did = (): boolean => turn.sent.length > 0 || turn.did === true
     const background = asked && asksBackground(heard) ? await backgroundOf(asked) : undefined
@@ -746,8 +789,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     /** The first sentence that may be said, as soon as it stands there whole: the rest can take seconds more. */
     const early = (soFar: string, besideTool: boolean): void => {
       // Beside a tool, or with a decision before them, it may say what its tool then refuses: those are heard whole first.
-      if (turn.spoken || turn.words || turn.isMoment || besideTool || ((asked || acting || turn.isRefused) && !did())) return
-      const first = wholeSoFar(soFar).map((one) => withoutClaims(feelings.words(one), { acting: strict || turn.sent.length > 0, sentBefore }).text).find((one) => /\p{L}/u.test(one))
+      if (turn.spoken || turn.words || turn.isMoment || besideTool || ((asked || acting || maybe || turn.isRefused) && !did()) || (turn.sent.length > 0 && !turn.left)) return
+      const first = wholeSoFar(soFar).map((one) => withoutClaims(feelings.words(one), { acting: strict || turn.sent.length > 0, ordered: maybe, sentBefore }).text).find((one) => /\p{L}/u.test(one))
       if (!first || !mayBegin(first)) return
       turn.words = first
       begin(turn, first, itsView && { put: itsView })
@@ -755,18 +798,26 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const ask = async (words: string): Promise<{ text: string; claimed: boolean; isMarked: boolean }> => {
       const late = new AbortController(), over = new AbortController()
       let hasWords = false
-      const wait = turn.until - (ANSWER_MS - WORDLESS_MS) - now()
-      const timer = !turn.isLate && wait > 0 ? setTimeout(() => {
-        if (hasWords || did()) return
-        if (turn.done.size) void underway(turn)
-        else late.abort()
-      }, wait) : undefined
-      // What is on its way to an agent is waited for: it was told "not sent", and then it landed (chiefFailures.e2e.ts).
-      const end = setTimeout(() => { void Promise.allSettled(turn.done.values()).then(() => over.abort()) }, Math.max(1, turn.until - now()))
+      const wait = turn.until - (limits.answer - limits.wordless) - now()
+      const timer = !turn.isLate && wait > 0 ? setTimeout(() => { if (!hasWords && !did() && !turn.underway) late.abort() }, wait) : undefined
+      const lapse = async (): Promise<void> => {
+        // Told once that it takes a moment, and the model goes on: an order is never lost to the clock.
+        // A question it looked for all that time, and found nothing: that is the answer.
+        const isLost = !acting && !maybe && (wasAtIt(turn) && !turn.hasFound || await known(turn) !== undefined)
+        if (!isLost && !turn.isMoment && !turn.spoken && !turn.words && !turn.underway && !signal.aborted) {
+          await moment(turn, acting || maybe)
+          end = setTimeout(() => { void lapse() }, Math.max(1, turn.until - now()))
+          return
+        }
+        // What is on its way to an agent is waited for: it was told "not sent", and then it landed (chiefFailures.e2e.ts).
+        await Promise.allSettled(turn.done.values())
+        over.abort()
+      }
+      let end = setTimeout(() => { void lapse() }, Math.max(1, turn.until - now()))
       try {
         const reply = await session.ask(words, { timeoutMs: DELIVERY_MS, signal: AbortSignal.any([signal, late.signal, over.signal]), onText: (soFar, besideTool) => { hasWords ||= soFar.trim() !== ''; early(soFar, besideTool) }, onWords: trace.words?.(turn.step) })
         const heardOf = reply.run ? hearRun(turn, reply.run).said : aloud(reply.text).said
-        const said = withoutClaims(sayable(feelings.words(heardOf ?? ''), 1_000), { acting: strict || turn.sent.length > 0, sentBefore })
+        const said = withoutClaims(sayable(feelings.words(heardOf ?? ''), 1_000), { acting: strict || turn.sent.length > 0, ordered: maybe, sentBefore })
         for (const claim of said.out) code.push(`took out "${claim}": ${turn.sent.length ? 'what became of it is said by code' : 'nothing was sent or done'}`)
         return { claimed: said.claimed, text: /^[\s.–—-]*$/.test(said.text) ? '' : said.text, isMarked: heardOf !== undefined }
       } catch (error) {
@@ -774,14 +825,16 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         if (over.signal.aborted && !signal.aborted && error instanceof SessionFailed && error.kind === 'cancelled') throw new SessionFailed('timeout', error.given, error.run)
         if (!late.signal.aborted || signal.aborted || !(error instanceof SessionFailed) || error.kind !== 'cancelled') throw error
         turn.isLate = true
-        code.push(`${WORDLESS_MS / 1_000} seconds and no word yet: it is told to answer with what it has`)
-        return await ask(`${turn.hasFound ? HURRY_FOUND : HURRY} Answer ${inSay(tongue)}`)
+        clearTimeout(end)
+        code.push(`${limits.wordless / 1_000} seconds and no word yet: it is told to ${acting || maybe ? 'do it' : 'answer with what it has'}`)
+        return await ask(acting || maybe ? HURRY_ACT : `${turn.hasFound ? HURRY_FOUND : HURRY} Answer ${inSay(tongue)}`)
       } finally { clearTimeout(timer); clearTimeout(end) }
     }
     if (background) code.push('they do not know what it is about: the model was given what the agent was asked, and what it wrote')
     turn.step = trace({ kind: 'talk', title: `Answering: ${heard}`, from: [from], prompt: 'talk', in: told.text, ...(asked && { decision: asked.id }) })
     if (told.view) code.push('they ask what Chief would do, so the model was told its own pick')
     if (acting) code.push('they gave an answer or an order: only a tool can carry it out')
+    else if (maybe) code.push('that looks like an order: what sounds as if it was done is not said, unless a tool did it')
     // How many wait for them comes first, and from what is there: the model spoke of other things with five waiting.
     if (isPicture && !acting) {
       code.push('they ask for the whole picture: how many decisions wait is said first, counted by code')
@@ -825,25 +878,28 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         code.push('what it wanted to send was refused, and it asked nothing: code answers')
         return await inOwnWords(turn)
       }
-    } else if (!did() && (reply.claimed || acting) && !turn.spoken) {
+    } else if (!did() && (reply.claimed || acting || maybe) && !turn.spoken) {
       // Their own words for the open question are sent, though the model made nothing of them.
       if (asked && !turn.question && !isOrder(heard) && !turn.isRefused && readsAsAnswer(heard, '') === 'plain' && !loudness(heard, asked) && (await delivery.decide(turn, { decision: asked.id, words: heard })).ok) {
         code.push('the model did nothing with their answer: it goes in their own words')
         return await finish(turn, '', { heardBySession: true })
       }
       // Nothing but a question is said to an answer or an order that nothing was done with.
-      if (acting) reply.text = questionsIn(reply.text)
+      if (acting || maybe) reply.text = questionsIn(reply.text)
       if (!reply.text) {
         log('talk: the model did nothing with an answer or an order, or said it had done what it had not')
         code.push('it called no tool, so nothing was done, and it is asked once more')
         reply = await ask('You sent nothing: you called no tool. If they decided or gave an order, call decide or tell now. If you cannot tell what they want, ask them one short question. If it was neither, answer it, and say nothing of sending or doing. Whatever they are to hear is written as <say>…</say>.')
         if (!did()) {
+          // It was asked twice, and says that it is no order: only what sounds as if it was done is left out then.
           if (acting) reply.text = questionsIn(reply.text)
           if (!reply.text) code.push('still nothing was done, so they are told that')
           reply.text ||= SAID.unsent[tongue]
         }
       }
     }
+    // "Sent to Lamps! Lamps has it and will wait until tomorrow." After the first of that they know.
+    if (turn.sent.length && !turn.left && !turn.spoken) reply.text = questionsIn(reply.text)
     // What was not begun is asked for again when it cannot be said as it is. What was is over, but for what comes after it.
     const why = turn.spoken || turn.words || !reply.text ? undefined : isOwners ? notPlain(reply.text, heard) : undefined
     if (why || (!turn.spoken && !turn.words && few(reply.text, FEW).length > MOST_LETTERS)) {
@@ -889,6 +945,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     await finish(turn, reply.text || (turn.clip || turn.sent.length ? '' : turn.did ? SAID.okay[tongue] : SAID.sorry[tongue]), { heardBySession: true, put: !reply.text && !turn.words ? undefined : turn.unclear !== undefined && reply.text.endsWith('?') ? { option: turn.unclear, how: 'back' } : put, view: told.view, ...(background && { asks: asked!.id }) })
   }
 
+  /** `acting`: these words answer what they were asked, or are an order. `maybe`: they begin as one does, and name an agent or
+   *  what waits. */
+  const looksLike = (heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe'> => {
+    const acting = (asked !== undefined && isAnswer(asked, heard) && !doubts(heard)) || isOrder(heard) || earlier !== undefined
+    if (acting || isQuestion(heard) || isForChief(heard)) return { acting, maybe: false }
+    const names = mentioned(reader.agents(), heard).map((one) => one.heard)
+    return { acting, maybe: (names.length > 0 || wantsTopic(waits(), heard) !== undefined) && ordersIt(heard, names) }
+  }
   /** Their order that Chief asked back about, when these words answer that. */
   const unfinished = (): string | undefined => {
     const said: string[] = []
@@ -921,19 +985,27 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return { who: nameOf(d.agent), ...(order && { order: oneLine(order.text, 400) }), ...(wrote && { wrote: oneLine(wrote.text, 700) }) }
   }
 
-  /** They hear that it takes a moment, and then the answer: once, and by itself. */
+  /** The model looked something up for [turn], or wrote something. */
+  const wasAtIt = (turn: Answering): boolean => (turn.looks?.length ?? 0) > 0 || turn.runs.some((run) => (run.tools?.length ?? 0) > 0 || run.out.trim() !== '')
+  /** They hear that it takes a moment: once, and what comes after it is said by itself. */
+  const moment = async (turn: Answering, isOrder_: boolean): Promise<void> => {
+    turn.code.push('no answer yet, and code knows none: they are told that it takes a moment')
+    Object.assign(turn, { isMoment: true, until: now() + limits.moment })
+    await speak({ text: (isOrder_ ? SAID.oneMoment : SAID.moment)[tongue], answers: turn.id, keeps: before, from: [turn.step] }, turn.clip)
+    turn.clip = undefined
+  }
+  /** That, and the model is asked once more. */
   const inAMoment = async (turn: Answering): Promise<void> => {
-    turn.code.push('no answer yet, and code knows none: they are told that it takes a moment, and it is asked once more')
-    await speak({ text: SAID.moment[tongue], answers: turn.id, from: [turn.step] }, turn.clip)
+    await moment(turn, turn.acting || turn.maybe)
     const said = last
-    Object.assign(turn, { isMoment: true, isLate: false, clip: undefined, looks: [], until: now() + MOMENT_MS })
+    Object.assign(turn, { isLate: false, looks: [] })
     try {
       await byModel(turn)
     } catch (error) {
       if (!(error instanceof SessionFailed)) throw error
       if (error.kind === 'cancelled' || error.kind === 'closed') return
       if (said && !said.isOver) await Promise.race([said.ended, new Promise((done) => setTimeout(done, SAYING_MS))])
-      await finish(turn, SAID.down[tongue])
+      await finish(turn, turn.sent.length ? '' : turn.acting ? SAID.unsent[tongue] : SAID.down[tongue])
     }
   }
 
@@ -947,12 +1019,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // A Chief that started in the middle of a talk goes on with it.
     talkBegins('person', 'they spoke')
     const turn: Answering = {
-      id, heard, since: now(), until: now() - (ms ?? 0) + ANSWER_MS, before: last?.text ?? '', ...(own && { question: own }), ...(asked && last?.isBack && { isBack: true }), stands: last ? standsOf(last) : {}, ...(own && past.at(-1)?.heard && { wish: past.at(-1)!.heard }), about: spokenOf(last, asked), ...(earlier && { earlier }), ...(asked && { asked, table: asked.id }), ...(asked && last?.put && { put: last.put }),
+      id, heard, since: now(), until: now() - (ms ?? 0) + limits.answer, ...looksLike(heard, asked, earlier), before: last?.text ?? '', ...(own && { question: own }), ...(asked && last?.isBack && { isBack: true }), stands: last ? standsOf(last) : {}, ...(own && past.at(-1)?.heard && { wish: past.at(-1)!.heard }), about: spokenOf(last, asked), ...(earlier && { earlier }), ...(asked && { asked, table: asked.id, tableAt: table!.at }), ...(asked && last?.put && { put: last.put }),
       signal: abort.signal, abort, sent: [], done: new Map(), spoken: false, words: '', told: 0, code: [], runs: [], release: [spoke()].filter((one) => one !== undefined),
       step: heardStep({ title: `They said: ${heard}`, in: heard, ...(last?.step && { from: [last.step] }), ...(asked && { decision: asked.id }) }, ms),
     }
     const first = turn.step
     current = turn
+    // An agent that is slow to take their word: they hear that it goes, whoever sent it, code or the model.
+    const slow = setTimeout(() => { if (turn.underway && !turn.sent.length) void underway(turn) }, Math.max(1, turn.until - (limits.answer - limits.wordless) - now()))
     try {
       if (!await byCode(turn)) await byModel(turn)
     } catch (error) {
@@ -964,17 +1038,18 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         return
       }
       // It was at work all that time and found nothing: that is the answer. An order that was not carried out is told as that.
-      const wasAtIt = error.kind === 'timeout' && ((turn.looks?.length ?? 0) > 0 || turn.runs.some((run) => (run.tools?.length ?? 0) > 0 || run.out.trim() !== ''))
-      const isActing = isOrder(heard) || (asked !== undefined && isAnswer(asked, heard))
+      const wasLost = error.kind === 'timeout' && wasAtIt(turn) && !turn.hasFound
+      const isActing = turn.acting || turn.maybe
       const own = turn.sent.length || turn.words || isActing || error.kind === 'missing' ? undefined : await known(turn)
       trace({ kind: 'fault', title: { timeout: 'The model did not answer in time', model: 'The model answered with an error', crashed: 'Claude Code ended in the middle, twice', missing: 'Claude Code is not on this computer' }[error.kind], from: [turn.step], code: turn.sent.length ? ['what was sent is told, and nothing else'] : [] })
       // Nobody has an answer yet. They hear that it takes a moment, and it is asked once more.
-      if (!own && !turn.sent.length && !turn.words && !isActing && !wasAtIt && error.kind !== 'missing' && !turn.isMoment) return await inAMoment(turn)
-      const nothing = !own && wasAtIt && !turn.sent.length ? isActing ? { text: SAID.unsent[tongue] } : turn.hasFound ? undefined : unseen(heard) : undefined
+      if (!own && !turn.sent.length && !turn.words && error.kind !== 'missing' && !turn.isMoment && (isActing || !wasLost)) return await inAMoment(turn)
+      const nothing = own || turn.sent.length ? undefined : isActing ? { text: SAID.unsent[tongue] } : wasLost ? unseen(heard) : undefined
       const said = turn.sent.length ? '' : own ?? nothing?.text ?? (error.kind === 'missing' ? SAID.missing[tongue] : SAID.down[tongue])
       // What was sent is told, whatever became of the rest. Where the answer had begun, it ends there.
       await finish(turn, turn.words ? '' : said, turn.words ? {} : { offer: nothing?.offer })
     } finally {
+      clearTimeout(slow)
       if (turn.step !== first) {
         const text = aloud(turn.runs.at(-1)?.out ?? '').said || 'nothing that is to be heard'
         trace({ id: turn.step, title: turn.signal.aborted ? `Cut off while answering: ${heard}` : `Answered: ${text}`, ms: now() - turn.since, runs: turn.runs, ...(turn.code.length && { code: turn.code }) })

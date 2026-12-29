@@ -32,6 +32,7 @@ h1, h2, h3, h4, p, ul, ol, dl, dd { margin: 0; padding: 0; }
 #now { display: flex; align-items: center; gap: 16px; min-width: 0; flex: 1 1 min(420px, 100%); }
 #now h1 { font-size: 21px; line-height: 1.25; font-weight: 650; letter-spacing: -.01em; }
 #now p { color: var(--soft); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; }
+#now .model { color: var(--red); font-weight: 600; }
 #now .count { color: var(--amber); font-weight: 600; }
 .light { flex: none; width: 26px; height: 26px; border-radius: 50%; background: #4a7fd6; box-shadow: 0 0 0 5px color-mix(in srgb, #4a7fd6 18%, transparent); }
 .light.waits { background: var(--amber-fill); box-shadow: 0 0 0 5px color-mix(in srgb, var(--amber-fill) 22%, transparent); }

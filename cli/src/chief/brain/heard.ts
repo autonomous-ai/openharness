@@ -63,7 +63,7 @@ export function within(text: string, source: string): boolean {
   return content(text).every((word) => known.has(word)) && numbers(text).every((n) => counted.has(n))
 }
 
-const ASKS = /^(?:how|what|why|when|who|whom|where|which|whose|is|are|was|were|does|did|has|have (?:you|they|we)|do (?:you|we|they|i)|can (?:you|we|i|it|they)|could (?:you|we|i|it|they)|will (?:it|they|that|this)|would (?:it|you|they|that)|should (?:we|i|it|they)|tại sao|vì sao|sao|bao nhiêu|mấy|ai|khi nào|bao giờ|ở đâu)(?= |$)/u
+const ASKS = /^(?:how|what|why(?! not(?= |$))|when|who|whom|where|which|whose|is|are|was|were|does|did|has|have (?:you|they|we)|do (?:you|we|they|i)|can (?:you|we|i|it|they)|could (?:you|we|i|it|they)|will (?:it|they|that|this)|would (?:it|you|they|that)|should (?:we|i|it|they)|tại sao|vì sao|sao|bao nhiêu|mấy|ai|khi nào|bao giờ|ở đâu)(?= |$)/u
 const ENDS_ASKING = /(?: (?:không|chưa|gì|sao|nào|thế nào|bao nhiêu|mấy|đâu|hả|nhỉ|right|correct))$/u
 /** They ask something. "Can you open it" is one too: it gets an answer, or a question back, before anything is sent. */
 export function isQuestion(text: string): boolean {
@@ -144,8 +144,6 @@ export interface Choice {
   how?: 'other'
   /** Not to do it: nothing that has to be taken back. */
   not?: true
-  /** Think said that a yes, or a no, to its question is this. */
-  told?: true
 }
 
 /** The question [spoken] ends in: what it offers first, and second. "Do this, or not?" offers one thing. [one]: it has no "or". */
@@ -195,7 +193,7 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     const doing = yes ?? other(skips) ?? fitting(options, offered.first, skips)
     if (doing !== undefined && offered.orNot && !isBack && forms(words).some((form) => DOES.test(form))) return { option: doing, sure: true }
     const takes = offered.one && !isBack ? d.yes ?? yes ?? other(no) : undefined
-    return takes === undefined ? { option: doing ?? 0, sure: false } : { option: takes, sure: true, ...(d.yes !== undefined && { told: true }) }
+    return takes === undefined ? { option: doing ?? 0, sure: false } : { option: takes, sure: true }
   }
   if (isNo(words)) {
     // A no to what was put forward leaves the other one, when there is one other.
@@ -203,7 +201,7 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     if (put) return left === undefined || put.how === 'other' ? 'neither' : { option: left, sure: false, how: 'other' }
     if (isBack) return 'neither'
     const takes = offered.one ? d.no ?? no ?? other(yes) : undefined
-    return takes === undefined ? (options.length === 2 ? { option: skips_(options, offered) ?? 0, sure: false } : 'neither') : { option: takes, sure: true, not: true, ...(d.no !== undefined && { told: true }) }
+    return takes === undefined ? (options.length === 2 ? { option: skips_(options, offered) ?? 0, sure: false } : 'neither') : { option: takes, sure: true, not: true }
   }
   const nth = NTH.findIndex((one) => forms(words).some((form) => one.test(form)))
   const inOrder = [before, d.spoken].some((said) => { const at = options.map((option) => plain(said).indexOf(plain(option))); return at.every((one, i) => one >= 0 && (i === 0 || one > at[i - 1])) })
@@ -255,9 +253,21 @@ export function readsAsAnswer(words: string, about: string): 'plain' | 'maybe' |
   if (BEGINS.has(said[0]) || WANTS.test(`${said.join(' ')} `)) return 'plain'
   return !TELLS_HOW.test(said.join(' ')) && (shares(words, about) || TIME.test(said.join(' ')) || NUMBER.test(said.join(' '))) ? 'maybe' : undefined
 }
-const FINAL = /(?:^| )(?:delete|drop|remove|erase|wipe|destroy|discard|overwrite|reset|pay|buy|spend|order|charge|refund|publish|ship|release|deploy|launch|merge|push|send|email|grant|revoke|share|sign|xoá|xóa|huỷ|hủy|mua|trả|thanh toán|phát hành|triển khai|công bố|gửi|đăng|cấp)(?= |$)/u
-/** It cannot be taken back, by its kind or by what the option says: it is done only when they heard all of it. */
-export const isFinal = (d: Pick<Decision, 'kind' | 'options'>, choice: Choice): boolean => (!choice.not && ['delete', 'spend', 'ship', 'access'].includes(d.kind)) || (!choice.told && FINAL.test(plain(d.options[choice.option])))
+const FINAL = /(?<=^| )(?:delete|drop|remove|erase|wipe|purge|clear|destroy|discard|overwrite|reset|revert|cancel|terminate|disable|uninstall|pay|buy|spend|order|charge|refund|transfer|publish|ship|release|deploy|launch|merge|push|send|post|email|invite|announce|grant|revoke|share|sign|xoá|xóa|huỷ|hủy|mua|trả|chuyển tiền|thanh toán|phát hành|triển khai|công bố|gửi|đăng|cấp)(?= |$)/gu
+const FINAL_KINDS = ['delete', 'spend', 'ship', 'access']
+/**
+ * They know what they say yes to. An option may say more than they heard where nothing is lost with it. What cannot be taken
+ * back, by its kind or by what the option says, is done only when they heard it: "Run the cleanup?" had a yes that was "Yes, and
+ * delete the old database". [told]: what they heard and said of it.
+ */
+export function isTold(d: Pick<Decision, 'kind' | 'options' | 'yes' | 'no'>, choice: Choice, told: string): boolean {
+  const option = d.options[choice.option]
+  if (within(option, told)) return true
+  const isLasting = (plain(option).match(FINAL) ?? []).some((word) => !within(word, told))
+  // "Did you mean for the music to go?" is "Drop the music" in other words: Think said so, and they heard what it is done to.
+  const isSame = (choice.not ? d.no : d.yes) === choice.option && within(plain(option).replace(FINAL, ' '), told)
+  return (!isLasting || isSame) && (choice.not === true || !FINAL_KINDS.includes(d.kind))
+}
 /** The option its own view was: its pick, unless what it said names another far more clearly. */
 export function viewOf(options: string[], pick: number, text: string): number {
   const said = new Set(content(text))
@@ -293,6 +303,37 @@ export function isAnswer(d: Pick<Decision, 'options'>, text: string): boolean {
   if (UNSURE.test(said)) return false
   return FIRST_YES.test(said) || FIRST_NO.test(said) || HAS_NTH.test(said) || shares(text, d.options.join(' '))
 }
+const NEGATES = has('not|never|no|nor|none|nothing|nobody|without|cannot|(?:don|doesn|didn|won|wouldn|isn|aren|wasn|shouldn|mustn|needn|can|couldn) t|không|đừng|chưa|chẳng|chả|khỏi|cấm')
+/** What is said after a yes or a no that stands by itself: "No, keep it closed" does not say not to. */
+const bared = (text: string): string => text.normalize('NFC').replace(/^(?:\s*(?:yes|yeah|yep|ok|okay|sure|no|nope|nah|có|không|ừ|vâng|dạ|được|rồi)\s*[,:;.!–-]+\s*)+(?=\S)/iu, '')
+const saysNot = (text: string): boolean => NEGATES.test(plain(bared(text)))
+/** [text] and [words] want the same: neither says not to where the other does. A model left that word out, and "don't tell Docs to
+ *  deploy" went as "Deploy." */
+export const isSameWay = (text: string, words: string): boolean => saysNot(text) === saysNot(words)
+/** [option] can be what [words] want: "don't run it" is "No, leave it", and never "Yes, run it". */
+export const agrees = (option: string, words: string): boolean => isSameWay(option, words) || (NO_OPTION.test(plain(option)) && saysNot(words) && !shares(bared(option), words))
+/** [words] clause by clause, without those that ask Chief something: "open it, and how are the docs". */
+export function clauses(words: string): string[] {
+  const all = words.split(/(?<=[.;!?…])\s+|,\s+(?:and |then |và |rồi )*|\s+(?:and then|and|và|rồi)\s+(?=(?:how|what|is|are|when|where|why|who|tell|ask|show)(?= ))/iu).map((one) => one.trim()).filter((one) => plain(one) !== '')
+  const own = all.filter((one) => !isQuestion(one) && !isForChief(one))
+  return own.length ? own : all
+}
+/**
+ * Every word they said that carries a meaning stands in [text], or in what they were asked ([asked]): only then is it their order
+ * in other words. "Open the beta tomorrow" is no "Open the beta tonight", and "tell Docs to avoid the deploy" no "Deploy."
+ * [names]: words that only say to whom. [others]: what the choices they did not take say.
+ */
+export function saysAll(text: string, words: string, asked: string, names: string[] = [], others: string[] = []): boolean {
+  const its = new Set(content(text)), other = new Set(others.flatMap((one) => content(one)).filter((word) => !its.has(word)))
+  const known = new Set([...its, ...content(asked).filter((word) => !other.has(word)), ...names.flatMap((name) => content(name))])
+  return content(words).every((word) => known.has(word) || PASSING.has(word))
+}
+const NOT_TOLD = /^(?:(?:no|please|ok|okay|wait|hey|chief|and|but|just|thôi|à|này) )*(?:don t|do not|never|no need to|(?:you )?(?:don t|do not) (?:need|have) to|đừng|khỏi|không cần|chưa cần|khoan(?: hãy)?) (?:tell|ask|message|notify|remind|warn|inform|bảo|nhắn|báo|nhờ|dặn|hỏi|nói (?:với|cho|gì))(?! (?:me|us|tôi|anh|em|chị|mình)(?= |$))(?= |$)/u
+/** What in [words] says not to tell somebody something, and the rest of them. Undefined when nothing does. */
+export function forbidden(words: string): { not: string; rest: string } | undefined {
+  const parts = words.split(/[,.;!?…]+\s*|\s(?:but|instead|and then|nhưng|thay vào đó)\s/iu).filter(Boolean), not = parts.filter((part) => NOT_TOLD.test(plain(part)))
+  return not.length ? { not: not.join('. '), rest: parts.filter((part) => !not.includes(part)).join('. ') } : undefined
+}
 /** The option is the opposite of what they said: "no" with "Yes, open it". */
 export function against(option: string, words: string): boolean {
   const said = plain(words), is = plain(option)
@@ -306,8 +347,11 @@ const ORDER = /^(?:(?:can|could|would|will) you |go |let s |i want you to |i nee
 /** They give an order for an agent. */
 export const isOrder = (text: string): boolean => ORDER.test(meant(text).join(' '))
 const SHOULD = /(?:^| )(?:should|must|shall|(?:need|needs|has|have|had better) to|can (?:go|start|stop|continue|proceed)|(?:cần|phải|nên|cứ|hãy|được phép))(?= )/u
+const TO_CHIEF = /^(?:(?:please|ok|okay|hey|chief|can you|could you|and|so|now) )*(?:(?:show|give|tell|read|get|let|send|bring|remind|play|find|explain|say|ask|keep|help|wake|call) (?:me|us)|(?:check|look|see|watch|find out|figure out|explain|describe|summari[sz]e|say|speak|repeat|read|talk|list|compare|think|remember|note|forget|kiểm tra|xem|coi|đọc|nói|kể|giải thích|tóm tắt|nhớ|ghi nhớ|cho (?:tôi|anh|em|chị|mình) (?:biết|xem|nghe)))(?= |$)/u
+/** Said to Chief itself, though it begins as an order does: "show me what Docs did". */
+export const isForChief = (words: string): boolean => TO_CHIEF.test(plain(words))
 /** Verbs that only say to pass something on, and words that only say to whom. */
-const PASSING = new Set(['tell', 'ask', 'have', 'let', 'get', 'make', 'remind', 'order', 'message', 'send', 'notify', 'say', 'agent', 'agents', 'one', 'bảo', 'nhắn', 'nói', 'kêu', 'nhờ', 'gửi', 'báo', 'yêu', 'cầu', 'dặn', 'con', 'thằng', 'đứa'].flatMap((word) => [word, stem(word)]))
+const PASSING = new Set(['everyone', 'everybody', 'both', 'others', 'rest', 'tất', 'cả', 'mọi', 'người', 'tell', 'ask', 'have', 'let', 'get', 'make', 'remind', 'order', 'message', 'send', 'notify', 'say', 'agent', 'agents', 'one', 'bảo', 'nhắn', 'nói', 'kêu', 'nhờ', 'gửi', 'báo', 'yêu', 'cầu', 'dặn', 'con', 'thằng', 'đứa'].flatMap((word) => [word, stem(word)]))
 /**
  * There is something to do in [words] for an agent that heard nothing of the talk: said to it ("tell Docs to wait"), or begun as
  * an order is ("stop Lamps until tomorrow", "Site should wait"). [names]: the words that only name whom. A question to Chief,
@@ -325,9 +369,33 @@ export function tellsWhat(words: string, names: string[]): boolean {
   const only = new Set(names.flatMap((name) => plain(name).split(' ')).flatMap((word) => [word, stem(word)]))
   return meant(words).some((word) => word.length > 1 && !COMMON.has(word) && !PASSING.has(word) && !ONLY_YES_NO.test(word) && !only.has(word) && !only.has(stem(word)) && !TALK.has(stem(word)))
 }
+const TAKES_BACK = has('forget|drop|remove|delete|cancel|undo|scrap|ignore|stop|no longer|any ?more|never ?mind|take (?:it|that|this) back|instead|change|replace|from now on|always|never|quên|bỏ|xóa|xoá|hủy|huỷ|không cần|đừng|khỏi|thay|đổi|từ giờ|từ nay|thôi')
+/** They take back [rule], one of [all], or put another in its place. */
+export const takesBack = (words: string, rule: string, all: number): boolean => TAKES_BACK.test(plain(words)) && (all === 1 || shares(words, rule) || /(?:^| )(?:rules?|luật|quy tắc)(?= |$)/u.test(plain(words)))
+
 const LIMITS = /^(?:(?:only|just|except|without|unless|until|once|instead|not (?!sure|now|really|yet$)|if|when|with|wait (?:until|till|for)|hold (?:it|off|them|that)|keep|use|make|put|change|move|drop|add|remove|leave|delay|start with|limit|chỉ|đừng|trừ|nếu|khi nào|đợi|chờ|giữ|dùng|đổi|thêm|bỏ|tạm) )/u
-/** Words that say by themselves what they want of the open question: they go as they are, and no model is asked. */
-export const isOwnAnswer = (words: string): boolean => LIMITS.test(`${meant(words).join(' ')} `) && !/\b(?:me|us)\b/u.test(words) && readsAsAnswer(words, '') === 'plain'
+/** "Open it, but not in Europe", "mở cho mọi người, trừ châu Âu". */
+const LIMITED = has('only|but|except|without|unless|until|just|first|instead|after|before|chỉ|trừ|nhưng|ngoại trừ|cho đến khi|đến khi|sau khi|trước khi|thay vì')
+/** Words that say by themselves what they want of the open question ([about] it): they go as they are, and no model is asked. */
+export function isOwnAnswer(words: string, about: string): boolean {
+  const said = meant(words)
+  if (/\b(?:me|us)\b/u.test(words) || readsAsAnswer(words, '') !== 'plain') return false
+  return LIMITS.test(`${said.join(' ')} `) || (BEGINS.has(said[0]) && !isForChief(words) && !isOrder(words) && !/^(?:skip|play|send|give|say)$/.test(said[0]) && (LIMITED.test(said.join(' ')) || (saysNot(words) && shares(words, about))))
+}
+/**
+ * The option these words choose of a decision that was not just asked, but named: "for the docs page, use the pictures". They
+ * say nothing that is not its own or in [names], do what one option does, and nothing that is in another alone.
+ */
+export function chosenOf(d: Pick<Decision, 'question' | 'options' | 'spoken'>, words: string, names: string): number | undefined {
+  if (isQuestion(words) || doubts(words) || ASKING.test(plain(words))) return undefined
+  const named = new Set(content(names)), said = content(words).filter((word) => !named.has(word)), about = new Set(content(`${d.question} ${d.spoken}`))
+  const own = d.options.map((option) => content(option)), of = own.map((all) => new Set(all))
+  if (!said.every((word) => about.has(word) || of.some((one) => one.has(word)))) return undefined
+  const telling = said.filter((word) => of.some((one) => one.has(word)) && !of.every((one) => one.has(word)))
+  const fits = d.options.flatMap((option, index) => (own[index][0] !== undefined && telling.includes(own[index][0]) && telling.every((word) => of[index].has(word)) && agrees(option, words) ? [index] : []))
+  return fits.length === 1 ? fits[0] : undefined
+}
+const ASKING = has('what|how|why|which|who|whether|when|where|about|gì|sao|nào|thế nào|bao nhiêu|không biết')
 /** Every agent there is; those of a few just spoken of; and somebody who has to be known already. */
 const EVERYONE = /(?:^| )(?:everyone|everybody|every (?:single )?(?:one|agent|harness)|all (?:of )?(?:my |the |your |our )?(?:agents|harnesses|sessions|teams?|guys|bots)|the whole (?:team|lot)|all of (?:them|you)|tất cả|mọi (?:agent|người|đứa|con)|cả (?:đội|nhóm|team|đám)|toàn bộ|hết cả)(?= |$)/u
 const EACH_OF = /(?:^| )(?:both|all of them|all (?:two|three|four)|the two(?: of them)?|cả hai|cả ba|hai đứa|hai con)(?= |$)/u

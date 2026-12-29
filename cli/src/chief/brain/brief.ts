@@ -6,6 +6,7 @@
 import { errorKind } from '../../lib/log.js'
 import type { ChiefAgent, Decision, Log, Reader } from '../types.js'
 import type { Decisions } from './decisions.js'
+import type { Again } from './deliver.js'
 import type { Turn } from './deliver.js'
 import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, content, doubts, leavesIt, wantsMore, type Put, type Tongue } from './heard.js'
 import { letters, named, namesOf, type Name } from './names.js'
@@ -62,6 +63,8 @@ export interface Stands {
   later?: string
   /** An order for many, that goes with their yes. */
   crowd?: { agents: string[]; message: string; words: string }
+  /** What did not arrive, and is sent again with their yes. */
+  again?: Again[]
   /** It asked for a minute, for these. */
   opens?: string[]
   /** It named what waits, these first, and asked which. */

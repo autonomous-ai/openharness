@@ -229,7 +229,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief and what it must never do', () => {
     // Nor is what a Chief knows given to whoever shares a computer with it: its steps, its files, its place in line.
     const guest = await LocalClient.connect(world.daemon, { machineId: dee.machineId })
     try {
-      for (const chief of [{ watch: { find: true } }, { watch: { ask: { get: 'steps' } } }, { me: 'aaaaaaaa', have: {}, base: {} }, { me: 'aaaaaaaa', take: { id: 'd1-aaa', w: new Date().toISOString() } }]) {
+      for (const chief of [{ watch: { find: true } }, { watch: { ask: { get: 'events' } } }, { me: 'aaaaaaaa', have: {}, base: {} }, { me: 'aaaaaaaa', take: { id: 'd1-aaa', w: new Date().toISOString() } }]) {
         const answer = await guest.request('notice_post', { chief }, 30_000)
         expect(answer, JSON.stringify(chief)).toMatchObject({ error: expect.any(String) })
         expect(answer).not.toHaveProperty('gz')

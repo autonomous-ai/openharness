@@ -2,6 +2,7 @@
  * What the page asks of whoever holds Chief's steps, and what it gets (devices/harness-pro/docs/chief.md, "Watching
  * it"). The same request and answer on this computer and from another of the person's: `Watched` is either.
  */
+import type { Pace } from './pace.js'
 import type { ChiefState, Decision, DecisionKind, Mark, Step } from '../types.js'
 
 export type StepKind = Step['kind']
@@ -123,6 +124,8 @@ export interface Now {
   doing: Brief[]
   /** Each decision that waits, in the Pro's order where that is known, and else the oldest first. */
   waiting: Array<{ id: string; question: string; t: string; until?: string; topic?: string }>
+  /** Only while the model is slow, or does not answer. */
+  model?: Pace
   /** Older days are still being read. */
   loading?: true
 }

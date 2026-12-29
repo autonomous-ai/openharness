@@ -789,7 +789,7 @@ static void card_act(pod_action_t action, const char *row)
     case POD_FX_VOICE_END:
     case POD_FX_VOICE_ABORT:
     case POD_FX_APP_PICK:
-    case POD_FX_ASK: break;
+    case POD_FX_CHIEF: break;
     }
 }
 

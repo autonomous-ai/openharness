@@ -251,9 +251,9 @@ export const NAMED = 0.7
  * The agents that run and are named in [text], as a transcriber may have written them, the surest first. Several with the same
  * words fit those about equally.
  */
-export function mentioned(agents: ChiefAgent[], text: string): Mention[] {
+export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefAgent) => boolean = runs): Mention[] {
   const words = tokens(text)
-  const alive = agents.filter(runs)
+  const alive = agents.filter(of)
   const names = namesOf(agents)
   const weigh = weigher(names)
   const best = new Map<string, Mention>()
@@ -297,6 +297,16 @@ export function mentioned(agents: ChiefAgent[], text: string): Mention[] {
   // A name inside another's ("Site" in "Site monitor") is not said when the longer one is.
   return [...best.values()].sort((a, b) => b.score - a.score || b.heard.length - a.heard.length)
     .filter((one, index, all) => !all.slice(0, index).some((other) => other.heard !== one.heard && ` ${other.heard} `.includes(` ${one.heard} `)))
+}
+
+/** Right before the name of one that something is done with: "stop Site". */
+const DONE_WITH = new Set('stop pause start restart resume wake close open for from to dừng mở tắt bật chạy cho'.split(' '))
+/** The agents that do not run and are named in [text] where a name stands, while no running one is: nothing reaches them. "Tell
+ *  Site to stop" went to the only one that ran. */
+export function restingIn(agents: ChiefAgent[], text: string): ChiefAgent[] {
+  const words = tokens(text), said = words.join(' ')
+  const stands = (heard: string): boolean => { const at = said.indexOf(heard); if (at < 0) return false; const before = said.slice(0, at).trim().split(' ').filter((word) => word && !DETERMINERS.has(word)).at(-1); return before === undefined || BEFORE_A_NAME.has(before) || DONE_WITH.has(before) }
+  return mentioned(agents, text, (agent) => !runs(agent)).filter((one) => one.score >= NAMED && stands(one.heard)).map((one) => one.agent)
 }
 
 /** Those that run and are named in what Chief said itself, in that order: its names are written as they are, so nothing is matched
