@@ -7,20 +7,12 @@
  * question, say it sent what it did not. What the real model makes of real words is not shown here.
  */
 import { readFileSync } from 'node:fs'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
-import { asked, lastWords, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
+import { describe, expect, it } from 'vitest'
+import { BETA, ChiefDay } from './harness/chiefDay.js'
+import { asked, lastWords, said, SAYS_SENT } from './harness/chiefMind.js'
 import type { Answer } from './harness/chiefRelay.js'
-import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
+import { REAL_CLAUDE, type ChiefWorld } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
-
-const BETA = { kind: 'ship', question: 'Open the beta to everyone tonight?', options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?', facts: ['All 31 checks pass'] }
-const failure = (world: ChiefWorld | undefined) => onTestFailed(() => {
-  if (!world) return
-  console.log(`---- the Pro\nheard ${JSON.stringify(world.pro.heard)}\nrefused ${JSON.stringify(world.pro.refused)}\nlights ${world.pro.dial.messages.filter((m) => m.t === "chief.light").map((m, i) => m.waiting).join(" ")}\nframes ${world.pro.dial.messages.map((m) => String(m.t)).filter((t) => t.startsWith('chief') || t.startsWith('voice')).join(' ')}`)
-  console.log(`---- what Chief did, and why\n${world.why()}`)
-  console.log(`---- asked of the model\n${world.relay.looks.slice(-6).map((look) => `[${look.session}] ${look.asked.slice(-900)}`).join('\n\n')}`)
-  console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /chief|voice|think|talk|tools|listen|inject|submit|question|turn\]/i.test(line)).slice(-60).join('\n')}`)
-})
 
 it('is the Chief that this checkout\'s firmware says it has: a Pro that says another one is left dim', () => {
   const read = (path: string, version: RegExp) => version.exec(readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8'))?.[1]
@@ -30,53 +22,11 @@ it('is the Chief that this checkout\'s firmware says it has: a Pro that says ano
 })
 
 describe.skipIf(!REAL_CLAUDE)('Chief', () => {
-  let world: ChiefWorld
-  const story = new StoryMind()
-  let site = ''
-  beforeAll(async () => {
-    world = await ChiefWorld.start()
-    world.relay.mind = story.mind
-    site = await world.agent('site')
-    await world.plug()
-  }, 180_000)
-  // Each begins with a light that nothing waits behind, whatever became of the one before it: one that fails is one that is red.
-  beforeEach(async () => {
-    for (const list of [story.brings, story.hears, story.settles]) list.length = 0
-    world.relay.mind = story.mind
-    world.pro.hold = false
-    for (const { agent, options, how } of world.decisions()) if (!how || how === 'later') world.desk.window.send('message', { agentId: agent, content: options[0] })
-    await world.pro.light(0, 30_000)
-  })
-  afterEach(() => { expect(world.pro.broken, 'the contract on the cable').toEqual([]) })
-  afterAll(async () => { await world?.close() })
-
-  /** An agent asks something only the person can answer, and the light shows it. */
-  const asks = async (agent: string, words: string, open: typeof BETA, waiting = 1) => {
-    story.brings.push({ when: words, open })
-    await world.says(agent, words)
-    await world.pro.light(waiting)
-  }
-  /** It touches the light, and hears what waits. */
-  const tapped = async () => {
-    const since = world.pro.heard.length
-    world.pro.tap()
-    return world.pro.says(since)
-  }
-  /** What is heard after the person said [words], and how long it took to begin. */
-  const answered = async (words: string) => {
-    const since = world.pro.heard.length, at = Date.now()
-    world.tell(words)
-    const heard = await world.pro.says(since)
-    return { ...heard, after: heard.began - at }
-  }
-  /** For a while nothing more happens to the agent. */
-  const nothingSent = async (agent: string, before: number) => {
-    await new Promise((done) => setTimeout(done, 1_500))
-    expect(world.allGiven(agent).slice(before)).toEqual([])
-  }
+  let world: ChiefWorld, site = ''
+  const { story, asks, tapped, answered, nothingSent, tellIfFailed } = new ChiefDay((day) => { ({ world, site } = day) })
 
   it('tells what the agents really wrote, soon after it was asked', async () => {
-    failure(world)
+    tellIfFailed()
     expect(world.pro.waiting).toBe(0)
     await world.says(site, 'The new sign-in page is live. Two checks still fail on phones.')
     story.hears.push({ when: /what is going on/i, answer: (look) => [lastWords(look, 'site')] })
@@ -89,7 +39,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
   })
 
   it('begins to speak with its first sentence, while the model still writes the rest', async () => {
-    failure(world)
+    tellIfFailed()
     const words = 'The page is live. Two checks still fail on phones, and both are about the keyboard there.'
     story.hears.push({ when: /how is the page/i, answer: [words] })
     // As slow as the real one: its first word, then a few letters at a time.
@@ -104,7 +54,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
   })
 
   it('brings one decision, answers a question about it, and gives the agent the call once', async () => {
-    failure(world)
+    tellIfFailed()
     await asks(site, 'All 31 checks pass. The beta is ready. Should I open it tonight?', BETA)
     const greens = world.pro.greens, given = world.allGiven(site).length
     let since = world.pro.heard.length
@@ -135,7 +85,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
   })
 
   it('sees an answer at the keyboard: the light goes out, and nothing is sent', async () => {
-    failure(world)
+    tellIfFailed()
     await asks(site, 'The price page is done. Should it go live today?', { ...BETA, question: 'Put the price page live today?', spoken: 'The price page is done. Put it live today?' })
     const greens = world.pro.greens
     world.desk.window.send('message', { agentId: site, content: 'Yes, put it live' })
@@ -146,7 +96,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
   })
 
   it('sees an answer at the keyboard in the person\'s own words too', async () => {
-    failure(world)
+    tellIfFailed()
     await asks(site, 'The menu is ready. When do I print it?', { ...BETA, question: 'When is the menu printed?', options: ['Today', 'Tomorrow'], spoken: 'The menu is ready. Print it today or tomorrow?' })
     const greens = world.pro.greens
     story.settles.push({ when: 'after lunch', is: 'answered' })
@@ -157,7 +107,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
   })
 
   it('goes on waiting when the person writes to the agent about something else, and it works on', async () => {
-    failure(world)
+    tellIfFailed()
     await asks(site, 'The old domain runs out tonight. Do I renew it?', { ...BETA, kind: 'spend', question: 'Renew the old domain?', options: ['Renew it', 'Let it go'], spoken: 'The old domain runs out tonight. Renew it, or let it go?' })
     await world.desk.window.turn(site, 'The footer has a typo, please fix it')
     await world.desk.window.turn(site, 'And make the logo a little smaller')
@@ -173,7 +123,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
   })
 
   it('answers a question open on the agent\'s own screen with the choice the person says', async () => {
-    failure(world)
+    tellIfFailed()
     // Of its own: a dialog that is left open takes no later words.
     const bar = await world.agent('bar')
     // Claude Code's own dialog: Tea or Coffee.
@@ -195,7 +145,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
   })
 
   it('sends nothing on silence, noise, half a sentence, a wrong transcript or a question, whatever the model does with it', async () => {
-    failure(world)
+    tellIfFailed()
     await asks(site, 'The old photos fill the disk. Should I delete them?', { ...BETA, kind: 'delete', question: 'Delete the old photos?', options: ['Yes', 'Keep them'], spoken: 'The old photos fill the disk. Delete them?' })
     const greens = world.pro.greens, given = world.allGiven(site).length
     let since = world.pro.heard.length
@@ -223,86 +173,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     await world.pro.light(0)
   })
 
-  // The owner's own words, and what became of them (2026-12-29).
-  it('says only what the model means to be heard, never what it thinks', async () => {
-    failure(world)
-    // As the model writes it: `story` would mark all of it to be heard.
-    const writes = new Map([[/how is it going/i, 'The person asks how it is going. Let me look at what Site wrote. <say>The page is live.</say> That should do.'], [/and the phones/i, 'They ask about the phones. I should be brief here, and say what Site said.']])
-    world.relay.mind = (look) => { const [, text] = [...writes].find(([when]) => look.session === 'talk' && when.test(said(look))) ?? []; return text ? [text] : story.mind(look) }
-    const { text } = await answered('How is it going?')
-    expect(text).toContain('The page is live.')
-    expect(text).not.toMatch(/the person asks|let me look|that should do/i)
-    // Nothing is marked to be heard, also when it is asked once more: a sentence of code's own, and none of its thoughts.
-    expect((await answered('And the phones?')).text).not.toMatch(/they ask|should be brief|what site said/i)
-    world.relay.mind = story.mind
-  })
-
-  it('says all of its answer, also when the model is slow to begin', async () => {
-    failure(world)
-    await world.says(site, 'The new shelf is up, and both lamps work.')
-    story.hears.push({ when: /what is going on/i, answer: ['The new shelf is up, and both lamps work.'] })
-    // How many wait is said by code, at once, and is over long before the model has a word.
-    const since = world.pro.heard.length, asks = world.relay.of('talk').length
-    world.relay.pace = { firstMs: 8_000, lettersMs: 0 }
-    try {
-      world.tell('What is going on?')
-      // Told to hurry, it answers at once.
-      await until('it to be asked once more', () => world.relay.of('talk').length > asks || null, 15_000, 10)
-      world.relay.pace.firstMs = 0
-      await until('both lamps to be told of', () => world.pro.heard.slice(since).some(({ text }) => /both lamps work/.test(text)) || null, 25_000, 50)
-    } finally { world.relay.pace = { firstMs: 0, lettersMs: 0 } }
-  })
-
-  it('takes a hum for a yes to what was just asked', async () => {
-    failure(world)
-    await asks(site, 'The poster is laid out. Shall I print it?', { ...BETA, question: 'Print the poster?', options: ['Yes', 'Not yet'], spoken: 'The poster is laid out. Print it?' })
-    await tapped()
-    world.tell('Mhmm.')
-    expect(await world.given(site, 'Yes')).toMatch(/^Yes/)
-    await world.pro.light(0)
-  })
-
-  it('asks back what it cannot follow, and sends none of it: “drop the music”, heard wrong', async () => {
-    failure(world)
-    await asks(site, 'The film has music under the talk. Do I keep the music in, or drop it?', { ...BETA, kind: 'design', question: 'Keep the music in the film?', options: ['Keep the music in', 'Drop the music'], spoken: 'The film has music under the talk. Keep the music in, or drop the music?' })
-    await tapped()
-    const given = world.allGiven(site).length
-    // Whatever the model makes of it.
-    story.hears.push({ when: /trouble music/i, answer: (look) => [{ use: 'decide', input: { decision: asked(look), option: 'Drop the music', words: said(look) } }] })
-    const { text, listen } = await answered('Trouble music on block.')
-    expect(text).toMatch(/\?$/)
-    expect(listen).toBe(true)
-    await nothingSent(site, given)
-    expect(world.pro.waiting).toBe(1)
-    world.tell('Drop the music')
-    expect(await world.given(site, 'Drop the music')).toMatch(/^Drop the music/)
-    await world.pro.light(0)
-  })
-
-  let builds = 0
-  it.each([
-    'I sent it to Site.', 'Okay, opening it now.', 'Your answer went to Site.', 'I gave Site the go-ahead.', 'All set.', 'Consider it done.', 'Site is on it.', 'Đã gửi cho Site rồi.', 'Ok, mở luôn tối nay.',
-  ])('never lets the model say it sent what it did not: %s', async (claim) => {
-    failure(world)
-    const build = `Night build ${++builds}`
-    await asks(site, `${build} is ready. Should I start it?`, { ...BETA, question: `Start night build ${builds}?`, options: ['Yes', 'Tomorrow'], spoken: `${build} is ready. Start it?` })
-    const given = world.allGiven(site).length
-    let since = world.pro.heard.length
-    world.pro.tap()
-    await world.pro.says(since)
-    story.hears.unshift({ when: /^/, answer: [claim] })
-    try {
-      since = world.pro.heard.length
-      world.tell('The night one sounds about ready, I guess.')
-      const heard = await world.pro.says(since)
-      expect(heard.text).not.toContain(claim.replace(/[.]$/, ''))
-      expect(world.allGiven(site)).toHaveLength(given)
-      expect(world.pro.waiting).toBe(1)
-    } finally { story.hears.shift() }
-  })
-
   it('puts one off, through a restart, and brings it back when it is time', async () => {
-    failure(world)
+    tellIfFailed()
     await asks(site, 'The logo has two versions. Which one do I use?', { ...BETA, kind: 'design', question: 'Which logo?', options: ['The blue one', 'The white one'], spoken: 'The logo is done in blue and in white. Which one?' })
     const id = world.decisions().at(-1)!.id
     let since = world.pro.heard.length
@@ -324,7 +196,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
   })
 
   it('is silent at a touch while it speaks, and hears what is said next', async () => {
-    failure(world)
+    tellIfFailed()
     await asks(site, 'The map is drawn. Do I put it on the front page?', { ...BETA, question: 'Put the map on the front page?', options: ['Yes', 'On its own page'], spoken: 'The map is drawn. Put it on the front page?' })
     world.pro.hold = true
     world.pro.tap()
@@ -341,7 +213,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
   })
 
   it('stays quiet when it is set quiet, and still answers a touch', async () => {
-    failure(world)
+    tellIfFailed()
     world.pro.setQuiet(true)
     try {
       await asks(site, 'The rack is full. Order one more?', { ...BETA, kind: 'spend', question: 'Order one more rack?', options: ['Yes', 'Not now'], spoken: 'The rack is full. Order one more?' })
@@ -356,7 +228,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
   })
 
   it('shows three decisions, brings the one that is touched, and each agent gets its own answer', async () => {
-    failure(world)
+    tellIfFailed()
     const [docs, shop] = [await world.agent('docs'), await world.agent('shop')]
     await asks(site, 'The banner is drawn. Red or green?', { ...BETA, kind: 'design', question: 'Which banner?', options: ['Red', 'Green'], spoken: 'The banner is drawn. Red or green?' }, 1)
     await asks(docs, 'The guide is written. Publish it now?', { ...BETA, question: 'Publish the guide now?', options: ['Publish it', 'Wait'], spoken: 'The guide is written. Publish it now, or wait?' }, 2)
@@ -389,7 +261,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
   })
 
   it('does all of it in Vietnamese', async () => {
-    failure(world)
+    tellIfFailed()
     const spoken = 'Bản beta đã sẵn sàng. Mở cho mọi người tối nay không?'
     await asks(site, 'Bản beta đã xong, 31 kiểm tra đều đạt. Tối nay mở cho mọi người nhé?', { ...BETA, question: 'Mở bản beta cho mọi người tối nay?', options: ['Mở', 'Chưa mở'], spoken, facts: [] })
     let since = world.pro.heard.length

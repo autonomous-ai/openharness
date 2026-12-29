@@ -216,6 +216,8 @@ export class ChiefPro {
       }, LEAD_MS)
     }
   }
+  /** They end the talk that is on, by a touch: until it is over, what comes from the agents waits. */
+  hangUp(): void { if (this.talk && !this.clip?.began) this.ends('tap') }
   /** They record a note to an agent, on its tile of Live, until the function ends it. A talk that is on waits for it, and goes on. */
   note(agentId: string): () => void {
     this.seen()

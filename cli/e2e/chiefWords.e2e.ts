@@ -1,0 +1,92 @@
+/**
+ * The owner's own words to Chief, and a model that says what it must not: what it thinks, that it sent what it did not, what it
+ * could not follow. In the world of chief.e2e.ts; the fake model is wrong on purpose.
+ */
+import { describe, expect, it } from 'vitest'
+import { BETA, ChiefDay } from './harness/chiefDay.js'
+import { asked, said } from './harness/chiefMind.js'
+import { REAL_CLAUDE, type ChiefWorld } from './harness/chiefWorld.js'
+import { until } from './harness/daemon.js'
+
+describe.skipIf(!REAL_CLAUDE)('The words between them', () => {
+  let world: ChiefWorld, site = ''
+  const { story, asks, tapped, answered, nothingSent, tellIfFailed } = new ChiefDay((day) => { ({ world, site } = day) })
+
+  // The owner's own words, and what became of them (2026-12-29).
+  it('says only what the model means to be heard, never what it thinks', async () => {
+    tellIfFailed()
+    // As the model writes it: `story` would mark all of it to be heard.
+    const writes = new Map([[/how is it going/i, 'The person asks how it is going. Let me look at what Site wrote. <say>The page is live.</say> That should do.'], [/and the phones/i, 'They ask about the phones. I should be brief here, and say what Site said.']])
+    world.relay.mind = (look) => { const [, text] = [...writes].find(([when]) => look.session === 'talk' && when.test(said(look))) ?? []; return text ? [text] : story.mind(look) }
+    const { text } = await answered('How is it going?')
+    expect(text).toContain('The page is live.')
+    expect(text).not.toMatch(/the person asks|let me look|that should do/i)
+    // Nothing is marked to be heard, also when it is asked once more: a sentence of code's own, and none of its thoughts.
+    expect((await answered('And the phones?')).text).not.toMatch(/they ask|should be brief|what site said/i)
+    world.relay.mind = story.mind
+  })
+
+  it('says all of its answer, also when the model is slow to begin', async () => {
+    tellIfFailed()
+    await world.says(site, 'The new shelf is up, and both lamps work.')
+    story.hears.push({ when: /what is going on/i, answer: ['The new shelf is up, and both lamps work.'] })
+    // How many wait is said by code, at once, and is over long before the model has a word.
+    const since = world.pro.heard.length, asks = world.relay.of('talk').length
+    world.relay.pace = { firstMs: 8_000, lettersMs: 0 }
+    try {
+      world.tell('What is going on?')
+      // Told to hurry, it answers at once.
+      await until('it to be asked once more', () => world.relay.of('talk').length > asks || null, 15_000, 10)
+      world.relay.pace.firstMs = 0
+      await until('both lamps to be told of', () => world.pro.heard.slice(since).some(({ text }) => /both lamps work/.test(text)) || null, 25_000, 50)
+    } finally { world.relay.pace = { firstMs: 0, lettersMs: 0 } }
+  })
+
+  it('takes a hum for a yes to what was just asked', async () => {
+    tellIfFailed()
+    await asks(site, 'The poster is laid out. Shall I print it?', { ...BETA, question: 'Print the poster?', options: ['Yes', 'Not yet'], spoken: 'The poster is laid out. Print it?' })
+    await tapped()
+    world.tell('Mhmm.')
+    expect(await world.given(site, 'Yes')).toMatch(/^Yes/)
+    await world.pro.light(0)
+  })
+
+  it('asks back what it cannot follow, and sends none of it: “drop the music”, heard wrong', async () => {
+    tellIfFailed()
+    await asks(site, 'The film has music under the talk. Do I keep the music in, or drop it?', { ...BETA, kind: 'design', question: 'Keep the music in the film?', options: ['Keep the music in', 'Drop the music'], spoken: 'The film has music under the talk. Keep the music in, or drop the music?' })
+    await tapped()
+    const given = world.allGiven(site).length
+    // Whatever the model makes of it.
+    story.hears.push({ when: /trouble music/i, answer: (look) => [{ use: 'decide', input: { decision: asked(look), option: 'Drop the music', words: said(look) } }] })
+    const { text, listen } = await answered('Trouble music on block.')
+    expect(text).toMatch(/\?$/)
+    expect(listen).toBe(true)
+    await nothingSent(site, given)
+    expect(world.pro.waiting).toBe(1)
+    world.tell('Drop the music')
+    expect(await world.given(site, 'Drop the music')).toMatch(/^Drop the music/)
+    await world.pro.light(0)
+  })
+
+  let builds = 0
+  it.each([
+    'I sent it to Site.', 'Okay, opening it now.', 'Your answer went to Site.', 'I gave Site the go-ahead.', 'All set.', 'Consider it done.', 'Site is on it.', 'Đã gửi cho Site rồi.', 'Ok, mở luôn tối nay.',
+  ])('never lets the model say it sent what it did not: %s', async (claim) => {
+    tellIfFailed()
+    const build = `Night build ${++builds}`
+    await asks(site, `${build} is ready. Should I start it?`, { ...BETA, question: `Start night build ${builds}?`, options: ['Yes', 'Tomorrow'], spoken: `${build} is ready. Start it?` })
+    const given = world.allGiven(site).length
+    let since = world.pro.heard.length
+    world.pro.tap()
+    await world.pro.says(since)
+    story.hears.unshift({ when: /^/, answer: [claim] })
+    try {
+      since = world.pro.heard.length
+      world.tell('The night one sounds about ready, I guess.')
+      const heard = await world.pro.says(since)
+      expect(heard.text).not.toContain(claim.replace(/[.]$/, ''))
+      expect(world.allGiven(site)).toHaveLength(given)
+      expect(world.pro.waiting).toBe(1)
+    } finally { story.hears.shift() }
+  })
+})
