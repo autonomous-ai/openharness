@@ -13,9 +13,10 @@
  *  in, so it is never sent as keys). */
 export type TextOutcome = 'typed' | 'refused' | 'unknown'
 
-/** Where a text goes, as the person's own input tells it: the screen point of their last press, and whether a Tab
- *  moved the focus since (the tool server then inserts only into a field). */
-export interface TextAt { x: number; y: number; tabbed: boolean }
+/** Where a text goes, as the person's own input tells it: the screen point of their last press, whether a Tab
+ *  moved the focus since (the tool server then inserts only into a field), and whether Chrome's find box is open (a
+ *  press where it stands is in the box, not the page). */
+export interface TextAt { x: number; y: number; tabbed: boolean; findOpen?: true }
 
 export interface StreamProfile {
   quality: number
@@ -51,6 +52,8 @@ const MODIFIERS = new Map([
   [0xffe7, 'alt'], [0xffe8, 'alt'], [0xffe9, 'alt'], [0xffea, 'alt'],
 ])
 /** Keys named in LEAVES_PAGE other than letters, digits and F-keys; Shift+Tab is ISO_Left_Tab. */
+/** The keys that open Chrome's find box, or keep it open; Escape closes it. */
+const FINDS = new Set(['ctrl+f', 'f3', 'shift+f3', 'ctrl+g', 'ctrl+shift+g'])
 const KEY_NAMES = new Map([
   [0xff09, 'tab'], [0xfe20, 'tab'], [0xff1b, 'escape'], [0xff55, 'page_up'], [0xff56, 'page_down'], [0xffff, 'delete'],
   [0xff61, 'print'], [0x1008ff1b, 'search'], [0x1008ff56, 'close'], [0x1008ff68, 'new'],
@@ -173,6 +176,7 @@ export class RfbShaper {
   private readonly held = new Set<number>()
   /** Alt is down with no other key since: let go so, it is Chrome's menu key (IDC_FOCUS_MENU_BAR). */
   private altAlone = false
+  private findOpen = false
 
   constructor(
     profile: StreamProfile,
@@ -286,7 +290,11 @@ export class RfbShaper {
     if (MODIFIERS.has(sym)) {
       if (down) this.held.add(sym)
       else this.held.delete(sym)
-    } else if (down && this.at) {
+      return
+    }
+    if (down && FINDS.has(chord(this.held, sym))) this.findOpen = true
+    else if (down && KEY_NAMES.get(sym) === 'escape') this.findOpen = false
+    if (down && this.at) {
       if (LEAVES_PAGE.has(chord(this.held, sym))) this.at = undefined
       else if (KEY_NAMES.get(sym) === 'tab') this.at.tabbed = true
     }
@@ -312,7 +320,7 @@ export class RfbShaper {
     this.schedule(TEXT_WAIT_MS, () => done('unknown'))
     let asked: Promise<TextOutcome>
     try {
-      asked = this.typeText(text, { ...this.at })
+      asked = this.typeText(text, this.findOpen ? { ...this.at, findOpen: true } : { ...this.at })
     } catch {
       // It threw before asking anyone.
       return done('refused')

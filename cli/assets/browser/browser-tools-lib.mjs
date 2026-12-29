@@ -144,6 +144,11 @@ export async function windowWithin(open, size, ms) {
 const LOOK_MS = 200
 /** Past this many tabs a text is refused rather than look at each (a session per tab, a window per page). */
 const TABS_MAX = 32
+/**
+ * How far below the toolbars Chrome's find box reaches, in the right half of its window: the box (FindBarView, one
+ * text field in a padded bar) is well under this at the default font; the margin covers its shadow and a larger font.
+ */
+const FIND_STRIP = 64
 
 /**
  * Run in the tab's isolated world, where nothing the page defines reaches: how tall Chrome's toolbars are above the
@@ -164,9 +169,10 @@ const LOOK = `(() => {
  * the daemon sends the text as keys into whatever has the focus; or 'unknown', an insert sent that failed or did not
  * answer by `ms`, which may have gone in, and which the daemon never types again.
  *
- * `at` is where the person last pressed, and whether a Tab came since (rfbShaper.ts). It is refused unless that press
- * was in the tab's page, below Chrome's toolbars, and, after a Tab, unless the focus is in a field: a Tab past a page's
- * last field hands the focus to Chrome's bar and clears the page's.
+ * `at` is where the person last pressed, whether a Tab came since, and whether the find box is open (rfbShaper.ts). It
+ * is refused unless that press was in the tab's page, below Chrome's toolbars and, with the find box open, not where the
+ * box stands, and, after a Tab, unless the focus is in a field: a Tab past a page's last field hands the focus to
+ * Chrome's bar and clears the page's.
  *
  * The tab in front is the first page of `targets()`, Chrome's /json/list, which DevToolsHttpHandler sorts by each
  * WebContents' last active time; only a WebContents that is shown takes one (WebContentsImpl::
@@ -217,7 +223,8 @@ export function typeWithin({ targets, pages, open }, text, at, ms) {
       if (!seen) return 'refused'
       const { bounds: b, toolbars, field } = seen
       const inPage = at.x >= b.left && at.x < b.left + b.width && at.y >= b.top + toolbars && at.y < b.top + b.height
-      if (!inPage || (at.tabbed && !field) || state !== 'looking') return 'refused'
+      const inFind = at.findOpen && at.y < b.top + toolbars + FIND_STRIP && at.x >= b.left + b.width / 2
+      if (!inPage || inFind || (at.tabbed && !field) || state !== 'looking') return 'refused'
       state = 'sent'
       await send(tab, 'Input.insertText', { text })
       return 'typed'

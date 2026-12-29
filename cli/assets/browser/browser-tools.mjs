@@ -181,16 +181,16 @@ async function window({ width, height }) {
 
 /**
  * The person's committed text, on the tab in front, never the agent's current one: beside any running call, and no
- * event of the agent's. `x`, `y`: where they last pressed; `tabbed`: a Tab came since. The answer is 'typed',
- * 'refused' or 'unknown', never an error, so no line holds the text.
+ * event of the agent's. `x`, `y`: where they last pressed; `tabbed`: a Tab came since; `findOpen`: the find box is
+ * open. The answer is 'typed', 'refused' or 'unknown', never an error, so no line holds the text.
  */
-async function typeText({ text: value, x, y, tabbed }) {
+async function typeText({ text: value, x, y, tabbed, findOpen }) {
   if (typeof value !== 'string' || !value || !Number.isInteger(x) || !Number.isInteger(y)) return 'refused'
   return typeWithin({
     targets: async () => (await fetch(`${CDP}/json/list`, { signal: AbortSignal.timeout(TEXT_MS) })).json(),
     pages: async () => (await connected()).contexts().flatMap(context => context.pages()),
     open: p => p.context().newCDPSession(p),
-  }, value, { x, y, tabbed: tabbed === true }, TEXT_MS)
+  }, value, { x, y, tabbed: tabbed === true, findOpen: findOpen === true }, TEXT_MS)
 }
 
 const send = message => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
