@@ -822,7 +822,8 @@ it('claims an immediate already-bound linked Stop once, including concurrent ret
   expect((await Promise.all([f.post(body, delivery, 'turn-stop'), f.post(body, delivery, 'turn-stop')])).map(value => value.body))
     .toEqual([{ ok: true }, { ok: true, duplicate: true }])
   expect((await f.post(body, delivery, 'turn-stop')).body).toEqual({ ok: true, duplicate: true })
-  expect(onTurnStop).toHaveBeenCalledExactlyOnceWith({ sessionId: A, status: undefined, transcriptPath: undefined, firedAt: delivery.firedAt })
+  expect(onTurnStop).toHaveBeenCalledExactlyOnceWith({ sessionId: A, status: undefined, transcriptPath: undefined, firedAt: delivery.firedAt,
+    arrivedAt: expect.any(Number) })
 })
 
 it('claims an already-bound linked Stop once when its registration write outlives the reply grace', async () => {
@@ -846,7 +847,8 @@ it('claims an already-bound linked Stop once when its registration write outlive
   await vi.waitFor(() => expect(f.registered).toHaveBeenCalledOnce())
   expect(onAdmissionStop).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: owner.agentId }), false)
   await vi.waitFor(() => expect(onTurnStop).toHaveBeenCalledOnce())
-  expect(onTurnStop).toHaveBeenCalledExactlyOnceWith({ sessionId: A, status: undefined, transcriptPath: undefined, firedAt: delivery.firedAt })
+  expect(onTurnStop).toHaveBeenCalledExactlyOnceWith({ sessionId: A, status: undefined, transcriptPath: undefined, firedAt: delivery.firedAt,
+    arrivedAt: expect.any(Number) })
   expect((await f.post(body, delivery, 'turn-stop')).body).toEqual({ ok: true, duplicate: true })
   expect(onTurnStop).toHaveBeenCalledOnce()
 })
@@ -925,7 +927,9 @@ it('claims a linked Stop once when it queued only behind the slow registry write
     processIdentity: { pid: 7103, startMarker: 'fixture-start', executable: '<engine>' } }))!.entry
   ;(await registry.register({ engine: 'cursor', sessionId: A, tmuxPane: '%3', cwd: root, processIdentity: owner.processIdentity! }))
   const onTurnStop = vi.fn(), onAdmissionStop = vi.fn((_row: unknown, unmatched: boolean) => unmatched)
-  const f = await httpFixture(() => false, 65_536, { onTurnStop, onAdmissionStop })
+  // The turn its session's stream shows open: the Stop's own as it arrives with its registration, a later one after.
+  let shown = 'turn-1'
+  const f = await httpFixture(() => false, 65_536, { onTurnStop, onAdmissionStop, turnShown: () => shown })
   const firedAt = Date.now()
   const body = { engine: 'cursor', sessionId: A, transcriptPath: undefined, tmuxPane: '%3', hookEvent: 'stop', prompt: undefined }
   // The turn's prompt hook, whose registry write a slow disk holds open.
@@ -934,13 +938,22 @@ it('claims a linked Stop once when it queued only behind the slow registry write
   timers.fire(250)
   expect((await prompt).body).toEqual({ pending: true })
   const delivery = { id: 'fixture-stop-queued-write-01', firedAt }
+  const sent = Date.now()
   expect((await f.post(body, delivery)).body).toEqual({ pending: true })
+  const answered = Date.now()
+  shown = 'turn-2'
+  // The linked delivery comes on a later millisecond: the Stop arrived with its registration, not with it.
+  await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(answered))
   expect((await f.post(body, delivery, 'turn-stop')).body).toEqual({ pending: true })
   flush.release()
   await vi.waitFor(() => expect(f.registered).toHaveBeenCalledTimes(2))
   expect(onAdmissionStop).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: owner.agentId }), false)
   await vi.waitFor(() => expect(onTurnStop).toHaveBeenCalledOnce())
-  expect(onTurnStop).toHaveBeenCalledExactlyOnceWith({ sessionId: A, status: undefined, transcriptPath: undefined, firedAt })
+  expect(onTurnStop).toHaveBeenCalledExactlyOnceWith({ sessionId: A, status: undefined, transcriptPath: undefined, firedAt,
+    arrivedAt: expect.any(Number), arrivedTurn: 'turn-1' })
+  const { arrivedAt } = onTurnStop.mock.calls[0]![0] as { arrivedAt: number }
+  expect(arrivedAt).toBeGreaterThanOrEqual(sent)
+  expect(arrivedAt).toBeLessThanOrEqual(answered)
 })
 
 it.each(['before', 'after'] as const)('keeps a linked Stop unmatched when the earlier hook it queued behind is held %s it arrives', async when => {
@@ -982,11 +995,167 @@ it.each([false, true])('retains an overtaking Stop after process resolution reco
   const registration = f.post(body, delivery)
   if (waiting) expect(await registration).toMatchObject({ status: 202, body: { pending: false, retry: true } })
   await vi.waitFor(() => expect(finish).toBeDefined())
-  expect(await f.post(body, delivery, 'turn-stop')).toMatchObject({ status: 202, body: { pending: false, retry: true } })
+  // Before any wait it is kept, as its first read may yet go into the table wait; it is judged unmatched all the same.
+  expect(await f.post(body, delivery, 'turn-stop')).toMatchObject(waiting
+    ? { status: 202, body: { pending: false, retry: true } } : { status: 200, body: { pending: true } })
   finish!(structuredClone(registry.byAgent(owner.agentId)!))
   await registration
   await vi.waitFor(() => expect(held).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: owner.agentId }), true))
   expect(stopped).not.toHaveBeenCalled()
+})
+
+// A Cursor registration Stop of session A whose process resolution waits on the test: for the process table at once
+// (`tableAtOnce`), or for whatever the test calls. Later resolutions, the linked Stop's own check, read the pane at once.
+async function tableWaitFixture({ tableAtOnce = true } = {}) {
+  const owner = (await registry.openProcessAgent({ engine: 'cursor', tmuxPane: '%3', cwd: root,
+    processIdentity: { pid: 7103, startMarker: 'fixture-start', executable: '<engine>' } }))!.entry
+  ;(await registry.register({ engine: 'cursor', sessionId: A, tmuxPane: '%3', cwd: root, processIdentity: owner.processIdentity! }))
+  const waits: { finish?: (row: RegisteredRow | null) => void; onWait?: () => void; onTableWait?: () => void } = {}
+  // As the core's attach does: it holds only an unmatched Stop.
+  const onTurnStop = vi.fn(), onAdmissionStop = vi.fn((_row: unknown, unmatched: boolean) => unmatched)
+  let resolutions = 0
+  const f = await httpFixture(() => false, 65_536, { onTurnStop, onAdmissionStop,
+    resolveHookAgent: async ({ onWait, onTableWait }) => {
+      if (resolutions++) return structuredClone(registry.byPaneEngine('%3', 'cursor') ?? null)
+      Object.assign(waits, { onWait, onTableWait })
+      if (tableAtOnce) onTableWait?.()
+      return new Promise(resolve => { waits.finish = resolve })
+    } })
+  const delivery = { id: 'fixture-stop-table-wait-01', firedAt: Date.now() }
+  const body = { engine: 'cursor', sessionId: A, transcriptPath: undefined, tmuxPane: '%3', hookEvent: 'stop', prompt: undefined }
+  const registration = f.post(body, delivery)
+  await vi.waitFor(() => expect(waits.finish).toBeDefined())
+  const finish = () => waits.finish!(structuredClone(registry.byPaneEngine('%3', 'cursor') ?? null))
+  return { f, owner, waits, onTurnStop, onAdmissionStop, delivery, body, registration, finish }
+}
+type RegisteredRow = NonNullable<ReturnType<typeof registry.byAgent>>
+
+it('judges a linked Stop that waited only for the process table by its row as it stands, and claims it once', async () => {
+  const { f, owner, onTurnStop, onAdmissionStop, delivery, body, registration, finish } = await tableWaitFixture()
+  expect(await registration).toMatchObject({ status: 202, body: { pending: false, retry: true } })
+  // Its client sends the linked turn-stop once and leaves on pending: kept, it is claimed after acceptance.
+  expect(await f.post(body, delivery, 'turn-stop')).toEqual({ status: 200, body: { pending: true } })
+  finish()
+  await vi.waitFor(() => expect(f.registered).toHaveBeenCalledOnce(), { timeout: 3_000 })
+  expect(onAdmissionStop).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: owner.agentId }), false)
+  await vi.waitFor(() => expect(onTurnStop).toHaveBeenCalledOnce())
+  expect(onTurnStop).toHaveBeenCalledExactlyOnceWith({ sessionId: A, status: undefined, transcriptPath: undefined, firedAt: delivery.firedAt,
+    arrivedAt: expect.any(Number) })
+  expect((await f.post(body, delivery, 'turn-stop')).body).toEqual({ ok: true, duplicate: true })
+  expect(onTurnStop).toHaveBeenCalledOnce()
+})
+
+it.each([
+  ['its row records another process meanwhile', async () => {
+    await registry.openProcessAgent({ engine: 'cursor', tmuxPane: '%3', cwd: root,
+      processIdentity: { pid: 7104, startMarker: 'fixture-start', executable: '<engine>' } })
+  }],
+  ['its row is bound to another session', async (owner: RegisteredRow) => {
+    await registry.register({ engine: 'cursor', sessionId: B, tmuxPane: '%3', cwd: root, processIdentity: owner.processIdentity! })
+  }],
+  ['its row names another transcript', async (owner: RegisteredRow) => {
+    const other = join(root, '.cursor', 'projects', 'fixture', 'agent-transcripts', B, `${B}.jsonl`)
+    mkdirSync(dirname(other), { recursive: true }); writeFileSync(other, '{}\n')
+    registry.byAgent(owner.agentId)!.transcriptPath = other
+  }],
+  ['its row is held', async (owner: RegisteredRow) => {
+    registry.byAgent(owner.agentId)!.interpretationHold = 'Stop could not be matched to its turn'
+  }],
+] as const)('keeps a Stop that waited only for the process table unmatched or refused when %s, and closes nothing', async (_case, meanwhile) => {
+  const { f, owner, onTurnStop, onAdmissionStop, delivery, body, registration, finish } = await tableWaitFixture()
+  const log = vi.spyOn(console, 'log')
+  expect((await registration).status).toBe(202)
+  expect((await f.post(body, delivery, 'turn-stop')).body).not.toMatchObject({ ok: true })
+  await meanwhile(owner)
+  finish()
+  // Settled one way or the other: judged unmatched at commit, or refused by the admission (a row moved to another
+  // session takes no registration of an earlier one).
+  await vi.waitFor(() => expect(onAdmissionStop.mock.calls.length
+    + log.mock.calls.filter(([line]) => String(line).includes(`${A.slice(0, 8)} stop ignored · `)).length).toBe(1), { timeout: 3_000 })
+  expect(onAdmissionStop.mock.calls.every(([, unmatched]) => unmatched)).toBe(true)
+  // The delivery kept during the wait, claimed after acceptance or dropped with its registration, closes nothing.
+  expect((await f.post(body, delivery, 'turn-stop')).body).not.toMatchObject({ ok: true })
+  expect(onTurnStop).not.toHaveBeenCalled()
+})
+
+// Its client gives up on the registration at 500 ms and sends the linked turn-stop at once, while the first read of the
+// table still runs: a read that fails does so only at its 3 s timeout, and only then is the table waited for.
+it('keeps a linked Stop that came during the first table read, and claims it once that read went into the table wait', async () => {
+  const { f, owner, waits, onTurnStop, onAdmissionStop, delivery, body, registration, finish } = await tableWaitFixture({ tableAtOnce: false })
+  expect(await f.post(body, delivery, 'turn-stop')).toEqual({ status: 200, body: { pending: true } })
+  waits.onTableWait!()
+  expect((await registration).status).toBe(202)
+  finish()
+  await vi.waitFor(() => expect(onTurnStop).toHaveBeenCalledOnce(), { timeout: 3_000 })
+  expect(onAdmissionStop).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: owner.agentId }), false)
+  expect(onTurnStop).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: A, firedAt: delivery.firedAt }))
+  expect((await f.post(body, delivery, 'turn-stop')).body).toEqual({ ok: true, duplicate: true })
+})
+
+it('judges a linked Stop that came during a first read that then succeeded as before: unmatched, and closes nothing', async () => {
+  const { f, onTurnStop, onAdmissionStop, delivery, body, registration, finish } = await tableWaitFixture({ tableAtOnce: false })
+  expect(await f.post(body, delivery, 'turn-stop')).toEqual({ status: 200, body: { pending: true } })
+  finish()
+  expect((await registration).status).toBe(200)
+  await vi.waitFor(() => expect(onAdmissionStop).toHaveBeenCalledExactlyOnceWith(expect.anything(), true), { timeout: 3_000 })
+  await vi.waitFor(() => expect(f.registered).toHaveBeenCalledOnce(), { timeout: 3_000 })
+  expect((await f.post(body, delivery, 'turn-stop')).body).not.toMatchObject({ ok: true })
+  expect(onTurnStop).not.toHaveBeenCalled()
+})
+
+it('keeps today\'s rule when a process-record wait follows the table wait', async () => {
+  const { f, waits, onTurnStop, onAdmissionStop, delivery, body, registration, finish } = await tableWaitFixture()
+  expect((await registration).status).toBe(202)
+  expect((await f.post(body, delivery, 'turn-stop')).body).not.toMatchObject({ ok: true })
+  waits.onWait!()
+  finish()
+  await vi.waitFor(() => expect(onAdmissionStop).toHaveBeenCalledExactlyOnceWith(expect.anything(), true), { timeout: 3_000 })
+  await vi.waitFor(() => expect(f.registered).toHaveBeenCalledOnce(), { timeout: 3_000 })
+  expect((await f.post(body, delivery, 'turn-stop')).body).not.toMatchObject({ ok: true })
+  expect(onTurnStop).not.toHaveBeenCalled()
+})
+
+it('keeps today\'s rule for a second delivery of the registration itself during a table-only wait', async () => {
+  const { f, onTurnStop, onAdmissionStop, delivery, body, registration, finish } = await tableWaitFixture()
+  expect((await registration).status).toBe(202)
+  expect(await f.post(body, delivery)).toMatchObject({ status: 202, body: { pending: false, retry: true } })
+  expect(await f.post(body, delivery, 'turn-stop')).toMatchObject({ status: 202, body: { pending: false, retry: true } })
+  finish()
+  await vi.waitFor(() => expect(onAdmissionStop).toHaveBeenCalledExactlyOnceWith(expect.anything(), true), { timeout: 3_000 })
+  expect(onTurnStop).not.toHaveBeenCalled()
+})
+
+it('refuses a linked delivery that names another session during a table-only wait, 409, keeps nothing and closes nothing', async () => {
+  const { f, onTurnStop, onAdmissionStop, delivery, body, registration, finish } = await tableWaitFixture()
+  expect((await registration).status).toBe(202)
+  expect((await f.post({ ...body, sessionId: B }, delivery, 'turn-stop')).status).toBe(409)
+  finish()
+  await vi.waitFor(() => expect(f.registered).toHaveBeenCalledOnce(), { timeout: 3_000 })
+  expect(onAdmissionStop).toHaveBeenCalledOnce()
+  expect(onTurnStop).not.toHaveBeenCalled()
+})
+
+it('refuses a second linked delivery kept during a table-only wait that says something else, 409, and claims the first once', async () => {
+  const { f, onTurnStop, delivery, body, registration, finish } = await tableWaitFixture()
+  expect((await registration).status).toBe(202)
+  expect(await f.post(body, delivery, 'turn-stop')).toEqual({ status: 200, body: { pending: true } })
+  expect((await f.post({ ...body, transcriptPath: join(root, 'other.jsonl') }, delivery, 'turn-stop')).status).toBe(409)
+  finish()
+  await vi.waitFor(() => expect(onTurnStop).toHaveBeenCalledOnce(), { timeout: 3_000 })
+  expect(onTurnStop).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: A, transcriptPath: undefined }))
+})
+
+it('drops the kept linked delivery of a registration rejected after its table wait, and closes nothing', async () => {
+  const { f, waits, onTurnStop, onAdmissionStop, delivery, body, registration } = await tableWaitFixture()
+  const log = vi.spyOn(console, 'log')
+  expect((await registration).status).toBe(202)
+  expect((await f.post(body, delivery, 'turn-stop')).body).not.toMatchObject({ ok: true })
+  waits.finish!(null)
+  await vi.waitFor(() => expect(log.mock.calls.some(([line]) => String(line).includes('ignored · no_matching_engine_process'))).toBe(true))
+  expect(await f.post(body, delivery, 'turn-stop')).toMatchObject({ status: 202, body: { pending: false, retry: true } })
+  expect(f.registered).not.toHaveBeenCalled()
+  expect(onAdmissionStop).not.toHaveBeenCalled()
+  expect(onTurnStop).not.toHaveBeenCalled()
 })
 
 it.each([false, true])('keeps a held delivery through route changes and requires its original pane: %s', async removeHint => {

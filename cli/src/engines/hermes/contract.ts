@@ -4,6 +4,8 @@
  */
 import { join } from 'node:path'
 import { env as hookEnvironment } from '../../config/env.js'
+import type { TableRefusal } from '../../hookServer.js'
+import type { ProcessRow } from '../../lib/processTable.js'
 import type { StoreHomes } from '../kit/storeHomes.js'
 import type { SqlBytes, StoreSourceRule } from '../kit/storeSource.js'
 
@@ -190,3 +192,26 @@ export const HERMES_HOOKS_SAID = {
  *  core surely sees its turns, and a Stop presses its key once a turn, never with none open (submissionPolicies.ts,
  *  #6216). */
 export const TURNS_SEEN = true
+
+/**
+ * Whether the hook came through Hermes' shared gateway ([gateway]: lib/processTable.ts `hermesGatewayProcess`, passed in
+ * because a contract loads no process-table code): Hermes 0.22+ runs every session's shell hooks there, with the
+ * gateway's environment, so the pane and processes above it are the gateway's. The hook server then names the
+ * session's own pane instead (hookServer.ts `hermesSessionHint`). A table that could not be read is passed on: taken as
+ * not shared, the hook was judged by the gateway's pane (#6395).
+ */
+export async function hookViaSharedGateway(callerPid: number, readTable: () => Promise<ProcessRow[] | TableRefusal>,
+  gateway: (row: ProcessRow) => boolean): Promise<boolean | TableRefusal> {
+  const rows = await readTable()
+  if (typeof rows === 'string') return rows
+  const byPid = new Map(rows.map(row => [row.pid, row]))
+  const seen = new Set<number>()
+  for (let pid = callerPid; pid > 0 && !seen.has(pid);) {
+    seen.add(pid)
+    const row = byPid.get(pid)
+    if (!row) return false
+    if (gateway(row)) return true
+    pid = row.parentPid
+  }
+  return false
+}

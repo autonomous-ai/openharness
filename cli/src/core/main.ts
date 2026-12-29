@@ -2387,6 +2387,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     tell: turnBeats.tell,
     awaitDialog: (sessionId) => questionWatcher.awaitDialog(sessionId),
     startHeartbeat,
+    turnStarted: (sessionId) => turnStartedAt.get(sessionId),
   })
   turnHooksRef = turnHooks
   // Which agent a hook belongs to, and what a SessionEnd means (core/engines/hooks.ts).
@@ -2414,7 +2415,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     // reviews, the phone's sign-in code, `harness pair`, `group`, `devices`, …).
     onServiceRoute: (path, request, localOk, socket) => serviceRoutes.answer(path, request, localOk, socket),
     resolveHookAgent: engineHooks.resolveHookAgent,
-    hookViaSharedProcess: engineHooks.hookViaSharedProcess,
+    readProcessTable: engineHooks.readProcessTable,
     hookAdmissionBlocked: id => launchCancelled(id),
     onAdmissionHeld: engineHooks.onAdmissionHeld,
     onAdmissionStop: attach.holdAdmissionStop,
@@ -2430,6 +2431,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     onTurnStart: turnHooks.onTurnStart,
     onToolStart: turnHooks.onToolStart,
     onTurnStop: turnHooks.onTurnStop,
+    turnShown: turnHooks.turnShown,
     onPersonWait: turnHooks.onWait,
     onSubagent: turnHooks.onSubagent,
     // A paneless agent's event goes on to the devices process and stays nowhere in the core; no devices, no forward.

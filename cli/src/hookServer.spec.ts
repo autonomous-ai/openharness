@@ -162,7 +162,7 @@ describe('process-owned hook server', () => {
     expect(await response.json()).toEqual({ ignored: true, reason: 'no_matching_engine_process' })
     expect(resolveHookAgent).toHaveBeenCalledWith({
       engine: 'codex', tmuxPane: '%41', runtimeHints: [{ backend: 'tmux', paneId: '%41' }], callerPid: undefined,
-      onWait: expect.any(Function),
+      onWait: expect.any(Function), onTableWait: expect.any(Function),
     })
     expect(handlers.onRegistered).not.toHaveBeenCalled()
   })
@@ -187,7 +187,7 @@ describe('process-owned hook server', () => {
     expect(response.status).toBe(200)
     expect(resolveHookAgent).toHaveBeenCalledWith({
       engine: 'codex', tmuxPane: '%41', runtimeHints: [{ backend: 'tmux', paneId: '%41' }], callerPid: undefined,
-      onWait: expect.any(Function),
+      onWait: expect.any(Function), onTableWait: expect.any(Function),
     })
   })
 
@@ -208,7 +208,7 @@ describe('process-owned hook server', () => {
     expect(response.status).toBe(200)
     expect(resolveHookAgent).toHaveBeenCalledWith({
       engine: 'claude', tmuxPane: undefined, runtimeHints: [{ backend: 'ptyhost', instance: 'p2', paneId: '%1003' }], callerPid: 4242,
-      onWait: expect.any(Function),
+      onWait: expect.any(Function), onTableWait: expect.any(Function),
     })
   })
 
@@ -641,10 +641,10 @@ describe('process-owned hook server', () => {
     })
     const { base, headers } = await start({ onTurnStop, resolveHookAgent })
     expect((await stop(base, { ...headers, 'x-harness-hook-fired-at': '1700000000000' })).status).toBe(200)
-    expect(onTurnStop).toHaveBeenLastCalledWith({ sessionId: 'real-session', status: undefined, transcriptPath: undefined, firedAt: 1_700_000_000_000 })
+    expect(onTurnStop).toHaveBeenLastCalledWith({ sessionId: 'real-session', status: undefined, transcriptPath: undefined, firedAt: 1_700_000_000_000, arrivedAt: expect.any(Number) })
     // A hook client too old to say: as before.
     expect((await stop(base, headers)).status).toBe(200)
-    expect(onTurnStop).toHaveBeenLastCalledWith({ sessionId: 'real-session', status: undefined, transcriptPath: undefined })
+    expect(onTurnStop).toHaveBeenLastCalledWith({ sessionId: 'real-session', status: undefined, transcriptPath: undefined, arrivedAt: expect.any(Number) })
     server?.close()
     const held = await start({ onTurnStop, resolveHookAgent, stopHookDelayMs: 50 })
     onTurnStop.mockClear()
@@ -1318,7 +1318,9 @@ describe('what a hook says of its own environment', () => {
       expect(await send({ [GATEWAY]: 'vendor', [HOME]: 'secret/place' })).toEqual(await send({}))
     }
     expect(onTurnStop).toHaveBeenCalledTimes(2)
-    expect(onTurnStop.mock.calls[0]).toEqual(onTurnStop.mock.calls[1])
+    // The same but for when each reached the daemon.
+    const [first, second] = onTurnStop.mock.calls.map(([stop]) => ({ ...stop, arrivedAt: undefined }))
+    expect(first).toEqual(second)
     expect(onSessionEnd).toHaveBeenCalledTimes(2)
     expect(onSessionEnd.mock.calls[0]).toEqual(onSessionEnd.mock.calls[1])
     expect(warn).not.toHaveBeenCalled()
@@ -1488,24 +1490,48 @@ describe('a Hermes hook from its shared gateway', () => {
   const hook = (base: string, headers: Record<string, string>, sessionId: string) => fetch(`${base}/api/hook/session-start`, {
     method: 'POST', headers, body: JSON.stringify({ engine: 'hermes', sessionId, hookEvent: 'on_session_start', runtimeHints: [GATEWAY_PANE], callerPid: 500 }),
   })
+  /** The table as the core reads it: the hook's process 500 under the gateway, or under a pane's own Hermes. */
+  const viaGateway = async () => [
+    { pid: 23704, parentPid: 24240, startMarker: 'm', executable: '', args: 'python.exe -m hermes_cli.main --profile default gateway run --quiet --idle-exit' },
+    { pid: 500, parentPid: 23704, startMarker: 'm', executable: '', args: 'cmd.exe /c node notify.mjs --engine hermes' },
+  ]
+  const ownPane = async () => [{ pid: 500, parentPid: 24240, startMarker: 'm', executable: '', args: 'node notify.mjs' }]
 
   it('is resolved by the pane its session was opened from, that pane alone the evidence', async () => {
     store([[FC, { HARNESS_PANE: 'p2-0.5.80:%2005', PATH: 'C:\\Windows' }]])
     const resolveHookAgent = vi.fn(async () => null)
-    const hookViaSharedProcess = vi.fn(async () => true)
-    const { base, headers } = await start({ resolveHookAgent, hookViaSharedProcess })
+    const readProcessTable = vi.fn(viaGateway)
+    const { base, headers } = await start({ resolveHookAgent, readProcessTable })
     expect((await hook(base, headers, FC)).status).toBe(200)
-    expect(hookViaSharedProcess).toHaveBeenCalledWith({ engine: 'hermes', callerPid: 500 })
+    expect(readProcessTable).toHaveBeenCalledWith('hermes', expect.any(Function))
     expect(resolveHookAgent).toHaveBeenCalledWith({
       engine: 'hermes', tmuxPane: undefined, runtimeHints: [{ backend: 'ptyhost', instance: 'p2-0.5.80', paneId: '%2005' }],
-      callerPid: 500, bySessionPane: true, onWait: expect.any(Function),
+      callerPid: 500, bySessionPane: true, onWait: expect.any(Function), onTableWait: expect.any(Function),
     })
+  })
+
+  // #6395: the gateway check's wait for the table and the resolution's after it end within one 20 s.
+  it('hands the resolution when its gateway check began to wait for the table', async () => {
+    store([[FC, { HARNESS_PANE: 'p2-0.5.80:%2005' }]])
+    const resolveHookAgent = vi.fn(async () => null)
+    let began = NaN
+    const readProcessTable = vi.fn(async (_engine: string, onTableWait: () => void) => {
+      began = performance.now()
+      onTableWait()
+      return viaGateway()
+    })
+    const { base, headers } = await start({ resolveHookAgent, readProcessTable })
+    expect((await hook(base, headers, FC)).status).toBe(202)
+    await vi.waitFor(() => expect(resolveHookAgent).toHaveBeenCalledOnce())
+    const { tableWaitBegan } = (resolveHookAgent.mock.calls[0] as unknown as [{ tableWaitBegan?: number }])[0]
+    expect(tableWaitBegan).toBeGreaterThanOrEqual(began)
+    expect(tableWaitBegan).toBeLessThanOrEqual(performance.now())
   })
 
   it('is ignored, and says why, when its session names no pane (the Desktop app\'s, or a plain terminal\'s)', async () => {
     store([[DESKTOP, null]])
     const resolveHookAgent = vi.fn(async () => null)
-    const { base, headers } = await start({ resolveHookAgent, hookViaSharedProcess: async () => true })
+    const { base, headers } = await start({ resolveHookAgent, readProcessTable: viaGateway })
     const response = await hook(base, headers, DESKTOP)
     expect(await response.json()).toEqual({ ignored: true, reason: 'hermes_gateway_session_has_no_pane' })
     expect(resolveHookAgent).not.toHaveBeenCalled()
@@ -1517,16 +1543,25 @@ describe('a Hermes hook from its shared gateway', () => {
     store([[FC, { HARNESS_PANE: 'p2-0.5.80:%2005' }, 'p'.repeat(1 << 20)]])
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     const resolveHookAgent = vi.fn(async () => null)
-    const { base, headers } = await start({ resolveHookAgent, hookViaSharedProcess: async () => true })
+    const { base, headers } = await start({ resolveHookAgent, readProcessTable: viaGateway })
     const response = await hook(base, headers, FC)
     expect(await response.json()).toEqual({ ignored: true, reason: 'hermes_gateway_session_has_no_pane' })
     expect(resolveHookAgent).not.toHaveBeenCalled()
     expect(log.mock.calls.map(args => args.join(' ')).filter(line => line.includes('session pane unreadable'))).toEqual([])
   })
 
+  it('ignores a Hermes hook as process_table_unread when its table stays unread, never judging it by the gateway\'s pane', async () => {
+    store([[FC, { HARNESS_PANE: 'p2-0.5.80:%2005' }]])
+    const resolveHookAgent = vi.fn(async () => null)
+    const { base, headers } = await start({ resolveHookAgent, readProcessTable: async () => 'unread' as const })
+    const response = await hook(base, headers, FC)
+    expect(await response.json()).toEqual({ ignored: true, reason: 'process_table_unread' })
+    expect(resolveHookAgent).not.toHaveBeenCalled()
+  })
+
   it('leaves a hook its pane\'s own Hermes ran as it came (Hermes 0.21 and older)', async () => {
     const resolveHookAgent = vi.fn(async () => null)
-    const { base, headers } = await start({ resolveHookAgent, hookViaSharedProcess: async () => false })
+    const { base, headers } = await start({ resolveHookAgent, readProcessTable: ownPane })
     await hook(base, headers, FC)
     expect(resolveHookAgent).toHaveBeenCalledWith(expect.objectContaining({ runtimeHints: [GATEWAY_PANE] }))
     expect(resolveHookAgent).toHaveBeenCalledWith(expect.not.objectContaining({ bySessionPane: true }))
