@@ -156,7 +156,8 @@ async function readLegacyMessages(dbPath: string, sessionId: string, after: Curs
   const result = await readStorePages(dbPath, page, bounded ? [Math.trunc(after!.tc), after!.id] : null)
   if (!result.ok) {
     if (result.reason === 'missing') throw new OpencodeSqliteMissing()
-    return null // db locked / transient — retry next tick
+    // A store OpenCode 2 created has no legacy tables: it answered, with nothing in them. Anything else is retried.
+    return /no such table/.test(String(result.error?.message)) ? [] : null
   }
 
   const byId = new Map<string, OcMessage>()
