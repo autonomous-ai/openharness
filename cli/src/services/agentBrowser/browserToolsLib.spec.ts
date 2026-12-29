@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 // @ts-expect-error — the tool server's helpers are plain ESM, run by Node inside the browser's container.
-import { answer, connectWithRetry, roleSnapshot, setWindow, typeWithin, windowWithin, withTimeout } from '../../../assets/browser/browser-tools-lib.mjs'
+import { answer, cancels, connectWithRetry, roleSnapshot, setWindow, typeWithin, windowWithin, withTimeout } from '../../../assets/browser/browser-tools-lib.mjs'
 import type { TextAt } from './rfbShaper.js'
 
 describe('roleSnapshot', () => {
@@ -75,11 +75,20 @@ describe('answer', () => {
   const handlers = () => ({
     call: async (params: unknown) => ({ called: params }),
     window: async (params: unknown) => ({ sized: params }),
-    text: async (params: unknown) => ({ typed: params }),
+    text: async (params: unknown, id: unknown) => ({ typed: params, id }),
+    cancel: (params: unknown) => ({ cancelled: params }),
   })
 
-  it('routes text to text', async () => {
-    await expect(answer({ id: 4, method: 'text', params: { text: 'chào' } }, handlers())).resolves.toEqual({ typed: { text: 'chào' } })
+  it('routes text to text with its line\'s id', async () => {
+    await expect(answer({ id: 4, method: 'text', params: { text: 'chào' } }, handlers())).resolves.toEqual({ typed: { text: 'chào' }, id: 4 })
+  })
+
+  // A text read just before its cancel is still looking at Chrome when the cancel's line arrives: it must count at once.
+  it('routes cancel to cancel before it awaits anything', async () => {
+    const heard: unknown[] = []
+    const answered = answer({ id: 5, method: 'cancel', params: { id: 4 } }, { ...handlers(), cancel: (params: unknown) => { heard.push(params); return true } })
+    expect(heard).toEqual([{ id: 4 }])
+    await expect(answered).resolves.toBe(true)
   })
 
   it('routes tools/call to call and window to window', async () => {
@@ -87,6 +96,14 @@ describe('answer', () => {
     await expect(answer({ id: 1, method: 'tools/call', params }, handlers())).resolves.toEqual({ called: params })
     await expect(answer({ id: 2, method: 'window', params: { width: 1280, height: 800 } }, handlers()))
       .resolves.toEqual({ sized: { width: 1280, height: 800 } })
+  })
+
+  it('cancels keeps the last 16 ids the daemon gave up on', () => {
+    const cancelled = cancels()
+    for (let id = 1; id <= 17; id++) cancelled.add(id)
+    expect(cancelled.has(1)).toBe(false)
+    expect([2, 9, 17].map(id => cancelled.has(id))).toEqual([true, true, true])
+    expect(cancelled.has(18)).toBe(false)
   })
 
   it('initialize, tools/list and ping are unknown methods', async () => {
@@ -531,6 +548,20 @@ describe('typeWithin', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(opening.tabs[0]!.detached).toBe(true)
     expect(opening.tabs[0]!.sent).toEqual([])
+  })
+
+  // A busy tool server read the text late: the daemon gave up on it and sent the keys behind it (an Enter), and its
+  // cancel was in the input before the look ended. Nothing is inserted, so nothing lands after that Enter.
+  it('a text cancelled before its insert inserts nothing, and is unknown', async () => {
+    let cancelled = false
+    const late = chrome(['a'])
+    const targets = late.targets
+    late.targets = async () => { cancelled = true; return targets() }
+    await expect(typeWithin({ ...late, cancelled: () => cancelled }, 'chào', IN_PAGE, 1_000)).resolves.toBe('unknown')
+    expect(late.tabs[0]!.text).toBe('')
+    expect(late.tabs[0]!.sent).not.toContain('Input.insertText')
+    expect(late.tabs[0]!.detached).toBe(true)
+    await expect(typeWithin({ ...chrome(['a']), cancelled: () => false }, 'chào', IN_PAGE, 1_000)).resolves.toBe('typed')
   })
 
   // Sent, the insert may have happened before its answer: the keys must not type it again.

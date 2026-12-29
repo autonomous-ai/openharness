@@ -23,8 +23,8 @@ function rig(profile = relay) {
   shaper.onOutput((bytes) => { out.push([...bytes]) })
   shaper.onClose((reason, violation) => { closes.push([reason, violation]) })
   /** The texts handed on, each with the answer the spec gives it. */
-  const texts: { text: string; at: TextAt; answer: (outcome: TextOutcome) => void; fail: (error: Error) => void }[] = []
-  shaper.onText((text, at) => new Promise((answer, fail) => { texts.push({ text, at, answer, fail }) }))
+  const texts: { text: string; at: TextAt; given: AbortSignal; answer: (outcome: TextOutcome) => void; fail: (error: Error) => void }[] = []
+  shaper.onText((text, at, given) => new Promise((answer, fail) => { texts.push({ text, at, given, answer, fail }) }))
   const push = (...messages: number[][]) => { shaper.push(Uint8Array.from(messages.flat())) }
   const advance = (ms: number) => {
     t += ms
@@ -371,6 +371,31 @@ describe('RfbShaper', () => {
       await settled()
       typed.advance(2000)
       expect(typed.out).toEqual([key])
+    })
+
+    // The tool server may read the text after the wait, behind the keys released meanwhile (an Enter): it is told to
+    // drop it, so nothing lands after them.
+    it('a wait that ends with no answer, past its time or past what it may hold, gives the text up; an answer does not', async () => {
+      const late = pressed()
+      late.push(textMessage('你'), ...keysOf([0xff0d]))
+      late.advance(1999)
+      expect(late.texts[0]!.given.aborted).toBe(false)
+      late.advance(1)
+      expect(late.texts[0]!.given.aborted).toBe(true)
+      expect(late.out).toEqual(keysOf([0xff0d]))
+
+      const full = pressed()
+      full.push(textMessage('你'), ...Array.from({ length: 257 }, () => pointer))
+      expect(full.texts[0]!.given.aborted).toBe(true)
+
+      for (const outcome of ['typed', 'refused', 'unknown'] as const) {
+        const answered = pressed()
+        answered.push(textMessage('你'))
+        answered.texts[0]!.answer(outcome)
+        await settled()
+        answered.advance(2000)
+        expect(answered.texts[0]!.given.aborted, outcome).toBe(false)
+      }
     })
 
     // The service's own wait (toolServers.ts) ends first, so its word, a refusal at its very edge included, is the one

@@ -53,7 +53,7 @@ function harness(opts: { pauseBytes?: number; resumeBytes?: number; ignoresTerm?
   const measures: string[] = []
   let binaryOk = true
   /** What the service was asked to type, and by which agent's tool server; each answered as the spec says. */
-  const typeText = vi.fn((_agentId: string, _text: string, _at: TextAt) => Promise.resolve<'typed' | 'refused'>('typed'))
+  const typeText = vi.fn((_agentId: string, _text: string, _at: TextAt, _given: AbortSignal) => Promise.resolve<'typed' | 'refused'>('typed'))
   const manager = new BrowserStreamManager({
     exec: (agentId) => agentId === 'a1' || agentId === 'a2' ? { spawn: () => spawn(agentId) } : agentId === 'starting' ? { error: 'NOT_READY' } : { error: 'NO_BROWSER' },
     sendTarget: (connId, type, payload) => { frames.push({ connId, type, payload }); return true },
@@ -152,7 +152,8 @@ describe('the text a viewer commits (#6424)', () => {
     const press = Uint8Array.of(5, 1, 1, 244, 1, 144, 5, 0, 1, 244, 1, 144)
     h.manager.input(streamId, press)
     h.manager.input(streamId, textMessage('你好'))
-    expect(h.typeText.mock.calls).toEqual([['a2', '你好', { x: 500, y: 400, tabbed: false }]])
+    // With the signal the shaper aborts when it gives the text up, so the tool server is told to drop it.
+    expect(h.typeText.mock.calls).toEqual([['a2', '你好', { x: 500, y: 400, tabbed: false }, expect.any(AbortSignal)]])
     await new Promise(done => setImmediate(done))
     expect(Buffer.from(h.children[1].written()).equals(Buffer.from([...handshake, ...press]))).toBe(true)
     expect(h.children[0].written()).toHaveLength(0)

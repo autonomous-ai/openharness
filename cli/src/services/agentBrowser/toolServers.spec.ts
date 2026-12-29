@@ -592,7 +592,7 @@ describe('ToolServers', () => {
       expect(third.value).toBe('unknown')
       void servers.typeText('a1', '好', AT)
       await settle()
-      expect(child.lines).toHaveLength(3)
+      expect(child.lines.map(line => line.method)).toEqual(['text', 'text', 'cancel', 'text'])
     })
 
     // Each text would start another `podman exec`; one that could not start once is not tried for every key the person types.
@@ -611,6 +611,38 @@ describe('ToolServers', () => {
       void servers.typeText('a1', 'ạ', AT)
       await settle()
       expect(spawn).toHaveBeenCalledTimes(2)
+    })
+
+    // A busy tool server may read the text after the daemon gave up on it, behind keys already sent: the cancel follows
+    // the text in its input, so the tool server inserts nothing (browser-tools-lib.mjs typeWithin).
+    it('a text given up on, by the shaper or past TEXT_MS, is cancelled by its id right after it; an answered one is not', async () => {
+      const h = harness()
+      const child = await answered(h)
+      const giveUp = new AbortController()
+      const given = track(h.servers.typeText('a1', '你', AT, giveUp.signal))
+      await settle()
+      giveUp.abort()
+      await settle()
+      expect(given.value).toBe('unknown')
+      expect(child.lines.map(line => [line.method, line.params])).toEqual([
+        ['text', { text: '你', ...AT }], ['cancel', { id: child.lines[0]!.id }],
+      ])
+
+      const silent = track(h.servers.typeText('a1', '好', AT, new AbortController().signal))
+      await vi.advanceTimersByTimeAsync(TEXT_MS)
+      expect(silent.value).toBe('unknown')
+      expect(child.lines.slice(2).map(line => [line.method, line.params])).toEqual([
+        ['text', { text: '好', ...AT }], ['cancel', { id: child.lines[2]!.id }],
+      ])
+
+      const done = new AbortController()
+      const typed = h.servers.typeText('a1', '吗', AT, done.signal)
+      await settle()
+      await reply(child, child.lines[4]!.id, { result: 'typed' })
+      await expect(typed).resolves.toBe('typed')
+      done.abort()
+      await settle()
+      expect(child.lines).toHaveLength(5)
     })
 
     it('is unknown when no answer comes in TEXT_MS, killing nothing; a late answer changes nothing', async () => {
